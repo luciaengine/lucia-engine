@@ -410,6 +410,244 @@ bool PhysicsWorld::BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapR
     return m_Backend->BoxOverlap(query, outResults, maxResults);
 }
 
+ConstraintHandle PhysicsWorld::CreateConstraint(const ConstraintDefinition& definition)
+{
+    return m_Backend ? m_Backend->CreateConstraint(definition) : ConstraintHandle{};
+}
+
+void PhysicsWorld::DestroyConstraint(ConstraintHandle constraint)
+{
+    if (m_Backend)
+        m_Backend->DestroyConstraint(constraint);
+}
+
+bool PhysicsWorld::IsConstraintValid(ConstraintHandle constraint) const
+{
+    return m_Backend ? m_Backend->IsConstraintValid(constraint) : false;
+}
+
+uint32 PhysicsWorld::GetConstraintCount() const
+{
+    return m_Backend ? m_Backend->GetConstraintCount() : 0u;
+}
+
+void PhysicsWorld::SetConstraintEnabled(ConstraintHandle constraint, bool enabled)
+{
+    if (m_Backend)
+        m_Backend->SetConstraintEnabled(constraint, enabled);
+}
+
+bool PhysicsWorld::IsConstraintEnabled(ConstraintHandle constraint) const
+{
+    return m_Backend ? m_Backend->IsConstraintEnabled(constraint) : false;
+}
+
+void PhysicsWorld::SetHingeMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrAngle)
+{
+    if (m_Backend)
+        m_Backend->SetHingeMotor(constraint, state, targetVelocityOrAngle);
+}
+
+void PhysicsWorld::SetSliderMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrPosition)
+{
+    if (m_Backend)
+        m_Backend->SetSliderMotor(constraint, state, targetVelocityOrPosition);
+}
+
+void PhysicsWorld::SetSwingTwistMotor(ConstraintHandle constraint,
+                                      ConstraintMotorState swingState,
+                                      ConstraintMotorState twistState,
+                                      const Vector3& targetAngularVelocityCS,
+                                      const Quaternion& targetOrientationCS)
+{
+    if (m_Backend)
+        m_Backend->SetSwingTwistMotor(constraint, swingState, twistState, targetAngularVelocityCS, targetOrientationCS);
+}
+
+void PhysicsWorld::SetSixDOFMotor(ConstraintHandle constraint, ConstraintAxis axis, ConstraintMotorState state)
+{
+    if (m_Backend)
+        m_Backend->SetSixDOFMotor(constraint, axis, state);
+}
+
+void PhysicsWorld::SetSixDOFTargetVelocity(ConstraintHandle constraint,
+                                           const Vector3& linearVelocityCS,
+                                           const Vector3& angularVelocityCS)
+{
+    if (m_Backend)
+        m_Backend->SetSixDOFTargetVelocity(constraint, linearVelocityCS, angularVelocityCS);
+}
+
+void PhysicsWorld::SetSixDOFTargetPose(ConstraintHandle constraint,
+                                       const Vector3& positionCS,
+                                       const Quaternion& orientationCS)
+{
+    if (m_Backend)
+        m_Backend->SetSixDOFTargetPose(constraint, positionCS, orientationCS);
+}
+
+float32 PhysicsWorld::GetHingeCurrentAngle(ConstraintHandle constraint) const
+{
+    return m_Backend ? m_Backend->GetHingeCurrentAngle(constraint) : 0.0f;
+}
+
+float32 PhysicsWorld::GetSliderCurrentPosition(ConstraintHandle constraint) const
+{
+    return m_Backend ? m_Backend->GetSliderCurrentPosition(constraint) : 0.0f;
+}
+
+Vector3 PhysicsWorld::GetConstraintLinearImpulse(ConstraintHandle constraint) const
+{
+    return m_Backend ? m_Backend->GetConstraintLinearImpulse(constraint) : Vector3{};
+}
+
+VehicleHandle PhysicsWorld::CreateVehicle(const VehicleSettings& settings)
+{
+    return m_Backend ? m_Backend->CreateVehicle(settings) : VehicleHandle{};
+}
+
+void PhysicsWorld::DestroyVehicle(VehicleHandle vehicle)
+{
+    if (m_Backend)
+        m_Backend->DestroyVehicle(vehicle);
+}
+
+bool PhysicsWorld::IsVehicleValid(VehicleHandle vehicle) const
+{
+    return m_Backend ? m_Backend->IsVehicleValid(vehicle) : false;
+}
+
+uint32 PhysicsWorld::GetVehicleCount() const
+{
+    return m_Backend ? m_Backend->GetVehicleCount() : 0u;
+}
+
+void PhysicsWorld::SetVehicleInput(VehicleHandle vehicle, const VehicleInput& input)
+{
+    if (m_Backend)
+        m_Backend->SetVehicleInput(vehicle, input);
+}
+
+VehicleState PhysicsWorld::GetVehicleState(VehicleHandle vehicle) const
+{
+    return m_Backend ? m_Backend->GetVehicleState(vehicle) : VehicleState{};
+}
+
+WheelState PhysicsWorld::GetWheelState(VehicleHandle vehicle, uint32 wheelIndex) const
+{
+    return m_Backend ? m_Backend->GetWheelState(vehicle, wheelIndex) : WheelState{};
+}
+
+Transform PhysicsWorld::GetWheelWorldTransform(VehicleHandle vehicle, uint32 wheelIndex) const
+{
+    return m_Backend ? m_Backend->GetWheelWorldTransform(vehicle, wheelIndex) : Transform{};
+}
+
+SoftBodyHandle PhysicsWorld::CreateSoftBody(const SoftBodySettings& settings)
+{
+    return m_Backend ? m_Backend->CreateSoftBody(settings) : SoftBodyHandle{};
+}
+
+void PhysicsWorld::DestroySoftBody(SoftBodyHandle softBody)
+{
+    if (m_Backend)
+        m_Backend->DestroySoftBody(softBody);
+}
+
+bool PhysicsWorld::IsSoftBodyValid(SoftBodyHandle softBody) const
+{
+    return m_Backend ? m_Backend->IsSoftBodyValid(softBody) : false;
+}
+
+uint32 PhysicsWorld::GetSoftBodyCount() const
+{
+    return m_Backend ? m_Backend->GetSoftBodyCount() : 0u;
+}
+
+bool PhysicsWorld::GetSoftBodyVertexPositions(SoftBodyHandle softBody, std::vector<WorldPosition>& outPositions) const
+{
+    if (!m_Backend)
+    {
+        outPositions.clear();
+        return false;
+    }
+    return m_Backend->GetSoftBodyVertexPositions(softBody, outPositions);
+}
+
+void PhysicsWorld::SetSoftBodyVertexInverseMass(SoftBodyHandle softBody, uint32 vertexIndex, float32 inverseMass)
+{
+    if (m_Backend)
+        m_Backend->SetSoftBodyVertexInverseMass(softBody, vertexIndex, inverseMass);
+}
+
+RagdollHandle PhysicsWorld::CreateRagdoll(const RagdollSettings& settings)
+{
+    return m_Backend ? m_Backend->CreateRagdoll(settings) : RagdollHandle{};
+}
+
+void PhysicsWorld::DestroyRagdoll(RagdollHandle ragdoll)
+{
+    if (m_Backend)
+        m_Backend->DestroyRagdoll(ragdoll);
+}
+
+bool PhysicsWorld::IsRagdollValid(RagdollHandle ragdoll) const
+{
+    return m_Backend ? m_Backend->IsRagdollValid(ragdoll) : false;
+}
+
+uint32 PhysicsWorld::GetRagdollCount() const
+{
+    return m_Backend ? m_Backend->GetRagdollCount() : 0u;
+}
+
+bool PhysicsWorld::GetRagdollBodyTransforms(RagdollHandle ragdoll, std::vector<Transform>& outTransforms) const
+{
+    if (!m_Backend)
+    {
+        outTransforms.clear();
+        return false;
+    }
+    return m_Backend->GetRagdollBodyTransforms(ragdoll, outTransforms);
+}
+
+void PhysicsWorld::DriveRagdollToPoseKinematics(RagdollHandle ragdoll, const RagdollPose& pose, float32 deltaTime)
+{
+    if (m_Backend && deltaTime > 0.0f)
+        m_Backend->DriveRagdollToPoseKinematics(ragdoll, pose, deltaTime);
+}
+
+CableChainHandle PhysicsWorld::CreateCableChain(const CableChainSettings& settings)
+{
+    return m_Backend ? m_Backend->CreateCableChain(settings) : CableChainHandle{};
+}
+
+void PhysicsWorld::DestroyCableChain(CableChainHandle chain)
+{
+    if (m_Backend)
+        m_Backend->DestroyCableChain(chain);
+}
+
+bool PhysicsWorld::IsCableChainValid(CableChainHandle chain) const
+{
+    return m_Backend ? m_Backend->IsCableChainValid(chain) : false;
+}
+
+uint32 PhysicsWorld::GetCableChainCount() const
+{
+    return m_Backend ? m_Backend->GetCableChainCount() : 0u;
+}
+
+bool PhysicsWorld::GetCableChainPositions(CableChainHandle chain, std::vector<WorldPosition>& outPositions) const
+{
+    if (!m_Backend)
+    {
+        outPositions.clear();
+        return false;
+    }
+    return m_Backend->GetCableChainPositions(chain, outPositions);
+}
+
 void PhysicsWorld::SetSurfaceMixCallbacks(SurfaceMixCallback friction, SurfaceMixCallback restitution)
 {
     if (m_Backend)

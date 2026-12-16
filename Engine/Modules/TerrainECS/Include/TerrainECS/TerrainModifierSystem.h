@@ -27,7 +27,6 @@
 #include "Spline/SplineData.h"
 #include "Types/Color.h"
 #include "Types/FlatMap.h"
-#include "Types/Color.h"
 #include "Types/FlatSet.h"
 #include "Types/StringId.h"
 #include "AssetCore/GUID.h"

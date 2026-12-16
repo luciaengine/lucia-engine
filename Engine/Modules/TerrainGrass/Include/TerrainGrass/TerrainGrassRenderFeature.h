@@ -14,7 +14,6 @@
 #include "TerrainGrass/GrassDrawMode.h"
 #include "TerrainGrass/GrassPlacementModel.h"
 #include "TerrainGrass/TerrainGrassPlacementStats.h"
-#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <array>

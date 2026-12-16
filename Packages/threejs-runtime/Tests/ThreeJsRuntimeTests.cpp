@@ -1,6 +1,7 @@
 #include "Core/BrowserShims.h"
 #include "Core/GlslTranspiler.h"
 #include "Core/NativeAbiBridge.h"
+#include "Core/NativeWebGpuBridge.h"
 #include "Core/QuickJsRuntime.h"
 #include "Core/ThreeJsSceneComponent.h"
 #include "Core/ThreeJsSceneSchema.h"
@@ -15,9 +16,12 @@
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/Slider.h"
+#include "UI/Controls/Toggle.h"
 #include "UI/UIElement.h"
 #endif
 
+#include "Assets/Packages/PackageCodeDiscovery.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
@@ -4858,6 +4862,747 @@ TEST(ThreeJsRuntimeTests, OpenWaterHtmlRendersAllChaptersViaWebGpu)
     session.Stop();
     std::filesystem::remove_all(tempCache, ec);
 #endif
+}
+
+TEST(ThreeJsRuntimeTests, HtmlImportMapResolvesExactAndPrefixSpecifiers)
+{
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_importmap_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir / "pkg", ec);
+
+    {
+        std::ofstream out(tempDir / "helper.js", std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << "export const kHelperMagic = 41;\n";
+    }
+    {
+        std::ofstream out(tempDir / "pkg" / "math.js", std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << "export function addOne(x) { return x + 1; }\n";
+    }
+    const std::filesystem::path htmlPath = tempDir / "index.html";
+    {
+        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!DOCTYPE html>
+<html>
+<head>
+  <title>ImportMap Test</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.example.invalid/three.module.js",
+      "my-helper": "./helper.js",
+      "@pkg/": "./pkg/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import { kHelperMagic } from 'my-helper';
+    import { addOne } from '@pkg/math.js';
+    globalThis.__importMapResult = addOne(kHelperMagic);
+  </script>
+</body>
+</html>)HTML";
+    }
+
+    QuickJsRuntime runtime;
+    std::string error;
+    ModuleLoaderConfig cfg{};
+    cfg.ProjectRoot = tempDir;
+    ASSERT_TRUE(runtime.Initialize(cfg, error)) << error;
+    BrowserShims shims;
+    ASSERT_TRUE(shims.Install(runtime, {800, 600, 1.0}, tempDir, error)) << error;
+    ASSERT_TRUE(runtime.EvaluateHtmlFile(htmlPath, error)) << error;
+
+    JSContext* ctx = runtime.Context();
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue res = JS_GetPropertyStr(ctx, global, "__importMapResult");
+    int32_t val = 0;
+    EXPECT_EQ(JS_ToInt32(ctx, &val, res), 0);
+    EXPECT_EQ(val, 42);
+    JS_FreeValue(ctx, res);
+    JS_FreeValue(ctx, global);
+
+    shims.Shutdown();
+    runtime.Shutdown();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+#ifdef GE_THREEJS_HAS_WGPU
+TEST(ThreeJsRuntimeTests, NativeWebGpuBridgeReportsWgslCompilationErrorsAndErrorScopes)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Initialize(ModuleLoaderConfig{}, error)) << error;
+
+    BrowserShims shims;
+    ASSERT_TRUE(shims.Install(runtime, {800, 600, 1.0}, std::filesystem::temp_directory_path(), error)) << error;
+
+    NativeWebGpuBridge bridge;
+    ASSERT_TRUE(bridge.Install(runtime, error)) << error;
+
+    static constexpr const char* kTestJs = R"JS(
+globalThis.__done = false;
+globalThis.__err = '';
+globalThis.__validMsgCount = -1;
+globalThis.__badScopeKind = '';
+globalThis.__badInfoCount = -1;
+globalThis.__badHasLine = false;
+globalThis.__uncapturedCount = 0;
+(async () => {
+    try {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        device.addEventListener('uncapturederror', (ev) => {
+            if (ev && ev.error && ev.error.message) globalThis.__uncapturedCount += 1;
+        });
+
+        const validMod = device.createShaderModule({
+            code: '@vertex fn vs() -> @builtin(position) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }'
+        });
+        const validInfo = await validMod.getCompilationInfo();
+        globalThis.__validMsgCount = validInfo && Array.isArray(validInfo.messages) ? validInfo.messages.length : -1;
+
+        device.pushErrorScope('validation');
+        const badMod = device.createShaderModule({
+            code: '@vertex fn vs() -> @builtin(position) vec4f { return undefined_symbol; }'
+        });
+        const badInfo = await badMod.getCompilationInfo();
+        globalThis.__badInfoCount = badInfo && Array.isArray(badInfo.messages) ? badInfo.messages.length : 0;
+        if (badInfo && badInfo.messages && badInfo.messages.length > 0) {
+            const first = badInfo.messages[0];
+            globalThis.__badHasLine = first.type === 'error' && first.lineNum >= 1 && String(first.message).length > 0;
+        }
+        const scopedErr = await device.popErrorScope();
+        globalThis.__badScopeKind = scopedErr ? (scopedErr instanceof GPUValidationError ? 'validation' : 'other') : 'none';
+
+        // Trigger one uncaptured validation error outside any error scope.
+        device.createShaderModule({
+            code: '@vertex fn vs_uncaptured() -> @builtin(position) vec4f { return uncaptured_missing_ident; }'
+        });
+    } catch (e) {
+        globalThis.__err = String(e && e.stack ? e.stack : e);
+    } finally {
+        globalThis.__done = true;
+    }
+})();
+)JS";
+
+    ASSERT_TRUE(runtime.EvaluateScript(kTestJs, "<wgpu-error-test>", error)) << error;
+    for (int i = 0; i < 16; ++i)
+    {
+        if (!runtime.DrainMicrotasks(error))
+            FAIL() << error;
+        JSContext* ctx = runtime.Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue doneVal = JS_GetPropertyStr(ctx, g, "__done");
+        const bool done = JS_ToBool(ctx, doneVal) > 0;
+        JS_FreeValue(ctx, doneVal);
+        JS_FreeValue(ctx, g);
+        if (done)
+            break;
+    }
+
+    JSContext* ctx = runtime.Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    auto getStr = [&](const char* k) {
+        JSValue v = JS_GetPropertyStr(ctx, g, k);
+        std::string s;
+        if (const char* c = JS_ToCString(ctx, v))
+        {
+            s = c;
+            JS_FreeCString(ctx, c);
+        }
+        JS_FreeValue(ctx, v);
+        return s;
+    };
+    auto getI32 = [&](const char* k) {
+        JSValue v = JS_GetPropertyStr(ctx, g, k);
+        int32_t out = -1;
+        JS_ToInt32(ctx, &out, v);
+        JS_FreeValue(ctx, v);
+        return out;
+    };
+
+    EXPECT_EQ(getStr("__err"), "");
+    EXPECT_EQ(getI32("__validMsgCount"), 0);
+    EXPECT_EQ(getStr("__badScopeKind"), "validation");
+    EXPECT_GE(getI32("__badInfoCount"), 1);
+    EXPECT_FALSE(bridge.DrainUncapturedErrors().empty());
+    EXPECT_FALSE(bridge.LastError().empty());
+    JS_FreeValue(ctx, g);
+
+    bridge.Shutdown();
+    shims.Shutdown();
+    runtime.Shutdown();
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGpuBridgeAsyncReadbackRingPresentsConsecutiveFrames)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Initialize(ModuleLoaderConfig{}, error)) << error;
+
+    BrowserShims shims;
+    ASSERT_TRUE(shims.Install(runtime, {800, 600, 1.0}, std::filesystem::temp_directory_path(), error)) << error;
+
+    NativeWebGpuBridge bridge;
+    ASSERT_TRUE(bridge.Install(runtime, error)) << error;
+
+    static constexpr const char* kSetupJs = R"JS(
+globalThis.__ready = false;
+globalThis.__err = '';
+(async () => {
+    try {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const canvas = document.createElement('canvas');
+        canvas.width = 32;
+        canvas.height = 32;
+        const ctx = canvas.getContext('webgpu');
+        const fmt = navigator.gpu.getPreferredCanvasFormat();
+        ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+        globalThis.__renderClear = (r, g, b) => {
+            const enc = device.createCommandEncoder();
+            const rp = enc.beginRenderPass({
+                colorAttachments: [{
+                    view: ctx.getCurrentTexture().createView(),
+                    clearValue: { r, g, b, a: 1.0 },
+                    loadOp: 'clear',
+                    storeOp: 'store',
+                }],
+            });
+            rp.end();
+            device.queue.submit([enc.finish()]);
+        };
+        globalThis.__ready = true;
+    } catch (e) {
+        globalThis.__err = String(e);
+    }
+})();
+)JS";
+
+    ASSERT_TRUE(runtime.EvaluateScript(kSetupJs, "<wgpu-ring-setup>", error)) << error;
+    ASSERT_TRUE(runtime.DrainMicrotasks(error)) << error;
+
+    struct FrameExpect
+    {
+        float R;
+        float G;
+        float B;
+        uint8_t ExpectR;
+        uint8_t ExpectG;
+        uint8_t ExpectB;
+        bool ForceSync;
+    };
+    const FrameExpect frames[] = {
+        {1.0f, 0.0f, 0.0f, 255, 0, 0, false},
+        {0.0f, 1.0f, 0.0f, 0, 255, 0, true},
+        {0.0f, 0.0f, 1.0f, 0, 0, 255, true},
+        {1.0f, 1.0f, 0.0f, 255, 255, 0, true},
+    };
+
+    for (size_t i = 0; i < std::size(frames); ++i)
+    {
+        const FrameExpect& f = frames[i];
+        const std::string callJs = "__renderClear(" + std::to_string(f.R) + ", " + std::to_string(f.G) + ", " +
+                                   std::to_string(f.B) + ");";
+        ASSERT_TRUE(runtime.EvaluateScript(callJs, "<wgpu-ring-frame>", error)) << error;
+        std::vector<uint8_t> rgba;
+        uint32_t w = 0;
+        uint32_t h = 0;
+        ASSERT_TRUE(bridge.ConsumeDirtyFrame(rgba, w, h, f.ForceSync)) << "Frame " << i << " did not present";
+        ASSERT_EQ(w, 32u);
+        ASSERT_EQ(h, 32u);
+        ASSERT_EQ(rgba.size(), 32u * 32u * 4u);
+        EXPECT_NEAR(rgba[0], f.ExpectR, 3) << "Frame " << i << " red";
+        EXPECT_NEAR(rgba[1], f.ExpectG, 3) << "Frame " << i << " green";
+        EXPECT_NEAR(rgba[2], f.ExpectB, 3) << "Frame " << i << " blue";
+    }
+
+    bridge.Shutdown();
+    shims.Shutdown();
+    runtime.Shutdown();
+}
+#endif
+
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+TEST(ThreeJsRuntimeTests, ThreeJsEditorPluginReflectsHtmlPageControlsAndHotReloads)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_editor_controls_hotreload_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path htmlPath = tempDir / "controls.html";
+
+    auto writeHtmlV1 = [&]() {
+        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!DOCTYPE html>
+<html>
+<head><title>Controls V1</title></head>
+<body>
+  <label for="swell">Swell</label>
+  <input type="range" id="swell" min="0.1" max="2.0" step="0.05" value="0.5">
+  <label for="fx">Enable FX</label>
+  <input type="checkbox" id="fx" checked>
+  <button id="go">InitialGo</button>
+  <script type="module">
+    const sw = document.getElementById('swell');
+    const fx = document.getElementById('fx');
+    const go = document.getElementById('go');
+    const updateLabel = () => {
+      go.textContent = 'S:' + Number(sw.value).toFixed(2) + ':C:' + (fx.checked ? '1' : '0');
+    };
+    sw.addEventListener('input', updateLabel);
+    fx.addEventListener('change', updateLabel);
+    go.addEventListener('click', () => {
+      const tag = document.createElement('button');
+      tag.textContent = 'ClickedDone';
+      document.body.appendChild(tag);
+    });
+  </script>
+</body>
+</html>)HTML";
+    };
+    writeHtmlV1();
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct EngineCleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~EngineCleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, tempDir};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    Editor::EditorHostServices host{};
+    host.IsPlayingOrPaused = [] { return false; };
+    host.IsPaused = [] { return false; };
+    plugin.RegisterInspectors();
+    plugin.OnEditorAttach(host);
+
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", htmlPath.string()}}, status));
+    ASSERT_TRUE(status.value("running", false));
+
+    ECS::World* world = engine.GetPrimaryWorld();
+    ASSERT_NE(world, nullptr);
+    ECS::EntityHandle sceneEntity{};
+    world->Query<ECS::Read<Components::ThreeJsScene>>().Each(
+        [&](ECS::EntityHandle e, const Components::ThreeJsScene&) { sceneEntity = e; });
+    ASSERT_TRUE(sceneEntity.IsValid());
+
+    InspectorFn* fn = InspectorRegistry::Get().TryGetComponentInspector<Components::ThreeJsScene>();
+    ASSERT_NE(fn, nullptr);
+
+    auto collectUi = [](const UIElement& root, std::string& outText, Slider*& outSwell, Toggle*& outFx,
+                        Button*& outGo) {
+        std::function<void(const UIElement&)> walk = [&](const UIElement& el) {
+            if (const auto* lbl = dynamic_cast<const Label*>(&el))
+                outText += lbl->GetText() + "\n";
+            if (const auto* fld = dynamic_cast<const Foldout*>(&el))
+                outText += fld->GetTitle() + "\n";
+            if (auto* btn = const_cast<Button*>(dynamic_cast<const Button*>(&el)))
+            {
+                outText += btn->GetText() + "\n";
+                if (btn->GetText() == "InitialGo")
+                    outGo = btn;
+            }
+            if (auto* sl = const_cast<Slider*>(dynamic_cast<const Slider*>(&el)))
+            {
+                if (std::abs(sl->GetMin() - 0.1f) < 0.01f && std::abs(sl->GetMax() - 2.0f) < 0.01f)
+                    outSwell = sl;
+            }
+            if (auto* tg = const_cast<Toggle*>(dynamic_cast<const Toggle*>(&el)))
+            {
+                if (tg->IsChecked() && !outFx)
+                    outFx = tg;
+            }
+            for (const auto& ch : el.GetChildren())
+                walk(*ch);
+        };
+        walk(root);
+    };
+
+    auto buildAndInspect = [&](std::string& outText, Slider*& outSwell, Toggle*& outFx, Button*& outGo) {
+        auto root = std::make_unique<UIElement>();
+        InspectorContext ctx{};
+        ctx.Parent = root.get();
+        ctx.World = world;
+        ctx.Entity = sceneEntity;
+        ctx.GetWorld = [world]() { return world; };
+        (*fn)(ctx);
+        collectUi(*root, outText, outSwell, outFx, outGo);
+        return root;
+    };
+
+    std::string uiText1;
+    Slider* swellSlider = nullptr;
+    Toggle* fxToggle = nullptr;
+    Button* goBtn = nullptr;
+    auto root1 = buildAndInspect(uiText1, swellSlider, fxToggle, goBtn);
+    EXPECT_NE(uiText1.find("Page Controls"), std::string::npos);
+    EXPECT_NE(uiText1.find("Swell"), std::string::npos);
+    EXPECT_NE(uiText1.find("Enable FX"), std::string::npos);
+    EXPECT_NE(uiText1.find("InitialGo"), std::string::npos);
+    ASSERT_NE(swellSlider, nullptr);
+    ASSERT_NE(goBtn, nullptr);
+
+    // Exercise reflected slider, toggle, and button interactions against the live HTML DOM.
+    swellSlider->SetValue(1.25f);
+    if (fxToggle)
+        fxToggle->SetValue(false);
+    goBtn->TriggerClick();
+
+    std::string uiText2;
+    Slider* dummySl = nullptr;
+    Toggle* dummyTg = nullptr;
+    Button* dummyBtn = nullptr;
+    auto root2 = buildAndInspect(uiText2, dummySl, dummyTg, dummyBtn);
+    EXPECT_NE(uiText2.find("S:1.25:"), std::string::npos);
+    EXPECT_NE(uiText2.find("ClickedDone"), std::string::npos);
+
+    // Overwrite HTML file and pump OnEditorUpdate past the 250ms watcher debounce to verify hot-reload.
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    {
+        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!DOCTYPE html>
+<html><head><title>Controls V2</title></head>
+<body><button id="reloaded">ReloadedV2</button></body></html>)HTML";
+    }
+
+    bool reloaded = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        plugin.OnEditorUpdate();
+        std::string pollText;
+        Slider* sl = nullptr;
+        Toggle* tg = nullptr;
+        Button* btn = nullptr;
+        auto rootPoll = buildAndInspect(pollText, sl, tg, btn);
+        if (pollText.find("ReloadedV2") != std::string::npos)
+        {
+            reloaded = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(reloaded) << "FileWatcher hot-reload did not refresh HTML entry within timeout";
+}
+#endif
+
+TEST(ThreeJsRuntimeTests, GlslTranspilerCompilesGlsl300EsWithFlatVaryingsAndTextureCalls)
+{
+    static constexpr const char* kVs300 = R"GLSL(
+        #version 300 es
+        precision highp float;
+        layout(location = 0) in vec3 position;
+        in vec2 uv;
+        in vec4 aTint;
+        uniform mat4 uCustomXform;
+        out vec2 vUv;
+        out vec4 vTint;
+        flat out int vLayerId;
+        void main() {
+            vUv = uv;
+            vTint = aTint;
+            vLayerId = 2;
+            gl_Position = projectionMatrix * modelViewMatrix * uCustomXform * vec4(position, 1.0);
+        }
+    )GLSL";
+
+    static constexpr const char* kFs300 = R"GLSL(
+        #version 300 es
+        precision highp float;
+        in vec2 vUv;
+        in vec4 vTint;
+        flat in int vLayerId;
+        uniform sampler2D uAlbedo;
+        uniform samplerCube uEnv;
+        layout(location = 0) out vec4 fragColor;
+        void main() {
+            vec4 tex = texture(uAlbedo, vUv);
+            vec4 env = textureLod(uEnv, vec3(0.0, 1.0, 0.0), 0.0);
+            float scale = (vLayerId == 2) ? 1.0 : 0.25;
+            fragColor = vec4((tex.rgb + env.rgb * 0.1) * vTint.rgb * scale, 1.0);
+        }
+    )GLSL";
+
+    const TranspiledProgram prog = GlslTranspiler::Transpile(kVs300, kFs300);
+    ASSERT_TRUE(prog.Success) << prog.Error;
+    EXPECT_EQ(prog.ColorOutputCount, 1u);
+    EXPECT_NE(prog.VertexGlsl450.find("flat out int vLayerId"), std::string::npos) << prog.VertexGlsl450;
+    EXPECT_NE(prog.FragmentGlsl450.find("flat in int vLayerId"), std::string::npos) << prog.FragmentGlsl450;
+    EXPECT_NE(prog.FragmentGlsl450.find("_ge_tex(uAlbedo"), std::string::npos) << prog.FragmentGlsl450;
+
+    if (Rendering::ShaderCompileService::IsCompilerAvailable())
+    {
+        const std::filesystem::path cacheRoot =
+            std::filesystem::temp_directory_path() / "lucia_threejs_glsl300_cache";
+        std::error_code ec;
+        std::filesystem::remove_all(cacheRoot, ec);
+        std::filesystem::create_directories(cacheRoot, ec);
+        CompileTranspiledPairToSpirV("ThreeJs.Glsl300EsFlatVarying", prog, cacheRoot);
+        std::filesystem::remove_all(cacheRoot, ec);
+    }
+}
+
+TEST(ThreeJsRuntimeTests, NativeWebGL2MultiPassFloatTargetsFlipYAndJsArrayUniforms)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_webgl2_multipass_gaps_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path entryJs = tempDir / "main.js";
+    {
+        std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+const canvas = document.createElement('canvas');
+const gl = canvas.getContext('webgl2');
+if (!(gl instanceof WebGL2RenderingContext)) {
+    throw new Error('Expected native WebGL2RenderingContext');
+}
+
+// 1. Verify getInternalformatParameter + samplerParameterf exist and succeed.
+if (typeof gl.getInternalformatParameter !== 'function') {
+    throw new Error('Missing gl.getInternalformatParameter');
+}
+if (typeof gl.samplerParameterf !== 'function') {
+    throw new Error('Missing gl.samplerParameterf');
+}
+const sampleCounts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES);
+if (!sampleCounts || sampleCounts.length === 0) {
+    throw new Error('Expected non-empty MSAA sample counts for RGBA8');
+}
+const smp = gl.createSampler();
+gl.samplerParameterf(smp, gl.TEXTURE_MIN_LOD, 0.0);
+gl.samplerParameterf(smp, gl.TEXTURE_MAX_LOD, 4.0);
+gl.deleteSampler(smp);
+
+// 2. Verify clearBufferfv accepts a plain JS Array on an offscreen RGBA16F FBO.
+const fbo = gl.createFramebuffer();
+const fboTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, fboTex);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 4, 4);
+gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, fboTex, 0);
+gl.clearBufferfv(gl.COLOR, 0, [0.1, 0.9, 0.2, 1.0]);
+const cleared = new Float32Array(4);
+gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.FLOAT, cleared);
+if (cleared[1] < 0.8 || cleared[0] > 0.25) {
+    throw new Error('clearBufferfv with plain JS Array failed: ' + Array.from(cleared).join(','));
+}
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.deleteFramebuffer(fbo);
+gl.deleteTexture(fboTex);
+
+// 3. Verify uniformMatrix4fv accepts a plain JS Array AND FloatType texImage2D honors UNPACK_FLIP_Y_WEBGL
+//    across a 2-pass RGBA16F render target -> default FBO GLSL 300 es shader pipeline.
+canvas.width = 64;
+canvas.height = 64;
+gl.viewport(0, 0, 64, 64);
+
+const compile = (type, src) => {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        throw new Error('Shader compile failed: ' + gl.getShaderInfoLog(s));
+    }
+    return s;
+};
+const link = (vsSrc, fsSrc) => {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error('Program link failed: ' + gl.getProgramInfoLog(p));
+    }
+    return p;
+};
+
+const prog = link(
+`#version 300 es
+in vec2 aPos;
+in vec2 aUv;
+uniform mat4 uMat;
+out vec2 vUv;
+void main() {
+    vUv = aUv;
+    gl_Position = uMat * vec4(aPos, 0.0, 1.0);
+}`,
+`#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D uTex;
+out vec4 fragColor;
+void main() {
+    fragColor = texture(uTex, vUv);
+}`);
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+    -1, -1, 0, 0,
+     1, -1, 1, 0,
+    -1,  1, 0, 1,
+     1,  1, 1, 1,
+]), gl.STATIC_DRAW);
+const posLoc = gl.getAttribLocation(prog, 'aPos');
+const uvLoc = gl.getAttribLocation(prog, 'aUv');
+gl.enableVertexAttribArray(posLoc);
+gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 16, 0);
+gl.enableVertexAttribArray(uvLoc);
+gl.vertexAttribPointer(uvLoc, 2, gl.FLOAT, false, 16, 8);
+
+// Upload RGBA32F texture with UNPACK_FLIP_Y_WEBGL = true:
+// Row 0 = RED (1,0,0,1), Row 1 = GREEN (0,1,0,1).
+// With UNPACK_FLIP_Y_WEBGL = true, row 0 flips to top (UV y=1) and row 1 flips to bottom (UV y=0).
+const floatTex = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, floatTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 2, 2, 0, gl.RGBA, gl.FLOAT, new Float32Array([
+    1, 0, 0, 1,   1, 0, 0, 1,
+    0, 1, 0, 1,   0, 1, 0, 1,
+]));
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+
+// Pass 1: render into RGBA16F offscreen FBO using uniformMatrix4fv with plain JS Array identity.
+const rtTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, rtTex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, 64, 64);
+const rtFbo = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, rtFbo);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, rtTex, 0);
+
+gl.useProgram(prog);
+const matLoc = gl.getUniformLocation(prog, 'uMat');
+gl.uniformMatrix4fv(matLoc, false, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0);
+gl.bindTexture(gl.TEXTURE_2D, floatTex);
+gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+// Pass 2: sample RGBA16F render target into default framebuffer.
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+gl.bindTexture(gl.TEXTURE_2D, rtTex);
+gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+const err = gl.getError();
+if (err !== 0) {
+    throw new Error('GL error after multi-pass FloatType+HalfFloatType+GLSL3 render: 0x' + err.toString(16));
+}
+)JS";
+    }
+
+    ECS::World world;
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryJs;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
+    config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
+    config.ProjectRoot = tempDir;
+    config.DeviceOverride = device;
+    config.ShaderCacheRoot = tempDir / "shader-cache";
+    config.Viewport = {64, 64, 1.0, false};
+
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    std::vector<uint8_t> rgba;
+    uint32_t outW = 0, outH = 0;
+    ASSERT_TRUE(session.WebGLRenderer().ReadbackOutputRgba8(rgba, outW, outH, error)) << error;
+    ASSERT_EQ(outW, 64u);
+    ASSERT_EQ(outH, 64u);
+
+    // Top row (y = 8) should be RED (row 0 of input after flipY=true).
+    const size_t topIdx = (8u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[topIdx + 0], 200u);
+    EXPECT_LT(rgba[topIdx + 1], 40u);
+
+    // Bottom row (y = 56) should be GREEN (row 1 of input after flipY=true).
+    const size_t botIdx = (56u * 64u + 32u) * 4u;
+    EXPECT_GT(rgba[botIdx + 1], 200u);
+    EXPECT_LT(rgba[botIdx + 0], 40u);
+
+    session.Stop();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsPackageDiscoversDisjointRuntimeAndEditorModules)
+{
+    const std::filesystem::path pkgRoot = std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Packages/threejs-runtime";
+    const std::vector<GameEngine::DiscoveredPackageModule> modules =
+        GameEngine::DiscoverPackageCodeModules(pkgRoot, "threejs-runtime");
+    bool hasCppRuntime = false;
+    bool hasCppEditor = false;
+    for (const auto& mod : modules)
+    {
+        if (mod.Lang != GameEngine::PackageModuleRecord::ModuleLang::Cpp)
+            continue;
+        if (mod.Kind == GameEngine::PackageModuleRecord::ModuleKind::Runtime)
+        {
+            hasCppRuntime = true;
+            EXPECT_EQ(mod.RootDir.filename(), "Native");
+        }
+        else if (mod.Kind == GameEngine::PackageModuleRecord::ModuleKind::Editor)
+        {
+            hasCppEditor = true;
+            EXPECT_EQ(mod.RootDir.filename(), "Editor");
+        }
+    }
+    EXPECT_TRUE(hasCppRuntime);
+    EXPECT_TRUE(hasCppEditor);
 }
 
 } // namespace

@@ -1,5 +1,6 @@
 #include "Assets/TextureAsset.h"
 #include "TextureAssetLoadPlan.h"
+#include "Assets/ExtendedImageDecoders.h"
 
 #include "AssetDatabase/AssetDatabasePaths.h"
 #include "FileSystem/SharedFileRead.h"
@@ -112,6 +113,10 @@ TextureBytesDecoder TextureBytesDecoderFor(const String& extensionLower)
         return TextureBytesDecoder::Ktx;
     if (extensionLower == ".svg")
         return TextureBytesDecoder::Svg;
+    if (extensionLower == ".exr")
+        return TextureBytesDecoder::Exr;
+    if (extensionLower == ".webp")
+        return TextureBytesDecoder::Webp;
     return TextureBytesDecoder::Source;
 }
 
@@ -288,6 +293,61 @@ bool TextureAsset::Load() {
             success = LoadFromSvgData(svgText, extension);
         }
     }
+    else if (extension == ".exr" || extension == ".webp")
+    {
+        ByteBuffer fileBytes;
+        if (!ReadFileBytesShared(GetPath(), fileBytes))
+        {
+            Logger::Log::Error("TextureAsset: failed to open image file '{}'", GetPath().string());
+            success = false;
+        }
+        else
+        {
+            const std::span<const uint8> spanBytes(fileBytes.Data(), fileBytes.Size());
+            if (extension == ".exr")
+            {
+                const DecodedHdrImage hdr = DecodeExrImage(spanBytes);
+                if (!hdr.Valid)
+                {
+                    Logger::Log::Error("TextureAsset: EXR decode failed for '{}': {}", GetPath().string(), hdr.Error);
+                    success = false;
+                }
+                else
+                {
+                    m_Width = hdr.Width;
+                    m_Height = hdr.Height;
+                    m_Channels = hdr.Channels;
+                    m_Format = DetermineFormat(m_Channels, true);
+                    m_ColorSpace = TextureColorSpace::Linear;
+                    m_DataSize = static_cast<uint64>(hdr.Pixels.size()) * sizeof(float32);
+                    m_PixelData = AllocatePixels(m_DataSize);
+                    std::memcpy(m_PixelData.get(), hdr.Pixels.data(), static_cast<size_t>(m_DataSize));
+                    success = true;
+                }
+            }
+            else
+            {
+                const DecodedLdrImage ldr = DecodeWebpImage(spanBytes);
+                if (!ldr.Valid)
+                {
+                    Logger::Log::Error("TextureAsset: WebP decode failed for '{}': {}", GetPath().string(), ldr.Error);
+                    success = false;
+                }
+                else
+                {
+                    m_Width = ldr.Width;
+                    m_Height = ldr.Height;
+                    m_Channels = ldr.Channels;
+                    m_Format = DetermineFormat(m_Channels, false);
+                    m_ColorSpace = TextureColorSpace::SRGB;
+                    m_DataSize = static_cast<uint64>(ldr.Pixels.size());
+                    m_PixelData = AllocatePixels(m_DataSize);
+                    std::memcpy(m_PixelData.get(), ldr.Pixels.data(), static_cast<size_t>(m_DataSize));
+                    success = true;
+                }
+            }
+        }
+    }
     else {
         success = DecodeSourceFile();
     }
@@ -344,6 +404,48 @@ bool TextureAsset::LoadFromData(std::span<const uint8> data) {
     case TextureBytesDecoder::Svg: {
         std::string svgText(reinterpret_cast<const char*>(data.data()), data.size());
         success = LoadFromSvgData(svgText, extension);
+        break;
+    }
+    case TextureBytesDecoder::Exr: {
+        const DecodedHdrImage hdr = DecodeExrImage(data);
+        if (!hdr.Valid)
+        {
+            Logger::Log::Error("TextureAsset: EXR decode failed for '{}': {}", GetName(), hdr.Error);
+            success = false;
+        }
+        else
+        {
+            m_Width = hdr.Width;
+            m_Height = hdr.Height;
+            m_Channels = hdr.Channels;
+            m_Format = DetermineFormat(m_Channels, true);
+            m_ColorSpace = TextureColorSpace::Linear;
+            m_DataSize = static_cast<uint64>(hdr.Pixels.size()) * sizeof(float32);
+            m_PixelData = AllocatePixels(m_DataSize);
+            std::memcpy(m_PixelData.get(), hdr.Pixels.data(), static_cast<size_t>(m_DataSize));
+            success = true;
+        }
+        break;
+    }
+    case TextureBytesDecoder::Webp: {
+        const DecodedLdrImage ldr = DecodeWebpImage(data);
+        if (!ldr.Valid)
+        {
+            Logger::Log::Error("TextureAsset: WebP decode failed for '{}': {}", GetName(), ldr.Error);
+            success = false;
+        }
+        else
+        {
+            m_Width = ldr.Width;
+            m_Height = ldr.Height;
+            m_Channels = ldr.Channels;
+            m_Format = DetermineFormat(m_Channels, false);
+            m_ColorSpace = TextureColorSpace::SRGB;
+            m_DataSize = static_cast<uint64>(ldr.Pixels.size());
+            m_PixelData = AllocatePixels(m_DataSize);
+            std::memcpy(m_PixelData.get(), ldr.Pixels.data(), static_cast<size_t>(m_DataSize));
+            success = true;
+        }
         break;
     }
     case TextureBytesDecoder::Source:

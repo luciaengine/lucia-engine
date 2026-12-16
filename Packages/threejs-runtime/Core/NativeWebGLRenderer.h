@@ -126,6 +126,7 @@ public:
     bool HasRecordedPasses() const { return !m_RecordedPasses.empty(); }
     bool HasPendingExternalPresent() const { return m_HasPendingExternalPresent; }
     void PresentExternalRgba8(const uint8_t* rgba8, uint32_t width, uint32_t height, bool flipY = false);
+    void PresentExternalRgba8(std::vector<uint8_t>&& rgba8, uint32_t width, uint32_t height, bool flipY = false);
 
     // Hardware ray-traced path tracing controls (BLAS/TLAS + GL_EXT_ray_query)
     void SetPathTracingSettings(const WebGLPathTracingSettings& settings);
@@ -419,6 +420,8 @@ private:
     size_t m_UniformRingCapacity[kFrameRingCount]{};
     Rendering::BufferHandle m_TexUploadRing[kFrameRingCount]{};
     size_t m_TexUploadRingCapacity[kFrameRingCount]{};
+    Rendering::BufferHandle m_ExternalPresentRing[kFrameRingCount]{};
+    size_t m_ExternalPresentRingCapacity[kFrameRingCount]{};
     uint32_t m_ActiveRingSlot = 0;
 
     // Upload buffers held alive across kFrameRingCount frames so async GPU copies finish safely

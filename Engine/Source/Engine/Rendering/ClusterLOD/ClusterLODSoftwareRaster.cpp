@@ -7,6 +7,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
+#include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
@@ -20,7 +21,7 @@ using namespace ::GameEngine::Rendering;
 namespace
 {
 bool LoadComputeKernel(IDevice& device, const char* pkgPath, const DescriptorSetLayoutDesc& layout,
-                       const char* debugName, PipelineHandle& outPipe)
+                       const char* debugName, ComputePipelineId& outPipeId)
 {
     ShaderPackage pkg{};
     std::string err;
@@ -35,8 +36,8 @@ bool LoadComputeKernel(IDevice& device, const char* pkgPath, const DescriptorSet
     pd.computeShader = it->second;
     pd.descriptorSetLayouts.push_back(layout);
     pd.debugName = debugName;
-    outPipe = device.CreatePipeline(pd);
-    return outPipe.IsValid();
+    outPipeId = PipelineDescTranslator::InternCompute(device, pd);
+    return outPipeId.IsValid();
 }
 } // namespace
 
@@ -47,20 +48,20 @@ ClusterLODSoftwareRasterizer::~ClusterLODSoftwareRasterizer()
 
 void ClusterLODSoftwareRasterizer::Shutdown()
 {
-    if (m_Device)
-    {
-        if (m_CullPipe.IsValid())
-            m_Device->DestroyPipeline(m_CullPipe);
-        if (m_RasterPipe.IsValid())
-            m_Device->DestroyPipeline(m_RasterPipe);
-        if (m_ResolvePipe.IsValid())
-            m_Device->DestroyPipeline(m_ResolvePipe);
-    }
-    m_CullPipe = {};
-    m_RasterPipe = {};
-    m_ResolvePipe = {};
+    m_CullPipeId = {};
+    m_RasterPipeId = {};
+    m_ResolvePipeId = {};
     m_Device = nullptr;
     m_Initialized = false;
+}
+
+void ClusterLODSoftwareRasterizer::RequestPipelinesAhead() const
+{
+    if (!m_Initialized || !m_Device)
+        return;
+    m_Device->RequestComputePipeline(m_CullPipeId);
+    m_Device->RequestComputePipeline(m_RasterPipeId);
+    m_Device->RequestComputePipeline(m_ResolvePipeId);
 }
 
 bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
@@ -122,9 +123,9 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
     m_ResolveLayout.debugName = "ClusterLOD.VisResolve.Set0";
 
     m_Initialized =
-        LoadComputeKernel(device, "Shaders/cluster_lod_cull.shaderpkg", m_CullLayout, "ClusterLOD_Cull", m_CullPipe) &&
-        LoadComputeKernel(device, "Shaders/cluster_lod_raster_sw.shaderpkg", m_RasterLayout, "ClusterLOD_RasterSW", m_RasterPipe) &&
-        LoadComputeKernel(device, "Shaders/cluster_lod_vis_resolve.shaderpkg", m_ResolveLayout, "ClusterLOD_VisResolve", m_ResolvePipe);
+        LoadComputeKernel(device, "Shaders/cluster_lod_cull.shaderpkg", m_CullLayout, "ClusterLOD_Cull", m_CullPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_raster_sw.shaderpkg", m_RasterLayout, "ClusterLOD_RasterSW", m_RasterPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_vis_resolve.shaderpkg", m_ResolveLayout, "ClusterLOD_VisResolve", m_ResolvePipeId);
 
     if (!m_Initialized)
         Shutdown();
@@ -160,7 +161,10 @@ void ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(const Mathematic
 
 void ClusterLODSoftwareRasterizer::RecordCull(CommandList& cmd, const ClusterLODSoftwareRasterInputs& in)
 {
-    if (!m_Initialized || in.CandidateCount == 0u)
+    if (!m_Initialized || !m_Device || in.CandidateCount == 0u)
+        return;
+    const PipelineHandle cullPipe = m_Device->GetOrCreateComputePipeline(m_CullPipeId);
+    if (!cullPipe.IsValid())
         return;
 
     DescriptorSetDesc dsd{};
@@ -177,8 +181,8 @@ void ClusterLODSoftwareRasterizer::RecordCull(CommandList& cmd, const ClusterLOD
     m_Device->UpdateStorageBufferBinding(ds, 7u, in.RetryBuffer, 0u, in.RetrySize);
     m_Device->UpdateStorageBufferBinding(ds, 8u, in.PageRequestsBuffer, 0u, in.PageRequestsSize);
 
-    cmd.SetPipeline(m_CullPipe);
-    cmd.BindDescriptorSet(0u, ds, m_CullPipe);
+    cmd.SetPipeline(cullPipe);
+    cmd.BindDescriptorSet(0u, ds, cullPipe);
     cmd.Dispatch((in.CandidateCount + 63u) / 64u, 1u, 1u);
 }
 
@@ -186,7 +190,10 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPass(CommandList& cmd,
                                                             const ClusterLODSoftwareRasterInputs& in,
                                                             uint32 passMode)
 {
-    if (!m_Initialized || in.MaxSwWorkgroups == 0u)
+    if (!m_Initialized || !m_Device || in.MaxSwWorkgroups == 0u)
+        return;
+    const PipelineHandle rasterPipe = m_Device->GetOrCreateComputePipeline(m_RasterPipeId);
+    if (!rasterPipe.IsValid())
         return;
 
     DescriptorSetDesc dsd{};
@@ -208,15 +215,18 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPass(CommandList& cmd,
         uint32 pad[3] = {0u, 0u, 0u};
     } pc{passMode};
 
-    cmd.SetPipeline(m_RasterPipe);
-    cmd.BindDescriptorSet(0u, ds, m_RasterPipe);
+    cmd.SetPipeline(rasterPipe);
+    cmd.BindDescriptorSet(0u, ds, rasterPipe);
     cmd.SetPushConstants(pc);
     cmd.Dispatch(in.MaxSwWorkgroups, 1u, 1u);
 }
 
 void ClusterLODSoftwareRasterizer::RecordResolve(CommandList& cmd, const ClusterLODSoftwareRasterInputs& in)
 {
-    if (!m_Initialized || in.Width == 0u || in.Height == 0u)
+    if (!m_Initialized || !m_Device || in.Width == 0u || in.Height == 0u)
+        return;
+    const PipelineHandle resolvePipe = m_Device->GetOrCreateComputePipeline(m_ResolvePipeId);
+    if (!resolvePipe.IsValid())
         return;
 
     DescriptorSetDesc dsd{};
@@ -233,8 +243,8 @@ void ClusterLODSoftwareRasterizer::RecordResolve(CommandList& cmd, const Cluster
     m_Device->UpdateStorageImageBinding(ds, 7u, in.OutDepthTexture);
     m_Device->UpdateStorageImageBinding(ds, 8u, in.OutNormalUvTexture);
 
-    cmd.SetPipeline(m_ResolvePipe);
-    cmd.BindDescriptorSet(0u, ds, m_ResolvePipe);
+    cmd.SetPipeline(resolvePipe);
+    cmd.BindDescriptorSet(0u, ds, resolvePipe);
     cmd.Dispatch((in.Width + 7u) / 8u, (in.Height + 7u) / 8u, 1u);
 }
 

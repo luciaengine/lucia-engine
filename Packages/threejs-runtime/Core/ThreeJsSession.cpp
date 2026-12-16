@@ -4,6 +4,8 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 
+#include <nlohmann/json.hpp>
+
 namespace GameEngine::ThreeJsRuntime
 {
 
@@ -187,9 +189,22 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
     std::vector<uint8_t> externalRgba;
     uint32_t externalW = 0, externalH = 0;
     if (m_WebGL2Context.ConsumeDirtyFrame(externalRgba, externalW, externalH))
-        m_WebGLRenderer.PresentExternalRgba8(externalRgba.data(), externalW, externalH, true);
-    else if (m_WebGpuBridge.ConsumeDirtyFrame(externalRgba, externalW, externalH))
-        m_WebGLRenderer.PresentExternalRgba8(externalRgba.data(), externalW, externalH, false);
+        m_WebGLRenderer.PresentExternalRgba8(std::move(externalRgba), externalW, externalH, true);
+    else if (m_WebGpuBridge.ConsumeDirtyFrame(externalRgba, externalW, externalH, m_AutoExecuteStandaloneWebGL))
+        m_WebGLRenderer.PresentExternalRgba8(std::move(externalRgba), externalW, externalH, false);
+
+    if (const auto wgpuErrors = m_WebGpuBridge.DrainUncapturedErrors(); !wgpuErrors.empty())
+    {
+        m_LastError = wgpuErrors.back();
+        for (const auto& wgpuErr : wgpuErrors)
+        {
+            std::string dispatchErr;
+            const std::string callJs = "if (typeof globalThis.__luciaDispatchWebGpuError === 'function') "
+                                       "globalThis.__luciaDispatchWebGpuError(" +
+                                       nlohmann::json(wgpuErr).dump() + ");";
+            m_Runtime.EvaluateScript(callJs, "<wgpu-uncapturederror>", dispatchErr);
+        }
+    }
 
     if (m_AutoExecuteStandaloneWebGL && m_WebGLRenderer.IsInitialized() &&
         (m_WebGLRenderer.HasRecordedPasses() || m_WebGLRenderer.HasPendingExternalPresent() ||

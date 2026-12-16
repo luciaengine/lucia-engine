@@ -20,6 +20,7 @@ struct GlslVaryingDesc
     std::string Name;
     std::string GlslType;
     uint32_t Location = 0;
+    std::string Interpolation; // "", "flat", "smooth", "noperspective"
 };
 
 struct GlslUniformDesc

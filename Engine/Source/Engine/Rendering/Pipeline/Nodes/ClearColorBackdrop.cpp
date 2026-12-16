@@ -107,4 +107,21 @@ bool ClearColorBackdrop::Declare(ViewDeclare& d)
     d.Services.Views().MarkViewSkyBackdropScheduled(d.View.id);
     return true;
 }
+
+void ClearColorBackdrop::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    if (ahead.View.worldPaused)
+        return;
+    const Rendering::ViewDesc* view = ahead.Services.Views().FindViewDesc(ahead.View.id);
+    if (!view || !view->targets.clearColor)
+        return;
+    const ColorLinear& clear = view->targets.clearColorValue;
+    if (clear.r == 0.0f && clear.g == 0.0f && clear.b == 0.0f)
+        return;
+    Rendering::IDevice* device = ahead.Services.GetDevice();
+    if (!device || !EnsurePipeline(*device))
+        return;
+    if (const std::optional<Rendering::PipelineFormatKey> key = ahead.SingleColorTargetKey(Names::View::Color))
+        device->RequestGraphicsPipeline(m_PipelineId, *key);
+}
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

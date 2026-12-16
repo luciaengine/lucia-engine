@@ -11,6 +11,8 @@ set(LEVEL_DESIGN_SOURCES
     Source/MeshOps.cpp
     Source/LevelWalls.cpp
     Source/LevelRoofs.cpp
+    Source/RockGeometry.cpp
+    Source/ConveyorGeometry.cpp
     Source/TrimSheet.cpp
     Source/MeshCut.cpp
     Source/LevelWear.cpp
@@ -30,6 +32,7 @@ target_include_directories(LevelDesign
 )
 
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(Clipper2 CONFIG REQUIRED)
 
 target_link_libraries(LevelDesign
     PUBLIC
@@ -39,6 +42,8 @@ target_link_libraries(LevelDesign
         Serialization
         Logger
         nlohmann_json::nlohmann_json
+    PRIVATE
+        Clipper2::Clipper2
 )
 
 if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)

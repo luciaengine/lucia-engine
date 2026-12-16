@@ -1,0 +1,102 @@
+#version 450
+
+// 3D Gaussian Splatting EWA projection + SH evaluation compute shader.
+// Outputs projected 2D ellipse conics, screen centers, linear SH color, and reverse-Z sort keys.
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+struct GaussianRaw
+{
+    vec4 posOpacity;   // xyz, linear opacity
+    vec4 scalePad;     // xyz linear scale, w unused
+    vec4 rotQuat;      // w, x, y, z
+    vec4 shDcPad;      // f_dc_0..2, w unused
+};
+
+struct ProjectedSplatGPU
+{
+    vec2 centerPx;
+    vec2 conicAB;      // conic.x, conic.y
+    vec4 colorOpacity; // rgb, opacity
+    float conicC;
+    float radiusPx;
+    float reverseZDepth;
+    float pad;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer InGaussians { GaussianRaw splats[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer OutProjected { ProjectedSplatGPU projected[]; };
+
+layout(push_constant) uniform SplatProjectPC {
+    mat4 viewMatrix;
+    mat4 projMatrix;
+    vec2 viewportSize;
+    float nearZ;
+    uint splatCount;
+} pc;
+
+const float SH_C0 = 0.28209479177;
+
+mat3 Mat3FromQuatWXYZ(vec4 q)
+{
+    float w = q.x, x = q.y, y = q.z, z = q.w;
+    return mat3(
+        1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z),       2.0 * (x * z - w * y),
+        2.0 * (x * y - w * z),       1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x),
+        2.0 * (x * z + w * y),       2.0 * (y * z - w * x),       1.0 - 2.0 * (x * x + y * y)
+    );
+}
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.splatCount) return;
+
+    GaussianRaw g = splats[idx];
+    vec4 viewPos = pc.viewMatrix * vec4(g.posOpacity.xyz, 1.0);
+    vec4 clipPos = pc.projMatrix * viewPos;
+
+    ProjectedSplatGPU outSplat;
+    outSplat.colorOpacity = vec4(max(vec3(0.5) + g.shDcPad.xyz * SH_C0, vec3(0.0)), g.posOpacity.w);
+    outSplat.radiusPx = 0.0;
+    outSplat.reverseZDepth = 0.0;
+
+    if (viewPos.z > pc.nearZ && abs(clipPos.w) > 1e-6)
+    {
+        vec3 ndc = clipPos.xyz / clipPos.w;
+        float focalX = 0.5 * pc.viewportSize.x * abs(pc.projMatrix[0][0]);
+        float focalY = 0.5 * pc.viewportSize.y * abs(pc.projMatrix[1][1]);
+
+        mat3 R = Mat3FromQuatWXYZ(normalize(g.rotQuat));
+        mat3 S = mat3(g.scalePad.x, 0.0, 0.0, 0.0, g.scalePad.y, 0.0, 0.0, 0.0, g.scalePad.z);
+        mat3 M = R * S;
+        mat3 cov3D = M * transpose(M);
+
+        float invZ = 1.0 / viewPos.z;
+        float invZ2 = invZ * invZ;
+        mat3 J = mat3(
+            focalX * invZ, 0.0, 0.0,
+            0.0, focalY * invZ, 0.0,
+            -focalX * viewPos.x * invZ2, -focalY * viewPos.y * invZ2, 0.0
+        );
+        mat3 T = J * mat3(pc.viewMatrix);
+        mat3 cov2D = T * cov3D * transpose(T);
+
+        float a = cov2D[0][0] + 0.3;
+        float b = cov2D[1][0];
+        float c = cov2D[1][1] + 0.3;
+        float det = a * c - b * b;
+        if (det > 1e-6)
+        {
+            float mid = 0.5 * (a + c);
+            float maxEig = mid + sqrt(max(0.1, mid * mid - det));
+            outSplat.centerPx = vec2((ndc.x * 0.5 + 0.5) * pc.viewportSize.x, (0.5 - ndc.y * 0.5) * pc.viewportSize.y);
+            outSplat.conicAB = vec2(c / det, -b / det);
+            outSplat.conicC = a / det;
+            outSplat.radiusPx = ceil(3.0 * sqrt(max(maxEig, 0.0)));
+            outSplat.reverseZDepth = ndc.z;
+        }
+    }
+
+    projected[idx] = outSplat;
+}

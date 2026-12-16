@@ -4,6 +4,7 @@ project(AI LANGUAGES CXX)
 
 # The decision core: response curves, utility option sets, memory records and the state tree. No World, no ECS.
 add_library(AI OBJECT
+    Source/FlockingSystem.cpp
     Source/OptionSet.cpp
     Source/RecordStore.cpp
     Source/ResponseCurve.cpp

@@ -199,7 +199,6 @@
 #include "TerrainECS/TerrainService.h"
 #include "TerrainECS/TerrainRenderFeature.h"
 #include "TerrainGrass/TerrainGrassClamps.h"
-#include "PhysicsECS/PhysicsWorldService.h"
 #include "UI/Controls/ListView.h"
 #include "UI/Controls/Mount.h"
 #include "UI/Controls/SearchDialog.h"

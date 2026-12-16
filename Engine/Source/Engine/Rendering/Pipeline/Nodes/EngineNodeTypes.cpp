@@ -1,6 +1,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 
 #include "Engine/Rendering/Pipeline/Nodes/AONode.h"
+#include "Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/LensDistortionNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
@@ -395,6 +398,28 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "SortedTransparent",
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<SortedTransparentNode>(); },
+        /*perView*/ true);
+
+    (void)registry.Register(
+        "LensDistortion",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<LensDistortionNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
+                                         .PublishKeys = {{"output", Names::View::Resolve}}});
+
+    (void)registry.Register(
+        "GaussianSplatting",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<GaussianSplattingNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"output"},
+                                         .PublishKeys = {{"output", Names::View::Color}}});
+
+    (void)registry.Register(
+        "ParticleMedia",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<ParticleMediaNode>(); },
         /*perView*/ true);
 }
 

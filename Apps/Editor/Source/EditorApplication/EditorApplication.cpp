@@ -98,7 +98,6 @@
 #include "Editor/Settings/SceneViewSettings.h"
 #include "Editor/Settings/TooltipSettings.h"
 #include "UI/ToolbarDragDrop.h"
-#include "Engine/Build/GameConfig.h"
 #include "Engine/GameUI/GameUIHost.h"
 #include "Engine/UI/FontResolver.h"
 #include "PhysicsECS/PhysicsWorldSettingsHelpers.h"

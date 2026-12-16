@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace GameEngine::ThreeJsRuntime
 {
@@ -66,6 +67,8 @@ private:
     JSRuntime* m_Runtime = nullptr;
     JSContext* m_Context = nullptr;
     std::string m_UnhandledRejection;
+    std::filesystem::path m_ImportMapBaseDir;
+    std::unordered_map<std::string, std::string> m_ImportMap;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

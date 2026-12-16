@@ -63,7 +63,6 @@
 #include "Core/Application.h" // PathUtils
 #include "Core/Engine.h"
 #include "Logger/Logger.h"
-#include "Platform/Process.h"
 #include "AssetDatabase/AssetStore_TextJsonl.h"
 #include "AssetDatabase/AssetRecord.h"
 #include "AssetCore/PathNormalization.h"

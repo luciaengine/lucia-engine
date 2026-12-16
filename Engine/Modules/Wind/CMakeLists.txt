@@ -5,6 +5,7 @@ project(Wind LANGUAGES CXX)
 # The scene wind without the ECS: its settings, the gust function, the local frame on a flat world and on
 # a planet, and the query every CPU reader of wind takes.
 add_library(Wind OBJECT
+    Source/DownwashField.cpp
     Source/WindFrame.cpp
     Source/WindQuery.cpp
     Source/WindSettings.cpp

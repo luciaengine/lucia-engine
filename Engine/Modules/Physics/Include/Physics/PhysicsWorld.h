@@ -3,8 +3,11 @@
 #include "Physics/PhysicsConstraints.h"
 #include "Physics/PhysicsEvents.h"
 #include "Physics/PhysicsQuery.h"
+#include "Physics/PhysicsRagdoll.h"
 #include "Physics/PhysicsShapes.h"
+#include "Physics/PhysicsSoftBody.h"
 #include "Physics/PhysicsTypes.h"
+#include "Physics/PhysicsVehicles.h"
 
 #include <memory>
 #include <span>
@@ -156,6 +159,72 @@ public:
     /// `maxResults` 0 asks for none: false with an empty list, as BoxOverlap. True when any is hit.
     bool RayCastAll(const RayCastQuery& query, std::vector<RayCastResult>& outResults, uint32 maxResults = 64) const;
     bool BoxOverlap(const BoxOverlapQuery& query, std::vector<OverlapResult>& outResults, uint32 maxResults = 64) const;
+
+    // ---------------------------------------------------------------------
+    // Constraints
+    // ---------------------------------------------------------------------
+    ConstraintHandle CreateConstraint(const ConstraintDefinition& definition);
+    void DestroyConstraint(ConstraintHandle constraint);
+    bool IsConstraintValid(ConstraintHandle constraint) const;
+    uint32 GetConstraintCount() const;
+    void SetConstraintEnabled(ConstraintHandle constraint, bool enabled);
+    bool IsConstraintEnabled(ConstraintHandle constraint) const;
+    void SetHingeMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrAngle);
+    void SetSliderMotor(ConstraintHandle constraint, ConstraintMotorState state, float32 targetVelocityOrPosition);
+    void SetSwingTwistMotor(ConstraintHandle constraint,
+                            ConstraintMotorState swingState,
+                            ConstraintMotorState twistState,
+                            const Vector3& targetAngularVelocityCS,
+                            const Quaternion& targetOrientationCS);
+    void SetSixDOFMotor(ConstraintHandle constraint, ConstraintAxis axis, ConstraintMotorState state);
+    void SetSixDOFTargetVelocity(ConstraintHandle constraint,
+                                 const Vector3& linearVelocityCS,
+                                 const Vector3& angularVelocityCS);
+    /// Target pose of `bodyB` relative to `bodyA` in constraint space.
+    void SetSixDOFTargetPose(ConstraintHandle constraint,
+                             const Vector3& positionCS,
+                             const Quaternion& orientationCS);
+    float32 GetHingeCurrentAngle(ConstraintHandle constraint) const;
+    float32 GetSliderCurrentPosition(ConstraintHandle constraint) const;
+    Vector3 GetConstraintLinearImpulse(ConstraintHandle constraint) const;
+
+    // ---------------------------------------------------------------------
+    // Vehicles
+    // ---------------------------------------------------------------------
+    VehicleHandle CreateVehicle(const VehicleSettings& settings);
+    void DestroyVehicle(VehicleHandle vehicle);
+    bool IsVehicleValid(VehicleHandle vehicle) const;
+    uint32 GetVehicleCount() const;
+    void SetVehicleInput(VehicleHandle vehicle, const VehicleInput& input);
+    VehicleState GetVehicleState(VehicleHandle vehicle) const;
+    WheelState GetWheelState(VehicleHandle vehicle, uint32 wheelIndex) const;
+    Transform GetWheelWorldTransform(VehicleHandle vehicle, uint32 wheelIndex) const;
+
+    // ---------------------------------------------------------------------
+    // Soft Bodies
+    // ---------------------------------------------------------------------
+    SoftBodyHandle CreateSoftBody(const SoftBodySettings& settings);
+    void DestroySoftBody(SoftBodyHandle softBody);
+    bool IsSoftBodyValid(SoftBodyHandle softBody) const;
+    uint32 GetSoftBodyCount() const;
+    bool GetSoftBodyVertexPositions(SoftBodyHandle softBody, std::vector<WorldPosition>& outPositions) const;
+    void SetSoftBodyVertexInverseMass(SoftBodyHandle softBody, uint32 vertexIndex, float32 inverseMass);
+
+    // ---------------------------------------------------------------------
+    // Ragdolls & Cable/Tendon Chains
+    // ---------------------------------------------------------------------
+    RagdollHandle CreateRagdoll(const RagdollSettings& settings);
+    void DestroyRagdoll(RagdollHandle ragdoll);
+    bool IsRagdollValid(RagdollHandle ragdoll) const;
+    uint32 GetRagdollCount() const;
+    bool GetRagdollBodyTransforms(RagdollHandle ragdoll, std::vector<Transform>& outTransforms) const;
+    void DriveRagdollToPoseKinematics(RagdollHandle ragdoll, const RagdollPose& pose, float32 deltaTime);
+
+    CableChainHandle CreateCableChain(const CableChainSettings& settings);
+    void DestroyCableChain(CableChainHandle chain);
+    bool IsCableChainValid(CableChainHandle chain) const;
+    uint32 GetCableChainCount() const;
+    bool GetCableChainPositions(CableChainHandle chain, std::vector<WorldPosition>& outPositions) const;
 
     // ---------------------------------------------------------------------
     // Events

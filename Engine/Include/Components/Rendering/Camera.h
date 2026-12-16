@@ -203,6 +203,22 @@ struct Camera {
     // While true, the view this camera drives draws no world: it shows its clear colour with the
     // UI over it, and culling, extraction and shadows skip it (ViewRegistry::SetViewWorldPaused).
     bool WorldDrawingPaused {false};
+
+    // Optical Brown-Conrady lens distortion parameters (OpenCV model).
+    // Coordinates are normalized image-plane coordinates (x = X/Z, y = Y/Z).
+    bool LensDistortionEnabled {false};
+    float32 LensK1 {0.0f};
+    float32 LensK2 {0.0f};
+    float32 LensK3 {0.0f};
+    float32 LensP1 {0.0f};
+    float32 LensP2 {0.0f};
+    float32 LensPrincipalOffsetX {0.0f};
+    float32 LensPrincipalOffsetY {0.0f};
+
+    // Stereoscopic camera rig settings (asymmetric off-axis frustums).
+    bool StereoEnabled {false};
+    float32 StereoIpdMeters {0.064f};
+    float32 StereoConvergenceMeters {5.0f};
     // Optional jitter/TAA params added by systems, not persisted here
 };
 

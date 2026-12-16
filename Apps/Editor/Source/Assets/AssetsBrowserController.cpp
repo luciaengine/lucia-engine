@@ -58,7 +58,6 @@
 #include "UI/SmartFolder/SmartFolderManager.h"
 #include "Panels/InspectorPanel.h"
 #include "Core/Engine.h"
-#include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "UI/Interaction/Payload.h"
 #include "Editor/DragDropPayloads.h"

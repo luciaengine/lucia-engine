@@ -5,7 +5,6 @@
 #include "Engine/Rendering/Pipeline/ExpressionEvaluator.h"
 #include "Engine/Rendering/Pipeline/PipelineEnumTables.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
-#include "Engine/Rendering/Pipeline/PipelineEnumTables.h"
 #include "Types/InlineVector.h"
 #include "Types/StringUtils.h"
 

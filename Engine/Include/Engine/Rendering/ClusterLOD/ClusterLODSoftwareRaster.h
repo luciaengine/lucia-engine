@@ -7,6 +7,7 @@
 
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Core/Handle.h"
+#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Types/Types.h"
 
@@ -129,6 +130,7 @@ class ClusterLODSoftwareRasterizer
     bool Initialize(Rendering::IDevice& device);
     void Shutdown();
     bool IsInitialized() const { return m_Initialized; }
+    void RequestPipelinesAhead() const;
 
     static void ExtractReverseZFrustumPlanes(const Mathematics::Matrix4x4& viewProj,
                                              float outPlanes[6][4]);
@@ -144,9 +146,9 @@ class ClusterLODSoftwareRasterizer
     Rendering::DescriptorSetLayoutDesc m_CullLayout{};
     Rendering::DescriptorSetLayoutDesc m_RasterLayout{};
     Rendering::DescriptorSetLayoutDesc m_ResolveLayout{};
-    Rendering::PipelineHandle m_CullPipe;
-    Rendering::PipelineHandle m_RasterPipe;
-    Rendering::PipelineHandle m_ResolvePipe;
+    Rendering::ComputePipelineId m_CullPipeId{};
+    Rendering::ComputePipelineId m_RasterPipeId{};
+    Rendering::ComputePipelineId m_ResolvePipeId{};
     bool m_Initialized = false;
 };
 

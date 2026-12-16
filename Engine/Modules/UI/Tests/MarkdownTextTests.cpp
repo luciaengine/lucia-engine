@@ -7,8 +7,6 @@
 #include "IsolatedUIFixture.h"
 #include "UIRgTestHarness.h"
 
-#include "Input/InputSystem.h"
-#include "Input/KeyCodes.h"
 #include "Types/FormatNumber.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"

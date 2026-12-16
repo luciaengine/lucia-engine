@@ -46,8 +46,12 @@ struct ScreenSpaceReflectionsEffect
     // Reflections-in-reflections from the previous frame's composited color.
     // Off by default: on curved objects the screen-space bounce fetches the
     // camera-facing shading (bright, reprojection-softened) where the direct
-    // sample reads as a crisp mirror image — enable for flat mirror setups.
+    // Off for default flat mirrors; enable to bounce screen-space reflections.
     bool MultiBounce{false};
+    uint32 ReflectionMode{0u}; // 0 = ScreenSpace, 1 = RayTraced, 2 = Hybrid
+    float32 RtRoughnessCutoff{0.45f};
+    float32 RtMaxRayDistance{120.0f};
+    float32 RtRayBias{0.01f};
 };
 
 } // namespace GameEngine::Components

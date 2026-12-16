@@ -23,7 +23,6 @@ set(ENGINE_SOURCES
     Source/Assets/NavSurfaceAsset.cpp
     Source/Assets/DayCycleProfile.cpp
     Source/Assets/DayCycleTracks.cpp
-    Source/Assets/TimelineAsset.cpp
     Source/Assets/SceneAsset.cpp
     Source/Assets/CubeLutAsset.cpp
     Source/Assets/CubeLutColorSettings.cpp
@@ -72,6 +71,12 @@ set(ENGINE_SOURCES
     Source/Assets/ProjectLodReimport.cpp
     Source/Assets/ModelAssetSettings.cpp
     Source/Assets/MeshUVUnwrap.cpp
+    Source/Assets/MeshGeometryUtils.cpp
+    Source/Assets/ConvexDecomposition.cpp
+    Source/Assets/ExtendedImageDecoders.cpp
+    Source/Assets/ModelFormatImporters.cpp
+    Source/Assets/UsdImporter.cpp
+    Source/Assets/VectorMeshBuilder.cpp
     Source/Assets/BoneLOD/BoneLODAssetSettings.cpp
     Source/Assets/BoneLOD/ModelBoneLOD.cpp
     Source/Assets/BoneLOD/ModelAssetBoneLOD.cpp
@@ -213,6 +218,7 @@ set(ENGINE_SOURCES
 
     # LevelDesign runtime conversion bridge
     Source/Engine/LevelDesign/LevelMeshConversion.cpp
+    Source/Engine/GaussianSplatting/SplatSurfaceBaker.cpp
 
     # Engine-level UI integration helpers
     Source/Engine/UI/FontResolver.cpp
@@ -567,6 +573,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ProbeCaptureWorldPass.cpp
 	Source/Engine/Rendering/ContactShadowMap.cpp
 	Source/Engine/Rendering/PlanarReflectionMath.cpp
+	Source/Engine/Rendering/ContactShadowFeature.cpp
+	Source/Engine/Rendering/Systems/ContactShadowSystem.cpp
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.cpp
@@ -595,6 +603,9 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/AONode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/PathTracingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/LensDistortionNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/FidelityFXDofNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/MotionBlurNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/AutoExposureNode.cpp
@@ -697,6 +708,7 @@ target_include_directories(RenderServices PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Mod
 # GameConfig.h includes Physics/PhysicsTypes.h (PhysicsWorldSettings) for
 # RenderServices translation units that resolve ProjectSettingsFilePath.
 target_include_directories(RenderServices PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/Physics/Include)
+target_include_directories(RenderServices PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Modules/GaussianSplatting/Include)
 
 # Engine/Source holds the render services' private headers, included by their path under it, as for Engine.
 target_include_directories(RenderServices PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
@@ -1422,10 +1434,14 @@ set(GE_ENGINE_MODULES
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
     Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
-    Networking ProceduralMaterial LevelDesign PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
+    Networking ProceduralMaterial LevelDesign GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
+find_package(pugixml CONFIG QUIET)
+if(TARGET pugixml::pugixml)
+    target_link_libraries(Engine PRIVATE pugixml::pugixml)
+endif()
 foreach(_ge_mod IN LISTS GE_ENGINE_MODULES)
     # Splice each OBJECT module's .obj files into Engine via TARGET_OBJECTS so
     # the linker sees them at link time. (NOTE: CMake's __create_def for
@@ -2765,6 +2781,7 @@ endif()
                 Tests/OceanPlanarReflectionBlendTests.cpp
                 Tests/OceanShaderPackageTests.cpp
                 Tests/OceanSplineRasterTests.cpp
+                Tests/WaterRippleFeatureGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
                 Tests/AmbientLightSystemTests.cpp
                 Tests/IblShaderContractTests.cpp

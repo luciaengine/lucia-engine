@@ -29,7 +29,6 @@
 #include "Providers/CliSessionProvider.h"
 #include "Providers/IAgentProvider.h"
 
-#include "Core/Engine.h"
 #include "Editor/CaptureOutputDirectory.h"
 #include "Editor/EditorPaths.h"
 #include "Editor/Registries/EditorMarkupRequests.h"

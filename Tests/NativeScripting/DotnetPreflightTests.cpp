@@ -9,7 +9,6 @@
 #include "NativeScripting/SdkManifest.h"
 #include "TestTempDir.h"
 
-#include "TestTempDir.h"
 #include "Types/PathUtils.h"
 
 #include <gtest/gtest.h>

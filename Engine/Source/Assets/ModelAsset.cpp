@@ -1,4 +1,6 @@
 #include "Assets/ModelAsset.h"
+#include "Assets/ModelFormatImporters.h"
+#include "Assets/UsdImporter.h"
 #include "Assets/ClusterLOD/MeshletGeometry.h"
 
 #include "FoliageGeometry.h"
@@ -492,6 +494,7 @@ bool ModelAsset::LoadFromData(std::span<const uint8> data) {
     m_HasAnimations = false;
     m_AnimationNames.clear();
     m_EmbeddedClipGuids.clear();
+    m_MaterialVariants.clear();
 
     const String extension = LowerCaseExtension(GetPath());
 
@@ -536,6 +539,71 @@ bool ModelAsset::LoadFromData(std::span<const uint8> data) {
         case ModelFormat::BLEND:
             success = LoadFromBlendData(data, GetPath(), ResolveFbxLoaderOptions(GetPath()));
             break;
+        case ModelFormat::STL: {
+            m_Meshes.clear();
+            m_Materials.clear();
+            Mesh stlMesh{};
+            if (ParseStlMesh(data, stlMesh)) {
+                m_Meshes.push_back(std::move(stlMesh));
+                ImportedMaterialData mat{};
+                mat.Name = "DefaultMaterial";
+                mat.DiffuseColor[0] = mat.DiffuseColor[1] = mat.DiffuseColor[2] = 0.8f;
+                mat.DiffuseColor[3] = 1.0f;
+                m_Materials.push_back(std::move(mat));
+                success = true;
+            }
+            break;
+        }
+        case ModelFormat::PLY: {
+            m_Meshes.clear();
+            m_Materials.clear();
+            Mesh plyMesh{};
+            if (ParsePlyMesh(data, plyMesh)) {
+                m_Meshes.push_back(std::move(plyMesh));
+                ImportedMaterialData mat{};
+                mat.Name = "DefaultMaterial";
+                mat.DiffuseColor[0] = mat.DiffuseColor[1] = mat.DiffuseColor[2] = 0.8f;
+                mat.DiffuseColor[3] = 1.0f;
+                m_Materials.push_back(std::move(mat));
+                success = true;
+            }
+            break;
+        }
+        case ModelFormat::DAE: {
+            m_Meshes.clear();
+            m_Materials.clear();
+            std::vector<Mesh> daeMeshes;
+            if (ParseColladaMeshes(data, daeMeshes)) {
+                for (Mesh& dm : daeMeshes)
+                    m_Meshes.push_back(std::move(dm));
+                ImportedMaterialData mat{};
+                mat.Name = "DefaultMaterial";
+                mat.DiffuseColor[0] = mat.DiffuseColor[1] = mat.DiffuseColor[2] = 0.8f;
+                mat.DiffuseColor[3] = 1.0f;
+                m_Materials.push_back(std::move(mat));
+                success = true;
+            }
+            break;
+        }
+        case ModelFormat::USD: {
+            m_Meshes.clear();
+            m_Materials.clear();
+            std::vector<Mesh> usdMeshes;
+            std::string usdErr;
+            if (LoadUsdFromMemory(data, GetPath().string(), usdMeshes, &usdErr)) {
+                for (Mesh& um : usdMeshes)
+                    m_Meshes.push_back(std::move(um));
+                ImportedMaterialData mat{};
+                mat.Name = "DefaultMaterial";
+                mat.DiffuseColor[0] = mat.DiffuseColor[1] = mat.DiffuseColor[2] = 0.8f;
+                mat.DiffuseColor[3] = 1.0f;
+                m_Materials.push_back(std::move(mat));
+                success = true;
+            } else {
+                m_LoadFailure = String(usdErr);
+            }
+            break;
+        }
         default:
             m_LoadFailure = "the format '" + extension + "' is not a model format this engine reads";
             Logger::Log::Error("Unsupported model format: {}", extension);
@@ -1409,6 +1477,10 @@ ModelFormat ModelAsset::DetermineFormat(const String& extension) {
     if (extension == ".gltf") return ModelFormat::GLTF;
     if (extension == ".glb") return ModelFormat::GLB;
     if (extension == ".blend") return ModelFormat::BLEND;
+    if (extension == ".stl") return ModelFormat::STL;
+    if (extension == ".dae") return ModelFormat::DAE;
+    if (extension == ".ply") return ModelFormat::PLY;
+    if (extension == ".usd" || extension == ".usda" || extension == ".usdc" || extension == ".usdz") return ModelFormat::USD;
     return ModelFormat::Unknown;
 }
 

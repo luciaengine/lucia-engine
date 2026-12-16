@@ -32,6 +32,10 @@ using ShapeHandle = GenerationalVector::Handle;
 using ConstraintHandle = GenerationalVector::Handle;
 using MaterialHandle = GenerationalVector::Handle;
 using CharacterHandle = GenerationalVector::Handle;
+using VehicleHandle = GenerationalVector::Handle;
+using SoftBodyHandle = GenerationalVector::Handle;
+using RagdollHandle = GenerationalVector::Handle;
+using CableChainHandle = GenerationalVector::Handle;
 
 // Physics transform (no scale; scale is baked into shapes)
 struct Transform

@@ -8,11 +8,17 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace GameEngine
 {
+class FileWatcher;
 class UIManager;
+namespace Input
+{
+class InputSystem;
+}
 namespace Components
 {
 struct ThreeJsScene;
@@ -59,6 +65,10 @@ private:
     void TickRenderGraph(uint64_t windowId, UIManager* ui, Rendering::RenderGraph::RGFrame& frame);
     void ForwardInputToSession();
     void ReleaseForwardedInputs();
+    void EnsureScrollActionsRegistered(Input::InputSystem& input);
+    void SetScrollContextEnabled(bool enabled);
+    void StartEntryFileWatcher(const std::filesystem::path& entryScript);
+    void StopEntryFileWatcher();
     void ClearExternalViewportOverride();
     void AttachSceneMirrorIfNeeded();
     void SyncEditCameraToSession();
@@ -111,6 +121,18 @@ private:
     float m_PrevMouseX = 0.0f;
     float m_PrevMouseY = 0.0f;
     bool m_HasPrevMousePos = false;
+    bool m_ScrollContextRegistered = false;
+    std::chrono::steady_clock::time_point m_LastLeftClickTime{};
+    float m_LastLeftClickX = 0.0f;
+    float m_LastLeftClickY = 0.0f;
+    bool m_HasLastLeftClick = false;
+
+    std::unique_ptr<FileWatcher> m_EntryWatcher;
+    std::filesystem::path m_WatchedDir;
+    std::filesystem::path m_WatchedEntry;
+    std::mutex m_WatcherMutex;
+    bool m_PendingHotReload = false;
+    std::chrono::steady_clock::time_point m_HotReloadQueuedAt{};
 };
 
 } // namespace GameEngine::ThreeJsRuntime

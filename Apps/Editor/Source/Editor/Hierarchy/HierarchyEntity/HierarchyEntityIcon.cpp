@@ -38,7 +38,6 @@
 #include "UI/StyleProperties.h"
 #include "UI/UIManager.h"
 
-#include "AssetCore/Asset.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/MaterialAsset.h"

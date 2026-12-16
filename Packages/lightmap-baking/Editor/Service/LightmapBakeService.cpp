@@ -176,6 +176,12 @@ struct LightSnapshot
     Components::Light Light;
     Components::WorldTransform Transform;
 };
+struct RelightableReceiver
+{
+    uint64_t EntityId = 0;
+    fs::path IndirectPath;
+    ShadowLightmapBakeResult Bake;
+};
 struct BakeJob
 {
     std::string Id;
@@ -185,6 +191,7 @@ struct BakeJob
     std::vector<Snapshot> Meshes;
     std::vector<LightSnapshot> Lights;
     std::vector<std::pair<fs::path,fs::file_time_type>> EnvironmentStamps;
+    std::vector<RelightableReceiver> RelightableReceivers;
     std::atomic<bool> Cancel{false};
     std::atomic<uint32_t> Completed{0};
     std::atomic<float> Progress{0};
@@ -194,6 +201,26 @@ struct BakeJob
     json Result;
     bool Apply = true;
 };
+
+bool ParseRelightTint(const json& params, const char* tintKey, const char* scaleKey, glm::vec3& outTint)
+{
+    if (params.contains(tintKey))
+    {
+        const auto& v = params.at(tintKey);
+        if (!v.is_array() || v.size() != 3)
+            return false;
+        outTint = {v[0].get<float>(), v[1].get<float>(), v[2].get<float>()};
+        return std::isfinite(outTint.x) && std::isfinite(outTint.y) && std::isfinite(outTint.z);
+    }
+    if (params.contains(scaleKey))
+    {
+        const float s = params.at(scaleKey).get<float>();
+        if (!std::isfinite(s))
+            return false;
+        outTint = {s, s, s};
+    }
+    return true;
+}
 
 void ReleaseBakeInputs(BakeJob& job)
 {
@@ -416,6 +443,8 @@ json RunBake(const std::shared_ptr<BakeJob>& job, ShadowLightmapBakeOptions opti
             totalGpuRays+=result.GpuTracedRays; totalRays+=result.TracedRays;
             rows.push_back({{"entityId",mesh.Entity.Bits()},{"material",material.string()},{"shadow",shadow.string()},
                 {"indirect",result.IndirectRGB.empty()?"":indirect.string()},{"coveredTexels",result.CoveredTexels},{"tracedRays",result.TracedRays},{"gpuTracedRays",result.GpuTracedRays}});
+            if (options.BakeResponseLayers && !result.SkyBounceRGB.empty())
+                job->RelightableReceivers.push_back({mesh.Entity.Bits(), indirect, std::move(result)});
             ++job->Completed;
             job->Progress=float(job->Completed.load())/job->ReceiverCount;
         }
@@ -423,7 +452,10 @@ json RunBake(const std::shared_ptr<BakeJob>& job, ShadowLightmapBakeOptions opti
         json manifest{{"status","complete"},{"jobId",job->Id},{"receivers",rows},{"indirectSamples",options.IndirectSamples},
             {"acceleration",totalGpuRays==0?"cpu":totalGpuRays==totalRays?"gpu_ray_query":"gpu_and_cpu"},
             {"gpuTracedRays",totalGpuRays},{"tracedRays",totalRays},
-            {"bounces",options.IndirectBounces},{"width",options.Width},{"height",options.Height},{"denoised",options.Denoise && options.IndirectSamples>0}};
+            {"bounces",options.IndirectBounces},{"width",options.Width},{"height",options.Height},
+            {"denoised",options.Denoise && options.IndirectSamples>0},
+            {"relightable",!job->RelightableReceivers.empty()},
+            {"circuitCount",options.BounceLights.size()}};
         std::ofstream out(job->Root/"bake.json"); out << manifest.dump(2); out.close();
         if (!out) throw std::runtime_error("Could not write bake manifest.");
         return manifest;
@@ -520,6 +552,7 @@ json LightmapBakeService::Start(const json& p)
         options.Width = options.Height = unwrapResolution;
         options.IndirectSamples = p.value("giSamples",256u); options.IndirectBounces = p.value("bounces",2u);
         options.Denoise = p.value("denoise",true);
+        options.BakeResponseLayers = p.value("relightable",false);
         if (p.value("useGpu",true)) options.CreateRayTracer=CreateGpuLightmapRayTracer;
         options.RaysPerSample = p.value("shadowSamples",32u); options.Bias = p.value("bias",0.001f);
         options.Padding = unwrapPadding;
@@ -575,7 +608,9 @@ json LightmapBakeService::Start(const json& p)
                     l.Type==Components::LightType::Spot ? LightmapBounceLight::Type::Spot : LightmapBounceLight::Type::Point;
                 b.Position = PoseOrigin(t); b.Direction = PoseForward(t);
                 Components::ResolveLightColorIntensity(l,color,intensity); b.Radiance=glm::vec3(color[0],color[1],color[2])*intensity;
-                b.Range=l.Range; b.InnerAngle=l.InnerAngle; b.OuterAngle=l.OuterAngle; options.BounceLights.push_back(b);
+                b.Range=l.Range; b.InnerAngle=l.InnerAngle; b.OuterAngle=l.OuterAngle;
+                b.CircuitIndex=static_cast<uint32_t>(options.BounceLights.size());
+                options.BounceLights.push_back(b);
             });
         const float fadeStart=p.value("fadeStart",40.0f), fadeEnd=p.value("fadeEnd",50.0f);
         const std::string modeName=p.value("shadowMode",std::string("Overlay"));
@@ -684,6 +719,64 @@ json LightmapBakeService::Poll()
     }
     ReleaseBakeInputs(*job);
     return job->Result;
+}
+
+json LightmapBakeService::Relight(const json& p)
+{
+    try
+    {
+        if (m_CanBake && !m_CanBake()) return {{"error","Stop playback before relighting baked lightmaps."}};
+        auto job = m_Impl->Job;
+        if (!job || job->Future.valid() || job->RelightableReceivers.empty())
+            return {{"error","No completed relightable lightmap bake is available. Enable Relightable GI layers and bake first."}};
+        if (job->SceneVersion != m_SceneVersion)
+            return {{"error","Scene changed since the last relightable bake."}};
+
+        LightmapRelightWeights weights{};
+        if (!ParseRelightTint(p, "skyTint", "skyScale", weights.SkyTint) ||
+            !ParseRelightTint(p, "directionalTint", "sunScale", weights.DirectionalTint) ||
+            !ParseRelightTint(p, "emissiveTint", "emissiveScale", weights.EmissiveTint) ||
+            !ParseRelightTint(p, "defaultCircuitTint", "circuitScale", weights.DefaultCircuitTint))
+            return {{"error","Relight weights must be finite numbers or 3-element RGB arrays."}};
+
+        if (p.contains("circuits") && p.at("circuits").is_array())
+        {
+            for (const auto& entry : p.at("circuits"))
+            {
+                const uint32_t circuitId = entry.at("circuit").get<uint32_t>();
+                glm::vec3 tint{1.0f};
+                if (!ParseRelightTint(entry, "tint", "scale", tint))
+                    return {{"error","Invalid per-circuit relight tint."}};
+                weights.CircuitTints.emplace_back(circuitId, tint);
+            }
+        }
+
+        auto& assets = EngineCore::GetInstance().GetAssetManager();
+        uint32_t updated = 0;
+        std::vector<float> composed;
+        for (const auto& rec : job->RelightableReceivers)
+        {
+            if (!ComposeLightmapResponses(rec.Bake, weights, composed))
+                return {{"error","Failed to compose relightable GI response layers."}};
+            const fs::path tmpPath = rec.IndirectPath.string() + ".tmp";
+            if (!stbi_write_hdr(tmpPath.string().c_str(), static_cast<int>(rec.Bake.Width),
+                                static_cast<int>(rec.Bake.Height), 3, composed.data()))
+                return {{"error","Could not write relighted HDR indirect lightmap."}};
+            fs::rename(tmpPath, rec.IndirectPath);
+            const GUID guid = assets.GetRegistry().GetAssetGUID(rec.IndirectPath);
+            if (!guid.IsNull())
+                assets.RequestAsyncReload(guid);
+            ++updated;
+        }
+        return {{"ok",true},{"relighted",updated}};
+    }
+    catch (const std::exception& e) { return {{"error",e.what()}}; }
+}
+
+bool LightmapBakeService::HasRelightableBake() const
+{
+    auto job = m_Impl->Job;
+    return job && !job->Future.valid() && job->SceneVersion == m_SceneVersion && !job->RelightableReceivers.empty();
 }
 
 void LightmapBakeService::Cancel()

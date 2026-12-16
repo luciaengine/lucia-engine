@@ -34,6 +34,7 @@
 #include "Types/ParseNumber.h"
 #include "Logger/Logger.h"
 #include "ECSModules/Rendering/Systems/ReflectionProbeSystem.h"
+#include "ECSModules/Rendering/Systems/ContactShadowSystem.h"
 #include "ECSModules/Rendering/Systems/PlanarReflectionSystem.h"
 #include "Engine/Rendering/FarRepresentation/FarPlacementSystem.h"
 
@@ -230,6 +231,7 @@ void AddRenderingSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, RenderS
     // feature that UploadEnvData reads later during record.
     schedule.Add<AmbientLightSystem>(kAmbientLight, SystemPhase::Camera, 4, {kReflectionProbe}, renderServices);
     schedule.Add<PlanarReflectionSystem>("PlanarReflection", SystemPhase::Camera, 5, {kAmbientLight}, renderServices);
+    schedule.Add<ContactShadowSystem>("ContactShadow", SystemPhase::Camera, 5, {kCamera}, renderServices);
     // DDGI volume extraction: needs WorldTransform (post-hierarchy, so
     // {kCamera} suffices — the same dependency SkyEnvironmentSystem uses)
     // but touches no IBL feature state, so it carries no ordering edge to
