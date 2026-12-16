@@ -649,20 +649,7 @@ void SkyRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDecl
                             return;
                         const auto pipeline =
                             passCtx.GetOrCreatePipelineVariant(rendererPtr->EnsureMilkyWayBakeId(*dev));
-                        if (!pipeline.IsValid())
-                            return;
-                        const auto ds = dev->CreateDescriptorSet(rendererPtr->GetMilkyWayBakeSetDesc());
-                        if (!ds.IsValid())
-                            return;
-                        constexpr uint32_t kGroupSize = 8u;
-                        dev->UpdateStorageImageBinding(
-                            ds, rendererPtr->GetBindingSlots().MilkyWayBake.Out, passCtx.GetTexture(milkyWay));
-                        cmd->SetPipeline(pipeline);
-                        cmd->BindDescriptorSet(0, ds, pipeline);
-                        cmd->Dispatch((Rendering::SkyRenderer::kMilkyWayMapWidth + kGroupSize - 1u) / kGroupSize,
-                                      (Rendering::SkyRenderer::kMilkyWayMapHeight + kGroupSize - 1u) / kGroupSize,
-                                      1u);
-                        rendererPtr->MarkMilkyWayBaked();
+                        rendererPtr->RecordMilkyWayBake(*cmd, pipeline, passCtx.GetTexture(milkyWay));
                     });
             }
         }

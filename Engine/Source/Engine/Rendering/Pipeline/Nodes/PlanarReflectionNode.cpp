@@ -479,4 +479,34 @@ void PlanarReflectionNode::DeclareForView(ViewDeclare& d)
     d.PublishTexture(m_Output, input);
     if (mask.IsValid()) d.PublishTexture(Names::View::PlanarReflectionMask, mask);
 }
+
+void PlanarReflectionNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    LoadShader(device);
+    const auto* feature = ahead.Services.GetFeature<PlanarReflectionFeature>();
+    if (!feature || !m_Pipeline.IsValid() || !m_Sampler.IsValid())
+        return;
+    const auto planes = feature->GetPlanes(ahead.View);
+    if (planes.empty())
+        return;
+    device->RequestComputePipeline(m_Pipeline);
+    if (m_VisibilityPipeline.IsValid())
+        device->RequestComputePipeline(m_VisibilityPipeline);
+    if (m_DemandPipeline.IsValid())
+        device->RequestComputePipeline(m_DemandPipeline);
+    if (m_BlurPipeline.IsValid())
+    {
+        for (const auto& plane : planes)
+        {
+            if (PlanarReflectionBlurSigma(plane.Settings.MaxRoughness, plane.Settings.ResolutionScale) > 0.0f)
+            {
+                device->RequestComputePipeline(m_BlurPipeline);
+                break;
+            }
+        }
+    }
+}
 }

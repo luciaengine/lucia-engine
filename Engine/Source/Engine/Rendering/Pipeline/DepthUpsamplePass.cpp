@@ -74,6 +74,19 @@ bool DepthUpsamplePass::EnsureLoaded(IDevice* device, bool multisampledSource)
     return true;
 }
 
+void DepthUpsamplePass::RequestPipelineAhead(IDevice& device, bool multisampledSource, TextureFormat depthFormat)
+{
+    if (!EnsureLoaded(&device, multisampledSource) || depthFormat == TextureFormat{})
+        return;
+    const Variant& variant = multisampledSource ? m_Multisampled : m_SingleSample;
+    if (!variant.PipelineId.IsValid())
+        return;
+    PipelineFormatKey key{};
+    key.DepthFormat = depthFormat;
+    key.RasterizationSamples = 1u;
+    device.RequestGraphicsPipeline(variant.PipelineId, key);
+}
+
 void DepthUpsamplePass::Declare(RenderGraph::RGFrame& frame,
                                 RenderGraph::RGTexture internalDepth,
                                 RenderGraph::RGTexture outputDepth, uint32_t outWidth,

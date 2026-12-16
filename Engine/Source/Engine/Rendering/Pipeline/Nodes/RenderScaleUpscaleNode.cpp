@@ -245,4 +245,18 @@ void RenderScaleUpscaleNode::DeclareForView(ViewDeclare& d)
                             outW, outH, d.PassName("RenderScaleDepthUpsample"));
 }
 
+void RenderScaleUpscaleNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused || ahead.OutputWidth == 0 || ahead.OutputHeight == 0 ||
+        ahead.RenderWidth == 0 || ahead.RenderHeight == 0 ||
+        (ahead.OutputWidth == ahead.RenderWidth && ahead.OutputHeight == ahead.RenderHeight))
+        return;
+    if (!LoadShaders(device))
+        return;
+    if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
+        device->RequestGraphicsPipeline(m_UpscalePipelineId, *key);
+    m_DepthUpsample.RequestPipelineAhead(*device, false, ahead.DepthFormat());
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

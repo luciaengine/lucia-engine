@@ -361,6 +361,8 @@ class DDGIProbeFeature final : public IRenderFeature
                                              uint32_t renderWidth, uint32_t renderHeight);
     // Requests the resolve and active Contact GI pipelines ahead of their first record.
     void RequestGlossyResolvePipelinesAhead();
+    // Requests compilation of the active probe-field compute pipelines ahead of their first record.
+    void RequestProbePipelinesAhead();
 
     bool IsContactGIActive() const
     {

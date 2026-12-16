@@ -222,4 +222,16 @@ void LensDistortionNode::DeclareForView(ViewDeclare& d)
     d.PublishTexture(m_OutputKey, output);
 }
 
+void LensDistortionNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused || !HasNonTrivialDistortion(m_Params))
+        return;
+    EnsureResources(device);
+    if (!m_Pipeline.IsValid())
+        return;
+    if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey))
+        device->RequestGraphicsPipeline(m_Pipeline, *key);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

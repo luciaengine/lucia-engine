@@ -54,6 +54,7 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     // The camera's viewport inside the render target, in target UV. A
     // letterboxed view rasterizes the world into a sub-rectangle of a

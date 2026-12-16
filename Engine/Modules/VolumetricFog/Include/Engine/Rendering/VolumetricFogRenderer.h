@@ -13,6 +13,8 @@
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 
+#include <optional>
+
 namespace GameEngine::Engine::Renderer::Pipeline
 {
 struct ViewDeclare;
@@ -59,6 +61,9 @@ class VolumetricFogRenderer final : public IRenderFeature
     void DeclareForView(Pipeline::ViewDeclare& d,
                         ::GameEngine::Rendering::RenderGraph::RGTexture sceneColor,
                         ::GameEngine::Rendering::RenderGraph::RGTexture depth);
+    void RequestPipelinesAhead(::GameEngine::Rendering::IDevice& device,
+                               const VolumetricFogSettings& settings,
+                               const std::optional<::GameEngine::Rendering::PipelineFormatKey>& compositeKey);
 
   private:
     // The device rebuild tests read the atlas handles and each view's history through

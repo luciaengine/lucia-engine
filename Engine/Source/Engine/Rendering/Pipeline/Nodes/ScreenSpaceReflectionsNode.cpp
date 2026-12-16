@@ -230,6 +230,27 @@ void ScreenSpaceReflectionsNode::DeclareForView(ViewDeclare& d)
         m_ViewHistory.Erase(static_cast<uint32_t>(d.View.id));
 }
 
+void ScreenSpaceReflectionsNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    LoadShaders(device);
+    const PostProcessSettings settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsSSSRActive() || !m_ShadersLoaded || ahead.View.worldPaused ||
+        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    for (size_t i = 0; i < ProgramCount; ++i)
+        if (m_Programs[i].Pipeline.IsValid())
+            device->RequestComputePipeline(m_Programs[i].Pipeline);
+    m_TraceDepthResolve.RequestPipelinesAhead(ahead);
+    m_TracePyramid.RequestBuildPipelines(*device, ahead.RenderWidth, ahead.RenderHeight);
+    if (SelectReflectionMode(settings, device) != Rendering::ReflectionMode::ScreenSpace &&
+        m_RtReflPipeline.IsValid())
+        device->RequestComputePipeline(m_RtReflPipeline);
+}
+
 bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
 {
     const RenderGraph::RGTexture input = d.ResolveTexture(m_InputKey);

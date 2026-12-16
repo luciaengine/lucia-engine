@@ -219,6 +219,14 @@ ShadowReceiverReduce::Setup ShadowReceiverReduce::MakeSetup(const CameraData& ca
     return setup;
 }
 
+void ShadowReceiverReduce::RequestPipelineAhead(IDevice& device, bool multisampled)
+{
+    EnsureResources(&device);
+    const ReducePipeline& pipeline = multisampled ? m_Multisampled : m_SingleSample;
+    if (pipeline.Id.IsValid())
+        device.RequestComputePipeline(pipeline.Id);
+}
+
 void ShadowReceiverReduce::DeclareForView(ViewDeclare& d, ShadowMapRenderFeature& feature,
                                           const CameraData& camera, float nearPlane,
                                           float farPlane, bool orthographic,

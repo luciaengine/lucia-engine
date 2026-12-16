@@ -55,8 +55,7 @@ bool IBLGenNode::Initialize(std::string nodeId, std::string /*nodeJson*/, std::s
     return true;
 }
 
-void IBLGenNode::ScheduleBrdfLutBake(RenderGraph::RGFrame& frame, IDevice& device,
-                                     Engine::Renderer::ImageBasedLightingFeature& feature)
+bool IBLGenNode::EnsureBrdfPipeline(IDevice& device)
 {
     // Intern the BRDF LUT compute pipeline once (set 0, binding 0 = storage image).
     if (!m_BrdfPipelineId.IsValid() && !m_BrdfShaderTried)
@@ -73,7 +72,13 @@ void IBLGenNode::ScheduleBrdfLutBake(RenderGraph::RGFrame& frame, IDevice& devic
             m_BrdfPipelineId = device.InternComputePipeline(cd);
         }
     }
-    if (!m_BrdfPipelineId.IsValid())
+    return m_BrdfPipelineId.IsValid();
+}
+
+void IBLGenNode::ScheduleBrdfLutBake(RenderGraph::RGFrame& frame, IDevice& device,
+                                     Engine::Renderer::ImageBasedLightingFeature& feature)
+{
+    if (!EnsureBrdfPipeline(device))
         return;
     // Environment-independent: bakes exactly once. The dirty gate AT DECLARATION
     // replaces the old activation predicate — not declaring is not running.
@@ -175,6 +180,18 @@ void IBLGenNode::Declare(RenderPipelineInstance& /*instance*/, const PipelineDec
     // On a sphere both sky light variants are warmed, so the frame a view switches compiles nothing.
     const bool sphere = feature.GetSkyLightWorld() == SkyLightWorld::Sphere;
     ctx.Services.Materials().Variants().SetTwinRule(sphere ? kSkyLightTwins : PipelineVariantCache::TwinRule{});
+}
+
+void IBLGenNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    const auto* feature = ahead.Services.GetFeature<ImageBasedLightingFeature>();
+    if (!feature || !feature->IsInitialized() || feature->IsBrdfLutBaked())
+        return;
+    if (EnsureBrdfPipeline(*device))
+        device->RequestComputePipeline(m_BrdfPipelineId);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

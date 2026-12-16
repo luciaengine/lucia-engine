@@ -284,6 +284,23 @@ TextureHandle SkyRenderer::EnsureMoonFullTexture()
     return m_MoonFullTexture;
 }
 
+bool SkyRenderer::RecordMilkyWayBake(CommandList& cmd, PipelineHandle pipeline, TextureHandle targetTex)
+{
+    if (!m_Device || !pipeline.IsValid() || !targetTex.IsValid() || m_MilkyWayBakeSetDesc.layout.bindings.empty())
+        return false;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(m_MilkyWayBakeSetDesc);
+    if (!ds.IsValid())
+        return false;
+    constexpr uint32_t kGroupSize = 8u;
+    m_Device->UpdateStorageImageBinding(ds, m_Bindings.MilkyWayBake.Out, targetTex);
+    cmd.SetPipeline(pipeline);
+    cmd.BindDescriptorSet(0, ds, pipeline);
+    cmd.Dispatch((kMilkyWayMapWidth + kGroupSize - 1u) / kGroupSize,
+                 (kMilkyWayMapHeight + kGroupSize - 1u) / kGroupSize, 1u);
+    m_MilkyWayBaked = true;
+    return true;
+}
+
 TextureHandle SkyRenderer::EnsureMilkyWayTexture()
 {
     if (!m_Device)
@@ -291,32 +308,27 @@ TextureHandle SkyRenderer::EnsureMilkyWayTexture()
     if (m_MilkyWayBaked && m_MilkyWayTexture.IsValid())
         return m_MilkyWayTexture;
 
-    constexpr uint32_t kGroupSize = 8;
-
     const ComputePipelineId bakeId = m_HasMilkyWayBake ? EnsureMilkyWayBakeId(*m_Device) : ComputePipelineId{};
     const PipelineHandle bakePipeline =
         bakeId.IsValid() ? m_Device->GetOrCreateComputePipeline(bakeId) : PipelineHandle{};
     if (m_MilkyWayTexture.IsValid() && bakePipeline.IsValid() &&
         !m_MilkyWayBakeSetDesc.layout.bindings.empty())
     {
-        const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(m_MilkyWayBakeSetDesc);
         auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
-        if (ds.IsValid() && cl)
+        if (cl)
         {
-            m_Device->UpdateStorageImageBinding(ds, m_Bindings.MilkyWayBake.Out, m_MilkyWayTexture);
             cl->Begin();
             cl->Barrier(ResourceBarrier::CreateTextureBarrier(
                 m_MilkyWayTexture, ResourceState::Undefined, ResourceState::UnorderedAccess));
-            cl->SetPipeline(bakePipeline);
-            cl->BindDescriptorSet(0, ds, bakePipeline);
-            cl->Dispatch((kMilkyWayMapWidth + kGroupSize - 1u) / kGroupSize,
-                         (kMilkyWayMapHeight + kGroupSize - 1u) / kGroupSize, 1u);
+            const bool recorded = RecordMilkyWayBake(*cl, bakePipeline, m_MilkyWayTexture);
             cl->Barrier(ResourceBarrier::CreateTextureBarrier(
                 m_MilkyWayTexture, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
             cl->End();
-            m_Device->ExecuteCommandLists({cl.get()});
-            m_MilkyWayBaked = true;
-            return m_MilkyWayTexture;
+            if (recorded)
+            {
+                m_Device->ExecuteCommandLists({cl.get()});
+                return m_MilkyWayTexture;
+            }
         }
     }
 

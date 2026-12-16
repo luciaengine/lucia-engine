@@ -42,6 +42,7 @@ class RenderScaleUpscaleNode final : public IRenderPipelineNode
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     bool LoadShaders(::GameEngine::Rendering::IDevice* device);

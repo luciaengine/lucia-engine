@@ -579,7 +579,8 @@ void AONode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const auto* contactFeature = ahead.Services.GetFeature<ContactShadowFeature>();
     if (contactFeature && contactFeature->HasReceiver(ahead.View.worldId) && m_ContactShadowShader.Pipeline.IsValid())
         device->RequestComputePipeline(m_ContactShadowShader.Pipeline);
-    if (!ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId).IsAOActive())
+    const auto settings = ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsAOActive())
         return;
     const auto quality = GetGtaoQualitySettings(m_Quality);
     for (size_t i = 0; i < StageCount; ++i)
@@ -588,6 +589,8 @@ void AONode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     for (size_t i = 0; i < StageCount; ++i)
         if (DispatchesStage(i, quality))
             device->RequestComputePipeline(m_Shaders[i].Pipeline);
+    if (SelectMode(settings, device) == EffectiveAOMode::RayTraced && m_RtaoPipeline.IsValid())
+        device->RequestComputePipeline(m_RtaoPipeline);
 }
 
 void AONode::LoadShaders(IDevice* device)

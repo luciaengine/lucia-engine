@@ -250,4 +250,18 @@ void MotionBlurNode::LoadShader(IDevice* device)
         m_PointSampler = device->CreateSampler(SamplerDesc::PointClamp("MotionBlur.PointClamp"));
 }
 
+void MotionBlurNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    const PostProcessSettings settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsMotionBlurActive())
+        return;
+    LoadShader(device);
+    if (m_Pipeline.IsValid())
+        device->RequestComputePipeline(m_Pipeline);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

@@ -57,6 +57,7 @@ class ShadowReceiverReduce
                         const Rendering::CameraData& camera, float nearPlane, float farPlane,
                         bool orthographic, const Mathematics::Vector3& lightDirection,
                         float maxShadowDistance);
+    void RequestPipelineAhead(Rendering::IDevice& device, bool multisampled);
 
     // Uniform block of the reduce (ReceiverReduceParams, std140).
     struct ParamsGPU

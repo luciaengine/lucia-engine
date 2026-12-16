@@ -389,4 +389,21 @@ void FidelityFXDofNode::LoadShaders(IDevice* device)
             SamplerDesc::MaterialLinearClamp("FidelityFXDoF.LinearClamp"));
 }
 
+void FidelityFXDofNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused || !ahead.Services.IsPackageAvailable(m_RequiredPackage))
+        return;
+    const PostProcessSettings settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsDofActive())
+        return;
+    LoadShaders(device);
+    for (const ComputeStage& stage : m_Stages)
+        if (!stage.Pipeline.IsValid())
+            return;
+    for (const ComputeStage& stage : m_Stages)
+        device->RequestComputePipeline(stage.Pipeline);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

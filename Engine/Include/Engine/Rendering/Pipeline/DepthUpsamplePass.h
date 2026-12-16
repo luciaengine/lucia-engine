@@ -29,6 +29,8 @@ public:
     // False means the shader package is not staged yet — retry next frame.
     bool EnsureLoaded(::GameEngine::Rendering::IDevice* device, bool multisampledSource = false);
     bool IsLoaded() const { return m_SingleSample.PipelineId.IsValid(); }
+    void RequestPipelineAhead(::GameEngine::Rendering::IDevice& device, bool multisampledSource,
+                              ::GameEngine::Rendering::TextureFormat depthFormat);
 
     // Declares one pass writing every pixel of `outputDepth` from `internalDepth`. A source whose
     // graph description has more than one sample is read at sample 0 (same extent as the output);

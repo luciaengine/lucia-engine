@@ -3150,6 +3150,47 @@ bool DDGIProbeFeature::TickHardwareLane(Rendering::RenderGraph::RGFrame& frame, 
     return true;
 }
 
+void DDGIProbeFeature::RequestProbePipelinesAhead()
+{
+    if (!m_Device || !m_GpuScene || !m_Volume.Enabled)
+        return;
+    LoadKernelsIfNeeded();
+    const char* envForceSw = std::getenv("GE_DDGI_FORCE_SOFTWARE");
+    const bool forceSoftware = envForceSw && envForceSw[0] != '\0' && envForceSw[0] != '0';
+    const bool useHardware = m_SceneAS && m_Device->GetCapabilities().supportsRayQuery && !forceSoftware &&
+                             !m_HardwareLaneFailed.load(std::memory_order_acquire);
+    const Rendering::ComputePipelineId common[] = {
+        m_Clear.PipelineId, m_Blend.PipelineId, m_Upload.PipelineId, m_MapBlit.PipelineId,
+        m_Variability.PipelineId, m_RoughBlend.PipelineId, m_RoughUpload.PipelineId,
+        m_GlossyBlend.PipelineId, m_GlossyUpload.PipelineId};
+    for (const Rendering::ComputePipelineId id : common)
+        if (id.IsValid())
+            m_Device->RequestComputePipeline(id);
+    if (m_Volume.DepthResolution == Components::DDGIDepthResolution::Fine)
+    {
+        if (m_DepthBlend.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_DepthBlend.PipelineId);
+        if (m_DepthUpload.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_DepthUpload.PipelineId);
+    }
+    if (useHardware)
+    {
+        if (m_Classify.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_Classify.PipelineId);
+        if (m_TraceHw.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_TraceHw.PipelineId);
+    }
+    else
+    {
+        if (m_ClassifySw.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_ClassifySw.PipelineId);
+        if (m_TraceSw.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_TraceSw.PipelineId);
+        if (m_SwRefit.PipelineId.IsValid())
+            m_Device->RequestComputePipeline(m_SwRefit.PipelineId);
+    }
+}
+
 void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
                                float deltaTimeSeconds, bool anyBlasBecameReady)
 {

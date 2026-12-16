@@ -23,6 +23,7 @@ class LensDistortionNode final : public IRenderPipelineNode
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     void SetOverrideParams(const Rendering::LensDistortionParams& params) { m_Params = params; }
     const Rendering::LensDistortionParams& GetParams() const { return m_Params; }

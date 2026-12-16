@@ -16799,6 +16799,7 @@ struct PausedNodePass
     std::string Id;
     std::string Type;
     std::string Json;
+    bool PerView = true;
 };
 
 // A one-view blueprint. With `SubmitLight`, each frame submits one light to the view's world.
@@ -16838,6 +16839,10 @@ struct PausedNodeViewSetup
     ColorLinear ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
     // Installs a default perspective camera on the view without requiring Sky or OcclusionCull.
     bool SetDefaultCamera = false;
+    // Configures per-view anti-aliasing mode when set.
+    std::optional<AntiAliasingMode> AntiAliasing;
+    // Ensures DDGIProbeFeature and applies this volume before Declare when set.
+    std::optional<DDGIVolumeDesc> DDGIVolume;
 };
 
 // True when `device` holds a built compute pipeline with one of the debug names in `names`, which
@@ -16956,7 +16961,15 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
     rs.Views().SetViewWorldPaused(viewId, !setup.LiveFromBoot);
     if (setup.PostProcess)
         rs.Views().SetViewPostProcessOverride(viewId, *setup.PostProcess);
+    if (setup.AntiAliasing)
+        rs.Views().SetViewAntiAliasing(viewId, *setup.AntiAliasing != AntiAliasingMode::Off, *setup.AntiAliasing, 8u);
     rs.Views().SetViewRenderScale(viewId, setup.RenderScale);
+    if (setup.DDGIVolume)
+    {
+        auto& ddgi = rs.EnsureFeature<DDGIProbeFeature>();
+        EXPECT_TRUE(ddgi.Initialize(device, nullptr, rs.GetGPUScene(), &rs.GetMeshGPURegistry(), &rs.Materials()));
+        ddgi.SetActiveVolume(*setup.DDGIVolume);
+    }
     PausedOcclusionScene occlusion;
     if (setup.OcclusionCull)
         occlusion.Set(rs, camId, viewId, setup.FrustumStrategy, setup.EmptyScene);
@@ -16987,7 +17000,7 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
         RenderPipelineBlueprint::Pass p;
         p.id = pass.Id;
         p.type = pass.Type;
-        p.perView = true;
+        p.perView = pass.PerView;
         p.passJson = pass.Json;
         bp.passes.push_back(p);
     }
@@ -18720,6 +18733,276 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithDDGIContactGIAsksForItsResolveAndC
         rs.Shutdown();
     }
     device->Shutdown();
+}
+
+// A live view with SMAA active asks for all three SMAA compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithSmaaAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back({"Smaa", "Smaa", R"({"id":"Smaa","type":"Smaa","input":"View.Color","output":"LDRSmaa"})"});
+    setup.Resources.push_back(
+        {"LDRSmaa",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.OutputRefs.push_back("LDRSmaa");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+    EXPECT_EQ(off->Blocking, 0u);
+
+    setup.AntiAliasing = AntiAliasingMode::SMAA;
+    const std::optional<PausedViewBuilds> smaa = RunPausedNodeView(setup);
+    ASSERT_TRUE(smaa);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(smaa->Blocking));
+    EXPECT_GE(smaa->HeldAtDeclare, 3u) << "SMAA must ask for Edges, Weights, and Blend at declare";
+    EXPECT_EQ(smaa->Blocking, 0u) << "SMAA record waited on a pipeline that was not asked for";
+}
+
+// A live view with TemporalFXAA active asks for its edge and temporal resolve pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithTemporalFxaaAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"Fxaa", "TemporalFxaa", R"({"id":"Fxaa","type":"TemporalFxaa","input":"View.Color","output":"LDRFxaa"})"});
+    setup.Resources.push_back(
+        {"LDRFxaa",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.OutputRefs.push_back("LDRFxaa");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->Blocking, 0u);
+
+    setup.AntiAliasing = AntiAliasingMode::TemporalFXAA;
+    const std::optional<PausedViewBuilds> fxaa = RunPausedNodeView(setup);
+    ASSERT_TRUE(fxaa);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(fxaa->Blocking));
+    EXPECT_GT(fxaa->HeldAtDeclare, off->HeldAtDeclare) << "TemporalFXAA must ask for FXAA and FXAAResolve at declare";
+    const bool requestedFxaaStage =
+        std::ranges::find(fxaa->BuiltAtDeclare, "FXAA") != fxaa->BuiltAtDeclare.end() ||
+        std::ranges::find(fxaa->BuiltAtDeclare, "FXAAQuality") != fxaa->BuiltAtDeclare.end();
+    EXPECT_TRUE(requestedFxaaStage) << "the declare asked for: " << Joined(fxaa->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(fxaa->BuiltAtDeclare, "FXAAResolve"), fxaa->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(fxaa->BuiltAtDeclare);
+    EXPECT_EQ(fxaa->Blocking, 0u) << "TemporalFXAA record waited on a pipeline that was not asked for";
+}
+
+// A live view with MotionBlur active asks for its compute pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithMotionBlurAsksForItsComputePipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"MotionBlur", "MotionBlur", R"({"id":"MotionBlur","type":"MotionBlur","input":"View.Color","depth":"View.Depth","output":"HDRMotion"})"});
+    setup.Resources.push_back(
+        {"HDRMotion",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.OutputRefs.push_back("HDRMotion");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->Blocking, 0u);
+
+    PostProcessSettings pp{};
+    pp.MotionBlurIntensity = 0.75f;
+    setup.PostProcess = pp;
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "MotionBlur"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_EQ(active->Blocking, 0u) << "MotionBlur record waited on a pipeline that was not asked for";
+}
+
+// A live view with TemporalAA active asks for its resolve pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithTemporalAAAsksForItsResolvePipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"Taa", "TemporalAA", R"({"id":"Taa","type":"TemporalAA","input":"View.Color","output":"HDRTaa"})"});
+    setup.Resources.push_back(
+        {"HDRTaa",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.OutputRefs.push_back("HDRTaa");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->Blocking, 0u);
+
+    setup.AntiAliasing = AntiAliasingMode::TAA;
+    const std::optional<PausedViewBuilds> taa = RunPausedNodeView(setup);
+    ASSERT_TRUE(taa);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(taa->Blocking));
+    EXPECT_GT(taa->HeldAtDeclare, off->HeldAtDeclare);
+    EXPECT_NE(std::ranges::find(taa->BuiltAtDeclare, "TAAResolve"), taa->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(taa->BuiltAtDeclare);
+    EXPECT_EQ(taa->Blocking, 0u) << "TemporalAA record waited on a pipeline that was not asked for";
+}
+
+// A live view with VolumetricFog enabled asks for its fog compute and composite pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithVolumetricFogAsksForItsPipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.SubmitLight = true;
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"Fog", "VolumetricFog", R"({"id":"Fog","type":"VolumetricFog","output":"View.Color"})"});
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->Blocking, 0u);
+
+    PostProcessSettings pp{};
+    pp.VolumetricFogIntensity = 1.0f;
+    pp.VolumetricFogDensity = 0.02f;
+    setup.PostProcess = pp;
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, off->HeldAtDeclare + 5u)
+        << "VolumetricFog must ask for its compute + composite pipelines at declare";
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "VolumetricFog.Media"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_EQ(active->Blocking, 0u) << "VolumetricFog record waited on a pipeline that was not asked for";
+}
+
+// A live view with LensDistortion enabled asks for its draw pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithLensDistortionAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back(
+        {"LensDistortion", "LensDistortion",
+         R"({"id":"LensDistortion","type":"LensDistortion","input":"View.Color","output":"LDRDistort","enabled":false})"});
+    setup.Resources.push_back(
+        {"LDRDistort",
+         R"({"kind":"texture","scope":"perView","format":"R8G8B8A8_UNORM","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource"]})"});
+    setup.OutputRefs.push_back("LDRDistort");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    setup.Passes[0].Json =
+        R"({"id":"LensDistortion","type":"LensDistortion","input":"View.Color","output":"LDRDistort","enabled":true,"k1":0.15})";
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u) << "LensDistortion must ask for its draw pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "LensDistortion record waited on a pipeline that was not asked for";
+}
+
+// A frame-scope IBLGen node asks for its BRDF LUT bake pipeline during declare before its first record.
+TEST(RenderPipelineDeclareTests, ALiveViewWithIBLGenAsksForItsBrdfLutPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back({"IBLGen", "IBLGen", R"({"id":"IBLGen","type":"IBLGen"})", /*PerView=*/false});
+    const std::optional<PausedViewBuilds> builds = RunPausedNodeView(setup);
+    if (!builds)
+        GTEST_SKIP() << "No Vulkan device available";
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(builds->Blocking));
+    EXPECT_NE(std::ranges::find(builds->BuiltAtDeclare, "IBL_BrdfLut"), builds->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(builds->BuiltAtDeclare);
+    EXPECT_EQ(builds->Blocking, 0u) << "IBL BRDF LUT record waited on a pipeline that was not asked for";
+}
+
+// A frame-scope DDGIGen node with an active volume asks for its probe compute pipelines when
+// RequestPipelinesAhead runs, and asks for none while the volume is disabled.
+TEST(RenderPipelineDeclareTests, ALiveViewWithDDGIProbePassAsksForItsProbePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back({"DDGI", "DDGIGen", R"({"id":"DDGI","type":"DDGIGen"})", /*PerView=*/false});
+
+    const std::optional<PausedViewBuilds> inactive = RunPausedNodeView(setup);
+    if (!inactive)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(inactive->HeldAtDeclare, 0u);
+
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    ASSERT_TRUE(device);
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& ddgi = rs.EnsureFeature<DDGIProbeFeature>();
+        ASSERT_TRUE(ddgi.Initialize(device.get(), nullptr, rs.GetGPUScene(), &rs.GetMeshGPURegistry(),
+                                    &rs.Materials()));
+        DDGIVolumeDesc volume{};
+        volume.Enabled = true;
+        volume.WorldId = 0u;
+        ddgi.SetActiveVolume(volume);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        const std::set<std::string> warmBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        ddgi.RequestProbePipelinesAhead();
+        const size_t scheduled = held.RunAll();
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        std::vector<std::string> builtAtRequest;
+        for (const std::string& name : warmAfter)
+            if (!warmBefore.contains(name))
+                builtAtRequest.push_back(name);
+        EXPECT_GE(scheduled, 7u);
+        for (const char* expectedName : {"DDGI.Clear", "DDGI.Blend", "DDGI.Upload", "DDGI.MapBlit"})
+        {
+            EXPECT_NE(std::ranges::find(builtAtRequest, expectedName), builtAtRequest.end())
+                << "missing " << expectedName << "; built: " << Joined(builtAtRequest);
+        }
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// A live view with ScreenSpaceReflections active asks for its SSSR compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithScreenSpaceReflectionsAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back(
+        {"Sssr", "ScreenSpaceReflections",
+         R"({"id":"Sssr","type":"ScreenSpaceReflections","input":"View.Color","output":"HDRSSSR"})"});
+    setup.Resources.push_back(
+        {"HDRSSSR",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.OutputRefs.push_back("HDRSSSR");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    PostProcessSettings pp{};
+    pp.SSSRIntensity = 0.75f;
+    setup.PostProcess = pp;
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "SSSR_Classify"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "SSSR_Composite"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_EQ(active->Blocking, 0u) << "SSSR record waited on a pipeline that was not asked for";
 }
 
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,

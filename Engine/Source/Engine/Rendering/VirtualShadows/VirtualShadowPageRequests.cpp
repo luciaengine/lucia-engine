@@ -205,6 +205,12 @@ bool VirtualShadowPageRequests::EnsurePipeline(IDevice& device)
     return m_Pipeline.IsValid() && m_Sampler.IsValid();
 }
 
+void VirtualShadowPageRequests::RequestPipelineAhead(IDevice& device)
+{
+    if (EnsurePipeline(device))
+        device.RequestComputePipeline(m_Pipeline);
+}
+
 void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, VirtualShadowRenderFeature& feature,
     const FeatureDeclareContext& shadows, SamplerHandle compareSampler, const Directional& directional)
 {

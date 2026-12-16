@@ -806,4 +806,30 @@ void TemporalAANode::LoadTaauShaders(IDevice* device)
     m_TaauShadersLoaded = upscaleOk && depthUpOk;
 }
 
+void TemporalAANode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.View.worldPaused)
+        return;
+    const auto* taa = ahead.Services.Views().FindViewAntiAliasing(ahead.View.id);
+    if (taa == nullptr || taa->Mode != AntiAliasingMode::TAA ||
+        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    LoadShaders(device);
+    if (!m_ShadersLoaded)
+        return;
+    const bool taau = ahead.OutputWidth > 0 && ahead.OutputHeight > 0 &&
+                      (ahead.OutputWidth != ahead.RenderWidth || ahead.OutputHeight != ahead.RenderHeight);
+    if (taau)
+    {
+        LoadTaauShaders(device);
+        if (m_UpscalePipelineId.IsValid())
+            device->RequestComputePipeline(m_UpscalePipelineId);
+        m_DepthUpsample.RequestPipelineAhead(*device, false, ahead.DepthFormat());
+        return;
+    }
+    if (m_ResolvePipelineId.IsValid())
+        device->RequestComputePipeline(m_ResolvePipelineId);
+}
+
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes
