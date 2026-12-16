@@ -754,6 +754,42 @@ void WebGpuCommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, T
     wgpuCommandEncoderCopyTextureToTexture(m_Encoder, &sourceInfo, &destinationInfo, &extent);
 }
 
+bool WebGpuCommandList::CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                                             std::span<const TextureRegionCopy> regions)
+{
+    if (regions.empty())
+        return false;
+    WebGpuTexture* source = m_Device.GetTexture(src);
+    WebGpuTexture* destination = m_Device.GetTexture(dst);
+    if (source == nullptr || destination == nullptr || source->texture == nullptr || destination->texture == nullptr)
+        return false;
+    if ((source->usage & static_cast<uint32_t>(TextureUsage::TransferSrc)) == 0 ||
+        (destination->usage & static_cast<uint32_t>(TextureUsage::TransferDst)) == 0)
+        return false;
+
+    ClosePasses();
+    EnsureEncoder();
+
+    for (const TextureRegionCopy& region : regions)
+    {
+        if (region.Width == 0 || region.Height == 0)
+            continue;
+        WGPUTexelCopyTextureInfo sourceInfo{};
+        sourceInfo.texture = source->texture;
+        sourceInfo.aspect = WGPUTextureAspect_All;
+        sourceInfo.origin = {region.SrcX, region.SrcY, region.SrcLayer};
+
+        WGPUTexelCopyTextureInfo destinationInfo{};
+        destinationInfo.texture = destination->texture;
+        destinationInfo.aspect = WGPUTextureAspect_All;
+        destinationInfo.origin = {region.DstX, region.DstY, region.DstLayer};
+
+        WGPUExtent3D extent{region.Width, region.Height, 1};
+        wgpuCommandEncoderCopyTextureToTexture(m_Encoder, &sourceInfo, &destinationInfo, &extent);
+    }
+    return true;
+}
+
 void WebGpuCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value)
 {
     WebGpuBuffer* buffer = m_Device.GetBuffer(dst);

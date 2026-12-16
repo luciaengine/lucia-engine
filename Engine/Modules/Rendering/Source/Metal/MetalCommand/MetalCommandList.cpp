@@ -1308,6 +1308,28 @@ void MetalCommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, Te
     enc->copyFromTexture(srcTex->texture, srcLayer, 0, dstTex->texture, dstLayer, 0, 1, 1);
 }
 
+bool MetalCommandList::CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                                            std::span<const TextureRegionCopy> regions)
+{
+    if (regions.empty())
+        return false;
+    MTL::BlitCommandEncoder* enc = EnsureBlitEncoder();
+    MetalTexture* srcTex = m_Device.GetMetalTexture(src);
+    MetalTexture* dstTex = m_Device.GetMetalTexture(dst);
+    if (enc == nullptr || srcTex == nullptr || dstTex == nullptr || srcTex->texture == nullptr ||
+        dstTex->texture == nullptr)
+        return false;
+    for (const TextureRegionCopy& region : regions)
+    {
+        if (region.Width == 0 || region.Height == 0)
+            continue;
+        enc->copyFromTexture(srcTex->texture, region.SrcLayer, 0, MTL::Origin(region.SrcX, region.SrcY, 0),
+                             MTL::Size(region.Width, region.Height, 1), dstTex->texture, region.DstLayer, 0,
+                             MTL::Origin(region.DstX, region.DstY, 0));
+    }
+    return true;
+}
+
 void MetalCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value)
 {
     MetalBuffer* dstBuf = m_Device.GetMetalBuffer(dst);

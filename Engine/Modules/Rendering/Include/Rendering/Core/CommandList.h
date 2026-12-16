@@ -5,11 +5,24 @@
 #include "Rendering/Core/VariableRateShading.h"
 #include "Types/Color.h"
 #include <cstdint>
+#include <span>
 
 namespace GameEngine
 {
 namespace Rendering
 {
+
+struct TextureRegionCopy
+{
+    uint32_t SrcLayer = 0;
+    uint32_t SrcX = 0;
+    uint32_t SrcY = 0;
+    uint32_t DstLayer = 0;
+    uint32_t DstX = 0;
+    uint32_t DstY = 0;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+};
 
 // Enhanced render pass description with comprehensive clear control
 struct RenderPassDesc
@@ -451,6 +464,15 @@ class CommandList
     // src and dst are two textures. The pass declares each layer as a copy access, and the graph puts a barrier
     // on each layer.
     virtual void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) = 0;
+
+    /// Copy non-overlapping 2D sub-regions of mip 0 from `src` to `dst`. Returns false when unsupported or unrecorded.
+    virtual bool CopyTextureRegions(TextureHandle src, TextureHandle dst, std::span<const TextureRegionCopy> regions)
+    {
+        (void)src;
+        (void)dst;
+        (void)regions;
+        return false;
+    }
 
     // GPU-side buffer fill: writes `value` (a u32) across [offset, offset+size)
     // of `dst` in the GPU timeline, sequenced with subsequent commands. Use

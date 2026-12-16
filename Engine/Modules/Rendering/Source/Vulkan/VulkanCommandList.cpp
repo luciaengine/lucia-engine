@@ -3355,6 +3355,92 @@ void VulkanCommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, T
     RecordTextureCopy(src, srcLayer, dst, dstLayer);
 }
 
+bool VulkanCommandList::CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                                             std::span<const TextureRegionCopy> regions)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || regions.empty())
+        return false;
+
+    const VkImage srcImage = m_Device->GetVkImage(src);
+    const VkImage dstImage = m_Device->GetVkImage(dst);
+    if (srcImage == VK_NULL_HANDLE || dstImage == VK_NULL_HANDLE)
+        return false;
+
+    const VkImageAspectFlags srcAspect = GetVkImageAspectFlags(src);
+    const VkImageAspectFlags dstAspect = GetVkImageAspectFlags(dst);
+    std::vector<VkImageCopy> vkRegions;
+    vkRegions.reserve(regions.size());
+    for (const TextureRegionCopy& region : regions)
+    {
+        if (region.Width == 0 || region.Height == 0)
+            continue;
+        VkImageCopy copyRegion{};
+        copyRegion.srcSubresource.aspectMask = srcAspect;
+        copyRegion.srcSubresource.mipLevel = 0;
+        copyRegion.srcSubresource.baseArrayLayer = region.SrcLayer;
+        copyRegion.srcSubresource.layerCount = 1;
+        copyRegion.srcOffset = {static_cast<int32_t>(region.SrcX), static_cast<int32_t>(region.SrcY), 0};
+
+        copyRegion.dstSubresource.aspectMask = dstAspect;
+        copyRegion.dstSubresource.mipLevel = 0;
+        copyRegion.dstSubresource.baseArrayLayer = region.DstLayer;
+        copyRegion.dstSubresource.layerCount = 1;
+        copyRegion.dstOffset = {static_cast<int32_t>(region.DstX), static_cast<int32_t>(region.DstY), 0};
+        copyRegion.extent = {region.Width, region.Height, 1};
+        vkRegions.push_back(copyRegion);
+    }
+    if (vkRegions.empty())
+        return false;
+
+    if (TextureUsagePolicy::IsAuditEnabled())
+    {
+        TextureUsagePolicy::RecordTransferUse(src, TextureUsage::TransferSrc, "CopyTextureRegions(src)");
+        TextureUsagePolicy::RecordTransferUse(dst, TextureUsage::TransferDst, "CopyTextureRegions(dst)");
+    }
+
+    vkCmdCopyImage(m_CommandBuffer, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstImage,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(vkRegions.size()), vkRegions.data());
+
+    for (const TextureRegionCopy& region : regions)
+    {
+        if (region.Width == 0 || region.Height == 0)
+            continue;
+        if (src != INVALID_HANDLE)
+        {
+            UsedResource readUse{};
+            readUse.ResourceType = UsedResource::Type::Texture;
+            readUse.Id = src;
+            readUse.Writes = false;
+            readUse.StageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            readUse.AccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            readUse.Layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            readUse.BaseMip = 0;
+            readUse.LevelCount = 1;
+            readUse.BaseLayer = region.SrcLayer;
+            readUse.LayerCount = 1;
+            readUse.AspectMask = srcAspect;
+            m_UsedResources.push_back(readUse);
+        }
+        if (dst != INVALID_HANDLE)
+        {
+            UsedResource writeUse{};
+            writeUse.ResourceType = UsedResource::Type::Texture;
+            writeUse.Id = dst;
+            writeUse.Writes = true;
+            writeUse.StageMask = VK_PIPELINE_STAGE_TRANSFER_BIT;
+            writeUse.AccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            writeUse.Layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            writeUse.BaseMip = 0;
+            writeUse.LevelCount = 1;
+            writeUse.BaseLayer = region.DstLayer;
+            writeUse.LayerCount = 1;
+            writeUse.AspectMask = dstAspect;
+            m_UsedResources.push_back(writeUse);
+        }
+    }
+    return true;
+}
+
 bool VulkanCommandList::RecordTextureCopy(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer)
 {
     if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
