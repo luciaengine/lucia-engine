@@ -23,6 +23,7 @@ namespace GameEngine::ThreeJsRuntime
 namespace
 {
 
+#if defined(__APPLE__)
 // WebGL-specific constants not in desktop gl3.h
 constexpr uint32_t kGlUnpackFlipYWebgl = 0x9240u;
 constexpr uint32_t kGlUnpackPremultiplyAlphaWebgl = 0x9241u;
@@ -50,6 +51,7 @@ constexpr uint32_t kGlHalfFloatOes = 0x8D61u;
 #else
 constexpr uint32_t kGlHalfFloatOes = GL_HALF_FLOAT_OES;
 #endif
+#endif // __APPLE__
 
 std::mutex g_WebGL2RegistryMutex;
 std::unordered_map<JSContext*, NativeWebGL2Context*> g_WebGL2Registry;
@@ -112,6 +114,7 @@ std::string TrimLeft(std::string_view sv)
     return std::string(sv.substr(i));
 }
 
+#if defined(__APPLE__)
 JSValue MakeGlHandle(JSContext* ctx, uint32_t id)
 {
     if (id == 0u)
@@ -223,7 +226,6 @@ bool ExtractArrayDataView(JSContext* ctx, JSValueConst val, size_t elemOffsetArg
     return ok;
 }
 
-#if defined(__APPLE__)
 void MapSizedInternalFormatToBaseAndType(GLenum internalFmt, GLenum& outFormat, GLenum& outType)
 {
     switch (internalFmt)
@@ -651,6 +653,9 @@ bool NativeWebGL2Context::ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint3
     m_FrameDirty = false;
     return true;
 #else
+    (void)outRgba;
+    (void)outWidth;
+    (void)outHeight;
     return false;
 #endif
 }
@@ -779,11 +784,11 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
     else
         JS_SetPropertyStr(ctx, glObj, "canvas", JS_NewObject(ctx));
 
+#if defined(__APPLE__)
     auto addFn = [ctx, glObj](const char* name, JSCFunction* fn, int nArgs) {
         JS_SetPropertyStr(ctx, glObj, name, JS_NewCFunction(ctx, fn, name, nArgs));
     };
 
-#if defined(__APPLE__)
     // Context & capability queries
     addFn("getContextAttributes", [](JSContext* c, JSValueConst, int, JSValueConst*) -> JSValue {
         JSValue o = JS_NewObject(c);
