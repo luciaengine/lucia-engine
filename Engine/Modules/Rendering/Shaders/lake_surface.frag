@@ -15,6 +15,7 @@ layout(set = 0, binding = 0) uniform sampler2D uSurfaceAtlas;
 layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 2) uniform sampler2D uSceneDepth;
 layout(set = 0, binding = 3) uniform sampler2D uPlanarReflection;
+layout(set = 0, binding = 4) uniform sampler2D uRippleMap;
 
 layout(set = 0, binding = 8, std140) uniform LakeParams
 {
@@ -33,6 +34,8 @@ layout(set = 0, binding = 8, std140) uniform LakeParams
     vec4 SkyZenith;              // rgb = sky zenith radiance
     vec4 WhirlpoolPose;          // xy = local offset XZ (m), z = radius (m), w = depth (m)
     vec4 WhirlpoolCtrl;          // x = enabled (0/1), y = strength, zw = reserved
+    vec4 RippleBoundsXZ;         // xy = minXZ, zw = invSpanXZ
+    vec4 RippleParams;           // x = waterY, y = maxAmplitude, z = normalStrength, w = active (0/1)
 } uLake;
 
 layout(location = 0) in vec2 vUv;
@@ -286,6 +289,26 @@ void main()
     float sYaw = uLake.ExtentsSin.z;
     vec2 worldSlopeXZ = vec2(cYaw * localSlope.x - sYaw * localSlope.y,
                              sYaw * localSlope.x + cYaw * localSlope.y);
+    float rippleFoam = 0.0;
+    if (uLake.RippleParams.w > 0.5 && uLake.RippleBoundsXZ.z > 0.0 && uLake.RippleBoundsXZ.w > 0.0)
+    {
+        vec3 worldPos = GE_ViewAbsolutePoint(vPosRel);
+        vec2 rUv = (worldPos.xz - uLake.RippleBoundsXZ.xy) * uLake.RippleBoundsXZ.zw;
+        if (rUv.x >= 0.0 && rUv.x <= 1.0 && rUv.y >= 0.0 && rUv.y <= 1.0)
+        {
+            vec2 rEdge = smoothstep(vec2(0.0), vec2(0.08), rUv) * smoothstep(vec2(0.0), vec2(0.08), 1.0 - rUv);
+            float rMask = rEdge.x * rEdge.y;
+            vec3 rNorm = texture(uRippleMap, rUv).rgb * 2.0 - 1.0;
+            float rLen = length(rNorm);
+            if (rLen > 1e-4)
+            {
+                rNorm /= rLen;
+                vec2 rSlope = -rNorm.xz / max(abs(rNorm.y), 0.15);
+                worldSlopeXZ += rSlope * rMask;
+                rippleFoam = smoothstep(0.10, 0.55, length(rNorm.xz)) * rMask;
+            }
+        }
+    }
     vec3 N = normalize(vBaseNormal + vec3(-worldSlopeXZ.x, 0.0, -worldSlopeXZ.y));
     if (dot(N, V) < 0.0)
         N = normalize(vec3(N.x, abs(N.y), N.z));
@@ -410,6 +433,12 @@ void main()
                     vortexAirWell * 0.968);
         vec3 vortexBubbles = vec3(0.78, 0.92, 0.94) * sceneIrradiance * vortexRimLight * (1.0 - 0.84 * vortexAirWell);
         color = mix(color, vortexBubbles, saturate(vortexFoam));
+    }
+
+    if (rippleFoam > 0.001)
+    {
+        vec3 splashFoam = vec3(0.82, 0.90, 0.92) * sceneIrradiance;
+        color = mix(color, splashFoam, saturate(rippleFoam * 0.45));
     }
 
     float waterContactAlpha = haveBed ? smoothstep(0.0, 0.035, basePath) : 1.0;

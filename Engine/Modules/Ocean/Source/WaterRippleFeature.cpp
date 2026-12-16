@@ -80,6 +80,7 @@ void WaterRippleFeature::SyncPools(Engine::Renderer::RenderServices& services, u
         state.NormalStrength = std::isfinite(snap.NormalStrength) ? std::max(0.0f, snap.NormalStrength) : 2.0f;
         state.InteractionHeightBand =
             std::isfinite(snap.InteractionHeightBand) ? std::max(0.05f, snap.InteractionHeightBand) : 1.0f;
+        state.RenderStandaloneSurface = snap.RenderStandaloneSurface;
 
         const uint64_t digest = HashPoolDesc(snap.Desc);
         bool dirty = false;
@@ -208,6 +209,7 @@ bool WaterRippleFeature::DeclarePoolUploadLocked(Rendering::RenderGraph::RGFrame
     outBinding.WaterParams = {state.WaterY, d.MaxAmplitude, state.NormalStrength, state.Sim.PeakAmplitude()};
     outBinding.InteractionHeightBand = state.InteractionHeightBand;
     outBinding.Revision = state.Revision;
+    outBinding.RenderStandaloneSurface = state.RenderStandaloneSurface;
 
     const size_t expectedBytes = size_t(w) * size_t(h) * 4u;
     const bool handleChanged = physical != state.LastPhysicalHandle;
@@ -418,6 +420,9 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
 
     std::vector<WaterRippleGpuBinding> bindings;
     if (!DeclareAllUploadsRG(d.Frame, d.View.worldId, bindings) || bindings.empty())
+        return;
+    std::erase_if(bindings, [](const WaterRippleGpuBinding& b) { return !b.RenderStandaloneSurface; });
+    if (bindings.empty())
         return;
     if (!EnsureRenderPipeline(*device))
         return;

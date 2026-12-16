@@ -7,6 +7,7 @@
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Ocean/LakeSimulationMath.h"
+#include "Ocean/WaterRippleFeature.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -55,6 +56,7 @@ void BuildWrapBoxMip(const std::vector<uint8_t>& src, uint32_t srcSize, std::vec
 void FillLakeParamsGPU(const LakeSnapshot& snap,
                        const LakeLightingState& lighting,
                        bool planarAvailable,
+                       const WaterRippleGpuBinding* rippleBinding,
                        LakeParamsGPU& out)
 {
     const auto& s = snap.Surface;
@@ -122,6 +124,17 @@ void FillLakeParamsGPU(const LakeSnapshot& snap,
                          std::clamp(s.WhirlpoolStrength, 0.0f, 2.0f),
                          0.0f,
                          0.0f};
+    if (rippleBinding && rippleBinding->Texture.IsValid())
+    {
+        out.RippleBoundsXZ = rippleBinding->BoundsXZ;
+        out.RippleParams = {rippleBinding->WaterParams.x, rippleBinding->WaterParams.y,
+                            rippleBinding->WaterParams.z, 1.0f};
+    }
+    else
+    {
+        out.RippleBoundsXZ = {0.0f, 0.0f, 0.0f, 0.0f};
+        out.RippleParams = {0.0f, 0.25f, 2.0f, 0.0f};
+    }
 }
 
 } // namespace
@@ -223,6 +236,7 @@ bool LakeRenderFeature::EnsureRenderPipeline(Rendering::IDevice& device)
         {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uSceneColor
         {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uSceneDepth
         {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uPlanarReflection
+        {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment},// uRippleMap
         {7u, DescriptorType::UniformBuffer, 1u, kVertFrag},                  // ViewParams
         {8u, DescriptorType::UniformBuffer, 1u, kVertFrag},                  // LakeParams
         {9u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},       // ExposureHistory
@@ -231,6 +245,7 @@ bool LakeRenderFeature::EnsureRenderPipeline(Rendering::IDevice& device)
     set0.bindings[1].imageFilterableFloat = true;
     set0.bindings[2].imageFilterableFloat = true;
     set0.bindings[3].imageFilterableFloat = true;
+    set0.bindings[4].imageFilterableFloat = true;
     set0.debugName = "LakeSurface.Set0";
     ApplyMetaImageShapeToLayout(pkg.meta, set0);
 
@@ -537,11 +552,14 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
     if (!linearRepeatSampler.IsValid() || !linearClampSampler.IsValid() || !pointClampSampler.IsValid())
         return;
 
+    auto* rippleFeature = d.Services.GetFeature<WaterRippleFeature>();
+
     struct DrawLakeItem
     {
         Rendering::BufferHandle Buffer{};
         uint64_t Offset = 0u;
         uint32_t VertexCount = 0u;
+        RenderGraph::RGTexture RippleRG{};
     };
     std::vector<DrawLakeItem> drawItems;
     drawItems.reserve(lakes.size());
@@ -550,10 +568,16 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         const auto alloc = d.Frame.AllocUpload(sizeof(LakeParamsGPU), 256u);
         if (!alloc.Valid())
             continue;
+        WaterRippleGpuBinding rippleBinding{};
+        const bool hasRipple = rippleFeature &&
+                               rippleFeature->DeclareActivePoolForWorldRG(d.Frame, d.View.worldId, snap.Center,
+                                                                          rippleBinding) &&
+                               rippleBinding.Texture.IsValid();
         const bool usePlanar = mirrorReady && snap.Surface.PlanarReflections && planarRG.IsValid();
-        FillLakeParamsGPU(snap, lighting, usePlanar, *static_cast<LakeParamsGPU*>(alloc.Ptr));
+        FillLakeParamsGPU(snap, lighting, usePlanar, hasRipple ? &rippleBinding : nullptr,
+                          *static_cast<LakeParamsGPU*>(alloc.Ptr));
         const uint32_t divs = std::clamp(snap.Surface.GridDivisions, 16u, 192u);
-        drawItems.push_back({alloc.Buffer, alloc.Offset, divs * divs * 6u});
+        drawItems.push_back({alloc.Buffer, alloc.Offset, divs * divs * 6u, hasRipple ? rippleBinding.Texture : fallbackRG});
     }
     if (drawItems.empty())
         return;
@@ -600,6 +624,11 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
             p.Read(sceneColorReadRG, RenderGraph::RGTextureRead::Sampled);
             p.Read(depthFallbackRG, RenderGraph::RGTextureRead::Sampled);
             p.Read(planarReadRG, RenderGraph::RGTextureRead::Sampled);
+            for (const auto& item : drawItems)
+            {
+                if (item.RippleRG.IsValid())
+                    p.Read(item.RippleRG, RenderGraph::RGTextureRead::Sampled);
+            }
             if (exposureHistory.Graph.IsValid())
                 p.Read(exposureHistory.Graph, RenderGraph::RGBufferRead::Storage);
             p.AttachColor(0u, colorTarget,
@@ -653,10 +682,14 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
                 auto ds = dev->CreateDescriptorSet(set0Desc);
                 if (!ds.IsValid())
                     continue;
+                const auto rippleTex = ctx.GetTexture(item.RippleRG);
+                if (!rippleTex.IsValid())
+                    continue;
                 dev->UpdateCombinedImageSamplerBinding(ds, 0u, atlasTex, linearRepeatSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 1u, sceneColorTex, linearClampSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 2u, sceneDepthTex, pointClampSampler);
                 dev->UpdateCombinedImageSamplerBinding(ds, 3u, planarTex, linearClampSampler);
+                dev->UpdateCombinedImageSamplerBinding(ds, 4u, rippleTex, linearClampSampler);
                 dev->UpdateBufferBinding(ds, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
                 dev->UpdateBufferBinding(ds, 8u, item.Buffer, item.Offset, sizeof(LakeParamsGPU));
                 dev->UpdateStorageBufferBinding(ds, 9u, exposureHistory.Buffer,

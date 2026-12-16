@@ -35,6 +35,7 @@ struct WaterRipplePoolSnapshot
     float WaterY = 0.0f;
     float NormalStrength = 2.0f;
     float InteractionHeightBand = 1.0f;
+    bool RenderStandaloneSurface = true;
 };
 
 struct WaterRippleImpulse
@@ -60,6 +61,7 @@ struct WaterRippleGpuBinding
     float InteractionHeightBand = 1.0f;
     uint64_t Revision = 0u;
     bool UploadedThisFrame = false;
+    bool RenderStandaloneSurface = true;
 };
 
 /// Per-world shallow-water pool ripple feature: manages WaterRippleSimulation instances keyed by
@@ -110,6 +112,7 @@ private:
         float WaterY = 0.0f;
         float NormalStrength = 2.0f;
         float InteractionHeightBand = 1.0f;
+        bool RenderStandaloneSurface = true;
         uint64_t ConfigDigest = 0u;
         uint64_t Revision = 0u;
         uint64_t UploadedRevision = 0u;

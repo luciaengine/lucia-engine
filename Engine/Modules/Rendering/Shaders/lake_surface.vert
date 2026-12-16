@@ -26,6 +26,8 @@ layout(set = 0, binding = 8, std140) uniform LakeParams
     vec4 SkyZenith;              // rgb = sky zenith radiance
     vec4 WhirlpoolPose;          // xy = local offset XZ (m), z = radius (m), w = depth (m)
     vec4 WhirlpoolCtrl;          // x = enabled (0/1), y = strength, zw = reserved
+    vec4 RippleBoundsXZ;         // xy = minXZ, zw = invSpanXZ
+    vec4 RippleParams;           // x = waterY, y = maxAmplitude, z = normalStrength, w = active (0/1)
 } uLake;
 
 layout(location = 0) out vec2 vUv;

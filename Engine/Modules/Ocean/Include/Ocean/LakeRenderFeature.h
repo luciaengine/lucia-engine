@@ -64,8 +64,10 @@ struct alignas(16) LakeParamsGPU
     Mathematics::Vector4 SkyZenith{0.16f, 0.29f, 0.48f, 1.0f};
     Mathematics::Vector4 WhirlpoolPose{0.0f, 0.0f, 2.5f, 1.8f};
     Mathematics::Vector4 WhirlpoolCtrl{0.0f, 1.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 RippleBoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 RippleParams{0.0f, 0.25f, 2.0f, 0.0f};
 };
-static_assert(sizeof(LakeParamsGPU) == 15u * 16u, "LakeParamsGPU must match std140 LakeParams block");
+static_assert(sizeof(LakeParamsGPU) == 17u * 16u, "LakeParamsGPU must match std140 LakeParams block");
 
 /// Independent Sierra Water alpine lake render feature.
 /// Renders bounded alpine lakes alongside (or completely without) OceanSurface, with

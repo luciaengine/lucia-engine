@@ -8,6 +8,8 @@
 #include "ECS/SystemScheduling.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "PhysicsECS/Components/CharacterController.h"
+#include "PhysicsECS/Components/PhysicsBody.h"
 
 #include <gtest/gtest.h>
 
@@ -197,4 +199,76 @@ TEST(WaterRippleSystemTests, RegisteredInOceanSchedule)
         }
     }
     EXPECT_TRUE(found);
+}
+
+TEST(WaterRippleSystemTests, AutoSplashPhysicsBodiesAndCharactersInjectRipplesWithoutSplasherTag)
+{
+    Engine::Renderer::RenderServices services;
+    ECS::World world;
+    WaterRippleSystem system(&services);
+
+    const ECS::EntityHandle poolEntity = world.CreateEntity();
+    Components::WaterRipplePool pool{};
+    pool.HalfExtents = {4.0f, 4.0f};
+    pool.Resolution = 64u;
+    pool.AutoSplashPhysicsBodies = true;
+    pool.AutoSplashRadius = 0.45f;
+    pool.AutoSplashStrength = 0.14f;
+    pool.AutoSplashMinMove = 0.05f;
+    Components::WorldTransform poolXf{};
+    poolXf.Position = {0.0, 1.0, 0.0};
+    world.AddComponentImmediate(poolEntity, pool);
+    world.AddComponentImmediate(poolEntity, poolXf);
+
+    // Static PhysicsBody must NEVER splash even if moved.
+    const ECS::EntityHandle staticRock = world.CreateEntity();
+    Components::PhysicsBody staticBody{};
+    staticBody.motionType = Physics::MotionType::Static;
+    Components::WorldTransform rockXf{};
+    rockXf.Position = {-2.0, 1.0, 0.0};
+    world.AddComponentImmediate(staticRock, staticBody);
+    world.AddComponentImmediate(staticRock, rockXf);
+
+    // Dynamic PhysicsBody plunging across WaterY = 1.0 injects a splash without WaterRippleSplasher.
+    const ECS::EntityHandle crate = world.CreateEntity();
+    Components::PhysicsBody dynBody{};
+    dynBody.motionType = Physics::MotionType::Dynamic;
+    Components::WorldTransform crateXf{};
+    crateXf.Position = {0.0, 1.6, 0.0};
+    world.AddComponentImmediate(crate, dynBody);
+    world.AddComponentImmediate(crate, crateXf);
+
+    // CharacterController wading horizontally injects a trail wake without WaterRippleSplasher.
+    const ECS::EntityHandle hero = world.CreateEntity();
+    Components::CharacterController cc{};
+    Components::WorldTransform heroXf{};
+    heroXf.Position = {1.5, 1.05, 0.0};
+    world.AddComponentImmediate(hero, cc);
+    world.AddComponentImmediate(hero, heroXf);
+
+    // Frame 1 seeds positions.
+    system.Update(world, 1.0f / 60.0f);
+    auto* feature = services.GetFeature<WaterRippleFeature>();
+    ASSERT_NE(feature, nullptr);
+    const uint64_t revSeed = feature->GetRevision(world.GetWorldId(), poolEntity.Bits());
+
+    // Moving only the static body leaves the pool quiescent.
+    rockXf.Position = {-1.2, 1.0, 0.0};
+    *world.GetComponentForWrite<Components::WorldTransform>(staticRock) = rockXf;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), poolEntity.Bits()), revSeed);
+
+    // Dynamic body plunges vertically through WaterY = 1.0 -> splash!
+    crateXf.Position = {0.0, 0.7, 0.0};
+    *world.GetComponentForWrite<Components::WorldTransform>(crate) = crateXf;
+    system.Update(world, 1.0f / 60.0f);
+    const uint64_t revAfterPlunge = feature->GetRevision(world.GetWorldId(), poolEntity.Bits());
+    EXPECT_GT(revAfterPlunge, revSeed);
+    EXPECT_GT(std::abs(feature->SampleHeightWorld(world.GetWorldId(), poolEntity.Bits(), 0.0f, 0.0f)), 1e-3f);
+
+    // CharacterController wades horizontally -> trail wake at (2.0, 0.0).
+    heroXf.Position = {2.0, 1.05, 0.0};
+    *world.GetComponentForWrite<Components::WorldTransform>(hero) = heroXf;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_GT(std::abs(feature->SampleHeightWorld(world.GetWorldId(), poolEntity.Bits(), 2.0f, 0.0f)), 1e-3f);
 }

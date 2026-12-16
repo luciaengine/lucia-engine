@@ -1,5 +1,6 @@
 #include "Ocean/LakeRenderFeature.h"
 #include "Ocean/OceanRenderNode.h"
+#include "Ocean/WaterRippleFeature.h"
 
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -380,6 +381,189 @@ TEST(LakeFeatureGpuTests, ResolvesMsaa4xLakeIntoViewResolve)
         EXPECT_FALSE(std::isnan(center.r) || std::isnan(center.g) || std::isnan(center.b));
         EXPECT_GT(std::max({center.r, center.g, center.b}), 0.02f)
             << "MSAA 4x LakeSurface must resolve into ViewResolve so Tonemap displays the water";
+    }
+    services.Shutdown();
+    device->Shutdown();
+}
+
+TEST(LakeFeatureGpuTests, LakeSurfacePerturbsFromOverlappingWaterRipplePoolOnHeadlessGpu)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    {
+        using namespace Rendering;
+        namespace P = Engine::Renderer::Pipeline;
+
+        constexpr uint32_t kSize = 64u;
+        constexpr uint64_t kWorldId = 654u;
+
+        const auto cameraId = services.Views().AllocateCamera("LakeRippleTopDown");
+        CameraData camera{};
+        const glm::mat4 viewMat = glm::lookAtLH(glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f),
+                                                glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::mat4 projMat = MakeOrthoReverseZLH(6.0f, 0.5f, 40.0f);
+        camera.view = Mathematics::Matrix4x4(viewMat);
+        camera.proj = Mathematics::Matrix4x4(projMat);
+        camera.viewProj = Mathematics::Matrix4x4(projMat * viewMat);
+        camera.cameraPos = Mathematics::Vector4(0.0f, 8.0f, 0.0f, 1.0f);
+        services.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.5f, 40.0f});
+
+        const auto viewId = services.Views().AllocateView("LakeRippleView", cameraId);
+        services.Views().SetViewWorldId(viewId, kWorldId);
+        services.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+        auto& lakeFeature = services.EnsureFeature<LakeRenderFeature>();
+        LakeSnapshot lakeSnap{};
+        lakeSnap.EntityBits = 77u;
+        lakeSnap.Center = {0.0f, 0.0f, 0.0f};
+        lakeSnap.ScaledHalfExtents = {10.0f, 10.0f};
+        lakeSnap.Surface.Shape = Components::LakeShape::Rectangle;
+        lakeSnap.Surface.GridDivisions = 48u;
+        lakeSnap.Surface.WindSpeed = 0.05f;
+        lakeSnap.Surface.SwellAmplitude = 0.0f;
+        lakeSnap.Surface.RippleStrength = 0.05f;
+        lakeSnap.Surface.PlanarReflections = false;
+
+        LakeLightingState lighting{};
+        lighting.SunDirToLight = {0.25f, 0.90f, 0.35f};
+        lighting.SunColor = {4.0f, 3.8f, 3.5f};
+        lighting.SkyHorizon = {0.65f, 0.78f, 0.92f};
+        lighting.SkyZenith = {0.15f, 0.32f, 0.68f};
+        lighting.TimeSeconds = 1.0f;
+        const LakeSnapshot lakes[] = {lakeSnap};
+        lakeFeature.SyncLakes(services, kWorldId, lakes, lighting);
+
+        // Pair with a non-standalone WaterRipplePool overlapping the lake center so ONLY the
+        // LakeSurface shader renders, perturbed by uRippleMap.
+        auto& rippleFeature = services.EnsureFeature<WaterRippleFeature>();
+        WaterRipplePoolSnapshot poolSnap{};
+        poolSnap.EntityBits = 88u;
+        poolSnap.Desc.BoundsMinXZ = {-4.0f, -4.0f};
+        poolSnap.Desc.BoundsMaxXZ = {4.0f, 4.0f};
+        poolSnap.Desc.Width = 64u;
+        poolSnap.Desc.Height = 64u;
+        poolSnap.Desc.MaxAmplitude = 0.25f;
+        poolSnap.WaterY = 0.0f;
+        poolSnap.NormalStrength = 6.0f;
+        poolSnap.RenderStandaloneSurface = false;
+        const WaterRipplePoolSnapshot pools[] = {poolSnap};
+        rippleFeature.SyncPools(services, kWorldId, pools, {}, 1.0f / 60.0f);
+
+        P::RenderPipelineNodeRegistry registry;
+        ASSERT_TRUE(registry.Register("ViewParamsUpload",
+                                      [] { return std::make_unique<P::Nodes::ViewParamsUploadNode>(); }, true));
+        ASSERT_TRUE(registry.Register("Ocean", [] { return std::make_unique<OceanRenderNode>(); }, true));
+
+        P::RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "LakeRippleCouplingTest";
+        P::RenderPipelineBlueprint::Pass upload{};
+        upload.id = "Params";
+        upload.type = "ViewParamsUpload";
+        upload.enabled = upload.perView = true;
+        upload.passJson = R"({"buffer":"ViewParams"})";
+        P::RenderPipelineBlueprint::Pass ocean{};
+        ocean.id = "OceanUnderwater";
+        ocean.type = "Ocean";
+        ocean.enabled = ocean.perView = true;
+        ocean.passJson = R"({"mode":"underwater"})";
+        blueprint.passes = {upload, ocean};
+
+        P::RenderPipelineInstance pipeline(services, registry);
+        pipeline.SetBlueprint(blueprint);
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        auto renderFrame = [&](uint64_t frameIdx, std::vector<glm::vec4>& outPixels) {
+            frame.BeginFrame(frameIdx);
+            TextureDesc colorDesc{};
+            colorDesc.width = kSize;
+            colorDesc.height = kSize;
+            colorDesc.depth = colorDesc.mipLevels = colorDesc.arrayLayers = colorDesc.sampleCount = 1u;
+            colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                    TextureUsage::TransferSrc);
+            const auto colorRg = frame.CreateTexture("LakeRippleColor", colorDesc);
+
+            TextureDesc depthDesc = colorDesc;
+            depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+            depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+            const auto depthRg = frame.CreateTexture("LakeRippleDepth", depthDesc);
+
+            frame.AddPass(
+                "ClearTargets", PassPhase::kDefault,
+                [colorRg, depthRg](RenderGraph::RGPassBuilder& p) {
+                    p.AttachColor(0u, colorRg,
+                                  {.Load = RenderGraph::RGLoadOp::Clear,
+                                   .Store = RenderGraph::RGStoreOp::Store,
+                                   .Clear = {.Color = {0.0f, 0.0f, 0.0f, 1.0f}}});
+                    p.AttachDepth(depthRg,
+                                  {.Load = RenderGraph::RGLoadOp::Clear,
+                                   .Store = RenderGraph::RGStoreOp::Store,
+                                   .Clear = {.Depth = 0.0f}},
+                                  RenderGraph::RGDepthAccess::ReadWrite);
+                },
+                [](RenderGraph::RGContext&) {});
+
+            std::vector<P::ViewTargetsRG> targets{{viewId, colorRg, depthRg, {}}};
+            pipeline.Declare(frame, targets, services.Views().GetViews());
+
+            auto ticket = RequestTextureReadbackRG(device.get(), frame, colorRg, "LakeRippleReadback");
+            ASSERT_NE(ticket, nullptr);
+
+            frame.Execute();
+            OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+            device->WaitForIdle();
+
+            ViewReadbackResult rb{};
+            ASSERT_TRUE(ticket->TryGet(rb));
+            outPixels.resize(size_t(kSize) * size_t(kSize));
+            for (uint32_t py = 0; py < kSize; ++py)
+            {
+                const uint8_t* row = rb.pixels.data() + size_t(py) * size_t(kSize) * 8u;
+                for (uint32_t px = 0; px < kSize; ++px)
+                {
+                    uint16_t h[4] = {};
+                    std::memcpy(h, row + size_t(px) * 8u, 8u);
+                    outPixels[size_t(py) * kSize + px] = glm::vec4(
+                        glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]),
+                        glm::unpackHalf1x16(h[3]));
+                }
+            }
+        };
+
+        std::vector<glm::vec4> calmPixels;
+        ASSERT_NO_FATAL_FAILURE(renderFrame(1u, calmPixels));
+
+        ASSERT_TRUE(rippleFeature.InjectSplash(kWorldId, 0.0f, 0.0f, 0.0f, 0.9f, 0.25f));
+        for (int step = 0; step < 6; ++step)
+            rippleFeature.SyncPools(services, kWorldId, pools, {}, 1.0f / 60.0f);
+
+        std::vector<glm::vec4> rippledPixels;
+        ASSERT_NO_FATAL_FAILURE(renderFrame(2u, rippledPixels));
+
+        float maxDiff = 0.0f;
+        uint32_t changedPixels = 0u;
+        for (uint32_t py = 12u; py < kSize - 12u; ++py)
+        {
+            for (uint32_t px = 12u; px < kSize - 12u; ++px)
+            {
+                const glm::vec4 a = calmPixels[size_t(py) * kSize + px];
+                const glm::vec4 b = rippledPixels[size_t(py) * kSize + px];
+                const float d = std::max({std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+                maxDiff = std::max(maxDiff, d);
+                if (d > 0.015f)
+                    ++changedPixels;
+            }
+        }
+        EXPECT_GT(maxDiff, 0.04f) << "WaterRipplePool splash should visibly perturb overlapping LakeSurface shading";
+        EXPECT_GE(changedPixels, 12u) << "Rippling wavefront should affect multiple interior lake pixels";
     }
     services.Shutdown();
     device->Shutdown();
