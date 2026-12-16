@@ -19244,13 +19244,16 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithPathTracingAsksForItsComputePipeli
         FramePools pools(device.get());
         RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
 
-        auto runDeclare = [&frame, &rs, &instance, &held, &device, viewId](uint64_t frameIndex,
-                                                                           std::vector<std::string>& outBuilt)
+        auto runDeclare = [&frame, &rs, &instance, &held, &device, viewId](
+                              uint64_t frameIndex, const ResolvedPathTracingSettings* ptSettings,
+                              std::vector<std::string>& outBuilt)
         {
             frame.BeginFrame(frameIndex);
             const RenderGraph::RGTexture color = frame.ImportPersistentTexture("PT.Color", ColorTargetDesc());
             const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("PT.Depth", DepthTargetDesc());
             rs.BeginWorldDrawFrame();
+            if (ptSettings)
+                rs.SetWorldPathTracingSettings(0u, *ptSettings);
             rs.SchedulePathTracing(frame);
             const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
             const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
@@ -19268,17 +19271,16 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithPathTracingAsksForItsComputePipeli
         };
 
         std::vector<std::string> built;
-        EXPECT_EQ(runDeclare(0u, built), 0u);
+        EXPECT_EQ(runDeclare(0u, nullptr, built), 0u);
 
         ResolvedPathTracingSettings ptSettings{};
         ptSettings.Enabled = true;
         ptSettings.Denoise = true;
         ptSettings.DenoiseStrength = 0.5f;
         ptSettings.RadianceCache = true;
-        rs.SetWorldPathTracingSettings(0u, ptSettings);
 
         built.clear();
-        const size_t scheduledActive = runDeclare(1u, built);
+        const size_t scheduledActive = runDeclare(1u, &ptSettings, built);
         EXPECT_GE(scheduledActive, 4u);
         EXPECT_NE(std::ranges::find(built, "PathTracing.Trace"), built.end()) << Joined(built);
         EXPECT_NE(std::ranges::find(built, "PathTracing.Denoise"), built.end()) << Joined(built);

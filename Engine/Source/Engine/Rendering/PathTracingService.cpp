@@ -280,7 +280,7 @@ bool BindPtCommonResources(Rendering::IDevice* dev,
     wd.AddCombinedImageSampler("uSceneDepth", depthTex, a.PointSampler);
     wd.AddCombinedImageSampler("uMotionVectors", mvTex, a.PointSampler);
     wd.AddCombinedImageSampler("uNormalRoughness", nrTex, a.PointSampler);
-    wd.AddUniformBuffer("HeightFogParamsBlock", a.FogBuf, a.FogOffset, a.FogBytes);
+    wd.AddUniformBuffer("HeightFogParams", a.FogBuf, a.FogOffset, a.FogBytes);
     wd.AddCombinedImageSampler("ge_ptSkyBackdrop", backdropTex, a.PointSampler);
     if (a.WfCountersBuf.IsValid())
     {
@@ -1272,7 +1272,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (!lightAlloc.Valid())
         return sourceHdr;
     auto* packedLights = reinterpret_cast<PathTraceLightGPU*>(lightAlloc.Ptr);
-    std::memset(packedLights, 0, static_cast<size_t>(uploadLightSlots) * sizeof(PathTraceLightGPU));
+    std::memset(lightAlloc.Ptr, 0, static_cast<size_t>(uploadLightSlots) * sizeof(PathTraceLightGPU));
     for (uint32_t i = 0; i < lightCount; ++i)
     {
         const ExtractedLight& in = worldLights[i];
@@ -1611,7 +1611,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         auto dummyFog = frame.AllocUpload<HeightFogParamsUBO>();
         if (!dummyFog.Valid())
             return sourceHdr;
-        std::memset(dummyFog.Ptr, 0, sizeof(HeightFogParamsUBO));
+        *dummyFog.Ptr = HeightFogParamsUBO{};
         fogBuf = dummyFog.Buffer;
         fogOffset = dummyFog.Offset;
     }
@@ -2320,7 +2320,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     ok &= wd.TryAddStorageBuffer("PtDenoiseOut", outBuf, 0, outBytes);
                     ok &= wd.TryAddCombinedImageSampler("uSourceHdr", srcTex, m_PointSampler);
                     ok &= wd.TryAddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
-                    wd.AddUniformBuffer("HeightFogParamsBlock", fogBuf, fogOffset, fogBytes);
+                    wd.AddUniformBuffer("HeightFogParams", fogBuf, fogOffset, fogBytes);
                     wd.AddCombinedImageSampler("ge_ptSkyBackdrop", backdropTex, m_PointSampler);
                     if (!ok)
                     {
@@ -2382,8 +2382,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 tsrInputs.OutputWidth = width;
                 tsrInputs.OutputHeight = height;
                 tsrInputs.HasCameraMatrices = true;
-                std::memcpy(&tsrInputs.InvViewProj, invVp.Data(), sizeof(float) * 16);
-                std::memcpy(&tsrInputs.PrevViewProj, prevVp.Data(), sizeof(float) * 16);
+                tsrInputs.InvViewProj = invVp.GetGLM();
+                tsrInputs.PrevViewProj = prevVp.GetGLM();
 
                 TemporalSuperResolutionSettings tsrSettings{};
                 tsrSettings.Enabled = true;

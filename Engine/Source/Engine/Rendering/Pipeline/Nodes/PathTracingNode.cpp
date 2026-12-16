@@ -64,6 +64,12 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
     PathTracingService* ptService = d.Services.GetPathTracingService();
     if (!pt.Enabled || !ptService || !ptService->CanDeclarePass())
     {
+        if (pt.Enabled && ptService && d.Services.GetDevice() &&
+            d.Services.GetDevice()->BuildsPipelineRequestsOffCallingThread() &&
+            d.Services.Views().FindCameraData(d.View.cameraId))
+        {
+            ptService->RequestPipelinesAhead(pt);
+        }
         d.PublishTexture(m_OutputKey, source);
         return;
     }
