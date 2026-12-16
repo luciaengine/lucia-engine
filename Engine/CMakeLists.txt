@@ -553,6 +553,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.cpp
 	Source/Engine/Rendering/Impostors/ImpostorAtlasCache.cpp
 	Source/Engine/Rendering/Impostors/ImpostorBaker.cpp
@@ -637,6 +638,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/SunGlareRenderNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/RainStreaksNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LightningBoltNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/OutlineNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ShadowMapNode.cpp

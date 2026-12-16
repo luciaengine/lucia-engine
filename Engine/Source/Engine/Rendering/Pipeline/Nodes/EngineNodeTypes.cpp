@@ -5,6 +5,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/LensDistortionNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ClusterLODSoftwareRasterNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ColorGradeParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComputeShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/CpuTextureInputNode.h"
@@ -424,6 +425,15 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         []() -> std::unique_ptr<IRenderPipelineNode>
         { return std::make_unique<SortedTransparentNode>(); },
         /*perView*/ true);
+
+    (void)registry.Register(
+        "ClusterLODSoftwareRaster",
+        []() -> std::unique_ptr<IRenderPipelineNode>
+        { return std::make_unique<ClusterLODSoftwareRasterNode>(); },
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {{"hzb", RenderGraph::RGResourceKind::Texture},
+                                                     {"depthOut", RenderGraph::RGResourceKind::Texture},
+                                                     {"normalUvOut", RenderGraph::RGResourceKind::Texture}}});
 
     (void)registry.Register(
         "LensDistortion",

@@ -2,8 +2,16 @@
 // 2-pass Reverse-Z atomicMax SW compute rasterization, and octahedral normal + UV attribute resolve.
 #include <gtest/gtest.h>
 
+#include "Assets/ClusterLOD/MeshClusterLODAsset.h"
+#include "Assets/MeshLODGenerator.h"
+#include "ClusterLODTestMesh.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
+#include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "FileSystem/SharedFileRead.h"
 #include "HeldPipelineBuilds.h"
+#include "TestTempDir.h"
 #include "Mathematics/MatrixOps.h"
 #include "Mathematics/Octahedral.h"
 #include "Rendering/Core/CommandList.h"
@@ -423,11 +431,12 @@ TEST(ClusterLODSoftwareRasterPrewarmTest, RequestPipelinesAheadWarmsAllComputePi
         rasterizer.RequestPipelinesAhead();
         EXPECT_EQ(held.TakeBlockingCount(), 0u);
         const size_t scheduled = held.RunAll();
-        EXPECT_GE(scheduled, 3u);
+        EXPECT_GE(scheduled, 5u);
 
         const std::set<std::string> warmAfter =
             GameEngine::Testing::HeldPipelineBuilds::WarmComputePipelineNames(*device);
-        for (const char* expectedName : {"ClusterLOD_Cull", "ClusterLOD_RasterSW", "ClusterLOD_VisResolve"})
+        for (const char* expectedName : {"ClusterLOD_DagTraverse", "ClusterLOD_BuildIndirect",
+                                         "ClusterLOD_Cull", "ClusterLOD_RasterSW", "ClusterLOD_VisResolve"})
         {
             EXPECT_FALSE(warmBefore.contains(expectedName)) << expectedName << " was already warm";
             EXPECT_TRUE(warmAfter.contains(expectedName)) << expectedName << " was not warmed ahead";
@@ -435,6 +444,310 @@ TEST(ClusterLODSoftwareRasterPrewarmTest, RequestPipelinesAheadWarmsAllComputePi
         rasterizer.Shutdown();
     }
     device->Shutdown();
+}
+
+TEST(ClusterLODSoftwareRasterNodeTests, NodeRegisteredInEngineNodeRegistry)
+{
+    Engine::Renderer::Pipeline::RenderPipelineNodeRegistry registry;
+    Engine::Renderer::Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+    const auto* info = registry.Find("ClusterLODSoftwareRaster");
+    ASSERT_NE(info, nullptr);
+    auto node = info->factory();
+    ASSERT_NE(node, nullptr);
+    EXPECT_STREQ(node->GetTypeName(), "ClusterLODSoftwareRaster");
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, DagTraverseIndirectCullSwRasterAndMissingPageRequests)
+{
+    if (!IsMeshLODGenerationAvailable())
+        GTEST_SKIP() << "meshoptimizer not compiled in";
+
+    Mesh grid = Testing::MakeClusterLODGrid();
+    grid.MaterialIndex = 0;
+    for (auto& v : grid.Vertices)
+    {
+        v.Position[0] -= 24.0f;
+        v.Position[1] = std::sin(v.Position[0] * 0.21f) * std::sin(v.Position[2] * 0.19f);
+        v.Position[2] -= 24.0f;
+    }
+
+    const GameEngine::TestUtils::ScopedTempDir dir(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("clod_gpu_dag_test"));
+    ModelAsset source(GUID::Generate(), dir.Path() / "absent.obj");
+    source.SetMeshesForTest({std::move(grid)});
+
+    const std::filesystem::path modelPath = dir.Path() / "grid.gecluster";
+    MeshClusterLODConfig cfg{};
+    cfg.MeshletsPerGroup = 4u;
+    cfg.ResidentRatio = 0.25f;
+    cfg.ResidentRelativeError = 0.005f;
+    String error;
+    ASSERT_TRUE(CookMeshClusterLODAsset(source, modelPath, cfg, error)) << error;
+
+    ModelAsset cookedModel(GUID::Generate(), modelPath);
+    ASSERT_TRUE(cookedModel.Load());
+    const auto manifest = cookedModel.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    ASSERT_FALSE(manifest->Meshes.empty());
+    ASSERT_FALSE(cookedModel.GetMeshes().empty());
+
+    // 1. Without resident fine units, GPU DAG traversal requests missing pages and emits coarse fallback.
+    ClusterLODGpuHierarchy fallbackHier{};
+    ASSERT_TRUE(BuildClusterLODGpuHierarchy(*manifest, 0u, cookedModel.GetMeshes()[0], {}, fallbackHier));
+    ASSERT_TRUE(fallbackHier.Valid());
+    ASSERT_GE(fallbackHier.Nodes.size(), 2u);
+
+    constexpr uint32 kW = 64u;
+    constexpr uint32 kH = 64u;
+    const Mathematics::Matrix4x4 view =
+        Mathematics::MakeLookAtLH(Mathematics::Vector3(0.0f, 18.0f, 28.0f),
+                                  Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+                                  Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+        60.0f * 3.14159265f / 180.0f, 1.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    ClusterLODCullViewGPU viewGpu{};
+    std::memcpy(viewGpu.viewProj, viewProj.Data(), sizeof(viewGpu.viewProj));
+    ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(viewProj, viewGpu.frustumPlanes);
+    viewGpu.cameraPosAndNear[0] = 0.0f;
+    viewGpu.cameraPosAndNear[1] = 18.0f;
+    viewGpu.cameraPosAndNear[2] = 28.0f;
+    viewGpu.cameraPosAndNear[3] = 0.1f;
+    viewGpu.viewportAndError[0] = static_cast<float>(kW);
+    viewGpu.viewportAndError[1] = static_cast<float>(kH);
+    viewGpu.viewportAndError[2] = 0.01f; // aggressive refinement to trigger missing page requests
+    viewGpu.viewportAndError[3] = std::abs(proj[1][1]) * 0.5f * static_cast<float>(kH);
+    viewGpu.candidateAndHzb[0] = 0u;
+    viewGpu.candidateAndHzb[3] = 1u;
+    viewGpu.extraParams[0] = kClusterLODSoftwareMaxDiameterPx;
+    const uint32 groupsPerInst = manifest->Meshes[0].GroupCount;
+    std::memcpy(&viewGpu.extraParams[1], &groupsPerInst, sizeof(uint32));
+
+    ClusterLODInstanceGPU inst{};
+    const uint32 cap = 1024u;
+    const std::vector<ClusterLODDagQueueItemGPU> rootSeed = {{0u, fallbackHier.RootNodeIndex, 0u, 0u}};
+    const std::vector<ClusterLODDagQueueItemGPU> zeroQueue(cap);
+    const std::vector<ClusterLODVisibleClusterGPU> zeroVis(cap);
+    const std::vector<uint32> zeroReqs(std::max(fallbackHier.PageCount, 4u), 0u);
+    const std::vector<uint32> zeroVisited(std::max(groupsPerInst, 4u), 0u);
+    const std::vector<ClusterLODDrawIndexedIndirectGPU> zeroHwDraws(cap);
+    const std::vector<uint32> zeroVisBuf(kW * kH * 2u, 0u);
+
+    ClusterLODDagStateGPU initDag{};
+    initDag.inCount = 1u;
+    initDag.maxQueueCapacity = cap;
+    initDag.maxCandidateCapacity = cap;
+    initDag.maxRetryCapacity = cap;
+
+    ClusterLODCullStateGPU initCull{};
+    initCull.visibleCapacity = cap;
+
+    ClusterLODIndirectArgsGPU initInd{};
+
+    const BufferHandle viewBuf = MakeBuffer(&viewGpu, sizeof(viewGpu), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+    const BufferHandle instBuf = MakeBuffer(&inst, sizeof(inst), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle nodeBuf = MakeBuffer(fallbackHier.Nodes.data(),
+                                            fallbackHier.Nodes.size() * sizeof(ClusterLODNodeGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle clusBuf = MakeBuffer(fallbackHier.Clusters.data(),
+                                            fallbackHier.Clusters.size() * sizeof(ClusterLODClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle vertBuf = MakeBuffer(fallbackHier.Vertices.data(),
+                                            fallbackHier.Vertices.size() * sizeof(ClusterLODVertexGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle idxBuf = MakeBuffer(fallbackHier.Indices.data(),
+                                           fallbackHier.Indices.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle qABuf = MakeBuffer(zeroQueue.data(), cap * sizeof(ClusterLODDagQueueItemGPU),
+                                          BufferUsage::Storage, BufferMemoryUsage::Upload);
+    {
+        void* p = m_Device->MapBuffer(qABuf);
+        std::memcpy(p, rootSeed.data(), sizeof(ClusterLODDagQueueItemGPU));
+        m_Device->UnmapBuffer(qABuf);
+    }
+    const BufferHandle qBBuf = MakeBuffer(zeroQueue.data(), cap * sizeof(ClusterLODDagQueueItemGPU),
+                                          BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle candBuf = MakeBuffer(zeroVis.data(), cap * sizeof(ClusterLODVisibleClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visListBuf = MakeBuffer(zeroVis.data(), cap * sizeof(ClusterLODVisibleClusterGPU),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle retryBuf = MakeBuffer(zeroVis.data(), cap * sizeof(ClusterLODVisibleClusterGPU),
+                                             BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle reqBuf = MakeBuffer(zeroReqs.data(), zeroReqs.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visitedBuf = MakeBuffer(zeroVisited.data(), zeroVisited.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visDataBuf = MakeBuffer(zeroVisBuf.data(), zeroVisBuf.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle dagStateBuf = MakeBuffer(&initDag, sizeof(initDag), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle cullStateBuf = MakeBuffer(&initCull, sizeof(initCull), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle indBuf = MakeBuffer(&initInd, sizeof(initInd),
+                                           static_cast<BufferUsage>(uint32(BufferUsage::Storage) | uint32(BufferUsage::Indirect)),
+                                           BufferMemoryUsage::Upload);
+    const BufferHandle hwDrawsBuf = MakeBuffer(zeroHwDraws.data(),
+                                               zeroHwDraws.size() * sizeof(ClusterLODDrawIndexedIndirectGPU),
+                                               static_cast<BufferUsage>(uint32(BufferUsage::Storage) | uint32(BufferUsage::Indirect)),
+                                               BufferMemoryUsage::Upload);
+
+    const BufferHandle indReadback = m_Device->CreateReadbackBuffer(sizeof(ClusterLODIndirectArgsGPU));
+    const BufferHandle cullReadback = m_Device->CreateReadbackBuffer(sizeof(ClusterLODCullStateGPU));
+    const BufferHandle reqReadback = m_Device->CreateReadbackBuffer(zeroReqs.size() * sizeof(uint32));
+    const BufferHandle hwReadback = m_Device->CreateReadbackBuffer(cap * sizeof(ClusterLODDrawIndexedIndirectGPU));
+    m_Buffers.insert(m_Buffers.end(), {indReadback, cullReadback, reqReadback, hwReadback});
+
+    auto mkTex = [&](TextureFormat fmt)
+    {
+        TextureDesc td{};
+        td.width = kW;
+        td.height = kH;
+        td.mipLevels = 1;
+        td.arrayLayers = 1;
+        td.format = static_cast<uint32>(fmt);
+        td.usage = static_cast<uint32>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                       TextureUsage::TransferSrc);
+        const TextureHandle t = m_Device->CreateTexture(td);
+        m_Textures.push_back(t);
+        return t;
+    };
+    const TextureHandle depthOut = mkTex(TextureFormat::R32_FLOAT);
+    const TextureHandle normUvOut = mkTex(TextureFormat::R16G16B16A16_FLOAT);
+
+    ClusterLODSoftwareRasterInputs rin{};
+    rin.ViewBuffer = viewBuf;
+    rin.InstancesBuffer = instBuf;
+    rin.InstancesSize = sizeof(inst);
+    rin.ClustersBuffer = clusBuf;
+    rin.ClustersSize = fallbackHier.Clusters.size() * sizeof(ClusterLODClusterGPU);
+    rin.CandidatesBuffer = candBuf;
+    rin.CandidatesSize = cap * sizeof(ClusterLODVisibleClusterGPU);
+    rin.VerticesBuffer = vertBuf;
+    rin.VerticesSize = fallbackHier.Vertices.size() * sizeof(ClusterLODVertexGPU);
+    rin.IndicesBuffer = idxBuf;
+    rin.IndicesSize = fallbackHier.Indices.size() * sizeof(uint32);
+    rin.StateBuffer = cullStateBuf;
+    rin.VisibleBuffer = visListBuf;
+    rin.VisibleSize = cap * sizeof(ClusterLODVisibleClusterGPU);
+    rin.RetryBuffer = retryBuf;
+    rin.RetrySize = rin.VisibleSize;
+    rin.PageRequestsBuffer = reqBuf;
+    rin.PageRequestsSize = zeroReqs.size() * sizeof(uint32);
+    rin.VisBuffer = visDataBuf;
+    rin.VisBufferSize = zeroVisBuf.size() * sizeof(uint32);
+    rin.HzbTexture = MakeZeroHzb();
+    rin.HzbSampler = m_PointSampler;
+    rin.OutDepthTexture = depthOut;
+    rin.OutNormalUvTexture = normUvOut;
+    rin.Width = kW;
+    rin.Height = kH;
+
+    ClusterLODBuildIndirectInputs bin{};
+    bin.DagStateBuffer = dagStateBuf;
+    bin.CullStateBuffer = cullStateBuf;
+    bin.ClustersBuffer = clusBuf;
+    bin.ClustersSize = rin.ClustersSize;
+    bin.VisibleBuffer = visListBuf;
+    bin.VisibleSize = rin.VisibleSize;
+    bin.IndirectArgsBuffer = indBuf;
+    bin.HwDrawsOutBuffer = hwDrawsBuf;
+    bin.HwDrawsOutSize = zeroHwDraws.size() * sizeof(ClusterLODDrawIndexedIndirectGPU);
+
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(normUvOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+
+    for (uint32 lvl = 0u; lvl <= fallbackHier.MaxDepth; ++lvl)
+    {
+        ClusterLODDagTraverseInputs din{};
+        din.ViewBuffer = viewBuf;
+        din.InstancesBuffer = instBuf;
+        din.InstancesSize = sizeof(inst);
+        din.NodesBuffer = nodeBuf;
+        din.NodesSize = fallbackHier.Nodes.size() * sizeof(ClusterLODNodeGPU);
+        din.QueueInBuffer = (lvl & 1u) == 0u ? qABuf : qBBuf;
+        din.QueueInSize = cap * sizeof(ClusterLODDagQueueItemGPU);
+        din.HzbTexture = rin.HzbTexture;
+        din.HzbSampler = m_PointSampler;
+        din.DagStateBuffer = dagStateBuf;
+        din.QueueOutBuffer = (lvl & 1u) == 0u ? qBBuf : qABuf;
+        din.QueueOutSize = din.QueueInSize;
+        din.CandidatesOutBuffer = candBuf;
+        din.CandidatesOutSize = rin.CandidatesSize;
+        din.PageRequestsBuffer = reqBuf;
+        din.PageRequestsSize = rin.PageRequestsSize;
+        din.VisitedNodesBuffer = visitedBuf;
+        din.VisitedNodesSize = zeroVisited.size() * sizeof(uint32);
+
+        if (lvl == 0u)
+            m_Rasterizer.RecordDagTraverse(*cl, din, 1u);
+        else
+            m_Rasterizer.RecordDagTraverseIndirect(*cl, din, indBuf,
+                                                   offsetof(ClusterLODIndirectArgsGPU, dagDispatch));
+
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(dagStateBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(candBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+        m_Rasterizer.RecordBuildIndirect(*cl, bin, 0u, 1u);
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(indBuf, ResourceState::UnorderedAccess, ResourceState::IndirectArgs));
+    }
+
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(cullStateBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordCullIndirect(*cl, rin, indBuf, offsetof(ClusterLODIndirectArgsGPU, cullDispatch));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(cullStateBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visListBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordBuildIndirect(*cl, bin, 1u, cap);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(indBuf, ResourceState::UnorderedAccess, ResourceState::IndirectArgs));
+    m_Rasterizer.RecordSoftwareRasterPassIndirect(*cl, rin, 0u, indBuf,
+                                                  offsetof(ClusterLODIndirectArgsGPU, swDispatch));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordSoftwareRasterPassIndirect(*cl, rin, 1u, indBuf,
+                                                  offsetof(ClusterLODIndirectArgsGPU, swDispatch));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordResolve(*cl, rin);
+
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(indBuf, ResourceState::IndirectArgs, ResourceState::CopySource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(cullStateBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(reqBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(hwDrawsBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->CopyBuffer(indBuf, indReadback, sizeof(ClusterLODIndirectArgsGPU));
+    cl->CopyBuffer(cullStateBuf, cullReadback, sizeof(ClusterLODCullStateGPU));
+    cl->CopyBuffer(reqBuf, reqReadback, zeroReqs.size() * sizeof(uint32));
+    cl->CopyBuffer(hwDrawsBuf, hwReadback, cap * sizeof(ClusterLODDrawIndexedIndirectGPU));
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitForIdle();
+
+    const auto* st = static_cast<const ClusterLODCullStateGPU*>(m_Device->MapBuffer(cullReadback));
+    const auto* ind = static_cast<const ClusterLODIndirectArgsGPU*>(m_Device->MapBuffer(indReadback));
+    const auto* reqs = static_cast<const uint32*>(m_Device->MapBuffer(reqReadback));
+    const auto* hwCmds = static_cast<const ClusterLODDrawIndexedIndirectGPU*>(m_Device->MapBuffer(hwReadback));
+    ASSERT_NE(st, nullptr);
+    ASSERT_NE(ind, nullptr);
+    ASSERT_NE(reqs, nullptr);
+    ASSERT_NE(hwCmds, nullptr);
+
+    EXPECT_GT(st->gpuCandidateCount, 0u);
+    EXPECT_GT(st->swCount + st->hwCount, 0u);
+    EXPECT_EQ(st->droppedCount, 0u);
+    EXPECT_EQ(ind->swDispatch[0], st->swCount);
+    EXPECT_EQ(ind->hwCounts[0], st->hwCount);
+
+    for (uint32 i = 0u; i < st->hwCount; ++i)
+    {
+        EXPECT_GT(hwCmds[i].indexCount, 0u);
+        EXPECT_EQ(hwCmds[i].indexCount % 3u, 0u);
+        EXPECT_EQ(hwCmds[i].instanceCount, 1u);
+    }
+
+    uint32 maxReq = 0u;
+    for (size_t i = 0u; i < zeroReqs.size(); ++i)
+        maxReq = std::max(maxReq, reqs[i]);
+    EXPECT_GE(maxReq, 2u) << "missing child page should emit >= GE_CLOD_REQUEST_LOWEST_LOAD";
+
+    m_Device->UnmapBuffer(hwReadback);
+    m_Device->UnmapBuffer(reqReadback);
+    m_Device->UnmapBuffer(indReadback);
+    m_Device->UnmapBuffer(cullReadback);
 }
 
 } // namespace

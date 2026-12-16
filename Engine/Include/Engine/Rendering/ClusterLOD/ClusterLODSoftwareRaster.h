@@ -26,6 +26,10 @@ inline constexpr uint32 kClusterLODMaxVertices = 256u;
 inline constexpr uint32 kClusterLODMaxTriangles = 128u;
 inline constexpr float kClusterLODSoftwareMaxDiameterPx = 40.0f;
 inline constexpr uint32 kClusterLODFlagChildrenMissing = 1u;
+inline constexpr uint32 kClusterLODNodeFlagLeaf = 0x80000000u;
+inline constexpr uint32 kClusterLODNodeFlagInstalled = 0x40000000u;
+inline constexpr uint32 kClusterLODNodeClusterCountMask = 0x3FFFFFFFu;
+inline constexpr uint32 kClusterLODCandidateFlagPreSelected = 1u;
 
 struct alignas(16) ClusterLODInstanceGPU
 {
@@ -39,6 +43,15 @@ struct alignas(16) ClusterLODInstanceGPU
     float boundsScaleFlags[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 };
 static_assert(sizeof(ClusterLODInstanceGPU) == 80, "ClusterLODInstanceGPU must match std430");
+
+struct alignas(16) ClusterLODNodeGPU
+{
+    float boundSphere[4] = {0.0f, 0.0f, 0.0f, 1.0f}; // xyz center (object space), w radius
+    float lodSphere[4] = {0.0f, 0.0f, 0.0f, 0.0f};   // xyz center (object space), w maxChildError
+    uint32 childAndPage[4] = {0u, 0u, 0u, 0u};        // firstChild, childCount, clusterStart, clusterCount|flags
+    uint32 pageInfo[4] = {0u, 0u, 0u, 0u};            // pageIndex, parentErrorBits, reserved, reserved
+};
+static_assert(sizeof(ClusterLODNodeGPU) == 64, "ClusterLODNodeGPU must match std430");
 
 struct alignas(16) ClusterLODClusterGPU
 {
@@ -73,9 +86,51 @@ struct alignas(16) ClusterLODCullStateGPU
     uint32 visibleCapacity = 0u;
     uint32 phase = 0u;
     uint32 totalClaimed = 0u;
-    uint32 pad1 = 0u;
+    uint32 gpuCandidateCount = 0u;
 };
 static_assert(sizeof(ClusterLODCullStateGPU) == 32, "ClusterLODCullStateGPU must match std430");
+
+struct alignas(16) ClusterLODDagQueueItemGPU
+{
+    uint32 instanceIndex = 0u;
+    uint32 nodeIndex = 0u;
+    uint32 flags = 0u;
+    uint32 reserved = 0u;
+};
+static_assert(sizeof(ClusterLODDagQueueItemGPU) == 16, "ClusterLODDagQueueItemGPU must match std430");
+
+struct alignas(16) ClusterLODDagStateGPU
+{
+    uint32 inCount = 0u;
+    uint32 outCount = 0u;
+    uint32 candidateCount = 0u;
+    uint32 droppedCount = 0u;
+    uint32 maxQueueCapacity = 0u;
+    uint32 maxCandidateCapacity = 0u;
+    uint32 level = 0u;
+    uint32 maxRetryCapacity = 0u;
+};
+static_assert(sizeof(ClusterLODDagStateGPU) == 32, "ClusterLODDagStateGPU must match std430");
+
+struct alignas(16) ClusterLODIndirectArgsGPU
+{
+    uint32 dagDispatch[4] = {0u, 1u, 1u, 0u};
+    uint32 cullDispatch[4] = {0u, 1u, 1u, 0u};
+    uint32 retryDispatch[4] = {0u, 1u, 1u, 0u};
+    uint32 swDispatch[4] = {0u, 1u, 1u, 0u};
+    uint32 hwCounts[4] = {0u, 0u, 0u, 0u};
+};
+static_assert(sizeof(ClusterLODIndirectArgsGPU) == 80, "ClusterLODIndirectArgsGPU must match std430");
+
+struct ClusterLODDrawIndexedIndirectGPU
+{
+    uint32 indexCount = 0u;
+    uint32 instanceCount = 0u;
+    uint32 firstIndex = 0u;
+    int32 vertexOffset = 0;
+    uint32 firstInstance = 0u;
+};
+static_assert(sizeof(ClusterLODDrawIndexedIndirectGPU) == 20, "ClusterLODDrawIndexedIndirectGPU must match std430");
 
 struct alignas(16) ClusterLODCullViewGPU
 {
@@ -122,6 +177,46 @@ struct ClusterLODSoftwareRasterInputs
     uint32 Height = 0u;
 };
 
+struct ClusterLODDagTraverseInputs
+{
+    Rendering::BufferHandle ViewBuffer;
+    uint64 ViewSize = sizeof(ClusterLODCullViewGPU);
+    Rendering::BufferHandle InstancesBuffer;
+    uint64 InstancesSize = 0;
+    Rendering::BufferHandle NodesBuffer;
+    uint64 NodesSize = 0;
+    Rendering::BufferHandle QueueInBuffer;
+    uint64 QueueInSize = 0;
+    Rendering::TextureHandle HzbTexture;
+    Rendering::SamplerHandle HzbSampler;
+    Rendering::BufferHandle DagStateBuffer;
+    uint64 DagStateSize = sizeof(ClusterLODDagStateGPU);
+    Rendering::BufferHandle QueueOutBuffer;
+    uint64 QueueOutSize = 0;
+    Rendering::BufferHandle CandidatesOutBuffer;
+    uint64 CandidatesOutSize = 0;
+    Rendering::BufferHandle PageRequestsBuffer;
+    uint64 PageRequestsSize = 0;
+    Rendering::BufferHandle VisitedNodesBuffer;
+    uint64 VisitedNodesSize = 0;
+};
+
+struct ClusterLODBuildIndirectInputs
+{
+    Rendering::BufferHandle DagStateBuffer;
+    uint64 DagStateSize = sizeof(ClusterLODDagStateGPU);
+    Rendering::BufferHandle CullStateBuffer;
+    uint64 CullStateSize = sizeof(ClusterLODCullStateGPU);
+    Rendering::BufferHandle ClustersBuffer;
+    uint64 ClustersSize = 0;
+    Rendering::BufferHandle VisibleBuffer;
+    uint64 VisibleSize = 0;
+    Rendering::BufferHandle IndirectArgsBuffer;
+    uint64 IndirectArgsSize = sizeof(ClusterLODIndirectArgsGPU);
+    Rendering::BufferHandle HwDrawsOutBuffer;
+    uint64 HwDrawsOutSize = 0;
+};
+
 class ClusterLODSoftwareRasterizer
 {
   public:
@@ -132,20 +227,43 @@ class ClusterLODSoftwareRasterizer
     bool IsInitialized() const { return m_Initialized; }
     void RequestPipelinesAhead() const;
 
+    Rendering::ComputePipelineId GetDagTraversePipelineId() const { return m_DagPipeId; }
+    Rendering::ComputePipelineId GetBuildIndirectPipelineId() const { return m_BuildIndirectPipeId; }
+    Rendering::ComputePipelineId GetCullPipelineId() const { return m_CullPipeId; }
+    Rendering::ComputePipelineId GetRasterPipelineId() const { return m_RasterPipeId; }
+    Rendering::ComputePipelineId GetResolvePipelineId() const { return m_ResolvePipeId; }
+
     static void ExtractReverseZFrustumPlanes(const Mathematics::Matrix4x4& viewProj,
                                              float outPlanes[6][4]);
 
+    void RecordDagTraverse(Rendering::CommandList& cmd, const ClusterLODDagTraverseInputs& in,
+                           uint32 workgroupCount);
+    void RecordDagTraverseIndirect(Rendering::CommandList& cmd, const ClusterLODDagTraverseInputs& in,
+                                   Rendering::BufferHandle argsBuffer, uint64 argsOffsetBytes = 0u);
+    void RecordBuildIndirect(Rendering::CommandList& cmd, const ClusterLODBuildIndirectInputs& in,
+                             uint32 mode, uint32 maxHwDraws);
     void RecordCull(Rendering::CommandList& cmd, const ClusterLODSoftwareRasterInputs& in);
+    void RecordCullIndirect(Rendering::CommandList& cmd, const ClusterLODSoftwareRasterInputs& in,
+                            Rendering::BufferHandle argsBuffer, uint64 argsOffsetBytes = 0u);
     void RecordSoftwareRasterPass(Rendering::CommandList& cmd,
                                   const ClusterLODSoftwareRasterInputs& in,
                                   uint32 passMode);
+    void RecordSoftwareRasterPassIndirect(Rendering::CommandList& cmd,
+                                          const ClusterLODSoftwareRasterInputs& in,
+                                          uint32 passMode,
+                                          Rendering::BufferHandle argsBuffer,
+                                          uint64 argsOffsetBytes = 0u);
     void RecordResolve(Rendering::CommandList& cmd, const ClusterLODSoftwareRasterInputs& in);
 
   private:
     Rendering::IDevice* m_Device = nullptr;
+    Rendering::DescriptorSetLayoutDesc m_DagLayout{};
+    Rendering::DescriptorSetLayoutDesc m_BuildIndirectLayout{};
     Rendering::DescriptorSetLayoutDesc m_CullLayout{};
     Rendering::DescriptorSetLayoutDesc m_RasterLayout{};
     Rendering::DescriptorSetLayoutDesc m_ResolveLayout{};
+    Rendering::ComputePipelineId m_DagPipeId{};
+    Rendering::ComputePipelineId m_BuildIndirectPipeId{};
     Rendering::ComputePipelineId m_CullPipeId{};
     Rendering::ComputePipelineId m_RasterPipeId{};
     Rendering::ComputePipelineId m_ResolvePipeId{};

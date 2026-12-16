@@ -21,7 +21,7 @@ using namespace ::GameEngine::Rendering;
 namespace
 {
 bool LoadComputeKernel(IDevice& device, const char* pkgPath, const DescriptorSetLayoutDesc& layout,
-                       const char* debugName, ComputePipelineId& outPipeId)
+                       const char* debugName, uint32 pushConstantSize, ComputePipelineId& outPipeId)
 {
     ShaderPackage pkg{};
     std::string err;
@@ -35,6 +35,8 @@ bool LoadComputeKernel(IDevice& device, const char* pkgPath, const DescriptorSet
     pd.type = PipelineType::Compute;
     pd.computeShader = it->second;
     pd.descriptorSetLayouts.push_back(layout);
+    pd.pushConstantSize = pushConstantSize;
+    pd.pushConstantStagesMask = pushConstantSize > 0u ? kShaderStageCompute : 0u;
     pd.debugName = debugName;
     outPipeId = PipelineDescTranslator::InternCompute(device, pd);
     return outPipeId.IsValid();
@@ -48,6 +50,8 @@ ClusterLODSoftwareRasterizer::~ClusterLODSoftwareRasterizer()
 
 void ClusterLODSoftwareRasterizer::Shutdown()
 {
+    m_DagPipeId = {};
+    m_BuildIndirectPipeId = {};
     m_CullPipeId = {};
     m_RasterPipeId = {};
     m_ResolvePipeId = {};
@@ -59,6 +63,8 @@ void ClusterLODSoftwareRasterizer::RequestPipelinesAhead() const
 {
     if (!m_Initialized || !m_Device)
         return;
+    m_Device->RequestComputePipeline(m_DagPipeId);
+    m_Device->RequestComputePipeline(m_BuildIndirectPipeId);
     m_Device->RequestComputePipeline(m_CullPipeId);
     m_Device->RequestComputePipeline(m_RasterPipeId);
     m_Device->RequestComputePipeline(m_ResolvePipeId);
@@ -70,6 +76,38 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
     m_Device = &device;
 
     constexpr uint32 kCompute = kShaderStageCompute;
+
+    m_DagLayout = {};
+    m_DagLayout.bindings = {
+        {0u, DescriptorType::UniformBuffer, 1u, kCompute},
+        {1u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {2u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {3u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {4u, DescriptorType::CombinedImageSampler, 1u, kCompute},
+        {5u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {6u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {7u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {8u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {9u, DescriptorType::StorageBuffer, 1u, kCompute},
+    };
+    m_DagLayout.bindings[1].storageReadOnly = true;
+    m_DagLayout.bindings[2].storageReadOnly = true;
+    m_DagLayout.bindings[3].storageReadOnly = true;
+    m_DagLayout.bindings[4].imageFilterableFloat = true;
+    m_DagLayout.debugName = "ClusterLOD.DagTraverse.Set0";
+
+    m_BuildIndirectLayout = {};
+    m_BuildIndirectLayout.bindings = {
+        {0u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {1u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {2u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {3u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {4u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {5u, DescriptorType::StorageBuffer, 1u, kCompute},
+    };
+    m_BuildIndirectLayout.bindings[2].storageReadOnly = true;
+    m_BuildIndirectLayout.bindings[3].storageReadOnly = true;
+    m_BuildIndirectLayout.debugName = "ClusterLOD.BuildIndirect.Set0";
 
     m_CullLayout = {};
     m_CullLayout.bindings = {
@@ -123,9 +161,16 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
     m_ResolveLayout.debugName = "ClusterLOD.VisResolve.Set0";
 
     m_Initialized =
-        LoadComputeKernel(device, "Shaders/cluster_lod_cull.shaderpkg", m_CullLayout, "ClusterLOD_Cull", m_CullPipeId) &&
-        LoadComputeKernel(device, "Shaders/cluster_lod_raster_sw.shaderpkg", m_RasterLayout, "ClusterLOD_RasterSW", m_RasterPipeId) &&
-        LoadComputeKernel(device, "Shaders/cluster_lod_vis_resolve.shaderpkg", m_ResolveLayout, "ClusterLOD_VisResolve", m_ResolvePipeId);
+        LoadComputeKernel(device, "Shaders/cluster_lod_dag_traverse.shaderpkg", m_DagLayout,
+                          "ClusterLOD_DagTraverse", 0u, m_DagPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_build_indirect.shaderpkg", m_BuildIndirectLayout,
+                          "ClusterLOD_BuildIndirect", 16u, m_BuildIndirectPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_cull.shaderpkg", m_CullLayout,
+                          "ClusterLOD_Cull", 0u, m_CullPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_raster_sw.shaderpkg", m_RasterLayout,
+                          "ClusterLOD_RasterSW", 16u, m_RasterPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_vis_resolve.shaderpkg", m_ResolveLayout,
+                          "ClusterLOD_VisResolve", 0u, m_ResolvePipeId);
 
     if (!m_Initialized)
         Shutdown();
@@ -159,6 +204,101 @@ void ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(const Mathematic
     setPlane(outPlanes[5], r2x,       r2y,       r2z,       r2w);       // Reverse-Z Far (z >= 0)
 }
 
+void ClusterLODSoftwareRasterizer::RecordDagTraverse(CommandList& cmd,
+                                                     const ClusterLODDagTraverseInputs& in,
+                                                     uint32 workgroupCount)
+{
+    if (!m_Initialized || !m_Device || workgroupCount == 0u)
+        return;
+    const PipelineHandle pipe = m_Device->GetOrCreateComputePipeline(m_DagPipeId);
+    if (!pipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_DagLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateBufferBinding(ds, 0u, in.ViewBuffer, 0u, in.ViewSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.InstancesBuffer, 0u, in.InstancesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.NodesBuffer, 0u, in.NodesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.QueueInBuffer, 0u, in.QueueInSize);
+    m_Device->UpdateCombinedImageSamplerBinding(ds, 4u, in.HzbTexture, in.HzbSampler);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.DagStateBuffer, 0u, in.DagStateSize);
+    m_Device->UpdateStorageBufferBinding(ds, 6u, in.QueueOutBuffer, 0u, in.QueueOutSize);
+    m_Device->UpdateStorageBufferBinding(ds, 7u, in.CandidatesOutBuffer, 0u, in.CandidatesOutSize);
+    m_Device->UpdateStorageBufferBinding(ds, 8u, in.PageRequestsBuffer, 0u, in.PageRequestsSize);
+    m_Device->UpdateStorageBufferBinding(ds, 9u, in.VisitedNodesBuffer, 0u, in.VisitedNodesSize);
+
+    cmd.SetPipeline(pipe);
+    cmd.BindDescriptorSet(0u, ds, pipe);
+    cmd.Dispatch(workgroupCount, 1u, 1u);
+}
+
+void ClusterLODSoftwareRasterizer::RecordDagTraverseIndirect(CommandList& cmd,
+                                                             const ClusterLODDagTraverseInputs& in,
+                                                             BufferHandle argsBuffer,
+                                                             uint64 argsOffsetBytes)
+{
+    if (!m_Initialized || !m_Device || !argsBuffer.IsValid())
+        return;
+    const PipelineHandle pipe = m_Device->GetOrCreateComputePipeline(m_DagPipeId);
+    if (!pipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_DagLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateBufferBinding(ds, 0u, in.ViewBuffer, 0u, in.ViewSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.InstancesBuffer, 0u, in.InstancesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.NodesBuffer, 0u, in.NodesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.QueueInBuffer, 0u, in.QueueInSize);
+    m_Device->UpdateCombinedImageSamplerBinding(ds, 4u, in.HzbTexture, in.HzbSampler);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.DagStateBuffer, 0u, in.DagStateSize);
+    m_Device->UpdateStorageBufferBinding(ds, 6u, in.QueueOutBuffer, 0u, in.QueueOutSize);
+    m_Device->UpdateStorageBufferBinding(ds, 7u, in.CandidatesOutBuffer, 0u, in.CandidatesOutSize);
+    m_Device->UpdateStorageBufferBinding(ds, 8u, in.PageRequestsBuffer, 0u, in.PageRequestsSize);
+    m_Device->UpdateStorageBufferBinding(ds, 9u, in.VisitedNodesBuffer, 0u, in.VisitedNodesSize);
+
+    cmd.SetPipeline(pipe);
+    cmd.BindDescriptorSet(0u, ds, pipe);
+    cmd.DispatchIndirect(argsBuffer, static_cast<size_t>(argsOffsetBytes));
+}
+
+void ClusterLODSoftwareRasterizer::RecordBuildIndirect(CommandList& cmd,
+                                                       const ClusterLODBuildIndirectInputs& in,
+                                                       uint32 mode, uint32 maxHwDraws)
+{
+    if (!m_Initialized || !m_Device)
+        return;
+    const PipelineHandle pipe = m_Device->GetOrCreateComputePipeline(m_BuildIndirectPipeId);
+    if (!pipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_BuildIndirectLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateStorageBufferBinding(ds, 0u, in.DagStateBuffer, 0u, in.DagStateSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.CullStateBuffer, 0u, in.CullStateSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.ClustersBuffer, 0u, in.ClustersSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.VisibleBuffer, 0u, in.VisibleSize);
+    m_Device->UpdateStorageBufferBinding(ds, 4u, in.IndirectArgsBuffer, 0u, in.IndirectArgsSize);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.HwDrawsOutBuffer, 0u, in.HwDrawsOutSize);
+
+    struct BuildPC
+    {
+        uint32 mode = 0u;
+        uint32 pad[3] = {0u, 0u, 0u};
+    } pc{mode};
+
+    cmd.SetPipeline(pipe);
+    cmd.BindDescriptorSet(0u, ds, pipe);
+    cmd.SetPushConstants(pc);
+    const uint32 groups = (mode == 0u) ? 1u : std::max(1u, (maxHwDraws + 63u) / 64u);
+    cmd.Dispatch(groups, 1u, 1u);
+}
+
 void ClusterLODSoftwareRasterizer::RecordCull(CommandList& cmd, const ClusterLODSoftwareRasterInputs& in)
 {
     if (!m_Initialized || !m_Device || in.CandidateCount == 0u)
@@ -184,6 +324,35 @@ void ClusterLODSoftwareRasterizer::RecordCull(CommandList& cmd, const ClusterLOD
     cmd.SetPipeline(cullPipe);
     cmd.BindDescriptorSet(0u, ds, cullPipe);
     cmd.Dispatch((in.CandidateCount + 63u) / 64u, 1u, 1u);
+}
+
+void ClusterLODSoftwareRasterizer::RecordCullIndirect(CommandList& cmd,
+                                                      const ClusterLODSoftwareRasterInputs& in,
+                                                      BufferHandle argsBuffer, uint64 argsOffsetBytes)
+{
+    if (!m_Initialized || !m_Device || !argsBuffer.IsValid())
+        return;
+    const PipelineHandle cullPipe = m_Device->GetOrCreateComputePipeline(m_CullPipeId);
+    if (!cullPipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_CullLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateBufferBinding(ds, 0u, in.ViewBuffer, 0u, in.ViewSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.InstancesBuffer, 0u, in.InstancesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.ClustersBuffer, 0u, in.ClustersSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.CandidatesBuffer, 0u, in.CandidatesSize);
+    m_Device->UpdateCombinedImageSamplerBinding(ds, 4u, in.HzbTexture, in.HzbSampler);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.StateBuffer, 0u, in.StateSize);
+    m_Device->UpdateStorageBufferBinding(ds, 6u, in.VisibleBuffer, 0u, in.VisibleSize);
+    m_Device->UpdateStorageBufferBinding(ds, 7u, in.RetryBuffer, 0u, in.RetrySize);
+    m_Device->UpdateStorageBufferBinding(ds, 8u, in.PageRequestsBuffer, 0u, in.PageRequestsSize);
+
+    cmd.SetPipeline(cullPipe);
+    cmd.BindDescriptorSet(0u, ds, cullPipe);
+    cmd.DispatchIndirect(argsBuffer, static_cast<size_t>(argsOffsetBytes));
 }
 
 void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPass(CommandList& cmd,
@@ -219,6 +388,43 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPass(CommandList& cmd,
     cmd.BindDescriptorSet(0u, ds, rasterPipe);
     cmd.SetPushConstants(pc);
     cmd.Dispatch(in.MaxSwWorkgroups, 1u, 1u);
+}
+
+void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPassIndirect(CommandList& cmd,
+                                                                    const ClusterLODSoftwareRasterInputs& in,
+                                                                    uint32 passMode,
+                                                                    BufferHandle argsBuffer,
+                                                                    uint64 argsOffsetBytes)
+{
+    if (!m_Initialized || !m_Device || !argsBuffer.IsValid())
+        return;
+    const PipelineHandle rasterPipe = m_Device->GetOrCreateComputePipeline(m_RasterPipeId);
+    if (!rasterPipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_RasterLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateBufferBinding(ds, 0u, in.ViewBuffer, 0u, in.ViewSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.InstancesBuffer, 0u, in.InstancesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.ClustersBuffer, 0u, in.ClustersSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.VerticesBuffer, 0u, in.VerticesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 4u, in.IndicesBuffer, 0u, in.IndicesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.StateBuffer, 0u, in.StateSize);
+    m_Device->UpdateStorageBufferBinding(ds, 6u, in.VisibleBuffer, 0u, in.VisibleSize);
+    m_Device->UpdateStorageBufferBinding(ds, 7u, in.VisBuffer, 0u, in.VisBufferSize);
+
+    struct RasterPC
+    {
+        uint32 passMode = 0u;
+        uint32 pad[3] = {0u, 0u, 0u};
+    } pc{passMode};
+
+    cmd.SetPipeline(rasterPipe);
+    cmd.BindDescriptorSet(0u, ds, rasterPipe);
+    cmd.SetPushConstants(pc);
+    cmd.DispatchIndirect(argsBuffer, static_cast<size_t>(argsOffsetBytes));
 }
 
 void ClusterLODSoftwareRasterizer::RecordResolve(CommandList& cmd, const ClusterLODSoftwareRasterInputs& in)

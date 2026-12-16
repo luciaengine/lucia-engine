@@ -1591,6 +1591,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(forest_placement_occlusion_cull forest_placement_occlusion_cull.comp)
     _ge_add_shaderpkg_compute(forest_splat_occlusion_cull forest_splat_occlusion_cull.comp)
     _ge_add_shaderpkg_compute(cluster_lod_cull cluster_lod_cull.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_dag_traverse cluster_lod_dag_traverse.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_build_indirect cluster_lod_build_indirect.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_resolve cluster_lod_vis_resolve.comp)
     _ge_add_shaderpkg_compute(far_resolve far_resolve.comp)

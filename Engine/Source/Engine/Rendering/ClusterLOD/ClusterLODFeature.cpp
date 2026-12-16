@@ -1,5 +1,6 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODCut.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.h"
 
 #include "ClusterLODSplits.h"
 
@@ -429,8 +430,13 @@ struct ClusterLODFeature::State
     bool Initialized = false;
     bool PolicyBlocked = false;
     bool RuntimeEnabled = true;
+    bool GpuSoftwareRasterEnabled = false;
     // True while UpdateSplits iterates the splits: a split cannot end there.
     bool InSplitPass = false;
+
+    mutable std::mutex SnapshotMutex;
+    std::unordered_map<uint64, std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot>> CachedSnapshots;
+    std::unordered_map<uint64, std::vector<uint32>> LastGpuPageRequests;
 
     ~State()
     {
@@ -1231,6 +1237,143 @@ struct ClusterLODFeature::State
         metrics.PushSample("ClusterLOD.FineOwnedBufferBytes", static_cast<float>(Services->GetMeshGPURegistry()
             .GetStorageDomainCapacityBytes(MeshGPUStorageDomain::ClusterFine)));
     }
+
+    std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot> BuildGpuSceneSnapshotImpl(
+        ECS::World& world, uint64 epoch) const
+    {
+        if (!Assets)
+            return nullptr;
+        auto snap = std::make_shared<ClusterLODFeature::GpuSceneSnapshot>();
+        snap->WorldId = world.GetWorldId();
+        snap->Epoch = epoch;
+
+        struct CachedMeshRange
+        {
+            uint32 RootNode = 0u;
+            uint32 GroupCount = 0u;
+            uint32 BasePageOffset = 0u;
+        };
+        std::unordered_map<MeshGPUKey, CachedMeshRange> builtMeshes;
+        std::vector<const Mesh*> residentScratch;
+
+        world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>()
+            .Each([&](ECS::EntityHandle entity, const Components::MeshRenderer& renderer,
+                      const Components::WorldTransform& transform)
+            {
+                (void)entity;
+                const GUID guid = renderer.modelAssetGuid.ToGuid();
+                if (guid == GUID::Null())
+                    return;
+                const auto model = std::dynamic_pointer_cast<ModelAsset>(Assets->GetAsset(guid));
+                if (!model || !model->GetClusterLODManifest())
+                    return;
+                const auto& manifest = *model->GetClusterLODManifest();
+                const uint32 meshIndex = ResolveSubmeshIndex(guid, *model, renderer);
+                if (meshIndex >= model->GetMeshes().size() || meshIndex >= manifest.Meshes.size())
+                    return;
+
+                const MeshGPUKey cacheKey{guid, meshIndex};
+                auto it = builtMeshes.find(cacheKey);
+                if (it == builtMeshes.end())
+                {
+                    const auto& range = manifest.Meshes[meshIndex];
+                    residentScratch.assign(range.UnitCount, nullptr);
+                    for (uint32 local = 0u; local < range.UnitCount; ++local)
+                    {
+                        const uint32 absUnit = range.FirstUnit + local;
+                        if (!manifest.Units[absUnit].IsStreamed())
+                            continue;
+                        const auto pageIt = Pages.find(UnitKey(guid, *model, absUnit));
+                        if (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded)
+                            residentScratch[local] = pageIt->second->Decoded.get();
+                    }
+
+                    const uint32 basePageOffset = static_cast<uint32>(snap->PageBindings.size());
+                    ClusterLODGpuHierarchy hier{};
+                    if (!BuildClusterLODGpuHierarchy(manifest, meshIndex, model->GetMeshes()[meshIndex],
+                                                     residentScratch, hier, basePageOffset))
+                        return;
+
+                    const uint32 nodeOffset = static_cast<uint32>(snap->Nodes.size());
+                    const uint32 clusterOffset = static_cast<uint32>(snap->Clusters.size());
+                    const uint32 vertexOffset = static_cast<uint32>(snap->Vertices.size());
+                    const uint32 indexOffset = static_cast<uint32>(snap->Indices.size());
+
+                    snap->Nodes.reserve(snap->Nodes.size() + hier.Nodes.size());
+                    for (ClusterLODNodeGPU node : hier.Nodes)
+                    {
+                        if (node.childAndPage[0] != 0u || (node.childAndPage[1] != 0u &&
+                            (node.childAndPage[3] & kClusterLODNodeFlagInstalled) != 0u))
+                            node.childAndPage[0] += nodeOffset;
+                        node.childAndPage[2] += clusterOffset;
+                        snap->Nodes.push_back(node);
+                    }
+
+                    snap->Clusters.reserve(snap->Clusters.size() + hier.Clusters.size());
+                    for (ClusterLODClusterGPU cg : hier.Clusters)
+                    {
+                        cg.geomRange[0] += vertexOffset;
+                        cg.geomRange[2] += indexOffset;
+                        snap->Clusters.push_back(cg);
+                    }
+
+                    snap->Vertices.insert(snap->Vertices.end(), hier.Vertices.begin(), hier.Vertices.end());
+                    snap->Indices.insert(snap->Indices.end(), hier.Indices.begin(), hier.Indices.end());
+
+                    for (uint32 local = 0u; local < range.UnitCount; ++local)
+                        snap->PageBindings.push_back({guid, range.FirstUnit + local});
+
+                    snap->MaxDepth = std::max(snap->MaxDepth, hier.MaxDepth);
+                    snap->MaxGroupsPerInstance = std::max(snap->MaxGroupsPerInstance, range.GroupCount);
+                    it = builtMeshes.emplace(cacheKey, CachedMeshRange{nodeOffset + hier.RootNodeIndex,
+                                                                      range.GroupCount, basePageOffset}).first;
+                }
+
+                ClusterLODInstanceGPU inst{};
+                const float* b = transform.Basis.Data();
+                inst.modelMatrix[0] = b[0];
+                inst.modelMatrix[1] = b[1];
+                inst.modelMatrix[2] = b[2];
+                inst.modelMatrix[3] = 0.0f;
+                inst.modelMatrix[4] = b[3];
+                inst.modelMatrix[5] = b[4];
+                inst.modelMatrix[6] = b[5];
+                inst.modelMatrix[7] = 0.0f;
+                inst.modelMatrix[8] = b[6];
+                inst.modelMatrix[9] = b[7];
+                inst.modelMatrix[10] = b[8];
+                inst.modelMatrix[11] = 0.0f;
+                inst.modelMatrix[12] = static_cast<float>(transform.Position.X);
+                inst.modelMatrix[13] = static_cast<float>(transform.Position.Y);
+                inst.modelMatrix[14] = static_cast<float>(transform.Position.Z);
+                inst.modelMatrix[15] = 1.0f;
+
+                const float scale = static_cast<float>(std::max(ScaleBound(transform), 1.0e-5));
+                inst.boundsScaleFlags[0] = scale;
+                inst.boundsScaleFlags[1] = 0.0f;
+                std::memcpy(&inst.boundsScaleFlags[2], &it->second.RootNode, sizeof(uint32));
+                inst.boundsScaleFlags[3] = scale;
+
+                snap->Instances.push_back(inst);
+                snap->InstanceWorldPositions.push_back(transform.Position);
+            });
+
+        snap->PageCount = static_cast<uint32>(snap->PageBindings.size());
+        return snap;
+    }
+
+    void RefreshGpuSnapshot(ECS::World& world, uint64 epoch)
+    {
+        if (!GpuSoftwareRasterEnabled || !RuntimeEnabled)
+        {
+            std::lock_guard lock(SnapshotMutex);
+            CachedSnapshots.erase(world.GetWorldId());
+            return;
+        }
+        auto snap = BuildGpuSceneSnapshotImpl(world, epoch);
+        std::lock_guard lock(SnapshotMutex);
+        CachedSnapshots[world.GetWorldId()] = std::move(snap);
+    }
 };
 
 ClusterLODFeature::ClusterLODFeature() : m_State(std::make_unique<State>()) {}
@@ -1296,6 +1439,7 @@ void ClusterLODFeature::Prepare(ECS::World& world)
         state.CutOwner.reset();
         if (state.Splits.Count() != 0)
             state.EndAllSplits();
+        state.RefreshGpuSnapshot(world, epoch);
         if (state.Pages.empty())
             return;
         state.RestoreWorld(world);
@@ -1330,6 +1474,7 @@ void ClusterLODFeature::Prepare(ECS::World& world)
         state.PreparedEpoch = epoch;
         if (!state.PolicyBlocked || !state.HasFineInstanceReferences())
             state.CutOwner = std::make_shared<const uint8>(0);
+        state.RefreshGpuSnapshot(world, epoch);
         state.PublishMetrics();
         return;
     }
@@ -1337,6 +1482,7 @@ void ClusterLODFeature::Prepare(ECS::World& world)
     {
         if (state.PolicyBlocked)
             state.RestoreWorld(world);
+        state.RefreshGpuSnapshot(world, epoch);
         return;
     }
     state.CutOwner.reset();
@@ -1370,6 +1516,7 @@ void ClusterLODFeature::Prepare(ECS::World& world)
     state.OwnerSelectionEpoch = epoch;
     if (!state.PolicyBlocked || !state.HasFineInstanceReferences())
         state.CutOwner = std::make_shared<const uint8>(0);
+    state.RefreshGpuSnapshot(world, epoch);
     state.PublishMetrics();
 }
 
@@ -1435,6 +1582,44 @@ ClusterLODFeature::Activity ClusterLODFeature::ReadActivity(uint64 world) const
 void ClusterLODFeature::SetRuntimeEnabled(bool enabled)
 {
     m_State->RuntimeEnabled = enabled;
+}
+
+void ClusterLODFeature::SetGpuSoftwareRasterEnabled(bool enabled)
+{
+    m_State->GpuSoftwareRasterEnabled = enabled;
+}
+
+bool ClusterLODFeature::IsGpuSoftwareRasterEnabled() const
+{
+    return m_State->GpuSoftwareRasterEnabled;
+}
+
+std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot> ClusterLODFeature::BuildGpuSceneSnapshot(
+    ECS::World& world) const
+{
+    const uint64 epoch = m_State->Services ? m_State->Services->Spine().WorldFrameEpoch() : 0u;
+    return m_State->BuildGpuSceneSnapshotImpl(world, epoch);
+}
+
+std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot> ClusterLODFeature::GetCachedGpuSceneSnapshot(
+    uint64 worldId) const
+{
+    std::lock_guard lock(m_State->SnapshotMutex);
+    const auto it = m_State->CachedSnapshots.find(worldId);
+    return it != m_State->CachedSnapshots.end() ? it->second : nullptr;
+}
+
+void ClusterLODFeature::ApplyGpuPageRequests(uint64 worldId, std::span<const uint32> pagePriorities)
+{
+    std::lock_guard lock(m_State->SnapshotMutex);
+    m_State->LastGpuPageRequests[worldId].assign(pagePriorities.begin(), pagePriorities.end());
+}
+
+std::vector<uint32> ClusterLODFeature::GetRecordedGpuPageRequests(uint64 worldId) const
+{
+    std::lock_guard lock(m_State->SnapshotMutex);
+    const auto it = m_State->LastGpuPageRequests.find(worldId);
+    return it != m_State->LastGpuPageRequests.end() ? it->second : std::vector<uint32>{};
 }
 
 void ClusterLODFeature::SetTriangleBudget(uint64 triangles)

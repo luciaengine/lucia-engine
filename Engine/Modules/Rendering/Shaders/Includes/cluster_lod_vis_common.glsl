@@ -18,6 +18,10 @@ const uint GE_CLOD_REQUEST_KEEP = 1u;
 const uint GE_CLOD_REQUEST_LOWEST_LOAD = 2u;
 const float GE_CLOD_REQUEST_PER_PIXEL = 16.0;
 const uint GE_CLOD_CLUSTER_FLAG_CHILDREN_MISSING = 1u;
+const uint GE_CLOD_NODE_FLAG_LEAF = 0x80000000u;
+const uint GE_CLOD_NODE_FLAG_INSTALLED = 0x40000000u;
+const uint GE_CLOD_NODE_CLUSTER_COUNT_MASK = 0x3FFFFFFFu;
+const uint GE_CLOD_CANDIDATE_FLAG_PRE_SELECTED = 1u;
 
 struct ClusterLODInstanceGPU
 {
@@ -63,7 +67,45 @@ struct ClusterLODCullStateGPU
     uint visibleCapacity;
     uint phase;
     uint totalClaimed;
-    uint pad1;
+    uint gpuCandidateCount;
+};
+
+struct ClusterLODDagQueueItemGPU
+{
+    uint instanceIndex;
+    uint nodeIndex;
+    uint flags;
+    uint reserved;
+};
+
+struct ClusterLODDagStateGPU
+{
+    uint inCount;
+    uint outCount;
+    uint candidateCount;
+    uint droppedCount;
+    uint maxQueueCapacity;
+    uint maxCandidateCapacity;
+    uint level;
+    uint maxRetryCapacity;
+};
+
+struct ClusterLODIndirectArgsGPU
+{
+    uvec4 dagDispatch;
+    uvec4 cullDispatch;
+    uvec4 retryDispatch;
+    uvec4 swDispatch;
+    uvec4 hwCounts;
+};
+
+struct ClusterLODDrawIndexedIndirectGPU
+{
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
 };
 
 // Zero = sky/empty; non-zero encodes visibleClusterIdx + 1 in high bits and triangle index (0..127) in low 7 bits.

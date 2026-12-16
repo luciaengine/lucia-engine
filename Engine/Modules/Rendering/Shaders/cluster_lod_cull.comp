@@ -90,7 +90,9 @@ bool TestHzbOccluded(vec3 worldCenter, float worldRadius)
 void main()
 {
     uint idx = gl_GlobalInvocationID.x;
-    uint count = (uView.candidateAndHzb.y == 0u) ? uView.candidateAndHzb.x : state.retryCount;
+    uint count = (uView.candidateAndHzb.y == 0u)
+                     ? ((uView.candidateAndHzb.x != 0u) ? uView.candidateAndHzb.x : state.gpuCandidateCount)
+                     : state.retryCount;
     if (idx >= count)
         return;
 
@@ -127,7 +129,8 @@ void main()
         atomicMax(pageRequests[pageIndex], prio);
     }
 
-    bool cutAccepts = (selfErrPx <= errThreshold || childrenMissing) && (parentErrPx > errThreshold);
+    bool preSelected = (cand.flags & GE_CLOD_CANDIDATE_FLAG_PRE_SELECTED) != 0u;
+    bool cutAccepts = preSelected || ((selfErrPx <= errThreshold || childrenMissing) && (parentErrPx > errThreshold));
     if (!cutAccepts)
         return;
 

@@ -1,0 +1,99 @@
+#version 450
+
+// Adapted from SamG-Coder/solstice (MIT License, Copyright (c) 2026 SamG-Coder).
+// Builds GPU indirect dispatch & DrawIndexedIndirect arguments from ClusterLOD DAG traversal
+// and dual-ended SW/HW culling state so no CPU readback is required between stages.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(set = 0, binding = 0, std430) buffer DagStateBlock
+{
+    ClusterLODDagStateGPU dagState;
+};
+
+layout(set = 0, binding = 1, std430) buffer CullStateBlock
+{
+    ClusterLODCullStateGPU cullState;
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer VisibleBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+layout(set = 0, binding = 4, std430) buffer IndirectArgsBlock
+{
+    ClusterLODIndirectArgsGPU indirect;
+};
+
+layout(set = 0, binding = 5, std430) buffer HwDrawsOutBlock
+{
+    ClusterLODDrawIndexedIndirectGPU hwDraws[];
+};
+
+layout(push_constant) uniform BuildPC
+{
+    uint mode; // 0 = advance DAG level & prep cull dispatch; 1 = build SW/HW indirect args & HW draw list
+    uint pad0;
+    uint pad1;
+    uint pad2;
+} pc;
+
+void main()
+{
+    uint gid = gl_GlobalInvocationID.x;
+
+    if (pc.mode == 0u)
+    {
+        if (gid == 0u)
+        {
+            uint nextIn = min(dagState.outCount, dagState.maxQueueCapacity);
+            dagState.inCount = nextIn;
+            dagState.outCount = 0u;
+            dagState.level += 1u;
+
+            uint cands = min(dagState.candidateCount, dagState.maxCandidateCapacity);
+            cullState.gpuCandidateCount = cands;
+
+            indirect.dagDispatch = uvec4((nextIn + 63u) / 64u, 1u, 1u, 0u);
+            indirect.cullDispatch = uvec4((cands + 63u) / 64u, 1u, 1u, 0u);
+        }
+        return;
+    }
+
+    uint cap = min(cullState.visibleCapacity, uint(visible.length()));
+    uint sw = min(cullState.swCount, cap);
+    uint hw = min(cullState.hwCount, cap - sw);
+    uint retry = min(cullState.retryCount, dagState.maxRetryCapacity);
+
+    if (gid == 0u)
+    {
+        indirect.swDispatch = uvec4(sw, 1u, 1u, 0u);
+        indirect.retryDispatch = uvec4((retry + 63u) / 64u, 1u, 1u, 0u);
+        indirect.hwCounts = uvec4(hw, sw, retry, 0u);
+    }
+
+    uint hwMax = min(hw, uint(hwDraws.length()));
+    uint stride = max(gl_NumWorkGroups.x * 64u, 64u);
+    for (uint i = gid; i < hwMax; i += stride)
+    {
+        uint visSlot = cap - 1u - i;
+        ClusterLODVisibleClusterGPU entry = visible[visSlot];
+        ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+
+        ClusterLODDrawIndexedIndirectGPU cmd;
+        cmd.indexCount = cluster.geomRange.w * 3u;
+        cmd.instanceCount = 1u;
+        cmd.firstIndex = cluster.geomRange.z;
+        cmd.vertexOffset = int(cluster.geomRange.x);
+        cmd.firstInstance = entry.instanceIndex;
+        hwDraws[i] = cmd;
+    }
+}
