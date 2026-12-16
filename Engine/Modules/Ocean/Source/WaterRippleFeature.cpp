@@ -138,6 +138,33 @@ bool WaterRippleFeature::InjectSplash(uint64_t worldId, float worldX, float worl
     return any;
 }
 
+bool WaterRippleFeature::InjectPoolSplash(uint64_t worldId, uint64_t poolEntityBits,
+                                          float worldX, float worldZ,
+                                          float radiusMeters, float strength)
+{
+    std::lock_guard lock(m_Mutex);
+    auto* state = m_Pools.Find({worldId, poolEntityBits});
+    if (!state || !state->Sim.IsConfigured())
+        return false;
+    if (!state->Sim.AddSplashWorld(worldX, worldZ, radiusMeters, strength))
+        return false;
+    state->Sim.BakeNormalHeightRGBA8(state->PendingRgba, state->NormalStrength);
+    ++state->Revision;
+    return true;
+}
+
+bool WaterRippleFeature::ClearPoolRipples(uint64_t worldId, uint64_t poolEntityBits)
+{
+    std::lock_guard lock(m_Mutex);
+    auto* state = m_Pools.Find({worldId, poolEntityBits});
+    if (!state || !state->Sim.IsConfigured())
+        return false;
+    state->Sim.Clear();
+    state->Sim.BakeNormalHeightRGBA8(state->PendingRgba, state->NormalStrength);
+    ++state->Revision;
+    return true;
+}
+
 float WaterRippleFeature::SampleHeightWorld(uint64_t worldId, uint64_t poolEntityBits,
                                             float worldX, float worldZ) const
 {
@@ -308,11 +335,13 @@ bool WaterRippleFeature::DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& fr
     return !outBindings.empty();
 }
 
-bool WaterRippleFeature::DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
-                                                     const Mathematics::Vector3& focusPosWS,
-                                                     WaterRippleGpuBinding& outBinding)
+bool WaterRippleFeature::DeclareActivePoolsForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                                       const Mathematics::Vector3& focusPosWS, uint32_t maxPools,
+                                                       std::vector<WaterRippleGpuBinding>& outBindings)
 {
-    outBinding = {};
+    outBindings.clear();
+    if (maxPools == 0u)
+        return false;
     std::lock_guard lock(m_Mutex);
     if (!m_Services)
         return false;
@@ -320,11 +349,14 @@ bool WaterRippleFeature::DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGF
     if (!device)
         return false;
 
-    PoolState* best = nullptr;
-    float bestDistSq = std::numeric_limits<float>::max();
-    float bestPeak = -1.0f;
-    float bestCenterDistSq = std::numeric_limits<float>::max();
-
+    struct Candidate
+    {
+        PoolState* State = nullptr;
+        float DistSq = std::numeric_limits<float>::max();
+        float Peak = 0.0f;
+        float CenterDistSq = std::numeric_limits<float>::max();
+    };
+    std::vector<Candidate> candidates;
     for (auto& [key, state] : m_Pools)
     {
         if (key.WorldId != worldId || !state.Sim.IsConfigured())
@@ -340,21 +372,40 @@ bool WaterRippleFeature::DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGF
         const float midZ = 0.5f * (d.BoundsMinXZ.y + d.BoundsMaxXZ.y);
         const float centerDistSq =
             (focusPosWS.x - midX) * (focusPosWS.x - midX) + (focusPosWS.z - midZ) * (focusPosWS.z - midZ);
-
-        const bool closer = distSq + 1e-4f < bestDistSq;
-        const bool sameDistHigherPeak = std::abs(distSq - bestDistSq) <= 1e-4f && peak > bestPeak + 1e-5f;
-        const bool sameDistSamePeakCloserCenter = std::abs(distSq - bestDistSq) <= 1e-4f &&
-                                                  std::abs(peak - bestPeak) <= 1e-5f && centerDistSq < bestCenterDistSq;
-        if (!best || closer || sameDistHigherPeak || sameDistSamePeakCloserCenter)
-        {
-            best = &state;
-            bestDistSq = distSq;
-            bestPeak = peak;
-            bestCenterDistSq = centerDistSq;
-        }
+        candidates.push_back({&state, distSq, peak, centerDistSq});
     }
+    if (candidates.empty())
+        return false;
 
-    return best ? DeclarePoolUploadLocked(frame, *device, *best, outBinding) : false;
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (std::abs(a.DistSq - b.DistSq) > 1e-4f)
+            return a.DistSq < b.DistSq;
+        if (std::abs(a.Peak - b.Peak) > 1e-5f)
+            return a.Peak > b.Peak;
+        return a.CenterDistSq < b.CenterDistSq;
+    });
+
+    const size_t limit = std::min<size_t>(candidates.size(), maxPools);
+    outBindings.reserve(limit);
+    for (size_t i = 0; i < limit; ++i)
+    {
+        WaterRippleGpuBinding binding{};
+        if (DeclarePoolUploadLocked(frame, *device, *candidates[i].State, binding))
+            outBindings.push_back(binding);
+    }
+    return !outBindings.empty();
+}
+
+bool WaterRippleFeature::DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                                     const Mathematics::Vector3& focusPosWS,
+                                                     WaterRippleGpuBinding& outBinding)
+{
+    outBinding = {};
+    std::vector<WaterRippleGpuBinding> bindings;
+    if (!DeclareActivePoolsForWorldRG(frame, worldId, focusPosWS, 1u, bindings) || bindings.empty())
+        return false;
+    outBinding = bindings.front();
+    return true;
 }
 
 bool WaterRippleFeature::EnsureRenderPipeline(Rendering::IDevice& device)

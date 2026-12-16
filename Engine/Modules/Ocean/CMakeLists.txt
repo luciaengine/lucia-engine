@@ -42,6 +42,7 @@ add_library(Ocean OBJECT
     Source/OceanDynWavesReadback.cpp
     Source/WaterRippleSimulation.cpp
     Source/WaterRippleFeature.cpp
+    Source/WaterRipplesScriptApi.cpp
     Source/LakeSurfaceAtlas.cpp
     Source/LakeRenderFeature.cpp
     Source/VesselWash.cpp

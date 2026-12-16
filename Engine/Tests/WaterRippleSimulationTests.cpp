@@ -1,15 +1,20 @@
 #include "Ocean/WaterRippleSimulation.h"
 #include "Ocean/WaterRippleFeature.h"
+#include "Ocean/WaterRipplesScriptApi.h"
 #include "Ocean/Systems/RegisterOceanSystems.h"
 #include "Ocean/Systems/WaterRippleSystem.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Transform.h"
+#include "Components/Weather/WeatherManager.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/SystemScheduling.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
+#include "TemporaryWorkspaceEngineFixture.h"
 
 #include <gtest/gtest.h>
 
@@ -271,4 +276,130 @@ TEST(WaterRippleSystemTests, AutoSplashPhysicsBodiesAndCharactersInjectRipplesWi
     *world.GetComponentForWrite<Components::WorldTransform>(hero) = heroXf;
     system.Update(world, 1.0f / 60.0f);
     EXPECT_GT(std::abs(feature->SampleHeightWorld(world.GetWorldId(), poolEntity.Bits(), 2.0f, 0.0f)), 1e-3f);
+}
+
+TEST(WaterRippleSystemTests, WeatherRainInjectsRipplesAndRainShelterSuppressesCoveredPools)
+{
+    Engine::Renderer::RenderServices services;
+    ECS::World world;
+    WaterRippleSystem system(&services);
+
+    const ECS::EntityHandle weatherEntity = world.CreateEntity();
+    Components::WeatherManager weather{};
+    weather.Condition = Components::WeatherCondition::Storm;
+    weather.Rain = 1.0f;
+    weather.Hail = 0.0f;
+    world.AddComponentImmediate(weatherEntity, weather);
+
+    auto spawnPool = [&](float x, float z, bool reactToRain) {
+        const ECS::EntityHandle e = world.CreateEntity();
+        Components::WaterRipplePool pool{};
+        pool.HalfExtents = {2.0f, 2.0f};
+        pool.Resolution = 64u;
+        pool.ReactToRain = reactToRain;
+        pool.RainDropRate = 40.0f;
+        pool.RainSplashStrength = 0.08f;
+        pool.RainSplashRadius = 0.16f;
+        Components::WorldTransform xf{};
+        xf.Position = {x, 1.0, z};
+        world.AddComponentImmediate(e, pool);
+        world.AddComponentImmediate(e, xf);
+        return e;
+    };
+
+    const ECS::EntityHandle exposedPool = spawnPool(0.0f, 0.0f, true);
+    const ECS::EntityHandle disabledPool = spawnPool(20.0f, 0.0f, false);
+    const ECS::EntityHandle shelteredPool = spawnPool(-20.0f, 0.0f, true);
+
+    // Place an overhead canopy above shelteredPool so RainShelter occludes all raindrops over [-22,-18] x [-2,2].
+    const ECS::EntityHandle roofEntity = world.CreateEntity();
+    const Components::Transform roofLocal = Components::Transform::FromTRS(
+        Mathematics::WorldPosition(-20.0, 3.0, 0.0), Mathematics::Quaternion::Identity(), {8.0f, 0.4f, 8.0f});
+    Components::WorldTransform roofXf{};
+    roofXf.Position = roofLocal.Position;
+    roofXf.Basis = roofLocal.Basis;
+    world.AddComponentImmediate(roofEntity, roofXf);
+    world.AddComponentImmediate(roofEntity,
+        Engine::Renderer::PrimitiveGenerator::MakePrimitiveMeshRenderer(
+            nullptr, Engine::Renderer::PrimitiveGenerator::CubeGuid(),
+            Engine::Renderer::PrimitiveGenerator::DefaultMaterialGuid()));
+
+    // Frame 1 configures pools and registers WaterRippleFeature; rain accumulates across subsequent ticks.
+    system.Update(world, 1.0f / 30.0f);
+    auto* feature = services.GetFeature<WaterRippleFeature>();
+    ASSERT_NE(feature, nullptr);
+    const uint64_t disabledRev0 = feature->GetRevision(world.GetWorldId(), disabledPool.Bits());
+    const uint64_t shelteredRev0 = feature->GetRevision(world.GetWorldId(), shelteredPool.Bits());
+
+    for (int step = 0; step < 12; ++step)
+        system.Update(world, 1.0f / 30.0f);
+
+    float maxAbsExposed = 0.0f;
+    for (int ix = -4; ix <= 4; ++ix)
+    {
+        for (int iz = -4; iz <= 4; ++iz)
+        {
+            const float h = feature->SampleHeightWorld(world.GetWorldId(), exposedPool.Bits(),
+                                                       static_cast<float>(ix) * 0.4f,
+                                                       static_cast<float>(iz) * 0.4f);
+            maxAbsExposed = std::max(maxAbsExposed, std::abs(h));
+        }
+    }
+    EXPECT_GT(maxAbsExposed, 1e-4f) << "Exposed ReactToRain pool should accumulate visible raindrop ripples";
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), disabledPool.Bits()), disabledRev0)
+        << "Pool with ReactToRain=false should remain quiescent under rain";
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), shelteredPool.Bits()), shelteredRev0)
+        << "Sheltered pool under RainShelter roof should suppress raindrop impulses";
+
+    // Clearing ripples and stopping rain keeps the exposed pool quiescent.
+    ASSERT_TRUE(feature->ClearPoolRipples(world.GetWorldId(), exposedPool.Bits()));
+    world.GetComponentForWrite<Components::WeatherManager>(weatherEntity)->Rain = 0.0f;
+    const uint64_t exposedRevCleared = feature->GetRevision(world.GetWorldId(), exposedPool.Bits());
+    for (int step = 0; step < 5; ++step)
+        system.Update(world, 1.0f / 30.0f);
+    EXPECT_EQ(feature->GetRevision(world.GetWorldId(), exposedPool.Bits()), exposedRevCleared);
+}
+
+class WaterRippleScriptApiTest : public Testing::TemporaryWorkspaceEngineFixture
+{
+protected:
+    Engine::Renderer::RenderServices m_NoDevice;
+};
+
+TEST_F(WaterRippleScriptApiTest, ScriptApiInjectsSplashesSamplesHeightAndReportsPools)
+{
+    EngineCore& engine = EngineCore::GetInstance();
+    ASSERT_TRUE(engine.EnableRenderingLoop(&m_NoDevice));
+    struct LoopGuard
+    {
+        EngineCore& Engine;
+        ~LoopGuard() { Engine.DisableRenderingLoop(); }
+    } guard{engine};
+
+    ECS::World* world = engine.GetPrimaryWorld();
+    ASSERT_NE(world, nullptr);
+
+    EXPECT_FALSE(Ocean::Script::HasPools(*world));
+
+    const ECS::EntityHandle poolEntity = world->CreateEntity();
+    Components::WaterRipplePool pool{};
+    pool.HalfExtents = {3.0f, 3.0f};
+    pool.Resolution = 64u;
+    pool.ReactToRain = false;
+    Components::WorldTransform xf{};
+    xf.Position = {0.0, 1.0, 0.0};
+    world->AddComponentImmediate(poolEntity, pool);
+    world->AddComponentImmediate(poolEntity, xf);
+
+    WaterRippleSystem system(&m_NoDevice);
+    system.Update(*world, 1.0f / 60.0f);
+
+    EXPECT_TRUE(Ocean::Script::HasPools(*world));
+    EXPECT_TRUE(Ocean::Script::InjectSplash(*world, Mathematics::WorldPosition(0.0, 1.0, 0.0), 0.45f, 0.16f));
+    system.Update(*world, 1.0f / 60.0f);
+    system.Update(*world, 1.0f / 60.0f);
+
+    EXPECT_GT(std::abs(Ocean::Script::SampleHeight(*world, Mathematics::WorldPosition(0.0, 1.0, 0.0))), 1e-3f);
+    EXPECT_FLOAT_EQ(Ocean::Script::SampleHeight(*world, Mathematics::WorldPosition(50.0, 1.0, 50.0)), 0.0f);
+    EXPECT_FALSE(Ocean::Script::InjectSplash(*world, Mathematics::WorldPosition(50.0, 1.0, 50.0), 0.45f, 0.16f));
 }

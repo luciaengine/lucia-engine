@@ -30,10 +30,18 @@ struct WaterRipplePool
     float32 AutoSplashStrength = 0.08f; // @ge-range -1 1
     // @ge-tooltip Minimum movement distance (m) before an auto-tracked body injects another ripple impulse.
     float32 AutoSplashMinMove = 0.04f;  // @ge-range 0.001 1
+    // @ge-tooltip Raindrop impulses per second at full rain intensity.
+    float32 RainDropRate = 8.0f;        // @ge-range 0 120
+    // @ge-tooltip Peak displacement strength of each weather raindrop splash.
+    float32 RainSplashStrength = 0.035f; // @ge-range 0 1
+    // @ge-tooltip Footprint radius (m) of each weather raindrop splash.
+    float32 RainSplashRadius = 0.16f;   // @ge-range 0.02 2
     // @ge-tooltip Draw a standalone shallow-water quad for this pool; disable when perturbing a LakeSurface or puddle.
     bool RenderStandaloneSurface = true;
     // @ge-tooltip Automatically inject splashes from moving non-static PhysicsBody and CharacterController entities.
     bool AutoSplashPhysicsBodies = true;
+    // @ge-tooltip Inject stochastic raindrop ripples when active weather has rain/hail (respecting overhead shelters).
+    bool ReactToRain = true;
 };
 
 // Marks an entity (character feet, floating object, wading prop) that injects wakes/splashes

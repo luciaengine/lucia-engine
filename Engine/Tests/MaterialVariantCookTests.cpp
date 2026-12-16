@@ -1194,6 +1194,119 @@ TEST_F(WebMaterialVariantCook, AllShippedEngineSurfacesTranslateToValidWgsl)
     }
 }
 
+TEST_F(WebMaterialVariantCook, PackageAndBuiltInSurfacesTranslateToValidWgsl)
+{
+    ScopedShaderProfile compat(ShaderProfile::Compat);
+    ScopedWebCacheSpirvTarget webSpirv;
+    TempTree cookDir("ge_web_pkg_and_builtin_surfaces_wgsl");
+
+    const fs::path shaders = cookDir.Root / "Assets" / "Shaders";
+    const fs::path repoRoot(GE_RENDERER_REPO_ROOT);
+    const fs::path lightmapShaders = repoRoot / "Packages" / "lightmap-baking" / "Assets" / "Shaders";
+    const fs::path eztreeShaders = repoRoot / "Packages" / "eztree" / "Assets" / "Shaders";
+    const fs::path builtinSurfaces = repoRoot / "Engine" / "Assets" / "Materials" / "Surfaces";
+
+    std::error_code copyEc;
+    fs::create_directories(shaders);
+    fs::copy(m_EngineShaderDir, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::copy(lightmapShaders, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::copy(eztreeShaders, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::create_directories(shaders / "Surfaces_Builtin");
+    for (const char* name : {"textured_pbr.glsl", "unlit_solid.glsl", "unlit_textured.glsl"})
+    {
+        fs::copy_file(builtinSurfaces / name, shaders / "Surfaces_Builtin" / name,
+                      fs::copy_options::overwrite_existing, copyEc);
+        ASSERT_FALSE(copyEc) << name << ": " << copyEc.message();
+    }
+
+    MaterialBuildContext baseCtx{};
+    baseCtx.AdapterShaderDir = shaders;
+    baseCtx.CacheRoot = cookDir.Root / ".Cache" / "Shaders";
+    baseCtx.ProjectRoots = {cookDir.Root};
+    baseCtx.IncludeDirs = {shaders, shaders.parent_path()};
+    baseCtx.PackageShaderDirs = {shaders};
+
+    struct SurfaceCase
+    {
+        const char* Label;
+        const char* SurfaceShader;
+        const char* LightingModel;
+        const char* VertexModifier;
+        MaterialAlphaMode AlphaMode;
+        bool DoubleSided;
+        MaterialKeyword Keywords;
+        VertexAttributeFlags VertexFlags;
+        std::vector<std::string> UserKeywords;
+    };
+
+    const MaterialKeyword kStd = kColorVariant | MaterialKeyword::IBL;
+    const SurfaceCase kCases[] = {
+        {"shadow_lightmap_pbr", "Surfaces/shadow_lightmap_pbr.glsl", "StandardPBR", "",
+         MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1,
+         {"CUSTOM_LIGHTING"}},
+        {"ez_tree_leaves", "Surfaces/ez_tree_leaves.glsl", "StandardPBR", "VertexModifiers/ez_tree_wind.glsl",
+         MaterialAlphaMode::Mask, true,
+         kStd | MaterialKeyword::AlphaTest | MaterialKeyword::HasVertexOutputMod,
+         VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1,
+         {}},
+        {"builtin_textured_pbr", "Surfaces_Builtin/textured_pbr.glsl", "StandardPBR", "",
+         MaterialAlphaMode::Opaque, false, kStd, VertexAttributeFlags::StandardMeshWithTangent, {}},
+        {"builtin_unlit_solid", "Surfaces_Builtin/unlit_solid.glsl", "Unlit", "",
+         MaterialAlphaMode::Opaque, false, kColorVariant, VertexAttributeFlags::StandardMesh, {}},
+        {"builtin_unlit_textured", "Surfaces_Builtin/unlit_textured.glsl", "Unlit", "",
+         MaterialAlphaMode::Opaque, false, kColorVariant, VertexAttributeFlags::StandardMesh, {}},
+    };
+
+    for (const SurfaceCase& sc : kCases)
+    {
+        SCOPED_TRACE(sc.Label);
+        MaterialDocument doc{};
+        doc.materialName = std::string("Compat_") + sc.Label;
+        doc.lightingModel = sc.LightingModel;
+        doc.surfaceShader = sc.SurfaceShader;
+        doc.vertexModifier = sc.VertexModifier;
+        doc.alphaMode = sc.AlphaMode;
+        doc.doubleSided = sc.DoubleSided;
+        doc.keywords = sc.UserKeywords;
+
+        const fs::path matPath = cookDir.Root / "Materials" / (std::string(sc.Label) + ".material");
+        fs::create_directories(matPath.parent_path());
+        MaterialBuildContext ctx = baseCtx;
+        std::vector<std::string> prepErrors;
+        if (!Engine::Renderer::PrepareMaterialDocumentForShaderPackage(doc, matPath, ctx, prepErrors))
+        {
+            ADD_FAILURE() << sc.Label << ": " << (prepErrors.empty() ? std::string{} : prepErrors.front());
+            continue;
+        }
+        const MaterialBuildResult built = BuildMaterialToShaderPackage(
+            doc, matPath, sc.Label, ctx, ShaderSourceKind::SpirV, sc.Keywords, sc.VertexFlags);
+        if (!built.success)
+        {
+            ADD_FAILURE() << sc.Label << ": " << (built.errors.empty() ? std::string{} : built.errors.front());
+            continue;
+        }
+
+        GameEngine::Tools::WebWgslCookRequest request{};
+        request.ShaderCookScript = m_ShaderCookScript;
+        request.ScratchDir = cookDir.Root / "WgslScratch" / sc.Label;
+        request.PackagePath = built.generatedShaderPkgPath;
+        request.VertexSource = built.composedVertexSource;
+        request.FragmentSource = built.composedFragmentSource;
+        request.Defines = built.composedDefines;
+        request.IncludeRoots = built.composedIncludeRoots;
+        request.DebugName = sc.Label;
+        std::string err;
+        EXPECT_TRUE(GameEngine::Tools::CookWebWgslIntoPackage(request, err)) << sc.Label << ": " << err;
+    }
+}
+
 // The cook and the runtime never configure the same include roots: an editor or
 // Player mounts the asset ROOT above the engine shader tree
 // (MaterialBuildContext::IncludeDirs), an offline cook points straight at the

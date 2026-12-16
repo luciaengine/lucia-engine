@@ -80,6 +80,9 @@ public:
 
     bool InjectSplash(uint64_t worldId, float worldX, float worldY, float worldZ,
                       float radiusMeters, float strength);
+    bool InjectPoolSplash(uint64_t worldId, uint64_t poolEntityBits, float worldX, float worldZ,
+                          float radiusMeters, float strength);
+    bool ClearPoolRipples(uint64_t worldId, uint64_t poolEntityBits);
     float SampleHeightWorld(uint64_t worldId, uint64_t poolEntityBits, float worldX, float worldZ) const;
     float SampleAnyHeightWorld(uint64_t worldId, float worldX, float worldY, float worldZ) const;
     uint64_t GetRevision(uint64_t worldId, uint64_t poolEntityBits) const;
@@ -90,6 +93,9 @@ public:
                          uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding);
     bool DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                              std::vector<WaterRippleGpuBinding>& outBindings);
+    bool DeclareActivePoolsForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                      const Mathematics::Vector3& focusPosWS, uint32_t maxPools,
+                                      std::vector<WaterRippleGpuBinding>& outBindings);
     bool DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                                      const Mathematics::Vector3& focusPosWS, WaterRippleGpuBinding& outBinding);
 

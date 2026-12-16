@@ -2,12 +2,17 @@
 
 #include "Components/Rendering/WaterRipplePool.h"
 #include "Components/Transform.h"
+#include "Components/Weather/WeatherManager.h"
 #include "ECS/ECSTemplates.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Weather/RainShelter.h"
+#include "Engine/Weather/WeatherSystem.h"
+#include "Mathematics/Interpolation.h"
 #include "Ocean/WaterRippleFeature.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "Types/FlatSet.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,6 +56,25 @@ const AutoSplashPoolZone* FindContainingAutoSplashPool(const std::vector<AutoSpl
     }
     return nullptr;
 }
+
+float NextRainRand01(uint32_t& state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return static_cast<float>(state & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+}
+
+struct RainPoolControl
+{
+    uint64_t EntityBits = 0u;
+    Mathematics::Vector2 BoundsMinXZ{};
+    Mathematics::Vector2 BoundsMaxXZ{};
+    float WaterY = 0.0f;
+    float DropRate = 0.0f;
+    float SplashStrength = 0.0f;
+    float SplashRadius = 0.0f;
+};
 } // namespace
 
 void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
@@ -60,6 +84,9 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
 
     std::vector<WaterRipplePoolSnapshot> pools;
     std::vector<AutoSplashPoolZone> autoZones;
+    std::vector<RainPoolControl> rainPools;
+    FlatSet<uint64_t> seenPools;
+    bool anyRainReactive = false;
     world.Query<ECS::Read<Components::WaterRipplePool>, ECS::Read<Components::WorldTransform>>()
         .Without<ECS::Disabled>()
         .Each([&](ECS::EntityHandle entity, const Components::WaterRipplePool& pool,
@@ -85,6 +112,7 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
             snap.InteractionHeightBand = pool.InteractionHeightBand;
             snap.RenderStandaloneSurface = pool.RenderStandaloneSurface;
             pools.push_back(snap);
+            seenPools.Insert(entity.Bits());
 
             if (pool.AutoSplashPhysicsBodies)
             {
@@ -98,7 +126,26 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
                 z.MinMove = std::max(1e-4f, pool.AutoSplashMinMove);
                 autoZones.push_back(z);
             }
+
+            if (pool.ReactToRain && pool.RainDropRate > 0.0f &&
+                pool.RainSplashStrength > 0.0f && pool.RainSplashRadius > 0.0f)
+            {
+                anyRainReactive = true;
+                RainPoolControl rc{};
+                rc.EntityBits = entity.Bits();
+                rc.BoundsMinXZ = snap.Desc.BoundsMinXZ;
+                rc.BoundsMaxXZ = snap.Desc.BoundsMaxXZ;
+                rc.WaterY = cy;
+                rc.DropRate = pool.RainDropRate;
+                rc.SplashStrength = pool.RainSplashStrength;
+                rc.SplashRadius = pool.RainSplashRadius;
+                rainPools.push_back(rc);
+            }
         });
+
+    m_PoolRainState.EraseIf([&seenPools](uint64_t key, const PoolRainState&) {
+        return !seenPools.Contains(key);
+    });
 
     auto* feature = m_Services->GetFeature<WaterRippleFeature>();
     if (!feature && pools.empty())
@@ -225,6 +272,57 @@ void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
     m_PrevSplasherPos.EraseIf([&seenSplashers](uint64_t key, const Mathematics::Vector3&) {
         return !seenSplashers.Contains(key);
     });
+
+    if (anyRainReactive && deltaTime > 0.0f)
+    {
+        float rainIntensity = 0.0f;
+        if (const ECS::EntityHandle mgrEntity = Engine::WeatherSystem::FindManager(world); mgrEntity.IsValid())
+        {
+            if (const auto* mgr = world.GetComponent<Components::WeatherManager>(mgrEntity))
+                rainIntensity = Math::Clamp01(mgr->Rain + mgr->Hail * 0.6f);
+        }
+
+        if (rainIntensity > 0.01f)
+        {
+            const Engine::RainShelterField& shelter = Engine::CollectRainShelters(world);
+            const float stepDt = std::min(deltaTime, 0.1f);
+            for (const auto& rc : rainPools)
+            {
+                auto& rs = m_PoolRainState.GetOrInsert(rc.EntityBits);
+                if (rs.RngState == 0u)
+                {
+                    const uint64_t h = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, rc.EntityBits);
+                    rs.RngState = static_cast<uint32_t>(h ^ (h >> 32)) | 1u;
+                }
+                rs.DropAccumulator = std::min(rs.DropAccumulator + rc.DropRate * rainIntensity * stepDt, 12.0f);
+                const int emitCount = std::min(8, static_cast<int>(rs.DropAccumulator));
+                rs.DropAccumulator = std::max(0.0f, rs.DropAccumulator - static_cast<float>(emitCount));
+                const float marginX = std::min(rc.SplashRadius, 0.25f * (rc.BoundsMaxXZ.x - rc.BoundsMinXZ.x));
+                const float marginZ = std::min(rc.SplashRadius, 0.25f * (rc.BoundsMaxXZ.y - rc.BoundsMinXZ.y));
+                const float loX = rc.BoundsMinXZ.x + marginX;
+                const float hiX = std::max(loX, rc.BoundsMaxXZ.x - marginX);
+                const float loZ = rc.BoundsMinXZ.y + marginZ;
+                const float hiZ = std::max(loZ, rc.BoundsMaxXZ.y - marginZ);
+                for (int d = 0; d < emitCount; ++d)
+                {
+                    const float u = NextRainRand01(rs.RngState);
+                    const float v = NextRainRand01(rs.RngState);
+                    const float dropX = Math::Lerp(loX, hiX, u);
+                    const float dropZ = Math::Lerp(loZ, hiZ, v);
+                    if (shelter.Covers({dropX, rc.WaterY + 0.05f, dropZ}, rc.EntityBits))
+                        continue;
+                    WaterRippleImpulse imp{};
+                    imp.ToX = dropX;
+                    imp.ToZ = dropZ;
+                    imp.WorldY = rc.WaterY;
+                    imp.RadiusMeters = rc.SplashRadius;
+                    imp.Strength = -rc.SplashStrength * (0.65f + 0.7f * rainIntensity);
+                    imp.IsTrail = false;
+                    impulses.push_back(imp);
+                }
+            }
+        }
+    }
 
     feature->SyncPools(*m_Services, world.GetWorldId(), pools, impulses, deltaTime);
 }

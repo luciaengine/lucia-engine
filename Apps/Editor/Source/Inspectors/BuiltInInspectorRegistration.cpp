@@ -44,6 +44,7 @@
 #include "Inspectors/NativeSourceInspector.h"
 #include "Inspectors/OceanDepthCacheSourceInspector.h"
 #include "Inspectors/OceanWaveSpectrumInspector.h"
+#include "Inspectors/WaterRippleInspector.h"
 #include "Inspectors/Particles/ParticleInspector.h"
 #include "Inspectors/Physics/PhysicsBodyInspector.h"
 #include "Inspectors/CharacterControllerInspector.h"
@@ -159,6 +160,7 @@ void RegisterBuiltInInspectors()
     RegisterSplinePlacementInspector();
     RegisterSplineFenceInspector();
     RegisterSplineFenceSpanPieceInspector();
+    RegisterWaterRippleInspectors();
 
     RegisterMaterialInspector();
     RegisterModelInspector();

@@ -24,8 +24,15 @@ public:
     void Update(ECS::World& world, float32 deltaTime) override;
 
 private:
+    struct PoolRainState
+    {
+        uint32_t RngState = 0u;
+        float DropAccumulator = 0.0f;
+    };
+
     Engine::Renderer::RenderServices* m_Services = nullptr;
     FlatMap<uint64_t, Mathematics::Vector3> m_PrevSplasherPos;
+    FlatMap<uint64_t, PoolRainState> m_PoolRainState;
 };
 
 } // namespace GameEngine::Ocean

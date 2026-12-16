@@ -427,6 +427,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/AmbientLightInspector.cpp
 	Source/Inspectors/SkyboxInspector.cpp
 	Source/Inspectors/OceanWaveSpectrumInspector.cpp
+	Source/Inspectors/WaterRippleInspector.cpp
 	Source/Inspectors/OceanDepthCacheSourceInspector.cpp
 	Source/Inspectors/LakeSurfaceInspector.cpp
 	Source/Ocean/OceanDepthCacheSave.cpp
@@ -987,6 +988,7 @@ set(EDITOR_HEADERS
 	Include/Sky/SkySun/SkySunPathSwitch.h
 	Include/Sky/SkyEnvironment/SkyEnvironmentEdit.h
 	Include/Inspectors/OceanWaveSpectrumInspector.h
+	Include/Inspectors/WaterRippleInspector.h
 	Include/Inspectors/Particles/ParticleInspector.h
 	Include/Inspectors/Particles/Controls/ParticlePreviewControls.h
 	Include/Inspectors/Particles/ParticleStack/ParticleStackEditor.h

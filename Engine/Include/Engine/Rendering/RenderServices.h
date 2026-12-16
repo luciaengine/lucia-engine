@@ -2434,10 +2434,22 @@ class RenderServices
         Rendering::RenderGraph::RGFrame::TypedUpload<SpotShadowDataGPU> SpotShadowData{};
         struct WaterRipplePoolGPU
         {
-            Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
-            Mathematics::Vector4 WaterParams{0.0f, 1.0f, 2.0f, 0.0f};
+            static constexpr uint32_t kMaxWaterRipplePools = 8u;
+            struct Entry
+            {
+                Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
+                Mathematics::Vector4 WaterParams{0.0f, 1.0f, 2.0f, 0.0f};
+                uint32_t BindlessIndex = 0u;
+                uint32_t HasBindless = 0u;
+                uint32_t Pad0 = 0u;
+                uint32_t Pad1 = 0u;
+            };
+            uint32_t PoolCount[4]{0u, 0u, 0u, 0u};
+            Entry Pools[kMaxWaterRipplePools]{};
         };
-        Rendering::RenderGraph::RGTexture WaterRipplePoolTex{};
+        static_assert(sizeof(WaterRipplePoolGPU) == 16u + WaterRipplePoolGPU::kMaxWaterRipplePools * 48u);
+        std::array<Rendering::RenderGraph::RGTexture, WaterRipplePoolGPU::kMaxWaterRipplePools> WaterRipplePoolTextures{};
+        uint32_t WaterRipplePoolTextureCount = 0u;
         Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).

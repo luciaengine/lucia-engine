@@ -1148,9 +1148,9 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
 
     {
         TextureHandle ripplePoolTex = m_Textures->GetDefaultBlackTexture();
-        if (vfr && vfr->WaterRipplePoolTex.IsValid())
+        if (vfr && vfr->WaterRipplePoolTextureCount > 0u && vfr->WaterRipplePoolTextures[0].IsValid())
         {
-            const TextureHandle physical = frame.PhysicalTexture(vfr->WaterRipplePoolTex);
+            const TextureHandle physical = frame.PhysicalTexture(vfr->WaterRipplePoolTextures[0]);
             if (physical.IsValid())
                 ripplePoolTex = physical;
         }
@@ -2450,7 +2450,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::Shadows);
     auto& vfr = ViewFrameRGFor(frame, viewId);
     if (auto* waterRipples = GetFeature<Ocean::WaterRippleFeature>();
-        waterRipples && !vfr.WaterRipplePoolTex.IsValid())
+        waterRipples && !vfr.WaterRipplePoolData.Valid())
     {
         const auto& camData = m_ViewRegistry.ResolveCameraData(viewId);
         const bool hasEye = camData.Eye.X != 0.0 || camData.Eye.Y != 0.0 || camData.Eye.Z != 0.0;
@@ -2458,19 +2458,41 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             hasEye ? static_cast<float>(camData.Eye.X) : camData.cameraPos.x,
             hasEye ? static_cast<float>(camData.Eye.Y) : camData.cameraPos.y,
             hasEye ? static_cast<float>(camData.Eye.Z) : camData.cameraPos.z};
-        Ocean::WaterRippleGpuBinding rippleBinding{};
-        if (waterRipples->DeclareActivePoolForWorldRG(frame, view->worldId, focusPosWS, rippleBinding))
+        std::vector<Ocean::WaterRippleGpuBinding> rippleBindings;
+        if (waterRipples->DeclareActivePoolsForWorldRG(
+                frame, view->worldId, focusPosWS, ViewFrameRG::WaterRipplePoolGPU::kMaxWaterRipplePools, rippleBindings) &&
+            !rippleBindings.empty())
         {
-            vfr.WaterRipplePoolTex = rippleBinding.Texture;
             auto poolUpload = frame.AllocUpload<ViewFrameRG::WaterRipplePoolGPU>();
             if (poolUpload.Valid())
             {
-                poolUpload.Ptr->BoundsXZ = rippleBinding.BoundsXZ;
-                poolUpload.Ptr->WaterParams = {
-                    rippleBinding.WaterParams.x,
-                    rippleBinding.InteractionHeightBand,
-                    rippleBinding.WaterParams.z,
-                    rippleBinding.WaterParams.w};
+                const uint32_t count = static_cast<uint32_t>(std::min<size_t>(
+                    rippleBindings.size(), ViewFrameRG::WaterRipplePoolGPU::kMaxWaterRipplePools));
+                *poolUpload.Ptr = {};
+                poolUpload.Ptr->PoolCount[0] = count;
+                vfr.WaterRipplePoolTextureCount = count;
+                const bool useBindless = !m_Profile.IsCompat();
+                for (uint32_t i = 0u; i < count; ++i)
+                {
+                    const auto& b = rippleBindings[i];
+                    vfr.WaterRipplePoolTextures[i] = b.Texture;
+                    auto& dst = poolUpload.Ptr->Pools[i];
+                    dst.BoundsXZ = b.BoundsXZ;
+                    dst.WaterParams = {
+                        b.WaterParams.x,
+                        b.InteractionHeightBand,
+                        b.WaterParams.z,
+                        b.WaterParams.w};
+                    if (useBindless && b.Handle.IsValid())
+                    {
+                        const uint32_t bindlessIdx = m_Textures->GetBindlessIndex(b.Handle);
+                        if (bindlessIdx != 0u)
+                        {
+                            dst.BindlessIndex = bindlessIdx;
+                            dst.HasBindless = 1u;
+                        }
+                    }
+                }
                 vfr.WaterRipplePoolData = poolUpload;
             }
         }
@@ -2966,8 +2988,11 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             }
             if (vfr.IblBrdfLut.IsValid())
                 p.Read(vfr.IblBrdfLut, RenderGraph::RGTextureRead::Sampled);
-            if (vfr.WaterRipplePoolTex.IsValid())
-                p.Read(vfr.WaterRipplePoolTex, RenderGraph::RGTextureRead::Sampled);
+            for (uint32_t i = 0u; i < vfr.WaterRipplePoolTextureCount; ++i)
+            {
+                if (vfr.WaterRipplePoolTextures[i].IsValid())
+                    p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
+            }
             // ge_gtao samples the AO node's storage-written output: this read is
             // the compute->fragment RAW edge AND the General->ShaderReadOnly
             // transition that matches the descriptor's SHADER_READ_ONLY claim
@@ -3430,8 +3455,11 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
             }
             if (vfr.IblBrdfLut.IsValid())
                 p.Read(vfr.IblBrdfLut, RenderGraph::RGTextureRead::Sampled);
-            if (vfr.WaterRipplePoolTex.IsValid())
-                p.Read(vfr.WaterRipplePoolTex, RenderGraph::RGTextureRead::Sampled);
+            for (uint32_t i = 0u; i < vfr.WaterRipplePoolTextureCount; ++i)
+            {
+                if (vfr.WaterRipplePoolTextures[i].IsValid())
+                    p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
+            }
             // ge_gtao: same compute->fragment edge + General->ShaderReadOnly
             // transition as the entity world pass (the by-name binding alone
             // forms no edge; VUID-vkCmdDraw-None-09600 otherwise). Gated
