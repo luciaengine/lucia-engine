@@ -100,12 +100,16 @@ class PathTracingService
         size_t DenoisePingBytes = 0;
         Rendering::BufferHandle DenoisePongBuf{};
         size_t DenoisePongBytes = 0;
+        Rendering::BufferHandle ReservoirBuf[2]{};
+        size_t ReservoirBytes[2]{};
         uint32_t HistoryIndex = 0;
         Mathematics::Matrix4x4 PrevViewProj{};
         Mathematics::Vector3 PrevCameraPos{};
         bool HasPrevCamera = false;
         uint64_t LastSceneHash = 0;
         uint64_t LastCameraHash = 0;
+        uint64_t LastInstanceHash = 0;
+        uint32_t LastInstanceCount = 0;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };
