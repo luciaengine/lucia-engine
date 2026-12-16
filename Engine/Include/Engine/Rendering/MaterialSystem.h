@@ -298,6 +298,10 @@ class MaterialSystem
                    ? static_cast<Rendering::MaterialDepthClass>(m_MaterialDepthClass[materialIndex])
                    : Rendering::MaterialDepthClass::MaterialDependent;
     }
+    const Material* FindMaterialByGpuIndex(uint32_t materialIndex) const
+    {
+        return materialIndex < m_MaterialsBySSBOIndex.size() ? m_MaterialsBySSBOIndex[materialIndex] : nullptr;
+    }
     /// Changes when a registered material gains or loses rigid reflection bounds.
     uint64_t RigidBoundsRevision() const { return m_RigidBoundsRevision; }
 

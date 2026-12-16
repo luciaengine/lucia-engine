@@ -571,8 +571,9 @@ void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
     if (!sceneAS)
         return;
     if (!m_PathTracing)
-        m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get());
-    m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch());
+        m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get(), &GetMeshGPURegistry());
+    m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch(), &Materials(),
+                            m_SkinPaletteAtlas.GetBuffer(), m_SkinPaletteAtlas.GetBufferBytes());
 }
 
 void RenderServices::ResetPathTracingAccumulation()

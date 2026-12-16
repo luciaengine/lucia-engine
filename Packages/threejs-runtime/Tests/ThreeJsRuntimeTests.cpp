@@ -21,6 +21,7 @@
 #include "UI/UIElement.h"
 #endif
 
+#include "Assets/Packages/PackageCodeDiscovery.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
@@ -5576,6 +5577,32 @@ if (err !== 0) {
 
     session.Stop();
     std::filesystem::remove_all(tempDir, ec);
+}
+
+TEST(ThreeJsRuntimeTests, ThreeJsPackageDiscoversDisjointRuntimeAndEditorModules)
+{
+    const std::filesystem::path pkgRoot = std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Packages/threejs-runtime";
+    const std::vector<GameEngine::DiscoveredPackageModule> modules =
+        GameEngine::DiscoverPackageCodeModules(pkgRoot, "threejs-runtime");
+    bool hasCppRuntime = false;
+    bool hasCppEditor = false;
+    for (const auto& mod : modules)
+    {
+        if (mod.Lang != GameEngine::PackageModuleRecord::ModuleLang::Cpp)
+            continue;
+        if (mod.Kind == GameEngine::PackageModuleRecord::ModuleKind::Runtime)
+        {
+            hasCppRuntime = true;
+            EXPECT_EQ(mod.RootDir.filename(), "Native");
+        }
+        else if (mod.Kind == GameEngine::PackageModuleRecord::ModuleKind::Editor)
+        {
+            hasCppEditor = true;
+            EXPECT_EQ(mod.RootDir.filename(), "Editor");
+        }
+    }
+    EXPECT_TRUE(hasCppRuntime);
+    EXPECT_TRUE(hasCppEditor);
 }
 
 } // namespace

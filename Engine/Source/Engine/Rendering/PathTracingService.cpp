@@ -5,9 +5,16 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Assets/AssetManager.h"
+#include "Assets/ModelAsset.h"
+#include "Core/Engine.h"
+#include "Engine/Rendering/DDGISkinnedGeometry.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
+#include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -53,12 +60,13 @@ struct alignas(16) TraceParamsUBO
     float CameraPos[4]{};
     float PrevViewProj[16]{};
     float PrevCameraPos[4]{};
-    float ScalarParams[4]{}; // x = skyIntensity, y = radianceClamp, z = hasSkyCube, w = 0
+    float ScalarParams[4]{}; // x = skyIntensity, y = radianceClamp, z = hasSkyCube, w = totalEmissiveWeight
     uint32_t Dims[4]{};      // x = width, y = height, z = tlasInstanceCount, w = lightCount
-    uint32_t TraceCfg[4]{};  // x = maxBounces, y = spp, z = frameIndex, w = 0
+    uint32_t TraceCfg[4]{};  // x = maxBounces, y = spp, z = frameIndex, w = emissiveTriCount
     uint32_t Flags[4]{};     // x = hardReset, y = accumulate, z = denoiseEnabled, w = cameraMoved
+    uint32_t ExtraCounts[4]{}; // x = skinnedRowMapCount, y = hasBindlessTextures, z = 0, w = 0
 };
-static_assert(sizeof(TraceParamsUBO) == 288, "Must match PathTraceParams in path_trace.comp");
+static_assert(sizeof(TraceParamsUBO) == 304, "Must match PathTraceParams in path_trace.comp");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -74,14 +82,45 @@ struct alignas(16) PathTraceLightGPU
     float DirAndType[4]{};
     float ColorAndFalloff[4]{};
     float SpotAndShadow[4]{};
+    float RightAndWidth[4]{};
+    float UpAndHeight[4]{};
 };
-static_assert(sizeof(PathTraceLightGPU) == 64, "Must match GE_PTLight in path_trace.comp");
+static_assert(sizeof(PathTraceLightGPU) == 96, "Must match GE_PTLight in path_trace.comp");
+
+struct DummySkinnedGeomRowGPU
+{
+    uint64_t Addresses[2]{};
+    uint32_t Fields[6]{};
+};
+static_assert(sizeof(DummySkinnedGeomRowGPU) == 40, "Must match GE_MeshGeometryDesc in path_trace.comp");
+
+constexpr uint32_t kMaxEmissiveTris = 2048u;
+
+uint32_t ResolveTlasInstanceFlags(const MaterialSystem* materials, uint32_t materialIndex)
+{
+    uint32_t flags = Rendering::kTlasInstanceFlagTriangleFacingCullDisable | Rendering::kTlasInstanceFlagForceOpaque;
+    if (materials)
+    {
+        if (const Material* mat = materials->FindMaterialByGpuIndex(materialIndex))
+        {
+            if (mat->GetAlphaMode() == MaterialAlphaMode::Mask)
+            {
+                flags = Rendering::kTlasInstanceFlagTriangleFacingCullDisable |
+                        Rendering::kTlasInstanceFlagForceNonOpaque;
+            }
+        }
+    }
+    return flags;
+}
 
 } // namespace
 
-PathTracingService::PathTracingService(SceneAccelerationStructureService* sceneAS, Rendering::GPUScene* gpuScene)
+PathTracingService::PathTracingService(SceneAccelerationStructureService* sceneAS,
+                                       Rendering::GPUScene* gpuScene,
+                                       Rendering::MeshGPURegistry* meshRegistry)
     : m_SceneAS(sceneAS)
     , m_GpuScene(gpuScene)
+    , m_MeshRegistry(meshRegistry)
 {
     m_Backend = m_SceneAS ? m_SceneAS->GetBackend() : nullptr;
     m_Device = m_SceneAS ? m_SceneAS->GetDevice() : nullptr;
@@ -89,6 +128,7 @@ PathTracingService::PathTracingService(SceneAccelerationStructureService* sceneA
 
 PathTracingService::~PathTracingService()
 {
+    m_SkinnedGeometry.reset();
     if (m_SceneAS && m_TlasSlot.IsValid())
         m_SceneAS->ReleaseTlasChannel(m_TlasSlot);
     if (m_Device)
@@ -154,6 +194,25 @@ void PathTracingService::ResetAccumulation()
 
 void PathTracingService::OnDeviceRebuilt()
 {
+    if (m_SkinnedGeometry)
+    {
+        m_SkinnedGeometry->AbandonDeviceObjects(m_Device);
+        m_SkinnedGeometry.reset();
+    }
+    m_TickSkinnedRowMapBuffer = {};
+    m_TickSkinnedRowMapOffset = 0;
+    m_TickSkinnedRowMapBytes = 0;
+    m_TickSkinnedGeomRowsBuffer = {};
+    m_TickSkinnedGeomRowsOffset = 0;
+    m_TickSkinnedGeomRowsBytes = 0;
+    m_MeshSources.clear();
+    m_CachedRegistry = nullptr;
+    m_CachedRegistryRevision = 0;
+    m_EmissiveTris.clear();
+    m_EmissiveTotalWeight = 0.0f;
+    m_EmissiveHash = 0;
+    m_MaterialFlags.clear();
+    m_MaterialFlagsStamp = {};
     m_RetiredInstanceBuffers.clear();
     m_ViewBuffers.clear(); // Old device already freed device resources
     m_TracePipeline = {};
@@ -175,6 +234,19 @@ void PathTracingService::OnDeviceRebuilt()
 void PathTracingService::TickInactive()
 {
     TickDeferredReclaim();
+    if (m_SkinnedGeometry)
+        m_SkinnedGeometry->RetireAll();
+    m_TickSkinnedRowMapBuffer = {};
+    m_TickSkinnedRowMapOffset = 0;
+    m_TickSkinnedRowMapBytes = 0;
+    m_TickSkinnedGeomRowsBuffer = {};
+    m_TickSkinnedGeomRowsOffset = 0;
+    m_TickSkinnedGeomRowsBytes = 0;
+    m_EmissiveTris.clear();
+    m_EmissiveTotalWeight = 0.0f;
+    m_EmissiveHash = 0;
+    m_MaterialFlags.clear();
+    m_MaterialFlagsStamp = {};
     if (!m_TlasSlot.IsValid())
         return;
 
@@ -191,6 +263,185 @@ void PathTracingService::TickInactive()
     m_InstanceScratch.clear();
     m_InstanceScratch.shrink_to_fit();
     ReleaseViewBuffers();
+}
+
+void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::GPUInstance>& instances,
+                                                  const MaterialSystem* materials)
+{
+    m_EmissiveTris.clear();
+    m_EmissiveTotalWeight = 0.0f;
+    m_EmissiveHash = 0;
+    m_MaterialFlags.clear();
+    m_MaterialFlagsStamp = {};
+
+    Rendering::MeshGPURegistry* registry = m_MeshRegistry;
+    if (!materials || !registry)
+        return;
+
+    m_EmitterMaterials.Refresh(*materials);
+    {
+        Rendering::MeshGPURegistry::TableScope scope(*registry);
+        const uint64_t revision = registry->GetContentRevision();
+        if (m_CachedRegistry != registry || m_CachedRegistryRevision != revision)
+        {
+            m_MeshSources.clear();
+            registry->ForEachKeyedEntry([&](const Rendering::MeshGPUKey& key,
+                                            const Rendering::MeshGPUEntry& entry) {
+                if (entry.gpuMeshIndex != ~0u)
+                {
+                    m_MeshSources.emplace(entry.gpuMeshIndex,
+                                          CachedMeshSource{key.assetGuid, key.submeshIndex, entry.cpuMesh});
+                }
+            });
+            m_CachedRegistry = registry;
+            m_CachedRegistryRevision = revision;
+        }
+    }
+
+    std::vector<float> weights;
+    float totalWeight = 0.0f;
+
+    for (const Rendering::GPUInstance& inst : instances)
+    {
+        if (m_EmissiveTris.size() >= kMaxEmissiveTris)
+            break;
+        if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u || inst.skinPaletteOffset != 0u)
+            continue;
+        if (!m_SceneAS->IsBlasReady(inst.meshIndex))
+            continue;
+        const DDGIEmitterMaterials::Emitter* emitter = m_EmitterMaterials.Find(inst.materialIndex);
+        if (!emitter)
+            continue;
+
+        const float er = emitter->Emissive.Color.r;
+        const float eg = emitter->Emissive.Color.g;
+        const float eb = emitter->Emissive.Color.b;
+        const float lum = 0.2126f * er + 0.7152f * eg + 0.0722f * eb;
+        if (lum <= 1e-5f)
+            continue;
+
+        auto found = m_MeshSources.find(inst.meshIndex);
+        if (found == m_MeshSources.end())
+            continue;
+        CachedMeshSource& src = found->second;
+        std::shared_ptr<const Mesh> geometry = src.Geometry.lock();
+        if (!geometry && !src.AssetGuid.IsNull() && EngineCore::GetInstance().IsInitialized())
+        {
+            auto owner = EngineCore::GetInstance().GetAssetManager().GetAsset(src.AssetGuid);
+            const auto* model = dynamic_cast<const ModelAsset*>(owner.get());
+            if (model && model->IsLoaded() && src.SubmeshIndex < model->GetMeshCount())
+            {
+                geometry = std::shared_ptr<const Mesh>(owner, &model->GetMesh(src.SubmeshIndex));
+                src.Geometry = geometry;
+            }
+        }
+        if (!geometry || geometry->PrimitiveTopology != MeshPrimitiveTopology::Triangles ||
+            geometry->Vertices.size() < 3)
+        {
+            continue;
+        }
+
+        const Mathematics::Matrix4x4 worldMatrix =
+            ComposeWorldModelMatrix(inst.transform, inst.sectorPacked[0], inst.sectorPacked[1]);
+        const float* m = worldMatrix.Data();
+        const auto xformPoint = [m](const float p[3]) {
+            return Mathematics::Vector3(m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+                                        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+                                        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]);
+        };
+
+        const bool indexed = !geometry->Indices.empty();
+        const size_t count = indexed ? geometry->Indices.size() : geometry->Vertices.size();
+        for (size_t i = 0; i + 2 < count && m_EmissiveTris.size() < kMaxEmissiveTris; i += 3)
+        {
+            const size_t i0 = indexed ? geometry->Indices[i] : i;
+            const size_t i1 = indexed ? geometry->Indices[i + 1] : i + 1;
+            const size_t i2 = indexed ? geometry->Indices[i + 2] : i + 2;
+            if (i0 >= geometry->Vertices.size() || i1 >= geometry->Vertices.size() || i2 >= geometry->Vertices.size())
+                continue;
+
+            const Mathematics::Vector3 p0 = xformPoint(geometry->Vertices[i0].Position);
+            const Mathematics::Vector3 p1 = xformPoint(geometry->Vertices[i1].Position);
+            const Mathematics::Vector3 p2 = xformPoint(geometry->Vertices[i2].Position);
+            const Mathematics::Vector3 e1 = p1 - p0;
+            const Mathematics::Vector3 e2 = p2 - p0;
+            const Mathematics::Vector3 c(e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z,
+                                         e1.x * e2.y - e1.y * e2.x);
+            const float area = 0.5f * std::sqrt(c.x * c.x + c.y * c.y + c.z * c.z);
+            if (!std::isfinite(area) || area <= 1e-8f)
+                continue;
+
+            EmissiveTriGPU tri{};
+            tri.V0AndArea[0] = p0.x;
+            tri.V0AndArea[1] = p0.y;
+            tri.V0AndArea[2] = p0.z;
+            tri.V0AndArea[3] = area;
+            tri.E1AndPad[0] = e1.x;
+            tri.E1AndPad[1] = e1.y;
+            tri.E1AndPad[2] = e1.z;
+            tri.E2AndPad[0] = e2.x;
+            tri.E2AndPad[1] = e2.y;
+            tri.E2AndPad[2] = e2.z;
+            tri.EmissiveAndCdf[0] = er;
+            tri.EmissiveAndCdf[1] = eg;
+            tri.EmissiveAndCdf[2] = eb;
+
+            const float w = area * lum;
+            m_EmissiveTris.push_back(tri);
+            weights.push_back(w);
+            totalWeight += w;
+        }
+    }
+
+    if (totalWeight > 1e-8f && !m_EmissiveTris.empty())
+    {
+        float running = 0.0f;
+        for (size_t i = 0; i < m_EmissiveTris.size(); ++i)
+        {
+            running += weights[i];
+            m_EmissiveTris[i].EmissiveAndCdf[3] = running / totalWeight;
+        }
+        m_EmissiveTris.back().EmissiveAndCdf[3] = 1.0f;
+        m_EmissiveTotalWeight = totalWeight;
+        uint64_t h = 14695981039346656037ull ^ m_EmissiveTris.size();
+        h = FnvMix(h, m_EmissiveTris.data(), m_EmissiveTris.size() * sizeof(EmissiveTriGPU));
+        m_EmissiveHash = h;
+    }
+    else
+    {
+        m_EmissiveTris.clear();
+        m_EmissiveTotalWeight = 0.0f;
+        m_EmissiveHash = 0;
+    }
+}
+
+void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
+{
+    if (!materials)
+    {
+        m_MaterialFlags.clear();
+        m_MaterialFlagsStamp = {};
+        return;
+    }
+    const MaterialRegistryStamp stamp = materials->GetRegistryStamp();
+    if (stamp == m_MaterialFlagsStamp && !m_MaterialFlags.empty())
+        return;
+    m_MaterialFlagsStamp = stamp;
+    m_MaterialFlags.clear();
+    materials->Registry().ForEach([this](const GUID&, const Material& mat) {
+        const uint32_t slot = mat.GetGpuSceneMaterialIndex();
+        if (slot == Material::kInvalidSSBOIndex)
+            return;
+        uint32_t flags = 0u;
+        if (Rendering::HasKeyword(mat.GetVariantKey().materialKeywords, Rendering::MaterialKeyword::Transmission) ||
+            Rendering::HasKeyword(mat.GetVariantKey().materialKeywords, Rendering::MaterialKeyword::TransmissionThick))
+        {
+            flags |= 1u;
+        }
+        if (slot >= m_MaterialFlags.size())
+            m_MaterialFlags.resize(slot + 1u, 0u);
+        m_MaterialFlags[slot] = flags;
+    });
 }
 
 void PathTracingService::LoadShaders()
@@ -222,7 +473,14 @@ void PathTracingService::LoadShaders()
         outLayout = Rendering::DescriptorSetLayoutDesc{};
         auto patch = [&](uint32_t setIdx, Rendering::DescriptorSetLayoutDesc& dsl) {
             if (setIdx == 0)
+            {
                 outLayout = dsl;
+            }
+            else if (setIdx == 1 && m_Device->GetCapabilities().supportsBindlessResources)
+            {
+                dsl = TextureService::GetBindlessTextureSetLayout(
+                    std::max<uint32_t>(1u, m_Device->GetCapabilities().maxBindlessTextures));
+            }
         };
         if (!Rendering::MaterialHelper::ApplyShaderMetaToComputeDesc(
                 *m_Device, *outMeta, cd, Rendering::MaterialBuilder::MergeMode::Auto, {true, 128}, patch, &err))
@@ -242,7 +500,11 @@ void PathTracingService::LoadShaders()
         m_PointSampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("PathTracing.PointClamp"));
 }
 
-void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64_t sceneEpoch)
+void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
+                                  uint64_t sceneEpoch,
+                                  const MaterialSystem* materials,
+                                  Rendering::BufferHandle skinPaletteBuffer,
+                                  uint64_t skinPaletteBytes)
 {
     if (!m_Backend || !m_SceneAS || !m_GpuScene)
         return;
@@ -264,6 +526,39 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
         m_TlasBuildExecuted.reset();
     }
 
+    const std::vector<Rendering::GPUInstance>& instances = m_GpuScene->GetInstances();
+
+    DDGISkinnedGeometry::TickResult skinned;
+    bool hasSkinnedInstances = false;
+    for (const Rendering::GPUInstance& inst : instances)
+    {
+        if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) == 0u && inst.skinPaletteOffset != 0u)
+        {
+            hasSkinnedInstances = true;
+            break;
+        }
+    }
+    if (hasSkinnedInstances && skinPaletteBuffer.IsValid() && skinPaletteBytes > 0u && m_MeshRegistry != nullptr)
+    {
+        if (!m_SkinnedGeometry)
+        {
+            m_SkinnedGeometry = std::make_unique<DDGISkinnedGeometry>(m_Device, m_MeshRegistry, m_SceneAS);
+        }
+        skinned = m_SkinnedGeometry->Tick(frame, instances, skinPaletteBuffer, skinPaletteBytes,
+                                          /*hardwareLane=*/true);
+    }
+    else if (m_SkinnedGeometry)
+    {
+        m_SkinnedGeometry->RetireAll();
+    }
+    const bool skinnedActive = !skinned.Builds.empty() || !skinned.TlasRows.empty();
+    m_TickSkinnedRowMapBuffer = skinned.RowMapBuffer;
+    m_TickSkinnedRowMapOffset = skinned.RowMapOffset;
+    m_TickSkinnedRowMapBytes = skinned.RowMapBytes;
+    m_TickSkinnedGeomRowsBuffer = skinned.GeomRowsBuffer;
+    m_TickSkinnedGeomRowsOffset = skinned.GeomRowsOffset;
+    m_TickSkinnedGeomRowsBytes = skinned.GeomRowsBytes;
+
     const bool anyBecameReady = m_SceneAS->BlasBecameReadyThisFrame();
     std::shared_ptr<SceneAccelerationStructureService::BuildConfirmToken> blasConfirmToken;
     std::vector<SceneAccelerationStructureService::PendingBlasBuild> builds =
@@ -272,7 +567,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
     const bool epochChanged = !m_HaveSceneEpoch || sceneEpoch != m_LastSceneEpoch;
     m_HaveSceneEpoch = true;
     m_LastSceneEpoch = sceneEpoch;
-    const bool needRefresh = epochChanged || anyBecameReady || !m_TlasContentValid;
+    const bool needRefresh = epochChanged || anyBecameReady || !m_TlasContentValid || skinnedActive;
     if (!needRefresh && builds.empty())
         return;
 
@@ -281,9 +576,28 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
     uint64_t refreshHash = 0;
     if (needRefresh)
     {
-        const std::vector<Rendering::GPUInstance>& instances = m_GpuScene->GetInstances();
         m_InstanceScratch.clear();
         m_InstanceScratch.reserve(instances.size());
+
+        auto pushInstance = [&](uint32_t instanceIdx, const Rendering::GPUInstance& inst, uint64_t blasAddress) {
+            const Mathematics::Matrix4x4 worldMatrix =
+                ComposeWorldModelMatrix(inst.transform, inst.sectorPacked[0], inst.sectorPacked[1]);
+            const float* elements = worldMatrix.Data();
+            bool sane = std::isfinite(inst.boundingRadius) && inst.boundingRadius < kMaxSaneWorldUnits;
+            for (int f = 0; f < 16 && sane; ++f)
+                sane = std::isfinite(elements[f]) && std::fabs(elements[f]) < kMaxSaneWorldUnits;
+            if (!sane)
+                return;
+
+            Rendering::TlasInstanceData dst{};
+            for (uint32_t r = 0; r < 3; ++r)
+                for (uint32_t c = 0; c < 4; ++c)
+                    dst.Transform[r * 4 + c] = elements[c * 4 + r];
+            dst.CustomIndexAndMask = (instanceIdx & 0x00FFFFFFu) | (0xFFu << 24);
+            dst.SbtOffsetAndFlags = (ResolveTlasInstanceFlags(materials, inst.materialIndex) & 0xFFu) << 24;
+            dst.BlasAddress = blasAddress;
+            m_InstanceScratch.push_back(dst);
+        };
 
         for (uint32_t i = 0; i < instances.size(); ++i)
         {
@@ -295,25 +609,21 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
             const uint64_t blasAddress = m_SceneAS->GetBlasAddress(inst.meshIndex);
             if (blasAddress == 0)
                 continue;
-
-            const Mathematics::Matrix4x4 worldMatrix =
-                ComposeWorldModelMatrix(inst.transform, inst.sectorPacked[0], inst.sectorPacked[1]);
-            const float* elements = worldMatrix.Data();
-            bool sane = std::isfinite(inst.boundingRadius) && inst.boundingRadius < kMaxSaneWorldUnits;
-            for (int f = 0; f < 16 && sane; ++f)
-                sane = std::isfinite(elements[f]) && std::fabs(elements[f]) < kMaxSaneWorldUnits;
-            if (!sane)
-                continue;
-
-            Rendering::TlasInstanceData dst{};
-            for (uint32_t r = 0; r < 3; ++r)
-                for (uint32_t c = 0; c < 4; ++c)
-                    dst.Transform[r * 4 + c] = elements[c * 4 + r];
-            dst.CustomIndexAndMask = (i & 0x00FFFFFFu) | (0xFFu << 24);
-            dst.SbtOffsetAndFlags = Rendering::kTlasInstanceFlagTriangleFacingCullDisable << 24;
-            dst.BlasAddress = blasAddress;
-            m_InstanceScratch.push_back(dst);
+            pushInstance(i, inst, blasAddress);
         }
+
+        for (const DDGISkinnedGeometry::SkinnedTlasRow& row : skinned.TlasRows)
+        {
+            if (row.InstanceIndex >= instances.size() || row.BlasAddress == 0)
+                continue;
+            const Rendering::GPUInstance& inst = instances[row.InstanceIndex];
+            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u)
+                continue;
+            pushInstance(row.InstanceIndex, inst, row.BlasAddress);
+        }
+
+        RebuildEmissiveTriangles(instances, materials);
+        RebuildMaterialFlags(materials);
 
         count = static_cast<uint32_t>(m_InstanceScratch.size());
         m_LastInstanceCount = count;
@@ -323,7 +633,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
         doTlasBuild = !m_TlasContentValid || refreshHash != m_BuiltInstanceHash;
     }
 
-    if (!doTlasBuild && builds.empty())
+    if (!doTlasBuild && builds.empty() && skinned.Builds.empty())
         return;
 
     Rendering::BufferHandle instanceBufferHandle{};
@@ -363,24 +673,46 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
     auto tlasExecuted = m_TlasBuildExecuted;
     auto blasBuilds =
         std::make_shared<std::vector<SceneAccelerationStructureService::PendingBlasBuild>>(std::move(builds));
+    auto skinnedBuilds =
+        std::make_shared<std::vector<DDGISkinnedGeometry::PendingSkinnedBuild>>(std::move(skinned.Builds));
+    auto skinnedConfirm = skinned.ConfirmToken;
 
     const Rendering::RenderGraph::RGAccelerationStructure tlasRG =
         recordTlas ? frame.ImportAccelerationStructure("PathTracing.TLAS", tlasSlot)
                    : Rendering::RenderGraph::RGAccelerationStructure{};
     frame.AddPass(
         "PathTracing.ASBuild", Rendering::PassPhase::kEarlySetup,
-        [tlasRG](Rendering::RenderGraph::RGPassBuilder& p) {
+        [skinnedBuilds, tlasRG](Rendering::RenderGraph::RGPassBuilder& p) {
             p.PreventCulling();
             if (tlasRG.IsValid())
                 p.Write(tlasRG);
+            for (const auto& b : *skinnedBuilds)
+                if (b.SkinnedRG.IsValid())
+                    p.Read(b.SkinnedRG, Rendering::RenderGraph::RGBufferRead::Storage);
         },
-        [backend, blasBuilds, blasConfirmToken, tlasSlot, instanceBuffer, instanceCount, recordTlas,
-         tlasExecuted](Rendering::RenderGraph::RGContext& ctx) {
+        [backend, blasBuilds, skinnedBuilds, skinnedConfirm, blasConfirmToken, tlasSlot, instanceBuffer,
+         instanceCount, recordTlas, tlasExecuted](Rendering::RenderGraph::RGContext& ctx) {
             if (!ctx.Cmd)
                 return;
             backend->RecordPreBuildBarrier(*ctx.Cmd);
             for (const auto& b : *blasBuilds)
                 backend->RecordBlasBuild(*ctx.Cmd, b.Handle, b.Geometry);
+            if (skinnedBuilds->size() > 1)
+            {
+                std::vector<Rendering::BlasBuildRequest> requests;
+                requests.reserve(skinnedBuilds->size());
+                for (const auto& b : *skinnedBuilds)
+                    requests.push_back({b.Handle, b.Geometry, b.PreferUpdate});
+                backend->RecordBlasBuildBatch(*ctx.Cmd, requests);
+            }
+            else
+            {
+                for (const auto& b : *skinnedBuilds)
+                {
+                    const Rendering::BlasBuildRequest req{b.Handle, b.Geometry, b.PreferUpdate};
+                    backend->RecordBlasBuildBatch(*ctx.Cmd, std::span(&req, 1));
+                }
+            }
             if (recordTlas)
             {
                 backend->RecordTlasBuild(*ctx.Cmd, tlasSlot, instanceBuffer, 0, instanceCount);
@@ -389,6 +721,8 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint64
             }
             if (blasConfirmToken)
                 blasConfirmToken->MarkExecuted();
+            if (skinnedConfirm)
+                skinnedConfirm->store(true, std::memory_order_release);
         });
 }
 
@@ -541,7 +875,106 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         dst.SpotAndShadow[1] = std::cos(std::max(inner, outer));
         dst.SpotAndShadow[2] = std::max(in.decay, 0.0f);
         dst.SpotAndShadow[3] = (in.castsShadows != 0u) ? 1.0f : 0.0f;
+
+        if (in.type == Components::LightType::Area)
+        {
+            const float rx = in.rightWS[0];
+            const float ry = in.rightWS[1];
+            const float rz = in.rightWS[2];
+            const float rLen = std::sqrt(rx * rx + ry * ry + rz * rz);
+            if (rLen > 1e-6f)
+            {
+                dst.RightAndWidth[0] = rx / rLen;
+                dst.RightAndWidth[1] = ry / rLen;
+                dst.RightAndWidth[2] = rz / rLen;
+            }
+            else
+            {
+                dst.RightAndWidth[0] = 1.0f;
+            }
+            const float ux = in.upWS[0];
+            const float uy = in.upWS[1];
+            const float uz = in.upWS[2];
+            const float uLen = std::sqrt(ux * ux + uy * uy + uz * uz);
+            if (uLen > 1e-6f)
+            {
+                dst.UpAndHeight[0] = ux / uLen;
+                dst.UpAndHeight[1] = uy / uLen;
+                dst.UpAndHeight[2] = uz / uLen;
+            }
+            else
+            {
+                dst.UpAndHeight[1] = 1.0f;
+            }
+            if (in.areaShape == Components::AreaLightShape::Disc)
+            {
+                const float r = std::max(0.01f, in.areaRadius);
+                dst.RightAndWidth[3] = r;
+                dst.UpAndHeight[3] = -r;
+            }
+            else
+            {
+                dst.RightAndWidth[3] = std::max(0.01f, in.areaWidth);
+                dst.UpAndHeight[3] = std::max(0.01f, in.areaHeight);
+            }
+        }
     }
+
+    const uint32_t emissiveTriCount = static_cast<uint32_t>(m_EmissiveTris.size());
+    const uint32_t uploadEmissiveSlots = std::max<uint32_t>(emissiveTriCount, 1u);
+    const uint64_t emissiveBytes = static_cast<uint64_t>(uploadEmissiveSlots) * sizeof(EmissiveTriGPU);
+    auto emissiveAlloc = frame.AllocUpload(emissiveBytes, 256u);
+    if (!emissiveAlloc.Valid())
+        return sourceHdr;
+    std::memset(emissiveAlloc.Ptr, 0, emissiveBytes);
+    if (emissiveTriCount > 0u)
+        std::memcpy(emissiveAlloc.Ptr, m_EmissiveTris.data(), emissiveTriCount * sizeof(EmissiveTriGPU));
+
+    Rendering::BufferHandle skinnedRowMapBuf = m_TickSkinnedRowMapBuffer;
+    uint64_t skinnedRowMapOffset = m_TickSkinnedRowMapOffset;
+    uint64_t skinnedRowMapBytes = m_TickSkinnedRowMapBytes;
+    uint32_t skinnedRowMapCount = 0u;
+    if (skinnedRowMapBuf.IsValid() && skinnedRowMapBytes >= sizeof(uint32_t))
+    {
+        skinnedRowMapCount = static_cast<uint32_t>(skinnedRowMapBytes / sizeof(uint32_t));
+    }
+    else
+    {
+        auto rowMapFallback = frame.AllocUpload<uint32_t>();
+        if (!rowMapFallback.Valid())
+            return sourceHdr;
+        *rowMapFallback.Ptr = 0xFFFFFFFFu;
+        skinnedRowMapBuf = rowMapFallback.Buffer;
+        skinnedRowMapOffset = rowMapFallback.Offset;
+        skinnedRowMapBytes = sizeof(uint32_t);
+    }
+
+    Rendering::BufferHandle skinnedGeomRowsBuf = m_TickSkinnedGeomRowsBuffer;
+    uint64_t skinnedGeomRowsOffset = m_TickSkinnedGeomRowsOffset;
+    uint64_t skinnedGeomRowsBytes = m_TickSkinnedGeomRowsBytes;
+    if (!skinnedGeomRowsBuf.IsValid() || skinnedGeomRowsBytes < sizeof(DummySkinnedGeomRowGPU))
+    {
+        auto geomRowFallback = frame.AllocUpload<DummySkinnedGeomRowGPU>();
+        if (!geomRowFallback.Valid())
+            return sourceHdr;
+        *geomRowFallback.Ptr = DummySkinnedGeomRowGPU{};
+        skinnedGeomRowsBuf = geomRowFallback.Buffer;
+        skinnedGeomRowsOffset = geomRowFallback.Offset;
+        skinnedGeomRowsBytes = sizeof(DummySkinnedGeomRowGPU);
+    }
+
+    const uint32_t matFlagCount = static_cast<uint32_t>(m_MaterialFlags.size());
+    const uint32_t uploadMatFlagSlots = std::max<uint32_t>(matFlagCount, 1u);
+    const uint64_t matFlagBytes = static_cast<uint64_t>(uploadMatFlagSlots) * sizeof(uint32_t);
+    auto matFlagAlloc = frame.AllocUpload(matFlagBytes, 256u);
+    if (!matFlagAlloc.Valid())
+        return sourceHdr;
+    std::memset(matFlagAlloc.Ptr, 0, matFlagBytes);
+    if (matFlagCount > 0u)
+        std::memcpy(matFlagAlloc.Ptr, m_MaterialFlags.data(), matFlagCount * sizeof(uint32_t));
+
+    const Rendering::DescriptorSetHandle bindlessSet = services.Textures().BindlessTextureSet();
+    const bool hasBindless = services.Textures().IsBindlessEnabled() && bindlessSet.IsValid();
 
     auto* ibl = services.GetFeature<ImageBasedLightingFeature>();
     const Rendering::TextureHandle iblCube = ibl ? ibl->GetIrradianceCube() : Rendering::TextureHandle{};
@@ -578,6 +1011,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     sceneHash = FnvMix(sceneHash, &maxBounces, sizeof(maxBounces));
     sceneHash = FnvMix(sceneHash, &skyIntensity, sizeof(skyIntensity));
     sceneHash = FnvMix(sceneHash, &radianceClamp, sizeof(radianceClamp));
+    sceneHash = FnvMix(sceneHash, &m_EmissiveHash, sizeof(m_EmissiveHash));
     sceneHash = FnvMix(sceneHash, &resetGen, sizeof(resetGen));
 
     uint64_t cameraHash = 14695981039346656037ull;
@@ -614,6 +1048,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.ScalarParams[0] = skyIntensity;
     ubo.ScalarParams[1] = radianceClamp;
     ubo.ScalarParams[2] = hasSkyCube ? 1.0f : 0.0f;
+    ubo.ScalarParams[3] = m_EmissiveTotalWeight;
     ubo.Dims[0] = width;
     ubo.Dims[1] = height;
     ubo.Dims[2] = m_LastInstanceCount;
@@ -621,10 +1056,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.TraceCfg[0] = maxBounces;
     ubo.TraceCfg[1] = spp;
     ubo.TraceCfg[2] = ++vb->FrameIndex;
+    ubo.TraceCfg[3] = emissiveTriCount;
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
     ubo.Flags[2] = runDenoise ? 1u : 0u;
     ubo.Flags[3] = cameraMoved ? 1u : 0u;
+    ubo.ExtraCounts[0] = skinnedRowMapCount;
+    ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
+    ubo.ExtraCounts[2] = matFlagCount;
     *traceUb.Ptr = ubo;
 
     char prevAccumName[kViewNameCapacity], prevGuideName[kViewNameCapacity], prevMomName[kViewNameCapacity];
@@ -706,7 +1145,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             p.Write(momRG, RG::RGBufferWrite::Storage);
             p.Write(traceWriteTex, RG::RGTextureWrite::Storage);
         },
-        [this, traceUb, lightAlloc, lightBytes, exposure, gpuInstanceBuffer, gpuInstanceBytes, meshGeomBuffer,
+        [this, traceUb, lightAlloc, lightBytes, emissiveAlloc, emissiveBytes, matFlagAlloc, matFlagBytes,
+         skinnedRowMapBuf, skinnedRowMapOffset, skinnedRowMapBytes, skinnedGeomRowsBuf, skinnedGeomRowsOffset,
+         skinnedGeomRowsBytes, bindlessSet, exposure, gpuInstanceBuffer, gpuInstanceBytes, meshGeomBuffer,
          meshGeomBytes, matParams, skyCube, skySampler, sourceHdr, traceWriteTex,
          prevAccumBuf = vb->AccumBuf[prevSlot], prevAccumBytes = vb->AccumBytes[prevSlot],
          prevGuideBuf = vb->GuideBuf[prevSlot], prevGuideBytes = vb->GuideBytes[prevSlot],
@@ -747,6 +1188,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             ok &= wd.TryAddStorageBuffer("PTPrevGuideBuffer", prevGuideBuf, 0, prevGuideBytes);
             ok &= wd.TryAddStorageBuffer("PTPrevMomentsBuffer", prevMomBuf, 0, prevMomBytes);
             ok &= wd.TryAddStorageBuffer("PTMomentsBuffer", momBuf, 0, momBytes);
+            ok &= wd.TryAddStorageBuffer("PTSkinnedRowMapBuffer", skinnedRowMapBuf, skinnedRowMapOffset,
+                                         skinnedRowMapBytes);
+            ok &= wd.TryAddStorageBuffer("PTSkinnedGeomRowsBuffer", skinnedGeomRowsBuf, skinnedGeomRowsOffset,
+                                         skinnedGeomRowsBytes);
+            ok &= wd.TryAddStorageBuffer("PTEmissiveTriBuffer", emissiveAlloc.Buffer, emissiveAlloc.Offset,
+                                         emissiveBytes);
+            ok &= wd.TryAddStorageBuffer("PTMaterialFlagsBuffer", matFlagAlloc.Buffer, matFlagAlloc.Offset,
+                                         matFlagBytes);
             ok &= wd.TryAddCombinedImageSampler("uSourceHdr", srcTex, m_PointSampler);
             ok &= wd.TryAddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
             ok &= wd.TryAddCombinedImageSampler("uSkyIrradiance", skyCube, skySampler);
@@ -766,6 +1215,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 return;
             cl->SetPipeline(pipe);
             cl->BindDescriptorSet(0, ds, pipe);
+            if (bindlessSet.IsValid())
+                cl->BindDescriptorSet(1, bindlessSet, pipe);
             cl->Dispatch(gx, gy, 1u);
         });
 

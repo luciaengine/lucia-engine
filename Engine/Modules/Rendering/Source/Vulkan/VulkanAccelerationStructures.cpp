@@ -33,6 +33,12 @@ static_assert(kTlasInstanceFlagTriangleFacingCullDisable
                   == static_cast<uint32_t>(VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR),
               "kTlasInstanceFlagTriangleFacingCullDisable must match "
               "VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR");
+static_assert(kTlasInstanceFlagForceOpaque
+                  == static_cast<uint32_t>(VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR),
+              "kTlasInstanceFlagForceOpaque must match VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR");
+static_assert(kTlasInstanceFlagForceNonOpaque
+                  == static_cast<uint32_t>(VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR),
+              "kTlasInstanceFlagForceNonOpaque must match VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR");
 
 namespace
 {
