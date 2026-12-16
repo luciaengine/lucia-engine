@@ -5437,6 +5437,9 @@ TEST(ThreeJsRuntimeTests, GlslTranspilerCompilesGlsl300EsWithFlatVaryingsAndText
 
 TEST(ThreeJsRuntimeTests, NativeWebGL2MultiPassFloatTargetsFlipYAndJsArrayUniforms)
 {
+#if !defined(__APPLE__)
+    GTEST_SKIP() << "Native WebGL2 context is only implemented on macOS";
+#else
     Rendering::IDevice* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "Headless GPU device unavailable";
@@ -5629,6 +5632,7 @@ if (err !== 0) {
 
     session.Stop();
     std::filesystem::remove_all(tempDir, ec);
+#endif
 }
 
 TEST(ThreeJsRuntimeTests, ThreeJsPackageDiscoversDisjointRuntimeAndEditorModules)
