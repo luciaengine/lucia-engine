@@ -13,6 +13,7 @@
 #include "Rendering/Core/RenderGraph/RGReadbackRing.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -21,6 +22,20 @@
 namespace GameEngine::Engine::Renderer
 {
 namespace RenderGraph = Rendering::RenderGraph;
+
+namespace
+{
+bool SameDeformationBounds(const std::optional<ShadowCasterChangeSphere>& a,
+                           const std::optional<ShadowCasterChangeSphere>& b)
+{
+    if (a.has_value() != b.has_value())
+        return false;
+    if (!a)
+        return true;
+    return a->Center.X == b->Center.X && a->Center.Y == b->Center.Y && a->Center.Z == b->Center.Z &&
+           a->Radius == b->Radius;
+}
+} // namespace
 
 struct VirtualShadowRenderFeature::ViewState
 {
@@ -136,6 +151,7 @@ struct VirtualShadowRenderFeature::ViewState
     std::vector<uint32_t> Words;
     std::vector<Use> Uses;
     std::vector<std::optional<Certificate>> Certificates;
+    std::optional<ShadowCasterChangeSphere> DeformationBounds;
     const RenderGraph::RGFrame* PlanFrame = nullptr;
     uint64_t PlanFrameIndex = 0;
     RasterPlan Plan;
@@ -411,7 +427,8 @@ bool VirtualShadowRenderFeature::CertifyPage(Rendering::ViewId view, const Raste
 VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedback(
     RenderGraph::RGFrame& frame, Rendering::ViewId view, RenderGraph::RGBuffer requests,
     const bool* marked, const VirtualShadowFeedbackLayout& layout,
-    const ShadowCasterChangeSet& casters, uint64_t geometryRevision, const char* passName)
+    const ShadowCasterChangeSet& casters, uint64_t geometryRevision, const char* passName,
+    const std::optional<ShadowCasterChangeSphere>& deformationBounds)
 {
     if (!m_Device || !requests.IsValid() || !marked || layout.WordCount == 0 ||
         layout.WordCount > ViewState::kMaxWords)
@@ -446,25 +463,62 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
         state.Words.clear();
         state.Cache.InvalidateAll();
         state.DirectionalPagesResident = false;
+        state.DeformationBounds.reset();
     }
-    else if (state.CasterVersion != casters.Version)
+    else
     {
-        if (casters.Version == state.CasterVersion + 1 && casters.VertexDeformation)
-            state.Cache.MarkDeformed();
-        else if (casters.Version != state.CasterVersion + 1 || casters.Unbounded)
+        const auto markDeformedInSpheres = [&state, &layout](std::span<const ShadowCasterChangeSphere> spheres)
         {
-            state.Cache.InvalidateAll();
-            state.DirectionalPagesResident = false;
-        }
-        else
-            state.Cache.InvalidatePages([&layout, &casters](const VirtualShadowPage& page)
+            state.Cache.MarkDeformedPages([&layout, spheres](const VirtualShadowPage& page)
             {
-                return std::ranges::any_of(layout.Projections, [&page, &casters](const auto& projection)
+                return std::ranges::any_of(layout.Projections, [&page, spheres](const auto& projection)
                 {
-                    return VirtualShadowPageTouchedByCasters(projection, page, casters.Spheres);
+                    return VirtualShadowPageTouchedByCasters(projection, page, spheres);
                 });
             });
+        };
+
+        const bool boundsChanged = !SameDeformationBounds(state.DeformationBounds, deformationBounds);
+        bool vertexDeformationOnly = false;
+        if (state.CasterVersion != casters.Version)
+        {
+            if (casters.Version == state.CasterVersion + 1 && casters.VertexDeformation)
+                vertexDeformationOnly = true;
+            else if (casters.Version != state.CasterVersion + 1 || casters.Unbounded)
+            {
+                state.Cache.InvalidateAll();
+                state.DirectionalPagesResident = false;
+            }
+            else
+                state.Cache.InvalidatePages([&layout, &casters](const VirtualShadowPage& page)
+                {
+                    return std::ranges::any_of(layout.Projections, [&page, &casters](const auto& projection)
+                    {
+                        return VirtualShadowPageTouchedByCasters(projection, page, casters.Spheres);
+                    });
+                });
+        }
+
+        if (vertexDeformationOnly || boundsChanged)
+        {
+            if (!deformationBounds || !(deformationBounds->Radius > 0.0f) ||
+                (boundsChanged && (!state.DeformationBounds ||
+                                   state.DeformationBounds->Radius != deformationBounds->Radius)))
+            {
+                state.Cache.MarkDeformed();
+            }
+            else if (boundsChanged)
+            {
+                const std::array spheres{*deformationBounds, *state.DeformationBounds};
+                markDeformedInSpheres(spheres);
+            }
+            else
+            {
+                markDeformedInSpheres(std::span<const ShadowCasterChangeSphere>(&*deformationBounds, 1));
+            }
+        }
     }
+    state.DeformationBounds = deformationBounds;
     for (const auto& previous : state.Previous.Projections)
     {
         if (std::ranges::none_of(layout.Projections, [&previous](const auto& current)

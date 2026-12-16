@@ -13,6 +13,10 @@ the GPU, the driver and every pose. docs/development/performance-benchmark.mdx i
 Standard library only: the target machine has Python and no other tools.
 """
 
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 import argparse
 import base64
 import datetime
@@ -55,6 +59,10 @@ NOISE_SIGMAS = 3.0
 # A scene is not valid when the 1-minute load average is above this when it ends. The Player's own
 # threads raise the load, so this limit is above --max-load; other work on the machine passes it.
 MAX_LOAD_AFTER_SCENE = 6.0
+DEFAULT_LOCK_FILE = Path(tempfile.gettempdir()) / "lucia-benchmark.lock"
+# Compositor/background presentation stalls show up as frameMs.median sitting well above both CPU and GPU work.
+MAX_STALL_MS = 3.0
+MAX_STALL_RATIO = 0.15
 
 
 # ---------------------------------------------------------------- statistics
@@ -91,6 +99,23 @@ def reduce_pose(raw_pose, required_passes):
             "cpuMs": summarize(raw_pose["cpuMs"]), "waitMs": summarize(raw_pose["waitMs"]),
             "gpuMs": summarize([f["distinctGpuMs"] for f in profiled]), "passes": passes,
             "missingPasses": missing, "monitorPeaks": raw_pose.get("monitorPeaks", {})}
+
+
+def pose_stall_problem(pose):
+    """Return a problem string when frameMs.median exceeds active CPU/GPU work by more than the stall margin."""
+    frame, cpu, gpu = pose.get("frameMs"), pose.get("cpuMs"), pose.get("gpuMs")
+    if not frame or not cpu:
+        return None
+    active = max(cpu["median"], gpu["median"] if gpu else 0.0)
+    stall = frame["median"] - active
+    limit = max(MAX_STALL_MS, MAX_STALL_RATIO * active)
+    if stall <= limit:
+        return None
+    wait = pose.get("waitMs")
+    wait_note = f", wait {wait['median']:.3f} ms" if wait else ""
+    return (f"pose '{pose['name']}' stalled outside CPU/GPU work: "
+            f"frame {frame['median']:.3f} ms vs max(cpu {cpu['median']:.3f}, gpu "
+            f"{gpu['median'] if gpu else 0.0:.3f}) ms ({stall:.3f} ms idle gap > {limit:.3f} ms{wait_note})")
 
 
 # ---------------------------------------------------------------- content
@@ -349,6 +374,9 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
                 problems.append(f"pose '{pose['name']}' ran without the passes {pose['missingPasses']}")
             if not pose["gpuMs"]:
                 problems.append(f"pose '{pose['name']}' has no resolved GPU timings")
+            stall_problem = pose_stall_problem(pose)
+            if stall_problem:
+                problems.append(stall_problem)
             result["poses"].append(pose)
         missing = [name for name in required_monitors
                    if not any(pose["monitorPeaks"].get(name, 0) > 0 for pose in result["poses"])]
@@ -364,6 +392,35 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
     return result
 
 
+@contextlib.contextmanager
+def acquire_benchmark_lock(lock_path, label=""):
+    """Hold an exclusive non-blocking lock file while a benchmark run is active."""
+    if not lock_path or str(lock_path).lower() == "none" or fcntl is None:
+        yield
+        return
+    path = Path(lock_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.lseek(fd, 0, os.SEEK_SET)
+            holder = os.read(fd, 512).decode("utf-8", errors="replace").strip() or "unknown"
+            sys.exit(f"benchmark: another benchmark run holds {path} ({holder}); wait for it to finish or pass --lock-file none.")
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        metadata = f"pid={os.getpid()} started={started} label={label or '-'}\n"
+        os.write(fd, metadata.encode("utf-8"))
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
 def command_run(args):
     manifest = json.loads((PROJECT / "benchmark.json").read_text(encoding="utf-8"))
     player = Path(args.player).resolve()
@@ -373,41 +430,43 @@ def command_run(args):
     unknown = [s for s in scenes if s not in manifest["scenes"]]
     if unknown:
         sys.exit(f"benchmark: unknown scenes {unknown}; the manifest has {list(manifest['scenes'])}")
-    load = load_average()
-    if load is not None and args.max_load and load > args.max_load:
-        sys.exit(f"benchmark: the 1-minute load average is {load}, above --max-load {args.max_load}. "
-                 "Stop the other work on this machine, or raise --max-load and say so with the result.")
-    out_path = Path(args.out).resolve()
-    work = Path(args.work).resolve() if args.work else out_path.parent / (out_path.stem + "-work")
-    work.mkdir(parents=True, exist_ok=True)
-    result = {"format": RESULT_FORMAT, "label": args.label, "buildSha": build_sha(args.build_sha),
-              "configuration": args.configuration,
-              "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-              "machine": {"gpu": gpu_info(), "cpu": cpu_name(), "cores": os.cpu_count(), "os": platform.platform()},
-              "resolution": manifest["resolution"], "run": manifest["run"], "scenes": {}}
-    # A kept project leaves the generated render graphs and configs inspectable and lets the
-    # Player run against the work folder directly; a later kept run merges into the folder.
-    if args.keep_project:
-        project_context = contextlib.nullcontext(str(work / "project"))
-    else:
-        project_context = tempfile.TemporaryDirectory(prefix="project-", dir=work)
-    with project_context as project_directory:
-        project = Path(project_directory)
-        prepare(project, work, manifest, scenes, player)
-        for name in scenes:
-            result["scenes"][name] = run_scene(name, manifest["scenes"][name], manifest, project, player, work,
-                                               args.timeout, bool(args.max_load))
-            scene = result["scenes"][name]
-            for pose in scene["poses"]:
-                frame, gpu = pose["frameMs"], pose["gpuMs"]
-                print(f"[{name}] {pose['name']:<10} frame median {frame['median']:7.3f} ms p99 {frame['p99']:7.3f} ms "
-                      f"cpu {pose['cpuMs']['median']:7.3f} ms gpu {gpu['median'] if gpu else float('nan'):7.3f} ms",
-                      flush=True)
-            for problem in scene["problems"]:
-                print(f"[{name}] NOT VALID: {problem}", flush=True)
-    out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {out_path}")
-    return 0 if all(s["valid"] for s in result["scenes"].values()) else 1
+    lock_target = getattr(args, "lock_file", DEFAULT_LOCK_FILE)
+    with acquire_benchmark_lock(lock_target, args.label):
+        load = load_average()
+        if load is not None and args.max_load and load > args.max_load:
+            sys.exit(f"benchmark: the 1-minute load average is {load}, above --max-load {args.max_load}. "
+                     "Stop the other work on this machine, or raise --max-load and say so with the result.")
+        out_path = Path(args.out).resolve()
+        work = Path(args.work).resolve() if args.work else out_path.parent / (out_path.stem + "-work")
+        work.mkdir(parents=True, exist_ok=True)
+        result = {"format": RESULT_FORMAT, "label": args.label, "buildSha": build_sha(args.build_sha),
+                  "configuration": args.configuration,
+                  "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                  "machine": {"gpu": gpu_info(), "cpu": cpu_name(), "cores": os.cpu_count(), "os": platform.platform()},
+                  "resolution": manifest["resolution"], "run": manifest["run"], "scenes": {}}
+        # A kept project leaves the generated render graphs and configs inspectable and lets the
+        # Player run against the work folder directly; a later kept run merges into the folder.
+        if args.keep_project:
+            project_context = contextlib.nullcontext(str(work / "project"))
+        else:
+            project_context = tempfile.TemporaryDirectory(prefix="project-", dir=work)
+        with project_context as project_directory:
+            project = Path(project_directory)
+            prepare(project, work, manifest, scenes, player)
+            for name in scenes:
+                result["scenes"][name] = run_scene(name, manifest["scenes"][name], manifest, project, player, work,
+                                                   args.timeout, bool(args.max_load))
+                scene = result["scenes"][name]
+                for pose in scene["poses"]:
+                    frame, gpu = pose["frameMs"], pose["gpuMs"]
+                    print(f"[{name}] {pose['name']:<10} frame median {frame['median']:7.3f} ms p99 {frame['p99']:7.3f} ms "
+                          f"cpu {pose['cpuMs']['median']:7.3f} ms gpu {gpu['median'] if gpu else float('nan'):7.3f} ms",
+                          flush=True)
+                for problem in scene["problems"]:
+                    print(f"[{name}] NOT VALID: {problem}", flush=True)
+        out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {out_path}")
+        return 0 if all(s["valid"] for s in result["scenes"].values()) else 1
 
 
 # ---------------------------------------------------------------- noise and compare
@@ -447,6 +506,11 @@ def command_noise(args):
     shas = {r["buildSha"] for r in results}
     if len(shas) != 1:
         sys.exit(f"benchmark: noise needs results of one build; these have {sorted(shas)}.")
+    for path, r in zip(args.results, results):
+        invalid = [(name, scene.get("problems", [])) for name, scene in r["scenes"].items() if not scene.get("valid")]
+        if invalid:
+            details = "; ".join(f"{name}: {', '.join(probs) or 'invalid'}" for name, probs in invalid)
+            sys.exit(f"benchmark: {path} has invalid scene(s) ({details}); cannot compute noise.")
     per_run = [metrics(r) for r in results]
     keys = set.intersection(*(set(m) for m in per_run))
     thresholds = {}
@@ -533,6 +597,8 @@ def main():
     run.add_argument("--timeout", type=float, default=1800, help="seconds per scene before the Player is stopped")
     run.add_argument("--keep-project", action="store_true",
                      help="keep the run's project copy at <work>/project instead of deleting it")
+    run.add_argument("--lock-file", default=str(DEFAULT_LOCK_FILE),
+                     help="exclusive lock file held during a run; pass 'none' to disable")
     noise = sub.add_parser("noise", help="measure the noise threshold from repeat results of one build")
     noise.add_argument("results", nargs="+")
     noise.add_argument("--out", required=True)

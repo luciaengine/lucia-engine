@@ -196,9 +196,11 @@ TEST(PlanetPageBody, ApronSamplesLieOnTheSphereOneSamplePastEachBorder)
     const PlanetPageBodyInput input = MakeBodyInput(kSmallPlanet, LatticeHeights{kHeight, 0.0, 0.0});
     std::vector<float32> apron(Physics::HeightFieldApronSize(kGrid));
     ASSERT_TRUE(FillPlanetPageBodyApron(input, apron));
-    const PageStreaming::PageAddress& page = kSmallPlanet.Page;
-    const PlanetChart chart = MakePlanetChartOfPage(input.Layout, kSmallPlanet.Radius, page.Face, page.X, page.Z);
-    const PlanetPageBodyRect rect = PlanetPageBodyRectOf(input.Layout, kSmallPlanet.Radius, chart, page.X, page.Z);
+    const PlanetChart chart =
+        MakePlanetChartOfPage(input.Layout, kSmallPlanet.Radius, kSmallPlanet.Page.Face, kSmallPlanet.Page.X,
+                              kSmallPlanet.Page.Z);
+    const PlanetPageBodyRect rect =
+        PlanetPageBodyRectOf(input.Layout, kSmallPlanet.Radius, chart, kSmallPlanet.Page.X, kSmallPlanet.Page.Z);
     // Each apron sample with its grid column and row.
     struct ApronSample
     {

@@ -4,7 +4,9 @@
 
 #include <gtest/gtest.h>
 
+#include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Particles.h"
+#include "Components/Rendering/WaterRipplePool.h"
 #include "GizmoTestCamera.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Rendering/WindVolume.h"
@@ -15,6 +17,7 @@
 #include "Particles/ParticleStack/ParticleStackDocument.h"
 #include "SceneView/ComponentGizmoRegistry.h"
 #include "SceneView/Gizmos/ParticleEmitterGizmo.h"
+#include "SceneView/Gizmos/PlanarBoundsGizmos.h"
 #include "SceneView/PostProcessVolumeGizmo.h"
 #include "SceneView/WindVolumeGizmo.h"
 #include "SceneView/SceneViewGizmos.h"
@@ -229,4 +232,42 @@ TEST(ComponentGizmoRegistry, ParticleEmitterGizmoDrawsTheShapesOfTheStackTheSimu
     const std::vector<float> switchedOff = ParticleStackGizmoLines(document);
     EXPECT_NE(switchedOff, box) << "a switched-off shape draws nothing";
     EXPECT_FALSE(switchedOff.empty()) << "without a shape the origin marker draws";
+}
+
+TEST(ComponentGizmoRegistry, PlanarBoundsGizmosDrawReceiverAndRipplePoolWireframes)
+{
+    RegisterPlanarBoundsGizmos();
+    GizmoRenderContext context(kViewId, kCameraId, Editor::TestStubs::MakeGizmoTestCamera());
+
+    ECS::World world;
+    const ECS::EntityHandle receiverEntity = world.CreateEntity();
+    Components::ContactShadowReceiver receiver{};
+    receiver.HalfExtents = {4.0f, 3.0f};
+    receiver.MaxCasterGapY = 1.5f;
+    world.AddComponentImmediate(receiverEntity, receiver);
+    world.AddComponentImmediate(receiverEntity, Components::WorldTransform{});
+
+    const ECS::EntityHandle emptyReceiver = world.CreateEntity();
+    Components::ContactShadowReceiver zeroRec{};
+    zeroRec.HalfExtents = {0.0f, 0.0f};
+    world.AddComponentImmediate(emptyReceiver, zeroRec);
+    world.AddComponentImmediate(emptyReceiver, Components::WorldTransform{});
+
+    const ECS::EntityHandle poolEntity = world.CreateEntity();
+    Components::WaterRipplePool pool{};
+    pool.HalfExtents = {5.0f, 5.0f};
+    pool.InteractionHeightBand = 0.8f;
+    world.AddComponentImmediate(poolEntity, pool);
+    world.AddComponentImmediate(poolEntity, Components::WorldTransform{});
+
+    ResetGizmoLineGroups(kViewId);
+    ComponentGizmoRegistry::Get().Draw(context, world, emptyReceiver);
+    EXPECT_EQ(LineVertexCount(), 0u);
+
+    ComponentGizmoRegistry::Get().Draw(context, world, receiverEntity);
+    const std::size_t afterReceiver = LineVertexCount();
+    EXPECT_GT(afterReceiver, 0u);
+
+    ComponentGizmoRegistry::Get().Draw(context, world, poolEntity);
+    EXPECT_GT(LineVertexCount(), afterReceiver);
 }

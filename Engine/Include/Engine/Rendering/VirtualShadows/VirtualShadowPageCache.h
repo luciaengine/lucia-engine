@@ -111,6 +111,14 @@ public:
                 Invalidate(tile);
     }
 
+    template <class Predicate>
+    void MarkDeformedPages(Predicate&& matches)
+    {
+        for (auto& tile : m_Tiles)
+            if (tile.Page && matches(*tile.Page))
+                tile.Deformed = tile.Rendered;
+    }
+
 private:
     struct Tile
     {

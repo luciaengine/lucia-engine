@@ -1731,6 +1731,36 @@ struct MirrorMeanReaderNode final : IRenderPipelineNode
     }
 };
 Rendering::ViewId MirrorMeanReaderNode::s_Mirror = 0;
+
+void DeclareAndCheckHorizonMeanForWindows(SkyBackdropFixture& fixture, SkyRenderFeature& sky,
+                                          std::array<SkyWindow*, 2> windows, uint64_t frameIndex,
+                                          uint32_t expectedDispatches)
+{
+    std::array<Mathematics::Vector4, 2> means{};
+    std::array<Mathematics::Vector3, 2> inBlocks{};
+    for (size_t index = 0; index < windows.size(); ++index)
+    {
+        SkyWindow& window = *windows[index];
+        window.Declare(fixture, frameIndex);
+        EXPECT_TRUE(DeclaresHorizonMeanWriter(window.Frame)) << "window " << index << " writes the new sky's mean";
+        const BufferHandle meanPhysical = SkyHorizonMeanOf(window.Frame);
+        const PipelineBufferBindingRG fog = PublishedFogOf(window, fixture.View);
+        ASSERT_TRUE(meanPhysical.IsValid());
+        ASSERT_TRUE(fog.IsValid());
+        window.Execute(fixture);
+        means[index] = ReadGpuBuffer<Mathematics::Vector4>(fixture.Device, meanPhysical);
+        inBlocks[index] = MeanInFogBlock(fixture.Device, fog);
+    }
+    EXPECT_EQ(SkyRendererTestAccess::HorizonMeanDispatchCount(sky.GetRenderer()), expectedDispatches);
+    for (size_t index = 0; index < windows.size(); ++index)
+    {
+        EXPECT_GT(means[index].x, 0.0f);
+        EXPECT_EQ(inBlocks[index].x, means[index].x) << "window " << index;
+        EXPECT_EQ(inBlocks[index].y, means[index].y) << "window " << index;
+        EXPECT_EQ(inBlocks[index].z, means[index].z) << "window " << index;
+    }
+    EXPECT_EQ(means[0].x, means[1].x) << "one sky state gives one mean in each window";
+}
 } // namespace
 
 // A window's pool drops the mean after the pool's age limit without an import. When Sky Horizon fog
@@ -1843,8 +1873,9 @@ TEST(RenderPipelineDeclareTests, AMeanReaderListedBeforeTheSkyReadsZerosOnceThen
     f.Down();
 }
 
-// Two windows, each with its own pool, under one sky: after a sky change each window's next frame
-// writes its own mean once, and each window's fog block holds the new mean.
+// Two windows, each with its own pool, under one sky: within each frame index both windows
+// share the same sky refinement stage, so after a sky change each window writes the same
+// preview mean and on the next stable frame each window converges to the same full mean.
 TEST(RenderPipelineDeclareTests, EachWindowWritesItsOwnSkyHorizonMeanAfterASkyChange)
 {
     SkyBackdropFixture f;
@@ -1855,39 +1886,21 @@ TEST(RenderPipelineDeclareTests, EachWindowWritesItsOwnSkyHorizonMeanAfterASkyCh
     SkyWindow a(f);
     SkyWindow b(f);
     uint64_t frameIndex = 0;
-    a.Declare(f, frameIndex++);
+    a.Declare(f, frameIndex);
     a.Execute(f);
-    b.Declare(f, frameIndex++);
+    b.Declare(f, frameIndex);
     b.Execute(f);
     ASSERT_EQ(SkyRendererTestAccess::HorizonMeanDispatchCount(sky.GetRenderer()), 2u)
         << "each window's pool holds its own mean";
 
+    ++frameIndex;
     sky.SetSettings(SkyWithSunAt(0.6f, 0.8f, 0.0f), Rendering::SkySunState{});
-    std::array<Mathematics::Vector4, 2> means{};
-    std::array<Mathematics::Vector3, 2> inBlocks{};
-    std::array<SkyWindow*, 2> windows{&a, &b};
-    for (size_t index = 0; index < windows.size(); ++index)
-    {
-        SkyWindow& window = *windows[index];
-        window.Declare(f, frameIndex++);
-        EXPECT_TRUE(DeclaresHorizonMeanWriter(window.Frame)) << "window " << index << " writes the new sky's mean";
-        const BufferHandle meanPhysical = SkyHorizonMeanOf(window.Frame);
-        const PipelineBufferBindingRG fog = PublishedFogOf(window, f.View);
-        ASSERT_TRUE(meanPhysical.IsValid());
-        ASSERT_TRUE(fog.IsValid());
-        window.Execute(f);
-        means[index] = ReadGpuBuffer<Mathematics::Vector4>(f.Device, meanPhysical);
-        inBlocks[index] = MeanInFogBlock(f.Device, fog);
-    }
-    EXPECT_EQ(SkyRendererTestAccess::HorizonMeanDispatchCount(sky.GetRenderer()), 4u);
-    for (size_t index = 0; index < windows.size(); ++index)
-    {
-        EXPECT_GT(means[index].x, 0.0f);
-        EXPECT_EQ(inBlocks[index].x, means[index].x) << "window " << index;
-        EXPECT_EQ(inBlocks[index].y, means[index].y) << "window " << index;
-        EXPECT_EQ(inBlocks[index].z, means[index].z) << "window " << index;
-    }
-    EXPECT_EQ(means[0].x, means[1].x) << "one sky state gives one mean in each window";
+    const std::array<SkyWindow*, 2> windows{&a, &b};
+    DeclareAndCheckHorizonMeanForWindows(f, sky, windows, frameIndex, 4u);
+
+    // The next frame with unchanged sky refines from Preview to full quality on both windows.
+    ++frameIndex;
+    DeclareAndCheckHorizonMeanForWindows(f, sky, windows, frameIndex, 6u);
     f.Down();
 }
 

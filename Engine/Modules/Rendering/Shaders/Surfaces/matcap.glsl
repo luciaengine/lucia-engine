@@ -13,7 +13,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec3 up = normalize(cross(V, right));
 
     vec2 matcapUv = vec2(dot(N, right), dot(N, up)) * 0.495 + 0.5;
-    vec4 mc = texture(matcapMap, clamp(matcapUv, vec2(0.002), vec2(0.998)));
+    vec4 mc = texture(GE_USER_TEXTURE(matcapMap), clamp(matcapUv, vec2(0.002), vec2(0.998)));
     o.baseColor = mc.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb;
     o.opacity = mc.a * Mat.uBaseColor.a * sIn.vertexColor.a;
     o.normalWS = N;

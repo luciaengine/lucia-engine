@@ -1217,3 +1217,13 @@ TEST(EZTreeShaderContract, LeavesDepthOnlySkipsShadingMapsAndWindGuardsGlobalVol
     ASSERT_NE(depthBuilt.package, nullptr);
     EXPECT_FALSE(FragmentSpirVCallsFunction(depthBuilt, "GE_DecodeTangentNormal"));
 }
+
+TEST(EZTreeShaderContract, WindModifierAvoidsSfuPowAndSinHash)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string wind =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl");
+    ASSERT_FALSE(wind.empty());
+    EXPECT_EQ(wind.find("pow("), std::string::npos);
+    EXPECT_EQ(wind.find("sin(dot("), std::string::npos);
+}

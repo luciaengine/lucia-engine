@@ -36,7 +36,6 @@
 #include "PhysicsECS/ContactSurfaceTable.h"
 #include "AssetCore/AssetEvents.h"
 
-#include "Logger/Logger.h"
 #include "Mathematics/RectInt.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/HeightFieldDataProvider.h"
@@ -45,19 +44,11 @@
 #include "PhysicsECS/PhysicsEntityEventCallbacks.h"
 #include "PhysicsECS/PhysicsScriptApi.h"
 #include "PhysicsECS/PhysicsWorldService.h"
-#include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/HeightFieldColliderShape.h"
 #include "PhysicsECS/Components/KinematicBody.h"
 #include "PhysicsECS/Components/MeshColliderShape.h"
 
-#include "Physics/PhysicsWorld.h"
-#include "PhysicsECS/HeightFieldDataProvider.h"
-#include "PhysicsECS/PhysicsEntityEventCallbacks.h"
-#include "PhysicsECS/PhysicsWorldService.h"
-#include "PhysicsECS/PhysicsScriptApi.h"
-#include "PhysicsECS/Components/CharacterController.h"
-#include "PhysicsECS/Components/HeightFieldColliderShape.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
 #include "PhysicsECS/Components/PhysicsColliderOwner.h"
@@ -71,7 +62,6 @@
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PhysicsECS/Systems/PhysicsWorldHooks.h"
 #include "PhysicsECS/Systems/PhysicsWritebackSystem.h"
-#include "PhysicsECS/Components/KinematicBody.h"
 #include "ECS/ChangeFilter.h"
 #include "PhysicsECS/Systems/RegisterPhysicsSystems.h"
 
@@ -107,8 +97,6 @@
 #include "ECSModules/Rendering/Systems/RegisterRenderingSystems.h"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Scene/SceneIO.h"
-#include "TestTempDir.h"
-#include "Memory/AllocationCountScope.h"
 #include "Memory/Testing/EngineAllocationsCounted.h"
 
 #include <algorithm>
@@ -116,8 +104,6 @@
 #include <cctype>
 #include <cmath>
 #include <compare>
-#include <cstddef>
-#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -6462,7 +6448,7 @@ TEST(Physics, APageColliderFollowsTerrainElevationAndHeightScaleEdits)
     const auto* shape = world.GetComponent<Components::HeightFieldColliderShape>(entity);
     ASSERT_NE(transform, nullptr);
     ASSERT_NE(shape, nullptr);
-    EXPECT_DOUBLE_EQ(transform->Position.Y, 24.0);
+    EXPECT_FLOAT_EQ(transform->Position.Y, 24.0f);
     EXPECT_FLOAT_EQ(shape->heightScale, 96.0f);
     EXPECT_EQ(PagedColliderTerrain::CountPageColliders(world), 4);
 }
@@ -8780,7 +8766,7 @@ TEST(PhysicsOneWay, DropThroughReleasesABodyAlreadyResting)
     // waking the body is the caller's obligation; see SetContactModifyCallback.
     ctx.DropThrough = true;
     WorldBox wakeBox;
-    wakeBox.Center = GameEngine::Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    wakeBox.Center = WorldPosition{0.0, 0.0, 0.0};
     wakeBox.HalfExtents = Vector3(5.0f, 2.0f, 5.0f);
     world.ActivateBodiesInAABB(wakeBox);
 
@@ -9053,11 +9039,11 @@ float32 MeasureBounceHeight(const GameEngine::Physics::PhysicsMaterial& floorMat
     constexpr float32 dt = 1.0f / 60.0f;
     bool hasBounced = false;
     float32 peak = 0.0f;
-    float32 previousY = static_cast<float32>(ball.position.Y);
+    float32 previousY = ball.position.Y;
     for (int32 i = 0; i < 400; ++i)
     {
         world.Step(dt, 1);
-        const float32 y = static_cast<float32>(world.GetBodyTransform(handle).position.Y);
+        const float32 y = world.GetBodyTransform(handle).position.Y;
         if (!hasBounced && y > previousY)
             hasBounced = true; // started rising again => the impact is behind us
         if (hasBounced)
@@ -9127,7 +9113,7 @@ TEST(PhysicsMaterialCombine, FrictionChangesMeasuredSlideDistance)
         constexpr float32 dt = 1.0f / 60.0f;
         for (int32 i = 0; i < 300; ++i)
             world.Step(dt, 1);
-        return static_cast<float32>(world.GetBodyTransform(handle).position.X);
+        return world.GetBodyTransform(handle).position.X;
     };
 
     const float32 icy = slideDistance(0.0f);
@@ -9462,7 +9448,7 @@ TEST(ContactSurfaceTable, SetBodyContactFlagsChangesWhatThePredicateSees)
 
     world.SetBodyContactFlags(ball, kContactFlagIgnoreOneWay);
     WorldBox wake;
-    wake.Center = GameEngine::Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    wake.Center = WorldPosition{0.0, 0.0, 0.0};
     wake.HalfExtents = Vector3(8.0f, 8.0f, 8.0f);
     world.ActivateBodiesInAABB(wake);
 
@@ -9505,7 +9491,7 @@ float32 MeasureUnmaterialedSlide(bool installPredicate)
     const BodyHandle body = world.CreateBody(crate);
 
     StepFor(world, 240);
-    return static_cast<float32>(world.GetBodyTransform(body).position.X);
+    return world.GetBodyTransform(body).position.X;
 }
 } // namespace
 
@@ -9671,7 +9657,7 @@ GameEngine::float32 MeasureEcsColliderBounceHeight(
     for (int32 i = 0; i < 400; ++i)
     {
         pw.Step(dt, 1);
-        const float32 y = static_cast<float32>(pw.GetBodyTransform(handle).position.Y);
+        const float32 y = pw.GetBodyTransform(handle).position.Y;
         if (!hasBounced && y > previousY)
             hasBounced = true;
         if (hasBounced)
@@ -10123,15 +10109,15 @@ TEST(PhysicsMovingPlatform, AMovedPlatformCarriesADynamicRider)
 
     // Settle first, so what follows measures carrying and not landing.
     StepFor(world, 60);
-    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
-    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
+    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
+    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
     ASSERT_NEAR(world.GetBodyTransform(rider).position.Y, 0.25f, 0.05f);
 
     constexpr float32 kSpeed = 1.0f;
     DriveDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 180); // 3 s
 
-    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
-    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
+    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
+    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     // The rider spends the first fraction of a second being accelerated up to
@@ -10153,14 +10139,14 @@ TEST(PhysicsMovingPlatform, ATeleportedPlatformDoesNotCarryItsRider)
     const BodyHandle rider = MakeRider(world, Vector3(0.0f, 0.30f, 0.0f));
 
     StepFor(world, 60);
-    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
-    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
+    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
+    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
 
     constexpr float32 kSpeed = 1.0f;
     TeleportDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 180);
 
-    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
-    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
+    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
+    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     EXPECT_LT(riderMoved, 0.25f * deckMoved);
@@ -10318,8 +10304,8 @@ TEST(PhysicsMovingPlatform, AOneWayPlatformStillCarriesItsRiderWhileMoving)
     ASSERT_NEAR(world.GetBodyTransform(rider).position.Y, 0.25f, 0.05f);
     ASSERT_GT(ctx.Invocations, 0);
 
-    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
-    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
+    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
+    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
 
     constexpr float32 kSpeed = 1.0f;
     // Sample only once the rider is up to deck speed. Over the first second it
@@ -10330,8 +10316,8 @@ TEST(PhysicsMovingPlatform, AOneWayPlatformStillCarriesItsRiderWhileMoving)
     ctx.Sampling = true;
     DriveDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 120);
 
-    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
-    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
+    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
+    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     EXPECT_GT(riderMoved, 0.9f * deckMoved);
@@ -10377,14 +10363,14 @@ TEST(PhysicsMovingPlatform, ARiderParkedThroughAnEndpointPauseIsPickedUpAgain)
     StepFor(world, 300);
     ASSERT_NEAR(world.GetBodyTransform(rider).position.Y, 0.25f, 0.05f);
 
-    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
-    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
+    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
+    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
 
     constexpr float32 kSpeed = 1.0f;
     DriveDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 180);
 
-    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
-    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
+    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
+    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     EXPECT_GT(riderMoved, 0.9f * deckMoved);
@@ -10689,7 +10675,7 @@ TEST(MovingPlatformSystem, DisablingAMovingPlatformStopsItsBody)
         pw.Step(kTick, 1);
     }
     EXPECT_NEAR(pw.GetBodyTransform(body).position.X, 2.0f, 0.05f);
-    const float stoppedAt = static_cast<float>(pw.GetBodyTransform(body).position.X);
+    const float stoppedAt = pw.GetBodyTransform(body).position.X;
 
     GameEngine::ECS::Entity(&world, platform).SetEnabled<GameEngine::Components::MovingPlatform>(false);
     for (int32 i = 0; i < 60; ++i)
@@ -10744,7 +10730,7 @@ TEST(MovingPlatformSystem, LosingAUsablePathStopsAnAlreadyMovingBody)
         system.Update(world, kTick);
         physics.Step(kTick, 1);
         ASSERT_GT(physics.GetLinearVelocity(body).x, 0.0f);
-        const float stoppedAt = static_cast<float>(physics.GetBodyTransform(body).position.X);
+        const float stoppedAt = physics.GetBodyTransform(body).position.X;
         switch (unavailable)
         {
         case UnavailablePath::RemovedComponent:

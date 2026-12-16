@@ -189,10 +189,26 @@ vec3 GE_ComputeBaseMultiscatter(vec3 F0, float NdotV, float roughness)
 vec3 GE_SubsurfaceTransmission(SurfaceOutput so, vec3 V, vec3 L)
 {
 #ifdef GE_SUBSURFACE_ENABLED
+#ifdef GE_SURFACE_NORMAL_DISTRIBUTION
+    // Broadened crown transmission + grazing Fresnel leaf sheen for transmissive far foliage impostors
+    // (adapted from SamG-Coder/SmartImposter, MIT License; see THIRD_PARTY_NOTICES.md): lowers sharp
+    // dead-ahead backlight blowout while keeping wide wrap glow and leaf-rim grazing scatter.
+    vec3  transLightDir = L + so.normalWS * 0.35;
+    float viewAgainstLight = clamp(dot(V, -normalize(transLightDir)), 0.0, 1.0);
+    float broadBack = pow(viewAgainstLight, 2.0) * 0.45;
+    float wrapShare = mix(0.06, 0.14, 1.0 - clamp(so.meanNormalLength, 0.0, 1.0));
+    float thickness = clamp(so.thickness, 0.0, 1.0);
+    float fresnel = pow(1.0 - max(dot(so.normalWS, V), 0.0), 3.0);
+    float rimLight = 0.25 + 0.75 * max(dot(-so.normalWS, L) * 0.5 + 0.5, viewAgainstLight);
+    vec3  sheenTint = mix(so.subsurfaceColor, vec3(0.85, 0.92, 0.75), 0.25);
+    return so.subsurfaceColor * ((broadBack + wrapShare) * thickness) +
+           sheenTint * (0.14 * fresnel * rimLight * thickness);
+#else
     vec3  transLightDir = L + so.normalWS * GE_SSS_DISTORTION;
     float tBack = pow(clamp(dot(V, -normalize(transLightDir)), 0.0, 1.0), GE_SSS_POWER) * GE_SSS_SCALE;
     float transAmt = (tBack + GE_SSS_AMBIENT) * clamp(so.thickness, 0.0, 1.0);
     return so.subsurfaceColor * transAmt;
+#endif
 #else
     return vec3(0.0);
 #endif

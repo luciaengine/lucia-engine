@@ -24,6 +24,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 weather = GE_WaterWeather(outside, waterTime, exposure);
     float moisture = mix(weather.w, Light.uClimate.y * exposure, Light.uClimate.w);
     vec2 worldSurface = GE_RainSurfaceCoordinates(sIn.positionWS, n);
+    vec2 relSurface = GE_RainSurfaceCoordinates(sIn.positionRelWS, n);
     float horizontal = worldSurface.x;
     float lane = floor(horizontal * 13.0);
     float vertical = worldSurface.y * 5.0;
@@ -60,7 +61,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     slope += (largeBeads.xy * 1.8 + fineBeads.xy) * Props.staticDropStrength;
     float wetLens = clamp(bead + largeBeads.z + fineBeads.z, 0.0, 1.0);
     vec2 windOnPane = vec2(dot(weather.xyz, tangent), weather.y);
-    slope += GE_WaterRippleNormal(worldSurface, windOnPane, waterTime,
+    slope += GE_WaterRippleNormal(relSurface, windOnPane, waterTime,
                                  Props.waterRippleSize * dropSize) * Props.waterRippleStrength *
              clamp(wetLens + trail, 0.0, 1.0);
     float edge = min(min(sIn.uv0.x, 1.0 - sIn.uv0.x), min(sIn.uv0.y, 1.0 - sIn.uv0.y));

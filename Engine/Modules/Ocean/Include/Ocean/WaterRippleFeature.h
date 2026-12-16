@@ -5,11 +5,12 @@
 #include "Ocean/WaterRippleSimulation.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/FlatMap.h"
 
 #include <cstdint>
-#include <map>
 #include <mutex>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -59,7 +60,7 @@ struct WaterRippleGpuBinding
 class WaterRippleFeature final : public Engine::Renderer::IRenderFeature
 {
 public:
-    ~WaterRippleFeature() override;
+    ~WaterRippleFeature() override = default;
 
     void SyncPools(Engine::Renderer::RenderServices& services, uint64_t worldId,
                    std::span<const WaterRipplePoolSnapshot> pools,
@@ -94,16 +95,13 @@ private:
         uint64_t Revision = 0u;
         uint64_t UploadedRevision = 0u;
         std::vector<uint8_t> PendingRgba;
-        Rendering::TextureHandle GpuTexture{};
-        uint32_t GpuWidth = 0u;
-        uint32_t GpuHeight = 0u;
+        std::string PoolName;
+        Rendering::TextureHandle LastPhysicalHandle{};
     };
-
-    void ReleaseGpuTexture(PoolState& state);
 
     Engine::Renderer::RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;
-    std::map<PoolKey, PoolState> m_Pools;
+    FlatMap<PoolKey, PoolState> m_Pools;
 };
 
 } // namespace GameEngine::Ocean

@@ -270,9 +270,9 @@ float WaterRippleSimulation::SampleHeightWorld(float worldX, float worldZ) const
     const float h10 = CellHeight(x1, z0);
     const float h01 = CellHeight(x0, z1);
     const float h11 = CellHeight(x1, z1);
-    const float h0 = h00 + (h10 - h00) * tx;
-    const float h1 = h01 + (h11 - h01) * tx;
-    return h0 + (h1 - h0) * tz;
+    const float h0 = Math::Lerp(h00, h10, tx);
+    const float h1 = Math::Lerp(h01, h11, tx);
+    return Math::Lerp(h0, h1, tz);
 }
 
 Mathematics::Vector3 WaterRippleSimulation::SampleNormalWorld(float worldX, float worldZ, float normalStrength) const

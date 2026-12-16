@@ -449,6 +449,30 @@ const char* kDomShimScriptPart1 = R"JS(
             this.ownerDocument = null;
             this.parentNode = null;
             this.parentElement = null;
+            this._selectedIndex = -1;
+        }
+        get options() {
+            return this.children.filter((c) => c && c.tagName === 'OPTION');
+        }
+        get selectedIndex() {
+            if (this.tagName !== 'SELECT') return -1;
+            const opts = this.options;
+            if (opts.length === 0) return -1;
+            if (this._selectedIndex >= 0 && this._selectedIndex < opts.length) return this._selectedIndex;
+            const byVal = opts.findIndex((o) => ((o.value || o.textContent) === this.value));
+            if (byVal >= 0) return byVal;
+            const byAttr = opts.findIndex((o) => o.hasAttribute('selected'));
+            return byAttr >= 0 ? byAttr : 0;
+        }
+        set selectedIndex(idx) {
+            if (this.tagName !== 'SELECT') return;
+            const opts = this.options;
+            const i = idx | 0;
+            this._selectedIndex = (i >= 0 && i < opts.length) ? i : -1;
+            if (this._selectedIndex >= 0) {
+                const o = opts[this._selectedIndex];
+                this.value = o.value || o.textContent || '';
+            }
         }
         get firstChild() { return this.childNodes.length > 0 ? this.childNodes[0] : null; }
         get lastChild() { return this.childNodes.length > 0 ? this.childNodes[this.childNodes.length - 1] : null; }
@@ -1789,6 +1813,55 @@ const char* kDomShimScriptPart2 = R"JS(
         takeRecords() { return []; }
     }
 
+    global.__luciaResizeObservers = global.__luciaResizeObservers || new Set();
+    class ResizeObserverShim {
+        constructor(callback) {
+            this._cb = typeof callback === 'function' ? callback : null;
+            this._targets = new Set();
+        }
+        _makeEntry(target) {
+            const vp = global.__luciaViewport || { width: 1280, height: 720 };
+            const w = Math.max(0, Number(target && (target.clientWidth || target.width || vp.width)) || 0);
+            const h = Math.max(0, Number(target && (target.clientHeight || target.height || vp.height)) || 0);
+            return {
+                target,
+                contentRect: { x: 0, y: 0, width: w, height: h, top: 0, left: 0, right: w, bottom: h },
+                borderBoxSize: [{ inlineSize: w, blockSize: h }],
+                contentBoxSize: [{ inlineSize: w, blockSize: h }],
+            };
+        }
+        _notifyTargets(targets) {
+            if (!this._cb || !targets || targets.length === 0) return;
+            const entries = [];
+            for (const t of targets) entries.push(this._makeEntry(t));
+            this._cb(entries, this);
+        }
+        observe(target) {
+            if (!target) return;
+            this._targets.add(target);
+            global.__luciaResizeObservers.add(this);
+            Promise.resolve().then(() => {
+                if (this._targets.has(target)) this._notifyTargets([target]);
+            });
+        }
+        unobserve(target) {
+            this._targets.delete(target);
+            if (this._targets.size === 0) global.__luciaResizeObservers.delete(this);
+        }
+        disconnect() {
+            this._targets.clear();
+            global.__luciaResizeObservers.delete(this);
+        }
+        takeRecords() { return []; }
+    }
+    global.__luciaNotifyResizeObservers = function() {
+        for (const obs of [...global.__luciaResizeObservers]) {
+            if (obs && obs._targets && obs._targets.size > 0) {
+                obs._notifyTargets([...obs._targets]);
+            }
+        }
+    };
+
     class OffscreenCanvasShim extends HTMLCanvasElementShim {
         constructor(width = 300, height = 150) {
             super();
@@ -1884,7 +1957,7 @@ const char* kDomShimScriptPart2 = R"JS(
     global.AudioWorkletProcessor = AudioWorkletProcessorShim;
     global.Worker = WorkerShim;
     global.MutationObserver = ObserverNoopShim;
-    global.ResizeObserver = ObserverNoopShim;
+    global.ResizeObserver = ResizeObserverShim;
     global.IntersectionObserver = ObserverNoopShim;
     global.PerformanceObserver = ObserverNoopShim;
     global.OffscreenCanvas = OffscreenCanvasShim;
@@ -3112,6 +3185,18 @@ void BrowserShims::ResizeViewport(int32_t width, int32_t height, double devicePi
         JS_SetPropertyStr(m_Context, vp, "dpr", JS_NewFloat64(m_Context, m_Viewport.DevicePixelRatio));
     }
     JS_FreeValue(m_Context, vp);
+    JSValue notifyFn = JS_GetPropertyStr(m_Context, global, "__luciaNotifyResizeObservers");
+    if (JS_IsFunction(m_Context, notifyFn))
+    {
+        JSValue res = JS_Call(m_Context, notifyFn, global, 0, nullptr);
+        if (JS_IsException(res))
+        {
+            JSValue ex = JS_GetException(m_Context);
+            JS_FreeValue(m_Context, ex);
+        }
+        JS_FreeValue(m_Context, res);
+    }
+    JS_FreeValue(m_Context, notifyFn);
     JS_FreeValue(m_Context, global);
 }
 

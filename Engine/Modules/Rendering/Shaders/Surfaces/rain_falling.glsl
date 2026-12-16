@@ -23,10 +23,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 dxUv = dFdx(sIn.uv0), dyUv = dFdy(sIn.uv0);
     float uvDet = dxUv.x * dyUv.y - dxUv.y * dyUv.x;
     vec2 cardCenter = sIn.positionWS.xz;
+    vec2 dposX = dFdx(sIn.positionRelWS.xz);
+    vec2 dposY = dFdy(sIn.positionRelWS.xz);
     if (abs(uvDet) > 1e-12)
     {
-        vec2 worldPerU = (dFdx(sIn.positionWS.xz) * dyUv.y -
-                          dFdy(sIn.positionWS.xz) * dxUv.y) / uvDet;
+        vec2 worldPerU = (dposX * dyUv.y - dposY * dxUv.y) / uvDet;
         cardCenter -= worldPerU * (sIn.uv0.x - 0.5);
     }
     vec2 id = floor(cardCenter / GE_RAIN_CELL_SIZE);

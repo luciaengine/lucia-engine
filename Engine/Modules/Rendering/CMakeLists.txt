@@ -1837,6 +1837,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(gtao gtao.comp)
     _ge_add_shaderpkg_compute(gtao_blur gtao_blur.comp)
     _ge_add_shaderpkg_compute(gtao_upsample gtao_upsample.comp)
+    _ge_add_shaderpkg_compute(contact_shadow_apply contact_shadow_apply.comp)
     _ge_add_shaderpkg_compute(auto_exposure_histogram auto_exposure_histogram.comp)
     _ge_add_shaderpkg_compute(auto_exposure_resolve auto_exposure_resolve.comp)
     _ge_add_shaderpkg_compute(pre_exposure_snapshot pre_exposure_snapshot.comp)

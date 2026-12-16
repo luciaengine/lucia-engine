@@ -7,6 +7,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowLookup.h"
@@ -46,6 +47,8 @@ constexpr float kLocalFilterRadiusUV = 1.5f / 1024.0f;
 constexpr float kLocalNormalBias = 0.02f;
 constexpr float kMaxDirectionalFilterRadiusUV = 0.25f;
 constexpr float kDirectionalFilterTexels = 1.5f;
+// Wide enough for the canopy of a tree whose root sits just inside FoliageShadowSwayDistance.
+constexpr float kFoliageShadowBoundsMargin = 16.0f;
 
 uint32_t VirtualSide(uint32_t resolution)
 {
@@ -75,6 +78,7 @@ struct ProjectionInput
     uint32_t LastMip = 0;
     float NormalBias = kLocalNormalBias;
     float FilterRadiusUV = kLocalFilterRadiusUV;
+    Mathematics::Vector4 FoliageShadowViewer{};
     const VirtualShadowDirectionalGrid* Grid = nullptr;
 };
 
@@ -120,6 +124,7 @@ void AddProjection(ProjectionSet& set, const ProjectionInput& input, const Camer
     }
     lightCamera.cameraPos = Mathematics::Vector4{static_cast<float>(input.Position.X),
         static_cast<float>(input.Position.Y), static_cast<float>(input.Position.Z), input.FarPlane};
+    lightCamera.foliageShadowViewer = input.FoliageShadowViewer;
     set.Cameras.push_back(lightCamera);
 
     for (uint32_t mip = 0; mip <= input.LastMip; ++mip)
@@ -233,6 +238,19 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     const VirtualShadowOptions& options = feature.GetOptions();
 
     const auto lights = d.Services.GetWorldLights(d.View.worldId);
+    const auto& worldShadow = d.Services.GetWorldShadowSettings(d.View.worldId);
+    Mathematics::Vector4 foliageShadowViewer{};
+    std::optional<ShadowCasterChangeSphere> deformationBounds;
+    if (worldShadow.FoliageShadowSwayDistance > 0.0f)
+    {
+        const auto* baseCamera = d.Services.Views().FindCameraData(d.View.cameraId);
+        const CameraData& viewerCamera = (baseCamera && baseCamera->renderOriginSector[3] != 0) ? *baseCamera : camera;
+        const auto eyeRel = CameraEyeRelativeToOrigin(viewerCamera);
+        foliageShadowViewer = {eyeRel.x, eyeRel.y, eyeRel.z, worldShadow.FoliageShadowSwayDistance};
+        deformationBounds = ShadowCasterChangeSphere{
+            CameraEye(viewerCamera), worldShadow.FoliageShadowSwayDistance + kFoliageShadowBoundsMargin};
+    }
+
     ProjectionSet set;
     set.Layout.World = d.View.worldId;
     set.Layout.RenderLayerMask = d.View.ActiveRenderLayerMask().Bits;
@@ -249,8 +267,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
         const Vector3 direction{sun->directionWS[0], sun->directionWS[1], sun->directionWS[2]};
         const Matrix4x4 lightRotation = ShadowMapRenderFeature::CascadeLightRotation(direction.Normalize());
         // The scene fit moves with the camera. The authored distance does not.
-        const auto& world = d.Services.GetWorldShadowSettings(d.View.worldId);
-        const float shadowDistance = world.HasOverride ? world.MaxShadowDistance : directional.AuthoredShadowDistance;
+        const float shadowDistance = worldShadow.HasOverride ? worldShadow.MaxShadowDistance : directional.AuthoredShadowDistance;
         const float worldPerTexel = directional.CascadeResolution != 0
             ? 2.0f * cascades->OrthoHalfExtent[0] / static_cast<float>(directional.CascadeResolution) : 0.0f;
         for (uint32_t level = 0; level < cascades->NumCascades; ++level)
@@ -270,6 +287,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
             input.NormalBias = std::max(cascades->NormalBias, 0.0f);
             input.FilterRadiusUV = std::clamp(kDirectionalFilterTexels * worldPerTexel * directional.Softness /
                 static_cast<float>(window->Grid.PageWorldSize * side), 0.0f, kMaxDirectionalFilterRadiusUV);
+            input.FoliageShadowViewer = foliageShadowViewer;
             input.Grid = &window->Grid;
             AddProjection(set, input, camera, inverseViewProjection);
         }
@@ -308,6 +326,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
             input.FarPlane = spot.farPlane;
             input.PagesPerAxis = localSide;
             input.LastMip = localLastMip;
+            input.FoliageShadowViewer = foliageShadowViewer;
             AddProjection(set, input, camera, inverseViewProjection);
             ++spotCount;
         }
@@ -334,6 +353,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
             input.LastMip = localLastMip;
             // The reprojection across a cube edge moves both UV axes of the adjacent face.
             input.FilterRadiusUV = 2.0f * kLocalFilterRadiusUV / (1.0f - 2.0f * kLocalFilterRadiusUV);
+            input.FoliageShadowViewer = foliageShadowViewer;
             AddProjection(set, input, camera, inverseViewProjection);
         }
     }
@@ -483,7 +503,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
 
     const auto plan = feature.DeclareFeedback(d.Frame, d.View.id, requests, marked, set.Layout,
         d.Services.ReadShadowCasterChanges(set.Layout.World), d.Services.GetMeshGPURegistry().GetContentRevision(),
-        d.PassName("ReadVirtualShadowFeedback").c_str());
+        d.PassName("ReadVirtualShadowFeedback").c_str(), deformationBounds);
     const auto table = feature.DeclarePages(d.Frame, d.Services, shadows, plan, set.Layout, set.Cameras);
     if (!table.IsValid() || !plan.Atlas.IsValid())
         return;

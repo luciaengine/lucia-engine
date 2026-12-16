@@ -70,6 +70,7 @@
 #include "Inspectors/PostProcessEffects/VignetteEffectInspector.h"
 #include "Inspectors/PostProcessEffects/VolumetricFogEffectInspector.h"
 #include "Inspectors/WindVolumeInspector.h"
+#include "SceneView/Gizmos/PlanarBoundsGizmos.h"
 #include "Inspectors/ForestStandInspector.h"
 #include "SceneView/SceneViewEye.h"
 #include "Terrain/TerrainHeightmapInspector.h"
@@ -106,6 +107,7 @@ void RegisterBuiltInInspectors()
     Editor::RegisterSceneViewEyeTraits();
     RegisterPostProcessVolumeInspector();
     RegisterWindVolumeInspector();
+    Editor::SceneTools::RegisterPlanarBoundsGizmos();
     RegisterForestStandInspector();
     RegisterNavigationAgentInspector();
     RegisterNavigationSurfaceInspector();

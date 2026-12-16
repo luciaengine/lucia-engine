@@ -1,12 +1,14 @@
 #pragma once
 
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowOptions.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/FlatMap.h"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -15,7 +17,6 @@ namespace GameEngine::Engine::Renderer
 struct DepthProducerState;
 struct FeatureDeclareContext;
 class RenderServices;
-struct ShadowCasterChangeSet;
 struct VirtualShadowFeedbackLayout;
 struct VirtualShadowPageWork;
 class VirtualShadowSunMask;
@@ -55,7 +56,8 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     RasterPlan DeclareFeedback(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId view,
         Rendering::RenderGraph::RGBuffer requests, const bool* marked,
         const VirtualShadowFeedbackLayout& layout, const ShadowCasterChangeSet& casters,
-        uint64_t geometryRevision, const char* passName);
+        uint64_t geometryRevision, const char* passName,
+        const std::optional<ShadowCasterChangeSphere>& deformationBounds = std::nullopt);
 
     /// Return the device-local table after current producer proofs and page raster declarations.
     /// Lighting must declare a storage read of this table and a sampled read of the atlas.

@@ -450,3 +450,9 @@ GameEngine::Components::UIDocument addable=1 doNotSerialize=0
   Style type=18 offset=16 size=16 category=18 flags=0
   SortOrder type=4 offset=32 size=4 category=0 flags=0
   RenderMode type=6 offset=36 size=1 category=0 flags=0 enum=Overlay:0,Fullscreen:1,
+  RenderSpace type=6 offset=37 size=1 category=0 flags=0 enum=ScreenSpace:0,WorldSpace:1,
+  PanelWidthMeters type=10 offset=40 size=4 category=0 flags=0
+  PanelHeightMeters type=10 offset=44 size=4 category=0 flags=0
+  PixelsPerMeter type=10 offset=48 size=4 category=0 flags=0
+  WorldDoubleSided type=1 offset=52 size=1 category=0 flags=0
+  WorldLit type=1 offset=53 size=1 category=0 flags=0

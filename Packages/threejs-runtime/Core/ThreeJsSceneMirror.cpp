@@ -358,11 +358,10 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
 
             if (sceneComp && !tracked.NodePath.empty())
             {
-                if (auto* entry = FindOrAddNodeOverride(*sceneComp, tracked.NodePath))
-                {
-                    entry->Deleted = true;
-                    persistedAnyEdit = true;
-                }
+                UpsertNodeOverride(*sceneComp, tracked.NodePath, [](Components::ThreeJsNodeOverrideEntry& entry) {
+                    entry.Deleted = true;
+                });
+                persistedAnyEdit = true;
             }
             continue;
         }
@@ -421,17 +420,16 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
             outOverrides.push_back(ov);
             if (sceneComp && !tracked.NodePath.empty())
             {
-                if (auto* entry = FindOrAddNodeOverride(*sceneComp, tracked.NodePath))
-                {
+                UpsertNodeOverride(*sceneComp, tracked.NodePath, [&ov](Components::ThreeJsNodeOverrideEntry& entry) {
                     if (ov.HasVisibilityOverride)
                     {
-                        entry->HasVisibilityOverride = true;
-                        entry->Visible = ov.Visible;
+                        entry.HasVisibilityOverride = true;
+                        entry.Visible = ov.Visible;
                     }
                     if (ov.HasTransformDelta)
-                        ComposeTransformOverride(*entry, ov.DeltaPos, ov.DeltaQuat, ov.ScaleMult);
-                    persistedAnyEdit = true;
-                }
+                        ComposeTransformOverride(entry, ov.DeltaPos, ov.DeltaQuat, ov.ScaleMult);
+                });
+                persistedAnyEdit = true;
             }
         }
     }
@@ -552,7 +550,7 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
         if (sceneComp && m_AppliedSavedOverrideIds.find(desc.MirrorId) == m_AppliedSavedOverrideIds.end())
         {
             m_AppliedSavedOverrideIds.insert(desc.MirrorId);
-            if (const auto* saved = FindNodeOverride(*sceneComp, tracked.NodePath))
+            if (const auto saved = FindNodeOverride(*sceneComp, tracked.NodePath))
             {
                 UserNodeOverride replay{};
                 replay.MirrorId = desc.MirrorId;

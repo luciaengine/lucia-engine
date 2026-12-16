@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Nodes/AONode.h"
 
+#include "Engine/Rendering/ContactShadowFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -162,13 +163,27 @@ void AONode::DeclareForView(ViewDeclare& d)
     const auto quality = GetGtaoQualitySettings(m_Quality);
     if (!m_Sampler.IsValid())
         return;
-    for (size_t i = 0; i < StageCount; ++i)
-        if (DispatchesStage(i, quality) && !m_Shaders[i].Pipeline.IsValid())
-            return;
     const auto settings = d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
     const uint32_t viewId = static_cast<uint32_t>(d.View.id);
     ViewState& view = ViewStateFor(viewId);
-    if (!settings.IsAOActive())
+
+    auto* contactFeature = d.Services.GetFeature<ContactShadowFeature>();
+    const SamplerHandle linearSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
+    const bool hasContactShadow = contactFeature && contactFeature->HasReceiver(d.View.worldId) &&
+                                  m_ContactShadowShader.Pipeline.IsValid() && linearSampler.IsValid();
+    bool aoActive = settings.IsAOActive();
+    if (aoActive)
+    {
+        for (size_t i = 0; i < StageCount; ++i)
+        {
+            if (DispatchesStage(i, quality) && !m_Shaders[i].Pipeline.IsValid())
+            {
+                aoActive = false;
+                break;
+            }
+        }
+    }
+    if (!aoActive && !hasContactShadow)
     {
         view.Committed = {};
         return;
@@ -190,11 +205,6 @@ void AONode::DeclareForView(ViewDeclare& d)
     if (d.Services.Views().GetViewLetterbox(d.View.id).active)
         return;
 
-    const uint32_t aoW = (w + quality.ResolutionDivisor - 1) / quality.ResolutionDivisor;
-    const uint32_t aoH = (h + quality.ResolutionDivisor - 1) / quality.ResolutionDivisor;
-    uint32_t levels = 1;
-    for (uint32_t extent = std::max(w, h); extent > 1 && levels <= quality.MaxDepthMip; extent >>= 1)
-        ++levels;
     auto desc = [](uint32_t width, uint32_t height, TextureFormat format)
     {
         TextureDesc result{};
@@ -205,13 +215,26 @@ void AONode::DeclareForView(ViewDeclare& d)
         result.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
         return result;
     };
+    const auto fullDesc = desc(w, h, TextureFormat::R16G16B16A16_FLOAT);
+
+    RenderGraph::RGTexture aoResult{};
+    if (!aoActive)
+    {
+        view.Committed = {};
+    }
+    else
+    {
+    const uint32_t aoW = (w + quality.ResolutionDivisor - 1) / quality.ResolutionDivisor;
+    const uint32_t aoH = (h + quality.ResolutionDivisor - 1) / quality.ResolutionDivisor;
+    uint32_t levels = 1;
+    for (uint32_t extent = std::max(w, h); extent > 1 && levels <= quality.MaxDepthMip; extent >>= 1)
+        ++levels;
     auto mipDesc = desc(w, h, TextureFormat::R32_FLOAT);
     mipDesc.mipLevels = levels;
     // Pooled ownership also provides stable per-mip storage views.
     const auto depthMips = d.Frame.ImportPersistentTexture(view.DepthMipsPool.c_str(), mipDesc);
     const auto guide = d.Frame.CreateTexture("GTAO.Guide", desc(aoW, aoH, TextureFormat::R32G32_FLOAT));
     const auto aoDesc = desc(aoW, aoH, TextureFormat::R16G16B16A16_FLOAT);
-    const auto fullDesc = desc(w, h, TextureFormat::R16G16B16A16_FLOAT);
     const auto rawAO = d.Frame.CreateTexture("GTAO.Raw", aoDesc);
     // Half-res AO keeps its temporal history half-res too; only the final
     // upsample allocates a full-res output. Full-res temporal publishes history.
@@ -437,7 +460,91 @@ void AONode::DeclareForView(ViewDeclare& d)
     const bool upsample = DispatchesStage(Upsample, quality);
     if (upsample)
         addPass(Upsample, "GTAOUpsample", {{"uAOIn", filtered, Access::Sampled}, {"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::Sampled}, {"uAOOut", spatial, Access::StorageWrite}}, w, h);
-    d.PublishTexture(m_OutputKey, upsample ? spatial : filtered);
+    aoResult = upsample ? spatial : filtered;
+    }
+
+    if (hasContactShadow)
+    {
+        ContactShadowGpuBinding binding{};
+        if (contactFeature->DeclareUploadRG(d.Frame, d.View.worldId, binding) && binding.Texture.IsValid())
+        {
+            const auto contactOut = d.Frame.CreateTexture("ContactShadow.AOOut", fullDesc);
+            if (contactOut.IsValid())
+            {
+                const auto contactMap = binding.Texture;
+                const auto boundsXZ = binding.BoundsXZ;
+                const auto receiverParams = binding.ReceiverParams;
+                const bool hasIn = aoResult.IsValid();
+                const auto aoInTex = hasIn ? aoResult : depth;
+                d.Frame.AddComputePass(
+                    d.PassName("ContactShadowApply").c_str(), PassPhase::kDefault,
+                    [this, depth, contactMap, aoInTex, contactOut, hasIn](RenderGraph::RGPassBuilder& p)
+                    {
+                        p.UsePipeline(m_ContactShadowShader.Pipeline);
+                        p.Read(depth, RenderGraph::RGTextureRead::Sampled);
+                        p.Read(contactMap, RenderGraph::RGTextureRead::Sampled);
+                        if (hasIn)
+                            p.Read(aoInTex, RenderGraph::RGTextureRead::Sampled);
+                        p.Write(contactOut, RenderGraph::RGTextureWrite::Storage);
+                    },
+                    [this, depth, contactMap, aoInTex, contactOut, viewParams, boundsXZ, receiverParams, linearSampler,
+                     hasIn, w, h](RenderGraph::RGContext& ctx)
+                    {
+                        auto* dev = ctx.GetDevice();
+                        auto* cl = ctx.Cmd;
+                        if (!dev || !cl || !m_ContactShadowShader.Meta)
+                            return;
+                        auto pipe = ctx.GetOrCreatePipelineVariant(m_ContactShadowShader.Pipeline);
+                        if (!pipe.IsValid())
+                            return;
+                        auto ds = dev->CreateDescriptorSet(m_ContactShadowShader.Set0);
+                        if (!ds.IsValid())
+                            return;
+                        const auto depthTex = ctx.GetTexture(depth);
+                        const auto mapTex = ctx.GetTexture(contactMap);
+                        const auto inTex = ctx.GetTexture(aoInTex);
+                        const auto outTex = ctx.GetTexture(contactOut);
+                        if (!depthTex.IsValid() || !mapTex.IsValid() || !inTex.IsValid() || !outTex.IsValid())
+                            return;
+
+                        NamedDescriptorWriter wd(dev, ds, *m_ContactShadowShader.Meta, 0);
+                        if (wd.Has("ViewParams"))
+                            wd.AddUniformBuffer("ViewParams", viewParams.Buffer, viewParams.Offset, viewParams.Size);
+                        wd.AddCombinedImageSampler("uDepth", depthTex, m_Sampler);
+                        wd.AddCombinedImageSampler("uContactShadowMap", mapTex, linearSampler);
+                        wd.AddCombinedImageSampler("uAOIn", inTex, linearSampler);
+                        uint32_t outSlot = 0;
+                        DescriptorType outType{};
+                        if (!Rendering::TryGetSet0BindingByName(*m_ContactShadowShader.Meta, "uAOOut", outSlot, outType))
+                            return;
+                        dev->UpdateStorageImageBinding(ds, outSlot, outTex);
+                        wd.Flush();
+
+                        cl->SetPipeline(pipe);
+                        if (!m_ContactShadowShader.Meta->PushConstants.empty())
+                        {
+                            NamedPushConstantWriter pcw(*m_ContactShadowShader.Meta,
+                                                        m_ContactShadowShader.Meta->PushConstants[0].Name);
+                            if (!pcw.IsValid())
+                                return;
+                            pcw.Add("boundsXZ", boundsXZ);
+                            pcw.Add("receiverParams", receiverParams);
+                            pcw.Add("hasAOIn", hasIn ? 1u : 0u);
+                            pcw.Add("pad0", 0u);
+                            pcw.Add("pad1", 0u);
+                            pcw.Add("pad2", 0u);
+                            pcw.Flush(cl);
+                        }
+                        cl->BindDescriptorSet(0, ds, pipe);
+                        cl->Dispatch((w + 7u) / 8u, (h + 7u) / 8u, 1u);
+                    });
+                d.PublishTexture(m_OutputKey, contactOut);
+                return;
+            }
+        }
+    }
+    if (aoResult.IsValid())
+        d.PublishTexture(m_OutputKey, aoResult);
 }
 
 bool AONode::DispatchesStage(size_t stage, const GtaoQualitySettings& quality) const
@@ -453,9 +560,12 @@ void AONode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     if (!device)
         return;
     LoadShaders(device);
-    if (!m_Sampler.IsValid() ||
-        !ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId).IsAOActive() ||
-        ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+    if (!m_Sampler.IsValid() || ahead.Services.Views().GetViewLetterbox(ahead.View.id).active)
+        return;
+    const auto* contactFeature = ahead.Services.GetFeature<ContactShadowFeature>();
+    if (contactFeature && contactFeature->HasReceiver(ahead.View.worldId) && m_ContactShadowShader.Pipeline.IsValid())
+        device->RequestComputePipeline(m_ContactShadowShader.Pipeline);
+    if (!ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId).IsAOActive())
         return;
     const auto quality = GetGtaoQualitySettings(m_Quality);
     for (size_t i = 0; i < StageCount; ++i)
@@ -513,6 +623,34 @@ void AONode::LoadShaders(IDevice* device)
     }
     if (!m_Sampler.IsValid())
         m_Sampler = device->CreateSampler(SamplerDesc::PointClamp("GTAO.Sampler"));
+
+    if (!m_ContactShadowShader.Pipeline.IsValid())
+    {
+        ShaderPackage pkg{};
+        std::string err;
+        if (LoadShaderPkg("Shaders/contact_shadow_apply.shaderpkg", device->PreferredShaderSource(), pkg, &err))
+        {
+            const auto it = pkg.stageBytes.find("cs");
+            if (it != pkg.stageBytes.end() && !it->second.empty())
+            {
+                m_ContactShadowShader.Meta = std::make_unique<ShaderMeta>(std::move(pkg.meta));
+                ComputePipelineDesc cd{};
+                cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
+                cd.DebugName = "Shaders/contact_shadow_apply.shaderpkg";
+                auto patchLayout = [&](uint32_t set, DescriptorSetLayoutDesc& layout)
+                {
+                    if (set == 0)
+                        m_ContactShadowShader.Set0.layout = layout;
+                };
+                if (MaterialHelper::ApplyShaderMetaToComputeDesc(*device, *m_ContactShadowShader.Meta, cd,
+                                                                 MaterialBuilder::MergeMode::Auto, {true, 128},
+                                                                 patchLayout, &err))
+                {
+                    m_ContactShadowShader.Pipeline = device->InternComputePipeline(std::move(cd));
+                }
+            }
+        }
+    }
 
     if (device->GetCapabilities().supportsRayQuery && !m_RtaoPipeline.IsValid())
     {

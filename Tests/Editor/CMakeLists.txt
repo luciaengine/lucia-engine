@@ -1120,6 +1120,7 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/WindVolumeGizmo.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/LocalVolumeGizmo.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Gizmos/ParticleEmitterGizmo.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Gizmos/PlanarBoundsGizmos.cpp
 	# The sky's Scene View overlay, registered on that registry.
 	SkyPathGizmoTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Sky/SkyPathGizmo.cpp

@@ -151,3 +151,33 @@ TEST(RelativePositionReaderContract, AGrassBladeReadsItsGroundInTheRelativeFrame
                                   {"fwidth(posRelWS)", "posRelWS.x - (tp.WorldOriginX - originWS.x)",
                                    "posRelWS.z - (tp.WorldOriginZ - originWS.z)"});
 }
+
+// Weather and sprite surfaces differentiate relative-origin positions so derivatives never step far from the origin,
+// while keeping puddle layout fields anchored in world space across floating-origin sector rebases.
+TEST(RelativePositionReaderContract, RainAndPuddleSurfacesDifferentiateInTheRelativeFrame)
+{
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/puddle_ground.glsl",
+                                  {"dFdx(world)", "dFdy(world)", "PuddleField(world /",
+                                   "PuddleField(sIn.positionRelWS"},
+                                  {"dFdx(worldRel)", "dFdy(worldRel)",
+                                   "PuddleField(worldPos /", "GE_WaterRippleNormal(worldRel"});
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/rain_wet_object.glsl",
+                                  {"fwidth(horizontal)", "GE_WaterRippleNormal(worldSurface"},
+                                  {"fwidth(relSurface.x)", "GE_WaterRippleNormal(relSurface"});
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/rain_window.glsl",
+                                  {"GE_WaterRippleNormal(worldSurface"},
+                                  {"GE_WaterRippleNormal(relSurface"});
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/rain_falling.glsl",
+                                  {"dFdx(sIn.positionWS", "dFdy(sIn.positionWS"},
+                                  {"dFdx(sIn.positionRelWS.xz)", "dFdy(sIn.positionRelWS.xz)"});
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Surfaces/lit_sprite.glsl",
+                                  {"dFdx(sIn.positionWS)", "dFdy(sIn.positionWS)"},
+                                  {"dFdx(sIn.positionRelWS)", "dFdy(sIn.positionRelWS)"});
+}
+
+TEST(RelativePositionReaderContract, RainImpactsHashUsesIntegerHash)
+{
+    ExpectReadsInTheRelativeFrame("Engine/Modules/Rendering/Shaders/Includes/rain_impacts.glsl",
+                                  {"vec2(123.34, 456.21)"},
+                                  {"#include \"integer_hash.glsl\"", "GE_HashU32(", "GE_HashUnit("});
+}

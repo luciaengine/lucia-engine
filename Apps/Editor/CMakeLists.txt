@@ -617,6 +617,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/PostProcessVolumeGizmo.cpp
 	Source/SceneView/Gizmos/NavigationSurfaceGizmo.cpp
 	Source/SceneView/Gizmos/ParticleEmitterGizmo.cpp
+	Source/SceneView/Gizmos/PlanarBoundsGizmos.cpp
 	Source/SceneView/WindVolumeGizmo.cpp
 	Source/SceneView/LocalVolumeGizmo.cpp
 	Source/SceneView/ComponentGizmoRegistry.cpp
@@ -1162,6 +1163,7 @@ set(EDITOR_HEADERS
 	Include/SceneView/ComponentGizmos.h
 	Include/SceneView/PostProcessVolumeGizmo.h
 	Include/SceneView/WindVolumeGizmo.h
+	Include/SceneView/Gizmos/PlanarBoundsGizmos.h
 	Include/SceneView/LocalVolumeGizmo.h
 	Include/Editor/Assets/AsyncAssetHelpers.h
 	Include/Editor/Entities/ComponentEnabledToggle.h

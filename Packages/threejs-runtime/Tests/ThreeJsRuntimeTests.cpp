@@ -14,9 +14,12 @@
 #include "Editor/ThreeJsEditorPlugin.h"
 #include "InspectorRegistry.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/FloatField.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Slider.h"
+#include "UI/Controls/TextField.h"
 #include "UI/Controls/Toggle.h"
 #include "UI/UIElement.h"
 #endif
@@ -2049,7 +2052,7 @@ animate();
     worldA.AddComponentImmediate(rootA, Components::Transform{});
     worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
     Components::ThreeJsScene sceneCompA{};
-    CopyFixedString(sceneCompA.EntryScript, Components::ThreeJsScene::kPathCapacity, mainPath.string());
+    SetEntryScript(sceneCompA, mainPath.string());
     sceneCompA.AutoStart = true;
     worldA.AddComponentImmediate(rootA, sceneCompA);
 
@@ -2105,7 +2108,7 @@ animate();
 
     const auto* savedCompA = worldA.GetComponent<Components::ThreeJsScene>(rootA);
     ASSERT_NE(savedCompA, nullptr);
-    EXPECT_EQ(savedCompA->OverrideCount, 3u);
+    EXPECT_EQ(GetOverrideCount(*savedCompA), 3u);
 
     // Save worldA to .scene and verify proxy entities are NOT serialized into the file.
     Scene::SceneWriteOptions writeOpts{};
@@ -2142,9 +2145,9 @@ animate();
 
     const auto* loadedCompB = worldB.GetComponent<Components::ThreeJsScene>(rootB);
     ASSERT_NE(loadedCompB, nullptr);
-    EXPECT_EQ(ViewFixedString(loadedCompB->EntryScript, Components::ThreeJsScene::kPathCapacity), mainPath.string());
+    EXPECT_EQ(GetEntryScript(*loadedCompB), mainPath.string());
     EXPECT_TRUE(loadedCompB->AutoStart);
-    EXPECT_EQ(loadedCompB->OverrideCount, 3u);
+    EXPECT_EQ(GetOverrideCount(*loadedCompB), 3u);
 
     // 3. Boot sessionB against loaded rootB: overrides replay immediately with zero 1-frame flash.
     ThreeJsSessionConfig configB = configA;
@@ -3875,7 +3878,7 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
     ASSERT_TRUE(worldA.IsValid(rootA));
     worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
     Components::ThreeJsScene src{};
-    CopyFixedString(src.EntryScript, Components::ThreeJsScene::kPathCapacity, "Scripts/pathtrace.mjs");
+    SetEntryScript(src, "Scripts/pathtrace.mjs");
     src.AutoStart = false;
     src.PathTracingEnabled = true;
     src.PathTracingMaxBounces = 6u;
@@ -3907,7 +3910,7 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsPathTracingSettings)
 
     const auto* loaded = worldB.GetComponent<Components::ThreeJsScene>(rootB);
     ASSERT_NE(loaded, nullptr);
-    EXPECT_EQ(ViewFixedString(loaded->EntryScript, Components::ThreeJsScene::kPathCapacity), "Scripts/pathtrace.mjs");
+    EXPECT_EQ(GetEntryScript(*loaded), "Scripts/pathtrace.mjs");
     EXPECT_FALSE(loaded->AutoStart);
     EXPECT_TRUE(loaded->PathTracingEnabled);
     EXPECT_EQ(loaded->PathTracingMaxBounces, 6u);
@@ -5659,6 +5662,535 @@ TEST(ThreeJsRuntimeTests, ThreeJsPackageDiscoversDisjointRuntimeAndEditorModules
     }
     EXPECT_TRUE(hasCppRuntime);
     EXPECT_TRUE(hasCppEditor);
+}
+
+TEST(ThreeJsRuntimeTests, CdnThreeUrlsAndImportMapRemapOfflineToLocalBundle)
+{
+    const std::filesystem::path threeRoot =
+        std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three";
+    if (!std::filesystem::exists(threeRoot / "build" / "three.module.js"))
+        GTEST_SKIP() << "Local three package not installed under Apps/WebLibrary/ts/node_modules/three";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_cdn_remap_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+
+    const std::filesystem::path htmlPath = tempDir / "cdn_demo.html";
+    {
+        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!DOCTYPE html>
+<html>
+<head>
+  <title>CDN Offline Remap</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three-cdn": "https://cdn.jsdelivr.net/npm/three@0.172.0/build/three.module.js",
+      "cdn-addons/": "https://unpkg.com/three@0.172.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import { Vector3 } from 'three-cdn';
+    import { OrbitControls } from 'cdn-addons/controls/OrbitControls.js';
+    import { Color } from 'https://esm.sh/three@0.172.0/build/three.module.js';
+    const v = new Vector3(3, 4, 0);
+    const c = new Color(0xff0000);
+    globalThis.__cdnOfflineOk = (v.length() === 5) && (c.r === 1) && (typeof OrbitControls === 'function');
+  </script>
+</body>
+</html>)HTML";
+    }
+
+    QuickJsRuntime runtime;
+    std::string error;
+    ModuleLoaderConfig cfg{};
+    cfg.ThreeRoot = threeRoot;
+    cfg.ProjectRoot = tempDir;
+    ASSERT_TRUE(runtime.Initialize(cfg, error)) << error;
+    BrowserShims shims;
+    ASSERT_TRUE(shims.Install(runtime, {800, 600, 1.0}, tempDir, error)) << error;
+    ASSERT_TRUE(runtime.EvaluateHtmlFile(htmlPath, error)) << error;
+
+    JSContext* ctx = runtime.Context();
+    JSValue global = JS_GetGlobalObject(ctx);
+    JSValue okVal = JS_GetPropertyStr(ctx, global, "__cdnOfflineOk");
+    EXPECT_GT(JS_ToBool(ctx, okVal), 0);
+    JS_FreeValue(ctx, okVal);
+    JS_FreeValue(ctx, global);
+
+    shims.Shutdown();
+    runtime.Shutdown();
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+#ifdef GE_THREEJS_HAS_WGPU
+TEST(ThreeJsRuntimeTests, ResizeObserverAndWebGpuRenderBundlesAndQueueWorkDone)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ASSERT_TRUE(runtime.Initialize(ModuleLoaderConfig{}, error)) << error;
+
+    BrowserShims shims;
+    ASSERT_TRUE(shims.Install(runtime, {320, 240, 1.0}, std::filesystem::temp_directory_path(), error)) << error;
+
+    NativeWebGpuBridge bridge;
+    ASSERT_TRUE(bridge.Install(runtime, error)) << error;
+
+    static constexpr const char* kJs = R"JS(
+globalThis.__done = false;
+globalThis.__err = '';
+globalThis.__obsSizes = [];
+(async () => {
+    try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        const obs = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                globalThis.__obsSizes.push([entry.contentRect.width, entry.contentRect.height]);
+            }
+        });
+        obs.observe(canvas);
+        await Promise.resolve();
+
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const ctx = canvas.getContext('webgpu');
+        const fmt = navigator.gpu.getPreferredCanvasFormat();
+        ctx.configure({ device, format: fmt, alphaMode: 'opaque' });
+
+        const mod = device.createShaderModule({
+            code: `
+                @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+                    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+                    return vec4f(p[i], 0.0, 1.0);
+                }
+                @fragment fn fs() -> @location(0) vec4f {
+                    return vec4f(0.0, 1.0, 0.25, 1.0);
+                }
+            `,
+        });
+        const pipe = device.createRenderPipeline({
+            layout: 'auto',
+            vertex: { module: mod, entryPoint: 'vs' },
+            fragment: { module: mod, entryPoint: 'fs', targets: [{ format: fmt }] },
+        });
+        const rbe = device.createRenderBundleEncoder({ colorFormats: [fmt] });
+        if (!(rbe instanceof GPURenderBundleEncoder)) throw new Error('GPURenderBundleEncoder proto failed');
+        rbe.setPipeline(pipe);
+        rbe.draw(3, 1, 0, 0);
+        const bundle = rbe.finish();
+        if (!(bundle instanceof GPURenderBundle)) throw new Error('GPURenderBundle proto failed');
+
+        const enc = device.createCommandEncoder();
+        const rp = enc.beginRenderPass({
+            colorAttachments: [{
+                view: ctx.getCurrentTexture().createView(),
+                clearValue: { r: 0, g: 0, b: 0, a: 1 },
+                loadOp: 'clear',
+                storeOp: 'store',
+            }],
+        });
+        rp.executeBundles([bundle]);
+        rp.end();
+        device.queue.submit([enc.finish()]);
+        await device.queue.onSubmittedWorkDone();
+
+        globalThis.__canvasRef = canvas;
+    } catch (e) {
+        globalThis.__err = String(e && e.stack ? e.stack : e);
+    } finally {
+        globalThis.__done = true;
+    }
+})();
+)JS";
+
+    ASSERT_TRUE(runtime.EvaluateScript(kJs, "<wgpu-bundle-resize-test>", error)) << error;
+    for (int i = 0; i < 16; ++i)
+    {
+        if (!runtime.DrainMicrotasks(error))
+            FAIL() << error;
+        JSContext* ctx = runtime.Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue d = JS_GetPropertyStr(ctx, g, "__done");
+        const bool done = JS_ToBool(ctx, d) > 0;
+        JS_FreeValue(ctx, d);
+        JS_FreeValue(ctx, g);
+        if (done)
+            break;
+    }
+
+    // Trigger a viewport resize after resizing canvas dimensions and confirm ResizeObserver fires.
+    ASSERT_TRUE(runtime.EvaluateScript("if (__canvasRef) { __canvasRef.width = 640; __canvasRef.height = 360; }",
+                                       "<wgpu-resize-canvas>", error))
+        << error;
+    shims.ResizeViewport(640, 360, 1.0);
+
+    JSContext* ctx = runtime.Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue errVal = JS_GetPropertyStr(ctx, g, "__err");
+    if (const char* es = JS_ToCString(ctx, errVal))
+    {
+        EXPECT_STREQ(es, "");
+        JS_FreeCString(ctx, es);
+    }
+    JS_FreeValue(ctx, errVal);
+
+    JSValue sizesVal = JS_GetPropertyStr(ctx, g, "__obsSizes");
+    int32_t obsLen = 0;
+    JSValue lenVal = JS_GetPropertyStr(ctx, sizesVal, "length");
+    JS_ToInt32(ctx, &obsLen, lenVal);
+    JS_FreeValue(ctx, lenVal);
+    ASSERT_GE(obsLen, 2);
+    JSValue lastEntry = JS_GetPropertyUint32(ctx, sizesVal, static_cast<uint32_t>(obsLen - 1));
+    JSValue wVal = JS_GetPropertyUint32(ctx, lastEntry, 0);
+    JSValue hVal = JS_GetPropertyUint32(ctx, lastEntry, 1);
+    int32_t obsW = 0, obsH = 0;
+    JS_ToInt32(ctx, &obsW, wVal);
+    JS_ToInt32(ctx, &obsH, hVal);
+    EXPECT_EQ(obsW, 640);
+    EXPECT_EQ(obsH, 360);
+    JS_FreeValue(ctx, wVal);
+    JS_FreeValue(ctx, hVal);
+    JS_FreeValue(ctx, lastEntry);
+    JS_FreeValue(ctx, sizesVal);
+    JS_FreeValue(ctx, g);
+
+    std::vector<uint8_t> rgba;
+    uint32_t w = 0, h = 0;
+    ASSERT_TRUE(bridge.ConsumeDirtyFrame(rgba, w, h, true));
+    ASSERT_EQ(w, 64u);
+    ASSERT_EQ(h, 64u);
+    EXPECT_LT(rgba[0], 10u);
+    EXPECT_GT(rgba[1], 240u);
+    EXPECT_NEAR(rgba[2], 64u, 4u);
+
+    bridge.Shutdown();
+    shims.Shutdown();
+    runtime.Shutdown();
+}
+#endif
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneSchemaPersistsResolutionScale)
+{
+    RegisterThreeJsSceneComponentAndSchema();
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_resolution_scale_schema_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path scenePath = tempDir / "threejs_res_scale.scene";
+
+    ECS::World worldA;
+    const ECS::EntityHandle rootA = worldA.CreateEntity();
+    ASSERT_TRUE(worldA.IsValid(rootA));
+    worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("Three.js Scene")});
+    Components::ThreeJsScene src{};
+    SetEntryScript(src, "Scripts/res.mjs");
+    src.ResolutionScale = 0.65f;
+    worldA.AddComponentImmediate(rootA, src);
+
+    Scene::SceneWriteOptions writeOpts{};
+    writeOpts.ensureSceneEntityTags = true;
+    const Scene::SceneIOResult writeRes = Scene::WriteSceneFile(worldA, scenePath, writeOpts);
+    ASSERT_TRUE(static_cast<bool>(writeRes)) << (writeRes.Error ? writeRes.Error->message : "unknown save error");
+
+    ECS::World worldB;
+    const Scene::SceneInstantiateResult readRes = Scene::ReadSceneInto(worldB, scenePath);
+    ASSERT_TRUE(static_cast<bool>(readRes)) << (readRes.Error ? readRes.Error->message : "unknown read error");
+
+    ECS::EntityHandle rootB{};
+    worldB.Query<ECS::Read<Components::ThreeJsScene>>().Each(
+        [&rootB](ECS::EntityHandle e, const Components::ThreeJsScene&) {
+            if (!rootB.IsValid())
+                rootB = e;
+        });
+    ASSERT_TRUE(worldB.IsValid(rootB));
+    const auto* loaded = worldB.GetComponent<Components::ThreeJsScene>(rootB);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_NEAR(loaded->ResolutionScale, 0.65f, 1e-4f);
+
+    std::filesystem::remove_all(tempDir, ec);
+}
+
+#ifdef GE_THREEJS_HAS_EDITOR_SDK
+TEST(ThreeJsRuntimeTests, ThreeJsEditorPluginReflectsSelectColorNumberOutputAndPressedButtons)
+{
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    Engine::Renderer::RenderServices renderServices;
+    if (!renderServices.Initialize(device))
+        GTEST_SKIP() << "RenderServices did not initialize";
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "lucia_threejs_rich_page_controls_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path htmlPath = tempDir / "rich_controls.html";
+    {
+        std::ofstream out(htmlPath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out << R"HTML(<!DOCTYPE html>
+<html>
+<head><title>Rich Controls</title></head>
+<body>
+  <label for="preset">Preset</label>
+  <select id="preset">
+    <option value="day">Day</option>
+    <option value="night">Night</option>
+  </select>
+  <label for="tint">Tint</label>
+  <input type="color" id="tint" value="#112233">
+  <label for="speed">Speed</label>
+  <input type="number" id="speed" min="0" max="10" value="2">
+  <output id="speed_out" for="speed">2.0</output>
+  <button id="mode" aria-pressed="true">ActiveMode</button>
+  <script type="module">
+    const sel = document.getElementById('preset');
+    const col = document.getElementById('tint');
+    const num = document.getElementById('speed');
+    const out = document.getElementById('speed_out');
+    const btn = document.getElementById('mode');
+    const syncOut = () => {
+      out.textContent = sel.value + '|' + col.value + '|' + Number(num.value).toFixed(1);
+    };
+    sel.addEventListener('change', syncOut);
+    col.addEventListener('change', syncOut);
+    num.addEventListener('change', syncOut);
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('aria-pressed') !== 'true';
+      btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+      btn.textContent = next ? 'ActiveMode' : 'IdleMode';
+    });
+  </script>
+</body>
+</html>)HTML";
+    }
+
+    auto& engine = EngineCore::GetInstance();
+    ThreeJsEditorPlugin plugin;
+    struct CleanupGuard
+    {
+        ThreeJsEditorPlugin& Plugin;
+        EngineCore& Engine;
+        Engine::Renderer::RenderServices& Rs;
+        const std::filesystem::path& Dir;
+        bool EngineInitialized = false;
+        bool LoopEnabled = false;
+        ~CleanupGuard()
+        {
+            Plugin.OnEditorShutdown();
+            std::error_code rmEc;
+            std::filesystem::remove_all(Dir, rmEc);
+            if (LoopEnabled)
+                Engine.DisableRenderingLoop();
+            if (EngineInitialized)
+                Engine.Shutdown();
+            Rs.Shutdown();
+        }
+    } guard{plugin, engine, renderServices, tempDir};
+
+    ASSERT_TRUE(engine.Initialize(ApplicationConfig{}));
+    guard.EngineInitialized = true;
+    ASSERT_TRUE(engine.EnableRenderingLoop(&renderServices));
+    guard.LoopEnabled = true;
+
+    Editor::EditorHostServices host{};
+    host.IsPlayingOrPaused = [] { return false; };
+    host.IsPaused = [] { return false; };
+    plugin.RegisterInspectors();
+    plugin.OnEditorAttach(host);
+
+    nlohmann::json status;
+    ASSERT_TRUE(plugin.TryInvokeCommand("threejs_run", {{"entry", htmlPath.string()}}, status));
+    ASSERT_TRUE(status.value("running", false));
+
+    ECS::World* world = engine.GetPrimaryWorld();
+    ASSERT_NE(world, nullptr);
+    ECS::EntityHandle sceneEntity{};
+    world->Query<ECS::Read<Components::ThreeJsScene>>().Each(
+        [&](ECS::EntityHandle e, const Components::ThreeJsScene&) { sceneEntity = e; });
+    ASSERT_TRUE(sceneEntity.IsValid());
+
+    InspectorFn* fn = InspectorRegistry::Get().TryGetComponentInspector<Components::ThreeJsScene>();
+    ASSERT_NE(fn, nullptr);
+
+    struct UiRefs
+    {
+        std::string Text;
+        Dropdown* PresetDropdown = nullptr;
+        TextField* ColorHexField = nullptr;
+        FloatField* SpeedField = nullptr;
+        Button* ModeBtn = nullptr;
+        Slider* ResolutionSlider = nullptr;
+    };
+
+    auto inspectNow = [&]() {
+        UiRefs refs;
+        auto root = std::make_unique<UIElement>();
+        InspectorContext ctx{};
+        ctx.Parent = root.get();
+        ctx.World = world;
+        ctx.Entity = sceneEntity;
+        ctx.GetWorld = [world]() { return world; };
+        (*fn)(ctx);
+
+        std::function<void(const UIElement&)> walk = [&](const UIElement& el) {
+            if (const auto* lbl = dynamic_cast<const Label*>(&el))
+                refs.Text += lbl->GetText() + "\n";
+            if (const auto* fld = dynamic_cast<const Foldout*>(&el))
+                refs.Text += fld->GetTitle() + "\n";
+            if (auto* btn = const_cast<Button*>(dynamic_cast<const Button*>(&el)))
+            {
+                refs.Text += btn->GetText() + "\n";
+                if (btn->GetText() == "ActiveMode" || btn->GetText() == "IdleMode")
+                    refs.ModeBtn = btn;
+            }
+            if (auto* dd = const_cast<Dropdown*>(dynamic_cast<const Dropdown*>(&el)))
+                refs.PresetDropdown = dd;
+            if (auto* tf = const_cast<TextField*>(dynamic_cast<const TextField*>(&el)))
+            {
+                if (!tf->GetValue().empty() && tf->GetValue()[0] == '#')
+                    refs.ColorHexField = tf;
+            }
+            if (auto* ff = const_cast<FloatField*>(dynamic_cast<const FloatField*>(&el)))
+            {
+                if (std::abs(ff->GetValue() - 2.0f) < 0.01f)
+                    refs.SpeedField = ff;
+            }
+            if (auto* sl = const_cast<Slider*>(dynamic_cast<const Slider*>(&el)))
+            {
+                if (std::abs(sl->GetMin() - 0.25f) < 0.01f && std::abs(sl->GetMax() - 2.0f) < 0.01f)
+                    refs.ResolutionSlider = sl;
+            }
+            for (const auto& ch : el.GetChildren())
+                walk(*ch);
+        };
+        walk(*root);
+        return std::make_pair(std::move(root), refs);
+    };
+
+    auto [root1, refs1] = inspectNow();
+    EXPECT_NE(refs1.Text.find("Resolution Scale"), std::string::npos);
+    EXPECT_NE(refs1.Text.find("2.0"), std::string::npos);
+    ASSERT_NE(refs1.ResolutionSlider, nullptr);
+    ASSERT_NE(refs1.PresetDropdown, nullptr);
+    ASSERT_NE(refs1.ColorHexField, nullptr);
+    ASSERT_NE(refs1.SpeedField, nullptr);
+    ASSERT_NE(refs1.ModeBtn, nullptr);
+    EXPECT_TRUE(refs1.ModeBtn->HasClass("primary"));
+    EXPECT_EQ(refs1.ColorHexField->GetValue(), "#112233");
+
+    refs1.PresetDropdown->SetSelectedValue("night");
+    refs1.ColorHexField->SetValue("#445566");
+    refs1.ColorHexField->NotifyValueChanged();
+    refs1.SpeedField->SetValue(4.5f);
+    refs1.SpeedField->NotifyValueChanged();
+    refs1.ModeBtn->TriggerClick();
+
+    auto [root2, refs2] = inspectNow();
+    EXPECT_NE(refs2.Text.find("night|#445566|4.5"), std::string::npos) << refs2.Text;
+    EXPECT_NE(refs2.Text.find("IdleMode"), std::string::npos);
+    ASSERT_NE(refs2.ModeBtn, nullptr);
+    EXPECT_TRUE(refs2.ModeBtn->HasClass("secondary"));
+}
+#endif
+
+TEST(ThreeJsRuntimeTests, ThreeJsSceneComponentRemainsCompactAndRoundTripsOutOfLineData)
+{
+    static_assert(std::is_trivially_copyable_v<Components::ThreeJsScene>);
+    static_assert(sizeof(Components::ThreeJsScene) <= 256);
+    EXPECT_LE(sizeof(Components::ThreeJsScene), 256u);
+
+    RegisterThreeJsSceneComponent();
+    RegisterThreeJsSceneSchema();
+
+    const ECS::ComponentRegistry::ComponentInfo* info =
+        ECS::ComponentRegistry::GetComponentInfo(ECS::GetComponentTypeId<Components::ThreeJsScene>());
+    ASSERT_NE(info, nullptr);
+    EXPECT_LE(info->Size, 256u);
+
+    Components::ThreeJsScene comp{};
+    EXPECT_TRUE(GetEntryScript(comp).empty());
+    EXPECT_EQ(GetOverrideCount(comp), 0u);
+
+    SetEntryScript(comp, "Scripts/custom/entry.mjs");
+    SetThreeRoot(comp, "Vendor/three");
+    SetWebLibraryRoot(comp, "Vendor/weblibrary");
+    UpsertNodeOverride(comp, "Scene/HeroMesh", [](Components::ThreeJsNodeOverrideEntry& ov) {
+        ov.HasVisibilityOverride = true;
+        ov.Visible = false;
+        const float dpos[3] = {1.5f, -0.5f, 2.0f};
+        const float dquat[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        const float dscale[3] = {1.25f, 1.25f, 1.25f};
+        ComposeTransformOverride(ov, dpos, dquat, dscale);
+    });
+
+    EXPECT_EQ(GetEntryScript(comp), "Scripts/custom/entry.mjs");
+    EXPECT_EQ(GetThreeRoot(comp), "Vendor/three");
+    EXPECT_EQ(GetWebLibraryRoot(comp), "Vendor/weblibrary");
+    EXPECT_EQ(GetOverrideCount(comp), 1u);
+    const auto ov = FindNodeOverride(comp, "Scene/HeroMesh");
+    ASSERT_TRUE(ov.has_value());
+    EXPECT_TRUE(ov->HasVisibilityOverride);
+    EXPECT_FALSE(ov->Visible);
+    EXPECT_TRUE(ov->HasTransformDelta);
+    EXPECT_NEAR(ov->DeltaPos[0], 1.5f, 1e-4f);
+    EXPECT_NEAR(ov->ScaleMult[0], 1.25f, 1e-4f);
+
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "ge_threejs_compact_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path scenePath = tempDir / "compact_roundtrip.scene";
+
+    ECS::World worldA;
+    const ECS::EntityHandle rootA = worldA.CreateEntity();
+    ASSERT_TRUE(worldA.IsValid(rootA));
+    worldA.AddComponentImmediate(rootA, Components::Name{Components::MakeName("ThreeJsCompact")});
+    worldA.AddComponentImmediate(rootA, comp);
+
+    Scene::SceneWriteOptions writeOpts{};
+    writeOpts.ensureSceneEntityTags = true;
+    const Scene::SceneIOResult writeRes = Scene::WriteSceneFile(worldA, scenePath, writeOpts);
+    ASSERT_TRUE(static_cast<bool>(writeRes)) << (writeRes.Error ? writeRes.Error->message : "unknown save error");
+
+    ECS::World worldB;
+    const Scene::SceneInstantiateResult readRes = Scene::ReadSceneInto(worldB, scenePath);
+    ASSERT_TRUE(static_cast<bool>(readRes)) << (readRes.Error ? readRes.Error->message : "unknown read error");
+
+    ECS::EntityHandle rootB{};
+    worldB.Query<ECS::Read<Components::ThreeJsScene>>().Each(
+        [&rootB](ECS::EntityHandle e, const Components::ThreeJsScene&) {
+            if (!rootB.IsValid())
+                rootB = e;
+        });
+    ASSERT_TRUE(worldB.IsValid(rootB));
+    const auto* loaded = worldB.GetComponent<Components::ThreeJsScene>(rootB);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_NE(loaded->DataId, 0u);
+    EXPECT_NE(loaded->DataId, comp.DataId);
+    EXPECT_EQ(GetEntryScript(*loaded), "Scripts/custom/entry.mjs");
+    EXPECT_EQ(GetThreeRoot(*loaded), "Vendor/three");
+    EXPECT_EQ(GetWebLibraryRoot(*loaded), "Vendor/weblibrary");
+    EXPECT_EQ(GetOverrideCount(*loaded), 1u);
+    const auto loadedOv = FindNodeOverride(*loaded, "Scene/HeroMesh");
+    ASSERT_TRUE(loadedOv.has_value());
+    EXPECT_TRUE(loadedOv->HasVisibilityOverride);
+    EXPECT_FALSE(loadedOv->Visible);
+    EXPECT_NEAR(loadedOv->DeltaPos[0], 1.5f, 1e-4f);
+
+    std::filesystem::remove_all(tempDir, ec);
 }
 
 } // namespace

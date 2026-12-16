@@ -123,6 +123,27 @@ class ReduceTests(unittest.TestCase):
             self.assertTrue(active["valid"])
             self.assertEqual(active["poses"][1]["monitorPeaks"], {monitor: 12})
 
+    def test_stalled_pose_with_large_idle_wait_gap_marks_scene_invalid(self):
+        pose = raw_pose([30.659], [[["World", 10.752, True]]])
+        pose["cpuMs"] = [3.724]
+        pose["waitMs"] = [25.0]
+        settings = {"scene": "OpenWorld.scene", "poses": []}
+        manifest = {"resolution": [1920, 1080], "run": {}}
+
+        def run_player(command, stdout, **_):
+            stdout.write("VulkanDevice: Created window swapchain 1920x1080, presentMode=IMMEDIATE\n")
+            Path(command[-1]).write_text(json.dumps({"poses": [pose]}))
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(benchmark.subprocess, "run", run_player):
+            work = Path(folder)
+            stalled = benchmark.run_scene("OpenWorld", settings, manifest, work, work / "Player", work, 10, False)
+            self.assertFalse(stalled["valid"])
+            self.assertTrue(any("stalled outside CPU/GPU work" in problem for problem in stalled["problems"]))
+            pose["frameMs"] = [11.2]
+            clean = benchmark.run_scene("OpenWorld", settings, manifest, work, work / "Player", work, 10, False)
+            self.assertTrue(clean["valid"])
+
 
 class LogTests(unittest.TestCase):
     def test_a_missing_component_type_is_reported_once(self):
@@ -152,6 +173,17 @@ class CompareTests(unittest.TestCase):
                 benchmark.command_compare(SimpleNamespace(base=path, head=path))
             with self.assertRaisesRegex(SystemExit, "GPU was throttled"):
                 benchmark.command_noise(SimpleNamespace(results=[path, path]))
+
+    def test_an_invalid_scene_cannot_be_used_for_noise(self):
+        with tempfile.TemporaryDirectory() as folder:
+            good = Path(folder) / "good.json"
+            bad = Path(folder) / "bad.json"
+            good.write_text(json.dumps(result("a", 10.0)))
+            stalled = result("a", 30.659, valid=False)
+            stalled["scenes"]["Forest"]["problems"] = ["pose 'shore' stalled outside CPU/GPU work"]
+            bad.write_text(json.dumps(stalled))
+            with self.assertRaisesRegex(SystemExit, "invalid scene"):
+                benchmark.command_noise(SimpleNamespace(results=[str(good), str(bad)], out=str(Path(folder) / "noise.json")))
 
     def test_a_slowdown_beyond_the_threshold_is_a_regression_and_within_it_is_not(self):
         _, regressions, _ = benchmark.compare(result("a", 10.0), result("b", 10.2), None)
@@ -231,7 +263,8 @@ class ContentTests(unittest.TestCase):
             sentinel.write_text("keep this")
             args = SimpleNamespace(
                 player=player, scenes="Forest", max_load=0, out=root / "result.json", work=work,
-                label="", build_sha="a", configuration="Release", timeout=1.0,
+                label="", build_sha="a", configuration="Release", timeout=1.0, keep_project=False,
+                lock_file=str(root / "bench.lock"),
             )
 
             projects = []
@@ -259,6 +292,40 @@ class ContentTests(unittest.TestCase):
         first, second = benchmark.building_gltf(0), benchmark.building_gltf(1)
         self.assertNotEqual(first["accessors"][0]["count"], second["accessors"][0]["count"])
         self.assertEqual(first["accessors"][2]["count"] % 3, 0)
+
+    def test_benchmark_lock_blocks_concurrent_run_until_released(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source"
+            source.mkdir()
+            (source / "benchmark.json").write_text(json.dumps({
+                "scenes": {"Forest": {}}, "resolution": [1920, 1080], "run": {},
+            }))
+            player = root / "Player"
+            player.touch()
+            lock = root / "bench.lock"
+            args = SimpleNamespace(
+                player=player, scenes="Forest", max_load=0, out=root / "result.json", work=root / "work",
+                label="second", build_sha="a", configuration="Release", timeout=1.0, keep_project=False,
+                lock_file=str(lock),
+            )
+            with benchmark.acquire_benchmark_lock(lock, label="holder-a"):
+                with self.assertRaisesRegex(SystemExit, "holder-a"):
+                    with benchmark.acquire_benchmark_lock(lock, label="holder-b"):
+                        pass
+                with self.assertRaisesRegex(SystemExit, "holder-a"):
+                    with patch.object(benchmark, "PROJECT", source):
+                        benchmark.command_run(args)
+            with benchmark.acquire_benchmark_lock(lock, label="holder-b"):
+                self.assertIn("holder-b", lock.read_text(encoding="utf-8"))
+
+    def test_benchmark_lock_can_be_disabled(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock = Path(folder) / "bench.lock"
+            with benchmark.acquire_benchmark_lock("none", label="a"):
+                with benchmark.acquire_benchmark_lock("none", label="b"):
+                    pass
+            self.assertFalse(lock.exists())
 
 
 if __name__ == "__main__":

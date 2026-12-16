@@ -47,6 +47,15 @@ vec4 GE_SampleTriplanarSlot(uint slot, vec2 uv)
 #endif
 }
 
+vec4 GE_SampleTriplanarSlotGrad(uint slot, vec2 uv, vec2 uvDx, vec2 uvDy)
+{
+#if defined(GE_COMPAT_PROFILE)
+    return ge_CompatSampleSlotGrad(slot, uv, uvDx, uvDy);
+#else
+    return GE_SampleTriplanarSlot(slot, uv);
+#endif
+}
+
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
@@ -87,11 +96,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 uvX = p.zy * tilingSide; // X-facing plane -> side
     vec2 uvY = p.xz * tilingY;    // Y-facing plane -> top / bottom
     vec2 uvZ = p.xy * tilingSide; // Z-facing plane -> side
+    vec2 ddxX = dFdx(uvX), ddyX = dFdy(uvX);
+    vec2 ddxY = dFdx(uvY), ddyY = dFdy(uvY);
+    vec2 ddxZ = dFdx(uvZ), ddyZ = dFdy(uvZ);
 
     // --- Albedo ---
-    vec4 aX = GE_SampleTriplanarSlot(albedoSideSlot, uvX);
-    vec4 aY = GE_SampleTriplanarSlot(albedoYSlot,    uvY);
-    vec4 aZ = GE_SampleTriplanarSlot(albedoSideSlot, uvZ);
+    vec4 aX = GE_SampleTriplanarSlotGrad(albedoSideSlot, uvX, ddxX, ddyX);
+    vec4 aY = GE_SampleTriplanarSlotGrad(albedoYSlot,    uvY, ddxY, ddyY);
+    vec4 aZ = GE_SampleTriplanarSlotGrad(albedoSideSlot, uvZ, ddxZ, ddyZ);
     vec4 albedo = aX * w.x + aY * w.y + aZ * w.z;
     o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb;
     o.opacity   = albedo.a * Mat.uBaseColor.a * sIn.vertexColor.a;
@@ -109,9 +121,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Tangent-space normals per axis (no green-channel flip: engine expects OpenGL/+Y-up,
     // matching Unity's authoring — see standard_pbr.glsl:70). Z reconstructed —
     // see GE_DecodeTangentNormal.
-    vec3 tnX = GE_DecodeTangentNormal(GE_SampleTriplanarSlot(normalSideSlot, uvX));
-    vec3 tnY = GE_DecodeTangentNormal(GE_SampleTriplanarSlot(normalYSlot,    uvY));
-    vec3 tnZ = GE_DecodeTangentNormal(GE_SampleTriplanarSlot(normalSideSlot, uvZ));
+    vec3 tnX = GE_DecodeTangentNormal(GE_SampleTriplanarSlotGrad(normalSideSlot, uvX, ddxX, ddyX));
+    vec3 tnY = GE_DecodeTangentNormal(GE_SampleTriplanarSlotGrad(normalYSlot,    uvY, ddxY, ddyY));
+    vec3 tnZ = GE_DecodeTangentNormal(GE_SampleTriplanarSlotGrad(normalSideSlot, uvZ, ddxZ, ddyZ));
     // Whiteout blend: add the geometric normal into each tangent normal's XY and force its Z
     // to point along the surface, then swizzle each into world orientation and triblend.
     tnX = vec3(tnX.xy + N.zy, abs(tnX.z) * N.x);

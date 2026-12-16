@@ -1061,6 +1061,130 @@ TEST_F(WebMaterialVariantCook, CbtTerrainGrassAndPuddleCompatVariantsTranslateTo
     }
 }
 
+TEST_F(WebMaterialVariantCook, AllShippedEngineSurfacesTranslateToValidWgsl)
+{
+    ScopedShaderProfile compat(ShaderProfile::Compat);
+    ScopedWebCacheSpirvTarget webSpirv;
+    TempTree cookDir("ge_web_all_shipped_surfaces_wgsl");
+
+    const fs::path shaders = cookDir.Root / "Assets" / "Shaders";
+    std::error_code copyEc;
+    fs::create_directories(shaders);
+    fs::copy(m_EngineShaderDir, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+
+    MaterialBuildContext baseCtx{};
+    baseCtx.AdapterShaderDir = shaders;
+    baseCtx.CacheRoot = cookDir.Root / ".Cache" / "Shaders";
+    baseCtx.ProjectRoots = {cookDir.Root};
+    baseCtx.IncludeDirs = {shaders.parent_path()};
+    baseCtx.PackageShaderDirs = {shaders};
+
+    struct SurfaceCase
+    {
+        const char* Label;
+        const char* SurfaceShader;
+        const char* LightingModel;
+        const char* VertexModifier;
+        MaterialAlphaMode AlphaMode;
+        bool DoubleSided;
+        MaterialKeyword Keywords;
+        VertexAttributeFlags VertexFlags;
+        std::vector<std::string> UserKeywords;
+    };
+
+    const MaterialKeyword kStd = kColorVariant | MaterialKeyword::IBL;
+    const SurfaceCase kCases[] = {
+        {"standard_pbr", "Surfaces/standard_pbr.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMesh},
+        {"standard_pbr_extended", "Surfaces/standard_pbr_extended.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque,
+         false, kStd, VertexAttributeFlags::StandardMesh},
+        {"standard_surface", "Surfaces/standard_surface.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMesh},
+        {"unlit_solid", "Surfaces/unlit_solid.glsl", "Unlit", "", MaterialAlphaMode::Opaque, false, kColorVariant,
+         VertexAttributeFlags::StandardMesh},
+        {"lit_sprite", "Surfaces/lit_sprite.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMesh},
+        {"matcap", "Surfaces/matcap.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMesh},
+        {"toon", "Surfaces/toon.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMesh},
+        {"triplanar_pbr", "Surfaces/triplanar_pbr.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false, kStd,
+         VertexAttributeFlags::StandardMesh},
+        {"shadow_catcher", "Surfaces/shadow_catcher.glsl", "StandardPBR", "", MaterialAlphaMode::Blend, false,
+         kStd | MaterialKeyword::AlphaBlend, VertexAttributeFlags::StandardMesh},
+        {"line_dashed", "Surfaces/line_dashed.glsl", "StandardPBR", "", MaterialAlphaMode::Mask, false,
+         kStd | MaterialKeyword::AlphaTest, VertexAttributeFlags::StandardMesh},
+        {"volumetric_six_axis", "Surfaces/volumetric_six_axis.glsl", "StandardPBR", "", MaterialAlphaMode::Blend, false,
+         kStd | MaterialKeyword::AlphaBlend, VertexAttributeFlags::StandardMesh},
+        {"rain_falling", "Surfaces/rain_falling.glsl", "StandardPBR", "", MaterialAlphaMode::Blend, false,
+         kStd | MaterialKeyword::AlphaBlend | MaterialKeyword::Transmission, VertexAttributeFlags::StandardMesh},
+        {"rain_wet_object", "Surfaces/rain_wet_object.glsl", "StandardPBR", "", MaterialAlphaMode::Opaque, false,
+         kStd | MaterialKeyword::ClearCoat | MaterialKeyword::CoatNormal, VertexAttributeFlags::StandardMesh},
+        {"rain_window", "Surfaces/rain_window.glsl", "StandardPBR", "", MaterialAlphaMode::Blend, false,
+         kStd | MaterialKeyword::AlphaBlend | MaterialKeyword::Transmission, VertexAttributeFlags::StandardMesh},
+        {"forest_canopy", "Surfaces/forest_canopy.glsl", "StandardPBR", "", MaterialAlphaMode::Mask, false,
+         kStd | MaterialKeyword::AlphaTest, VertexAttributeFlags::StandardMesh},
+        {"forest_splat", "Surfaces/forest_splat.glsl", "StandardPBR", "", MaterialAlphaMode::Mask, false,
+         kStd | MaterialKeyword::AlphaTest, VertexAttributeFlags::StandardMesh},
+        {"impostor", "Surfaces/impostor.glsl", "StandardPBR", "VertexModifiers/impostor_card.glsl",
+         MaterialAlphaMode::Mask, true, kStd | MaterialKeyword::AlphaTest | MaterialKeyword::HasVertexOutputMod,
+         VertexAttributeFlags::None},
+        {"far_impostor", "Surfaces/far_impostor.glsl", "StandardPBR", "Surfaces/far_impostor.glsl",
+         MaterialAlphaMode::Mask, false,
+         kStd | MaterialKeyword::AlphaTest | MaterialKeyword::ParallaxDepthOffset |
+             MaterialKeyword::SurfaceShadesAlongRay | MaterialKeyword::HasVertexOutputMod,
+         VertexAttributeFlags::StandardMesh},
+        {"particle_surface", "Surfaces/particle_surface.glsl", "StandardPBR", "Particles/particle_vertex.glsl",
+         MaterialAlphaMode::Blend, true,
+         kStd | MaterialKeyword::AlphaBlend | MaterialKeyword::HasVertexOutputMod,
+         VertexAttributeFlags::StandardMesh, {"PARTICLE_BUFFER", "PARTICLE_LIT"}},
+    };
+
+    for (const SurfaceCase& sc : kCases)
+    {
+        SCOPED_TRACE(sc.Label);
+        MaterialDocument doc{};
+        doc.materialName = std::string("Compat_") + sc.Label;
+        doc.lightingModel = sc.LightingModel;
+        doc.surfaceShader = sc.SurfaceShader;
+        doc.vertexModifier = sc.VertexModifier;
+        doc.alphaMode = sc.AlphaMode;
+        doc.doubleSided = sc.DoubleSided;
+        doc.keywords = sc.UserKeywords;
+
+        const fs::path matPath = cookDir.Root / "Materials" / (std::string(sc.Label) + ".material");
+        fs::create_directories(matPath.parent_path());
+        MaterialBuildContext ctx = baseCtx;
+        std::vector<std::string> prepErrors;
+        if (!Engine::Renderer::PrepareMaterialDocumentForShaderPackage(doc, matPath, ctx, prepErrors))
+        {
+            ADD_FAILURE() << sc.Label << ": " << (prepErrors.empty() ? std::string{} : prepErrors.front());
+            continue;
+        }
+        const MaterialBuildResult built = BuildMaterialToShaderPackage(
+            doc, matPath, sc.Label, ctx, ShaderSourceKind::SpirV, sc.Keywords, sc.VertexFlags);
+        if (!built.success)
+        {
+            ADD_FAILURE() << sc.Label << ": " << (built.errors.empty() ? std::string{} : built.errors.front());
+            continue;
+        }
+
+        GameEngine::Tools::WebWgslCookRequest request{};
+        request.ShaderCookScript = m_ShaderCookScript;
+        request.ScratchDir = cookDir.Root / "WgslScratch" / sc.Label;
+        request.PackagePath = built.generatedShaderPkgPath;
+        request.VertexSource = built.composedVertexSource;
+        request.FragmentSource = built.composedFragmentSource;
+        request.Defines = built.composedDefines;
+        request.IncludeRoots = built.composedIncludeRoots;
+        request.DebugName = sc.Label;
+        std::string err;
+        EXPECT_TRUE(GameEngine::Tools::CookWebWgslIntoPackage(request, err)) << sc.Label << ": " << err;
+    }
+}
+
 // The cook and the runtime never configure the same include roots: an editor or
 // Player mounts the asset ROOT above the engine shader tree
 // (MaterialBuildContext::IncludeDirs), an offline cook points straight at the

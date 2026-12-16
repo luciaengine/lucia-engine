@@ -82,4 +82,14 @@ float GE_MaskCoverageThreshold(uint seed)
     return float(seed >> 8u) / 16777216.0;
 }
 
+// Relaxes alpha cutoff gently across coarse mip levels so distant foliage and grass cards
+// retain blade/leaf coverage near the impostor handoff without shrinking into subpixel holes
+// (adapted from SamG-Coder/SmartImposter, MIT License; see THIRD_PARTY_NOTICES.md).
+float GE_MaskCoverageRelaxedCutoff(float cutoff, float mip)
+{
+    float clamped = clamp(cutoff, 0.001, 1.0);
+    float relax = 1.0 - 0.35 * smoothstep(0.5, 3.0, max(mip, 0.0));
+    return max(clamped * relax, 0.001);
+}
+
 #endif

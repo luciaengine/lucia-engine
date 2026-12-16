@@ -32,9 +32,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.metallic = Props.surfaceMetallic * (1.0 - rust);
     o.normalWS = normalize(sIn.normalWS);
     vec2 worldSurface = GE_RainSurfaceCoordinates(p, n);
+    vec2 relSurface = GE_RainSurfaceCoordinates(sIn.positionRelWS, n);
     float side = 1.0 - smoothstep(0.1, 0.65, abs(n.y));
     float horizontal = worldSurface.x;
-    float pixelWidth = max(fwidth(horizontal), 0.001);
+    float pixelWidth = max(fwidth(relSurface.x), 0.001);
     float wet = 0.0, film = 0.0;
     vec2 waterSlope = vec2(0.0);
     // Unequal lane scales, sparse activation and independent lengths/speeds
@@ -88,7 +89,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.baseColor *= 1.0 - wet * 0.3;
     vec3 tangent = abs(n.z) > abs(n.x) ? vec3(1, 0, 0) : vec3(0, 0, 1);
     vec2 windOnWall = vec2(dot(weather.xyz, tangent), weather.y);
-    vec2 ripple = GE_WaterRippleNormal(worldSurface, windOnWall, waterTime,
+    vec2 ripple = GE_WaterRippleNormal(relSurface, windOnWall, waterTime,
                                       Props.waterRippleSize * dropSize) * Props.waterRippleStrength * film;
     vec2 slope = waterSlope * moisture * 3.0 + ripple;
     bool top = abs(n.y) > 0.65;

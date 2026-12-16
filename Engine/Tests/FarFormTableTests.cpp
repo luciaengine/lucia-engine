@@ -663,3 +663,166 @@ TEST(FarFormTableJobTest, ARefusedFarFormReadsAFileChangeThatComesBeforeItsCompa
     EXPECT_EQ(TestLog::CountLinesContaining(lines, kRefusalLine), 2u)
         << "a FilesChanged that came while the compare job of the refused far form ran was lost";
 }
+
+TEST(FarFormStreamingRuleTest, BaseFrameSizeTrimmedLayoutAndHeightSwitchScale)
+{
+    using Engine::Renderer::FarFormBaseFrameSize;
+    using Engine::Renderer::FarFormHeightSwitchScale;
+    using Engine::Renderer::FarFormTrimmedLayout;
+
+    EXPECT_EQ(FarFormBaseFrameSize(kBakedFrameSize, 45.5f), 32u);
+    EXPECT_EQ(FarFormBaseFrameSize(256u, 200.0f), 64u);
+    EXPECT_EQ(FarFormBaseFrameSize(128u, 0.0f), 0u);
+
+    FarFormLayout cropped;
+    cropped.FrameCount = 16u;
+    cropped.FrameSize = 128u;
+    cropped.FrameWidth = 32u;
+    cropped.FrameHeight = 128u;
+    cropped.MipCount = FarFormMipCount(32u, 128u);
+    cropped.SphereRadius = 10.0f;
+
+    const FarFormLayout quarterCropped = FarFormTrimmedLayout(cropped, 32u);
+    EXPECT_EQ(quarterCropped.FrameSize, 32u);
+    EXPECT_EQ(quarterCropped.FrameWidth, 8u);
+    EXPECT_EQ(quarterCropped.FrameHeight, 32u);
+    EXPECT_EQ(quarterCropped.MipCount, FarFormMipCount(8u, 32u));
+
+    const FarFormLayout floorCropped = FarFormTrimmedLayout(cropped, 4u);
+    EXPECT_EQ(floorCropped.FrameWidth, kFarFormSmallestFrameSize);
+    EXPECT_EQ(floorCropped.FrameHeight, 16u);
+    EXPECT_EQ(floorCropped.MipCount, 1u);
+
+    FarFormLayout square;
+    square.FrameSize = 128u;
+    square.SphereRadius = 5.0f;
+    EXPECT_FLOAT_EQ(FarFormHeightSwitchScale(square), 1.0f);
+
+    FarFormLayout tallConifer = square;
+    tallConifer.HalfExtents = {1.5f, 9.8f, 1.5f};
+    tallConifer.SphereRadius = 10.0f;
+    EXPECT_FLOAT_EQ(FarFormHeightSwitchScale(tallConifer), 0.98f);
+
+    FarFormLayout squatShrub = square;
+    squatShrub.HalfExtents = {5.0f, 2.0f, 5.0f};
+    squatShrub.SphereRadius = 5.5f;
+    EXPECT_FLOAT_EQ(FarFormHeightSwitchScale(squatShrub), 0.5f);
+
+    // A squat far form scales its resident SwitchRadiusPx proportionally to vertical reach.
+    const TestUtils::ScopedTempDir dir{TestUtils::MakeUniqueTempDirectory("far-form-height-scale")};
+    FarFormFile file;
+    file.Model = kTree;
+    file.Combination = kBarkAndLeaves;
+    file.Layout.FrameCount = 2u;
+    file.Layout.FrameSize = kBakedFrameSize;
+    file.Layout.FrameWidth = kBakedFrameSize;
+    file.Layout.FrameHeight = 64u;
+    file.Layout.MipCount = FarFormMipCount(kBakedFrameSize, 64u);
+    file.Layout.SphereRadius = 2.0f;
+    file.Layout.HalfExtents = {2.0f, 1.0f, 2.0f};
+    file.Key = {ComputeFarIdentityHash(kTree, kBarkAndLeaves), 1u, 2u, 3u};
+    file.Match = LadderRecord({});
+    for (uint32 level = 0; level < file.Layout.MipCount; ++level)
+    {
+        const uint32 width = (file.Layout.FrameCount * file.Layout.FrameWidth) >> level;
+        const uint32 height = (file.Layout.FrameCount * file.Layout.FrameHeight) >> level;
+        const std::size_t bytes = static_cast<std::size_t>(width) * height;
+        file.Maps.Map0.emplace_back(bytes, static_cast<uint8>(level));
+        file.Maps.Map1.emplace_back(bytes, static_cast<uint8>(level + 10u));
+        file.Maps.Map2.emplace_back(bytes, static_cast<uint8>(level + 20u));
+    }
+    const fs::path squatPath = dir.Path() / "squat.gefar";
+    ASSERT_TRUE(WriteFarFormFile(squatPath, file));
+
+    AssetRegistry registry;
+    JobSystem::WorkStealingThreadPool pool(0);
+    FarFormTable table(registry, pool);
+    table.SetFileLocator([&squatPath](const GUID&, const FarCombination&) { return std::optional(squatPath); });
+    table.SetNamedFarForms(1u, Placement(kBarkAndLeaves));
+    table.Update(kProjectBudget, kDefaultMatch);
+    const Vector<FarFormUpload> uploads = table.TakeUploads();
+    ASSERT_EQ(uploads.size(), 1u);
+    table.MarkResident(uploads.front().Identity, UploadMapBytes(uploads.front()));
+    const std::optional<float> scaledEdge = MatchEdgePx(table, IdentityOf(kBarkAndLeaves));
+    ASSERT_TRUE(scaledEdge.has_value());
+    EXPECT_NEAR(*scaledEdge, kAnchorPx * 0.25f, 0.25f);
+}
+
+TEST(FarFormTableStreamingTest, AtlasBudgetStreamsHighDemandSpeciesToFullResAndKeepsOthersOnQuarterBase)
+{
+    const TestUtils::ScopedTempDir dir{TestUtils::MakeUniqueTempDirectory("far-form-atlas-streaming")};
+    const fs::path firstPath = WriteFile(dir.Path() / "first.gefar", kBarkAndLeaves);
+    const fs::path secondPath = WriteFile(dir.Path() / "second.gefar", kOtherLeaves);
+
+    const uint64 firstId = IdentityOf(kBarkAndLeaves);
+    const uint64 secondId = IdentityOf(kOtherLeaves);
+
+    FarFormLayout sampleBaked;
+    sampleBaked.FrameCount = 2u;
+    sampleBaked.FrameSize = kBakedFrameSize;
+    sampleBaked.MipCount = FarFormMipCount(kBakedFrameSize);
+    const uint64 fullBytes =
+        Engine::Renderer::FarFormMapBytes(Engine::Renderer::FarFormTrimmedLayout(sampleBaked, 64u), true);
+    const uint64 baseBytes =
+        Engine::Renderer::FarFormMapBytes(Engine::Renderer::FarFormTrimmedLayout(sampleBaked, 32u), true);
+    ASSERT_GT(fullBytes, baseBytes);
+    const uint64 tightBudget = fullBytes + baseBytes + 1024u;
+    ASSERT_LT(tightBudget, 2u * fullBytes);
+
+    AssetRegistry registry;
+    JobSystem::WorkStealingThreadPool pool(0);
+    FarFormTable table(registry, pool);
+    table.SetAtlasBudgetBytes(tightBudget);
+    table.SetFileLocator([&](const GUID&, const FarCombination& combo) -> std::optional<fs::path>
+                         {
+                             if (combo == kBarkAndLeaves)
+                                 return firstPath;
+                             if (combo == kOtherLeaves)
+                                 return secondPath;
+                             return std::nullopt;
+                         });
+
+    std::vector<std::pair<ECS::EntityHandle, FarPlacementResult>> placements = Placement(kBarkAndLeaves);
+    FarPlacementResult secondPlacement = Placement(kOtherLeaves).front().second;
+    placements.emplace_back(ECS::EntityHandle{}, secondPlacement);
+
+    FlatMap<uint64, uint32> residentFrameSizes;
+    auto pump = [&](int rounds)
+    {
+        for (int i = 0; i < rounds; ++i)
+        {
+            table.Update(kProjectBudget, kDefaultMatch);
+            for (const uint64 released : table.TakeReleases())
+                residentFrameSizes.Erase(released);
+            for (const FarFormUpload& upload : table.TakeUploads())
+            {
+                const uint64 bytes = UploadMapBytes(upload);
+                residentFrameSizes.InsertOrAssign(upload.Identity, upload.Layout.FrameSize);
+                table.MarkResident(upload.Identity, bytes);
+            }
+            EXPECT_LE(table.ResidentBytes(), tightBudget);
+        }
+    };
+
+    table.SetNamedFarForms(1u, placements);
+    table.NoteDemand(firstId, 2u);
+    table.NoteDemand(secondId, 20u);
+    pump(6);
+
+    ASSERT_EQ(table.FullResidentCount(), 1u);
+    ASSERT_EQ(table.BaseResidentCount(), 1u);
+    ASSERT_NE(residentFrameSizes.Find(firstId), nullptr);
+    ASSERT_NE(residentFrameSizes.Find(secondId), nullptr);
+    EXPECT_EQ(*residentFrameSizes.Find(secondId), 64u);
+    EXPECT_EQ(*residentFrameSizes.Find(firstId), 32u);
+
+    // Flip demand: first species takes full-res and second drops back to 1/4-res base within the cap.
+    table.NoteDemand(firstId, 50u);
+    table.NoteDemand(secondId, 1u);
+    pump(8);
+
+    ASSERT_EQ(table.FullResidentCount(), 1u);
+    ASSERT_EQ(table.BaseResidentCount(), 1u);
+    EXPECT_EQ(*residentFrameSizes.Find(firstId), 64u);
+    EXPECT_EQ(*residentFrameSizes.Find(secondId), 32u);
+}

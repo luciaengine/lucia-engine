@@ -102,6 +102,7 @@ private:
 
     uint32_t m_LastViewportW = 0;
     uint32_t m_LastViewportH = 0;
+    float m_ResolutionScale = 1.0f;
 
     ECS::EntityHandle m_MirrorRootEntity{};
     ECS::EntityHandle m_ManuallyStoppedRoot{};
@@ -117,7 +118,7 @@ private:
 
     static constexpr size_t kTrackedKeyCount = 23;
     std::array<bool, kTrackedKeyCount> m_PrevKeyDown{};
-    bool m_PrevMouseLeft = false;
+    std::array<bool, 3> m_PrevMouseButtons{};
     float m_PrevMouseX = 0.0f;
     float m_PrevMouseY = 0.0f;
     bool m_HasPrevMousePos = false;

@@ -639,5 +639,29 @@ TEST(VirtualShadowPageCacheTests, CoarsestPromotionDoesNotStarveFinestDeformedRe
     EXPECT_EQ(refreshedFine, static_cast<std::ptrdiff_t>(kVirtualShadowDeformedRefreshBudget));
 }
 
+TEST(VirtualShadowPageCacheTests, MarkDeformedPagesLeavesPagesOutsidePredicateClean)
+{
+    constexpr VirtualShadowPage nearPage{1, VirtualShadowLight::Directional, 0, 0, 0, 0};
+    constexpr VirtualShadowPage farPage{1, VirtualShadowLight::Directional, 0, 0, 4, 0};
+    const std::array demand{nearPage, farPage};
+
+    VirtualShadowPageCache cache(2);
+    ASSERT_EQ(RenderAll(cache, cache.Plan(demand, 1, 0)).size(), demand.size());
+
+    cache.MarkDeformedPages([&](const VirtualShadowPage& page) { return page == nearPage; });
+    for (uint64_t frame = 2; frame <= kVirtualShadowDeformedMaxAgeFrames + 4; ++frame)
+    {
+        const auto rows = cache.Plan(demand, frame, frame - 1);
+        ASSERT_EQ(rows.size(), 2u);
+        EXPECT_FALSE(rows[1].NeedsRender) << "frame " << frame;
+        EXPECT_FALSE(rows[1].Refresh) << "frame " << frame;
+        if (rows[0].NeedsRender)
+        {
+            EXPECT_TRUE(rows[0].Refresh);
+            EXPECT_TRUE(cache.MarkRendered(rows[0]));
+        }
+    }
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer

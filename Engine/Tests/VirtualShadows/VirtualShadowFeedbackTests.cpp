@@ -363,5 +363,37 @@ TEST(VirtualShadowFeedbackTests, CoarsestDemandedDirectionalClipLevelPrecedesFin
     EXPECT_EQ(reversedDemand, demand);
 }
 
+TEST(VirtualShadowFeedbackTests, FoliageSwaySphereMarksOnlyIntersectingDirectionalPagesDeformed)
+{
+    const auto window = BuildVirtualShadowDirectionalWindow(
+        8, 3, 4, 4, 16.0f, Mathematics::Matrix4x4::Identity(), Mathematics::WorldPosition{0.5, 0.5, 0.0}, {});
+    ASSERT_TRUE(window);
+    const VirtualShadowFeedbackProjection projection{
+        window->Origin, window->WorldToLight, 0u, 4u, 0u, window->Grid};
+
+    // Window spans [-8, 8] in world X/Y with 4x4 pages (each 4 m wide); center page near viewer, edge page outside 1 m radius.
+    VirtualShadowPage nearPage = window->Origin;
+    nearPage.X += 2;
+    nearPage.Y += 2;
+    VirtualShadowPage farPage = window->Origin;
+    const std::array pages{nearPage, farPage};
+    const std::array swayBounds{ShadowCasterChangeSphere{Mathematics::WorldPosition{0.5, 0.5, 0.0}, 1.0f}};
+
+    VirtualShadowPageCache cache(2);
+    for (const auto& row : cache.Plan(pages, 1, 0))
+        ASSERT_TRUE(cache.MarkRendered(row));
+
+    cache.MarkDeformedPages([&](const VirtualShadowPage& page) {
+        return VirtualShadowPageTouchedByCasters(projection, page, swayBounds);
+    });
+
+    const auto rows = cache.Plan(pages, 10, 9);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_TRUE(rows[0].NeedsRender);
+    EXPECT_TRUE(rows[0].Refresh);
+    EXPECT_FALSE(rows[1].NeedsRender);
+    EXPECT_FALSE(rows[1].Refresh);
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer
