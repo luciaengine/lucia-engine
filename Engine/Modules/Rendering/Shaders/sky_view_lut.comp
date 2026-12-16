@@ -143,8 +143,9 @@ void main()
         return;
     }
 
-    vec3 accumScattering = GE_SkyViewMarch(camPos, rayDir, sunActive, sunDir, sunRadiance,
-                                           moonActive, moonDir, moonRadiance);
+    int marchSteps = (uSky.skyPad0 >= 8.0) ? clamp(int(round(uSky.skyPad0)), 8, 64) : 64;
+    vec3 accumScattering = GE_SkyViewMarchSteps(camPos, rayDir, sunActive, sunDir, sunRadiance,
+                                                moonActive, moonDir, moonRadiance, marchSteps);
 
     // Absolute scene-linear, never pre-exposed (P = 1 by construction): the passes that sample
     // this LUT into scene colour apply the pre-exposure themselves.

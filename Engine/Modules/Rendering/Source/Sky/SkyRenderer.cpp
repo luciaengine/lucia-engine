@@ -196,8 +196,11 @@ void SkyRenderer::DestroyResources()
     m_SkyBackdropBlurRingId = {};
     m_MoonFullTexture = {};
     m_MilkyWayTexture = {};
+    m_MilkyWayBakePipe = {};
+    m_MilkyWayBakeSetDesc = {};
     m_MilkyWayBakeId = {};
     m_HasMilkyWayBake = false;
+    m_MilkyWayBaked = false;
     m_StarCount = 0;
     m_LinearSampler = {};
     m_SkyViewSampler = {};
@@ -221,14 +224,21 @@ void SkyRenderer::ReprovisionAfterDeviceRebuild()
     // zero the dead handles so they recreate on the rebuilt device.
     m_MoonFullTexture = {};
     m_MilkyWayTexture = {};
+    m_MilkyWayBakePipe = {};
+    m_MilkyWayBakeSetDesc = {};
     m_MilkyWayBakeId = {};
     m_HasMilkyWayBake = false;
+    m_MilkyWayBaked = false;
     // The surface LUT is created on first use: zero the dead handle so it is created again.
     m_SurfaceSkyViewLutTex = {};
     // Initialize resets m_TransmittanceComputed only: reset the other LUT states so every LUT
     // recomputes into its fresh texture.
     m_CameraSkyViewLutState.Reset();
     m_SurfaceSkyViewLutState.Reset();
+    m_SkyViewRefineState.Reset();
+    m_LastSkyViewRefineDecision = {};
+    m_LastSkyViewRefineFrame = 0;
+    m_HasSkyViewRefineFrame = false;
     m_MultiscatterComputedOnce = false;
     m_SkyHorizonMeanId = {};
     m_SkyBackdropBlurRingId = {};
@@ -276,63 +286,46 @@ TextureHandle SkyRenderer::EnsureMoonFullTexture()
 
 TextureHandle SkyRenderer::EnsureMilkyWayTexture()
 {
-    if (m_MilkyWayTexture.IsValid() || !m_Device)
+    if (!m_Device)
+        return {};
+    if (m_MilkyWayBaked && m_MilkyWayTexture.IsValid())
         return m_MilkyWayTexture;
 
-    constexpr uint32_t kWidth = 1024;
-    constexpr uint32_t kHeight = 512;
     constexpr uint32_t kGroupSize = 8;
 
-    const ComputePipelineId bakeId = EnsureMilkyWayBakeId(*m_Device);
+    const ComputePipelineId bakeId = m_HasMilkyWayBake ? EnsureMilkyWayBakeId(*m_Device) : ComputePipelineId{};
     const PipelineHandle bakePipeline =
         bakeId.IsValid() ? m_Device->GetOrCreateComputePipeline(bakeId) : PipelineHandle{};
-    if (bakePipeline.IsValid() && !m_MilkyWayBakePipe.descriptorSetLayouts.empty())
+    if (m_MilkyWayTexture.IsValid() && bakePipeline.IsValid() &&
+        !m_MilkyWayBakeSetDesc.layout.bindings.empty())
     {
-        TextureDesc td{};
-        td.width = kWidth;
-        td.height = kHeight;
-        td.mipLevels = 1;
-        td.arrayLayers = 1;
-        td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
-        td.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess) |
-                   static_cast<uint32_t>(TextureUsage::ShaderResource) |
-                   static_cast<uint32_t>(TextureUsage::TransferDst);
-        td.persistent = true;
-        td.debugName = "Sky_MilkyWay_Map";
-        const TextureHandle baked = m_Device->CreateTexture(td);
-        if (baked.IsValid())
+        const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(m_MilkyWayBakeSetDesc);
+        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        if (ds.IsValid() && cl)
         {
-            DescriptorSetDesc dsd{};
-            dsd.layout = m_MilkyWayBakePipe.descriptorSetLayouts[0];
-            dsd.layout.debugName = "Sky.MilkyWayBake";
-            dsd.transient = true;
-            dsd.debugName = "Sky.MilkyWayBake.Set0";
-            const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
-            auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
-            if (ds.IsValid() && cl)
-            {
-                m_Device->UpdateStorageImageBinding(ds, m_Bindings.MilkyWayBake.Out, baked);
-                cl->Begin();
-                cl->Barrier(ResourceBarrier::CreateTextureBarrier(
-                    baked, ResourceState::Undefined, ResourceState::UnorderedAccess));
-                cl->SetPipeline(bakePipeline);
-                cl->BindDescriptorSet(0, ds, bakePipeline);
-                cl->Dispatch((kWidth + kGroupSize - 1u) / kGroupSize,
-                             (kHeight + kGroupSize - 1u) / kGroupSize, 1u);
-                cl->Barrier(ResourceBarrier::CreateTextureBarrier(
-                    baked, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
-                cl->End();
-                m_Device->ExecuteCommandLists({cl.get()});
-                m_MilkyWayTexture = baked;
-                return m_MilkyWayTexture;
-            }
-            m_Device->DestroyTexture(baked);
+            m_Device->UpdateStorageImageBinding(ds, m_Bindings.MilkyWayBake.Out, m_MilkyWayTexture);
+            cl->Begin();
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(
+                m_MilkyWayTexture, ResourceState::Undefined, ResourceState::UnorderedAccess));
+            cl->SetPipeline(bakePipeline);
+            cl->BindDescriptorSet(0, ds, bakePipeline);
+            cl->Dispatch((kMilkyWayMapWidth + kGroupSize - 1u) / kGroupSize,
+                         (kMilkyWayMapHeight + kGroupSize - 1u) / kGroupSize, 1u);
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(
+                m_MilkyWayTexture, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+            cl->End();
+            m_Device->ExecuteCommandLists({cl.get()});
+            m_MilkyWayBaked = true;
+            return m_MilkyWayTexture;
         }
     }
 
+    if (m_MilkyWayTexture.IsValid())
+        m_Device->DestroyTexture(m_MilkyWayTexture);
     Logger::Log::Info("SkyRenderer: Milky Way bake compute shader unavailable — using blank Milky Way fallback");
     m_MilkyWayTexture =
         CreateSolidSkyTexture2D(m_Device, 0x00000000u, TextureFormat::RGBA8_UNORM, "SkyMilkyWayFallback");
+    m_MilkyWayBaked = true;
     return m_MilkyWayTexture;
 }
 
@@ -515,6 +508,30 @@ bool SkyRenderer::Initialize(IDevice* device, const Config& config)
     {
         DestroyResources();
         return false;
+    }
+
+    m_MilkyWayBaked = false;
+    if (m_HasMilkyWayBake)
+    {
+        TextureDesc td{};
+        td.width = kMilkyWayMapWidth;
+        td.height = kMilkyWayMapHeight;
+        td.mipLevels = 1;
+        td.arrayLayers = 1;
+        td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+        td.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess) |
+                   static_cast<uint32_t>(TextureUsage::ShaderResource) |
+                   static_cast<uint32_t>(TextureUsage::TransferDst);
+        td.persistent = true;
+        td.debugName = "Sky_MilkyWay_Map";
+        m_MilkyWayTexture = m_Device->CreateTexture(td);
+    }
+    if (!m_HasMilkyWayBake || !m_MilkyWayTexture.IsValid())
+    {
+        Logger::Log::Info("SkyRenderer: Milky Way bake compute shader unavailable — using blank Milky Way fallback");
+        m_MilkyWayTexture =
+            CreateSolidSkyTexture2D(m_Device, 0x00000000u, TextureFormat::RGBA8_UNORM, "SkyMilkyWayFallback");
+        m_MilkyWayBaked = true;
     }
 
     return true;
@@ -791,6 +808,11 @@ bool SkyRenderer::CreatePipelines()
                 m_MilkyWayBakePipe.computeShader = itCs->second;
                 m_MilkyWayBakePipe.descriptorSetLayouts.push_back(sl);
                 m_MilkyWayBakePipe.debugName = "Sky_MilkyWay_Bake_Pipe";
+                m_MilkyWayBakeSetDesc = {};
+                m_MilkyWayBakeSetDesc.layout = sl;
+                m_MilkyWayBakeSetDesc.layout.debugName = "Sky.MilkyWayBake";
+                m_MilkyWayBakeSetDesc.transient = true;
+                m_MilkyWayBakeSetDesc.debugName = "Sky.MilkyWayBake.Set0";
                 m_HasMilkyWayBake = true;
             }
         }

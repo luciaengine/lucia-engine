@@ -110,8 +110,6 @@
 #include "Noise/FractalNoise.h"
 #include "Terrain/Heightfield.h"
 #include "TerrainECS/TerrainUploadNode.h"
-#include "TerrainECS/TerrainPageFeature.h"
-#include "PageStreaming/GeneratedHeightPageProvider.h"
 #include "Logger/CallbackSink.h"
 #include "Logger/Logger.h"
 #include "TerrainECS/TerrainService.h"
@@ -156,7 +154,6 @@
 #include "SssrShaderSource.h"
 #include "Engine/Rendering/Pipeline/Nodes/TemporalFxaaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SmaaNode.h"
-#include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -193,7 +190,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <optional>
 #include <chrono>
 #include <cmath>
@@ -16838,6 +16834,10 @@ struct PausedNodeViewSetup
     std::optional<Rendering::SkySettings> Sky;
     // The view clears its colour and depth targets.
     bool ClearsTargets = true;
+    // Clear colour for ClearColorBackdrop when the view has no sky.
+    ColorLinear ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+    // Installs a default perspective camera on the view without requiring Sky or OcclusionCull.
+    bool SetDefaultCamera = false;
 };
 
 // True when `device` holds a built compute pipeline with one of the debug names in `names`, which
@@ -16951,6 +16951,7 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
     Rendering::ViewClearConfig clear{};
     clear.clearColor = setup.ClearsTargets;
     clear.clearDepth = setup.ClearsTargets;
+    clear.clearColorValue = setup.ClearColor;
     rs.Views().SetViewTargets(viewId, 0, 0, 0, clear);
     rs.Views().SetViewWorldPaused(viewId, !setup.LiveFromBoot);
     if (setup.PostProcess)
@@ -16959,13 +16960,16 @@ PausedViewBuilds DeclarePausedNodeView(IDevice* device, const PausedNodeViewSetu
     PausedOcclusionScene occlusion;
     if (setup.OcclusionCull)
         occlusion.Set(rs, camId, viewId, setup.FrustumStrategy, setup.EmptyScene);
-    if (setup.Sky)
+    if (setup.Sky || setup.SetDefaultCamera)
     {
         CameraData camera{};
         camera.view = Mathematics::Matrix4x4::Identity();
         camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
         camera.viewProj = camera.proj;
         rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+    }
+    if (setup.Sky)
+    {
         auto& sky = rs.EnsureFeature<SkyRenderFeature>();
         EXPECT_TRUE(sky.Initialize(device));
         sky.SetSettings(*setup.Sky, Rendering::SkySunState{});
@@ -18423,6 +18427,299 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithASkyAsksForItsLutAndDrawPipelinesB
     const std::optional<PausedViewBuilds> gradientBuilds = RunPausedNodeView(setup);
     ASSERT_TRUE(gradientBuilds);
     EXPECT_EQ(gradientBuilds->Blocking, 0u) << "a gradient sky record waited on a pipeline that was not asked for";
+}
+
+// The Milky Way bake runs once inside the declared RenderGraph compute pass on the first frame
+// with an active sky and does not re-schedule on later frames.
+TEST(RenderPipelineDeclareTests, SkyMilkyWayBakeRunsAsAOneShotRenderGraphPass)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("MilkyWayRgCam");
+        const ViewId viewId = rs.Views().AllocateView("MilkyWayRgView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+        rs.Views().SetViewTargets(viewId, 0, 0, 0, Rendering::ViewClearConfig{});
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+        camera.viewProj = camera.proj;
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+        auto& sky = rs.EnsureFeature<SkyRenderFeature>();
+        ASSERT_TRUE(sky.Initialize(device.get()));
+        sky.SetSettings(Rendering::SkySettings{}, Rendering::SkySunState{});
+        if (!sky.GetRenderer().HasMilkyWayBakePipeline())
+        {
+            rs.Shutdown();
+            GTEST_SKIP() << "Milky Way bake shader package unavailable";
+        }
+        EXPECT_FALSE(sky.GetRenderer().IsMilkyWayBaked());
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        auto makePass = [](const char* id, const char* type, const char* json)
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = id;
+            p.type = type;
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = json;
+            return p;
+        };
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "MilkyWayRg";
+        bp.passes.push_back(makePass("Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"));
+        bp.passes.push_back(
+            makePass("Sky", "SkyRender", R"({"id":"Sky","type":"SkyRender","output":"View.Color"})"));
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        auto countMilkyWayPasses = [&frame]()
+        {
+            return RGQuery::DeclaredIds(frame.Graph(), RGQuery::Exact{"Pipeline.MilkyWayRg.Sky.MilkyWayBake"}).size();
+        };
+
+        for (uint64_t frameIndex = 0; frameIndex < 2u; ++frameIndex)
+        {
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("MW.Color", ColorTargetDesc());
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("MW.Depth", DepthTargetDesc());
+            rs.BeginWorldDrawFrame();
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            instance.Declare(frame, targets, views);
+            held.RunAll();
+            EXPECT_EQ(countMilkyWayPasses(), frameIndex == 0u ? 1u : 0u) << "frame " << frameIndex;
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            held.RunAll();
+            EXPECT_EQ(held.TakeBlockingCount(), 0u) << "frame " << frameIndex;
+            EXPECT_TRUE(sky.GetRenderer().IsMilkyWayBaked()) << "frame " << frameIndex;
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// A live atmosphere view with night stars active asks for the star billboard pipeline during its
+// declare so no record waits on it.
+TEST(RenderPipelineDeclareTests, ALiveNightSkyViewAsksForItsStarBillboardPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back({"Sky", "SkyRender", R"({"id":"Sky","type":"SkyRender","output":"View.Color"})"});
+
+    Rendering::SkySettings daySky{};
+    daySky.nightSkyBlend = 0.0f;
+    setup.Sky = daySky;
+    const std::optional<PausedViewBuilds> noStars = RunPausedNodeView(setup);
+    if (!noStars)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(noStars->Blocking, 0u);
+
+    Rendering::SkySettings nightSky{};
+    nightSky.nightSkyBlend = 1.0f;
+    setup.Sky = nightSky;
+    const std::optional<PausedViewBuilds> withStars = RunPausedNodeView(setup);
+    ASSERT_TRUE(withStars);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(withStars->Blocking));
+    EXPECT_GT(withStars->HeldAtDeclare, noStars->HeldAtDeclare)
+        << "night stars must ask for StarBillboard at declare";
+    EXPECT_EQ(withStars->Blocking, 0u) << "star billboard record waited on a pipeline that was not asked for";
+
+    PostProcessSettings fog{};
+    fog.HeightFogIntensity = 1.0f;
+    fog.HeightFogDensity = 0.5f;
+    setup.PostProcess = fog;
+    setup.Passes.insert(setup.Passes.begin() + 1,
+                        PausedNodePass{"Fog", "HeightFogParamsUpload", R"({"id":"Fog","type":"HeightFogParamsUpload"})"});
+    const std::optional<PausedViewBuilds> withStarsAndFog = RunPausedNodeView(setup);
+    ASSERT_TRUE(withStarsAndFog);
+    EXPECT_EQ(withStarsAndFog->Blocking, 0u) << "fog star billboard record waited on a pipeline that was not asked for";
+}
+
+// A live skyless view with a non-black clear colour asks for its ClearColorBackdrop pipeline during
+// its declare; a black clear colour asks for none.
+TEST(RenderPipelineDeclareTests, ALiveSkylessViewWithNonBlackClearColorAsksForItsBackdropPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back({"Sky", "SkyRender", R"({"id":"Sky","type":"SkyRender","output":"View.Color"})"});
+    const std::optional<PausedViewBuilds> blackClear = RunPausedNodeView(setup);
+    if (!blackClear)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(blackClear->HeldAtDeclare, 0u);
+    EXPECT_EQ(blackClear->Blocking, 0u);
+
+    setup.ClearColor = ColorLinear(0.1f, 0.2f, 0.3f, 1.0f);
+    const std::optional<PausedViewBuilds> nonBlackClear = RunPausedNodeView(setup);
+    ASSERT_TRUE(nonBlackClear);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(nonBlackClear->Blocking));
+    EXPECT_GE(nonBlackClear->HeldAtDeclare, 1u) << "non-black skyless clear must ask for ClearColorBackdrop at declare";
+    EXPECT_EQ(nonBlackClear->Blocking, 0u) << "backdrop record waited on a pipeline that was not asked for";
+}
+
+// A live view with rain streaks active asks for its RainStreaks pipeline during its declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithRainStreaksAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"RainIn",
+         R"({"kind":"texture","scope":"perView","format":"rgba8_unorm","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","copySrc"]})"});
+    setup.Resources.push_back(
+        {"RainOut",
+         R"({"kind":"texture","scope":"perView","format":"rgba8_unorm","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","copyDst"]})"});
+    setup.OutputRefs.push_back("RainOut");
+    setup.Passes.push_back({"Params", "ViewParamsUpload", R"({"buffer":"ViewParams"})"});
+    setup.Passes.push_back({"Lights", "LightUpload", R"({"id":"Lights","type":"LightUpload"})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back({"World", "WorldRender", R"({"id":"World","type":"WorldRender"})"});
+    setup.Passes.push_back(
+        {"CopyRainIn", "FullscreenShader",
+         R"({"id":"CopyRainIn","type":"FullscreenShader","inputs":{"uTex":"View.Color"},"output":"RainIn","shaderPkg":"Shaders/copy.shaderpkg"})"});
+    setup.Passes.push_back(
+        {"Rain", "RainStreaks", R"({"id":"Rain","type":"RainStreaks","input":"RainIn","output":"RainOut"})"});
+    const std::optional<PausedViewBuilds> noRain = RunPausedNodeView(setup);
+    if (!noRain)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(noRain->Blocking, 0u);
+
+    PostProcessSettings rain{};
+    rain.RainSettingsActive = 1;
+    rain.LensRainIntensity = 0.7f;
+    setup.PostProcess = rain;
+    const std::optional<PausedViewBuilds> withRain = RunPausedNodeView(setup);
+    ASSERT_TRUE(withRain);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(withRain->Blocking));
+    EXPECT_GT(withRain->HeldAtDeclare, noRain->HeldAtDeclare)
+        << "active RainStreaks must ask for its draw pipeline at declare";
+    EXPECT_EQ(withRain->Blocking, 0u) << "RainStreaks record waited on a pipeline that was not asked for";
+}
+
+// A live world view with converged DDGI and Contact GI enabled asks for the glossy resolve,
+// Contact GI compute, Contact GI Hi-Z pyramid, and history copy pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithDDGIContactGIAsksForItsResolveAndContactGIPipelinesBeforeTheirFirstRecord)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        DDGIProbeFeature feature;
+        ASSERT_TRUE(feature.Initialize(device.get(), nullptr, rs.GetGPUScene(), &rs.GetMeshGPURegistry(),
+                                         &rs.Materials()));
+        DDGIVolumeDesc volume{};
+        volume.Enabled = true;
+        volume.ContactGIEnabled = true;
+        volume.ContactGIIntensity = 1.0f;
+        feature.SetActiveVolume(volume);
+
+        Nodes::HZBBuildNode contactGIPyramid;
+        ASSERT_TRUE(contactGIPyramid.Initialize(
+            "World.ContactGIPyramid",
+            R"({"reduce":"nearest","requiresPhaseB":false,"input":"View.DepthResolved","output":"View.ContactGIHiZ","poolName":"Pipeline.ContactGIHiZ.View"})",
+            nullptr));
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        const std::set<std::string> warmBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        feature.RequestGlossyResolvePipelinesAhead();
+        contactGIPyramid.RequestBuildPipelines(*device, 64u, 64u);
+        const size_t scheduled = held.RunAll();
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        std::vector<std::string> builtAtRequest;
+        for (const std::string& name : warmAfter)
+            if (!warmBefore.contains(name))
+                builtAtRequest.push_back(name);
+        EXPECT_GE(scheduled, 7u);
+        for (const char* expectedName :
+             {"DDGI.GlossyResolve", "DDGI.GlossyResolveBlur", "SSGI.ProbeTrace", "SSGI.ProbeProject",
+              "SSGI.ProbeIntegrate"})
+        {
+            EXPECT_NE(std::ranges::find(builtAtRequest, expectedName), builtAtRequest.end())
+                << "missing " << expectedName << "; built at request: " << Joined(builtAtRequest);
+        }
+        const bool builtPyramid =
+            std::ranges::find(builtAtRequest, "HZBBuildSPD") != builtAtRequest.end() ||
+            std::ranges::find(builtAtRequest, "HZBBuild") != builtAtRequest.end();
+        EXPECT_TRUE(builtPyramid) << "missing Contact GI HZB pyramid pipeline; built: " << Joined(builtAtRequest);
+
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        const RenderGraph::RGTexture depth = frame.CreateTexture("DDGI.Prewarm.Depth", DepthTargetDesc());
+        TextureDesc colorDesc = ColorTargetDesc();
+        colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        const RenderGraph::RGTexture sourceColor = frame.CreateTexture("DDGI.Prewarm.Source", colorDesc);
+        TextureDesc hzbDesc = ColorTargetDesc();
+        hzbDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+        const RenderGraph::RGTexture contactGIHiZ = frame.CreateTexture("DDGI.Prewarm.ContactGIHiZ", hzbDesc);
+        frame.AddPass(
+            "DDGI.Prewarm.InitTargets", 0,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps clearColorOps{};
+                clearColorOps.Load = RenderGraph::RGLoadOp::Clear;
+                clearColorOps.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, sourceColor, clearColorOps);
+                p.AttachColor(1, contactGIHiZ, clearColorOps);
+                RenderGraph::RGAttachmentOps clearDepthOps{};
+                clearDepthOps.Load = RenderGraph::RGLoadOp::Clear;
+                clearDepthOps.Clear.Depth = 0.5f;
+                p.AttachDepth(depth, clearDepthOps);
+            },
+            [](RenderGraph::RGContext&) {});
+
+        const auto params = frame.AllocUpload<ViewParamsUBO>();
+        ASSERT_TRUE(params.Valid());
+        *params.Ptr = {};
+        const auto exposure = frame.AllocUpload(sizeof(float) * 4u);
+        ASSERT_TRUE(exposure.Valid());
+        const std::array<float, 4> exposureInit{1.0f, 1.0f, 1.0f, 1.0f};
+        std::memcpy(exposure.Ptr, exposureInit.data(), sizeof(exposureInit));
+        const RenderGraph::RGBuffer exposureRG =
+            frame.ImportExternalBuffer("DDGI.Prewarm.Exposure", exposure.Buffer,
+                                       exposure.Offset + sizeof(exposureInit));
+
+        RenderGraph::RGTexture lobes, irradiance, gatherNormal, shadingNormal;
+        ASSERT_TRUE(feature.DeclareGlossyResolveForView(
+            frame, rs, params.Buffer, params.Offset, sizeof(ViewParamsUBO), depth, 64u, 64u, 42u, 1.0f,
+            "DDGI.Prewarm.Resolve", lobes, irradiance, gatherNormal, shadingNormal, contactGIHiZ, exposureRG,
+            exposure.Buffer, exposure.Offset, sizeof(exposureInit)));
+        feature.DeclareContactGISceneHistoryCapture(frame, rs, sourceColor, 42u, 64u, 64u);
+
+        const auto& graph = frame.Graph();
+        EXPECT_NE(RGQuery::FindDeclared(graph, RGQuery::Exact{"DDGI.Prewarm.Resolve.ContactGITrace"}),
+                  RenderGraph::kInvalidId);
+        EXPECT_NE(RGQuery::FindDeclared(graph, RGQuery::Exact{"DDGI.Prewarm.Resolve.ContactGIIntegrate"}),
+                  RenderGraph::kInvalidId);
+        EXPECT_NE(RGQuery::FindDeclared(graph, RGQuery::Exact{"DDGIContactGI.Copy.42"}), RenderGraph::kInvalidId);
+
+        (void)held.TakeBlockingCount();
+        frame.MarkOutput(irradiance);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+        const uint32_t blocking = held.TakeBlockingCount();
+        RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(blocking));
+        EXPECT_EQ(blocking, 0u) << "DDGI Contact GI record waited on a pipeline that was not asked for";
+        rs.Shutdown();
+    }
+    device->Shutdown();
 }
 
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,
@@ -39378,6 +39675,566 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReprojectsHistoryAcrossCamera
         EXPECT_GT(hit[0], hit[2]);
         EXPECT_NEAR(miss[2], 0.30f, 0.02f);
         EXPECT_NEAR(miss[0], 0.04f, 0.02f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCutoutMask)
+{
+    namespace fs = std::filesystem;
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    if (!device->GetCapabilities().supportsBindlessResources)
+        GTEST_SKIP() << "Bindless textures required for path-tracer material map test";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+
+        const CameraId camId = rs.Views().AllocateCamera("PTTexturedMaskCam");
+        CameraData cam{};
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 0.0f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        const Mathematics::Matrix4x4 proj =
+            Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 0.0f, -3.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+        const ViewId viewId = rs.Views().AllocateView("PTTexturedMaskView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_texmask_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        auto uploadRgbaTex = [&](const char* name, uint32_t w, uint32_t h, const std::vector<uint8_t>& pixels) {
+            TextureDesc td{};
+            td.width = w;
+            td.height = h;
+            td.depth = 1u;
+            td.mipLevels = 1u;
+            td.arrayLayers = 1u;
+            td.sampleCount = 1u;
+            td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+            td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+            td.debugName = name;
+            TextureHandle tex = device->CreateTexture(td);
+            if (!tex.IsValid())
+                return TextureHandle{};
+            const BufferHandle upload = device->CreateUploadBuffer(pixels.size(), "PT.TexUpload");
+            device->UpdateBuffer(upload, 0, pixels.size(), pixels.data());
+            auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+            cl->Begin();
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(tex, ResourceState::Undefined, ResourceState::CopyDest));
+            cl->CopyBufferToTextureSubresource(upload, tex, 0, 0, w, h, 0, w * 4u);
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(tex, ResourceState::CopyDest, ResourceState::ShaderResource));
+            cl->End();
+            device->ExecuteCommandLists({cl.get()});
+            device->WaitForIdle();
+            device->DestroyBuffer(upload);
+            return tex;
+        };
+
+        std::vector<uint8_t> splitPixels(16u * 4u * 4u);
+        std::vector<uint8_t> maskPixels(16u * 4u * 4u);
+        for (uint32_t y = 0; y < 4u; ++y)
+        {
+            for (uint32_t x = 0; x < 16u; ++x)
+            {
+                const size_t idx = (y * 16u + x) * 4u;
+                const bool left = (x < 8u);
+                splitPixels[idx + 0] = left ? 255u : 10u;
+                splitPixels[idx + 1] = 10u;
+                splitPixels[idx + 2] = left ? 10u : 255u;
+                splitPixels[idx + 3] = 255u;
+
+                maskPixels[idx + 0] = 10u;
+                maskPixels[idx + 1] = 255u;
+                maskPixels[idx + 2] = 10u;
+                maskPixels[idx + 3] = left ? 0u : 255u;
+            }
+        }
+        const TextureHandle splitTex = uploadRgbaTex("PT.SplitRedBlue", 16u, 4u, splitPixels);
+        const TextureHandle maskTex = uploadRgbaTex("PT.MaskHalfGreen", 16u, 4u, maskPixels);
+        ASSERT_TRUE(splitTex.IsValid());
+        ASSERT_TRUE(maskTex.IsValid());
+
+        MaterialDocument texMatDoc{};
+        texMatDoc.materialName = "PTSplitTexMat";
+        texMatDoc.lightingModel = "StandardPBR";
+        texMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        texMatDoc.properties["baseColor"] = std::vector<float>{1.0f, 1.0f, 1.0f, 1.0f};
+        texMatDoc.properties["roughness"] = 0.85f;
+        texMatDoc.properties["metallic"] = 0.0f;
+        Material* texMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), texMatDoc);
+        ASSERT_NE(texMat, nullptr);
+        const uint32_t splitIdx = rs.Textures().GetBindlessIndex(splitTex);
+        ASSERT_NE(splitIdx, 0u);
+        texMat->SetTexture(HashStringId("albedoMap"), splitTex);
+        texMat->SetBindlessTextureIndex(TextureSlot::kAlbedo, splitIdx);
+
+        MaterialDocument maskMatDoc{};
+        maskMatDoc.materialName = "PTCutoutMaskMat";
+        maskMatDoc.lightingModel = "StandardPBR";
+        maskMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        maskMatDoc.alphaMode = MaterialAlphaMode::Mask;
+        maskMatDoc.properties["baseColor"] = std::vector<float>{1.0f, 1.0f, 1.0f, 1.0f};
+        maskMatDoc.properties["alphaCutoff"] = 0.5f;
+        maskMatDoc.properties["roughness"] = 0.85f;
+        maskMatDoc.properties["metallic"] = 0.0f;
+        Material* maskMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), maskMatDoc);
+        ASSERT_NE(maskMat, nullptr);
+        const uint32_t maskIdx = rs.Textures().GetBindlessIndex(maskTex);
+        ASSERT_NE(maskIdx, 0u);
+        maskMat->SetTexture(HashStringId("albedoMap"), maskTex);
+        maskMat->SetBindlessTextureIndex(TextureSlot::kAlbedo, maskIdx);
+
+        MaterialDocument backMatDoc{};
+        backMatDoc.materialName = "PTCutoutBackingPurple";
+        backMatDoc.lightingModel = "StandardPBR";
+        backMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        backMatDoc.properties["baseColor"] = std::vector<float>{0.9f, 0.1f, 0.9f, 1.0f};
+        backMatDoc.properties["roughness"] = 0.85f;
+        backMatDoc.properties["metallic"] = 0.0f;
+        Material* backMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), backMatDoc);
+        ASSERT_NE(backMat, nullptr);
+
+        auto registerQuad = [&](const char* name, float x0, float x1, float y0, float y1, float z) {
+            Mesh quad{};
+            quad.Name = name;
+            Vertex qv[4]{};
+            qv[0].Position[0] = x0; qv[0].Position[1] = y0; qv[0].Position[2] = z; qv[0].TexCoords[0] = 0.0f; qv[0].TexCoords[1] = 0.0f;
+            qv[1].Position[0] = x1; qv[1].Position[1] = y0; qv[1].Position[2] = z; qv[1].TexCoords[0] = 1.0f; qv[1].TexCoords[1] = 0.0f;
+            qv[2].Position[0] = x1; qv[2].Position[1] = y1; qv[2].Position[2] = z; qv[2].TexCoords[0] = 1.0f; qv[2].TexCoords[1] = 1.0f;
+            qv[3].Position[0] = x0; qv[3].Position[1] = y1; qv[3].Position[2] = z; qv[3].TexCoords[0] = 0.0f; qv[3].TexCoords[1] = 1.0f;
+            for (int k = 0; k < 4; ++k)
+                qv[k].Normal[2] = -1.0f;
+            quad.Vertices = {qv[0], qv[1], qv[2], qv[3]};
+            quad.Indices = {0, 1, 2, 0, 2, 3};
+            return rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, quad, /*retainCpuMesh=*/false);
+        };
+
+        auto addInst = [&](MeshGPUHandle mh, uint32_t matIdx) {
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = Mathematics::Matrix4x4::Identity();
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 4.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        addInst(registerQuad("PT.LeftTexQuad", -1.6f, -0.1f, -1.2f, 1.2f, 0.0f), texMat->GetGpuSceneMaterialIndex());
+        addInst(registerQuad("PT.RightMaskQuad", 0.1f, 1.6f, -1.2f, 1.2f, -0.2f), maskMat->GetGpuSceneMaterialIndex());
+        addInst(registerQuad("PT.RightBackQuad", 0.05f, 1.65f, -1.25f, 1.25f, 0.5f), backMat->GetGpuSceneMaterialIndex());
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[2] = 1.0f;
+        sun.intensity = 4.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 1.0f;
+        sun.color[2] = 1.0f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 0u;
+        rs.SubmitLight(1u, sun);
+
+        rs.Materials().BeginFrame();
+        rs.Materials().FinalizeFrameBuffers();
+        rs.GetGPUScene()->BeginFrame();
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+
+        FramePools pools(device.get());
+        uint64_t frameIndex = 0;
+        ViewReadbackResult img{};
+        std::vector<std::string> errors;
+        bool executed = false;
+        {
+            GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
+            for (int step = 0; step < 8 && !executed; ++step)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+                ptService.Schedule(frame, 1u, &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTTexMask.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTTexMask.DstHdr", hdrDesc);
+                    frame.AddPass(
+                        "PTTexMask.ClearSrc", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Store = RenderGraph::RGStoreOp::Store;
+                            ops.Clear.Color = ColorLinear(0.02f, 0.02f, 0.02f, 1.0f);
+                            p.AttachColor(0, srcHdr, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTTexMask.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTTexMask.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Offset = 0u;
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 2;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = true;
+                    cfg.Denoise = true;
+                    cfg.DenoiseStrength = 1.0f;
+                    cfg.DenoiseIterations = 4;
+
+                    const auto outHdr =
+                        ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTexMask.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    executed = ticket->TryGet(img);
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            Logger::Log::Flush();
+        }
+
+        ASSERT_TRUE(executed);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            std::array<float, 4> rgba{};
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            for (size_t c = 0; c < 4u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                rgba[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgba;
+        };
+
+        // Left quad left side (x=10) -> red texel; left quad right side (x=25) -> blue texel, preserved after denoise.
+        const auto texLeft = readPixel(img, 10u, 32u);
+        const auto texRight = readPixel(img, 25u, 32u);
+        EXPECT_GT(texLeft[0], 0.15f);
+        EXPECT_GT(texLeft[0], texLeft[2] * 2.0f);
+        EXPECT_GT(texRight[2], 0.15f);
+        EXPECT_GT(texRight[2], texRight[0] * 2.0f);
+
+        // Right cutout quad: left half (x=37) has alpha=0 -> hits purple backing (R>G, B>G);
+        // right half (x=54) has alpha=255 -> hits green cutout (G>R, G>B).
+        const auto cutoutHole = readPixel(img, 37u, 32u);
+        const auto cutoutSolid = readPixel(img, 54u, 32u);
+        EXPECT_GT(cutoutHole[0], cutoutHole[1] * 2.0f);
+        EXPECT_GT(cutoutHole[2], cutoutHole[1] * 2.0f);
+        EXPECT_GT(cutoutSolid[1], cutoutSolid[0] * 2.0f);
+        EXPECT_GT(cutoutSolid[1], cutoutSolid[2] * 2.0f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmissiveMis)
+{
+    namespace fs = std::filesystem;
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+
+        const CameraId camId = rs.Views().AllocateCamera("PTGlassMisCam");
+        CameraData cam{};
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 0.0f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        const Mathematics::Matrix4x4 proj =
+            Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 0.0f, -3.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+        const ViewId viewId = rs.Views().AllocateView("PTGlassMisView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_glass_mis_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        MaterialDocument emitMatDoc{};
+        emitMatDoc.materialName = "PTEmissivePanel";
+        emitMatDoc.lightingModel = "StandardPBR";
+        emitMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        emitMatDoc.properties["baseColor"] = std::vector<float>{0.0f, 0.0f, 0.0f, 1.0f};
+        emitMatDoc.properties["emissive"] = std::vector<float>{1.0f, 0.85f, 0.6f};
+        emitMatDoc.properties["emissionLuminance"] = 2030.0f;
+        Material* emitMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), emitMatDoc);
+        ASSERT_NE(emitMat, nullptr);
+
+        MaterialDocument glassMatDoc{};
+        glassMatDoc.materialName = "PTDielectricGlass";
+        glassMatDoc.lightingModel = "StandardPBR";
+        glassMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        glassMatDoc.properties["baseColor"] = std::vector<float>{1.0f, 1.0f, 1.0f, 1.0f};
+        glassMatDoc.properties["roughness"] = 0.04f;
+        glassMatDoc.properties["metallic"] = 0.0f;
+        glassMatDoc.properties["enableTransmission"] = true;
+        glassMatDoc.properties["specularIor"] = 1.5f;
+        glassMatDoc.properties["transmissionColor"] = std::vector<float>{0.5f, 0.95f, 1.0f};
+        glassMatDoc.properties["transmissionWeight"] = 1.0f;
+        Material* glassMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), glassMatDoc);
+        ASSERT_NE(glassMat, nullptr);
+        const float transCol[3] = {0.5f, 0.95f, 1.0f};
+        glassMat->SetVector(HashStringId("transmissionColor"), transCol, 3);
+        glassMat->SetFloat(HashStringId("transmissionWeight"), 1.0f);
+        glassMat->SetFloat(HashStringId("specularIor"), 1.5f);
+
+        MaterialDocument diffMatDoc{};
+        diffMatDoc.materialName = "PTGrayReceiver";
+        diffMatDoc.lightingModel = "StandardPBR";
+        diffMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        diffMatDoc.properties["baseColor"] = std::vector<float>{0.8f, 0.8f, 0.8f, 1.0f};
+        diffMatDoc.properties["roughness"] = 0.9f;
+        diffMatDoc.properties["metallic"] = 0.0f;
+        Material* diffMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), diffMatDoc);
+        ASSERT_NE(diffMat, nullptr);
+
+        auto addQuad = [&](const char* name, float x0, float x1, float y0, float y1, float z, uint32_t matIdx,
+                           bool retainCpu) {
+            Mesh quad{};
+            quad.Name = name;
+            Vertex qv[4]{};
+            qv[0].Position[0] = x0; qv[0].Position[1] = y0; qv[0].Position[2] = z;
+            qv[1].Position[0] = x1; qv[1].Position[1] = y0; qv[1].Position[2] = z;
+            qv[2].Position[0] = x1; qv[2].Position[1] = y1; qv[2].Position[2] = z;
+            qv[3].Position[0] = x0; qv[3].Position[1] = y1; qv[3].Position[2] = z;
+            for (int k = 0; k < 4; ++k)
+                qv[k].Normal[2] = -1.0f;
+            quad.Vertices = {qv[0], qv[1], qv[2], qv[3]};
+            quad.Indices = {0, 1, 2, 0, 2, 3};
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, quad, retainCpu);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = Mathematics::Matrix4x4::Identity();
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 5.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        // Zero punctual lights in this world: all lighting comes from emissive mesh MIS.
+        addQuad("PT.GlassFront", -1.5f, -0.1f, -1.2f, 1.2f, -0.5f, glassMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PT.EmitBack", -1.6f, 0.0f, -1.3f, 1.3f, 0.5f, emitMat->GetGpuSceneMaterialIndex(), true);
+        {
+            Mesh angled{};
+            angled.Name = "PT.ReceiverRight";
+            Vertex rv[4]{};
+            rv[0].Position[0] = 0.4f; rv[0].Position[1] = -1.2f; rv[0].Position[2] = 0.6f;
+            rv[1].Position[0] = 1.4f; rv[1].Position[1] = -1.2f; rv[1].Position[2] = -0.4f;
+            rv[2].Position[0] = 1.4f; rv[2].Position[1] = 1.2f;  rv[2].Position[2] = -0.4f;
+            rv[3].Position[0] = 0.4f; rv[3].Position[1] = 1.2f;  rv[3].Position[2] = 0.6f;
+            for (int k = 0; k < 4; ++k)
+            {
+                rv[k].Normal[0] = -0.7071f;
+                rv[k].Normal[2] = -0.7071f;
+            }
+            angled.Vertices = {rv[0], rv[1], rv[2], rv[3]};
+            angled.Indices = {0, 1, 2, 0, 2, 3};
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, angled, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = Mathematics::Matrix4x4::Identity();
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = diffMat->GetGpuSceneMaterialIndex();
+            inst.boundingRadius = 5.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        }
+
+        rs.Materials().BeginFrame();
+        rs.Materials().FinalizeFrameBuffers();
+        rs.GetGPUScene()->BeginFrame();
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+
+        FramePools pools(device.get());
+        uint64_t frameIndex = 0;
+        ViewReadbackResult img{};
+        std::vector<std::string> errors;
+        bool executed = false;
+        {
+            GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
+            for (int step = 0; step < 8 && !executed; ++step)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+                ptService.Schedule(frame, 1u, &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTGlassMis.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTGlassMis.DstHdr", hdrDesc);
+                    frame.AddPass(
+                        "PTGlassMis.ClearSrc", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Store = RenderGraph::RGStoreOp::Store;
+                            ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                            p.AttachColor(0, srcHdr, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTGlassMis.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTGlassMis.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Offset = 0u;
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 4;
+                    cfg.SamplesPerPixel = 4;
+                    cfg.Accumulate = false;
+                    cfg.Denoise = false;
+
+                    const auto outHdr =
+                        ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTGlassMis.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    executed = ticket->TryGet(img);
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            Logger::Log::Flush();
+        }
+
+        ASSERT_TRUE(executed);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            std::array<float, 4> rgba{};
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            for (size_t c = 0; c < 4u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                rgba[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgba;
+        };
+
+        // Left pixel (16,32) looks through cyan dielectric glass into bright emissive panel behind it.
+        const auto glassPx = readPixel(img, 16u, 32u);
+        EXPECT_GT(glassPx[1], 1.0f);
+        EXPECT_GT(glassPx[2], 1.0f);
+
+        // Right pixel (48,32) hits the diffuse receiver illuminated solely by emissive triangle MIS (no punctual lights).
+        const auto recvPx = readPixel(img, 48u, 32u);
+        EXPECT_GT(recvPx[0], 0.05f);
+        EXPECT_GT(recvPx[1], 0.04f);
 
         rs.Shutdown();
     }

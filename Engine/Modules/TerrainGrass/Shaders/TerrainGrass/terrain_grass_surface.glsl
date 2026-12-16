@@ -27,6 +27,7 @@ layout(location = 4) flat in vec3 vGrassFoot;
 #include "Includes/terrain_grass_canopy.glsl"
 #include "Includes/terrain_color_map.glsl"
 #include "Includes/terrain_wet_ground.glsl"
+#include "Includes/water_weather.glsl"
 #include "Includes/view_origin.glsl" // GE_ViewOrigin: the origin of positionRelWS in the view's own passes
 #include "TerrainGrass/grass_clump.glsl"
 
@@ -712,6 +713,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // porosity of the grass layer's material, so the base and the ground beside it stay one colour.
     // An authored RootColor is leaf, and darkens as the leaf does.
     float wetness = Light.uClimate.y;
+    if (wetness > 0.0 && Light.uRainFootprint.z > Light.uRainFootprint.x)
+        wetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.35);
     float groundPorosity = TerrainWetPorosity(tp.GrassGroundRoughness, 0.0);
     float leafWetAlbedo = mix(1.0, kGrassWetLeafAlbedoRatio, wetness * tp.WetDarkening);
     vec3 wetTerrainColor = TerrainWetAlbedo(terrainColor, wetness, groundPorosity, tp.WetDarkening);

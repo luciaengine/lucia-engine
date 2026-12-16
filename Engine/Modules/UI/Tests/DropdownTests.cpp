@@ -8,8 +8,6 @@
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/EnumField.h"
 #include "UI/Controls/Label.h"
-#include "UI/Controls/ScrollView.h"
-#include "UI/Controls/Scrollbar.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/Internal/DropdownAccess.h"

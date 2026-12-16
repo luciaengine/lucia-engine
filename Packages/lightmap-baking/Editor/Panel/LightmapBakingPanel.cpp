@@ -141,8 +141,10 @@ LightmapBakingPanel::LightmapBakingPanel() : DockPanel("Lighting Bake")
     m_Samples=AddInt(*quality,"LightmapSamples","GI samples",256,4096);
     m_Bounces=AddInt(*quality,"LightmapBounces","Light bounces",2,16);
     m_Denoise=AddToggle(*quality,"LightmapDenoise","Denoise",true);
+    m_Relightable=AddToggle(*quality,"LightmapRelightable","Relightable GI layers",false);
+    m_Relightable->SetTooltip("Separate sky, sun bounce, emissive, and punctual light circuits so baked GI can be relighted live without rebaking.");
     m_GI->SetOnValueChanged([this](bool enabled) {
-        EnableSubtree(*m_Samples,enabled); EnableSubtree(*m_Bounces,enabled); EnableSubtree(*m_Denoise,enabled);
+        EnableSubtree(*m_Samples,enabled); EnableSubtree(*m_Bounces,enabled); EnableSubtree(*m_Denoise,enabled); EnableSubtree(*m_Relightable,enabled);
     });
     m_ShadowMode=InspectorUI::AddDropdownRow(quality,"Shadows",
         {{"Overlay","Baked + live"},{"Replace","Fade to baked"},{"Only","Baked only"}},0,
@@ -163,6 +165,19 @@ LightmapBakingPanel::LightmapBakingPanel() : DockPanel("Lighting Bake")
     InspectorUI::AddFieldContainer(environmentRow)->AddChild(std::move(environment));
     m_EnvironmentIntensity=AddFloat(*advanced,"LightmapEnvironmentIntensity","Image intensity",1,10000);
     AddLabel(*advanced,"The scene sky is not captured automatically. Add ambient light or a panorama to include it in the bake.");
+
+    auto relightContainer=std::make_unique<UIElement>();
+    m_RelightSection=relightContainer.get();
+    auto* relight=AddSection(*relightContainer,"Live Relight");
+    m_RelightSky=AddFloat(*relight,"LightmapRelightSky","Sky intensity",1.0f,10.0f);
+    m_RelightSun=AddFloat(*relight,"LightmapRelightSun","Sun bounce",1.0f,10.0f);
+    m_RelightEmissive=AddFloat(*relight,"LightmapRelightEmissive","Emissive",1.0f,10.0f);
+    m_RelightCircuits=AddFloat(*relight,"LightmapRelightCircuits","Bounce circuits",1.0f,10.0f);
+    auto* relightActions=InspectorUI::AddRow(relight);
+    m_ApplyRelight=AddButton(*relightActions,"LightmapApplyRelight","Apply relight",[this] { ApplyRelight(); });
+    m_RelightSection->Style().Set(Style::Display,DisplayMode::None);
+    content->AddChild(std::move(relightContainer));
+
     scroll->AddContent(std::move(content)); AddChild(std::move(scroll));
 
     auto footer=std::make_unique<UIElement>(); footer->AddClass("inspector-bottom");
@@ -284,7 +299,8 @@ void LightmapBakingPanel::StartBake()
     json request{{"receivers",m_Receivers},{"occluders",m_AllOccluders->GetValue()?SceneOccluders():m_Occluders},
         {"lightEntity",primary->SortId},{"resolution",std::stoi(m_Resolution->GetSelectedValue())},
         {"giSamples",m_GI->GetValue()?m_Samples->GetValue():0},{"bounces",m_Bounces->GetValue()},
-        {"denoise",m_Denoise->GetValue()},{"shadowSamples",m_ShadowSamples->GetValue()},
+        {"denoise",m_Denoise->GetValue()},{"relightable",m_GI->GetValue() && m_Relightable->GetValue()},
+        {"shadowSamples",m_ShadowSamples->GetValue()},
         {"shadowMode",m_ShadowMode->GetSelectedValue()},{"fadeStart",m_FadeStart->GetValue()},{"fadeEnd",m_FadeEnd->GetValue()},
         {"environmentRadiance",{ambient,ambient,ambient}},{"apply",true}};
     if(!m_Environment->GetValue().empty())
@@ -296,6 +312,20 @@ void LightmapBakingPanel::StartBake()
     if(result.contains("error")) ShowMessage(result["error"].get<std::string>(),true);
     else { m_LastResult.clear(); ShowMessage("Baking lighting. You can keep working; changing bake inputs prevents automatic assignment."); }
     m_NextRefresh={}; Update();
+}
+
+void LightmapBakingPanel::ApplyRelight()
+{
+    if(!m_Service || (m_CanBake && !m_CanBake())) { ShowMessage("Stop playback before relighting baked lightmaps.",true); return; }
+    const json request{
+        {"skyScale",m_RelightSky->GetValue()},
+        {"sunScale",m_RelightSun->GetValue()},
+        {"emissiveScale",m_RelightEmissive->GetValue()},
+        {"circuitScale",m_RelightCircuits->GetValue()},
+    };
+    const auto result=m_Service->Relight(request);
+    if(result.contains("error")) ShowMessage(result["error"].get<std::string>(),true);
+    else ShowMessage("Relighted "+std::to_string(result.value("relighted",0u))+" baked lightmaps without rebaking.");
 }
 
 void LightmapBakingPanel::Update()
@@ -320,8 +350,11 @@ void LightmapBakingPanel::Update()
         m_ControlsEnabled=!busy && editing;
         EnableSubtree(*m_Settings,m_ControlsEnabled);
         const bool gi=m_ControlsEnabled && m_GI->GetValue();
-        EnableSubtree(*m_Samples,gi); EnableSubtree(*m_Bounces,gi); EnableSubtree(*m_Denoise,gi);
+        EnableSubtree(*m_Samples,gi); EnableSubtree(*m_Bounces,gi); EnableSubtree(*m_Denoise,gi); EnableSubtree(*m_Relightable,gi);
     }
+    const bool canRelight = !busy && editing && m_Service->HasRelightableBake();
+    m_RelightSection->Style().Set(Style::Display,canRelight?DisplayMode::Flex:DisplayMode::None);
+    m_ApplyRelight->SetEnabled(canRelight);
     m_Bake->SetEnabled(!busy && editing && !m_Receivers.empty() && light);
     m_Cancel->SetEnabled(busy && !cancelling);
     m_LightLabel->SetText(light && world?"Directional light: "+EntityName(*world,light->SortId):"No active directional light. Add one to the scene.");

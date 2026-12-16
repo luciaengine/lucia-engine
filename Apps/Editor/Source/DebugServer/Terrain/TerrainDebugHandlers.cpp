@@ -32,7 +32,6 @@
 #include "TerrainECS/SurfaceHeightQuery.h"
 #include "TerrainECS/TerrainPageFeature.h"
 #include "TerrainECS/TerrainPages.h"
-#include "TerrainECS/TerrainPageFeature.h"
 #include "TerrainECS/TerrainRenderFeature.h"
 #include "TerrainECS/TerrainRenderPublication.h"
 #include "TerrainECS/TerrainService.h"

@@ -359,6 +359,8 @@ class DDGIProbeFeature final : public IRenderFeature
                                              Rendering::RenderGraph::RGTexture sourceColor,
                                              uint32_t viewId,
                                              uint32_t renderWidth, uint32_t renderHeight);
+    // Requests the resolve and active Contact GI pipelines ahead of their first record.
+    void RequestGlossyResolvePipelinesAhead();
 
     bool IsContactGIActive() const
     {
@@ -453,6 +455,7 @@ class DDGIProbeFeature final : public IRenderFeature
         bool LoadAttempted = false;
     };
     bool LoadKernel(const char* shaderPkgPath, KernelPipeline& out, const char* debugName);
+    bool EnsureContactGICopyPipeline();
     void LoadKernelsIfNeeded();
 
     // One probe grid's full GPU-side state — everything M2-M4 originally

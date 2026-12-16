@@ -6,7 +6,6 @@
 #include "Mathematics/Easing.h"
 #include "Mathematics/Interpolation.h"
 
-#include <limits>
 
 using namespace GameEngine::Math;
 

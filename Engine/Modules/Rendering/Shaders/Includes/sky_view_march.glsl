@@ -28,11 +28,13 @@ vec3 GE_SkySourceInScatter(vec3 rayDir, vec3 upP, float r, float h, vec3 sigmaS_
     return (single + (sigmaS_Ray + sigmaS_Mie) * msSample) * srcRadiance;
 }
 
-// The radiance that reaches camPos along rayDir from the sun and the moon. A source takes part
-// only while its flag is set; a ray that misses the atmosphere returns 0.
-vec3 GE_SkyViewMarch(vec3 camPos, vec3 rayDir,
-                     bool sunActive, vec3 sunDir, vec3 sunRadiance,
-                     bool moonActive, vec3 moonDir, vec3 moonRadiance)
+// The radiance that reaches camPos along rayDir from the sun and the moon using `numSteps`
+// quadratic march steps. A source takes part only while its flag is set; a ray that misses the
+// atmosphere returns 0.
+vec3 GE_SkyViewMarchSteps(vec3 camPos, vec3 rayDir,
+                          bool sunActive, vec3 sunDir, vec3 sunRadiance,
+                          bool moonActive, vec3 moonDir, vec3 moonRadiance,
+                          int numSteps)
 {
     vec3 planetCenter = uAtmos.planetCenter;
     float t0, t1;
@@ -52,16 +54,16 @@ vec3 GE_SkyViewMarch(vec3 camPos, vec3 rayDir,
     // Steps grow quadratically along the ray (Hillaire 2020's variable sample distribution): short
     // where the ray leaves the camera through the dense aerosol near the ground, long in the thin air
     // above. Even steps put a low ray's whole first kilometres of haze into one step.
-    const int kNumSteps = 64;
+    int steps = clamp(numSteps, 8, 64);
     float span = tEnd - tStart;
 
     vec3 accumScattering = vec3(0.0);
     vec3 accumTransmittance = vec3(1.0);
 
-    for (int i = 0; i < kNumSteps; i++)
+    for (int i = 0; i < steps; i++)
     {
-        float u0 = float(i) / float(kNumSteps);
-        float u1 = float(i + 1) / float(kNumSteps);
+        float u0 = float(i) / float(steps);
+        float u1 = float(i + 1) / float(steps);
         float s0 = tStart + span * u0 * u0;
         float dt = span * (u1 * u1 - u0 * u0);
         float t = s0 + 0.5 * dt;
@@ -94,6 +96,14 @@ vec3 GE_SkyViewMarch(vec3 camPos, vec3 rayDir,
         accumTransmittance *= stepTrans;
     }
     return accumScattering;
+}
+
+vec3 GE_SkyViewMarch(vec3 camPos, vec3 rayDir,
+                     bool sunActive, vec3 sunDir, vec3 sunRadiance,
+                     bool moonActive, vec3 moonDir, vec3 moonRadiance)
+{
+    return GE_SkyViewMarchSteps(camPos, rayDir, sunActive, sunDir, sunRadiance,
+                                moonActive, moonDir, moonRadiance, 64);
 }
 
 #endif

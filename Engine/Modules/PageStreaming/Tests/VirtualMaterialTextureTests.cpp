@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 using namespace GameEngine;
@@ -428,4 +430,110 @@ TEST(VirtualMaterialResidencyTest, PackFrameTableWordsAndCancelPendingUploadBeha
     EXPECT_TRUE(std::equal(soloB.begin(), soloB.end(), frameWords.begin()));
     EXPECT_TRUE(std::equal(soloA.begin(), soloA.end(),
                            frameWords.begin() + static_cast<std::ptrdiff_t>(ranges[1].FirstWord)));
+}
+
+TEST(VirtualMaterialResidencyTest, PackFrameTableWordsWithDirectoryResolvesSortedBundleOffsets)
+{
+    const VirtualMaterialEncoding encoding = VirtualMaterialEncoding::Rgba8;
+    CookedVirtualMaterialBundle cookedHigh;
+    CookedVirtualMaterialBundle cookedLow;
+    std::string err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(MakePatternInput(42u, 256u, 256u, encoding), cookedHigh, err))
+        << err;
+    ASSERT_TRUE(CookVirtualMaterialBundle(MakePatternInput(7u, 256u, 256u, encoding), cookedLow, err))
+        << err;
+
+    VirtualMaterialPoolBudget budget;
+    budget.Encoding = encoding;
+    budget.MaterialTextureBudgetBytes = 32ull * 1024ull * 1024ull;
+    budget.ProfileLayerCap = 8u;
+    budget.MinUsableLayers = 2u;
+    budget.FramesInFlight = 2u;
+
+    VirtualMaterialResidencyManager manager(budget);
+    ASSERT_TRUE(manager.AdmitBundle(cookedHigh.Header));
+    ASSERT_TRUE(manager.AdmitBundle(cookedLow.Header));
+    ASSERT_TRUE(manager.MarkTailResident(42u, 11u));
+    ASSERT_TRUE(manager.MarkTailResident(7u, 12u));
+    manager.EndFramePublish(1u);
+
+    std::vector<uint32> words;
+    std::vector<VirtualMaterialPackedBundleRange> ranges;
+    ASSERT_TRUE(manager.PageTables().PackFrameTableWordsWithDirectory(words, ranges, 1u));
+    ASSERT_EQ(2u, ranges.size());
+    EXPECT_EQ(7u, ranges[0].BundleId);
+    EXPECT_EQ(42u, ranges[1].BundleId);
+
+    ASSERT_GE(words.size(), 6u);
+    EXPECT_EQ(kVirtualMaterialDirectoryMagic, words[0]);
+    EXPECT_EQ(2u, words[1]);
+    EXPECT_EQ(7u, words[2]);
+    EXPECT_EQ(ranges[0].FirstWord, words[3]);
+    EXPECT_EQ(42u, words[4]);
+    EXPECT_EQ(ranges[1].FirstWord, words[5]);
+    EXPECT_EQ(6u, ranges[0].FirstWord);
+
+    std::vector<uint32> soloLow;
+    std::vector<uint32> soloHigh;
+    ASSERT_TRUE(manager.PageTables().PackBundleTableWords(7u, soloLow, 1u));
+    ASSERT_TRUE(manager.PageTables().PackBundleTableWords(42u, soloHigh, 1u));
+    EXPECT_TRUE(std::equal(soloLow.begin(), soloLow.end(),
+                           words.begin() + static_cast<std::ptrdiff_t>(ranges[0].FirstWord)));
+    EXPECT_TRUE(std::equal(soloHigh.begin(), soloHigh.end(),
+                           words.begin() + static_cast<std::ptrdiff_t>(ranges[1].FirstWord)));
+}
+
+TEST(VirtualMaterialCookerTest, FileBackedBundleHeaderAndPagePayloadStreamAndRejectCorruption)
+{
+    CookedVirtualMaterialBundle cooked;
+    std::string err;
+    ASSERT_TRUE(
+        CookVirtualMaterialBundle(MakePatternInput(19u, 300u, 190u, VirtualMaterialEncoding::Rgba8),
+                                  cooked, err))
+        << err;
+    const std::vector<uint8> serialized = SerializeVirtualMaterialBundle(cooked);
+
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "ge_vmt_file_stream_test";
+    std::filesystem::create_directories(tempDir);
+    const std::filesystem::path bundlePath = tempDir / "bundle19.vmt";
+    {
+        std::ofstream out(bundlePath, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(out.is_open());
+        out.write(reinterpret_cast<const char*>(serialized.data()),
+                  static_cast<std::streamsize>(serialized.size()));
+    }
+
+    VirtualMaterialBundleHeader diskHeader{};
+    ASSERT_TRUE(ReadVirtualMaterialBundleHeaderFromFile(bundlePath, diskHeader, err)) << err;
+    EXPECT_EQ(19u, diskHeader.BundleId);
+    EXPECT_EQ(cooked.Header.Directory.size(), diskHeader.Directory.size());
+
+    std::vector<uint8> diskPayload;
+    ASSERT_TRUE(ReadVirtualMaterialPagePayloadFromFile(bundlePath, diskHeader, 0u, 0u, 0u,
+                                                       diskPayload, err))
+        << err;
+
+    VirtualMaterialBundleHeader memHeader{};
+    ASSERT_TRUE(ReadVirtualMaterialBundleHeader(serialized, memHeader, err)) << err;
+    std::vector<uint8> memPayload;
+    ASSERT_TRUE(ReadVirtualMaterialPagePayload(serialized, memHeader, 0u, 0u, 0u, memPayload, err))
+        << err;
+    EXPECT_EQ(memPayload, diskPayload);
+
+    // Corrupt one payload byte on disk and verify FNV-1a hash mismatch rejects it cleanly.
+    const VirtualMaterialPageEntry* pageEntry = diskHeader.FindPage(0u, 0u, 0u);
+    ASSERT_NE(nullptr, pageEntry);
+    {
+        std::fstream corrupt(bundlePath, std::ios::binary | std::ios::in | std::ios::out);
+        ASSERT_TRUE(corrupt.is_open());
+        corrupt.seekp(static_cast<std::streamoff>(pageEntry->ByteOffset));
+        char badByte = static_cast<char>(diskPayload[0] ^ 0x5Au);
+        corrupt.write(&badByte, 1);
+    }
+    EXPECT_FALSE(
+        ReadVirtualMaterialPagePayloadFromFile(bundlePath, diskHeader, 0u, 0u, 0u, diskPayload, err));
+
+    std::error_code removeErr;
+    std::filesystem::remove_all(tempDir, removeErr);
 }

@@ -584,6 +584,7 @@ std::string ImportedMeshMaterialName(MaterialAlphaMode alphaMode)
     switch (alphaMode)
     {
     case MaterialAlphaMode::Mask: return "engine-default-pbr-mask";
+    case MaterialAlphaMode::AlphaHash: return "engine-default-pbr-mask";
     case MaterialAlphaMode::Blend: return "engine-default-pbr-blend";
     case MaterialAlphaMode::Opaque: break;
     }

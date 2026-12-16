@@ -19,6 +19,8 @@ public:
     ~LightmapBakeService();
     nlohmann::json Start(const nlohmann::json& parameters);
     nlohmann::json Poll();
+    nlohmann::json Relight(const nlohmann::json& parameters);
+    bool HasRelightableBake() const;
     void Cancel();
     void InvalidateScene();
     void Shutdown();

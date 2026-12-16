@@ -226,6 +226,59 @@ bool ExtractArrayDataView(JSContext* ctx, JSValueConst val, size_t elemOffsetArg
     return ok;
 }
 
+template <typename T>
+bool ExtractNumericValues(JSContext* ctx, JSValueConst val, size_t elemOffsetArg, size_t elemLengthArg,
+                          bool hasElemLength, std::vector<T>& out)
+{
+    out.clear();
+    std::vector<uint8_t> tmp;
+    const uint8_t* ptr = nullptr;
+    size_t bytes = 0;
+    if (ExtractArrayDataView(ctx, val, elemOffsetArg, elemLengthArg, hasElemLength, tmp, ptr, bytes) && ptr &&
+        bytes >= sizeof(T))
+    {
+        const size_t count = bytes / sizeof(T);
+        out.resize(count);
+        std::memcpy(out.data(), ptr, count * sizeof(T));
+        return true;
+    }
+    if (JS_IsArrayCtx(ctx, val))
+    {
+        JSValue lv = JS_GetPropertyStr(ctx, val, "length");
+        uint32_t n = 0;
+        JS_ToUint32(ctx, &n, lv);
+        JS_FreeValue(ctx, lv);
+        const size_t s = std::min<size_t>(elemOffsetArg, n);
+        const size_t cnt = hasElemLength ? std::min(elemLengthArg, n - s) : (n - s);
+        out.resize(cnt);
+        for (size_t i = 0; i < cnt; ++i)
+        {
+            JSValue el = JS_GetPropertyUint32(ctx, val, static_cast<uint32_t>(s + i));
+            if constexpr (std::is_same_v<T, float>)
+            {
+                double d = 0.0;
+                JS_ToFloat64(ctx, &d, el);
+                out[i] = static_cast<float>(d);
+            }
+            else if constexpr (std::is_same_v<T, uint32_t>)
+            {
+                uint32_t u = 0;
+                JS_ToUint32(ctx, &u, el);
+                out[i] = u;
+            }
+            else
+            {
+                int32_t iv = 0;
+                JS_ToInt32(ctx, &iv, el);
+                out[i] = iv;
+            }
+            JS_FreeValue(ctx, el);
+        }
+        return !out.empty();
+    }
+    return false;
+}
+
 void MapSizedInternalFormatToBaseAndType(GLenum internalFmt, GLenum& outFormat, GLenum& outType)
 {
     switch (internalFmt)
@@ -310,22 +363,72 @@ GLenum NormalizeRenderbufferFormat(uint32_t fmt)
     }
 }
 
-void ApplyUnpackPixelTransformsRgba8(std::vector<uint8_t>& rgba, uint32_t width, uint32_t height, bool flipY,
-                                     bool premulAlpha)
+size_t ComputePixelByteStride(GLenum format, GLenum type)
 {
-    const size_t rowBytes = static_cast<size_t>(width) * 4u;
-    if (rgba.size() < rowBytes * height || width == 0u || height == 0u)
-        return;
-    if (premulAlpha)
+    size_t channels = 0u;
+    switch (format)
     {
-        for (size_t i = 0; i + 3u < rgba.size(); i += 4u)
+    case GL_RED:
+    case GL_RED_INTEGER:
+    case GL_DEPTH_COMPONENT:
+    case GL_ALPHA:
+        channels = 1u;
+        break;
+    case GL_RG:
+    case GL_RG_INTEGER:
+        channels = 2u;
+        break;
+    case GL_RGB:
+    case GL_RGB_INTEGER:
+        channels = 3u;
+        break;
+    case GL_RGBA:
+    case GL_RGBA_INTEGER:
+        channels = 4u;
+        break;
+    default:
+        return 0u;
+    }
+
+    switch (NormalizeGlType(type))
+    {
+    case GL_BYTE:
+    case GL_UNSIGNED_BYTE:
+        return channels * 1u;
+    case GL_SHORT:
+    case GL_UNSIGNED_SHORT:
+    case GL_HALF_FLOAT:
+        return channels * 2u;
+    case GL_INT:
+    case GL_UNSIGNED_INT:
+    case GL_FLOAT:
+        return channels * 4u;
+    default:
+        return 0u;
+    }
+}
+
+void ApplyUnpackPixelTransforms(std::vector<uint8_t>& pixels, uint32_t width, uint32_t height, GLenum format,
+                                GLenum type, bool flipY, bool premulAlpha)
+{
+    if (pixels.empty() || width == 0u || height == 0u)
+        return;
+    const size_t pixelBytes = ComputePixelByteStride(format, type);
+    if (pixelBytes == 0u)
+        return;
+    const size_t rowBytes = static_cast<size_t>(width) * pixelBytes;
+    if (pixels.size() < rowBytes * height)
+        return;
+    if (premulAlpha && format == GL_RGBA && type == GL_UNSIGNED_BYTE)
+    {
+        for (size_t i = 0; i + 3u < pixels.size(); i += 4u)
         {
-            const uint32_t a = rgba[i + 3u];
+            const uint32_t a = pixels[i + 3u];
             if (a < 255u)
             {
-                rgba[i + 0u] = static_cast<uint8_t>((rgba[i + 0u] * a + 127u) / 255u);
-                rgba[i + 1u] = static_cast<uint8_t>((rgba[i + 1u] * a + 127u) / 255u);
-                rgba[i + 2u] = static_cast<uint8_t>((rgba[i + 2u] * a + 127u) / 255u);
+                pixels[i + 0u] = static_cast<uint8_t>((pixels[i + 0u] * a + 127u) / 255u);
+                pixels[i + 1u] = static_cast<uint8_t>((pixels[i + 1u] * a + 127u) / 255u);
+                pixels[i + 2u] = static_cast<uint8_t>((pixels[i + 2u] * a + 127u) / 255u);
             }
         }
     }
@@ -334,8 +437,8 @@ void ApplyUnpackPixelTransformsRgba8(std::vector<uint8_t>& rgba, uint32_t width,
         std::vector<uint8_t> tmp(rowBytes);
         for (uint32_t y = 0; y < height / 2u; ++y)
         {
-            uint8_t* top = rgba.data() + static_cast<size_t>(y) * rowBytes;
-            uint8_t* bot = rgba.data() + static_cast<size_t>(height - 1u - y) * rowBytes;
+            uint8_t* top = pixels.data() + static_cast<size_t>(y) * rowBytes;
+            uint8_t* bot = pixels.data() + static_cast<size_t>(height - 1u - y) * rowBytes;
             std::memcpy(tmp.data(), top, rowBytes);
             std::memcpy(top, bot, rowBytes);
             std::memcpy(bot, tmp.data(), rowBytes);
@@ -1813,63 +1916,84 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 4u)
-            glUniform1uiv(loc, static_cast<GLsizei>(bytes / 4u), reinterpret_cast<const uint32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<uint32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && !vals.empty())
+            glUniform1uiv(loc, static_cast<GLsizei>(vals.size()), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniform2uiv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 8u)
-            glUniform2uiv(loc, static_cast<GLsizei>(bytes / 8u), reinterpret_cast<const uint32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<uint32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && vals.size() >= 2u)
+            glUniform2uiv(loc, static_cast<GLsizei>(vals.size() / 2u), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniform3uiv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 12u)
-            glUniform3uiv(loc, static_cast<GLsizei>(bytes / 12u), reinterpret_cast<const uint32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<uint32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && vals.size() >= 3u)
+            glUniform3uiv(loc, static_cast<GLsizei>(vals.size() / 3u), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniform4uiv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 16u)
-            glUniform4uiv(loc, static_cast<GLsizei>(bytes / 16u), reinterpret_cast<const uint32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<uint32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && vals.size() >= 4u)
+            glUniform4uiv(loc, static_cast<GLsizei>(vals.size() / 4u), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniform2iv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 8u)
-            glUniform2iv(loc, static_cast<GLsizei>(bytes / 8u), reinterpret_cast<const int32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<int32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && vals.size() >= 2u)
+            glUniform2iv(loc, static_cast<GLsizei>(vals.size() / 2u), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniform3iv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 12u)
-            glUniform3iv(loc, static_cast<GLsizei>(bytes / 12u), reinterpret_cast<const int32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<int32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && vals.size() >= 3u)
+            glUniform3iv(loc, static_cast<GLsizei>(vals.size() / 3u), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniform4iv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
         GL2_SELF();
         const GLint loc = argc >= 2 ? ExtractUniformLoc(ctx, argv[0]) : -1;
         if (loc < 0) return JS_UNDEFINED;
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[1], 0, 0, false, tmp, ptr, bytes) && ptr && bytes >= 16u)
-            glUniform4iv(loc, static_cast<GLsizei>(bytes / 16u), reinterpret_cast<const int32_t*>(ptr));
+        size_t off = 0, len = 0; bool hasLen = false;
+        if (argc >= 3) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[2]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+        if (argc >= 4 && !JS_IsUndefined(argv[3])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[3]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
+        std::vector<int32_t> vals;
+        if (ExtractNumericValues(ctx, argv[1], off, len, hasLen, vals) && vals.size() >= 4u)
+            glUniform4iv(loc, static_cast<GLsizei>(vals.size() / 4u), vals.data());
         return JS_UNDEFINED;
     }, 2);
     addFn("uniformMatrix2fv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
@@ -1880,9 +2004,9 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         size_t off = 0, len = 0; bool hasLen = false;
         if (argc >= 4) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[3]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
         if (argc >= 5 && !JS_IsUndefined(argv[4])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[4]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[2], off, len, hasLen, tmp, ptr, bytes) && ptr && bytes >= 16u)
-            glUniformMatrix2fv(loc, static_cast<GLsizei>(bytes / 16u), tr ? GL_TRUE : GL_FALSE, reinterpret_cast<const float*>(ptr));
+        std::vector<float> vals;
+        if (ExtractNumericValues(ctx, argv[2], off, len, hasLen, vals) && vals.size() >= 4u)
+            glUniformMatrix2fv(loc, static_cast<GLsizei>(vals.size() / 4u), tr ? GL_TRUE : GL_FALSE, vals.data());
         return JS_UNDEFINED;
     }, 3);
     addFn("uniformMatrix3fv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
@@ -1893,9 +2017,9 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         size_t off = 0, len = 0; bool hasLen = false;
         if (argc >= 4) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[3]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
         if (argc >= 5 && !JS_IsUndefined(argv[4])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[4]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[2], off, len, hasLen, tmp, ptr, bytes) && ptr && bytes >= 36u)
-            glUniformMatrix3fv(loc, static_cast<GLsizei>(bytes / 36u), tr ? GL_TRUE : GL_FALSE, reinterpret_cast<const float*>(ptr));
+        std::vector<float> vals;
+        if (ExtractNumericValues(ctx, argv[2], off, len, hasLen, vals) && vals.size() >= 9u)
+            glUniformMatrix3fv(loc, static_cast<GLsizei>(vals.size() / 9u), tr ? GL_TRUE : GL_FALSE, vals.data());
         return JS_UNDEFINED;
     }, 3);
     addFn("uniformMatrix4fv", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
@@ -1906,9 +2030,9 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         size_t off = 0, len = 0; bool hasLen = false;
         if (argc >= 4) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[3]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
         if (argc >= 5 && !JS_IsUndefined(argv[4])) { int64_t l = 0; JS_ToInt64(ctx, &l, argv[4]); len = static_cast<size_t>(std::max<int64_t>(0, l)); hasLen = true; }
-        std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-        if (ExtractArrayDataView(ctx, argv[2], off, len, hasLen, tmp, ptr, bytes) && ptr && bytes >= 64u)
-            glUniformMatrix4fv(loc, static_cast<GLsizei>(bytes / 64u), tr ? GL_TRUE : GL_FALSE, reinterpret_cast<const float*>(ptr));
+        std::vector<float> vals;
+        if (ExtractNumericValues(ctx, argv[2], off, len, hasLen, vals) && vals.size() >= 16u)
+            glUniformMatrix4fv(loc, static_cast<GLsizei>(vals.size() / 16u), tr ? GL_TRUE : GL_FALSE, vals.data());
         return JS_UNDEFINED;
     }, 3);
 
@@ -2094,8 +2218,8 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
                 std::vector<uint8_t> pixels; const uint8_t* ptr = nullptr; size_t bytes = 0;
                 ExtractArrayDataView(ctx, pxVal, 0, 0, false, pixels, ptr, bytes);
                 JS_FreeValue(ctx, pxVal);
-                if (!pixels.empty() && w > 0 && h > 0 && format == GL_RGBA && type == GL_UNSIGNED_BYTE)
-                    ApplyUnpackPixelTransformsRgba8(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
+                if (!pixels.empty() && w > 0 && h > 0)
+                    ApplyUnpackPixelTransforms(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), format, type, self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
                 glTexImage2D(target, level, static_cast<GLint>(internalFmt), w, h, 0, format, NormalizeGlType(type), pixels.empty() ? nullptr : pixels.data());
             }
             return JS_UNDEFINED;
@@ -2108,8 +2232,8 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         std::vector<uint8_t> pixels; const uint8_t* ptr = nullptr; size_t bytes = 0;
         if (argc >= 9 && !JS_IsNull(argv[8]) && !JS_IsUndefined(argv[8])) {
             ExtractArrayDataView(ctx, argv[8], srcOffset, 0, false, pixels, ptr, bytes);
-            if (!pixels.empty() && w > 0 && h > 0 && format == GL_RGBA && type == GL_UNSIGNED_BYTE)
-                ApplyUnpackPixelTransformsRgba8(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
+            if (!pixels.empty() && w > 0 && h > 0)
+                ApplyUnpackPixelTransforms(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), format, type, self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
         }
         glTexImage2D(target, level, static_cast<GLint>(internalFmt), w, h, border, format, NormalizeGlType(type), ptr ? pixels.data() : nullptr);
         return JS_UNDEFINED;
@@ -2138,8 +2262,8 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
                 std::vector<uint8_t> pixels; const uint8_t* ptr = nullptr; size_t bytes = 0;
                 ExtractArrayDataView(ctx, pxVal, 0, 0, false, pixels, ptr, bytes);
                 JS_FreeValue(ctx, pxVal);
-                if (!pixels.empty() && w > 0 && h > 0 && format == GL_RGBA && type == GL_UNSIGNED_BYTE)
-                    ApplyUnpackPixelTransformsRgba8(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
+                if (!pixels.empty() && w > 0 && h > 0)
+                    ApplyUnpackPixelTransforms(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), format, type, self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
                 if (!pixels.empty() && w > 0 && h > 0)
                     glTexSubImage2D(target, level, xoff, yoff, w, h, format, NormalizeGlType(type), pixels.data());
             }
@@ -2151,8 +2275,8 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         if (argc >= 10) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[9]); srcOffset = static_cast<size_t>(std::max<int64_t>(0, o)); }
         std::vector<uint8_t> pixels; const uint8_t* ptr = nullptr; size_t bytes = 0;
         if (argc >= 9 && ExtractArrayDataView(ctx, argv[8], srcOffset, 0, false, pixels, ptr, bytes) && ptr) {
-            if (w > 0 && h > 0 && format == GL_RGBA && type == GL_UNSIGNED_BYTE)
-                ApplyUnpackPixelTransformsRgba8(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
+            if (w > 0 && h > 0)
+                ApplyUnpackPixelTransforms(pixels, static_cast<uint32_t>(w), static_cast<uint32_t>(h), format, type, self->m_UnpackFlipY, self->m_UnpackPremultiplyAlpha);
             glTexSubImage2D(target, level, xoff, yoff, w, h, format, NormalizeGlType(type), pixels.data());
         }
         return JS_UNDEFINED;
@@ -2328,9 +2452,11 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         GL2_SELF();
         if (argc >= 3) {
             uint32_t buf = GL_COLOR; int32_t db = 0; JS_ToUint32(ctx, &buf, argv[0]); JS_ToInt32(ctx, &db, argv[1]);
-            std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-            if (ExtractArrayDataView(ctx, argv[2], 0, 0, false, tmp, ptr, bytes) && ptr)
-                glClearBufferfv(buf, db, reinterpret_cast<const float*>(ptr));
+            size_t off = 0;
+            if (argc >= 4) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[3]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+            std::vector<float> vals;
+            if (ExtractNumericValues(ctx, argv[2], off, 0, false, vals) && !vals.empty())
+                glClearBufferfv(buf, db, vals.data());
             self->MarkDirtyIfDefaultDrawFbo();
         }
         return JS_UNDEFINED;
@@ -2339,9 +2465,11 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         GL2_SELF();
         if (argc >= 3) {
             uint32_t buf = GL_COLOR; int32_t db = 0; JS_ToUint32(ctx, &buf, argv[0]); JS_ToInt32(ctx, &db, argv[1]);
-            std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-            if (ExtractArrayDataView(ctx, argv[2], 0, 0, false, tmp, ptr, bytes) && ptr)
-                glClearBufferuiv(buf, db, reinterpret_cast<const uint32_t*>(ptr));
+            size_t off = 0;
+            if (argc >= 4) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[3]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+            std::vector<uint32_t> vals;
+            if (ExtractNumericValues(ctx, argv[2], off, 0, false, vals) && !vals.empty())
+                glClearBufferuiv(buf, db, vals.data());
         }
         return JS_UNDEFINED;
     }, 3);
@@ -2349,9 +2477,11 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
         GL2_SELF();
         if (argc >= 3) {
             uint32_t buf = GL_COLOR; int32_t db = 0; JS_ToUint32(ctx, &buf, argv[0]); JS_ToInt32(ctx, &db, argv[1]);
-            std::vector<uint8_t> tmp; const uint8_t* ptr = nullptr; size_t bytes = 0;
-            if (ExtractArrayDataView(ctx, argv[2], 0, 0, false, tmp, ptr, bytes) && ptr)
-                glClearBufferiv(buf, db, reinterpret_cast<const int32_t*>(ptr));
+            size_t off = 0;
+            if (argc >= 4) { int64_t o = 0; JS_ToInt64(ctx, &o, argv[3]); off = static_cast<size_t>(std::max<int64_t>(0, o)); }
+            std::vector<int32_t> vals;
+            if (ExtractNumericValues(ctx, argv[2], off, 0, false, vals) && !vals.empty())
+                glClearBufferiv(buf, db, vals.data());
         }
         return JS_UNDEFINED;
     }, 3);
@@ -2491,6 +2621,25 @@ JSValue NativeWebGL2Context::JsCreateWebGL2Context(JSContext* ctx, JSValueConst 
     addFn("deleteSampler", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue { GL2_SELF(); if (argc >= 1) { GLuint id = ExtractGlId(ctx, argv[0]); if (id) glDeleteSamplers(1, &id); } return JS_UNDEFINED; }, 1);
     addFn("bindSampler", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue { GL2_SELF(); if (argc >= 2) { uint32_t u = 0; JS_ToUint32(ctx, &u, argv[0]); glBindSampler(u, ExtractGlId(ctx, argv[1])); } return JS_UNDEFINED; }, 2);
     addFn("samplerParameteri", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue { GL2_SELF(); if (argc >= 3) { uint32_t p = 0; int32_t v = 0; JS_ToUint32(ctx, &p, argv[1]); JS_ToInt32(ctx, &v, argv[2]); glSamplerParameteri(ExtractGlId(ctx, argv[0]), p, v); } return JS_UNDEFINED; }, 3);
+    addFn("samplerParameterf", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue { GL2_SELF(); if (argc >= 3) { uint32_t p = 0; double v = 0.0; JS_ToUint32(ctx, &p, argv[1]); JS_ToFloat64(ctx, &v, argv[2]); glSamplerParameterf(ExtractGlId(ctx, argv[0]), p, static_cast<GLfloat>(v)); } return JS_UNDEFINED; }, 3);
+    addFn("getInternalformatParameter", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        GL2_SELF();
+        if (argc < 3) return JS_NULL;
+        uint32_t pname = 0;
+        JS_ToUint32(ctx, &pname, argv[2]);
+        if (pname == GL_SAMPLES) {
+            GLint maxSamples = 4;
+            glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+            std::vector<int32_t> counts;
+            for (int32_t s = std::max<int32_t>(1, maxSamples); s >= 1; s /= 2)
+                counts.push_back(s);
+            JSValue arr = JS_NewArray(ctx);
+            for (uint32_t i = 0; i < static_cast<uint32_t>(counts.size()); ++i)
+                JS_SetPropertyUint32(ctx, arr, i, JS_NewInt32(ctx, counts[i]));
+            return arr;
+        }
+        return JS_NULL;
+    }, 3);
     addFn("createQuery", [](JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue { GL2_SELF(); GLuint id = 0; glGenQueries(1, &id); return MakeGlHandle(ctx, id); }, 0);
     addFn("deleteQuery", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue { GL2_SELF(); if (argc >= 1) { GLuint id = ExtractGlId(ctx, argv[0]); if (id) glDeleteQueries(1, &id); } return JS_UNDEFINED; }, 1);
     addFn("beginQuery", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue { GL2_SELF(); if (argc >= 2) { uint32_t t = 0; JS_ToUint32(ctx, &t, argv[0]); glBeginQuery(t, ExtractGlId(ctx, argv[1])); } return JS_UNDEFINED; }, 2);

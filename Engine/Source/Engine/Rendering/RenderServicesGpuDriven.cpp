@@ -52,9 +52,7 @@
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/GPUInstanceWorldKey.h"
 #include "Rendering/Materials/MaterialHelper.h"
-#include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/Shader/ShaderReflection.h"
-#include "Rendering/Common/Utils.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/Utils/BufferHelpers.h"
@@ -573,8 +571,9 @@ void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
     if (!sceneAS)
         return;
     if (!m_PathTracing)
-        m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get());
-    m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch());
+        m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get(), &GetMeshGPURegistry());
+    m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch(), &Materials(),
+                            m_SkinPaletteAtlas.GetBuffer(), m_SkinPaletteAtlas.GetBufferBytes());
 }
 
 void RenderServices::ResetPathTracingAccumulation()

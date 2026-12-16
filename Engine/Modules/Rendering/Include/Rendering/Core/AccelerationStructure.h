@@ -78,6 +78,8 @@ static_assert(sizeof(TlasInstanceData) == 64,
 // each value against its own enum. Facing cull is disabled for shadow occlusion
 // rays — a caster occludes regardless of winding.
 constexpr uint32_t kTlasInstanceFlagTriangleFacingCullDisable = 0x1;
+constexpr uint32_t kTlasInstanceFlagForceOpaque = 0x4;
+constexpr uint32_t kTlasInstanceFlagForceNonOpaque = 0x8;
 
 // Minimal acceleration-structure backend shared by every ray-query consumer
 // (the DirectionalShadowMode::RayTraced shadow-mask lane, GI probe tracing).

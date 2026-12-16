@@ -1,6 +1,7 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <tuple>
 
@@ -192,17 +193,18 @@ void VirtualShadowPageCache::RefreshDeformed(std::span<VirtualShadowPageWork> ro
         double Staleness;
     };
     std::vector<Candidate> deformed;
-    for (std::size_t index = 0; index < rows.size(); ++index)
+    std::array<uint32_t, 8> levelRanks{};
+    for (auto& row : rows)
     {
-        auto& row = rows[index];
         if (row.Tile == kUnmappedShadowPage || row.NeedsRender || !m_Tiles[row.Tile].Deformed)
             continue;
         // The clip level of a sun page and the mip of a local page both grow with the texel size.
         const uint32_t level = row.Page.Family == VirtualShadowLight::Directional ? row.Page.Projection : row.Page.Mip;
+        const uint32_t rank = levelRanks[std::min<uint32_t>(level, static_cast<uint32_t>(levelRanks.size() - 1))]++;
         const uint64_t age = frame - std::min(frame, m_Tiles[row.Tile].RenderFrame);
-        // Rows come nearest first, so a page later in the order may wait longer.
+        // Rows at each level come nearest first, so promoting coarse fallback pages never delays finer levels.
         const double limit = static_cast<double>(kVirtualShadowDeformedMaxAgeFrames << std::min(level, 16u)) *
-                             (1.0 + static_cast<double>(index) / kVirtualShadowDeformedRefreshRowScale);
+                             (1.0 + static_cast<double>(rank) / kVirtualShadowDeformedRefreshRowScale);
         deformed.push_back({&row, static_cast<double>(age) / limit});
     }
     const auto count = std::min<std::size_t>(

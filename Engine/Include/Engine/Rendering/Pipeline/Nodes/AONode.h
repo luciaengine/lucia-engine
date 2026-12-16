@@ -8,11 +8,18 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
+#include "Rendering/RayTracing/RTAOSettings.h"
 
 #include <array>
 #include <memory>
 #include <string>
 #include <unordered_map>
+
+namespace GameEngine::Engine::Renderer
+{
+class RenderServices;
+struct PostProcessSettings;
+}
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
@@ -24,12 +31,17 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 class AONode final : public IRenderPipelineNode
 {
   public:
+    ~AONode() override;
     const char* GetTypeName() const override { return "AmbientOcclusion"; }
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
     // Asks for the pipelines of the stages that DeclareForView dispatches, for a view with AO active.
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
+
+    static Rendering::EffectiveAOMode SelectMode(const PostProcessSettings& settings,
+                                                 const Rendering::IDevice* device);
+    bool HasRtaoPipeline() const { return m_RtaoPipeline.IsValid(); }
 
   private:
     void LoadShaders(Rendering::IDevice* device);
@@ -85,6 +97,10 @@ class AONode final : public IRenderPipelineNode
     bool m_Temporal = true;
     bool m_LoadAttempted = false;
     std::array<Shader, StageCount> m_Shaders{};
+    Rendering::ComputePipelineId m_RtaoPipeline{};
+    Rendering::DescriptorSetDesc m_RtaoSet0{.debugName = "RTAO.Set0", .transient = true};
+    Rendering::TlasSlotHandle m_RtaoTlasSlot{};
+    RenderServices* m_RtaoServices = nullptr;
     std::unordered_map<uint32_t, ViewState> m_Views;
     Rendering::SamplerHandle m_Sampler{};
 };

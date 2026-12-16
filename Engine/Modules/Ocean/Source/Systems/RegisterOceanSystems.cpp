@@ -1,6 +1,7 @@
 #include "Ocean/Systems/RegisterOceanSystems.h"
 #include "Ocean/Systems/OceanExtractionSystem.h"
 #include "Ocean/Systems/OceanBuoyancySystem.h"
+#include "Ocean/Systems/WaterRippleSystem.h"
 #include "Ocean/OceanRenderNode.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -32,6 +33,8 @@ void AddOceanSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
     // the edge that puts buoyancy before the step it feeds, never concurrent with it.
     builder.Add<OceanBuoyancySystem>("OceanBuoyancy", ECS::SystemPhase::Extraction, 6,
                                      {"OceanExtraction"}, renderServices);
+    builder.Add<WaterRippleSystem>("WaterRipple", ECS::SystemPhase::Extraction, 2,
+                                   {"TransformHierarchy"}, renderServices);
 }
 
 void RegisterOceanPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNodeRegistry& registry)

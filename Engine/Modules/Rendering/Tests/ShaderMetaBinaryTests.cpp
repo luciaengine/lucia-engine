@@ -691,4 +691,49 @@ TEST(ShaderMetaBinaryTest, AnEmptyMetaRoundTrips)
     EXPECT_EQ(decoded.Version, empty.Version);
 }
 
+TEST(ShaderMetaBinaryTest, TryGetSet0BindingByNameMapsReflectionTypesToDescriptorTypes)
+{
+    ShaderMeta meta;
+    DescriptorSetMeta set0;
+    set0.Set = 0;
+
+    struct BindingExpectation
+    {
+        const char* Name;
+        uint32_t Binding;
+        uint32_t ReflectedType;
+        DescriptorType ExpectedType;
+    };
+    const BindingExpectation cases[] = {
+        {"uParams", 1u, ShaderMetaBindingType::kUniformBuffer, DescriptorType::UniformBuffer},
+        {"uStorage", 2u, ShaderMetaBindingType::kStorageBuffer, DescriptorType::StorageBuffer},
+        {"uSampler", 3u, ShaderMetaBindingType::kSampler, DescriptorType::Sampler},
+        {"uSampledImage", 4u, ShaderMetaBindingType::kSampledImage, DescriptorType::Texture},
+        {"uStorageImage", 5u, ShaderMetaBindingType::kStorageImage, DescriptorType::StorageImage},
+        {"uCombined", 6u, ShaderMetaBindingType::kCombinedImageSampler,
+         DescriptorType::CombinedImageSampler},
+        {"uTlas", 7u, ShaderMetaBindingType::kAccelerationStructure,
+         DescriptorType::AccelerationStructure},
+    };
+    for (const auto& entry : cases)
+    {
+        DescriptorBindingMeta bindingMeta;
+        bindingMeta.Name = entry.Name;
+        bindingMeta.Binding = entry.Binding;
+        bindingMeta.Type = entry.ReflectedType;
+        set0.Bindings.push_back(std::move(bindingMeta));
+    }
+    meta.Sets.push_back(std::move(set0));
+
+    for (const auto& entry : cases)
+    {
+        uint32_t actualBinding = 0u;
+        DescriptorType actualType = DescriptorType::UniformBuffer;
+        ASSERT_TRUE(TryGetSet0BindingByName(meta, entry.Name, actualBinding, actualType))
+            << entry.Name;
+        EXPECT_EQ(entry.Binding, actualBinding) << entry.Name;
+        EXPECT_EQ(entry.ExpectedType, actualType) << entry.Name;
+    }
+}
+
 } // namespace

@@ -625,18 +625,16 @@ struct PostProcessSettings
     float32 CloudsDetailSpeed = 2.0f;
     float32 CloudsHistoryWeight = 0.85f;
 
-    // Screen-space GTAO (AmbientOcclusion node). Intensity == 0 disables the
-    // effect (the node skips its dispatch and the world pass sees the no-op fallback).
+    // Screen-space GTAO / optional hardware RTAO (AmbientOcclusion node).
+    // Intensity == 0 disables the effect.
     float32 AOIntensity = 0.0f;
     float32 AORadius    = 1.5f;
     float32 AOThickness = 1.0f;
+    int32   AOMode      = 0; // Components::AOMode: 0 = GTAO, 1 = RayTraced
+    int32   AORtSamplesPerPixel = 2;
+    float32 AORtRayBias = 0.01f;
 
-    // Stochastic screen-space reflections (ScreenSpaceReflectionsNode). Surface
-    // roughness comes from the Forward+ material MRT, so no roughness member
-    // lives here; EdgeFade governs only screen-boundary confidence. Intensity
-    // 0 is the authored-off state, which is why no NeutralizeSettings hook is
-    // registered: a volume without the effect leaves these at their defaults
-    // and reads as inactive.
+    // Stochastic screen-space & optional hardware RT reflections (ScreenSpaceReflectionsNode).
     float32 SSSRIntensity = 0.0f;
     float32 SSSRMaxDistance = 100.0f;
     float32 SSSRThickness = 0.2f;
@@ -644,6 +642,10 @@ struct PostProcessSettings
     int32 SSSRMaxSteps = 48;
     int32 SSSRSampleQuality = 1; // Components::SssrSampleQuality: 0=Low, 1=Medium, 2=High
     int32 SSSRMultiBounce = 0;   // 1 = hits sample the previous frame's composited color
+    int32 ReflectionMode = 0;    // Rendering::ReflectionMode: 0=ScreenSpace, 1=RayTraced, 2=Hybrid
+    float32 RtRoughnessCutoff = 0.45f;
+    float32 RtMaxRayDistance = 120.0f;
+    float32 RtRayBias = 0.01f;
 
     // Histogram auto-exposure (AutoExposureNode). Active only when the resolved exposure mode is
     // Auto. The EV range becomes the linear-exposure clamp; speeds drive the log-space adaptation;

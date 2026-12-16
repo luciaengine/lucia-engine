@@ -6,7 +6,6 @@
 #include "FileSystem/SharedFileRead.h"
 #include "Logger/Logger.h"
 #include "Rendering/Materials/MaterialShaderIncludeRoots.h"
-#include "Types/Fnv1a.h"
 
 #include <string_view>
 

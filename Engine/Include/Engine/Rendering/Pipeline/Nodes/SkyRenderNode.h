@@ -35,7 +35,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
     // Asks for the LUT pipelines of an atmosphere sky, the Milky Way bake pipeline, the horizon ring mean
-    // pipeline when the frame declares its pass, and the pipeline of the sky draw.
+    // pipeline when the frame declares its pass, and the sky, star billboard, or clear-color backdrop pipelines.
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
     /// Publishes for targetViewId a copy of uploadedParams with the sky horizon mean in it.
@@ -114,7 +114,8 @@ class SkyRenderNode final : public IRenderPipelineNode
     // Bakes the camera's sky-view LUT, which the sky draws, for `settings` and `eye`, then stamps
     // their digest on it.
     void RecordCameraSkyViewLut(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
-                                const Rendering::SkySettings& settings, const Rendering::SkyViewLutEye& eye) const;
+                                const Rendering::SkySettings& settings, const Rendering::SkyViewLutEye& eye,
+                                uint32_t marchSteps = 64u) const;
     // Bakes the sky-view LUT `lut` for `settings` with the sky UBO at `skyBuffer` + `skyOffset`, which
     // holds the LUT's eye. Returns false when nothing was dispatched.
     bool RecordSkyViewLut(Rendering::RenderGraph::RGContext& passCtx, Rendering::SkyRenderer& renderer,
@@ -160,6 +161,7 @@ class SkyRenderNode final : public IRenderPipelineNode
     std::string m_SkyBackdropRingPassName;
     std::string m_SurfaceSkyViewLutPassName;
     std::string m_SkyIrradianceTablePassName;
+    std::string m_MilkyWayBakePassName;
 
     // Per-view sky UBOs to avoid multi-view overwrites on shared buffers.
     static constexpr uint32_t kMaxFrameSlots = Rendering::IDevice::kMaxSupportedFramesInFlight;

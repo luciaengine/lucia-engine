@@ -5,7 +5,6 @@
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/IrradianceReadbackFeature.h"
 #include "Engine/Rendering/MaterialSystem.h"
-#include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/ProbeCaptureWorldPass.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"

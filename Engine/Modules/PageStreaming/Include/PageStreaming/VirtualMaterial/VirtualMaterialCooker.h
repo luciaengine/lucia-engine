@@ -6,6 +6,7 @@
 
 #include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
 
+#include <filesystem>
 #include <span>
 #include <string>
 #include <vector>
@@ -55,5 +56,16 @@ bool ReadVirtualMaterialPagePayload(std::span<const uint8> bundleBytes,
                                     const VirtualMaterialBundleHeader& header, uint8 mipLevel,
                                     uint32 pageX, uint32 pageY,
                                     std::vector<uint8>& outPayload, std::string& outError);
+
+/// Reads only the binary bundle header and page directory from disk without loading page payloads.
+bool ReadVirtualMaterialBundleHeaderFromFile(const std::filesystem::path& filePath,
+                                             VirtualMaterialBundleHeader& outHeader,
+                                             std::string& outError);
+
+/// Seeks to and decodes one verified page payload from disk using `header`'s page directory.
+bool ReadVirtualMaterialPagePayloadFromFile(const std::filesystem::path& filePath,
+                                            const VirtualMaterialBundleHeader& header,
+                                            uint8 mipLevel, uint32 pageX, uint32 pageY,
+                                            std::vector<uint8>& outPayload, std::string& outError);
 
 } // namespace GameEngine::PageStreaming

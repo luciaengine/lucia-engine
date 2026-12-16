@@ -1597,6 +1597,19 @@ TEST(GrassContactIdentity, TheGroundedEndTakesTheTerrainColourAndOcclusionUnscal
         << "the ground no longer takes the wet response the blade root takes";
     EXPECT_NE(ground.find("o.baseColor=baseColor;o.lightVisibility=grassCanopy;"), std::string::npos)
         << "the ground no longer hands its canopy shade to the lighting as the light that reaches it";
+    EXPECT_NE(stripped.find("floatwetness=Light.uClimate.y;"
+                            "if(wetness>0.0&&Light.uRainFootprint.z>Light.uRainFootprint.x)"
+                            "wetness*=GE_SurfaceRainExposure(sIn.positionWS,0.35);"),
+              std::string::npos)
+        << "grass surface wetness no longer attenuates under rain shelter with the ground";
+    EXPECT_NE(ground.find("GE_WaterDropScale(Light.uWeatherWindCount.y,0.0)"), std::string::npos)
+        << "CBT terrain puddle ripples no longer scale wavelength by rain drop size";
+    EXPECT_NE(ground.find("GE_PuddleNoise("), std::string::npos)
+        << "CBT terrain puddles no longer use the shared integer-hashed GE_PuddleNoise helper";
+    EXPECT_NE(ground.find("specularIor=mix(specularIor,1.333,puddle);"), std::string::npos)
+        << "CBT terrain puddles no longer blend specularIor toward water (1.333)";
+    EXPECT_NE(ground.find("o.specularIor=specularIor;"), std::string::npos)
+        << "CBT terrain surface output no longer writes puddle specularIor";
     EXPECT_NE(ground.find("floatgrassCanopy=1.0;if(tp.GrassCanopyOcclusion>0.0){grassCanopy=GrassGroundCanopyOcclusion("),
               std::string::npos)
         << "a terrain with no grass depth now pays for the ground's coverage reads";

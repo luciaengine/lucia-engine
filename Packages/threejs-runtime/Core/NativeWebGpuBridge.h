@@ -28,7 +28,10 @@ public:
 
     bool IsActive() const { return m_HasCanvasContext; }
     size_t CompiledShaderModuleCount() const;
-    bool ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight);
+    std::vector<std::string> DrainUncapturedErrors();
+    std::string LastError() const;
+    bool ConsumeDirtyFrame(std::vector<uint8_t>& outRgba, uint32_t& outWidth, uint32_t& outHeight,
+                           bool forceSync = false);
 
 private:
     struct Impl;

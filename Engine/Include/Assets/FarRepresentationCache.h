@@ -28,7 +28,7 @@ class ModelAsset;
 
 /// Bump when the bake changes what it writes for the same inputs: the capture shape, the frame grid,
 /// the finish, the encoder settings, the match check. Folded into the config hash, so every older file misses.
-inline constexpr uint32 kFarBakeVersion = 10u;
+inline constexpr uint32 kFarBakeVersion = 11u;
 
 /// The inputs of the match check's ladder of sizes (designs/rendering/far-representation.md, 2f). Size k is
 /// SwitchSizePx * 2^(k / StepsPerOctave), from k = TopStep down to the last size at or above FloorPx.

@@ -10,6 +10,7 @@
 #include "Core/ThreeJsSceneComponent.h"
 #include "Core/ThreeJsSceneSchema.h"
 #include "Core/ThreeJsSession.h"
+#include "FileWatcher/FileWatcher.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -37,6 +38,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <string>
@@ -46,6 +48,10 @@ namespace GameEngine::ThreeJsRuntime
 
 namespace
 {
+
+constexpr Input::ContextId kThreeJsScrollContext = Input::HashInput("ThreeJs.ViewportScroll");
+constexpr Input::ActionId kThreeJsScrollXAction = Input::HashInput("ThreeJs.ScrollX");
+constexpr Input::ActionId kThreeJsScrollYAction = Input::HashInput("ThreeJs.ScrollY");
 
 nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool usingSceneViewCamera)
 {
@@ -573,6 +579,153 @@ private:
     uint64_t m_RefreshToken = 0;
 };
 
+struct PageControlDesc
+{
+    uint32_t Index = 0;
+    std::string Kind; // "range", "checkbox", "button"
+    std::string Label;
+    float Min = 0.0f;
+    float Max = 1.0f;
+    float Step = 0.01f;
+    float Value = 0.0f;
+    bool Checked = false;
+};
+
+bool IsWatchedHotReloadExtension(const std::filesystem::path& path)
+{
+    std::string ext = path.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext == ".html" || ext == ".htm" || ext == ".js" || ext == ".mjs" || ext == ".ts" || ext == ".wgsl" ||
+           ext == ".glsl";
+}
+
+std::vector<PageControlDesc> QueryPageControls(ThreeJsSession& session)
+{
+    std::vector<PageControlDesc> controls;
+    JSContext* ctx = session.JsRuntime().Context();
+    if (!ctx)
+        return controls;
+
+    static constexpr const char* kQueryControlsJs = R"JS(
+(() => {
+    if (!globalThis.document || !document.body || typeof document.body.querySelectorAll !== 'function') return '[]';
+    const els = document.body.querySelectorAll('input, button');
+    const cleanText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+    const findLabel = (el, fallback) => {
+        if (el.id && typeof document.body.querySelector === 'function') {
+            const lbl = document.body.querySelector('label[for="' + el.id + '"]');
+            if (lbl) {
+                const txt = cleanText(lbl.textContent);
+                if (txt) return txt;
+            }
+        }
+        if (el.parentElement && el.parentElement.tagName === 'LABEL') {
+            const txt = cleanText(el.parentElement.textContent);
+            if (txt) return txt;
+        }
+        const aria = el.getAttribute && el.getAttribute('aria-label');
+        if (aria) return cleanText(aria);
+        const title = el.getAttribute && el.getAttribute('title');
+        if (title) return cleanText(title);
+        return cleanText(fallback);
+    };
+    const out = [];
+    for (let i = 0; i < els.length; ++i) {
+        const el = els[i];
+        if (!el || !el.tagName) continue;
+        const tag = String(el.tagName).toLowerCase();
+        if (tag === 'button') {
+            const label = cleanText(el.textContent) ||
+                          cleanText(el.getAttribute && el.getAttribute('aria-label')) ||
+                          cleanText(el.getAttribute && el.getAttribute('title')) ||
+                          cleanText(el.value) ||
+                          cleanText(el.id) ||
+                          ('Button ' + (i + 1));
+            out.push({ idx: i, kind: 'button', label });
+            continue;
+        }
+        const rawType = (el.getAttribute && el.getAttribute('type')) || el.type || 'text';
+        const t = String(rawType).toLowerCase();
+        if (t === 'range') {
+            const minRaw = el.getAttribute ? el.getAttribute('min') : el.min;
+            const maxRaw = el.getAttribute ? el.getAttribute('max') : el.max;
+            const stepRaw = el.getAttribute ? el.getAttribute('step') : el.step;
+            const valRaw = (el.value !== undefined && el.value !== '') ? el.value
+                         : (el.getAttribute ? el.getAttribute('value') : undefined);
+            const minV = Number.isFinite(Number(minRaw)) ? Number(minRaw) : 0;
+            const maxCandidate = Number(maxRaw);
+            const maxV = (Number.isFinite(maxCandidate) && maxCandidate > minV) ? maxCandidate : (minV + 1);
+            const stepCandidate = Number(stepRaw);
+            const stepV = (Number.isFinite(stepCandidate) && stepCandidate > 0) ? stepCandidate : 0.01;
+            const valCandidate = Number(valRaw);
+            const valV = Number.isFinite(valCandidate) ? valCandidate : minV;
+            out.push({
+                idx: i,
+                kind: 'range',
+                label: findLabel(el, el.id || ('Slider ' + (i + 1))),
+                min: minV,
+                max: maxV,
+                step: stepV,
+                value: valV,
+            });
+        } else if (t === 'checkbox') {
+            out.push({
+                idx: i,
+                kind: 'checkbox',
+                label: findLabel(el, el.id || ('Toggle ' + (i + 1))),
+                checked: !!el.checked,
+            });
+        }
+    }
+    return JSON.stringify(out);
+})()
+)JS";
+
+    JSValue val = JS_Eval(ctx, kQueryControlsJs, std::strlen(kQueryControlsJs), "<threejs-query-controls>",
+                          JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(val))
+    {
+        (void)session.JsRuntime().ConsumeException();
+        return controls;
+    }
+    if (const char* str = JS_ToCString(ctx, val))
+    {
+        const nlohmann::json parsed = nlohmann::json::parse(str, nullptr, /*allow_exceptions=*/false);
+        JS_FreeCString(ctx, str);
+        if (parsed.is_array())
+        {
+            for (const auto& item : parsed)
+            {
+                if (!item.is_object())
+                    continue;
+                PageControlDesc desc;
+                desc.Index = item.value("idx", 0u);
+                desc.Kind = item.value("kind", "");
+                desc.Label = item.value("label", "");
+                if (desc.Kind == "range")
+                {
+                    desc.Min = item.value("min", 0.0f);
+                    desc.Max = item.value("max", 1.0f);
+                    desc.Step = item.value("step", 0.01f);
+                    desc.Value = item.value("value", desc.Min);
+                    controls.push_back(std::move(desc));
+                }
+                else if (desc.Kind == "checkbox")
+                {
+                    desc.Checked = item.value("checked", false);
+                    controls.push_back(std::move(desc));
+                }
+                else if (desc.Kind == "button")
+                {
+                    controls.push_back(std::move(desc));
+                }
+            }
+        }
+    }
+    JS_FreeValue(ctx, val);
+    return controls;
+}
+
 } // namespace
 
 ThreeJsEditorPlugin::ThreeJsEditorPlugin()
@@ -583,6 +736,7 @@ ThreeJsEditorPlugin::ThreeJsEditorPlugin()
 
 ThreeJsEditorPlugin::~ThreeJsEditorPlugin()
 {
+    StopEntryFileWatcher();
     if (m_Alive)
         *m_Alive = false;
 }
@@ -1089,6 +1243,110 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     clearCell->AddChild(std::move(clearBtn));
                 }
             }
+
+            if (status.Running && m_Session)
+            {
+                const std::vector<PageControlDesc> pageControls = QueryPageControls(*m_Session);
+                if (!pageControls.empty())
+                {
+                    auto ctrlFoldout = std::make_unique<Foldout>();
+                    ctrlFoldout->SetTitle("Page Controls");
+                    ctrlFoldout->AddClass("rp-foldout");
+                    ctrlFoldout->SetExpanded(true);
+                    Foldout* ctrlPtr = ctrlFoldout.get();
+                    ctx.Parent->AddChild(std::move(ctrlFoldout));
+
+                    std::unique_ptr<UIElement> buttonRow;
+                    size_t buttonsInRow = 0;
+                    auto flushButtonRow = [&ctrlPtr, &buttonRow, &buttonsInRow]() {
+                        if (buttonRow)
+                        {
+                            ctrlPtr->AddChild(std::move(buttonRow));
+                            buttonsInRow = 0;
+                        }
+                    };
+
+                    for (const PageControlDesc& ctrl : pageControls)
+                    {
+                        const uint32_t idx = ctrl.Index;
+                        if (ctrl.Kind == "range")
+                        {
+                            flushButtonRow();
+                            auto applyRange = [this, alive, idx](float v) {
+                                const auto lock = alive.lock();
+                                if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                    return;
+                                const std::string js =
+                                    "(() => { const els = document.body.querySelectorAll('input, button'); const el = els[" +
+                                    std::to_string(idx) +
+                                    "]; if (!el) return; el.value = String(" +
+                                    nlohmann::json(v).dump() +
+                                    "); const ev = { type: 'input', target: el, currentTarget: el, bubbles: true, "
+                                    "preventDefault(){} }; el.dispatchEvent(ev); el.dispatchEvent({ type: 'change', "
+                                    "target: el, currentTarget: el, bubbles: true, preventDefault(){} }); })();";
+                                std::string err;
+                                m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-range>", err);
+                                m_NeedsPausedRedraw = true;
+                            };
+                            auto row = InspectorDrag::AddFloatSliderRow(ctrlPtr, ctrl.Label, ctrl.Value, ctrl.Min,
+                                                                        ctrl.Max, applyRange, applyRange);
+                            if (row.Slider && ctrl.Step > 0.0f)
+                                row.Slider->SetStep(ctrl.Step);
+                        }
+                        else if (ctrl.Kind == "checkbox")
+                        {
+                            flushButtonRow();
+                            InspectorDrag::AddToggleRow(
+                                ctrlPtr, ctrl.Label, ctrl.Checked,
+                                [this, alive, idx](bool v) {
+                                    const auto lock = alive.lock();
+                                    if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                        return;
+                                    const std::string js =
+                                        "(() => { const els = document.body.querySelectorAll('input, button'); const el = els[" +
+                                        std::to_string(idx) + "]; if (!el) return; el.checked = " +
+                                        std::string(v ? "true" : "false") +
+                                        "; el.dispatchEvent({ type: 'input', target: el, currentTarget: el, bubbles: true, "
+                                        "preventDefault(){} }); el.dispatchEvent({ type: 'change', target: el, "
+                                        "currentTarget: el, bubbles: true, preventDefault(){} }); })();";
+                                    std::string err;
+                                    m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-checkbox>", err);
+                                    m_NeedsPausedRedraw = true;
+                                });
+                        }
+                        else if (ctrl.Kind == "button")
+                        {
+                            if (!buttonRow || buttonsInRow >= 3)
+                            {
+                                flushButtonRow();
+                                buttonRow = std::make_unique<UIElement>();
+                                buttonRow->AddClass("inspector-row");
+                            }
+                            auto btn = std::make_unique<Button>();
+                            btn->AddClass("small");
+                            btn->AddClass("secondary");
+                            btn->SetText(ctrl.Label);
+                            btn->SetOnClick([this, alive, idx](UIEvent&) {
+                                const auto lock = alive.lock();
+                                if (!lock || !*lock || !m_Session || !m_Session->IsRunning())
+                                    return;
+                                const std::string js =
+                                    "(() => { const els = document.body.querySelectorAll('input, button'); const el = els[" +
+                                    std::to_string(idx) +
+                                    "]; if (!el) return; if (typeof el.click === 'function') el.click(); "
+                                    "else el.dispatchEvent({ type: 'click', target: el, currentTarget: el, bubbles: true, "
+                                    "preventDefault(){} }); })();";
+                                std::string err;
+                                m_Session->JsRuntime().EvaluateScript(js, "<threejs-page-button>", err);
+                                m_NeedsPausedRedraw = true;
+                            });
+                            buttonRow->AddChild(std::move(btn));
+                            ++buttonsInRow;
+                        }
+                    }
+                    flushButtonRow();
+                }
+            }
         });
 }
 
@@ -1396,11 +1654,15 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
 
     m_LastUpdate = std::chrono::steady_clock::now();
     m_HasLastUpdate = true;
+    StartEntryFileWatcher(config.EntryScript);
+    if (m_Attached)
+        NotifyMirrorStructureChanged();
     return true;
 }
 
 void ThreeJsEditorPlugin::StopSession(bool userInitiated)
 {
+    StopEntryFileWatcher();
     ReleaseForwardedInputs();
     ClearExternalViewportOverride();
     if (userInitiated && m_MirrorRootEntity.IsValid())
@@ -1620,6 +1882,94 @@ void ThreeJsEditorPlugin::ClearExternalViewportOverride()
     }
 }
 
+void ThreeJsEditorPlugin::EnsureScrollActionsRegistered(Input::InputSystem& input)
+{
+    if (m_ScrollContextRegistered)
+        return;
+
+    Input::ActionDesc scrollX{};
+    scrollX.id = kThreeJsScrollXAction;
+    scrollX.isAxis = true;
+    scrollX.bindings.push_back({Input::DeviceType::Mouse, Input::kMouseScrollAxisX, 1.0f});
+    input.RegisterAction(kThreeJsScrollContext, scrollX);
+
+    Input::ActionDesc scrollY{};
+    scrollY.id = kThreeJsScrollYAction;
+    scrollY.isAxis = true;
+    scrollY.bindings.push_back({Input::DeviceType::Mouse, Input::kMouseScrollAxisY, 1.0f});
+    input.RegisterAction(kThreeJsScrollContext, scrollY);
+
+    m_ScrollContextRegistered = true;
+}
+
+void ThreeJsEditorPlugin::SetScrollContextEnabled(bool enabled)
+{
+    if (!m_ScrollContextRegistered)
+        return;
+    if (Input::InputSystem* input = EngineCore::GetInstance().GetInputSystem())
+        input->SetContextEnabled(kThreeJsScrollContext, enabled);
+}
+
+void ThreeJsEditorPlugin::StartEntryFileWatcher(const std::filesystem::path& entryScript)
+{
+    std::error_code ec;
+    const std::filesystem::path normEntry = entryScript.lexically_normal();
+    const std::filesystem::path watchDir = normEntry.parent_path();
+    if (watchDir.empty() || !std::filesystem::exists(watchDir, ec))
+    {
+        StopEntryFileWatcher();
+        return;
+    }
+
+    if (m_EntryWatcher && m_EntryWatcher->IsWatching() && m_WatchedDir == watchDir)
+    {
+        std::lock_guard<std::mutex> lock(m_WatcherMutex);
+        m_WatchedEntry = normEntry;
+        m_PendingHotReload = false;
+        return;
+    }
+
+    StopEntryFileWatcher();
+    m_EntryWatcher = std::make_unique<FileWatcher>();
+    {
+        std::lock_guard<std::mutex> lock(m_WatcherMutex);
+        m_WatchedDir = watchDir;
+        m_WatchedEntry = normEntry;
+        m_PendingHotReload = false;
+    }
+    m_EntryWatcher->SetCallback([this](const FileChangeEvent& ev) {
+        if (ev.Type == FileChangeType::Deleted)
+            return;
+        std::lock_guard<std::mutex> lock(m_WatcherMutex);
+        const bool sameEntry = (!m_WatchedEntry.empty() && ev.Path.lexically_normal() == m_WatchedEntry);
+        if (!sameEntry && !IsWatchedHotReloadExtension(ev.Path))
+            return;
+        m_PendingHotReload = true;
+        m_HotReloadQueuedAt = std::chrono::steady_clock::now();
+    });
+    if (!m_EntryWatcher->StartWatching(watchDir, /*recursive=*/false))
+    {
+        m_EntryWatcher.reset();
+        std::lock_guard<std::mutex> lock(m_WatcherMutex);
+        m_WatchedDir.clear();
+        m_WatchedEntry.clear();
+        m_PendingHotReload = false;
+    }
+}
+
+void ThreeJsEditorPlugin::StopEntryFileWatcher()
+{
+    if (m_EntryWatcher)
+    {
+        m_EntryWatcher->StopWatching();
+        m_EntryWatcher.reset();
+    }
+    std::lock_guard<std::mutex> lock(m_WatcherMutex);
+    m_WatchedDir.clear();
+    m_WatchedEntry.clear();
+    m_PendingHotReload = false;
+}
+
 void ThreeJsEditorPlugin::ForwardInputToSession()
 {
     if (!m_Session || !m_Session->IsRunning() || !m_Session->WebGLRenderer().HasUsedWebGL())
@@ -1628,6 +1978,9 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
     Input::InputSystem* input = EngineCore::GetInstance().GetInputSystem();
     if (!input || !input->IsWindowFocused())
         return;
+
+    EnsureScrollActionsRegistered(*input);
+    SetScrollContextEnabled(true);
 
     for (size_t i = 0; i < kTrackedKeys.size(); ++i)
     {
@@ -1671,6 +2024,29 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
                     "clientX: p.x, clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
                     "document.dispatchEvent(e); })();",
                 "<threejs-input-pdown>", err);
+
+            const auto now = std::chrono::steady_clock::now();
+            const bool isDoubleClick =
+                m_HasLastLeftClick &&
+                (now - m_LastLeftClickTime) <= std::chrono::milliseconds(350) &&
+                std::hypot(pos.x - m_LastLeftClickX, pos.y - m_LastLeftClickY) <= 6.0f;
+            if (isDoubleClick)
+            {
+                m_HasLastLeftClick = false;
+                m_Session->JsRuntime().EvaluateScript(
+                    "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + js +
+                        "; const e = { type: 'dblclick', button: 0, detail: 2, x: p.x, y: p.y, clientX: p.x, "
+                        "clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
+                        "document.dispatchEvent(e); })();",
+                    "<threejs-input-dblclick>", err);
+            }
+            else
+            {
+                m_HasLastLeftClick = true;
+                m_LastLeftClickTime = now;
+                m_LastLeftClickX = pos.x;
+                m_LastLeftClickY = pos.y;
+            }
         }
         else if (leftDown && (dx != 0.0f || dy != 0.0f))
         {
@@ -1694,6 +2070,25 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
                     "c.releasePointerCapture(1); })();",
                 "<threejs-input-pup>", err);
         }
+
+        const float scrollX = input->GetActionState(kThreeJsScrollXAction).value;
+        const float scrollY = input->GetActionState(kThreeJsScrollYAction).value;
+        if (std::abs(scrollX) > 1e-4f || std::abs(scrollY) > 1e-4f)
+        {
+            const std::string wheelJson = nlohmann::json{
+                {"x", pos.x},
+                {"y", pos.y},
+                {"dx", scrollX * 120.0f},
+                {"dy", -scrollY * 120.0f},
+            }.dump();
+            std::string err;
+            m_Session->JsRuntime().EvaluateScript(
+                "(() => { const c = document.querySelector('canvas'); if (!c) return; const p = " + wheelJson +
+                    "; const e = { type: 'wheel', deltaX: p.dx, deltaY: p.dy, deltaZ: 0, deltaMode: 0, "
+                    "clientX: p.x, clientY: p.y, target: c, preventDefault(){} }; c.dispatchEvent(e); "
+                    "document.dispatchEvent(e); })();",
+                "<threejs-input-wheel>", err);
+        }
     }
     else
     {
@@ -1703,6 +2098,7 @@ void ThreeJsEditorPlugin::ForwardInputToSession()
 
 void ThreeJsEditorPlugin::ReleaseForwardedInputs()
 {
+    SetScrollContextEnabled(false);
     const bool canDispatch = m_Session && m_Session->IsRunning() && m_Session->WebGLRenderer().HasUsedWebGL();
     if (canDispatch)
     {
@@ -1852,6 +2248,32 @@ void ThreeJsEditorPlugin::SyncEditCameraToSession()
 
 void ThreeJsEditorPlugin::OnEditorUpdate()
 {
+    if (m_HasLastStart)
+    {
+        bool shouldReload = false;
+        {
+            std::lock_guard<std::mutex> lock(m_WatcherMutex);
+            if (m_PendingHotReload &&
+                (std::chrono::steady_clock::now() - m_HotReloadQueuedAt) >= std::chrono::milliseconds(250))
+            {
+                m_PendingHotReload = false;
+                shouldReload = true;
+            }
+        }
+        if (shouldReload)
+        {
+            Logger::Log::Info("[ThreeJsEditorPlugin] Reloading entry '{}' after file change.", m_LastEntry.string());
+            std::string reloadErr;
+            if (!StartSession(m_LastEntry, m_LastThreeRoot, m_LastWebRoot, m_LastWidth, m_LastHeight, m_LastDpr,
+                              reloadErr, m_MirrorRootEntity, /*fromAutoBoot=*/true))
+            {
+                Logger::Log::Error("[ThreeJsEditorPlugin] Hot-reload failed for '{}': {}", m_LastEntry.string(),
+                                   reloadErr);
+            }
+            return;
+        }
+    }
+
     const bool inPlayMode = (m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused()) || m_InPlayModePhase;
     const bool isPaused = (m_Host.IsPaused && m_Host.IsPaused()) || m_PausedByPlayMode;
     const bool activelyPlaying = inPlayMode && !isPaused;
@@ -2114,6 +2536,7 @@ void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase pha
 
 void ThreeJsEditorPlugin::OnEditorShutdown()
 {
+    StopEntryFileWatcher();
     m_Attached = false;
     m_PendingPlayModeRestart = false;
     ClearExternalViewportOverride();

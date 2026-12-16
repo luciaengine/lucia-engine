@@ -6,6 +6,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "AssetCore/GUID.h"
+#include "Engine/Rendering/DDGIEmitterMaterials.h"
 #include "Engine/Rendering/Pipeline/PipelineFrameResources.h"
 #include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
@@ -17,33 +19,49 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 
+namespace GameEngine
+{
+struct Mesh;
+} // namespace GameEngine
+
 namespace GameEngine::Rendering
 {
 class GPUScene;
 class IDevice;
+class MeshGPURegistry;
 struct CameraData;
+struct GPUInstance;
 } // namespace GameEngine::Rendering
 
 namespace GameEngine::Engine::Renderer
 {
+class DDGISkinnedGeometry;
+class MaterialSystem;
 class RenderServices;
 
 // Native Lucia hardware ray-traced path tracer + edge-avoiding A-Trous denoiser.
-// Shares SceneAccelerationStructureService's BLAS pool, GPUScene instances,
-// MaterialSystem params, world ExtractedLights, ExposureHistory pre-exposure,
-// and ImageBasedLightingFeature irradiance cube with the Forward+ pipeline.
+// Shares SceneAccelerationStructureService's BLAS pool, DDGISkinnedGeometry posed
+// buffers, GPUScene instances, MaterialSystem params & bindless textures, world
+// ExtractedLights, emissive triangle MIS, ExposureHistory pre-exposure, and
+// ImageBasedLightingFeature irradiance cube with the Forward+ pipeline.
 class PathTracingService
 {
   public:
     static constexpr uint32_t kMaxDenoisePasses = 5u;
 
-    PathTracingService(SceneAccelerationStructureService* sceneAS, Rendering::GPUScene* gpuScene);
+    PathTracingService(SceneAccelerationStructureService* sceneAS,
+                       Rendering::GPUScene* gpuScene,
+                       Rendering::MeshGPURegistry* meshRegistry = nullptr);
     ~PathTracingService();
     PathTracingService(const PathTracingService&) = delete;
     PathTracingService& operator=(const PathTracingService&) = delete;
 
     // Frame-scope AS build schedule (once per app frame when any world enables PathTracingEffect).
-    void Schedule(Rendering::RenderGraph::RGFrame& frame, uint64_t sceneEpoch);
+    void Schedule(Rendering::RenderGraph::RGFrame& frame,
+                  uint64_t sceneEpoch,
+                  const MaterialSystem* materials = nullptr,
+                  Rendering::BufferHandle skinPaletteBuffer = {},
+                  uint64_t skinPaletteBytes = 0);
     void TickInactive();
     void OnDeviceRebuilt();
     void ResetAccumulation();
@@ -92,14 +110,34 @@ class PathTracingService
         uint32_t FrameIndex = 0;
     };
 
+    struct alignas(16) EmissiveTriGPU
+    {
+        float V0AndArea[4]{};      // xyz = v0WS, w = triangle world area
+        float E1AndPad[4]{};       // xyz = v1WS - v0WS, w = 0
+        float E2AndPad[4]{};       // xyz = v2WS - v0WS, w = 0
+        float EmissiveAndCdf[4]{}; // rgb = scene-linear radiance, w = cumulative CDF
+    };
+    static_assert(sizeof(EmissiveTriGPU) == 64, "Must match GE_PTEmissiveTri in path_trace.comp");
+
+    struct CachedMeshSource
+    {
+        GUID AssetGuid{};
+        uint32_t SubmeshIndex = 0;
+        std::weak_ptr<const Mesh> Geometry{};
+    };
+
     static Mathematics::Matrix4x4 WorldFromView(const Rendering::CameraData& camera);
     void LoadShaders();
     void TickDeferredReclaim();
     void ReleaseViewBuffers();
+    void RebuildEmissiveTriangles(const std::vector<Rendering::GPUInstance>& instances,
+                                  const MaterialSystem* materials);
+    void RebuildMaterialFlags(const MaterialSystem* materials);
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
     Rendering::GPUScene* m_GpuScene = nullptr;
+    Rendering::MeshGPURegistry* m_MeshRegistry = nullptr;
     Rendering::IAccelerationStructureBackend* m_Backend = nullptr;
     Rendering::IDevice* m_Device = nullptr;
     Rendering::TlasSlotHandle m_TlasSlot{};
@@ -126,6 +164,24 @@ class PathTracingService
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
     Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};
     Rendering::SamplerHandle m_PointSampler{};
+
+    std::unique_ptr<DDGISkinnedGeometry> m_SkinnedGeometry;
+    Rendering::BufferHandle m_TickSkinnedRowMapBuffer{};
+    uint64_t m_TickSkinnedRowMapOffset = 0;
+    uint64_t m_TickSkinnedRowMapBytes = 0;
+    Rendering::BufferHandle m_TickSkinnedGeomRowsBuffer{};
+    uint64_t m_TickSkinnedGeomRowsOffset = 0;
+    uint64_t m_TickSkinnedGeomRowsBytes = 0;
+
+    DDGIEmitterMaterials m_EmitterMaterials;
+    std::unordered_map<uint32_t, CachedMeshSource> m_MeshSources;
+    const Rendering::MeshGPURegistry* m_CachedRegistry = nullptr;
+    uint64_t m_CachedRegistryRevision = 0;
+    std::vector<EmissiveTriGPU> m_EmissiveTris;
+    float m_EmissiveTotalWeight = 0.0f;
+    uint64_t m_EmissiveHash = 0;
+    std::vector<uint32_t> m_MaterialFlags;
+    MaterialRegistryStamp m_MaterialFlagsStamp{};
 };
 
 } // namespace GameEngine::Engine::Renderer

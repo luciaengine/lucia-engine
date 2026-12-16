@@ -7,6 +7,7 @@ add_library(PhysicsECS OBJECT
     Source/PhysicsECSModule.cpp
     Source/PhysicsEntityEventCallbacks.cpp
     Source/PhysicsScriptApi.cpp
+    Source/PhysicsAdvancedControls.cpp
     Source/PhysicsWorldService.cpp
     Source/ProceduralMeshColliders.cpp
     Source/HeightFieldDataProvider.cpp
@@ -20,6 +21,7 @@ add_library(PhysicsECS OBJECT
     Source/Systems/PhysicsWorldBootstrapSystem.cpp
     Source/Systems/PhysicsEventsSystem.cpp
     Source/Systems/PhysicsInitSystem.cpp
+    Source/Systems/PhysicsAdvancedSyncSystem.cpp
     Source/Systems/CharacterControllerSystem.cpp
     Source/Systems/CharacterControllerWritebackSystem.cpp
     Source/Systems/PhysicsStepSystem.cpp

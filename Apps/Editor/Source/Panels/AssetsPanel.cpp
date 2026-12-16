@@ -43,7 +43,6 @@
 #include "UI/SmartFolder/SmartFolderController.h"
 #include "Editor/Vcs/EditorVcsProviderRegistry.h"
 #include "VersionControl/EditorVersionControlService.h"
-#include "Core/Engine.h"
 #include "EditorContext.h"
 #include "MissingAssetTracker.h"
 #include "Editor/Settings/SettingsStore.h"

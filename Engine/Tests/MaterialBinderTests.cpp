@@ -40,7 +40,6 @@
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
-#include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderMeta.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"

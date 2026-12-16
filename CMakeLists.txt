@@ -393,6 +393,15 @@ endif()
 # the explicit option exists so a desktop configure can dry-run the static
 # link graph.
 option(GE_WASM "Target WebAssembly (single static binary linking)" OFF)
+option(GE_WITH_USD "Enable full OpenUSD SDK asset import" OFF)
+if(GE_WITH_USD)
+    find_package(pxr QUIET)
+    if(pxr_FOUND)
+        add_compile_definitions(GE_WITH_USD=1)
+    else()
+        message(STATUS "GE_WITH_USD=ON requested but Pixar OpenUSD SDK was not found; falling back to built-in .usda importer")
+    endif()
+endif()
 if(EMSCRIPTEN)
     set(GE_WASM ON CACHE BOOL "Target WebAssembly (single static binary linking)" FORCE)
 
@@ -1293,6 +1302,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/WindECS)
     add_subdirectory(Engine/Modules/MeshPicking)
     add_subdirectory(Engine/Modules/LevelDesign)
+    add_subdirectory(Engine/Modules/GaussianSplatting)
     # This list must cover every entry of Engine/CMakeLists.txt's
     # GE_ENGINE_MODULES: Engine splices each one's objects in, so a module
     # added there but not added here fails at generate time with only
@@ -1391,6 +1401,7 @@ add_subdirectory(Engine/Modules/WindECS)
 # (asset lookup, terrain raymarch, scene walk) is Engine/Source/Scene/SceneRaycast.cpp.
 add_subdirectory(Engine/Modules/MeshPicking)
 add_subdirectory(Engine/Modules/LevelDesign)
+add_subdirectory(Engine/Modules/GaussianSplatting)
 
 # Scene-level CPU spatial index (TLAS over per-entity AABBs). Shared by
 # picking, marquee select, AI line-of-sight, audio occlusion, streaming.

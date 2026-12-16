@@ -498,6 +498,7 @@ constexpr auto kImplementedGltfExtensions = std::to_array<std::string_view>({
     "EXT_meshopt_compression",
 #endif
     "KHR_materials_emissive_strength",
+    "KHR_materials_variants",
     "KHR_mesh_quantization",
     "MSFT_lod",
 });
@@ -2051,6 +2052,27 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
                 }
             }
 
+            const uint32 emittedMeshIndex = static_cast<uint32>(m_Meshes.size());
+            if (gltf->variants_count > 0 && p.mappings_count > 0)
+            {
+                if (m_MaterialVariants.empty())
+                {
+                    m_MaterialVariants.resize(gltf->variants_count);
+                    for (size_t vi = 0; vi < gltf->variants_count; ++vi)
+                        m_MaterialVariants[vi].Name = gltf->variants[vi].name ? gltf->variants[vi].name : ("Variant" + std::to_string(vi));
+                }
+                for (size_t mi2 = 0; mi2 < p.mappings_count; ++mi2)
+                {
+                    const cgltf_material_mapping& map = p.mappings[mi2];
+                    if (map.variant < gltf->variants_count && map.material)
+                    {
+                        const int matIdx = static_cast<int>(map.material - gltf->materials);
+                        if (matIdx >= 0 && matIdx < static_cast<int>(gltf->materials_count))
+                            m_MaterialVariants[map.variant].MeshMaterialOverrides.emplace_back(emittedMeshIndex, static_cast<uint32>(matIdx));
+                    }
+                }
+            }
+
             m_Meshes.push_back(std::move(mesh));
         }
     }
@@ -2372,7 +2394,7 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
     // bind non-skinned meshes to nodes via AnimatedNodeRef in
     // ModelEntityFactory. Merging those drops the SourceNodeIndex link
     // and silently breaks any animator hot-attached later.
-    if (gltf->animations_count == 0 && gltf->skins_count == 0)
+    if (gltf->animations_count == 0 && gltf->skins_count == 0 && m_MaterialVariants.empty())
         MergeStaticPrimitivesByMaterial(m_Meshes, PathToUtf8(GetPath()), kMaxMergedGltfVertices);
 
     return !m_Meshes.empty();

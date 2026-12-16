@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
+#include "HeldPipelineBuilds.h"
 #include "Mathematics/MatrixOps.h"
 #include "Mathematics/Octahedral.h"
 #include "Rendering/Core/CommandList.h"
@@ -403,6 +404,37 @@ TEST_F(ClusterLODSoftwareRasterTest, RasterSWAndResolveWriteNearestReverseZDepth
 
     m_Device->UnmapBuffer(normUvReadback);
     m_Device->UnmapBuffer(depthReadback);
+}
+
+TEST(ClusterLODSoftwareRasterPrewarmTest, RequestPipelinesAheadWarmsAllComputePipelinesWithoutBlocking)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        GameEngine::Testing::HeldPipelineBuilds held(
+            *device, GameEngine::Testing::HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        ClusterLODSoftwareRasterizer rasterizer;
+        ASSERT_TRUE(rasterizer.Initialize(*device));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+
+        const std::set<std::string> warmBefore =
+            GameEngine::Testing::HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        rasterizer.RequestPipelinesAhead();
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        const size_t scheduled = held.RunAll();
+        EXPECT_GE(scheduled, 3u);
+
+        const std::set<std::string> warmAfter =
+            GameEngine::Testing::HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        for (const char* expectedName : {"ClusterLOD_Cull", "ClusterLOD_RasterSW", "ClusterLOD_VisResolve"})
+        {
+            EXPECT_FALSE(warmBefore.contains(expectedName)) << expectedName << " was already warm";
+            EXPECT_TRUE(warmAfter.contains(expectedName)) << expectedName << " was not warmed ahead";
+        }
+        rasterizer.Shutdown();
+    }
+    device->Shutdown();
 }
 
 } // namespace

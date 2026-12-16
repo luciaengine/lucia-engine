@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 
 namespace GameEngine::PageStreaming
 {
@@ -563,6 +564,137 @@ bool ReadVirtualMaterialPagePayload(std::span<const uint8> bundleBytes,
 
     outPayload.assign(bundleBytes.data() + entry->ByteOffset,
                       bundleBytes.data() + entry->ByteOffset + entry->ByteSize);
+    return true;
+}
+
+namespace
+{
+
+constexpr size_t kBundleFixedHeaderBytes = 52u;
+constexpr size_t kBundleMipDescBytes = 24u;
+constexpr size_t kBundlePageEntryBytes = 48u;
+
+} // namespace
+
+bool ReadVirtualMaterialBundleHeaderFromFile(const std::filesystem::path& filePath,
+                                             VirtualMaterialBundleHeader& outHeader,
+                                             std::string& outError)
+{
+    std::ifstream stream(filePath, std::ios::binary | std::ios::ate);
+    if (!stream.is_open())
+    {
+        outError = "Failed to open virtual material bundle file";
+        return false;
+    }
+
+    const std::streamoff endPos = stream.tellg();
+    if (endPos < static_cast<std::streamoff>(kBundleFixedHeaderBytes))
+    {
+        outError = "Truncated virtual material bundle file header";
+        return false;
+    }
+    const uint64 fileSize = static_cast<uint64>(endPos);
+    stream.seekg(0, std::ios::beg);
+
+    std::vector<uint8> headerBytes(kBundleFixedHeaderBytes);
+    if (!stream.read(reinterpret_cast<char*>(headerBytes.data()),
+                     static_cast<std::streamsize>(kBundleFixedHeaderBytes)))
+    {
+        outError = "Failed reading virtual material bundle file header";
+        return false;
+    }
+
+    LittleEndianReader reader(headerBytes);
+    uint32 magic = 0u;
+    uint32 version = 0u;
+    uint8 encoding = 0u;
+    uint8 mipCount = 0u;
+    uint8 tailStart = 0u;
+    uint8 pad8 = 0u;
+    VirtualMaterialBundleHeader tempHeader{};
+    uint32 numMips = 0u;
+    uint32 numDir = 0u;
+    if (!reader.Read(magic) || !reader.Read(version) || !reader.Read(encoding) ||
+        !reader.Read(mipCount) || !reader.Read(tailStart) || !reader.Read(pad8) ||
+        !reader.Read(tempHeader.BundleId) || !reader.Read(tempHeader.BaseWidth) ||
+        !reader.Read(tempHeader.BaseHeight) || !reader.Read(tempHeader.LogicalPageSize) ||
+        !reader.Read(tempHeader.GutterTexels) || !reader.Read(tempHeader.ColorPlaneBytes) ||
+        !reader.Read(tempHeader.NormalPlaneBytes) || !reader.Read(tempHeader.OrmPlaneBytes) ||
+        !reader.Read(numMips) || !reader.Read(numDir))
+    {
+        outError = "Truncated virtual material bundle header fields";
+        return false;
+    }
+    if (magic != kVirtualMaterialMagic || version != kVirtualMaterialVersion)
+    {
+        outError = "Unsupported virtual material bundle magic/version";
+        return false;
+    }
+
+    const uint64 tablesBytes = static_cast<uint64>(numMips) * kBundleMipDescBytes +
+                               static_cast<uint64>(numDir) * kBundlePageEntryBytes;
+    if (tablesBytes > fileSize - kBundleFixedHeaderBytes)
+    {
+        outError = "Truncated virtual material bundle mip or page directory table";
+        return false;
+    }
+
+    headerBytes.resize(kBundleFixedHeaderBytes + static_cast<size_t>(tablesBytes));
+    if (tablesBytes > 0u &&
+        !stream.read(reinterpret_cast<char*>(headerBytes.data() + kBundleFixedHeaderBytes),
+                     static_cast<std::streamsize>(tablesBytes)))
+    {
+        outError = "Failed reading virtual material bundle directory from file";
+        return false;
+    }
+
+    return ReadVirtualMaterialBundleHeader(headerBytes, outHeader, outError);
+}
+
+bool ReadVirtualMaterialPagePayloadFromFile(const std::filesystem::path& filePath,
+                                            const VirtualMaterialBundleHeader& header,
+                                            uint8 mipLevel, uint32 pageX, uint32 pageY,
+                                            std::vector<uint8>& outPayload, std::string& outError)
+{
+    const VirtualMaterialPageEntry* entry = header.FindPage(mipLevel, pageX, pageY);
+    if (!entry)
+    {
+        outError = "Virtual material page not found in directory";
+        return false;
+    }
+
+    std::ifstream stream(filePath, std::ios::binary | std::ios::ate);
+    if (!stream.is_open())
+    {
+        outError = "Failed to open virtual material bundle file";
+        return false;
+    }
+    const std::streamoff endPos = stream.tellg();
+    if (endPos < 0 || entry->ByteOffset > static_cast<uint64>(endPos) ||
+        entry->ByteSize > static_cast<uint64>(endPos) - entry->ByteOffset)
+    {
+        outError = "Virtual material page byte range out of file bounds";
+        return false;
+    }
+
+    outPayload.resize(entry->ByteSize);
+    stream.seekg(static_cast<std::streamoff>(entry->ByteOffset), std::ios::beg);
+    if (entry->ByteSize > 0u &&
+        !stream.read(reinterpret_cast<char*>(outPayload.data()),
+                     static_cast<std::streamsize>(entry->ByteSize)))
+    {
+        outPayload.clear();
+        outError = "Failed reading virtual material page payload from file";
+        return false;
+    }
+
+    const uint64 actualHash = Hashing::Fnv1a64(outPayload.data(), outPayload.size());
+    if (actualHash != entry->ContentHash)
+    {
+        outPayload.clear();
+        outError = "Virtual material page content hash mismatch";
+        return false;
+    }
     return true;
 }
 

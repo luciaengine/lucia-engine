@@ -960,6 +960,107 @@ TEST_F(WebMaterialVariantCook, AScratchFolderOutsideAsciiCooks)
     EXPECT_TRUE(GameEngine::Tools::CookWebWgslIntoPackage(request, wgslError)) << wgslError;
 }
 
+TEST_F(WebMaterialVariantCook, CbtTerrainGrassAndPuddleCompatVariantsTranslateToValidWgsl)
+{
+    ScopedShaderProfile compat(ShaderProfile::Compat);
+    ScopedWebCacheSpirvTarget webSpirv;
+    TempTree cookDir("ge_web_cbt_grass_puddle_wgsl");
+
+    const fs::path shaders = cookDir.Root / "Assets" / "Shaders";
+    const fs::path grassShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "TerrainGrass" / "Shaders" / "TerrainGrass";
+    const fs::path cbtShaders =
+        fs::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "CBTTerrain" / "Shaders" / "CBT";
+    std::error_code copyEc;
+    fs::create_directories(shaders);
+    fs::copy(m_EngineShaderDir, shaders,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::create_directories(shaders / "TerrainGrass");
+    fs::copy(grassShaders, shaders / "TerrainGrass",
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+    fs::create_directories(shaders / "CBT");
+    fs::copy(cbtShaders, shaders / "CBT",
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, copyEc);
+    ASSERT_FALSE(copyEc) << copyEc.message();
+
+    MaterialBuildContext baseCtx{};
+    baseCtx.AdapterShaderDir = shaders;
+    baseCtx.CacheRoot = cookDir.Root / ".Cache" / "Shaders";
+    baseCtx.ProjectRoots = {cookDir.Root};
+    baseCtx.IncludeDirs = {shaders.parent_path()};
+    AppendStagedModuleShaderDirs(shaders, baseCtx.PackageShaderDirs);
+
+    auto cookSurface = [&](const char* label, MaterialDocument doc, MaterialKeyword keywords,
+                           VertexAttributeFlags vertexFlags) {
+        const fs::path matPath = cookDir.Root / "Materials" / (std::string(label) + ".material");
+        fs::create_directories(matPath.parent_path());
+        MaterialBuildContext ctx = baseCtx;
+        std::vector<std::string> prepErrors;
+        ASSERT_TRUE(Engine::Renderer::PrepareMaterialDocumentForShaderPackage(doc, matPath, ctx, prepErrors))
+            << label << ": " << (prepErrors.empty() ? std::string{} : prepErrors.front());
+        const MaterialBuildResult built =
+            BuildMaterialToShaderPackage(doc, matPath, label, ctx, ShaderSourceKind::SpirV, keywords, vertexFlags);
+        ASSERT_TRUE(built.success)
+            << label << ": " << (built.errors.empty() ? std::string{} : built.errors.front());
+
+        GameEngine::Tools::WebWgslCookRequest request{};
+        request.ShaderCookScript = m_ShaderCookScript;
+        request.ScratchDir = cookDir.Root / "WgslScratch" / label;
+        request.PackagePath = built.generatedShaderPkgPath;
+        request.VertexSource = built.composedVertexSource;
+        request.FragmentSource = built.composedFragmentSource;
+        request.Defines = built.composedDefines;
+        request.IncludeRoots = built.composedIncludeRoots;
+        request.DebugName = label;
+        std::string err;
+        EXPECT_TRUE(GameEngine::Tools::CookWebWgslIntoPackage(request, err)) << label << ": " << err;
+    };
+
+    {
+        MaterialDocument doc{};
+        doc.materialName = "CBTTerrain/Default";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "CBT/cbt_surface.glsl";
+        doc.vertexModifier = "CBT/cbt_vertex_modifier.glsl";
+        doc.customVertexShader = true;
+        doc.alphaMode = MaterialAlphaMode::Opaque;
+        const MaterialKeyword cbtKeywords =
+            MaterialKeyword::CustomVertexShader | MaterialKeyword::HasVertexOutputMod |
+            MaterialKeyword::Instanced | MaterialKeyword::ForwardPlus |
+            MaterialKeyword::Shadows | MaterialKeyword::IBL |
+            MaterialKeyword::SurfaceInputsAtPixelCenter;
+        cookSurface("cbt_surface_wgsl", doc, cbtKeywords, VertexAttributeFlags::None);
+    }
+
+    {
+        MaterialDocument doc{};
+        doc.materialName = "Terrain/GrassDither";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "TerrainGrass/terrain_grass_surface.glsl";
+        doc.vertexModifier = "TerrainGrass/terrain_grass_vertex_modifier.glsl";
+        doc.doubleSided = true;
+        doc.alphaMode = MaterialAlphaMode::Opaque;
+        doc.keywords = {"GRASS_DITHER"};
+        const MaterialKeyword grassKeywords =
+            MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows |
+            MaterialKeyword::Instanced | MaterialKeyword::IBL |
+            MaterialKeyword::ProceduralVertexOutput | MaterialKeyword::HasVertexMod;
+        cookSurface("terrain_grass_wgsl", doc, grassKeywords, VertexAttributeFlags::None);
+    }
+
+    {
+        MaterialDocument doc{};
+        doc.materialName = "CompatPuddleGround";
+        doc.lightingModel = "StandardPBR";
+        doc.surfaceShader = "Surfaces/puddle_ground.glsl";
+        doc.alphaMode = MaterialAlphaMode::Opaque;
+        cookSurface("puddle_ground_wgsl", doc, kColorVariant | MaterialKeyword::IBL,
+                    VertexAttributeFlags::StandardMesh);
+    }
+}
+
 // The cook and the runtime never configure the same include roots: an editor or
 // Player mounts the asset ROOT above the engine shader tree
 // (MaterialBuildContext::IncludeDirs), an offline cook points straight at the

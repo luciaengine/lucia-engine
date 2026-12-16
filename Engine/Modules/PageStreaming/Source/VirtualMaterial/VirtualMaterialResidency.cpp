@@ -337,8 +337,8 @@ bool VirtualMaterialPageTableRing::PackBundleTableWords(uint32 bundleId,
     return true;
 }
 
-bool VirtualMaterialPageTableRing::PackFrameTableWords(
-    std::vector<uint32>& outWords,
+bool VirtualMaterialPageTableRing::PackFrameTableWordsInternal(
+    bool includeDirectoryHeader, std::vector<uint32>& outWords,
     std::vector<VirtualMaterialPackedBundleRange>& outBundles,
     std::optional<uint64> versionFrame) const
 {
@@ -360,16 +360,47 @@ bool VirtualMaterialPageTableRing::PackFrameTableWords(
 
     std::sort(bundleIds.begin(), bundleIds.end());
     outBundles.reserve(bundleIds.size());
-    for (const uint32 bundleId : bundleIds)
+    const uint32 bundleCount = static_cast<uint32>(bundleIds.size());
+    if (includeDirectoryHeader)
     {
+        const uint32 directoryWords = 2u + bundleCount * 2u;
+        outWords.resize(directoryWords, 0u);
+        outWords[0u] = kVirtualMaterialDirectoryMagic;
+        outWords[1u] = bundleCount;
+    }
+
+    for (uint32 index = 0u; index < bundleCount; ++index)
+    {
+        const uint32 bundleId = bundleIds[index];
         const BundleTable* table = bundles->Find(bundleId);
         if (!table || table->Mips.empty())
             continue;
         const uint32 firstWord = static_cast<uint32>(outWords.size());
         const uint32 wordCount = AppendBundleTableWords(*table, outWords);
+        if (includeDirectoryHeader)
+        {
+            outWords[2u + index * 2u + 0u] = bundleId;
+            outWords[2u + index * 2u + 1u] = firstWord;
+        }
         outBundles.push_back(VirtualMaterialPackedBundleRange{bundleId, firstWord, wordCount});
     }
-    return !outWords.empty();
+    return !outBundles.empty();
+}
+
+bool VirtualMaterialPageTableRing::PackFrameTableWords(
+    std::vector<uint32>& outWords,
+    std::vector<VirtualMaterialPackedBundleRange>& outBundles,
+    std::optional<uint64> versionFrame) const
+{
+    return PackFrameTableWordsInternal(false, outWords, outBundles, versionFrame);
+}
+
+bool VirtualMaterialPageTableRing::PackFrameTableWordsWithDirectory(
+    std::vector<uint32>& outWords,
+    std::vector<VirtualMaterialPackedBundleRange>& outBundles,
+    std::optional<uint64> versionFrame) const
+{
+    return PackFrameTableWordsInternal(true, outWords, outBundles, versionFrame);
 }
 
 uint64 VirtualMaterialPageTableRing::TableByteSize() const

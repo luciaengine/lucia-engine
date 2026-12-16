@@ -54,7 +54,6 @@
 #include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3Int.h"
-#include "Mathematics/Vector4.h"
 #include "Rendering/RenderLayerMask.h"
 #include "Types/FlatMap.h"
 

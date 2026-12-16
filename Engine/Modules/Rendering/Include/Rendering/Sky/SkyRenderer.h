@@ -9,6 +9,7 @@
 #include "Rendering/Sky/SkySettings.h"
 #include "Rendering/Sky/SkySystem.h"
 #include "Rendering/Sky/StarCatalog.h"
+#include "Rendering/Sky/ProgressiveSkyRefine.h"
 #include "Rendering/Sky/SkyViewLutDigestState.h"
 
 #include <cstddef>
@@ -344,7 +345,13 @@ class SkyRenderer
     TextureHandle GetMultiscatterLutTexture() const { return m_MultiscatterLutTex; }
     TextureHandle EnsureMoonFullTexture();
     TextureHandle EnsureMilkyWayTexture();
-    bool HasMilkyWayTexture() const { return m_MilkyWayTexture.IsValid(); }
+    static constexpr uint32_t kMilkyWayMapWidth = 1024;
+    static constexpr uint32_t kMilkyWayMapHeight = 512;
+    TextureHandle GetMilkyWayTexture() const { return m_MilkyWayTexture; }
+    bool IsMilkyWayBaked() const { return m_MilkyWayBaked; }
+    void MarkMilkyWayBaked() { m_MilkyWayBaked = true; }
+    bool HasMilkyWayBakePipeline() const { return m_HasMilkyWayBake; }
+    const DescriptorSetDesc& GetMilkyWayBakeSetDesc() const { return m_MilkyWayBakeSetDesc; }
     SamplerHandle GetLinearSampler() const { return m_LinearSampler; }
     // Sampler for the sky-view LUT reads only: Repeat on u so the full-circle
     // azimuth wraps seamlessly across u=0/1, ClampToEdge on v for the elevation
@@ -409,6 +416,21 @@ class SkyRenderer
     {
         return lut == SkyViewLut::Surface ? m_SurfaceSkyViewLutState : m_CameraSkyViewLutState;
     }
+
+    /// Advances the progressive refinement controller for the camera sky-view LUT (deduplicated per
+    /// frame index so multiple pipelines in one frame share the same refinement stage).
+    ProgressiveSkyRefineDecision AdvanceSkyViewRefine(uint64_t settingsDigest, uint64_t frameIndex)
+    {
+        if (m_HasSkyViewRefineFrame && frameIndex == m_LastSkyViewRefineFrame &&
+            m_SkyViewRefineState.HasDigest() && m_SkyViewRefineState.LastDigest() == settingsDigest)
+            return m_LastSkyViewRefineDecision;
+        m_HasSkyViewRefineFrame = true;
+        m_LastSkyViewRefineFrame = frameIndex;
+        m_LastSkyViewRefineDecision = m_SkyViewRefineState.Advance(settingsDigest);
+        return m_LastSkyViewRefineDecision;
+    }
+    const ProgressiveSkyRefineDecision& GetLastSkyViewRefineDecision() const { return m_LastSkyViewRefineDecision; }
+    uint32_t CurrentSkyViewMarchSteps() const { return ProgressiveSkyViewMarchSteps(m_LastSkyViewRefineDecision); }
 
     /// Creates the surface sky-view LUT (the sky over the ground under the camera) on first use. The
     /// renderer owns it beside its digest state, so every window reads the one texture the state
@@ -546,7 +568,9 @@ class SkyRenderer
     PipelineDesc m_SkyBackdropBlurRingPipe;
     PipelineDesc m_SkyIrradianceTablePipe;
     PipelineDesc m_MilkyWayBakePipe;
+    DescriptorSetDesc m_MilkyWayBakeSetDesc;
     bool m_HasMilkyWayBake = false;
+    bool m_MilkyWayBaked = false;
     SkyDrawPipeline m_SkyRender;
     SkyDrawPipeline m_SkyRenderFog;
     SkyDrawPipeline m_StarBillboard;
@@ -581,6 +605,10 @@ class SkyRenderer
     float m_TransmittanceAtmosphereHeight = 0.0f;
     SkyViewLutDigestState m_CameraSkyViewLutState;
     SkyViewLutDigestState m_SurfaceSkyViewLutState;
+    ProgressiveSkyRefineState m_SkyViewRefineState;
+    ProgressiveSkyRefineDecision m_LastSkyViewRefineDecision{};
+    uint64_t m_LastSkyViewRefineFrame = 0;
+    bool m_HasSkyViewRefineFrame = false;
     float m_SurfaceBakeAltitude = 0.0f;
     // The height the walk moves toward: SkyLightingBakeAltitude held against its own last value.
     float m_SurfaceBakeTarget = 0.0f;

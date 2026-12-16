@@ -3,13 +3,20 @@
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Logger/Logger.h"
+#include "Mathematics/MatrixOps.h"
+#include "Mathematics/Vector4.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+
+#include <cstring>
 
 #include <algorithm>
 #include <array>
@@ -58,6 +65,17 @@ constexpr const char* kDepthMipPassNames[] = {"GTAODepthMip1", "GTAODepthMip2", 
                                              "GTAODepthMip4", "GTAODepthMip5"};
 constexpr char kPoolPrefix[] = "Pipeline.GTAO.View";
 
+struct RtaoPushConstantsCPU
+{
+    Mathematics::Matrix4x4 InvViewProj;
+    Mathematics::Vector4 CameraPosBias;
+    float RadiusMeters = 1.5f;
+    float Intensity = 1.0f;
+    uint32_t SampleCount = 2u;
+    uint32_t FrameIndex = 0u;
+};
+static_assert(sizeof(RtaoPushConstantsCPU) == 96, "Must match RtaoPC in rtao_trace.comp");
+
 bool CameraContinuous(const CameraData& previous, const CameraData& current, float radius)
 {
     // The exact move of the eye, rounded once. cameraPos steps by 0.5 m at an Earth radius.
@@ -102,6 +120,21 @@ bool AONode::Initialize(std::string nodeId, std::string nodeJson, std::string* o
         return false;
     }
     return true;
+}
+
+AONode::~AONode()
+{
+    if (m_RtaoServices && m_RtaoTlasSlot.IsValid())
+    {
+        if (auto* sceneAS = m_RtaoServices->EnsureSceneAccelerationStructureService())
+            sceneAS->ReleaseTlasChannel(m_RtaoTlasSlot);
+    }
+}
+
+EffectiveAOMode AONode::SelectMode(const PostProcessSettings& settings, const IDevice* device)
+{
+    const bool supportsRt = device && device->GetCapabilities().supportsRayQuery;
+    return Rendering::ResolveEffectiveAOMode(static_cast<uint32>(settings.AOMode), supportsRt);
 }
 
 void AONode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext&)
@@ -307,7 +340,91 @@ void AONode::DeclareForView(ViewDeclare& d)
         addPass(DepthMip, kDepthMipPassNames[mip - 1],
                 {{"uDepthIn", depthMips, Access::StorageRead, mip - 1}, {"uDepthOut", depthMips, Access::StorageWrite, mip}},
                 std::max(1u, w >> mip), std::max(1u, h >> mip));
-    addPass(Sweep, "GTAO", {{"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::Sampled}, {"uDepthMips", depthMips, Access::Sampled}, {"uAO", rawAO, Access::StorageWrite}}, aoW, aoH);
+
+    const IDevice* devPtr = d.Services.GetDevice();
+    const bool wantsRtao = SelectMode(settings, devPtr) == EffectiveAOMode::RayTraced && m_RtaoPipeline.IsValid();
+    bool dispatchedRtao = false;
+    if (wantsRtao)
+    {
+        if (auto* sceneAS = d.Services.EnsureSceneAccelerationStructureService();
+            sceneAS && sceneAS->GetBackend() && sceneAS->GetBlasCount() > 0u)
+        {
+            if (!m_RtaoTlasSlot.IsValid())
+            {
+                m_RtaoTlasSlot = sceneAS->AcquireTlasChannel("RTAO");
+                m_RtaoServices = &d.Services;
+            }
+        }
+        // Trace only when a consumer (DDGI/PathTracing/RTShadowMask) has already populated the TLAS slot
+        // on this service; otherwise fall through cleanly to GTAO Sweep so an empty TLAS is never traced.
+        const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId);
+        if (m_RtaoTlasSlot.IsValid() && cam)
+        {
+            RtaoPushConstantsCPU pc{};
+            pc.InvViewProj = Mathematics::Matrix4x4(glm::inverse(cam->viewProjRel.GetGLM()));
+            pc.CameraPosBias = Mathematics::Vector4{
+                cam->cameraPos.x,
+                cam->cameraPos.y,
+                cam->cameraPos.z,
+                std::max(settings.AORtRayBias, 0.0001f)};
+            pc.RadiusMeters = settings.AORadius;
+            pc.Intensity = settings.AOIntensity;
+            pc.SampleCount = static_cast<uint32_t>(std::clamp(settings.AORtSamplesPerPixel, 1, 16));
+            pc.FrameIndex = static_cast<uint32_t>(frame);
+
+            const TlasSlotHandle tlas = m_RtaoTlasSlot;
+            const ComputePipelineId rtaoPipeId = m_RtaoPipeline;
+            const DescriptorSetDesc rtaoSet0 = m_RtaoSet0;
+            const SamplerHandle sampler = m_Sampler;
+            d.Frame.AddComputePass(
+                d.PassName("RTAO").c_str(), PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.UsePipeline(rtaoPipeId);
+                    p.Read(depth, RenderGraph::RGTextureRead::Sampled);
+                    p.Read(guide, RenderGraph::RGTextureRead::Sampled);
+                    p.Write(rawAO, RenderGraph::RGTextureWrite::Storage);
+                },
+                [this, depth, guide, rawAO, aoW, aoH, tlas, rtaoPipeId, rtaoSet0, sampler, pc, viewId](
+                    RenderGraph::RGContext& ctx)
+                {
+                    ViewState& vs = ViewStateFor(viewId);
+                    if (!vs.ChainValid) return;
+                    vs.ChainValid = false;
+                    auto* dev = ctx.GetDevice();
+                    auto* cl = ctx.Cmd;
+                    if (!dev || !cl) return;
+                    const auto pipe = ctx.GetOrCreatePipelineVariant(rtaoPipeId);
+                    if (!pipe.IsValid()) return;
+                    auto ds = dev->CreateDescriptorSet(rtaoSet0);
+                    if (!ds.IsValid()) return;
+                    const auto depthTex = ctx.GetTexture(depth);
+                    const auto guideTex = ctx.GetTexture(guide);
+                    const auto aoTex = ctx.GetTexture(rawAO);
+                    if (!depthTex.IsValid() || !guideTex.IsValid() || !aoTex.IsValid()) return;
+
+                    DescriptorSetUpdate tlasUpd{};
+                    tlasUpd.binding = 0u;
+                    tlasUpd.type = DescriptorType::AccelerationStructure;
+                    tlasUpd.accelerationStructures = {tlas};
+                    dev->UpdateDescriptorSet(ds, tlasUpd);
+                    dev->UpdateCombinedImageSamplers(ds, 1u, std::vector<Rendering::TextureHandle>{depthTex},
+                                                     std::vector<Rendering::SamplerHandle>{sampler});
+                    dev->UpdateCombinedImageSamplers(ds, 2u, std::vector<Rendering::TextureHandle>{guideTex},
+                                                     std::vector<Rendering::SamplerHandle>{sampler});
+                    dev->UpdateStorageImageBinding(ds, 3u, aoTex);
+
+                    cl->SetPipeline(pipe);
+                    cl->SetPushConstants(pc);
+                    cl->BindDescriptorSet(0, ds, pipe);
+                    cl->Dispatch((aoW + 7u) / 8u, (aoH + 7u) / 8u, 1u);
+                    vs.ChainValid = true;
+                });
+            dispatchedRtao = true;
+        }
+    }
+    if (!dispatchedRtao)
+        addPass(Sweep, "GTAO", {{"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::Sampled}, {"uDepthMips", depthMips, Access::Sampled}, {"uAO", rawAO, Access::StorageWrite}}, aoW, aoH);
     addPass(Blur, "GTAOBlur", {{"uAOIn", rawAO, Access::Sampled}, {"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::Sampled}, {"uAOOut", denoised, Access::StorageWrite}}, aoW, aoH);
     if (m_Temporal)
     {
@@ -396,5 +513,39 @@ void AONode::LoadShaders(IDevice* device)
     }
     if (!m_Sampler.IsValid())
         m_Sampler = device->CreateSampler(SamplerDesc::PointClamp("GTAO.Sampler"));
+
+    if (device->GetCapabilities().supportsRayQuery && !m_RtaoPipeline.IsValid())
+    {
+        std::vector<uint8_t> rtaoSpv = Utils::TryLoadShaderFile("Shaders/rtao_trace.comp.spv");
+        if (!rtaoSpv.empty())
+        {
+            DescriptorSetLayoutDesc set0{};
+            set0.debugName = "RTAO.Set0";
+            auto mk = [](uint32_t slot, DescriptorType t, const char* name)
+            {
+                DescriptorBinding b{};
+                b.binding = slot;
+                b.type = t;
+                b.count = 1u;
+                b.shaderStages = kShaderStageCompute;
+                b.debugName = name;
+                return b;
+            };
+            set0.bindings = {
+                mk(0u, DescriptorType::AccelerationStructure, "uTlas"),
+                mk(1u, DescriptorType::CombinedImageSampler, "uDepth"),
+                mk(2u, DescriptorType::CombinedImageSampler, "uNormalGuide"),
+                mk(3u, DescriptorType::StorageImage, "uAOOut"),
+            };
+            m_RtaoSet0.layout = set0;
+            ComputePipelineDesc rtaoDesc{};
+            rtaoDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(rtaoSpv));
+            rtaoDesc.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(set0));
+            rtaoDesc.PushConstants.Size = sizeof(RtaoPushConstantsCPU);
+            rtaoDesc.PushConstants.StageMask = kShaderStageCompute;
+            rtaoDesc.DebugName = "RTAO.Trace";
+            m_RtaoPipeline = device->InternComputePipeline(std::move(rtaoDesc));
+        }
+    }
 }
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

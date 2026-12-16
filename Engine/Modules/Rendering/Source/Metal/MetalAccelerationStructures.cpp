@@ -75,6 +75,14 @@ MTL::AccelerationStructureInstanceOptions ToMtlInstanceOptions(uint32_t vkFlags)
     {
         options |= MTL::AccelerationStructureInstanceOptionDisableTriangleCulling;
     }
+    if ((vkFlags & kTlasInstanceFlagForceOpaque) != 0u)
+    {
+        options |= MTL::AccelerationStructureInstanceOptionOpaque;
+    }
+    if ((vkFlags & kTlasInstanceFlagForceNonOpaque) != 0u)
+    {
+        options |= MTL::AccelerationStructureInstanceOptionNonOpaque;
+    }
     return static_cast<MTL::AccelerationStructureInstanceOptions>(options);
 }
 

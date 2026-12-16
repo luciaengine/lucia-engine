@@ -2474,6 +2474,8 @@ bool QuickJsRuntime::Initialize(const ModuleLoaderConfig& config, std::string& o
 
 void QuickJsRuntime::Shutdown()
 {
+    m_ImportMap.clear();
+    m_ImportMapBaseDir.clear();
     if (m_Context)
     {
         JS_FreeContext(m_Context);
@@ -2493,7 +2495,54 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
     if (clean.rfind("file://", 0) == 0)
         clean = clean.substr(7);
 
-    // Import map entries
+    // User-supplied <script type="importmap"> (exact match first, then longest trailing-'/' prefix).
+    if (!m_ImportMap.empty() && !clean.empty())
+    {
+        std::string mapped;
+        bool matched = false;
+        if (const auto exactIt = m_ImportMap.find(clean); exactIt != m_ImportMap.end())
+        {
+            mapped = exactIt->second;
+            matched = true;
+        }
+        else
+        {
+            size_t bestPrefixLen = 0;
+            for (const auto& [key, target] : m_ImportMap)
+            {
+                if (!key.empty() && key.back() == '/' && clean.rfind(key, 0) == 0 && key.size() > bestPrefixLen)
+                {
+                    bestPrefixLen = key.size();
+                    mapped = target + clean.substr(key.size());
+                    matched = true;
+                }
+            }
+        }
+        if (matched)
+        {
+            if (mapped.rfind("file://", 0) == 0)
+                mapped = mapped.substr(7);
+            const bool isRelative = mapped.rfind("./", 0) == 0 || mapped.rfind("../", 0) == 0;
+            if (isRelative && !m_ImportMapBaseDir.empty())
+            {
+                std::string resolved = (m_ImportMapBaseDir / mapped).lexically_normal().string();
+                if (isRaw)
+                    resolved += "?raw";
+                return resolved;
+            }
+            const std::filesystem::path mappedPath(mapped);
+            if (mappedPath.is_absolute())
+            {
+                std::string resolved = mappedPath.lexically_normal().string();
+                if (isRaw)
+                    resolved += "?raw";
+                return resolved;
+            }
+            clean = std::move(mapped);
+        }
+    }
+
+    // Built-in module aliases
     if (clean == "three/__raw__" && !m_Config.ThreeRoot.empty())
         return (m_Config.ThreeRoot / "build" / "three.module.js").lexically_normal().string();
     if (clean == "three" && !m_Config.ThreeRoot.empty())
@@ -3011,12 +3060,31 @@ bool QuickJsRuntime::EvaluateHtmlFile(const std::filesystem::path& htmlPath, std
         return false;
 
     const std::filesystem::path baseDir = normalized.parent_path();
+    m_ImportMap.clear();
+    m_ImportMapBaseDir = baseDir;
     const std::string htmlFilename = normalized.string();
     const std::vector<HtmlScriptTag> scripts = ExtractHtmlScripts(html);
     for (size_t idx = 0; idx < scripts.size(); ++idx)
     {
         const HtmlScriptTag& script = scripts[idx];
         const std::string type = NormalizeTrimmedLower(script.Type);
+        if (type == "importmap")
+        {
+            const nlohmann::json parsed = nlohmann::json::parse(script.Body, nullptr, /*allow_exceptions=*/false);
+            if (parsed.is_object() && parsed.contains("imports") && parsed["imports"].is_object())
+            {
+                for (const auto& [spec, targetVal] : parsed["imports"].items())
+                {
+                    if (!targetVal.is_string())
+                        continue;
+                    const std::string target = targetVal.get<std::string>();
+                    if (target.empty() || target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0)
+                        continue;
+                    m_ImportMap[spec] = target;
+                }
+            }
+            continue;
+        }
         const bool isModule = (type == "module");
         const bool isClassic = type.empty() || type == "text/javascript" || type == "application/javascript" ||
                                type == "text/ecmascript" || type == "application/ecmascript";

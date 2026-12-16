@@ -62,8 +62,8 @@ inline constexpr uint32_t kVirtualShadowPageRenderBudget = 24;
 inline constexpr uint32_t kVirtualShadowDeformedRefreshBudget = 16;
 /// Frames the first deformed page of the finest level may wait. Each coarser level doubles it.
 inline constexpr uint64_t kVirtualShadowDeformedMaxAgeFrames = 2;
-/// A deformed page's wait limit grows by its first value every this many rows. The sun levels
-/// interleave in the rows, so 64 rows are about 16 pages of each of 4 levels.
+/// A deformed page's wait limit grows by its first value every this many pages within its own
+/// level/mip so promoting coarse fallback pages never starves finer levels.
 inline constexpr double kVirtualShadowDeformedRefreshRowScale = 64.0;
 
 /// Number of physical tiles kept outside the resident slice so newly demanded pages can map

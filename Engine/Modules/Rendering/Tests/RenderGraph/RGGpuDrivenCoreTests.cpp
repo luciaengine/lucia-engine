@@ -44,7 +44,6 @@
 #include <utility>
 #include <vector>
 
-#include <gtest/gtest.h>
 
 using namespace GameEngine::Rendering;
 using namespace GameEngine::Rendering::RenderGraph;

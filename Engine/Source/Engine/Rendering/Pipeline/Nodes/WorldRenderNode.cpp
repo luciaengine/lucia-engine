@@ -135,7 +135,10 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
 {
     GE_CPU_PROFILE_SCOPE("World.Declare");
     if (auto* virtualMaterials = d.Services.GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+    {
+        virtualMaterials->SubmitWorldDrawDemand(d.View.id, d.Services);
         virtualMaterials->DeclareForView(d.Frame, d.View.id, d.Services);
+    }
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;
@@ -286,6 +289,17 @@ void WorldRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         ahead.Services.Views().GetViewDeclaredWorldPassKeywords(ahead.View.id);
     if (keywords && HasKeyword(*keywords, MaterialKeyword::ScreenSpaceShadows))
         ahead.Services.RequestScreenSpaceShadowPipelines();
+    if (HasKeyword(m_PassKeywords, MaterialKeyword::IBL))
+    {
+        if (auto* ddgi = ahead.Services.GetFeature<Engine::Renderer::DDGIProbeFeature>();
+            ddgi && ddgi->HasConvergedVolume() && ddgi->GetActiveVolume().WorldId == ahead.View.worldId)
+        {
+            ddgi->RequestGlossyResolvePipelinesAhead();
+            if (ddgi->IsContactGIActive())
+                if (IDevice* device = ahead.Services.GetDevice())
+                    m_ContactGIPyramid.RequestBuildPipelines(*device, ahead.RenderWidth, ahead.RenderHeight);
+        }
+    }
     // The world pass resolves a multisampled View.Color after its pass. A live view's world pass adds no
     // pass when it has nothing to draw or clear, and then the node publishes no View.EffectiveColor.
     // A paused view asks for its first live frame.

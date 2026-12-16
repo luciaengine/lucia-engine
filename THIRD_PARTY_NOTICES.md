@@ -52,7 +52,7 @@ Solstice is licensed under the MIT License (`Copyright (c) 2026 SamG-Coder`). Se
 
 ## SmartImposter (`SamG-Coder/SmartImposter`)
 
-Lucia Engine's stochastic single-frame far impostor sampling, tight projected card cropping, atlas-level rectangular frame cropping, and thin-shell multi-step parallax march in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl`, `Engine/Include/Assets/FarRepresentationCache.h`, `Engine/Source/Assets/FarRepresentationCache.cpp`, and `Engine/Source/Engine/Rendering/FarRepresentation/` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
+Lucia Engine's stochastic single-frame far impostor sampling, tight projected card cropping, atlas-level rectangular frame cropping, thin-shell multi-step parallax march, GPU coverage-weighted mipmap pyramid (`far_mip.comp`), and GPU block compression (`far_bcenc.comp`) in `Engine/Modules/Rendering/Shaders/Surfaces/far_impostor.glsl`, `Engine/Modules/Rendering/Shaders/far_mip.comp`, `Engine/Modules/Rendering/Shaders/far_bcenc.comp`, `Engine/Include/Assets/FarRepresentationCache.h`, `Engine/Source/Assets/FarRepresentationCache.cpp`, and `Engine/Source/Engine/Rendering/FarRepresentation/` include adaptations from [SamG-Coder/SmartImposter](https://github.com/SamG-Coder/SmartImposter) under the following MIT License.
 
 ```text
 MIT License

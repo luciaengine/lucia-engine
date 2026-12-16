@@ -1,0 +1,59 @@
+#version 450
+
+// Applies the winning per-tile JFA seed to fill uncovered background texels from the nearest covered neighbor
+// while keeping coverage at 0.0, producing mip 0 of the intermediate atlas pyramid.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, r32ui) uniform readonly uimage2D uSeed;
+layout(set = 0, binding = 1, rgba16f) uniform readonly image2D uRawA;
+layout(set = 0, binding = 2, rgba16f) uniform readonly image2D uRawB;
+layout(set = 0, binding = 3, rgba16f) uniform readonly image2D uRawC;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uPyrA;
+layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uPyrB;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D uPyrC;
+
+layout(push_constant) uniform PushConstants
+{
+    uint atlasW;
+    uint atlasH;
+    uint frameW;
+    uint frameH;
+};
+
+void main()
+{
+    uint gx = gl_GlobalInvocationID.x;
+    uint gy = gl_GlobalInvocationID.y;
+    if (gx >= atlasW || gy >= atlasH)
+        return;
+
+    ivec2 coord = ivec2(int(gx), int(gy));
+    vec4 rawA = imageLoad(uRawA, coord);
+    if (rawA.a > 0.0)
+    {
+        imageStore(uPyrA, coord, rawA);
+        imageStore(uPyrB, coord, imageLoad(uRawB, coord));
+        imageStore(uPyrC, coord, imageLoad(uRawC, coord));
+        return;
+    }
+
+    uint seed = imageLoad(uSeed, coord).r;
+    if (seed == 0xFFFFFFFFu)
+    {
+        imageStore(uPyrA, coord, rawA);
+        imageStore(uPyrB, coord, imageLoad(uRawB, coord));
+        imageStore(uPyrC, coord, imageLoad(uRawC, coord));
+        return;
+    }
+
+    int col = int(gx) / int(frameW);
+    int row = int(gy) / int(frameH);
+    ivec2 tileOrigin = ivec2(col * int(frameW), row * int(frameH));
+    ivec2 srcCoord = tileOrigin + ivec2(int(seed & 0xFFFFu), int(seed >> 16u));
+
+    vec4 srcA = imageLoad(uRawA, srcCoord);
+    imageStore(uPyrA, coord, vec4(srcA.rgb, 0.0));
+    imageStore(uPyrB, coord, imageLoad(uRawB, srcCoord));
+    imageStore(uPyrC, coord, imageLoad(uRawC, srcCoord));
+}

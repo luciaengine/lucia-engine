@@ -377,15 +377,16 @@ private:
         if (missing >= kVirtualShadowPageRenderBudget)
             return;
         std::vector<std::pair<VirtualShadowPageWork*, double>> deformed;
-        for (std::size_t index = 0; index < rows.size(); ++index)
+        std::array<uint32_t, 8> levelRanks{};
+        for (auto& row : rows)
         {
-            auto& row = rows[index];
             if (row.Tile == kUnmappedShadowPage || row.NeedsRender || !m_Tiles[row.Tile].Deformed)
                 continue;
             const uint32_t level = row.Page.Family == VirtualShadowLight::Directional ? row.Page.Projection : row.Page.Mip;
+            const uint32_t rank = levelRanks[std::min<uint32_t>(level, static_cast<uint32_t>(levelRanks.size() - 1))]++;
             const uint64_t age = frame - std::min(frame, m_Tiles[row.Tile].RenderFrame);
             const double limit = static_cast<double>(kVirtualShadowDeformedMaxAgeFrames << std::min(level, 16u)) *
-                                 (1.0 + static_cast<double>(index) / kVirtualShadowDeformedRefreshRowScale);
+                                 (1.0 + static_cast<double>(rank) / kVirtualShadowDeformedRefreshRowScale);
             deformed.emplace_back(&row, static_cast<double>(age) / limit);
         }
         const auto count = std::min<std::size_t>(
@@ -619,6 +620,23 @@ TEST(VirtualShadowPageCacheTests, RetirementReserveKeepsCoarsestDirectionalPages
         EXPECT_TRUE(VirtualShadowDirectionalCoarsestDemandedLevelResident(rows))
             << "coarsest directional pages dropped residency during steady-state overflow at step " << step;
     }
+}
+
+TEST(VirtualShadowPageCacheTests, CoarsestPromotionDoesNotStarveFinestDeformedRefreshes)
+{
+    auto demand = SunRow(1000, 768, 3);
+    const auto fine = SunRow(0, kVirtualShadowDeformedRefreshBudget, 0);
+    demand.insert(demand.end(), fine.begin(), fine.end());
+
+    VirtualShadowPageCache cache(static_cast<uint32_t>(demand.size()));
+    ASSERT_EQ(RenderAll(cache, cache.Plan(demand, 1, 0)).size(), demand.size());
+
+    cache.MarkDeformed();
+    const auto rows = cache.Plan(demand, 2, 1);
+    const auto refreshedFine = std::ranges::count_if(rows, [](const VirtualShadowPageWork& row) {
+        return row.NeedsRender && row.Refresh && row.Page.Projection == 0;
+    });
+    EXPECT_EQ(refreshedFine, static_cast<std::ptrdiff_t>(kVirtualShadowDeformedRefreshBudget));
 }
 
 } // namespace

@@ -34,6 +34,7 @@ private:
     void AddSelection(bool receivers);
     void RefreshMeshLabels();
     void StartBake();
+    void ApplyRelight();
     void ShowMessage(const std::string& text, bool error = false);
     std::vector<uint64_t> SceneOccluders() const;
     std::string MeshNames(const std::vector<uint64_t>& ids) const;
@@ -58,6 +59,7 @@ private:
     Toggle* m_AllOccluders = nullptr;
     Toggle* m_GI = nullptr;
     Toggle* m_Denoise = nullptr;
+    Toggle* m_Relightable = nullptr;
     IntField* m_Samples = nullptr;
     IntField* m_Bounces = nullptr;
     IntField* m_ShadowSamples = nullptr;
@@ -66,6 +68,12 @@ private:
     FloatField* m_Ambient = nullptr;
     TextField* m_Environment = nullptr;
     FloatField* m_EnvironmentIntensity = nullptr;
+    UIElement* m_RelightSection = nullptr;
+    FloatField* m_RelightSky = nullptr;
+    FloatField* m_RelightSun = nullptr;
+    FloatField* m_RelightEmissive = nullptr;
+    FloatField* m_RelightCircuits = nullptr;
+    Button* m_ApplyRelight = nullptr;
     Button* m_Bake = nullptr;
     Button* m_Cancel = nullptr;
 };

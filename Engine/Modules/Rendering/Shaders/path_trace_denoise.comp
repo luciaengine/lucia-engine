@@ -1,8 +1,9 @@
 #version 460
 
 // Edge-Avoiding A-Trous Wavelet Denoiser for Native Lucia Hardware Path Tracing.
-// Preserves sky/atmosphere/ocean background pixels verbatim from uSourceHdr and
-// writes pre-exposed linear HDR radiance into uOutputHdr on the final pass.
+// Filters demodulated irradiance from path_trace.comp, preserves sky/ocean/terrain
+// background pixels verbatim from uSourceHdr, and re-modulates albedo + pre-exposure
+// into uOutputHdr on the final pass.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -53,7 +54,7 @@ float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo)
             uint qIdx = uint(q.y * dims.x + q.x);
             vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
             vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
-            if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qg1.xyz) < 0.18)
+            if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qg1.xyz) < 0.35)
             {
                 float lum = Luminance(ge_dnIn[qIdx].rgb);
                 sumL += lum;
@@ -147,7 +148,7 @@ void main()
                 uint qIdx = uint(qp.y * dims.x + qp.x);
                 vec4 qg0 = ge_dnGuide[qIdx * 2u + 0u];
                 vec4 qg1 = ge_dnGuide[qIdx * 2u + 1u];
-                if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.9 && length(cAlbedo - qg1.xyz) < 0.15)
+                if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.9 && length(cAlbedo - qg1.xyz) < 0.35)
                 {
                     sumCardLum += Luminance(ge_dnIn[qIdx].rgb);
                     validCard++;
@@ -252,7 +253,7 @@ void main()
                         float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.03);
                         float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
                         float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.5));
-                        float wA = exp(-length(cAlbedo - qg1.xyz) / 0.12);
+                        float wA = exp(-length(cAlbedo - qg1.xyz) / 0.60);
                         float wL = exp(-abs(cLum - qLum) / max(0.04, sigmaL * specScale));
                         float w = kW * wN * wZ * wA * wL * specScale;
                         sumColor += qIn.rgb * w;
@@ -299,7 +300,7 @@ void main()
                     float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / 0.05);
                     float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
-                    float wA = exp(-length(cAlbedo - qg1.xyz) / 0.12);
+                    float wA = exp(-length(cAlbedo - qg1.xyz) / 0.60);
                     float wL = exp(-abs(cLum - qLum) / sigmaL);
 
                     float w = kW * wN * wZ * wA * wL * qSpec;
@@ -324,7 +325,7 @@ void main()
         }
         else
         {
-            vec3 hdr = filtered * GE_PreExposure();
+            vec3 hdr = filtered * cAlbedo * GE_PreExposure();
             imageStore(uOutputHdr, p, vec4(hdr, 1.0));
         }
     }
