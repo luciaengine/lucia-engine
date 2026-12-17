@@ -113,7 +113,8 @@ bool SameVirtualShadowProjection(const VirtualShadowFeedbackProjection& a,
                                  const VirtualShadowFeedbackProjection& b)
 {
     if (!SameVirtualShadowLightProjection(a.BasePage, b.BasePage) || a.PagesPerAxis != b.PagesPerAxis ||
-        a.LastMip != b.LastMip || a.DirectionalGrid != b.DirectionalGrid || a.LocalPosition != b.LocalPosition)
+        a.LastMip != b.LastMip || a.DirectionalGrid != b.DirectionalGrid || a.LocalPosition != b.LocalPosition ||
+        a.StaticFoliageShadow != b.StaticFoliageShadow)
         return false;
     if (a.DirectionalGrid)
         return true;

@@ -205,8 +205,12 @@ void VirtualShadowPageCache::RefreshDeformed(std::span<VirtualShadowPageWork> ro
         // Rows at each level come nearest first, so promoting coarse fallback pages never delays finer levels.
         const double limit = static_cast<double>(kVirtualShadowDeformedMaxAgeFrames << std::min(level, 16u)) *
                              (1.0 + static_cast<double>(rank) / kVirtualShadowDeformedRefreshRowScale);
+        if (static_cast<double>(age) < limit)
+            continue;
         deformed.push_back({&row, static_cast<double>(age) / limit});
     }
+    if (deformed.empty())
+        return;
     const auto count = std::min<std::size_t>(
         deformed.size(), std::min(kVirtualShadowDeformedRefreshBudget, kVirtualShadowPageRenderBudget - missing));
     std::ranges::partial_sort(deformed, deformed.begin() + static_cast<std::ptrdiff_t>(count), {},
