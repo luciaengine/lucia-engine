@@ -220,7 +220,13 @@ JSValue DeserializeJsValue(JSContext* ctx, const SerializedJsValue& value)
         static const uint8_t kDummy = 0;
         const uint8_t* ptr = value.Bytes.empty() ? &kDummy : value.Bytes.data();
         JSValue ab = JS_NewArrayBufferCopy(ctx, ptr, value.Bytes.size());
+#ifdef GE_THREEJS_USE_JSC
         JSValue out = JS_NewTypedArray(ctx, 1, &ab, MapToEngineTypedArrayEnum(value.ArrayType));
+#else
+        JSValue args[3] = { ab, JS_NewInt32(ctx, 0), JS_UNDEFINED };
+        JSValue out = JS_NewTypedArray(ctx, 3, args, MapToEngineTypedArrayEnum(value.ArrayType));
+        JS_FreeValue(ctx, args[1]);
+#endif
         JS_FreeValue(ctx, ab);
         return out;
     }

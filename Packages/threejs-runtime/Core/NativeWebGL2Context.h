@@ -14,7 +14,7 @@ namespace GameEngine::ThreeJsRuntime
 class QuickJsRuntime;
 
 /// Real hardware WebGL2RenderingContext backed by OpenGL 4.1 Core offscreen FBOs
-/// (CGL on macOS; hidden-window GLFW + dynamic GL 4.1 Core loader on Windows and Linux).
+/// (CGL on macOS; surfaceless EGL or hidden-window GLFW on Linux; hidden-window GLFW on Windows).
 /// Exposes WebGL2 bindings onto `globalThis.__luciaCreateWebGL2Context` so unmodified
 /// `THREE.WebGLRenderer`, Three.js's PBR ShaderLib, `onBeforeCompile`, PMREM, ShadowMap,
 /// `SkinnedMesh`, `MorphTargets` (`DataArrayTexture` / `texImage3D`), and third-party

@@ -65,17 +65,17 @@ namespace GameEngine::ForestBench
 namespace
 {
 
-// FNV-1a 64 of every file of the default content. The generator draws from the engine's own
-// UnitDraw, Sin and Cos, so another platform that gives another hash has another generator output.
+// FNV-1a 64 of every file of the default content, the same on every platform: the generator draws
+// from the engine's deterministic UnitDraw, Sin, Cos and MulAdd.
 const std::vector<std::pair<std::string, std::uint64_t>> kPinnedHashes = {
     {"AssetDatabase.assetdb", 0x98b7300001993212ull},
-    {"Assets/Trees/tree_v0.glb", 0x3f4ab028d500eaa3ull},
-    {"Assets/Trees/tree_v1.glb", 0x9ea5498b15cd68c9ull},
-    {"Assets/Trees/tree_v2.glb", 0xce89247d996173dbull},
-    {"Assets/Trees/tree_v3.glb", 0x316fbad29153abf5ull},
-    {"Assets/Trees/tree_v4.glb", 0x8838705649974606ull},
-    {"Assets/Trees/tree_v5.glb", 0xd4fef7e0cdcac4b4ull},
-    {"Assets/Trees/tree_authored.glb", 0xe5bf9ee945067f65ull},
+    {"Assets/Trees/tree_v0.glb", 0x79a21d1bd581db7cull},
+    {"Assets/Trees/tree_v1.glb", 0xec5e484c0d57c6c2ull},
+    {"Assets/Trees/tree_v2.glb", 0xa910f225ec898975ull},
+    {"Assets/Trees/tree_v3.glb", 0x69e653a793de38d1ull},
+    {"Assets/Trees/tree_v4.glb", 0x59915b180cece1d6ull},
+    {"Assets/Trees/tree_v5.glb", 0xd98dec94c5954911ull},
+    {"Assets/Trees/tree_authored.glb", 0xb3e70f285da871bcull},
     {"Assets/Trees/bark.png", 0x3d43c7d5233aa744ull},
     {"Assets/Trees/leaf_dense.png", 0x0224aa89d2dd8fa1ull},
     {"Assets/Trees/leaf_sparse.png", 0x0da5303b6883c021ull},
@@ -105,7 +105,7 @@ const std::vector<std::pair<std::string, std::uint64_t>> kPinnedHashes = {
     {"Assets/Materials/Prop.material", 0x4c8f8f1117ef7be1ull},
     {"Assets/Materials/Lamp.material", 0xb4dbe325c4156fd7ull},
     {"Assets/Materials/Building.material", 0x3c04717cf84fed1aull},
-    {"Assets/Scenes/props_size_cull.scene", 0x782fbd3ebd672a34ull},
+    {"Assets/Scenes/props_size_cull.scene", 0x41adf736641fcfb2ull},
     {"Assets/Scenes/building_cascades.scene", 0x6b06f3a4abf9b710ull},
 };
 

@@ -37,8 +37,9 @@ struct DecodedLdrImage
     std::string Error;
 };
 
+/// A nonzero maxPixels limits the image area before pixel allocation.
 /// Decodes an OpenEXR (.exr) scanline image (NONE, RLE, ZIPS, ZIP; HALF and FLOAT) into RGBA32F.
-DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes);
+DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes, uint64 maxPixels = 0);
 
 /// Encodes an RGBA32F image into an OpenEXR scanline container for testing or HDR export.
 std::vector<uint8> EncodeExrImage(uint32 width,
@@ -47,8 +48,9 @@ std::vector<uint8> EncodeExrImage(uint32 width,
                                   ExrCompression compression = ExrCompression::Zips,
                                   bool halfFloat = false);
 
+/// A nonzero maxPixels limits the image area before pixel allocation.
 /// Decodes a RIFF WebP container (native lossless VP8L + VP8X/ALPH) into RGBA8.
-DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes);
+DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes, uint64 maxPixels = 0);
 
 /// Encodes an RGBA8 image into a lossless RIFF WebP (VP8L) bitstream.
 std::vector<uint8> EncodeWebpLosslessImage(uint32 width,

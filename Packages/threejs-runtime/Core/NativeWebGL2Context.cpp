@@ -13,7 +13,11 @@
 #elif defined(GE_THREEJS_HAS_GLFW_GL)
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#define GE_THREEJS_DEFINE_GL_MACROS
 #include "NativeGlLoader.h"
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
 #define GE_THREEJS_HAS_NATIVE_GL 1
 #else
 #define GE_THREEJS_HAS_NATIVE_GL 0
@@ -460,6 +464,260 @@ void ApplyUnpackPixelTransforms(std::vector<uint8_t>& pixels, uint32_t width, ui
 }
 #endif
 
+#if defined(__linux__) && defined(GE_THREEJS_HAS_GLFW_GL)
+namespace Egl
+{
+using Boolean = unsigned int;
+using Int = int32_t;
+using Enum = unsigned int;
+using Attrib = intptr_t;
+using Display = void*;
+using Config = void*;
+using Context = void*;
+using Surface = void*;
+
+constexpr Enum kPlatformSurfacelessMesa = 0x31DDu;
+constexpr Enum kOpenGlApi = 0x30A2u;
+constexpr Int kSurfaceType = 0x3033;
+constexpr Int kPbufferBit = 0x0004;
+constexpr Int kRenderableType = 0x3040;
+constexpr Int kOpenGlBit = 0x0008;
+constexpr Int kContextMajorVersion = 0x3098;
+constexpr Int kContextMinorVersion = 0x30FB;
+constexpr Int kContextOpenGlProfileMask = 0x30FD;
+constexpr Int kContextOpenGlCoreProfileBit = 0x0001;
+constexpr Int kWidth = 0x3057;
+constexpr Int kHeight = 0x3058;
+constexpr Int kExtensions = 0x3055;
+constexpr Int kNone = 0x3038;
+
+struct Api
+{
+    void* Library = nullptr;
+    bool Loaded = false;
+    GlLoader::GlProcAddressFn (*GetProcAddress)(const char*) = nullptr;
+    Display (*GetPlatformDisplay)(Enum, void*, const Attrib*) = nullptr;
+    Display (*GetPlatformDisplayExt)(Enum, void*, const Int*) = nullptr;
+    Display (*GetDisplay)(void*) = nullptr;
+    Boolean (*Initialize)(Display, Int*, Int*) = nullptr;
+    Boolean (*BindApi)(Enum) = nullptr;
+    Boolean (*ChooseConfig)(Display, const Int*, Config*, Int, Int*) = nullptr;
+    Context (*CreateContext)(Display, Config, Context, const Int*) = nullptr;
+    Surface (*CreatePbufferSurface)(Display, Config, const Int*) = nullptr;
+    Boolean (*MakeCurrent)(Display, Surface, Surface, Context) = nullptr;
+    Context (*GetCurrentContext)() = nullptr;
+    Boolean (*DestroySurface)(Display, Surface) = nullptr;
+    Boolean (*DestroyContext)(Display, Context) = nullptr;
+    Boolean (*Terminate)(Display) = nullptr;
+    const char* (*QueryString)(Display, Int) = nullptr;
+    Int (*GetError)() = nullptr;
+
+    template <typename Fn>
+    bool ResolveRequired(Fn& fn, const char* name, std::string& outError)
+    {
+        void* symbol = dlsym(Library, name);
+        if (!symbol)
+        {
+            outError = std::string("EGL symbol missing: ") + name;
+            return false;
+        }
+        fn = reinterpret_cast<Fn>(symbol);
+        return true;
+    }
+
+    template <typename Fn>
+    void ResolveOptional(Fn& fn, const char* name)
+    {
+        if (void* symbol = dlsym(Library, name))
+            fn = reinterpret_cast<Fn>(symbol);
+    }
+
+    bool Load(std::string& outError)
+    {
+        Library = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!Library)
+            Library = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!Library)
+        {
+            const char* detail = dlerror();
+            outError = std::string("libEGL unavailable: ") + (detail ? detail : "unknown error");
+            return false;
+        }
+        ResolveOptional(GetPlatformDisplay, "eglGetPlatformDisplay");
+        ResolveOptional(GetPlatformDisplayExt, "eglGetPlatformDisplayEXT");
+        Loaded = ResolveRequired(GetProcAddress, "eglGetProcAddress", outError) &&
+                 ResolveRequired(GetDisplay, "eglGetDisplay", outError) &&
+                 ResolveRequired(Initialize, "eglInitialize", outError) &&
+                 ResolveRequired(BindApi, "eglBindAPI", outError) &&
+                 ResolveRequired(ChooseConfig, "eglChooseConfig", outError) &&
+                 ResolveRequired(CreateContext, "eglCreateContext", outError) &&
+                 ResolveRequired(CreatePbufferSurface, "eglCreatePbufferSurface", outError) &&
+                 ResolveRequired(MakeCurrent, "eglMakeCurrent", outError) &&
+                 ResolveRequired(GetCurrentContext, "eglGetCurrentContext", outError) &&
+                 ResolveRequired(DestroySurface, "eglDestroySurface", outError) &&
+                 ResolveRequired(DestroyContext, "eglDestroyContext", outError) &&
+                 ResolveRequired(Terminate, "eglTerminate", outError) &&
+                 ResolveRequired(QueryString, "eglQueryString", outError) &&
+                 ResolveRequired(GetError, "eglGetError", outError);
+        return Loaded;
+    }
+};
+
+struct SharedState
+{
+    std::mutex Mutex;
+    Api Api;
+    Display DisplayHandle = nullptr;
+    bool Initialized = false;
+    uint32_t References = 0;
+
+    bool Acquire(Display& outDisplay, std::string& outError)
+    {
+        std::lock_guard<std::mutex> lock(Mutex);
+        if (!Initialized)
+        {
+            if (!Api.Loaded && !Api.Load(outError))
+                return false;
+            Display candidate = nullptr;
+            if (Api.GetPlatformDisplay)
+                candidate = Api.GetPlatformDisplay(kPlatformSurfacelessMesa, nullptr, nullptr);
+            else if (Api.GetPlatformDisplayExt)
+                candidate = Api.GetPlatformDisplayExt(kPlatformSurfacelessMesa, nullptr, nullptr);
+            auto initialize = [this](Display display) -> bool {
+                if (!display)
+                    return false;
+                Int major = 0;
+                Int minor = 0;
+                if (!Api.Initialize(display, &major, &minor))
+                    return false;
+                DisplayHandle = display;
+                return true;
+            };
+            if (!initialize(candidate) && !initialize(Api.GetDisplay(nullptr)))
+            {
+                std::ostringstream code;
+                code << "0x" << std::hex << static_cast<uint32_t>(Api.GetError());
+                outError = "eglInitialize failed with error " + code.str();
+                return false;
+            }
+            Initialized = true;
+        }
+        ++References;
+        outDisplay = DisplayHandle;
+        return true;
+    }
+
+    void Release(Display display)
+    {
+        std::lock_guard<std::mutex> lock(Mutex);
+        if (References == 0u)
+            return;
+        --References;
+        if (References == 0u && Initialized && DisplayHandle == display)
+        {
+            Api.MakeCurrent(display, nullptr, nullptr, nullptr);
+            Api.Terminate(display);
+            DisplayHandle = nullptr;
+            Initialized = false;
+        }
+    }
+};
+
+SharedState& Shared()
+{
+    static SharedState state;
+    return state;
+}
+
+std::string FormatError(Api& api)
+{
+    std::ostringstream code;
+    code << "0x" << std::hex << static_cast<uint32_t>(api.GetError());
+    return code.str();
+}
+
+bool CreateContext(Display& outDisplay, Surface& outSurface, Context& outContext, std::string& outError)
+{
+    Display display = nullptr;
+    if (!Shared().Acquire(display, outError))
+        return false;
+    Api& api = Shared().Api;
+    auto fail = [&api, &outError, display](const char* message) {
+        outError = std::string(message) + " (EGL error " + FormatError(api) + ")";
+        Shared().Release(display);
+        return false;
+    };
+    if (!api.BindApi(kOpenGlApi))
+        return fail("eglBindAPI(OpenGL) failed");
+    const Int configAttribs[] = {kSurfaceType, kPbufferBit, kRenderableType, kOpenGlBit, kNone};
+    Config config = nullptr;
+    Int configCount = 0;
+    if (!api.ChooseConfig(display, configAttribs, &config, 1, &configCount) || configCount < 1 || !config)
+        return fail("No EGL OpenGL config with pbuffer support");
+    const Int contextAttribs[] = {kContextMajorVersion, 4, kContextMinorVersion, 1,
+                                  kContextOpenGlProfileMask, kContextOpenGlCoreProfileBit, kNone};
+    Context context = api.CreateContext(display, config, nullptr, contextAttribs);
+    if (!context)
+        return fail("eglCreateContext failed for OpenGL 4.1 Core");
+    Surface surface = nullptr;
+    bool bound = false;
+    const char* extensions = api.QueryString(display, kExtensions);
+    if (extensions && std::strstr(extensions, "EGL_KHR_surfaceless_context"))
+        bound = api.MakeCurrent(display, nullptr, nullptr, context) != 0u;
+    if (!bound)
+    {
+        const Int surfaceAttribs[] = {kWidth, 1, kHeight, 1, kNone};
+        surface = api.CreatePbufferSurface(display, config, surfaceAttribs);
+        if (surface)
+            bound = api.MakeCurrent(display, surface, surface, context) != 0u;
+    }
+    if (!bound)
+    {
+        outError = "eglMakeCurrent failed for OpenGL 4.1 Core (EGL error " + FormatError(api) + ")";
+        if (surface)
+            api.DestroySurface(display, surface);
+        api.DestroyContext(display, context);
+        Shared().Release(display);
+        return false;
+    }
+    outDisplay = display;
+    outSurface = surface;
+    outContext = context;
+    return true;
+}
+
+void DestroyContext(Display display, Surface surface, Context context)
+{
+    if (!display || !context)
+        return;
+    Api& api = Shared().Api;
+    if (api.GetCurrentContext() == context)
+        api.MakeCurrent(display, nullptr, nullptr, nullptr);
+    if (surface)
+        api.DestroySurface(display, surface);
+    api.DestroyContext(display, context);
+    Shared().Release(display);
+}
+
+GlLoader::GlProcAddressFn ResolveGlProc(const char* name)
+{
+    Api& api = Shared().Api;
+    if (api.GetProcAddress)
+    {
+        if (GlLoader::GlProcAddressFn proc = api.GetProcAddress(name))
+            return proc;
+    }
+    static void* glLibrary = []() -> void* {
+        void* handle = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!handle)
+            handle = dlopen("libOpenGL.so.0", RTLD_LAZY | RTLD_LOCAL);
+        return handle;
+    }();
+    return glLibrary ? reinterpret_cast<GlLoader::GlProcAddressFn>(dlsym(glLibrary, name)) : nullptr;
+}
+} // namespace Egl
+#endif
+
 } // namespace
 
 struct NativeWebGL2Context::GlState
@@ -469,7 +727,19 @@ struct NativeWebGL2Context::GlState
     bool HasContext() const { return CglContext != nullptr; }
 #elif defined(GE_THREEJS_HAS_GLFW_GL)
     GLFWwindow* GlfwWindow = nullptr;
-    bool HasContext() const { return GlfwWindow != nullptr; }
+#if defined(__linux__)
+    Egl::Display EglDisplay = nullptr;
+    Egl::Surface EglSurface = nullptr;
+    Egl::Context EglContext = nullptr;
+#endif
+    bool HasContext() const
+    {
+#if defined(__linux__)
+        if (EglContext)
+            return true;
+#endif
+        return GlfwWindow != nullptr;
+    }
 #else
     bool HasContext() const { return false; }
 #endif
@@ -642,42 +912,82 @@ bool NativeWebGL2Context::EnsureGlContext(uint32_t width, uint32_t height, std::
         return false;
     }
 #elif defined(GE_THREEJS_HAS_GLFW_GL)
-    if (!glfwInit())
-    {
-        outError = "GLFW initialization failed for offscreen OpenGL 4.1 Core context";
-        return false;
-    }
-    glfwDefaultWindowHints();
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-    m_Gl->GlfwWindow = glfwCreateWindow(1, 1, "", nullptr, nullptr);
-    glfwDefaultWindowHints();
-    if (!m_Gl->GlfwWindow)
-    {
-        outError = "GLFW failed to create offscreen OpenGL 4.1 Core context";
-        return false;
-    }
-    glfwMakeContextCurrent(m_Gl->GlfwWindow);
     static std::mutex s_GlLoadMutex;
     static bool s_GlProcsLoaded = false;
+#if defined(__linux__)
+    std::string eglError;
+    Egl::Display eglDisplay = nullptr;
+    Egl::Surface eglSurface = nullptr;
+    Egl::Context eglContext = nullptr;
+    if (Egl::CreateContext(eglDisplay, eglSurface, eglContext, eglError))
     {
-        std::lock_guard<std::mutex> lock(s_GlLoadMutex);
-        if (!s_GlProcsLoaded)
+        bool loaded = true;
+        const char* missing = nullptr;
         {
-            const char* missing = nullptr;
-            if (!GlLoader::LoadNativeGlProcs(glfwGetProcAddress, GlLoader::ActiveProcs(), &missing))
+            std::lock_guard<std::mutex> lock(s_GlLoadMutex);
+            if (!s_GlProcsLoaded)
             {
-                glfwMakeContextCurrent(nullptr);
-                glfwDestroyWindow(m_Gl->GlfwWindow);
-                m_Gl->GlfwWindow = nullptr;
-                outError = std::string("OpenGL 4.1 Core symbol missing: ") + (missing ? missing : "<unknown>");
-                return false;
+                loaded = GlLoader::LoadNativeGlProcs(Egl::ResolveGlProc, GlLoader::ActiveProcs(), &missing);
+                s_GlProcsLoaded = loaded;
             }
-            s_GlProcsLoaded = true;
+        }
+        if (!loaded)
+        {
+            const std::string missingName = missing ? missing : "<unknown>";
+            Egl::DestroyContext(eglDisplay, eglSurface, eglContext);
+            outError = "OpenGL 4.1 Core symbol missing: " + missingName;
+            return false;
+        }
+        m_Gl->EglDisplay = eglDisplay;
+        m_Gl->EglSurface = eglSurface;
+        m_Gl->EglContext = eglContext;
+    }
+    else
+#endif
+    {
+        if (!glfwInit())
+        {
+            outError = "GLFW initialization failed for offscreen OpenGL 4.1 Core context";
+#if defined(__linux__)
+            if (!eglError.empty())
+                outError += "; EGL fallback: " + eglError;
+#endif
+            return false;
+        }
+        glfwDefaultWindowHints();
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
+        m_Gl->GlfwWindow = glfwCreateWindow(1, 1, "", nullptr, nullptr);
+        glfwDefaultWindowHints();
+        if (!m_Gl->GlfwWindow)
+        {
+            outError = "GLFW failed to create offscreen OpenGL 4.1 Core context";
+#if defined(__linux__)
+            if (!eglError.empty())
+                outError += "; EGL fallback: " + eglError;
+#endif
+            return false;
+        }
+        glfwMakeContextCurrent(m_Gl->GlfwWindow);
+        {
+            std::lock_guard<std::mutex> lock(s_GlLoadMutex);
+            if (!s_GlProcsLoaded)
+            {
+                const char* missing = nullptr;
+                if (!GlLoader::LoadNativeGlProcs(glfwGetProcAddress, GlLoader::ActiveProcs(), &missing))
+                {
+                    glfwMakeContextCurrent(nullptr);
+                    glfwDestroyWindow(m_Gl->GlfwWindow);
+                    m_Gl->GlfwWindow = nullptr;
+                    outError = std::string("OpenGL 4.1 Core symbol missing: ") + (missing ? missing : "<unknown>");
+                    return false;
+                }
+                s_GlProcsLoaded = true;
+            }
         }
     }
 #endif
@@ -757,6 +1067,15 @@ void NativeWebGL2Context::MakeCurrent() const
     if (m_Gl && m_Gl->CglContext && CGLGetCurrentContext() != m_Gl->CglContext)
         CGLSetCurrentContext(m_Gl->CglContext);
 #elif defined(GE_THREEJS_HAS_GLFW_GL)
+#if defined(__linux__)
+    if (m_Gl && m_Gl->EglContext)
+    {
+        Egl::Api& api = Egl::Shared().Api;
+        if (api.GetCurrentContext() != m_Gl->EglContext)
+            api.MakeCurrent(m_Gl->EglDisplay, m_Gl->EglSurface, m_Gl->EglSurface, m_Gl->EglContext);
+        return;
+    }
+#endif
     if (m_Gl && m_Gl->GlfwWindow && glfwGetCurrentContext() != m_Gl->GlfwWindow)
         glfwMakeContextCurrent(m_Gl->GlfwWindow);
 #endif
@@ -883,8 +1202,20 @@ void NativeWebGL2Context::Shutdown()
             CGLSetCurrentContext(nullptr);
             CGLDestroyContext(m_Gl->CglContext);
 #elif defined(GE_THREEJS_HAS_GLFW_GL)
-            glfwMakeContextCurrent(nullptr);
-            glfwDestroyWindow(m_Gl->GlfwWindow);
+#if defined(__linux__)
+            if (m_Gl->EglContext)
+            {
+                Egl::DestroyContext(m_Gl->EglDisplay, m_Gl->EglSurface, m_Gl->EglContext);
+                m_Gl->EglDisplay = nullptr;
+                m_Gl->EglSurface = nullptr;
+                m_Gl->EglContext = nullptr;
+            }
+            else
+#endif
+            {
+                glfwMakeContextCurrent(nullptr);
+                glfwDestroyWindow(m_Gl->GlfwWindow);
+            }
 #endif
         }
         delete m_Gl;

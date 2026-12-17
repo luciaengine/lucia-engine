@@ -2558,6 +2558,26 @@ bool QuickJsRuntime::Initialize(const ModuleLoaderConfig& config, std::string& o
         Shutdown();
         return false;
     }
+#else
+    static constexpr const char* kArrayJoinCompat =
+        "(function() {\n"
+        "  const nativeJoin = Array.prototype.join;\n"
+        "  const active = new Set();\n"
+        "  Array.prototype.join = function(separator) {\n"
+        "    if (active.has(this)) return '';\n"
+        "    active.add(this);\n"
+        "    try {\n"
+        "      return nativeJoin.call(this, separator);\n"
+        "    } finally {\n"
+        "      active.delete(this);\n"
+        "    }\n"
+        "  };\n"
+        "})();\n";
+    if (!EvaluateScript(kArrayJoinCompat, "<quickjs-array-join-compat>", outError))
+    {
+        Shutdown();
+        return false;
+    }
 #endif
 
     return true;

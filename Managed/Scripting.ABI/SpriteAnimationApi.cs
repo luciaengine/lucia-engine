@@ -12,9 +12,9 @@ namespace GameEngine.Scripting
         /// Large steps produce one summary, with the final frame and a signed loop count.
         /// The next playback update replaces any unconsumed notifications.
         /// </summary>
-        public static SpriteAnimationEvents PollEvents(WorldHandle world, uint entityId)
+        public static SpriteAnimationEvents PollEvents(WorldHandle world, Entity entity)
         {
-            int result = Native.PollEvents(world.Handle, entityId, out SpriteAnimationEvents events);
+            int result = Native.PollEvents(world.Handle, entity.Bits, out SpriteAnimationEvents events);
             if (result != 0)
                 throw new InvalidOperationException(
                     $"Sprite PollEvents failed ({result}). Call on the main thread with a live AnimatedSprite2D entity.");
