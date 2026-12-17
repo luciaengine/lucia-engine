@@ -1,0 +1,45 @@
+[scene name="Shared Session" version=1]
+
+[entity id="camera"]
+Name.value = "Game Camera"
+Transform.position = (0, 5.5, -12)
+Transform.rotation = (0.18, 0, 0, 0.98366661)
+Camera.enabled = true
+Camera.fovY = 48
+
+[entity id="floor"]
+Name.value = "Floor"
+Transform.position = (0, -0.5, 0)
+Transform.scale = (16, 1, 16)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = true
+
+[entity id="wall"]
+Name.value = "Navigation Wall"
+Transform.position = (0.5, 1, 2)
+Transform.scale = (1, 2, 4)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = On
+
+[entity id="cube"]
+Name.value = "Lucia Cube"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = On
+
+[entity id="sun"]
+Name.value = "Key Light"
+Transform.rotation = (0.426547498, 0.339884716, -0.176683757, 0.820473239)
+Light.type = 0
+Light.intensity = 3
+Light.castsShadows = true
+
+[entity id="ambient"]
+Name.value = "Ambient Light"
+Light.type = 3
+Light.intensity = 0.55
+
+[entity id="game"]
+Name.value = "Three.js Game"
+ThreeJsScene.entryScript = "Assets/Scripts/shared-session.mjs"
+ThreeJsScene.useSharedScene = true

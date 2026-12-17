@@ -2,6 +2,7 @@
 #include "EditorApplication/EditorApplication.h"
 #include "Editor/BuildExporters/MobileBuildExporter.h"
 #include "Editor/BuildExporters/SteamDeckBuildExporter.h"
+#include "Editor/BuildExporters/StandaloneThreeBuildExporter.h"
 #include "Editor/BuildExporters/WebBuildExporter.h"
 #include "Editor/Application/EditorVersion.h"
 #include "Editor/Application/MainWindowTitle.h"
@@ -5138,6 +5139,7 @@ bool EditorApplication::Initialize()
                             Editor::RegisterSteamDeckBuildExporter();
 #if !defined(__EMSCRIPTEN__)
                             Editor::RegisterMobileBuildExporters();
+                            Editor::RegisterStandaloneThreeBuildExporter();
 #endif
                         }
                         // Load play fullscreen preference from cached prefs.

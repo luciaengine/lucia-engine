@@ -1,0 +1,8 @@
+{
+  "name": "lucia-browser-session-gateway",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test Tests/*.test.mjs" },
+  "dependencies": { "ws": "8.23.3" }
+}

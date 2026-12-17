@@ -34,6 +34,7 @@ struct BuildPlatformInfo
 /// export (Tools/Web/export_web_player.py) over a prebuilt wasm Player — so the
 /// build path and its settings page both recognise it by name.
 inline constexpr std::string_view kWebBuildPlatformName = "Web";
+inline constexpr std::string_view kStandaloneThreeBuildPlatformName = "StandaloneThreeJs";
 
 /// Stored name of the Steam Machine target. It uses the SteamOS x64 runtime.
 inline constexpr std::string_view kSteamMachineBuildPlatformName = "SteamMachine";

@@ -1,0 +1,13 @@
+add_executable(BrowserSessionPeer BrowserSessionPeer.cpp)
+target_link_libraries(BrowserSessionPeer PRIVATE Networking Logger Memory nlohmann_json::nlohmann_json)
+set_target_properties(BrowserSessionPeer PROPERTIES FOLDER "Tools")
+ge_set_output_tools(BrowserSessionPeer)
+ge_stage_runtime_dependencies(BrowserSessionPeer)
+
+if(BUILD_TESTING)
+    add_executable(SharedBrowserSessionDemo Tests/SharedBrowserSessionDemo.cpp)
+    target_link_libraries(SharedBrowserSessionDemo PRIVATE Networking Physics Pathfinding Logger JobSystem Memory AssetCore FileSystemObjects)
+    set_target_properties(SharedBrowserSessionDemo PROPERTIES FOLDER "Tests")
+    ge_set_output_tests(SharedBrowserSessionDemo)
+    ge_stage_runtime_dependencies(SharedBrowserSessionDemo)
+endif()

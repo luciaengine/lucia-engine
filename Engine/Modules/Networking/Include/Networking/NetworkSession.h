@@ -89,6 +89,7 @@ struct NetworkSessionConfig
     float32 InterestRadius = 150.0f;
     NetConditions Conditioner{};
     uint16 SteamVirtualPort = 0u;
+    bool ListenOnLoopback = false; ///< Bind a UDP host to the local IPv4 loopback interface.
 };
 
 struct NetworkSessionStats

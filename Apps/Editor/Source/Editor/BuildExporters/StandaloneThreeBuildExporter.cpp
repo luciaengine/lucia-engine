@@ -1,0 +1,123 @@
+#include "Editor/BuildExporters/StandaloneThreeBuildExporter.h"
+
+#include "AssetCore/GUID.h"
+#include "Editor/EditorPaths.h"
+#include "Editor/Registries/BuildExporterRegistry.h"
+#include "Engine/Build/BuildPipeline.h"
+#include "Engine/Build/BuildPlatforms.h"
+#include "Engine/Build/OutputPromotion.h"
+#include "Logger/Logger.h"
+#include "Platform/Process.h"
+#include "Types/PathUtils.h"
+
+#include <filesystem>
+#include <utility>
+
+namespace GameEngine::Editor
+{
+namespace
+{
+
+bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipeline,
+                             const BuildExporterDescriptor::ProgressCallback& progress)
+{
+    const auto fail = [&pipeline, &progress](std::string message) {
+        const bool cancelled = pipeline.IsCancelled();
+        progress(BuildProgress{BuildProgress::Stage::Failed, 0.0f, message, {message}, {}, cancelled});
+        return false;
+    };
+    if (pipeline.IsCancelled())
+        return fail("Standalone Three.js export cancelled.");
+    if (settings.scenes.size() != 1)
+        return fail("Standalone Three.js needs exactly one scene. Choose it in this platform's build settings.");
+
+    const auto toolRoot = GetEditorGlobalPaths().installToolsRoot / "StandaloneThree";
+    const auto script = toolRoot / "export.mjs";
+#if defined(_WIN32)
+    const auto sceneTool = settings.runtimeDepsPath / "SceneSubsetCook.exe";
+#else
+    const auto sceneTool = settings.runtimeDepsPath / "SceneSubsetCook";
+#endif
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(script, error) ||
+        !std::filesystem::is_regular_file(sceneTool, error) ||
+        !std::filesystem::is_regular_file(toolRoot / "node_modules" / "esbuild" / "package.json", error))
+    {
+        return fail("Standalone Three.js tools are missing from this Editor installation. "
+                    "For a source build, run npm ci in Apps/WebLibrary/ts and rebuild the Editor.");
+    }
+
+    const auto output = settings.outputDirectory;
+    std::filesystem::create_directories(output.parent_path(), error);
+    if (error)
+        return fail("Could not create the Standalone Three.js build folder: " + error.message());
+
+    // Stage alongside the destination so a failed export leaves the last build intact.
+    auto staging = output;
+    staging += ".staging-" + GUID::Generate().ToString();
+    struct StagingCleanup
+    {
+        const std::filesystem::path& Path;
+        ~StagingCleanup()
+        {
+            std::error_code ignored;
+            std::filesystem::remove_all(Path, ignored);
+        }
+    } cleanup{staging};
+
+    progress(BuildProgress{BuildProgress::Stage::PreparingProject, 0.05f, "Exporting Standalone Three.js..."});
+    const auto scene = std::filesystem::path("Assets") / PathFromUtf8(settings.scenes.front());
+    ProcessLaunch launch{
+        .Executable = "node",
+        .Arguments = {PathToUtf8(script), "--project", PathToUtf8(settings.projectRoot),
+                      "--scene", PathToUtf8(scene), "--scene-tool", PathToUtf8(sceneTool),
+                      "--output", PathToUtf8(staging)},
+        .StderrJoinsStdout = true,
+    };
+#if !defined(_WIN32)
+    launch.Environment.push_back({"PATH", PathWithPackageManagerFolders()});
+#endif
+    std::string lastLine;
+    const auto result = pipeline.RunProcess(launch, [&lastLine](const std::string& line) {
+        if (!line.empty())
+        {
+            lastLine = line;
+            Logger::Log::Info("Standalone Three.js: {}", line);
+        }
+    });
+    if (result.cancelled || pipeline.IsCancelled())
+        return fail("Standalone Three.js export cancelled.");
+    if (result.exitCode == -1)
+        return fail("Could not start Node.js. Install Node.js 20 or later and restart the Editor.");
+    if (result.exitCode != 0)
+        return fail(lastLine.empty() ? "Standalone Three.js export failed." : lastLine);
+
+    BuildProgress finished{BuildProgress::Stage::Complete, 1.0f,
+                           "Standalone Three.js export complete: " + PathToUtf8(output)};
+    if (!PromoteBuildOutput(staging, output, finished.errors, finished.warnings,
+                            [&pipeline]() { return pipeline.IsCancelled(); }))
+    {
+        finished.currentStage = BuildProgress::Stage::Failed;
+        finished.cancelled = pipeline.IsCancelled();
+        finished.statusMessage = finished.errors.empty() ? "Could not publish the Standalone Three.js build."
+                                                          : finished.errors.front();
+        progress(finished);
+        return false;
+    }
+    progress(finished);
+    return true;
+}
+
+} // namespace
+
+void RegisterStandaloneThreeBuildExporter()
+{
+    BuildExporterDescriptor exporter;
+    exporter.ExporterId = "standaloneThreeJs";
+    exporter.DisplayName = "Standalone Three.js";
+    exporter.HandlesPlatform = [](std::string_view platform) { return platform == kStandaloneThreeBuildPlatformName; };
+    exporter.Run = &RunStandaloneThreeBuild;
+    BuildExporterRegistry::Get().Register(std::move(exporter));
+}
+
+} // namespace GameEngine::Editor
