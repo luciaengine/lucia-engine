@@ -192,7 +192,9 @@ void main()
                 {
                     if (primaryIsWater)
                         inWaterMedium = (rd.y < 0.0);
-                    if (!primaryHs.FrontFace && primaryHs.TransWeight > 0.01 && primaryHs.AttenDist > 1e-4)
+                    PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
+                                       throughput, sampleDiff, sampleSpec);
+                    if (!(primaryIsWater && PtSegmentLighting()) && !primaryHs.FrontFace && primaryHs.TransWeight > 0.01 && primaryHs.AttenDist > 1e-4)
                     {
                         vec3 sigmaA = -log(primaryHs.AttenColor) / primaryHs.AttenDist;
                         throughput *= exp(-sigmaA * primaryHs.HitT);
@@ -471,7 +473,9 @@ void main()
                 if (!PtTraceClosestHit(ro, rd, 0.002, 10000.0, hs, bIsWater))
                 {
                     if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !gIsGlass)
-                        gBounce1Dist = 100.0;
+                        gBounce1Dist = PtSegmentLighting() ? kPtSkyDistance : 100.0;
+                    PtIntegrateSegment(ro, rd, 10000.0, pxIdx, sampleTookPrimarySpec,
+                                       bounce == 1u && sampleTookPrimarySpec && !gIsGlass, throughput, sampleDiff, sampleSpec);
                     vec3 skyRad = EvalBounceSky(rd, prevLobeRoughness);
                     float wMisEnv = 1.0;
                     if (!prevWasDelta && (uFlags.z & 2u) != 0u && prevBsdfPdf > 0.0)
@@ -492,7 +496,10 @@ void main()
                 if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !gIsGlass)
                     gBounce1Dist = bHitT;
 
-                if (((!hs.FrontFace && hs.TransWeight > 0.01) || inWaterMedium) && hs.AttenDist > 1e-4)
+                PtIntegrateSegment(ro, rd, hs.HitT, pxIdx, sampleTookPrimarySpec,
+                                   bounce == 1u && sampleTookPrimarySpec && !gIsGlass, throughput, sampleDiff, sampleSpec);
+                if (!(PtSegmentLighting() && (inWaterMedium || bIsWater)) &&
+                    ((!hs.FrontFace && hs.TransWeight > 0.01) || inWaterMedium) && hs.AttenDist > 1e-4)
                 {
                     vec3 attenC = inWaterMedium ? clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99)) : hs.AttenColor;
                     float attenD = inWaterMedium ? max(1.0 / max(uWaterScatter.w, 1e-4), 0.1) : hs.AttenDist;
@@ -1008,7 +1015,7 @@ void main()
             bool hasSpecUv = false;
             if (parallaxW > 0.05)
             {
-                vec4 vClip = uPrevViewProj * vec4(specReprojPos, 1.0);
+                vec4 vClip = PtPreviousReflection(specReprojPos, gHitPos, gBounce1Dist, gSpecRough);
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
@@ -1047,7 +1054,9 @@ void main()
                         dot(gNormal, pg0.xyz) <= 0.90 ||
                         abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
                         (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                        abs(gSpecRough - pg2.w) >= 0.18)
+                        abs(gSpecRough - pg2.w) >= 0.18 ||
+                        (PtSegmentLighting() && gSpecRough < 0.05 && gBounce1Dist > 0.0 &&
+                         abs(pg1.w - gBounce1Dist) > max(0.05, 0.1 * gBounce1Dist)))
                         continue;
                     float w = sWeights[si];
                     vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];

@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "Assets/AssetManager.h"
@@ -2373,13 +2374,21 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.TraceCfg[1] = spp;
     ubo.TraceCfg[2] = ++vb->FrameIndex;
     ubo.TraceCfg[3] = emissiveTriCount;
+    static const bool experimentalLighting = [] {
+        const char* value = std::getenv("GE_PT_SEGMENT_LIGHTING");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    static const bool neuralDenoise = [] {
+        const char* value = std::getenv("GE_PT_NEURAL_DENOISE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
-                   (hasNormalRoughness ? 256u : 0u);
+                   (hasNormalRoughness ? 256u : 0u) | (experimentalLighting ? 512u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
@@ -3006,6 +3015,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Flags[2] = passIdx;
             dp.Flags[3] = anyMoved ? 1u : 0u;
             dp.Params[0] = denoiseStrength;
+            dp.Params[1] = neuralDenoise ? 1.0f : 0.0f;
+            dp.Params[2] = experimentalLighting ? 1.0f : 0.0f;
             dp.OutDims[0] = finalOutW;
             dp.OutDims[1] = finalOutH;
             dp.OutDims[2] = traceW;

@@ -56,7 +56,9 @@ void main()
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
-            st.SampleDiff.w = 100.0;
+            st.SampleDiff.w = PtSegmentLighting() ? kPtSkyDistance : 100.0;
+        PtIntegrateSegment(ro, rd, 10000.0, pxIdx, sampleTookPrimarySpec,
+                           bounce == 1u && sampleTookPrimarySpec && !isGlass, throughput, sampleDiff, sampleSpec);
         vec3 skyRad = EvalBounceSky(rd, prevLobeRoughness);
         float wMisEnv = 1.0;
         if (!prevWasDelta && (uFlags.z & 2u) != 0u && prevBsdfPdf > 0.0)
@@ -83,7 +85,10 @@ void main()
     if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
         st.SampleDiff.w = hs.HitT;
 
-    if (((!hs.FrontFace && hs.TransWeight > 0.01) || inWaterMedium) && hs.AttenDist > 1e-4)
+    PtIntegrateSegment(ro, rd, hs.HitT, pxIdx, sampleTookPrimarySpec,
+                       bounce == 1u && sampleTookPrimarySpec && !isGlass, throughput, sampleDiff, sampleSpec);
+    if (!(PtSegmentLighting() && (inWaterMedium || bIsWater)) &&
+        ((!hs.FrontFace && hs.TransWeight > 0.01) || inWaterMedium) && hs.AttenDist > 1e-4)
     {
         vec3 attenC = inWaterMedium ? clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99)) : hs.AttenColor;
         float attenD = inWaterMedium ? max(1.0 / max(uWaterScatter.w, 1e-4), 0.1) : hs.AttenDist;

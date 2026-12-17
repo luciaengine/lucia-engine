@@ -949,6 +949,8 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     return PtOccludedByOutdoor(origin, dir, maxDist);
 }
 
+#include "path_trace_segments.glsl"
+
 vec3 EnvUvToDir(vec2 uv)
 {
     float phi = (uv.x - 0.5) * (2.0 * kPi);
@@ -1572,6 +1574,9 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     float cnDotV = max(1e-4, dot(coatN, hs.V));
     hs.FcV = FresnelSchlick(cnDotV, vec3(f0Coat)) * clearCoat;
     hs.CoatProb = (clearCoat > 1e-4) ? clamp(max(hs.FcV.r, max(hs.FcV.g, hs.FcV.b)), 0.05, 0.65) : 0.0;
+    // Reserve more paths for a sharp coat. The mixture PDFs and throughput use this same probability.
+    if (PtSegmentLighting() && clearCoat > 0.25 && coatRough < 0.05)
+        hs.CoatProb = max(hs.CoatProb, 0.25 * clearCoat);
     float baseSpecProb = clamp(mix(0.15, 0.9, max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b))), 0.1, 0.95);
     hs.SpecProb = (1.0 - hs.CoatProb) * baseSpecProb;
     hs.DiffProb = max(1e-3, 1.0 - hs.CoatProb - hs.SpecProb);

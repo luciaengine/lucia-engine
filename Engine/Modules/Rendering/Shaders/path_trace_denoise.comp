@@ -12,12 +12,13 @@ shared uint s_AnyHit;
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #define GE_EXPOSURE_HISTORY_NAME uExposure
 #include "Includes/exposure_history.glsl"
+#include "Includes/path_trace_neural.glsl"
 
 layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 {
     uvec4 uDims;         // x = traceW, y = traceH, z = stepSize, w = 0
     uvec4 uFlags;        // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
-    vec4  uParams;       // x = denoiseStrength, y = 0, z = 0, w = 0
+    vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = 0
     uvec4 uOutDims;      // x = fullW, y = fullH, z = traceW, w = traceH
     mat4  uInvProj;      // clip -> view (reverse-Z, LH)
     mat4  uInvView;      // view -> world
@@ -278,6 +279,9 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
                     uint qIdx = uint(q.y * dims.x + q.x);
                     vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
                     vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
+                    if (uParams.z > 0.5 && specHitT > 0.0 && cRough < 0.12 &&
+                        abs(ge_dnGuide[qIdx * 3u + 1u].w - specHitT) > max(0.05, 0.1 * specHitT))
+                        continue;
                     float nDot = dot(cN, qg0.xyz);
                     if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg2.w) > 0.12)
                         continue;
@@ -378,6 +382,12 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
             float wA = exp(-length(cAlbedo - qgAl.xyz) / 0.60);
             float wL = exp(-abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL));
 
+            if (uParams.y > 0.5 && uFlags.x != 0u)
+            {
+                float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
+                float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
+                wL = PtNeighborConfidence(delta, length(cAlbedo - qgAl.xyz));
+            }
             float w = kW * wN * wZ * wA * wL * qSpec;
             sumColor += qIn.rgb * w;
             sumVar += qIn.a * w * w;
