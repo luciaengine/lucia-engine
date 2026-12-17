@@ -129,6 +129,10 @@ function(stage_stub_sdk sdk_dir expected_debug_instrumentation)
                         "${sdk_dir}/include/Logger" "${sdk_dir}/include/UI/Controls")
     file(COPY_FILE "${SDK_CONFIG}" "${sdk_dir}/cmake/GameEngineConfig.cmake")
     file(COPY_FILE "${PLAYER_TEMPLATE}" "${sdk_dir}/templates/Player/GeneratedCMakeLists.txt.in")
+    # The Linux arm of the template configures the runtime install script beside it, as the real SDK stages it.
+    get_filename_component(_player_template_dir "${PLAYER_TEMPLATE}" DIRECTORY)
+    file(COPY_FILE "${_player_template_dir}/InstallLinuxPlayerRuntime.cmake.in"
+                   "${sdk_dir}/templates/Player/InstallLinuxPlayerRuntime.cmake.in")
     file(WRITE "${sdk_dir}/include/Logger/LogChannel.h" [=[
 #pragma once
 namespace SdkStubLog { template <typename... Args> inline void Consume(const Args&...) {} }
