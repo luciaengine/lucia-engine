@@ -2077,14 +2077,16 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                 menu->SetItemIcon(entry.CommandId, entry.IconPath);
         }
 
-        menu->SetCommandHandler([entries, onSelected](uint32_t commandId) {
-            if (!onSelected)
-                return;
+        INativeContextMenu* menuRaw = menu.get();
+        menu->SetCommandHandler([entries, onSelected, menuRaw](uint32_t commandId) {
             for (const MenuPlatformEntry& entry : entries)
             {
                 if (entry.CommandId == commandId)
                 {
-                    onSelected(entry.Platform);
+                    for (const MenuPlatformEntry& other : entries)
+                        menuRaw->SetItemChecked(other.CommandId, other.CommandId == commandId);
+                    if (onSelected)
+                        onSelected(entry.Platform);
                     return;
                 }
             }

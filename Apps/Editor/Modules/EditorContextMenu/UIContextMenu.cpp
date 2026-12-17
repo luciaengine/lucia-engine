@@ -43,6 +43,25 @@ constexpr const char* kSearchFieldId = "context-menu-search-field";
 // Separates submenu titles in a filtered row's origin path.
 constexpr const char* kMenuPathSeparator = " > ";
 
+void ApplyRowSelectionVisuals(UIElement* row, bool selected)
+{
+    if (!row)
+        return;
+    row->RemoveClass(selected ? "dim-unselected" : "row-selected");
+    row->AddClass(selected ? "row-selected" : "dim-unselected");
+    for (const auto& ch : row->GetChildren())
+    {
+        if (!ch)
+            continue;
+        if (ch->HasClass("dropdown-item-check") || ch->HasClass("dropdown-item-check-slot"))
+        {
+            ch->RemoveClass(selected ? "dropdown-item-check-slot" : "dropdown-item-check");
+            ch->AddClass(selected ? "dropdown-item-check" : "dropdown-item-check-slot");
+        }
+    }
+    row->MarkDirty(UIElement::StyleDirty | UIElement::VisualDirty);
+}
+
 // The blocker receives outside presses. Only its menu panels paint pixels.
 class ContextMenuOverlay final : public UIElement, public UI::IForegroundOverlayBounds
 {
@@ -610,6 +629,14 @@ UIContextMenu::UIContextMenu() = default;
     {
         auto* item = FindItem(commandId, m_RootItems);
         if (item) item->staticChecked = checked;
+        for (const auto& levelRows : m_OpenMenuRows)
+        {
+            for (const OpenSelectionRow& entry : levelRows)
+            {
+                if (entry.CommandId == commandId)
+                    ApplyRowSelectionVisuals(entry.Row, checked);
+            }
+        }
     }
 
     void UIContextMenu::SetItemColor(uint32_t commandId, const std::string& hexColor)
@@ -679,6 +706,7 @@ UIContextMenu::UIContextMenu() = default;
         m_OpenMenus.clear();
         m_OpenMenuParentIds.clear();
         m_OpenMenuAnchors.clear();
+        m_OpenMenuRows.clear();
         m_RootPanel = nullptr;
         m_RowsHost = nullptr;
         m_SearchField = nullptr;
@@ -792,6 +820,7 @@ UIContextMenu::UIContextMenu() = default;
         rowsHost->AddClass("context-menu-rows");
         m_RowsHost = rowsHost.get();
         panelRaw->AddChild(std::move(rowsHost));
+        m_OpenMenuRows.emplace_back();
         BuildRootRows(m_SearchEnabled ? m_SearchInitialText : std::string{});
 
         m_OpenMenus.push_back(panelRaw);
@@ -808,28 +837,11 @@ UIContextMenu::UIContextMenu() = default;
 
     void UIContextMenu::UpdateSelectionVisuals(UIElement* clickedRow, bool radio)
     {
-        auto setRowSelected = [](UIElement* row, bool selected)
-        {
-            row->RemoveClass(selected ? "dim-unselected" : "row-selected");
-            row->AddClass(selected ? "row-selected" : "dim-unselected");
-            for (const auto& ch : row->GetChildren())
-            {
-                if (!ch)
-                    continue;
-                if (ch->HasClass("dropdown-item-check") || ch->HasClass("dropdown-item-check-slot"))
-                {
-                    ch->RemoveClass(selected ? "dropdown-item-check-slot" : "dropdown-item-check");
-                    ch->AddClass(selected ? "dropdown-item-check" : "dropdown-item-check-slot");
-                }
-            }
-            row->MarkDirty(UIElement::StyleDirty | UIElement::VisualDirty);
-        };
-
         if (!radio)
         {
             // Toggle group: flip only the clicked row. The real state is what
             // the command just set; siblings are independent toggles.
-            setRowSelected(clickedRow, !clickedRow->HasClass("row-selected"));
+            ApplyRowSelectionVisuals(clickedRow, !clickedRow->HasClass("row-selected"));
             return;
         }
 
@@ -858,7 +870,7 @@ UIContextMenu::UIContextMenu() = default;
                 continue;
             if (!row->HasClass("row-selected") && !row->HasClass("dim-unselected"))
                 continue; // folders and dialog commands carry no selection state
-            setRowSelected(row, row == clickedRow);
+            ApplyRowSelectionVisuals(row, row == clickedRow);
         }
     }
 
@@ -953,6 +965,8 @@ UIContextMenu::UIContextMenu() = default;
             for (UIElement* row : rows)
                 host->RemoveChild(row);
 
+            if (!m_OpenMenuRows.empty())
+                m_OpenMenuRows[0].clear();
             BuildRootRows(query);
         });
     }
@@ -1032,6 +1046,8 @@ UIContextMenu::UIContextMenu() = default;
                     anchor->RemoveClass("submenu-open");
                 m_OpenMenuAnchors.pop_back();
             }
+            if (m_OpenMenuRows.size() > keep)
+                m_OpenMenuRows.pop_back();
         }
 
         if (parentId == 0 || sameSubMenuOpen)
@@ -1085,6 +1101,7 @@ UIContextMenu::UIContextMenu() = default;
         menuPanel->AddClass("context-menu-panel");
         menuPanel->AddClass("open");
 
+        m_OpenMenuRows.emplace_back();
         BuildMenuLevel(panelRaw, *list, level);
 
         m_OpenMenus.push_back(panelRaw);
@@ -1266,6 +1283,8 @@ UIContextMenu::UIContextMenu() = default;
             mark->AddClass(checked ? "dropdown-item-check" : "dropdown-item-check-slot");
             mark->Style().Set(Style::PointerEvents, false);
             raw->AddChild(std::move(mark));
+            if (level >= 0 && static_cast<size_t>(level) < m_OpenMenuRows.size())
+                m_OpenMenuRows[static_cast<size_t>(level)].push_back({raw, item.id});
         }
         else if (checked && !item.isSubMenu)
         {
