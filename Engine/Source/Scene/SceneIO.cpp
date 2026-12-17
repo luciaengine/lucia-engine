@@ -4884,11 +4884,8 @@ static bool LineBelongsToComponent(const std::string& line, std::string_view tok
     return line.size() > token.size() && line[token.size()] == '.' && StartsWithIgnoreCase(line, token);
 }
 
-// Every component of `entity` switched off through its ECS::ComponentDisabled tag saves as
-// "Token.enabled = false" ahead of its own lines, whatever schema writes those; a component that is
-// on writes no switch line. A type with no tag (ComponentRegistry::SwitchesThroughDisabledTag is
-// false) writes none either: one that keeps its own Enabled field carries its value in that field's
-// line, and one declared NotToggleable has no on/off state.
+// A tag-disabled component writes one switch line before its properties. That line
+// takes precedence over any enabled field emitted by its schema.
 static void SerializeSwitchedOffComponents(const ECS::World& world, ECS::EntityHandle entity,
                                            std::vector<std::string>& lines)
 {
@@ -4906,6 +4903,11 @@ static void SerializeSwitchedOffComponents(const ECS::World& world, ECS::EntityH
         const std::string_view token = SceneSchemaRegistry::SchemaTokenForComponentType(typeId);
         if (token.empty())
             continue;
+        std::erase_if(lines, [token](const std::string& candidate) {
+            ComponentLine parts;
+            return LineBelongsToComponent(candidate, token) && ReadComponentLine(candidate, parts) &&
+                   EqualsIgnoreCase(parts.component, token) && EqualsIgnoreCase(parts.property, kComponentSwitchKey);
+        });
         std::string line(token);
         line += ".enabled = false";
         const auto first = std::find_if(lines.begin(), lines.end(), [token](const std::string& l) {
