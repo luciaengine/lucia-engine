@@ -1,3 +1,4 @@
+// Adapted from Open Engine #104 (MIT, see THIRD_PARTY_NOTICES.md).
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/MaterialAsset.h"
@@ -12,6 +13,7 @@
 #include "Logger/Logger.h"
 #include "ScopedFileRangeHold.h"
 #include "TestTempDir.h"
+#include "Types/PathUtils.h"
 #include "UI/AssetField.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -1118,6 +1120,8 @@ std::filesystem::path MaterialStepTitleTests::s_Root;
 
 TEST_F(MaterialStepTitleTests, BlendPickStepIsNamedForTheRowWithTheSpelledName)
 {
+    if (kDefaultVolumeLetterCase == PathLetterCase::Kept)
+        GTEST_SKIP() << "the asset path keeps the file's letter case here, so it cannot differ from the name";
     const std::filesystem::path path = s_Root / "Mixed_Case_Paint.material";
     std::ofstream(path, std::ios::binary) << kAuthoredFile;
     AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
