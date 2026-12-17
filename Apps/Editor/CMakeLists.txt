@@ -2400,12 +2400,17 @@ if(NOT GE_MOBILE)
     if(APPLE)
         set(_ge_three_export_dest "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/StandaloneThree")
     endif()
-    set(_ge_three_export_files export.mjs browser.mjs project.mjs session.mjs)
+    set(_ge_three_export_files
+        export.mjs browser.mjs project.mjs session.mjs scene-values.mjs
+        simulation-project.mjs bake-navigation.mjs local-physics.mjs local-navigation.mjs
+        JOLT-LICENSE.txt RECAST-LICENSE.txt)
     list(TRANSFORM _ge_three_export_files PREPEND "${_ge_three_export_source}/")
     file(GLOB _ge_three_dependency_manifests CONFIGURE_DEPENDS
         "${_ge_three_export_modules}/three/package.json"
         "${_ge_three_export_modules}/esbuild/package.json"
-        "${_ge_three_export_modules}/@esbuild/*/package.json")
+        "${_ge_three_export_modules}/@esbuild/*/package.json"
+        "${_ge_three_export_modules}/jolt-physics/package.json"
+        "${_ge_three_export_modules}/@recast-navigation/*/package.json")
     set(_ge_three_export_commands)
     if(EXISTS "${_ge_three_export_modules}/three/package.json" AND
        EXISTS "${_ge_three_export_modules}/esbuild/package.json" AND
@@ -2416,8 +2421,27 @@ if(NOT GE_MOBILE)
                     "${_ge_three_export_modules}/${_ge_three_dependency}"
                     "${_ge_three_export_dest}/node_modules/${_ge_three_dependency}")
         endforeach()
-        set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_three_dependency_manifests})
     endif()
+    set(_ge_three_jolt_src "${_ge_three_export_modules}/jolt-physics")
+    set(_ge_three_jolt_dst "${_ge_three_export_dest}/node_modules/jolt-physics")
+    if(EXISTS "${_ge_three_jolt_src}/dist/jolt-physics.wasm-compat.js")
+        list(APPEND _ge_three_export_commands
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_three_jolt_dst}/dist"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${_ge_three_jolt_src}/package.json" "${_ge_three_jolt_dst}/package.json"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${_ge_three_jolt_src}/dist/jolt-physics.wasm-compat.js" "${_ge_three_jolt_dst}/dist/")
+        list(APPEND _ge_three_dependency_manifests "${_ge_three_jolt_src}/dist/jolt-physics.wasm-compat.js")
+    endif()
+    foreach(_ge_three_recast_package IN ITEMS core generators wasm)
+        set(_ge_three_recast_src "${_ge_three_export_modules}/@recast-navigation/${_ge_three_recast_package}")
+        if(EXISTS "${_ge_three_recast_src}/package.json")
+            list(APPEND _ge_three_export_commands
+                COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_ge_three_recast_src}"
+                    "${_ge_three_export_dest}/node_modules/@recast-navigation/${_ge_three_recast_package}")
+        endif()
+    endforeach()
+    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_three_dependency_manifests})
     set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS
         "$<TARGET_FILE:SceneSubsetCook>" ${_ge_three_export_files})
     add_custom_command(TARGET Editor POST_BUILD

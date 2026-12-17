@@ -209,3 +209,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## JoltPhysics.js and Jolt Physics
+
+The standalone Three.js physics export can bundle [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (Copyright 2022–2024 Jorrit Rouwe, MIT) and [Jolt Physics](https://github.com/jrouwe/JoltPhysics) (Copyright 2021 Jorrit Rouwe, MIT). See [JOLT-LICENSE.txt](Tools/Web/StandaloneThree/JOLT-LICENSE.txt) for both notices.
+
+## Recast Navigation JS, Recast Navigation, and Detour
+
+The standalone Three.js navigation export can bundle [Recast Navigation JS](https://github.com/isaac-mason/recast-navigation-js) (Copyright 2025 Isaac Mason, MIT) and [Recast Navigation and Detour](https://github.com/recastnavigation/recastnavigation) (Copyright 2009 Mikko Mononen, zlib). See [RECAST-LICENSE.txt](Tools/Web/StandaloneThree/RECAST-LICENSE.txt) for both notices.
