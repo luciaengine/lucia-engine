@@ -624,8 +624,8 @@ void main()
 
     if ((uFlags.z & 16u) != 0u)
     {
-        s_WgDiffOut[lid] = vec4(outDiffMean, inBounds ? outDiffCount : -1.0);
-        s_WgSpecOut[lid] = vec4(outSpecMean, inBounds ? outDiffM1 : -1.0);
+        s_WgDiffOut[lid] = vec4(outDiffMean, (inBounds && traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
+        s_WgSpecOut[lid] = vec4(outSpecMean, (inBounds && traceThisPixel && gDepth > 0.0) ? outDiffM1 : -1.0);
         s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
         s_WgNormR[lid] = vec4(gNormal, gSpecRough);
         s_WgDiffAl[lid] = vec4(gDiffAlbedo, outSpecM1);
@@ -653,7 +653,7 @@ void main()
                 uint nLid = uint(np.y) * 8u + uint(np.x);
                 vec4 nPosD = s_WgPosD[nLid];
                 vec4 nd = s_WgDiffOut[nLid];
-                if (nPosD.w <= 0.0 || nd.w < 0.0)
+                if (nPosD.w <= 0.0 || nd.w <= 0.5)
                     continue;
                 vec4 nNormR = s_WgNormR[nLid];
                 vec4 nDiffAl = s_WgDiffAl[nLid];
@@ -681,23 +681,18 @@ void main()
                     if (gBounce1Dist < 0.0)
                         gBounce1Dist = sumB1 / sumW;
                 }
-                vec3 nbrD = sumNbrD / sumW;
-                vec3 nbrS = sumNbrS / sumW;
-                if (cbHadHistory)
+                if (!cbHadHistory)
                 {
-                    outDiffMean = mix(outDiffMean, nbrD, 0.35);
-                    outSpecMean = mix(outSpecMean, nbrS, 0.35);
-                }
-                else
-                {
-                    outDiffMean = nbrD;
-                    outSpecMean = nbrS;
+                    outDiffMean = sumNbrD / sumW;
+                    outSpecMean = sumNbrS / sumW;
                     float m1d = sumM1D / sumW;
                     float m1s = sumM1S / sumW;
                     outDiffM1 = m1d;
-                    outDiffM2 = m1d * m1d;
+                    outDiffM2 = m1d * m1d + 0.02;
                     outSpecM1 = m1s;
-                    outSpecM2 = m1s * m1s;
+                    outSpecM2 = m1s * m1s + 0.02;
+                    outDiffCount = 1.0;
+                    outSpecCount = 1.0;
                 }
             }
         }

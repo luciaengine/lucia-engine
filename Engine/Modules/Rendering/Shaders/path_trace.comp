@@ -1226,17 +1226,10 @@ void main()
                     if (gBounce1Dist < 0.0)
                         gBounce1Dist = sumB1 / sumW;
                 }
-                vec3 nbrD = sumNbrD / sumW;
-                vec3 nbrS = sumNbrS / sumW;
-                if (cbHadHistory)
+                if (!cbHadHistory)
                 {
-                    outDiffMean = mix(outDiffMean, nbrD, 0.25);
-                    outSpecMean = mix(outSpecMean, nbrS, 0.25);
-                }
-                else
-                {
-                    outDiffMean = nbrD;
-                    outSpecMean = nbrS;
+                    outDiffMean = sumNbrD / sumW;
+                    outSpecMean = sumNbrS / sumW;
                     outDiffM1 = sumM1D / sumW;
                     outDiffM2 = outDiffM1 * outDiffM1 + 0.02;
                     outSpecM1 = sumM1S / sumW;

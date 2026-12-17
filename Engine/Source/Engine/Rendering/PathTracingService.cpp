@@ -1067,7 +1067,8 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         if (!m_Backend->PrepareTlas(m_TlasSlot, count))
             return;
         m_PendingTlasHash = refreshHash;
-        m_TlasContentValid = false;
+        if (!m_Backend->IsTlasBuilt(m_TlasSlot))
+            m_TlasContentValid = false;
         m_TlasBuildExecuted = std::make_shared<std::atomic<bool>>(false);
     }
 
@@ -1518,7 +1519,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
     cameraHash = FnvMix(cameraHash, unjitteredProj.Data(), sizeof(float) * 16u);
 
-    const bool instancesChanged = (m_BuiltInstanceHash != vb->LastInstanceHash);
+    const uint64_t activeInstanceHash = m_TlasBuildExecuted ? m_PendingTlasHash : m_BuiltInstanceHash;
+    const bool instancesChanged = (activeInstanceHash != vb->LastInstanceHash);
     const bool hardReset = !settings.Accumulate || buffersResized || !vb->HasPrevCamera ||
                            vb->AccumulatedSamples == 0u || sceneHash != vb->LastSceneHash ||
                            (!runDenoise && (cameraHash != vb->LastCameraHash || instancesChanged));
@@ -2488,7 +2490,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     vb->HasPrevCamera = true;
     vb->LastSceneHash = sceneHash;
     vb->LastCameraHash = cameraHash;
-    vb->LastInstanceHash = m_BuiltInstanceHash;
+    vb->LastInstanceHash = activeInstanceHash;
     vb->LastInstanceCount = m_LastInstanceCount;
     vb->PrevTraceWidth = traceW;
     vb->PrevTraceHeight = traceH;

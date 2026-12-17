@@ -51386,3 +51386,615 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
     }
     device->Shutdown();
 }
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceUpdatesEveryFrameDuringContinuousInstanceDrag)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTDragCam");
+        const ViewId viewId = rs.Views().AllocateView("PTDragView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_drag_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(52.0f), 1.0f, 0.1f, 100.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 1.5f, -4.5f), Mathematics::Vector3(0.0f, 1.2f, 0.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 1.5f, -4.5f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        MaterialDocument darkDoc{};
+        darkDoc.materialName = "PT.Drag.DarkBg";
+        darkDoc.lightingModel = "StandardPBR";
+        darkDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        darkDoc.properties["baseColor"] = std::vector<float>{0.03f, 0.03f, 0.04f, 1.0f};
+        darkDoc.properties["roughness"] = 0.9f;
+        Material* darkMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), darkDoc);
+        ASSERT_NE(darkMat, nullptr);
+
+        MaterialDocument brightDoc{};
+        brightDoc.materialName = "PT.Drag.BrightSphere";
+        brightDoc.lightingModel = "StandardPBR";
+        brightDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        brightDoc.properties["baseColor"] = std::vector<float>{0.95f, 0.78f, 0.25f, 1.0f};
+        brightDoc.properties["roughness"] = 0.35f;
+        Material* brightMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), brightDoc);
+        ASSERT_NE(brightMat, nullptr);
+
+        auto registerUnitCube = [&](const char* name, float halfExt) -> const MeshGPUEntry* {
+            Mesh m{};
+            m.Name = name;
+            const Mathematics::Vector3 p[8] = {
+                {-halfExt, -halfExt, -halfExt}, {halfExt, -halfExt, -halfExt},
+                {halfExt, halfExt, -halfExt},   {-halfExt, halfExt, -halfExt},
+                {-halfExt, -halfExt, halfExt},  {halfExt, -halfExt, halfExt},
+                {halfExt, halfExt, halfExt},    {-halfExt, halfExt, halfExt},
+            };
+            const uint32_t faces[6][4] = {
+                {0, 1, 2, 3}, {5, 4, 7, 6}, {4, 0, 3, 7},
+                {1, 5, 6, 2}, {3, 2, 6, 7}, {4, 5, 1, 0},
+            };
+            const Mathematics::Vector3 norms[6] = {
+                {0, 0, -1}, {0, 0, 1}, {-1, 0, 0},
+                {1, 0, 0},  {0, 1, 0}, {0, -1, 0},
+            };
+            for (int f = 0; f < 6; ++f)
+            {
+                const uint32_t base = static_cast<uint32_t>(m.Vertices.size());
+                for (int k = 0; k < 4; ++k)
+                {
+                    Vertex v{};
+                    v.Position[0] = p[faces[f][k]].x;
+                    v.Position[1] = p[faces[f][k]].y;
+                    v.Position[2] = p[faces[f][k]].z;
+                    v.Normal[0] = norms[f].x;
+                    v.Normal[1] = norms[f].y;
+                    v.Normal[2] = norms[f].z;
+                    m.Vertices.push_back(v);
+                }
+                m.Indices.push_back(base + 0u);
+                m.Indices.push_back(base + 1u);
+                m.Indices.push_back(base + 2u);
+                m.Indices.push_back(base + 0u);
+                m.Indices.push_back(base + 2u);
+                m.Indices.push_back(base + 3u);
+            }
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, false);
+            return rs.GetMeshGPURegistry().Find(mh);
+        };
+
+        auto addBoxInstance = [&](const char* name, float halfExt, const Mathematics::Matrix4x4& xform,
+                                  uint32_t matIdx) -> uint32_t {
+            const MeshGPUEntry* entry = registerUnitCube(name, halfExt);
+            EXPECT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = xform;
+            inst.prevTransform = xform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 4.0f;
+            return rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        addBoxInstance("PTDrag.BackWall", 4.0f, Mathematics::Matrix4x4::Translation(Mathematics::Vector3(0.0f, 1.2f, 5.5f)),
+                       darkMat->GetGpuSceneMaterialIndex());
+        const Mathematics::Vector3 initPos(-1.1f, 1.2f, 0.2f);
+        const uint32_t movingIdx = addBoxInstance(
+            "PTDrag.MovingBox", 0.55f, Mathematics::Matrix4x4::Translation(initPos),
+            brightMat->GetGpuSceneMaterialIndex());
+        ASSERT_NE(movingIdx, Rendering::GPUScene::kInvalidInstanceIndex);
+
+        rs.ResetWorldLights(1u);
+        ExtractedLight dirLight{};
+        dirLight.type = Components::LightType::Directional;
+        dirLight.directionWS[0] = 0.0f;
+        dirLight.directionWS[1] = -0.4472f;
+        dirLight.directionWS[2] = 0.8944f;
+        dirLight.intensity = 14.0f;
+        dirLight.color[0] = 1.0f;
+        dirLight.color[1] = 1.0f;
+        dirLight.color[2] = 1.0f;
+        dirLight.castsLight = 1u;
+        dirLight.castsShadows = 0u;
+        rs.SubmitLight(1u, dirLight);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+
+        auto runStep = [&](ViewReadbackResult* outRb, bool expectPassDeclared) {
+            static uint64_t sFrame = 1;
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            rs.GetGPUScene()->FlushGPUBuffers();
+            scene->BeginFrame();
+
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(sFrame++);
+            ptService.Schedule(frame, rs.GetGPUScene()->GetContentEpoch(), &rs.Materials());
+
+            const bool canDeclare = ptService.CanDeclarePass();
+            if (expectPassDeclared)
+                EXPECT_TRUE(canDeclare);
+
+            std::shared_ptr<RGReadbackTicket> ticket;
+            if (canDeclare)
+            {
+                TextureDesc hdrDesc = ColorTargetDesc();
+                hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                const auto srcHdr = frame.ImportPersistentTexture("PTDrag.SrcHdr", hdrDesc);
+                const auto dstHdr = frame.ImportPersistentTexture("PTDrag.DstHdr", hdrDesc);
+
+                frame.AddPass(
+                    "PTDrag.Clear", 0,
+                    [&](RenderGraph::RGPassBuilder& p) {
+                        RenderGraph::RGAttachmentOps ops{};
+                        ops.Load = RenderGraph::RGLoadOp::Clear;
+                        ops.Store = RenderGraph::RGStoreOp::Store;
+                        ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(0, srcHdr, ops);
+                    },
+                    [](RenderGraph::RGContext&) {});
+
+                BufferDesc expDesc{};
+                expDesc.size = 16u;
+                expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                bool zeroInit = false;
+                const auto expBuf = frame.ImportPersistentBuffer("PTDrag.Exposure", expDesc, &zeroInit);
+                if (zeroInit)
+                    frame.AddBufferZeroInit(expBuf, "ZeroInit.PTDrag.Exposure");
+                Pipeline::PipelineBufferBindingRG exposure{};
+                exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                exposure.Size = 16u;
+                exposure.Graph = expBuf;
+
+                Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                cfg.Enabled = true;
+                cfg.MaxBounces = 2;
+                cfg.SamplesPerPixel = 1;
+                cfg.Accumulate = true;
+                cfg.Denoise = true;
+                cfg.DenoiseStrength = 1.0f;
+                cfg.DenoiseIterations = 2;
+                cfg.WavefrontSorting = true;
+                cfg.HybridGBufferPrimary = false;
+                cfg.SkyIntensity = 0.05f;
+
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                frame.MarkOutput(outHdr);
+                ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTDrag.Readback");
+            }
+            frame.Execute();
+            if (ticket)
+            {
+                OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                if (outRb)
+                    EXPECT_TRUE(ticket->TryGet(*outRb));
+            }
+            else
+            {
+                device->WaitForIdle();
+            }
+        };
+
+        // Warm up until initial TLAS build completes and 2 static frames execute.
+        ViewReadbackResult leftRb{};
+        int warmupRan = 0;
+        for (int i = 0; i < 12 && warmupRan < 2; ++i)
+        {
+            const bool readyBefore = ptService.CanDeclarePass();
+            runStep(&leftRb, false);
+            if (readyBefore)
+                ++warmupRan;
+        }
+        ASSERT_GE(warmupRan, 2);
+        ASSERT_TRUE(ptService.CanDeclarePass());
+
+        // Continuous per-frame drag from x = -1.1 to x = +1.1 across 5 consecutive frames.
+        ViewReadbackResult draggedRb{};
+        for (int step = 0; step < 5; ++step)
+        {
+            const float xPos = -0.66f + 0.44f * static_cast<float>(step);
+            const Mathematics::Vector3 pos(xPos, 1.2f, 0.2f);
+            ASSERT_TRUE(rs.GetGPUScene()->UpdateInstanceTransform(
+                movingIdx, Mathematics::Matrix4x4::Translation(pos), pos, 1.0f, 0u, 0u));
+            runStep(&draggedRb, true);
+        }
+
+        auto halfMeanLum = [](const ViewReadbackResult& rb, uint32_t xStart, uint32_t xEnd) -> float {
+            if (rb.pixels.empty() || rb.width == 0u || rb.height == 0u)
+                return 0.0f;
+            double sum = 0.0;
+            uint32_t cnt = 0u;
+            for (uint32_t y = 8u; y < rb.height - 8u; ++y)
+            {
+                for (uint32_t x = xStart; x < xEnd; ++x)
+                {
+                    const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+                    float rgb[3]{};
+                    for (size_t c = 0; c < 3u; ++c)
+                    {
+                        uint16_t bits = 0;
+                        std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                        rgb[c] = Mathematics::HalfToFloat(bits);
+                    }
+                    sum += static_cast<double>(0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]);
+                    ++cnt;
+                }
+            }
+            return cnt > 0u ? static_cast<float>(sum / static_cast<double>(cnt)) : 0.0f;
+        };
+
+        const float initRightLum = halfMeanLum(leftRb, leftRb.width / 2u + 4u, leftRb.width - 4u);
+        const float dragRightLum = halfMeanLum(draggedRb, draggedRb.width / 2u + 4u, draggedRb.width - 4u);
+        const float dragLeftLum = halfMeanLum(draggedRb, 4u, draggedRb.width / 2u - 4u);
+        EXPECT_GT(dragRightLum, initRightLum * 1.8f + 0.05f)
+            << "initRightLum=" << initRightLum << " dragRightLum=" << dragRightLum;
+        EXPECT_GT(dragRightLum, dragLeftLum * 1.5f)
+            << "dragRightLum=" << dragRightLum << " dragLeftLum=" << dragLeftLum;
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckCheckerboardPreservesSharpMirrorWithoutWorkgroupBlocking)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTSteamDeckBlkCam");
+        const ViewId viewId = rs.Views().AllocateView("PTSteamDeckBlkView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_deck_blk_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(48.0f), 2.0f, 0.1f, 100.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 1.4f, -3.6f), Mathematics::Vector3(0.0f, 1.3f, 0.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 1.4f, -3.6f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        auto makeMat = [&](const char* name, float r, float g, float b, float rough, float metal) -> Material* {
+            MaterialDocument doc{};
+            doc.materialName = name;
+            doc.lightingModel = "StandardPBR";
+            doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+            doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
+            doc.properties["roughness"] = rough;
+            doc.properties["metallic"] = metal;
+            return rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
+        };
+        Material* whiteMat = makeMat("PT.SDB.White", 0.85f, 0.84f, 0.82f, 0.9f, 0.0f);
+        Material* redMat = makeMat("PT.SDB.Red", 0.85f, 0.12f, 0.12f, 0.9f, 0.0f);
+        Material* greenMat = makeMat("PT.SDB.Green", 0.12f, 0.82f, 0.20f, 0.9f, 0.0f);
+        Material* chromeMat = makeMat("PT.SDB.Chrome", 0.96f, 0.96f, 0.96f, 0.03f, 1.0f);
+        ASSERT_NE(whiteMat, nullptr);
+        ASSERT_NE(redMat, nullptr);
+        ASSERT_NE(greenMat, nullptr);
+        ASSERT_NE(chromeMat, nullptr);
+
+        auto addQuad = [&](const char* name, const std::array<Mathematics::Vector3, 4>& pts,
+                           const Mathematics::Vector3& n, uint32_t matIdx) {
+            Mesh m{};
+            m.Name = name;
+            Vertex v[4]{};
+            for (int i = 0; i < 4; ++i)
+            {
+                v[i].Position[0] = pts[i].x;
+                v[i].Position[1] = pts[i].y;
+                v[i].Position[2] = pts[i].z;
+                v[i].Normal[0] = n.x;
+                v[i].Normal[1] = n.y;
+                v[i].Normal[2] = n.z;
+            }
+            m.Vertices = {v[0], v[1], v[2], v[3]};
+            m.Indices = {0, 1, 2, 0, 2, 3};
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 12.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        auto addSphere = [&](const char* name, const Mathematics::Vector3& center, float radius, uint32_t matIdx) {
+            Mesh s{};
+            s.Name = name;
+            constexpr int kStacks = 24;
+            constexpr int kSlices = 36;
+            constexpr float kLocalPi = 3.14159265358979323846f;
+            for (int st = 0; st <= kStacks; ++st)
+            {
+                const float phi = kLocalPi * static_cast<float>(st) / static_cast<float>(kStacks);
+                const float sinPhi = std::sin(phi);
+                const float cosPhi = std::cos(phi);
+                for (int sl = 0; sl <= kSlices; ++sl)
+                {
+                    const float theta = 2.0f * kLocalPi * static_cast<float>(sl) / static_cast<float>(kSlices);
+                    const float nx = sinPhi * std::cos(theta);
+                    const float ny = cosPhi;
+                    const float nz = sinPhi * std::sin(theta);
+                    Vertex v{};
+                    v.Position[0] = center.x + radius * nx;
+                    v.Position[1] = center.y + radius * ny;
+                    v.Position[2] = center.z + radius * nz;
+                    v.Normal[0] = nx;
+                    v.Normal[1] = ny;
+                    v.Normal[2] = nz;
+                    s.Vertices.push_back(v);
+                }
+            }
+            for (int st = 0; st < kStacks; ++st)
+            {
+                for (int sl = 0; sl < kSlices; ++sl)
+                {
+                    const uint32_t a = static_cast<uint32_t>(st * (kSlices + 1) + sl);
+                    const uint32_t b = a + static_cast<uint32_t>(kSlices + 1);
+                    s.Indices.push_back(a);
+                    s.Indices.push_back(b);
+                    s.Indices.push_back(a + 1u);
+                    s.Indices.push_back(a + 1u);
+                    s.Indices.push_back(b);
+                    s.Indices.push_back(b + 1u);
+                }
+            }
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, s, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = radius + 0.5f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        // High-contrast red/white/green Cornell room + large smooth Chrome Sphere in center.
+        addQuad("PTSDB.Floor", {{{-4.0f, 0.0f, -4.0f}, {4.0f, 0.0f, -4.0f}, {4.0f, 0.0f, 4.0f}, {-4.0f, 0.0f, 4.0f}}},
+                {0.0f, 1.0f, 0.0f}, whiteMat->GetGpuSceneMaterialIndex());
+        addQuad("PTSDB.LeftWall", {{{-3.5f, 0.0f, -4.0f}, {-3.5f, 0.0f, 4.0f}, {-3.5f, 4.5f, 4.0f}, {-3.5f, 4.5f, -4.0f}}},
+                {1.0f, 0.0f, 0.0f}, redMat->GetGpuSceneMaterialIndex());
+        addQuad("PTSDB.RightWall", {{{3.5f, 0.0f, 4.0f}, {3.5f, 0.0f, -4.0f}, {3.5f, 4.5f, -4.0f}, {3.5f, 4.5f, 4.0f}}},
+                {-1.0f, 0.0f, 0.0f}, greenMat->GetGpuSceneMaterialIndex());
+        addQuad("PTSDB.BackWall", {{{-3.5f, 0.0f, 4.0f}, {3.5f, 0.0f, 4.0f}, {3.5f, 4.5f, 4.0f}, {-3.5f, 4.5f, 4.0f}}},
+                {0.0f, 0.0f, -1.0f}, whiteMat->GetGpuSceneMaterialIndex());
+        addSphere("PTSDB.ChromeSphere", {0.0f, 1.35f, -1.1f}, 1.25f, chromeMat->GetGpuSceneMaterialIndex());
+
+        rs.ResetWorldLights(1u);
+        ExtractedLight dirLight{};
+        dirLight.type = Components::LightType::Directional;
+        dirLight.directionWS[0] = 0.2019f;
+        dirLight.directionWS[1] = -0.8077f;
+        dirLight.directionWS[2] = 0.5553f;
+        dirLight.intensity = 6.0f;
+        dirLight.color[0] = 1.0f;
+        dirLight.color[1] = 0.98f;
+        dirLight.color[2] = 0.95f;
+        dirLight.castsLight = 1u;
+        dirLight.castsShadows = 0u;
+        rs.SubmitLight(1u, dirLight);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+
+        ViewReadbackResult finalRb{};
+        uint64_t frameIndex = 1;
+        int executed = 0;
+        for (int iter = 0; iter < 40 && executed < 24; ++iter)
+        {
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            scene->BeginFrame();
+
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex++);
+            ptService.Schedule(frame, 100u, &rs.Materials());
+
+            std::shared_ptr<RGReadbackTicket> ticket;
+            if (ptService.CanDeclarePass())
+            {
+                TextureDesc hdrDesc = ColorTargetDesc();
+                hdrDesc.width = 128u;
+                hdrDesc.height = 64u;
+                hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                const auto srcHdr = frame.ImportPersistentTexture("PTSDB.SrcHdr", hdrDesc);
+                const auto dstHdr = frame.ImportPersistentTexture("PTSDB.DstHdr", hdrDesc);
+
+                frame.AddPass(
+                    "PTSDB.Clear", 0,
+                    [&](RenderGraph::RGPassBuilder& p) {
+                        RenderGraph::RGAttachmentOps ops{};
+                        ops.Load = RenderGraph::RGLoadOp::Clear;
+                        ops.Store = RenderGraph::RGStoreOp::Store;
+                        ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(0, srcHdr, ops);
+                    },
+                    [](RenderGraph::RGContext&) {});
+
+                BufferDesc expDesc{};
+                expDesc.size = 16u;
+                expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                bool zeroInit = false;
+                const auto expBuf = frame.ImportPersistentBuffer("PTSDB.Exposure", expDesc, &zeroInit);
+                if (zeroInit)
+                    frame.AddBufferZeroInit(expBuf, "ZeroInit.PTSDB.Exposure");
+                Pipeline::PipelineBufferBindingRG exposure{};
+                exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                exposure.Size = 16u;
+                exposure.Graph = expBuf;
+
+                // Steam Deck checkerboard preset at 128x64 (exact 8x4 workgroups)
+                Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                cfg.Enabled = true;
+                cfg.MaxBounces = 2;
+                cfg.SamplesPerPixel = 1;
+                cfg.Accumulate = true;
+                cfg.Denoise = true;
+                cfg.DenoiseStrength = 1.15f;
+                cfg.DenoiseIterations = 3;
+                cfg.RadianceCache = true;
+                cfg.RestirGi = true;
+                cfg.CheckerboardTracing = true;
+                cfg.WavefrontSorting = true;
+                cfg.HybridGBufferPrimary = false;
+                cfg.InternalResolutionScale = 1.0f;
+                cfg.TemporalUpscale = false;
+                cfg.AdaptiveResolution = false;
+                cfg.SkyIntensity = 0.8f;
+
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                frame.MarkOutput(outHdr);
+                ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSDB.Readback");
+            }
+            frame.Execute();
+            if (ticket)
+            {
+                OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                ViewReadbackResult rb{};
+                if (ticket->TryGet(rb))
+                {
+                    ++executed;
+                    if (executed == 24)
+                        finalRb = rb;
+                }
+            }
+            else
+            {
+                device->WaitForIdle();
+            }
+        }
+        ASSERT_EQ(executed, 24);
+        ASSERT_EQ(finalRb.width, 128u);
+        ASSERT_EQ(finalRb.height, 64u);
+
+        auto pixelRgbDiff = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) -> float {
+            auto load = [&](uint32_t x, uint32_t y) {
+                const size_t base = (static_cast<size_t>(y) * finalRb.width + x) * 8u;
+                std::array<float, 3> c{};
+                for (size_t k = 0; k < 3u; ++k)
+                {
+                    uint16_t bits = 0;
+                    std::memcpy(&bits, finalRb.pixels.data() + base + k * 2u, sizeof(bits));
+                    c[k] = Mathematics::HalfToFloat(bits);
+                    EXPECT_TRUE(std::isfinite(c[k]));
+                }
+                return c;
+            };
+            const auto a = load(x0, y0);
+            const auto b = load(x1, y1);
+            return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]);
+        };
+
+        // Sample inside the Chrome Sphere projection ([40..88) x [14..50)) crossing several 8-pixel workgroup edges.
+        double seamSum = 0.0;
+        double interiorSum = 0.0;
+        uint32_t seamCount = 0u;
+        uint32_t interiorCount = 0u;
+        for (uint32_t y = 14u; y < 50u; ++y)
+        {
+            for (uint32_t x = 40u; x < 87u; ++x)
+            {
+                const float d = pixelRgbDiff(x, y, x + 1u, y);
+                if ((x + 1u) % 8u == 0u)
+                {
+                    seamSum += static_cast<double>(d);
+                    ++seamCount;
+                }
+                else
+                {
+                    interiorSum += static_cast<double>(d);
+                    ++interiorCount;
+                }
+            }
+        }
+        const float seamMean = seamCount > 0u ? static_cast<float>(seamSum / static_cast<double>(seamCount)) : 0.0f;
+        const float interiorMean =
+            interiorCount > 0u ? static_cast<float>(interiorSum / static_cast<double>(interiorCount)) : 0.0f;
+        const float blockinessRatio = seamMean / std::max(interiorMean, 1e-4f);
+        EXPECT_GT(interiorMean, 0.005f) << "mirror reflection should have smooth non-flat horizontal detail";
+        EXPECT_LT(blockinessRatio, 1.8f)
+            << "8x4 workgroup seam jump detected: seamMean=" << seamMean << " interiorMean=" << interiorMean
+            << " blockinessRatio=" << blockinessRatio;
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
