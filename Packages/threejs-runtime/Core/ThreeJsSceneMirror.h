@@ -4,7 +4,10 @@
 #include "Components/Transform.h"
 #include "ECS/Entity.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -36,6 +39,7 @@ struct MirrorNodeDesc
     float LocalMatrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float WorldMatrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     bool Visible = true;
+    bool PoseBound = false;
     bool HasBounds = false;
     float BoundsMin[3] = {0.0f, 0.0f, 0.0f};
     float BoundsMax[3] = {0.0f, 0.0f, 0.0f};
@@ -131,6 +135,8 @@ public:
     ECS::EntityHandle RootEntity() const { return m_RootEntity; }
     bool IsAttached() const { return m_World != nullptr; }
     ECS::World* World() const { return m_World; }
+    /// The authored entity's current pose in the host's Three.js coordinate space.
+    std::optional<std::array<double, 16>> ReadAuthoredPose(std::string_view id, bool refreshIndex = true);
 
 private:
     struct RegisteredMesh
@@ -146,6 +152,7 @@ private:
         uint32_t OutlineGeoId = 0;
         Components::Transform LastWrittenTransform{};
         bool LastEnabled = true;
+        bool PoseBound = false;
         bool HasBounds = false;
         float BoundsMin[3] = {0.0f, 0.0f, 0.0f};
         float BoundsMax[3] = {0.0f, 0.0f, 0.0f};
@@ -203,6 +210,7 @@ private:
     std::unordered_set<uint32_t> m_AppliedSavedOverrideIds;
     std::vector<UserNodeOverride> m_PendingReplayOverrides;
     std::unordered_map<uint32_t, TrackedNode> m_Nodes;
+    std::unordered_map<std::string, ECS::EntityHandle> m_AuthoredPoseSources;
     std::unordered_map<uint64_t, uint32_t> m_EntityBitsToMirrorId;
     std::unordered_map<uint32_t, RegisteredMesh> m_RegisteredMeshes;
 };

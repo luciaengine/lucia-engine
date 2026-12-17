@@ -345,14 +345,72 @@ const char* kWebGLShimScript = R"JS(
         return material[name] !== baseHook;
     }
 
+    const authoredPoseBindings = new WeakMap();
+
+    function applyAuthoredPoseBinding(node, parentPoseChanged, readPose) {
+        const id = node.userData?.luciaEntityId;
+        let binding = authoredPoseBindings.get(node);
+        if (typeof id !== 'string' || id.length === 0) {
+            if (binding) {
+                node.matrix.copy(binding.originalMatrix);
+                node.matrixAutoUpdate = binding.autoUpdate;
+                node.matrixWorldAutoUpdate = binding.worldAutoUpdate;
+                authoredPoseBindings.delete(node);
+                node.updateWorldMatrix(false, false);
+                return true;
+            }
+            if (parentPoseChanged) node.updateWorldMatrix(false, false);
+            return parentPoseChanged;
+        }
+
+        if (!binding) {
+            binding = {
+                originalMatrix: node.matrix.clone(), autoUpdate: node.matrixAutoUpdate,
+                worldAutoUpdate: node.matrixWorldAutoUpdate, lastHostPose: null,
+                parentInverse: node.matrix.clone(), warnedId: null,
+            };
+            authoredPoseBindings.set(node, binding);
+        }
+        const pose = readPose(id);
+        if (pose) binding.lastHostPose = pose;
+        const parentWorld = node.parent?.matrixWorld;
+        if (!pose || (parentWorld && parentWorld.determinant() === 0)) {
+            if (binding.warnedId !== id) {
+                console.warn('Three.js could not follow Lucia entity ' + id +
+                             '. Check the scene ID and the host and parent transforms.');
+                binding.warnedId = id;
+            }
+            if (!binding.lastHostPose || (parentWorld && parentWorld.determinant() === 0)) {
+                if (parentPoseChanged) node.updateWorldMatrix(false, false);
+                return parentPoseChanged;
+            }
+        } else {
+            binding.warnedId = null;
+        }
+        node.matrixAutoUpdate = false;
+        node.matrixWorldAutoUpdate = true;
+        node.matrix.fromArray(binding.lastHostPose);
+        if (parentWorld) node.matrix.premultiply(binding.parentInverse.copy(parentWorld).invert());
+        node.updateWorldMatrix(false, false);
+        return true;
+    }
+
     function _syncSceneMirrorGraph(scene, camera) {
         const mirrorNodes = [];
         let seenCamera = false;
-        const pushNode = (node, parentId, siblingOrder, rootVisible = true) => {
+        let poseIndexReady = false;
+        const readPose = (id) => {
+            const pose = __luciaReadAuthoredPose(id, !poseIndexReady);
+            poseIndexReady = true;
+            return pose;
+        };
+        const pushNode = (node, parentId, siblingOrder, rootVisible = true, parentPoseChanged = false) => {
             if (!node) return;
             const mid = assignMirrorId(node);
             if (_deletedMirrorIds.has(mid)) return;
             if (camera && node === camera) seenCamera = true;
+            const poseChanged = applyAuthoredPoseBinding(node, parentPoseChanged, readPose);
+            const poseBound = authoredPoseBindings.has(node);
 
             let bMin = null, bMax = null;
             if (node.isMesh && !node.isInstancedMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
@@ -416,6 +474,7 @@ const char* kWebGLShimScript = R"JS(
                 localMatrix: localMat,
                 worldMatrix: worldMat,
                 visible: rootVisible && node.visible !== false,
+                poseBound,
                 isDrawable: Boolean(node.isMesh || node.isLine || node.isPoints || node.isSprite),
                 outlineGeoId: (node.geometry && node.geometry.__luciaOutlineGeoId) || 0,
             };
@@ -488,7 +547,7 @@ const char* kWebGLShimScript = R"JS(
 
             if (node.children) {
                 for (let i = 0; i < node.children.length; ++i) {
-                    pushNode(node.children[i], mid, i, rootVisible);
+                    pushNode(node.children[i], mid, i, rootVisible, poseChanged);
                 }
             }
         };
@@ -1035,7 +1094,8 @@ const char* kWebGLShimScript = R"JS(
 
                     for (const [id, off] of _nodeOffsets) {
                         const n = _mirrorIdToNode.get(id);
-                        if (!n || !n.position || !n.quaternion || !n.scale) continue;
+                        if (!n || (typeof n.userData?.luciaEntityId === 'string' && n.userData.luciaEntityId.length) ||
+                            !n.position || !n.quaternion || !n.scale) continue;
                         savedTransforms.push({
                             n,
                             px: n.position.x, py: n.position.y, pz: n.position.z,
@@ -1350,6 +1410,8 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaUsesNativePresentation",
                       JS_NewCFunction(m_Context, JsUsesNativePresentation, "__luciaUsesNativePresentation", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaReadAuthoredPose",
+                      JS_NewCFunction(m_Context, JsReadAuthoredPose, "__luciaReadAuthoredPose", 2));
     JS_SetPropertyStr(m_Context, global, "__luciaSyncSceneMirror",
                       JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaReportAppCamera",
@@ -1417,6 +1479,7 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     m_AtomLocalMatrix = JS_NewAtom(m_Context, "localMatrix");
     m_AtomWorldMatrix = JS_NewAtom(m_Context, "worldMatrix");
     m_AtomVisible = JS_NewAtom(m_Context, "visible");
+    m_AtomPoseBound = JS_NewAtom(m_Context, "poseBound");
     m_AtomBoundsMin = JS_NewAtom(m_Context, "boundsMin");
     m_AtomBoundsMax = JS_NewAtom(m_Context, "boundsMax");
     m_AtomIsCamera = JS_NewAtom(m_Context, "isCamera");
@@ -1489,7 +1552,7 @@ void NativeWebGLBridge::Shutdown()
             m_AtomIsMatrix4,       m_AtomLuciaGlTexId,  m_AtomTexId,        m_AtomFloats,
             m_AtomIsBool,          m_AtomLength,        m_AtomId,           m_AtomParentId,
             m_AtomOrder,           m_AtomName,          m_AtomLocalMatrix,  m_AtomWorldMatrix,
-            m_AtomVisible,         m_AtomBoundsMin,     m_AtomBoundsMax,    m_AtomIsCamera,
+            m_AtomPoseBound,      m_AtomVisible,         m_AtomBoundsMin,     m_AtomBoundsMax,    m_AtomIsCamera,
             m_AtomFovY,            m_AtomNear,          m_AtomFar,          m_AtomOrthoSize,
             m_AtomPerspective,     m_AtomOutlineGeoId,  m_AtomHasMaterial,   m_AtomBaseColor,
             m_AtomRoughness,       m_AtomMetallic,      m_AtomEmissive,      m_AtomEmissiveIntensity,
@@ -2138,6 +2201,25 @@ JSValue NativeWebGLBridge::JsUsesNativePresentation(JSContext* ctx, JSValueConst
     return JS_NewBool(ctx, self && self->m_SceneMirror && self->m_SceneMirror->UsesNativePresentation());
 }
 
+JSValue NativeWebGLBridge::JsReadAuthoredPose(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    if (!self || !self->m_SceneMirror || argc < 1 || !JS_IsStringCtx(ctx, argv[0]))
+        return JS_NULL;
+    size_t length = 0;
+    const char* text = JS_ToCStringLen(ctx, &length, argv[0]);
+    if (!text)
+        return JS_EXCEPTION;
+    const auto pose = self->m_SceneMirror->ReadAuthoredPose(std::string_view(text, length), argc < 2 || JS_ToBool(ctx, argv[1]));
+    JS_FreeCString(ctx, text);
+    if (!pose)
+        return JS_NULL;
+    JSValue result = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < pose->size(); ++i)
+        JS_SetPropertyUint32(ctx, result, i, JS_NewFloat64(ctx, (*pose)[i]));
+    return result;
+}
+
 JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
 {
     NativeWebGLBridge* self = FromContext(ctx);
@@ -2166,6 +2248,7 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         desc.ParentMirrorId = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, obj, self->m_AtomParentId, 0)));
         desc.SiblingOrder = GetIntAtom(ctx, obj, self->m_AtomOrder, 0);
         desc.Visible = GetBoolAtom(ctx, obj, self->m_AtomVisible, true);
+        desc.PoseBound = GetBoolAtom(ctx, obj, self->m_AtomPoseBound, false);
 
         JSValue nameVal = JS_GetProperty(ctx, obj, self->m_AtomName);
         if (const char* nameStr = JS_ToCString(ctx, nameVal))
