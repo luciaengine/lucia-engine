@@ -16,6 +16,7 @@ TEST(MobileBuildExporterTests, RegistersBothExportersAndProjectSettings)
         ASSERT_TRUE(EditorSettingsRegistry::Get().TryGet("build." + platform + ".mobile", category));
         EXPECT_EQ(category.ParentCategoryId, "build." + platform);
         EXPECT_EQ(category.Group, SettingsCategoryGroup::ProjectSettings);
+        EXPECT_EQ(category.TreeRowClass, "mobile-build-row");
         EXPECT_EQ(category.Fields.size(), 4u);
         EXPECT_EQ(category.Fields.front().Label, "Engine checkout");
     }

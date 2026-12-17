@@ -85,6 +85,22 @@
     background-image: url("editor:Icons/SettingsRendering.svg");
 }
 
+.settings-tree-pane .rendering-options-row .tree-title {
+    background-image: url("editor:Icons/SettingsRenderingOptions.svg");
+}
+
+.settings-tree-pane .anti-aliasing-row .tree-title {
+    background-image: url("editor:Icons/SettingsAntiAliasing.svg");
+}
+
+.settings-tree-pane .virtual-materials-row .tree-title {
+    background-image: url("editor:Icons/SettingsVirtualMaterials.svg");
+}
+
+.settings-tree-pane .mobile-build-row .tree-title {
+    background-image: url("editor:Icons/SettingsMobileBuild.svg");
+}
+
 .settings-tree-pane .hdr-row .tree-title {
     background-image: url("editor:Icons/color-filter.svg");
 }

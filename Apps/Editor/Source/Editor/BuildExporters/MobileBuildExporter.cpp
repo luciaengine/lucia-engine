@@ -101,6 +101,7 @@ void RegisterPlatform(const std::string& platform)
     category.ParentCategoryId = "build." + platform;
     category.Title = "Mobile build";
     category.Group = SettingsCategoryGroup::ProjectSettings;
+    category.TreeRowClass = "mobile-build-row";
     category.Description = "Build the engine Player with the native Android or iOS toolchain. "
                            "No project launcher is needed. iOS requires macOS and Xcode.";
     category.DescriptionAlwaysVisible = true;

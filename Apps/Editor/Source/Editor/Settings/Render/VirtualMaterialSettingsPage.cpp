@@ -183,6 +183,7 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
     page.CategoryId = "virtualMaterials";
     page.Title = "Virtual Materials";
     page.Group = SettingsCategoryGroup::ProjectSettings;
+    page.TreeRowClass = "virtual-materials-row";
     page.SearchKeywords =
         "virtual material vmat texture streaming pool vram budget bc7 bc5 rgba8 mip bias debug heatmap borders";
     page.PrepareFields = [](SettingsCategoryDescriptor& p) { PreparePage(p); };

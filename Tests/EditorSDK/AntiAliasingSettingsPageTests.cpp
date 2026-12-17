@@ -92,6 +92,7 @@ TEST(AntiAliasingSettingsPageTest, EveryRowHasItsLabelOptionsRangeAndSearchWords
     Editor::RegisterAntiAliasingSettingsCategory({});
     Editor::SettingsCategoryDescriptor page;
     ASSERT_TRUE(Editor::EditorSettingsRegistry::Get().TryGet("antiAliasing", page));
+    EXPECT_EQ(page.TreeRowClass, "anti-aliasing-row");
     EXPECT_EQ(page.Group, Editor::SettingsCategoryGroup::ProjectSettings);
     ASSERT_EQ(page.Fields.size(), kExpectedRows.size());
     ASSERT_TRUE(page.PrepareFields);
