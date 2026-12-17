@@ -1,4 +1,5 @@
 #version 450
+#include "Includes/compat_profile.glsl"
 layout(location = 0) in vec2 vUV;
 layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
@@ -28,7 +29,7 @@ vec4 EvalDomeDrop(vec2 q, float radius, float elongation)
     if (d >= 1.18)
         return vec4(0.0);
 
-    float px = max(fwidth(d), 0.04);
+    float px = max(abs(GE_DFDX(d)) + abs(GE_DFDY(d)), 0.04);
     float mask = 1.0 - smoothstep(1.0 - px, 1.0 + px, d);
     float rClamped = min(d, 0.99);
     float z = sqrt(max(1.0 - rClamped * rClamped, 0.08));
@@ -146,7 +147,7 @@ void main()
     float intensity = clamp(pc.lensRainIntensity, 0.0, 1.0);
     if (intensity <= 0.001)
     {
-        oColor = texture(uSceneColor, vUV);
+        oColor = GE_TAP_LOD0(uSceneColor, vUV);
         return;
     }
 
@@ -176,9 +177,9 @@ void main()
     vec2 uvG = clamp(vUV - refractOffset, 0.5 * uvStep, 1.0 - 0.5 * uvStep);
     vec2 uvB = clamp(vUV - refractOffset * (1.0 - dispScale), 0.5 * uvStep, 1.0 - 0.5 * uvStep);
     vec3 refracted = vec3(
-        texture(uSceneColor, uvR).r,
-        texture(uSceneColor, uvG).g,
-        texture(uSceneColor, uvB).b);
+        GE_TAP_LOD0(uSceneColor, uvR).r,
+        GE_TAP_LOD0(uSceneColor, uvG).g,
+        GE_TAP_LOD0(uSceneColor, uvB).b);
 
     // Light glass condensation mist outside wiped drop/trail footprints so beads read cleanly.
     float mistWeight = smoothstep(0.15, 0.85, intensity) * 0.38 * (1.0 - clearMask);
@@ -186,10 +187,10 @@ void main()
     if (mistWeight > 0.005)
     {
         vec2 blur = uvStep * 3.5;
-        vec3 mist = (texture(uSceneColor, clamp(vUV + vec2(blur.x, 0.0), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
-                     texture(uSceneColor, clamp(vUV - vec2(blur.x, 0.0), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
-                     texture(uSceneColor, clamp(vUV + vec2(0.0, blur.y), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
-                     texture(uSceneColor, clamp(vUV - vec2(0.0, blur.y), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
+        vec3 mist = (GE_TAP_LOD0(uSceneColor, clamp(vUV + vec2(blur.x, 0.0), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
+                     GE_TAP_LOD0(uSceneColor, clamp(vUV - vec2(blur.x, 0.0), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
+                     GE_TAP_LOD0(uSceneColor, clamp(vUV + vec2(0.0, blur.y), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
+                     GE_TAP_LOD0(uSceneColor, clamp(vUV - vec2(0.0, blur.y), 0.5 * uvStep, 1.0 - 0.5 * uvStep)).rgb +
                      refracted) * 0.2;
         color = mix(refracted, mist * 0.96, mistWeight);
     }

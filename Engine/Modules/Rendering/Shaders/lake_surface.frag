@@ -5,6 +5,7 @@
 // (Copyright (c) 2026 Rehan and Sierra Water contributors).
 
 #include "Includes/view_params.glsl"
+#include "Includes/compat_profile.glsl"
 #include "Includes/view_origin.glsl"
 
 #define GE_EXPOSURE_HISTORY_BINDING 9
@@ -139,19 +140,19 @@ float LakeBedCaustics(vec2 localXZ, float verticalDrop, float force, vec3 L, flo
     vec2 driftSlow = windDir * (time * 0.045);
     vec2 driftFast = vec2(-windDir.y, windDir.x) * (time * 0.14) - windDir * (time * 0.09);
 
-    vec2 m = texture(uSurfaceAtlas, still * 0.12 - driftSlow).rg - 0.5;
+    vec2 m = GE_TAP_LOD0(uSurfaceAtlas, still * 0.12 - driftSlow).rg - 0.5;
     vec2 slow = travel * FocusProjection(m, r);
     vec2 q = still + slow + 0.12 * m;
 
-    vec2 n0 = texture(uSurfaceAtlas, q * 0.48 - driftFast).rg - 0.5;
+    vec2 n0 = GE_TAP_LOD0(uSurfaceAtlas, q * 0.48 - driftFast).rg - 0.5;
     vec2 shift = travel * FocusProjection(n0, r);
     vec2 fast = 0.545 * shift * inversesqrt(1.0 + 164.0 * dot(shift, shift));
 
     vec2 source = (q + fast) * 0.48 - driftFast;
     float span = (0.055 + 0.014 * min(2.0, verticalDrop)) * 0.48;
     vec2 e = vec2(span, 0.0);
-    vec2 x = texture(uSurfaceAtlas, source + e).rg - texture(uSurfaceAtlas, source - e).rg;
-    vec2 z = texture(uSurfaceAtlas, source + e.yx).rg - texture(uSurfaceAtlas, source - e.yx).rg;
+    vec2 x = GE_TAP_LOD0(uSurfaceAtlas, source + e).rg - GE_TAP_LOD0(uSurfaceAtlas, source - e).rg;
+    vec2 z = GE_TAP_LOD0(uSurfaceAtlas, source + e.yx).rg - GE_TAP_LOD0(uSurfaceAtlas, source - e.yx).rg;
 
     float power = 0.5 * travel / max(span, 1e-4);
     vec2 a = power * FocusProjection(x, r);
@@ -214,8 +215,8 @@ vec3 DirectSunGlint(vec3 V, vec3 N, vec3 sunDir, vec3 sunColor, vec2 windDir, fl
     float hv = saturate(dot(H, V));
     float fresnel = 0.0204 + 0.9796 * pow(1.0 - hv, 5.0);
 
-    vec3 sx = dFdx(N);
-    vec3 sy = dFdy(N);
+    vec3 sx = GE_DFDX(N);
+    vec3 sy = GE_DFDY(N);
     float variance = 0.039 * (dot(sx, sx) + dot(sy, sy));
     float a = 0.011 + 0.012 * windForce + 0.032 * smoothstep(10.0, 65.0, viewDist);
     float aa = a * a + min(0.0038, variance);
@@ -348,11 +349,11 @@ void main()
             vec2 u = TurnParcel(p, (beat - 0.5) * 0.862);
             vec2 v = TurnParcel(p, (fract(beat + 0.5) - 0.5) * 0.862);
 
-            vec4 belt = mix(texture(uSurfaceAtlas, 0.22 * u), texture(uSurfaceAtlas, 0.22 * v), k);
-            vec4 film = mix(texture(uSurfaceAtlas, 0.85 * u + (belt.rg - 0.5) * 0.14),
-                            texture(uSurfaceAtlas, 0.85 * v + (belt.rg - 0.5) * 0.14), k);
-            vec4 microFoam = mix(texture(uSurfaceAtlas, 2.35 * u + (film.rg - 0.5) * 0.10),
-                                 texture(uSurfaceAtlas, 2.35 * v + (film.rg - 0.5) * 0.10), k);
+            vec4 belt = mix(GE_TAP_LOD0(uSurfaceAtlas, 0.22 * u), GE_TAP_LOD0(uSurfaceAtlas, 0.22 * v), k);
+            vec4 film = mix(GE_TAP_LOD0(uSurfaceAtlas, 0.85 * u + (belt.rg - 0.5) * 0.14),
+                            GE_TAP_LOD0(uSurfaceAtlas, 0.85 * v + (belt.rg - 0.5) * 0.14), k);
+            vec4 microFoam = mix(GE_TAP_LOD0(uSurfaceAtlas, 2.35 * u + (film.rg - 0.5) * 0.10),
+                                 GE_TAP_LOD0(uSurfaceAtlas, 2.35 * v + (film.rg - 0.5) * 0.10), k);
 
             float roll = theta + 2.42 * log(0.65 + r) - 0.75 * t;
             float rough = (belt.b - 0.5) * 0.92 + (film.b - 0.5) * 0.62 + (microFoam.b - 0.5) * 0.36;
@@ -428,7 +429,7 @@ void main()
     }
 
     float fragEyeZ = LakeEyeDepthFromRaw(gl_FragCoord.z, screenUV);
-    float baseRaw = texture(uSceneDepth, screenUV).r;
+    float baseRaw = GE_TAP_LOD0(uSceneDepth, screenUV).r;
     float baseSceneEye = LakeEyeDepthFromRaw(baseRaw, screenUV);
     bool haveBed = baseRaw > 1.0e-6;
     float basePath = haveBed ? max(0.0, baseSceneEye - fragEyeZ) : 24.0;
@@ -441,7 +442,7 @@ void main()
     float safeFrac = AvailableRefraction(screenUV, screenOffset);
     vec2 grabUV = clamp(screenUV + screenOffset * safeFrac, vec2(0.0), vec2(1.0));
 
-    float refrRaw = texture(uSceneDepth, grabUV).r;
+    float refrRaw = GE_TAP_LOD0(uSceneDepth, grabUV).r;
     float refrSceneEye = LakeEyeDepthFromRaw(refrRaw, grabUV);
     if (refrRaw <= 1.0e-6 || refrSceneEye < fragEyeZ)
     {
@@ -461,7 +462,7 @@ void main()
 
     // Sample refracted seabed and apply shadow-gated Sierra Water bed caustics.
     vec3 bottom = (refrRaw > 1.0e-6)
-        ? (texture(uSceneColor, grabUV).rgb / preExp)
+        ? (GE_TAP_LOD0(uSceneColor, grabUV).rgb / preExp)
         : (uLake.BasinTintPolar.rgb * 0.35 * sceneIrradiance);
 
     if (refrRaw > 1.0e-6 && uLake.SkyReturnTintCaustics.a > 0.01 && sunVis > 0.01)
@@ -510,7 +511,7 @@ void main()
         vec2 clampedUV = clamp(reflUV, vec2(0.002), vec2(0.998));
         float rim = max(abs(reflUV.x - 0.5), abs(reflUV.y - 0.5));
         float borderFade = 1.0 - smoothstep(0.44, 0.50, rim);
-        vec4 planarSample = texture(uPlanarReflection, clampedUV);
+        vec4 planarSample = GE_TAP_LOD0(uPlanarReflection, clampedUV);
         float cover = saturate(planarSample.a) * borderFade;
         vec3 planarRad = planarSample.rgb * max(0.0, uLake.ShoreReflect.z);
         reflected = mix(skyFallback, planarRad, cover);
