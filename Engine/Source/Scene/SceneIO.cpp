@@ -3767,7 +3767,8 @@ static bool IsFlatRuntimeDocument(const PreparedScene& prepared)
     return true;
 }
 
-std::optional<std::vector<PreparedSceneEntityInfo>> DescribePreparedScene(const PreparedScene& prepared)
+std::optional<std::vector<PreparedSceneEntityInfo>> DescribePreparedScene(const PreparedScene& prepared,
+                                                                       bool includeProperties)
 {
     ClearLastSceneIOError();
     if (!IsFlatRuntimeDocument(prepared))
@@ -3779,7 +3780,13 @@ std::optional<std::vector<PreparedSceneEntityInfo>> DescribePreparedScene(const 
     result.reserve(prepared.Document.entities.size());
     for (const auto& entity : prepared.Document.entities)
     {
-        PreparedSceneEntityInfo info{entity.id, {}, entity.parent, {}, {}};
+        if (includeProperties && !entity.unreadLines.empty())
+        {
+            SetError(prepared.Source, entity.unreadLines.front().first,
+                     "Cannot project an unread property on entity '" + entity.id + "'");
+            return std::nullopt;
+        }
+        PreparedSceneEntityInfo info{entity.id, {}, entity.parent, {}, {}, {}};
         std::unordered_set<std::string> seen;
         const auto addDependency = [&](const std::string& id)
         {
@@ -3795,6 +3802,16 @@ std::optional<std::vector<PreparedSceneEntityInfo>> DescribePreparedScene(const 
             {
                 SceneValue value;
                 std::string error;
+                if (component.name == "camera" && key == "autoexposurecompensationcurve")
+                {
+                    // SceneValue does not tokenize the specialized CSV curve syntax.
+                    // Expose its source text as a string, without inferring entity links.
+                    value.Kind = SceneValueKind::String;
+                    value.StringValue = property.value;
+                    if (includeProperties)
+                        info.Properties.push_back({component.name, key, std::move(value)});
+                    continue;
+                }
                 if (!ParseValue(property.value, value, &error))
                 {
                     SetError(prepared.Source, property.line,
@@ -3812,6 +3829,8 @@ std::optional<std::vector<PreparedSceneEntityInfo>> DescribePreparedScene(const 
                         self(self, child);
                 };
                 walk(walk, value);
+                if (includeProperties)
+                    info.Properties.push_back({component.name, key, std::move(value)});
             }
         }
         result.push_back(std::move(info));
@@ -4865,11 +4884,8 @@ static bool LineBelongsToComponent(const std::string& line, std::string_view tok
     return line.size() > token.size() && line[token.size()] == '.' && StartsWithIgnoreCase(line, token);
 }
 
-// Every component of `entity` switched off through its ECS::ComponentDisabled tag saves as
-// "Token.enabled = false" ahead of its own lines, whatever schema writes those; a component that is
-// on writes no switch line. A type with no tag (ComponentRegistry::SwitchesThroughDisabledTag is
-// false) writes none either: one that keeps its own Enabled field carries its value in that field's
-// line, and one declared NotToggleable has no on/off state.
+// A tag-disabled component writes one switch line before its properties. That line
+// takes precedence over any enabled field emitted by its schema.
 static void SerializeSwitchedOffComponents(const ECS::World& world, ECS::EntityHandle entity,
                                            std::vector<std::string>& lines)
 {
@@ -4887,6 +4903,11 @@ static void SerializeSwitchedOffComponents(const ECS::World& world, ECS::EntityH
         const std::string_view token = SceneSchemaRegistry::SchemaTokenForComponentType(typeId);
         if (token.empty())
             continue;
+        std::erase_if(lines, [token](const std::string& candidate) {
+            ComponentLine parts;
+            return LineBelongsToComponent(candidate, token) && ReadComponentLine(candidate, parts) &&
+                   EqualsIgnoreCase(parts.component, token) && EqualsIgnoreCase(parts.property, kComponentSwitchKey);
+        });
         std::string line(token);
         line += ".enabled = false";
         const auto first = std::find_if(lines.begin(), lines.end(), [token](const std::string& l) {

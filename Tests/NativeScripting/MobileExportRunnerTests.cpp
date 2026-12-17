@@ -70,8 +70,9 @@ TEST(BuildPlatformsTests, MenuContainsOnlySupportedPublicTargets)
     std::vector<std::string> names;
     for (const auto& platform : GetBuildPlatforms())
         names.emplace_back(platform.Name);
-    EXPECT_EQ(names, (std::vector<std::string>{"Windows", "Mac", "Linux", "Steam", "SteamMachine", "iOS", "Android", "Web"}));
+    EXPECT_EQ(names, (std::vector<std::string>{"Windows", "Mac", "Linux", "Steam", "SteamMachine", "iOS", "Android", "Web", "StandaloneThreeJs"}));
     EXPECT_EQ(GetBuildPlatformDisplayName("SteamMachine"), "Steam Machine");
+    EXPECT_EQ(GetBuildPlatformDisplayName(kStandaloneThreeBuildPlatformName), "Standalone Three.js");
     EXPECT_EQ(FindBuildPlatform("Nintendo"), nullptr);
     EXPECT_EQ(FindBuildPlatform("Sony"), nullptr);
 }

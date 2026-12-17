@@ -7,3 +7,6 @@ add_subdirectory(ForestPlacementCook)
 add_subdirectory(ScriptingDiagnostics)
 add_subdirectory(TextureCompiler)
 add_subdirectory(TexturePackageCook)
+add_subdirectory(SceneSubsetCook)
+
+add_subdirectory(BrowserSessionGateway)
