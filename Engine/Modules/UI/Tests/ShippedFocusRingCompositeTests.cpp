@@ -565,11 +565,17 @@ TEST(ShippedFocusRingComposite, APanelSearchFilterDropdownRingsOnItsPlate)
     ExpectDropdownRingOnItsPlate(fx);
 }
 
-// The Hierarchy's render layer dropdown: a 20 px header in a tree row.
+// The Hierarchy's render layer dropdown: a 20 px header in a tree row. TreeView positions every
+// row at an explicit height; the row here carries that geometry so height:100% has the row's height.
 TEST(ShippedFocusRingComposite, AHierarchyRowDropdownRingsOnItsPlate)
 {
+    constexpr char kHierarchyRowGeometryCss[] = R"(
+#root { display: flex; flex-direction: column; width: 400px; height: 200px; padding: 20px; }
+#target { width: 160px; }
+.tree .tree-item { height: 22px; }
+)";
     IsolatedUIFixture fx;
-    REQUIRE_SHIPPED_FIXTURE(fx, DropdownSheets("theme/views.css"), kDropdownGeometryCss,
+    REQUIRE_SHIPPED_FIXTURE(fx, DropdownSheets("theme/views.css"), kHierarchyRowGeometryCss,
                             R"(<uielement id="root"><uielement class="tree"><uielement class="tree-item">
                                  <Dropdown id="target" class="hierarchy-render-layer-dropdown"/>
                                </uielement></uielement></uielement>)");

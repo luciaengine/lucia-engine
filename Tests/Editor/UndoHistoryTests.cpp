@@ -503,7 +503,7 @@ TEST(UndoHistory, ObserversSeeOnlyTheCompletedTraversal)
     EXPECT_EQ(second, 0);
 }
 
-TEST(UndoHistory, ADragWhoseTargetCannotBeReadIsDroppedAndTheNextActionRuns)
+TEST(UndoHistory, ADragWhoseTargetCannotBeReadStaysOpenAndTheNextActionRuns)
 {
     UndoRedoService history;
     int value = 0;
@@ -513,10 +513,11 @@ TEST(UndoHistory, ADragWhoseTargetCannotBeReadIsDroppedAndTheNextActionRuns)
     auto edit = history.BeginInteractiveEdit("Position", IntegerTarget(state));
     edit.Preview([&value] { value = 3; });
     refuse = true;
-    history.CommitPendingEdit();
+    EXPECT_FALSE(history.CommitPendingEdit());
     EXPECT_FALSE(history.GetLastError().empty());
     EXPECT_TRUE(history.GetHistoryNodes().empty());
-    EXPECT_FALSE(history.HasOpenInteractiveEdit());
+    EXPECT_TRUE(history.HasOpenInteractiveEdit());
+    EXPECT_STREQ(history.GetPendingName(), "Position");
     SetValue(history, value, 7, "Rotation");
     EXPECT_EQ(history.GetHistoryNodes().size(), 1u);
     history.Undo();

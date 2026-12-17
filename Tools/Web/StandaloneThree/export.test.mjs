@@ -9,18 +9,20 @@ import { fileURLToPath } from 'node:url';
 const cli = fileURLToPath(new URL('./export.mjs', import.meta.url));
 const fixtures = fileURLToPath(new URL('../../../Tests/Assets/StandaloneThreeProject', import.meta.url));
 const scene = 'Assets/Scenes/Mixed.scene';
+const simulationFixtures = fileURLToPath(new URL('../../../Tests/Assets/StandaloneThreeSimulationProject', import.meta.url));
+const simulationScene = 'Assets/Scenes/LocalSimulation.scene';
 const tool = process.env.LUCIA_SCENE_SUBSET_COOK;
 
-async function withProject(testBody) {
+async function withProject(testBody, { fixture = fixtures, sceneFile = scene } = {}) {
     const scratch = await mkdtemp(join(tmpdir(), 'lucia-standalone-test-'));
     const project = join(scratch, 'project');
     const output = join(scratch, 'export');
     try {
-        await cp(fixtures, project, { recursive: true });
+        await cp(fixture, project, { recursive: true });
         const runExport = () => execFileSync(process.execPath, [
-            cli, '--project', project, '--scene', scene, '--output', output, '--scene-tool', tool,
+            cli, '--project', project, '--scene', sceneFile, '--output', output, '--scene-tool', tool,
         ], { stdio: 'pipe', encoding: 'utf8' });
-        await testBody({ project, output, runExport });
+        await testBody({ project, output, runExport, scenePath: join(project, sceneFile) });
     } finally {
         await rm(scratch, { recursive: true, force: true });
     }
@@ -38,14 +40,15 @@ test('exports all authored objects and bundles transitive game modules', async (
         const module = await readFile(join(output, 'game.js'), 'utf8');
         assert.match(module, /Lucia Cube/);
         assert.match(module, /Three\.js Coral Sphere/);
+        assert.doesNotMatch(module, /JoltInterface|dtCrowd/);
         assert.doesNotMatch(module, /from ["']\.\/palette\.mjs["']/);
     });
 });
 
-test('refuses unsupported native behavior without publishing an output', async () => {
+test('refuses an incomplete PhysicsBody without publishing an output', async () => {
     await withProject(async ({ project, output, runExport }) => {
         await appendScene(project, 'PhysicsBody.motionType = 2\n');
-        assert.throws(runExport, /\[game\] Unsupported component PhysicsBody/);
+        assert.throws(runExport, /\[game\] PhysicsBody requires PhysicsCollider and exactly one box or sphere shape/);
         await assert.rejects(access(output), { code: 'ENOENT' });
     });
 });
@@ -107,4 +110,37 @@ test('refuses an unread entity line and a nonfinite property', async () => {
             await assert.rejects(access(output), { code: 'ENOENT' });
         });
     }
+});
+
+test('bundles local simulation and preserves independent navigation sources', async () => {
+    await withProject(async ({ scenePath, output, runExport }) => {
+        const original = await readFile(scenePath, 'utf8');
+        // Keep the walkable mesh wider than its static collider. The agent starts outside the collider.
+        const sceneWithSources = original.replace('BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)',
+            'BoxColliderShape.halfExtents = (0.25, 0.5, 0.25)\nNavigationSource.policy = 1')
+            .replace('Transform.position = (-4, 0, 1.5)', 'Transform.position = (-6, 0, 1.5)')
+            .replace('NavigationAgent.speed = 2.5', 'NavigationAgent.speed = 2.5\nNavigationAgent.surface = $surface');
+        await writeFile(scenePath, sceneWithSources.replace('NavigationSource.policy = 1', 'NavigationSource.policy = 2'));
+        assert.throws(runExport, /NavigationAgent walker starts outside the baked surface/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+
+        await writeFile(scenePath, sceneWithSources);
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), [
+            'JOLT-LICENSE.txt', 'RECAST-LICENSE.txt', 'THREE-LICENSE.txt', 'game.js', 'index.html',
+        ]);
+        const bundle = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(bundle, /Sphere Agent/);
+        assert.doesNotMatch(bundle, /(?:import\s*\(\s*|from\s*)["']node:module/);
+    }, { fixture: simulationFixtures, sceneFile: simulationScene });
+});
+
+test('refuses an agent that references an entity without a NavigationSurface', async () => {
+    await withProject(async ({ scenePath, output, runExport }) => {
+        const source = await readFile(scenePath, 'utf8');
+        await writeFile(scenePath, source.replace('NavigationAgent.speed = 2.5',
+            'NavigationAgent.speed = 2.5\nNavigationAgent.surface = "wall"'));
+        assert.throws(runExport, /\[walker\] needs the exported NavigationSurface/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+    }, { fixture: simulationFixtures, sceneFile: simulationScene });
 });

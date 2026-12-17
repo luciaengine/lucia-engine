@@ -975,7 +975,7 @@ void WriteFixed8BitHuffmanTable(LsbBitWriter& bw, uint32 symBits)
 
 } // namespace
 
-DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes)
+DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes, uint64 maxPixels)
 {
     DecodedHdrImage result;
     if (bytes.size() < 16u || bytes[0] != 0x76u || bytes[1] != 0x2Fu || bytes[2] != 0x31u || bytes[3] != 0x01u)
@@ -1079,8 +1079,17 @@ DecodedHdrImage DecodeExrImage(std::span<const uint8> bytes)
         return result;
     }
 
-    const uint32 width = static_cast<uint32>(xMax - xMin + 1);
-    const uint32 height = static_cast<uint32>(yMax - yMin + 1);
+    const uint64 imageWidth = static_cast<uint64>(static_cast<int64>(xMax) - xMin + 1);
+    const uint64 imageHeight = static_cast<uint64>(static_cast<int64>(yMax) - yMin + 1);
+    if (imageWidth > UINT32_MAX || imageHeight > UINT32_MAX ||
+        imageWidth * imageHeight > result.Pixels.max_size() / 4 ||
+        (maxPixels && imageWidth * imageHeight > maxPixels))
+    {
+        result.Error = "EXR exceeds the image pixel budget";
+        return result;
+    }
+    const uint32 width = static_cast<uint32>(imageWidth);
+    const uint32 height = static_cast<uint32>(imageHeight);
     uint32 linesPerBlock = 1u;
     if (compression == 3u) // ZIP
     {
@@ -1365,7 +1374,7 @@ std::vector<uint8> EncodeExrImage(uint32 width,
     return out;
 }
 
-DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes)
+DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes, uint64 maxPixels)
 {
     DecodedLdrImage result;
     if (bytes.size() < 20u ||
@@ -1434,6 +1443,13 @@ DecodedLdrImage DecodeWebpImage(std::span<const uint8> bytes)
     if (br.HasError() || version != 0u || width <= 0 || height <= 0)
     {
         result.Error = "Invalid VP8L image dimensions or version";
+        return result;
+    }
+
+    if (maxPixels && (static_cast<uint64>(width) * height > maxPixels ||
+                      static_cast<uint64>(canvasW) * canvasH > maxPixels))
+    {
+        result.Error = "WebP exceeds the image pixel budget";
         return result;
     }
 

@@ -218,3 +218,11 @@ water segment, reflected fog and sky reprojection math adapt ideas and formulas 
 (Copyright 2026 Tyler Ray and RayEngine contributors). The Lucia versions use render graph
 readbacks, NumPy inference and GLSL. See the [Apache License 2.0](Licenses/RayEngine/LICENSE.txt)
 and [upstream notice](Licenses/RayEngine/NOTICE.txt). No upstream network weights are included.
+
+## JoltPhysics.js and Jolt Physics
+
+The standalone Three.js physics export can bundle [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (Copyright 2022–2024 Jorrit Rouwe, MIT) and [Jolt Physics](https://github.com/jrouwe/JoltPhysics) (Copyright 2021 Jorrit Rouwe, MIT). See [JOLT-LICENSE.txt](Tools/Web/StandaloneThree/JOLT-LICENSE.txt) for both notices.
+
+## Recast Navigation JS, Recast Navigation, and Detour
+
+The standalone Three.js navigation export can bundle [Recast Navigation JS](https://github.com/isaac-mason/recast-navigation-js) (Copyright 2025 Isaac Mason, MIT) and [Recast Navigation and Detour](https://github.com/recastnavigation/recastnavigation) (Copyright 2009 Mikko Mononen, zlib). See [RECAST-LICENSE.txt](Tools/Web/StandaloneThree/RECAST-LICENSE.txt) for both notices.

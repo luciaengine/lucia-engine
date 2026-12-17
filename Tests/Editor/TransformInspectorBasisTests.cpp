@@ -24,6 +24,7 @@
 #include "UI/Controls/Label.h"
 #include "UI/Controls/TextField.h"
 #include "UI/Controls/Vector3Field.h"
+#include "UI/Interaction/ValueDragScrub.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
 #include "UIElementSearch.h"
@@ -136,7 +137,9 @@ void Dispatch(UIElement& element, EventId id, float x)
     UIEvent event{};
     event.Id = id;
     event.Button = 0;
-    event.X = x;
+    // Fine mode removes velocity acceleration. Scale the pointer travel to keep the intended value delta.
+    event.Mods = Input::kModShift;
+    event.X = static_cast<float>(x / UI::kDragScrubFineScale);
     element.DispatchEvent(event);
 }
 // The rotation that the Local Rotation row shows, in degrees.
@@ -237,8 +240,7 @@ class TransformInspectorBasisTest : public ::testing::Test
         SetFocus(*field, false);
     }
 
-    // Presses the axis label of the field, moves the pointer to each offset in pixels and releases it. The label
-    // drag writes the start value plus 0.1 per pixel.
+    // Offsets are in unaccelerated pixels at the normal sensitivity of 0.1 per pixel.
     void DragAxisLabel(const char* axisId, std::span<const float> offsets)
     {
         UIElement* field = FindById(parent, axisId);

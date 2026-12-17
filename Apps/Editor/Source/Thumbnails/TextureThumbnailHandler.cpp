@@ -1,5 +1,6 @@
 #include "Thumbnails/TextureThumbnailHandler.h"
 
+#include "Assets/ExtendedImageDecoders.h"
 #include "Assets/TextureAsset.h"
 #include "Assets/TextureCook.h"
 #include "FileSystem/FileSystem.h"
@@ -633,6 +634,61 @@ bool TextureThumbnailHandler::DecodeImageFile(ByteBuffer& bytes, const std::file
                                               int longEdge, Image::Image8& outPixels,
                                               DeclineReason* outDeclineReason)
 {
+    // EXR and WebP are decoded by the native decoders TextureAsset uses. stb_image,
+    // which the other image-file formats go through, reads neither container.
+    const std::string extension = LowerCaseExtension(sourcePath);
+    if (extension == ".exr" || extension == ".webp")
+    {
+        const std::span<const uint8> encoded(bytes.Data(), bytes.Size());
+        if (extension == ".exr")
+        {
+            const DecodedHdrImage hdr = DecodeExrImage(encoded, kMaxSourcePixels);
+            if (!hdr.Valid || hdr.Width == 0 || hdr.Height == 0 || hdr.Channels != 4 ||
+                hdr.Pixels.size() != static_cast<size_t>(hdr.Width) * hdr.Height * 4u)
+            {
+                Logger::Log::Warning("TextureThumbnailHandler: EXR decode failed for '{}': {}",
+                                     PathToUtf8(sourcePath),
+                                     hdr.Error.empty() ? "invalid pixels" : hdr.Error);
+                *outDeclineReason = DeclineReason::Undecodable;
+                return false;
+            }
+            g_DecodeAttempts.fetch_add(1, std::memory_order_relaxed);
+            outPixels.Width = hdr.Width;
+            outPixels.Height = hdr.Height;
+            outPixels.Channels = 4;
+            outPixels.Valid = true;
+            outPixels.Pixels.resize(hdr.Pixels.size());
+            for (size_t sample = 0; sample < hdr.Pixels.size(); ++sample)
+                outPixels.Pixels[sample] = EncodeFloatSample(hdr.Pixels[sample], (sample % 4u) != 3u);
+        }
+        else
+        {
+            const DecodedLdrImage ldr = DecodeWebpImage(encoded, kMaxSourcePixels);
+            if (!ldr.Valid || ldr.Width == 0 || ldr.Height == 0 || ldr.Channels != 4 ||
+                ldr.Pixels.size() != static_cast<size_t>(ldr.Width) * ldr.Height * 4u)
+            {
+                Logger::Log::Warning("TextureThumbnailHandler: WebP decode failed for '{}': {}",
+                                     PathToUtf8(sourcePath),
+                                     ldr.Error.empty() ? "invalid pixels" : ldr.Error);
+                *outDeclineReason = DeclineReason::Undecodable;
+                return false;
+            }
+            g_DecodeAttempts.fetch_add(1, std::memory_order_relaxed);
+            outPixels.Width = ldr.Width;
+            outPixels.Height = ldr.Height;
+            outPixels.Channels = 4;
+            outPixels.Valid = true;
+            outPixels.Pixels.assign(ldr.Pixels.begin(), ldr.Pixels.end());
+        }
+        bytes = ByteBuffer();
+        if (static_cast<int64_t>(std::max(outPixels.Width, outPixels.Height)) <= longEdge)
+        {
+            *outDeclineReason = DeclineReason::SmallSource;
+            return false;
+        }
+        return true;
+    }
+
     // Header first: dimensions decide whether a full decode fits the pixel budget.
     const Image::ImageHeader header = Image::ReadImageHeader(bytes);
     if (!header.Valid)

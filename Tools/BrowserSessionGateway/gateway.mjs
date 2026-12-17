@@ -137,6 +137,14 @@ async function loadSite(directory) {
         site.set('/' + file, entry);
         if (file === 'index.html') site.set('/', entry);
     }
+    for (const file of ['JOLT-LICENSE.txt', 'RECAST-LICENSE.txt']) {
+        try {
+            const body = await readFile(join(directory, file));
+            site.set('/' + file, { type: 'text/plain; charset=utf-8', body });
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+    }
     return site;
 }
 

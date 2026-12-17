@@ -727,6 +727,8 @@ TEST(SrgbEncodeQuantizer, TheTerminalTransferAddsNothingAtTenBitDepth)
 
     size_t escapes = 0;
     double displacementSum = 0.0;
+    double nearestResidualSum = 0.0;
+    double truncateResidualSum = 0.0;
     float worst = 0.0f;
     for (uint32_t y = 0; y < kRampH; ++y)
     {
@@ -743,6 +745,13 @@ TEST(SrgbEncodeQuantizer, TheTerminalTransferAddsNothingAtTenBitDepth)
                 ++escapes;
             displacementSum += std::abs(got - v);
             worst = std::max(worst, std::abs(got - v));
+            // A pure store rounds the intermediate to the nearest 10-bit code or truncates it.
+            // The nearest-rounding displacement bound alone rejects a store that truncates,
+            // because pure truncation displaces by up to one LSB.
+            const float nearest = std::min(1023.0f, std::floor(v + 0.5f));
+            const float truncated = std::min(1023.0f, std::floor(mid * 1024.0f));
+            nearestResidualSum += std::abs(got - nearest);
+            truncateResidualSum += std::abs(got - truncated);
         }
     }
     const size_t total = static_cast<size_t>(kRampW) * kRampH;
@@ -751,9 +760,12 @@ TEST(SrgbEncodeQuantizer, TheTerminalTransferAddsNothingAtTenBitDepth)
         << " ten-bit codes fall outside the two codes bracketing their composite value (worst "
            "displacement "
         << worst << " LSB) — at 10 bits the transfer is not clean";
-    EXPECT_LT(displacementSum / static_cast<double>(total), 0.30)
+    const double nearestResidual = nearestResidualSum / static_cast<double>(total);
+    const double truncateResidual = truncateResidualSum / static_cast<double>(total);
+    EXPECT_LT(std::min(nearestResidual, truncateResidual), 0.05)
         << "mean ten-bit displacement " << (displacementSum / static_cast<double>(total))
-        << " LSB exceeds what a pure quantization can produce";
+        << " LSB does not match either pure quantization: residual to nearest rounding " << nearestResidual
+        << " LSB, residual to truncation " << truncateResidual << " LSB";
 }
 
 // ── SelectTransferQuantizer: the shared requantize decision ──

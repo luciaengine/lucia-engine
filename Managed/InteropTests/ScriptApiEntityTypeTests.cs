@@ -9,14 +9,17 @@ using NUnit.Framework;
 namespace GameEngine.ManagedInteropTests
 {
     /// <summary>
-    /// The script API of GameEngine.Scripting.ABI (the animator, the timeline, the entity commands, the UI) names an
-    /// entity with <see cref="Entity"/>, never with a raw integer. The test reads the metadata of
+    /// The ECS script API of GameEngine.Scripting.ABI (the animator, the timeline, the entity commands, the sprite
+    /// playback, the UI) names an entity with <see cref="Entity"/>, never with a raw integer. The networking API
+    /// carries 32-bit network wire IDs, which are not ECS entities. The test reads the metadata of
     /// GameEngine.Scripting.ABI only, so no native library loads.
     /// </summary>
     public class ScriptApiEntityTypeTests
     {
         private const BindingFlags kDeclaredPublic = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static |
                                                      BindingFlags.DeclaredOnly;
+
+        private const string kNetworkWireNamespace = "GameEngine.Scripting.Networking";
 
         // Parameter names that hold an entity in this API.
         private static readonly HashSet<string> s_EntityParameterNames =
@@ -25,14 +28,15 @@ namespace GameEngine.ManagedInteropTests
         // The methods whose result is an entity.
         private static readonly HashSet<string> s_EntityResultMethods = new() { "CreateEntity", "Spawn" };
 
-        // The entity positions of the API: 25 parameters, the results of CreateEntity and Spawn, the listener.
-        private const int kEntityParameterCount = 25;
+        // The entity positions of the API: 26 parameters, the results of CreateEntity and Spawn, the listener.
+        private const int kEntityParameterCount = 26;
         private const int kEntityResultCount = 2;
         private const int kEntityDelegateCount = 1;
 
         /// <summary>
         /// A parameter named for an entity, the result of CreateEntity or Spawn, and a type in the signature of a delegate
-        /// parameter are never a uint or a ulong. The API has no delegate that carries an integer other than an entity.
+        /// parameter are never a uint or a ulong. The ECS script API has no delegate that carries an integer other than an
+        /// entity.
         /// </summary>
         [Test]
         public void NoPublicMethodCarriesAnEntityAsARawInteger()
@@ -77,8 +81,11 @@ namespace GameEngine.ManagedInteropTests
             Assert.That(pause.Method.GetParameters()[1].ParameterType, Is.EqualTo(typeof(Entity)));
         }
 
+        // GameEngine.Scripting.Networking identifies replicated entities by a 32-bit wire ID, where zero means refusal;
+        // GameplayScene.TryGetRoot maps that ID to the local ECS Entity.
         private static IEnumerable<(System.Type type, MethodInfo method)> ScriptApiMethods() =>
             typeof(AnimatorApi).Assembly.GetExportedTypes()
+                .Where(type => type.Namespace != kNetworkWireNamespace)
                 .SelectMany(type => type.GetMethods(kDeclaredPublic).Select(method => (type, method)));
 
         private static IEnumerable<string> RawEntityUses(System.Type type, MethodInfo method)

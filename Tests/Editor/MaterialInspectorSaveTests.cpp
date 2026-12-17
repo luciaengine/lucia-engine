@@ -1,4 +1,3 @@
-// Adapted from Open Engine #104 (MIT, see THIRD_PARTY_NOTICES.md).
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/MaterialAsset.h"
@@ -13,7 +12,6 @@
 #include "Logger/Logger.h"
 #include "ScopedFileRangeHold.h"
 #include "TestTempDir.h"
-#include "Types/PathUtils.h"
 #include "UI/AssetField.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -1069,8 +1067,8 @@ TEST_F(MaterialInspectorInlineTests, UndoRebuildsOnlyTheInspectorsOfItsMaterial)
     EXPECT_TRUE(otherFieldAfter->HasClass(kWatchedClass)) << "the other material's inspector was rebuilt";
 }
 
-// A material that the asset manager loads from a registered folder: its name keeps the file's spelling
-// while its path, a lookup key, is folded to lower case.
+// A material that the asset manager loads from a registered folder: its name is the spelling shown,
+// independent of its path, a lookup key.
 class MaterialStepTitleTests : public ::testing::Test
 {
 protected:
@@ -1120,15 +1118,16 @@ std::filesystem::path MaterialStepTitleTests::s_Root;
 
 TEST_F(MaterialStepTitleTests, BlendPickStepIsNamedForTheRowWithTheSpelledName)
 {
-    if (kDefaultVolumeLetterCase == PathLetterCase::Kept)
-        GTEST_SKIP() << "the asset path keeps the file's letter case here, so it cannot differ from the name";
-    const std::filesystem::path path = s_Root / "Mixed_Case_Paint.material";
+    const std::filesystem::path path = s_Root / "mixed_case_paint.material";
     std::ofstream(path, std::ios::binary) << kAuthoredFile;
     AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
-    ASSERT_TRUE(assets.GetRegistry().RegisterAsset(path));
+    // The registry keeps a non-empty metadata Name apart from the path's stem.
+    AssetMetadata metadata(GUID::Generate(), AssetType::Material, path);
+    metadata.Name = "Mixed_Case_Paint";
+    ASSERT_TRUE(assets.GetRegistry().RegisterAssetMetadata(metadata));
     auto loaded = std::make_shared<SharedPtr<Asset>>();
     auto done = std::make_shared<bool>(false);
-    (void)assets.LoadAsset(assets.GetRegistry().GetAssetGUID(path),
+    (void)assets.LoadAsset(metadata.Guid,
                            [loaded, done](Result<SharedPtr<Asset>, AssetError> result)
                            {
                                if (result.IsOk())
@@ -1145,6 +1144,7 @@ TEST_F(MaterialStepTitleTests, BlendPickStepIsNamedForTheRowWithTheSpelledName)
     auto* material = dynamic_cast<MaterialAsset*>(loaded->get());
     ASSERT_NE(material, nullptr);
     ASSERT_EQ(material->GetName(), "Mixed_Case_Paint");
+    ASSERT_EQ(material->GetPath().stem().string(), "mixed_case_paint");
     ASSERT_NE(material->GetPath().stem().string(), material->GetName()) << "the name and the stem must differ";
 
     Editor::UndoRedoService history;

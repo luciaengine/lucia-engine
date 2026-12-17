@@ -6,6 +6,7 @@
 
 #include "Thumbnails/TextureThumbnailHandler.h"
 
+#include "Assets/ExtendedImageDecoders.h"
 #include "Assets/TextureAsset.h"
 #include "Assets/TextureCook.h"
 #include "Image/Decode.h"
@@ -415,12 +416,15 @@ TEST(TextureThumbnailHandler, UndecodableExtensionsAreDeclined)
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.bmp"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.tga"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.hdr"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.exr"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.EXR"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.webp"));
+    EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.WEBP"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.ktx2"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.ktx"));
     EXPECT_TRUE(TextureThumbnailHandler::IsDecodableSourceExtension("a.DDS"));
 
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.svg"));
-    EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.exr"));
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("a.fbx"));
     EXPECT_FALSE(TextureThumbnailHandler::IsDecodableSourceExtension("noext"));
 
@@ -1313,6 +1317,78 @@ bool CanDecodeBc1()
 }
 
 } // namespace
+
+// EXR and WebP go through the native decoders rather than stb_image. Each source is a solid
+// RGBA image just over the thumbnail edge, so the cache shows the decoded texels after downscaling.
+TEST(TextureThumbnailHandler, ExrFileGetsThumbnailFromNativePixels)
+{
+    constexpr uint32_t kWidth = 1024;
+    constexpr uint32_t kHeight = 512;
+    std::vector<GameEngine::float32> rgba(static_cast<size_t>(kWidth) * kHeight * 4u);
+    for (size_t channelOffset = 0; channelOffset < rgba.size(); channelOffset += 4)
+    {
+        rgba[channelOffset + 0] = 1.0f;
+        rgba[channelOffset + 1] = 0.5f;
+        rgba[channelOffset + 2] = 0.25f;
+        rgba[channelOffset + 3] = 0.5f;
+    }
+    const std::vector<GameEngine::uint8> encoded = GameEngine::EncodeExrImage(kWidth, kHeight, rgba);
+    ASSERT_FALSE(encoded.empty());
+    const auto root = MakeTempRoot("exr-native");
+    const auto source = root / "Assets" / "paint.exr";
+    std::error_code ec;
+    std::filesystem::create_directories(source.parent_path(), ec);
+    {
+        std::ofstream out(source, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        ASSERT_TRUE(out.good());
+    }
+
+    const GameEngine::Image::Image8 image = RequestThumbnail(source, root / "Thumbnails");
+    ASSERT_TRUE(image.Valid);
+    ASSERT_EQ(image.Width, 512u);
+    ASSERT_EQ(image.Height, 256u);
+    const std::array<uint8_t, 4> texel = Texel(image, 256, 128);
+    EXPECT_NEAR(texel[0], 255, 1);
+    EXPECT_NEAR(texel[1], 186, 2);
+    EXPECT_NEAR(texel[2], 136, 2);
+    EXPECT_NEAR(texel[3], 128, 2);
+}
+
+TEST(TextureThumbnailHandler, WebpFileGetsThumbnailFromNativePixels)
+{
+    constexpr uint32_t kWidth = 1024;
+    constexpr uint32_t kHeight = 512;
+    std::vector<GameEngine::uint8> rgba(static_cast<size_t>(kWidth) * kHeight * 4u);
+    for (size_t channelOffset = 0; channelOffset < rgba.size(); channelOffset += 4)
+    {
+        rgba[channelOffset + 0] = 32;
+        rgba[channelOffset + 1] = 160;
+        rgba[channelOffset + 2] = 224;
+        rgba[channelOffset + 3] = 128;
+    }
+    const std::vector<GameEngine::uint8> encoded = GameEngine::EncodeWebpLosslessImage(kWidth, kHeight, rgba);
+    ASSERT_GT(encoded.size(), 24u);
+    const auto root = MakeTempRoot("webp-native");
+    const auto source = root / "Assets" / "paint.webp";
+    std::error_code ec;
+    std::filesystem::create_directories(source.parent_path(), ec);
+    {
+        std::ofstream out(source, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        ASSERT_TRUE(out.good());
+    }
+
+    const GameEngine::Image::Image8 image = RequestThumbnail(source, root / "Thumbnails");
+    ASSERT_TRUE(image.Valid);
+    ASSERT_EQ(image.Width, 512u);
+    ASSERT_EQ(image.Height, 256u);
+    const std::array<uint8_t, 4> texel = Texel(image, 256, 128);
+    EXPECT_NEAR(texel[0], 32, 1);
+    EXPECT_NEAR(texel[1], 160, 1);
+    EXPECT_NEAR(texel[2], 224, 1);
+    EXPECT_NEAR(texel[3], 128, 1);
+}
 
 // A DDS file gets a thumbnail with its own texels, on a device with BC sampling and on one without.
 // The fixtures are smaller than the thumbnail, so each texel is in the PNG as the file holds it.

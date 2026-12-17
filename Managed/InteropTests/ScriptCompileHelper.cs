@@ -10,9 +10,11 @@ using Microsoft.CodeAnalysis.Emit;
 namespace GameEngine.ManagedInteropTests
 {
     /// <summary>
-    /// Compiles tiny BCL-only test scripts in memory with Roslyn. Production script
-    /// compilation is owned by CompileServerHost; this helper exists purely so hot-reload
-    /// tests can produce assembly bytes without shelling out.
+    /// Compiles tiny test scripts in memory with Roslyn. The engine entity assembly is always
+    /// referenced because script signatures name entities with Entity; other engine ABI surfaces
+    /// arrive through extraReferencePaths. Production script compilation is owned by
+    /// CompileServerHost; this helper exists purely so hot-reload tests can produce assembly bytes
+    /// without shelling out.
     /// </summary>
     internal static class ScriptCompileHelper
     {
@@ -41,7 +43,8 @@ namespace GameEngine.ManagedInteropTests
 
             var refs = new List<MetadataReference>
             {
-                MetadataReference.CreateFromFile(typeof(object).Assembly.Location)
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(typeof(GameEngine.Entity).Assembly.Location),
             };
             var runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location) ?? string.Empty;
             foreach (var name in s_BclReferenceNames)
