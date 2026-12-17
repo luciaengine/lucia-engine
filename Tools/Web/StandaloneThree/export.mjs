@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { projectFile, projectScene, rejectNativeScripts } from './project.mjs';
 
 const run = promisify(execFile);
-const packageDir = fileURLToPath(new URL('../../../Apps/WebLibrary/ts/', import.meta.url));
+const localPackage = new URL('./node_modules/three/package.json', import.meta.url);
+const packageDir = fileURLToPath(existsSync(localPackage)
+    ? new URL('./', import.meta.url)
+    : new URL('../../../Apps/WebLibrary/ts/', import.meta.url));
 const require = createRequire(join(packageDir, 'package.json'));
 const template = `<!doctype html>
 <html lang="en">

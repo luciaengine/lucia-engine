@@ -29,7 +29,13 @@ export function startGame({ scene, renderer, camera, entities, host }) {
 
 The `entities` map uses the scene's authored entity IDs. The `host` group has the position, orientation and scale of the Three.js Scene entity. Existing desktop scripts that create their own canvas or use Lucia runtime APIs need a browser entry point that uses this contract.
 
-## Build and preview
+## Build from the editor
+
+Open **Build** in the toolbar, enable **Standalone Three.js**, and select **Build**. In the platform's Build settings, select one scene and your output folder. The editor installs the finished site in the `StandaloneThreeJs` subfolder. A failed export keeps the previous build.
+
+Install Node.js 20 or later on the build machine. For a source build of the editor, run `npm ci` in `Apps/WebLibrary/ts` before building the Editor so it stages the pinned exporter dependencies.
+
+## Build and preview from the command line
 
 Install the pinned dependencies from `Apps/WebLibrary/ts` using `npm ci`. Configure Lucia with `BUILD_TOOLS=ON` and build the `SceneSubsetCook` target. Use that executable as `--scene-tool`.
 
