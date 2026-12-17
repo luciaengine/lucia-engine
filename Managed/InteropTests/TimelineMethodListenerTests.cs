@@ -24,7 +24,7 @@ namespace GameEngine.ManagedInteropTests
             int calls = 0;
             TimelineApi.SetMethodListener((entity, name, args) =>
             {
-                if (name == "OnMarker" && args == "payload")
+                if (entity == Entity.FromBits(42) && name == "OnMarker" && args == "payload")
                     ++calls;
                 throw new InvalidOperationException("test marker exception");
             });
@@ -36,7 +36,8 @@ namespace GameEngine.ManagedInteropTests
         [Test]
         public void UnloadRemovesOnlyTheUnloadingContextsCallbacks()
         {
-            const string Source = @"public static class Listener {
+            const string Source = @"using GameEngine;
+            public static class Listener {
                 public static int Calls;
                 public static void OnMarker(Entity entity, string name, string args) { ++Calls; }
             }";
