@@ -1,5 +1,6 @@
 #include "Networking/NetTransport.h"
 
+#include "UdpReassembly.h"
 #include "Types/FlatMap.h"
 #include "Types/LittleEndianReader.h"
 #include "Types/LittleEndianWriter.h"
@@ -71,7 +72,7 @@ void EnsureSocketsReady() {}
 #endif
 
 constexpr uint32 kUdpMagic = 0x5044554Cu; // 'LUDP'
-constexpr size_t kMaxFragmentPayload = 1100u;
+constexpr size_t kMaxFragmentPayload = Detail::UdpReassembly::kPayloadBytes;
 
 enum class PacketKind : uint8
 {
@@ -279,6 +280,7 @@ class UdpTransportImpl final : public INetTransport
         }
 
         const auto now = Clock::now();
+        std::vector<ConnectionId> expired;
         for (auto& [id, peer] : m_Peers)
         {
             if (!peer.Connected &&
@@ -289,6 +291,11 @@ class UdpTransportImpl final : public INetTransport
             }
             for (ChannelState& ch : peer.Channels)
             {
+                if (ch.Incoming.Expired(now))
+                {
+                    expired.push_back(id);
+                    break;
+                }
                 for (PendingChunk& chunk : ch.Outbox)
                 {
                     if (std::chrono::duration_cast<std::chrono::milliseconds>(now - chunk.LastSent).count() >= 25)
@@ -299,6 +306,8 @@ class UdpTransportImpl final : public INetTransport
                 }
             }
         }
+        for (ConnectionId id : expired)
+            Disconnect(id, "Reliable receive timed out");
     }
 
   private:
@@ -327,7 +336,7 @@ class UdpTransportImpl final : public INetTransport
         uint32 NextRecvSeq = 0;
         std::deque<PendingChunk> Outbox;
         FlatMap<uint32, BufferedChunk> Reorder;
-        FlatMap<uint32, std::vector<std::vector<uint8>>> PartialMsgs;
+        Detail::UdpReassembly Incoming;
     };
 
     struct PeerState
@@ -338,6 +347,7 @@ class UdpTransportImpl final : public INetTransport
         bool Connected = false;
         Clock::time_point HandshakeSentAt{};
         ChannelState Channels[kNetChannelCount]{};
+        size_t BufferedBytes = 0;
         NetConnectionStats Stats{};
     };
 
@@ -515,20 +525,35 @@ class UdpTransportImpl final : public INetTransport
             uint32 msgId = 0;
             uint32 frag = 0;
             uint32 fragCount = 0;
-            if (!r.Read(msgId) || !r.Read(frag) || !r.Read(fragCount) || fragCount == 0u ||
-                frag >= fragCount)
+            if (!r.Read(msgId) || !r.Read(frag) || !r.Read(fragCount))
             {
                 return;
             }
             const size_t payloadLen = bytes.size() - r.Offset();
             const uint8* payload = nullptr;
-            if (!r.Take(payloadLen, payload))
+            if (!Detail::UdpReassembly::ValidFragment(frag, fragCount, payloadLen) ||
+                !r.Take(payloadLen, payload))
                 return;
 
+            // Leave future chunks outside the window unacknowledged for retransmission.
+            if (!Detail::UdpReassembly::InWindow(seq, ch.NextRecvSeq))
+            {
+                if (ch.NextRecvSeq - seq < (1u << 31))
+                    SendControl(ipHost, portHost, PacketKind::Ack, channel, seq);
+                return;
+            }
+            if (ch.Reorder.Contains(seq))
+            {
+                SendControl(ipHost, portHost, PacketKind::Ack, channel, seq);
+                return;
+            }
+            if (payloadLen > kNetMaxMessageBytes - peer->BufferedBytes)
+            {
+                Disconnect(connId, "Reliable receive budget exceeded");
+                return;
+            }
+            peer->BufferedBytes += payloadLen;
             SendControl(ipHost, portHost, PacketKind::Ack, channel, seq);
-
-            if (seq < ch.NextRecvSeq || ch.Reorder.Contains(seq))
-                return;
 
             BufferedChunk chunk;
             chunk.MsgId = msgId;
@@ -544,37 +569,25 @@ class UdpTransportImpl final : public INetTransport
                 ++ch.NextRecvSeq;
 
                 peer->Stats.BytesReceived += ordered.Bytes.size();
-                if (ordered.FragCount == 1u)
+                if (!ch.Incoming.Append(ordered.MsgId, ordered.Frag, ordered.FragCount,
+                                        std::move(ordered.Bytes), Clock::now()))
+                {
+                    Disconnect(connId, "Invalid reliable fragment sequence");
+                    return;
+                }
+                if (ordered.Frag + 1u == ordered.FragCount)
                 {
                     NetEvent ev;
                     ev.Type = NetEventType::Message;
                     ev.Connection = connId;
                     ev.Channel = channel;
-                    ev.Data = std::move(ordered.Bytes);
+                    ev.Data = ch.Incoming.Take();
+                    peer->BufferedBytes -= ev.Data.size();
                     m_Events.push_back(std::move(ev));
                 }
-                else
-                {
-                    std::vector<std::vector<uint8>>& parts = ch.PartialMsgs.GetOrInsert(ordered.MsgId);
-                    if (parts.size() != ordered.FragCount)
-                        parts.resize(ordered.FragCount);
-                    parts[ordered.Frag] = std::move(ordered.Bytes);
-                    if (ordered.Frag + 1u == ordered.FragCount)
-                    {
-                        std::vector<uint8> assembled;
-                        for (const auto& p : parts)
-                            assembled.insert(assembled.end(), p.begin(), p.end());
-                        ch.PartialMsgs.Erase(ordered.MsgId);
-
-                        NetEvent ev;
-                        ev.Type = NetEventType::Message;
-                        ev.Connection = connId;
-                        ev.Channel = channel;
-                        ev.Data = std::move(assembled);
-                        m_Events.push_back(std::move(ev));
-                    }
-                }
             }
+            if (!ch.Reorder.Empty())
+                ch.Incoming.TrackGap(Clock::now());
         }
     }
 

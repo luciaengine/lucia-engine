@@ -1,3 +1,4 @@
+#include "../Source/UdpReassembly.h"
 #include "Networking/DeterministicMath.h"
 #include "Networking/NetConditioner.h"
 #include "Networking/NetTransport.h"
@@ -1087,4 +1088,32 @@ TEST(NetworkSessionTest, LoopbackPieClusterMultiClientWithConditioner)
 
     cluster.Stop();
     EXPECT_FALSE(cluster.IsRunning());
+}
+
+TEST(NetTransportTest, ReliableReceiveBoundsAssemblyAndExpiresStalledChannels)
+{
+    using Receiver = GameEngine::Networking::Detail::UdpReassembly;
+    constexpr size_t kBytes = Receiver::kPayloadBytes;
+    constexpr uint32 kLast = kNetMaxMessageBytes / kBytes;
+    EXPECT_FALSE(Receiver::InWindow(7 + Receiver::kReceiveWindow, 7));
+    EXPECT_TRUE(Receiver::InWindow(6 + Receiver::kReceiveWindow, 7));
+    EXPECT_TRUE(Receiver::InWindow(0, UINT32_MAX));
+    EXPECT_TRUE(Receiver::ValidFragment(kLast, kLast + 1, kNetMaxMessageBytes % kBytes));
+    EXPECT_FALSE(Receiver::ValidFragment(kLast, kLast + 1, kNetMaxMessageBytes % kBytes + 1));
+    EXPECT_FALSE(Receiver::ValidFragment(0, kLast + 2, kBytes));
+    EXPECT_FALSE(Receiver::ValidFragment(0, 2, 1));
+    EXPECT_FALSE(Receiver::ValidFragment(0, 1, kBytes + 1));
+    Receiver receiver;
+    const auto now = Receiver::Clock::now();
+    receiver.TrackGap(now);
+    EXPECT_TRUE(receiver.Expired(now + Receiver::kTimeout));
+    ASSERT_TRUE(receiver.Append(1, 0, 2, std::vector<uint8>(kBytes, 7), now));
+    EXPECT_FALSE(receiver.Append(2, 1, 2, {8}, now));
+    EXPECT_FALSE(receiver.Append(1, 1, 3, std::vector<uint8>(kBytes), now));
+    EXPECT_TRUE(receiver.Expired(now + Receiver::kTimeout));
+    ASSERT_TRUE(receiver.Append(1, 1, 2, {8}, now));
+    auto message = receiver.Take();
+    ASSERT_EQ(message.size(), kBytes + 1);
+    EXPECT_EQ(message.back(), 8);
+    EXPECT_FALSE(receiver.Expired(now + Receiver::kTimeout));
 }
