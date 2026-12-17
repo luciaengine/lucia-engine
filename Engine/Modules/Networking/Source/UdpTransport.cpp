@@ -72,6 +72,9 @@ void EnsureSocketsReady() {}
 
 constexpr uint32 kUdpMagic = 0x5044554Cu; // 'LUDP'
 constexpr size_t kMaxFragmentPayload = 1100u;
+constexpr auto kHeartbeatInterval = std::chrono::seconds{1};
+constexpr auto kPeerTimeout = std::chrono::seconds{10};
+using Clock = std::chrono::steady_clock;
 
 enum class PacketKind : uint8
 {
@@ -81,6 +84,8 @@ enum class PacketKind : uint8
     Ack = 4,
     Datagram = 5,
     Disconnect = 6,
+    Ping = 7,
+    Pong = 8,
 };
 
 uint64 EndpointKey(uint32 ipHostOrder, uint16 portHostOrder)
@@ -116,14 +121,14 @@ bool ParseIpv4Endpoint(std::string_view address, uint32& outIpHostOrder, uint16&
 class UdpTransportImpl final : public INetTransport
 {
   public:
-    UdpTransportImpl() { EnsureSocketsReady(); }
+    explicit UdpTransportImpl(bool listenOnLoopback) : m_ListenOnLoopback(listenOnLoopback) { EnsureSocketsReady(); }
     ~UdpTransportImpl() override { CloseSocket(); }
 
     std::string_view Kind() const override { return "udp"; }
 
     bool Listen(uint16 port) override
     {
-        if (!EnsureSocketBound(port))
+        if (!EnsureSocketBound(port, m_ListenOnLoopback))
             return false;
         m_IsListening = true;
         return true;
@@ -150,6 +155,7 @@ class UdpTransportImpl final : public INetTransport
         peer.IpHost = ip;
         peer.PortHost = port;
         peer.HandshakeSentAt = Clock::now();
+        peer.LastReceivedAt = peer.HandshakeSentAt;
         m_KeyToConn.InsertOrAssign(key, id);
         m_Peers.InsertOrAssign(id, std::move(peer));
 
@@ -279,8 +285,19 @@ class UdpTransportImpl final : public INetTransport
         }
 
         const auto now = Clock::now();
+        std::vector<ConnectionId> expired;
         for (auto& [id, peer] : m_Peers)
         {
+            if (now - peer.LastReceivedAt >= kPeerTimeout)
+            {
+                expired.push_back(id);
+                continue;
+            }
+            if (peer.Connected && now - peer.HeartbeatSentAt >= kHeartbeatInterval)
+            {
+                peer.HeartbeatSentAt = now;
+                SendControl(peer.IpHost, peer.PortHost, PacketKind::Ping, 0u, 0u);
+            }
             if (!peer.Connected &&
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - peer.HandshakeSentAt).count() >= 25)
             {
@@ -299,11 +316,11 @@ class UdpTransportImpl final : public INetTransport
                 }
             }
         }
+        for (const ConnectionId id : expired)
+            Disconnect(id, "peer timed out");
     }
 
   private:
-    using Clock = std::chrono::steady_clock;
-
     struct PendingChunk
     {
         uint32 Seq = 0;
@@ -337,11 +354,13 @@ class UdpTransportImpl final : public INetTransport
         uint16 PortHost = 0;
         bool Connected = false;
         Clock::time_point HandshakeSentAt{};
+        Clock::time_point LastReceivedAt{};
+        Clock::time_point HeartbeatSentAt{};
         ChannelState Channels[kNetChannelCount]{};
         NetConnectionStats Stats{};
     };
 
-    bool EnsureSocketBound(uint16 port)
+    bool EnsureSocketBound(uint16 port, bool loopback = false)
     {
         if (m_Socket != kInvalidNativeSocket)
             return true;
@@ -357,7 +376,7 @@ class UdpTransportImpl final : public INetTransport
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
-        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_addr.s_addr = htonl(loopback ? INADDR_LOOPBACK : INADDR_ANY);
         addr.sin_port = htons(port);
         if (bind(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0)
         {
@@ -444,6 +463,7 @@ class UdpTransportImpl final : public INetTransport
                 peer.IpHost = ipHost;
                 peer.PortHost = portHost;
                 peer.Connected = true;
+                peer.LastReceivedAt = Clock::now();
                 m_KeyToConn.InsertOrAssign(key, id);
                 m_Peers.InsertOrAssign(id, std::move(peer));
                 m_Events.push_back(NetEvent{NetEventType::Connected, id, 0u, {}, "udp"});
@@ -464,10 +484,14 @@ class UdpTransportImpl final : public INetTransport
             if (!peer->Connected)
             {
                 peer->Connected = true;
+                peer->LastReceivedAt = Clock::now();
                 m_Events.push_back(NetEvent{NetEventType::Connected, connId, 0u, {}, "udp"});
             }
             return;
         }
+
+        if (!peer->Connected)
+            return;
 
         if (kind == PacketKind::Disconnect)
         {
@@ -483,6 +507,7 @@ class UdpTransportImpl final : public INetTransport
             const uint8* payload = nullptr;
             if (!r.Take(rem, payload))
                 return;
+            peer->LastReceivedAt = Clock::now();
             peer->Stats.BytesReceived += rem;
             NetEvent ev;
             ev.Type = NetEventType::Datagram;
@@ -500,10 +525,21 @@ class UdpTransportImpl final : public INetTransport
         if (channel >= kNetChannelCount)
             return;
 
+        if (kind == PacketKind::Ping || kind == PacketKind::Pong)
+        {
+            if (channel != 0u || seq != 0u || r.Offset() != bytes.size())
+                return;
+            peer->LastReceivedAt = Clock::now();
+            if (kind == PacketKind::Ping)
+                SendControl(ipHost, portHost, PacketKind::Pong, 0u, 0u);
+            return;
+        }
+
         ChannelState& ch = peer->Channels[channel];
 
         if (kind == PacketKind::Ack)
         {
+            peer->LastReceivedAt = Clock::now();
             const auto it = std::remove_if(ch.Outbox.begin(), ch.Outbox.end(),
                                            [seq](const PendingChunk& c) { return c.Seq == seq; });
             ch.Outbox.erase(it, ch.Outbox.end());
@@ -525,6 +561,7 @@ class UdpTransportImpl final : public INetTransport
             if (!r.Take(payloadLen, payload))
                 return;
 
+            peer->LastReceivedAt = Clock::now();
             SendControl(ipHost, portHost, PacketKind::Ack, channel, seq);
 
             if (seq < ch.NextRecvSeq || ch.Reorder.Contains(seq))
@@ -578,6 +615,7 @@ class UdpTransportImpl final : public INetTransport
         }
     }
 
+    bool m_ListenOnLoopback;
     NativeSocket m_Socket = kInvalidNativeSocket;
     uint16 m_BoundPort = 0;
     bool m_IsListening = false;
@@ -589,9 +627,9 @@ class UdpTransportImpl final : public INetTransport
 
 } // namespace
 
-std::unique_ptr<INetTransport> CreateUdpTransport()
+std::unique_ptr<INetTransport> CreateUdpTransport(bool listenOnLoopback)
 {
-    return std::make_unique<UdpTransportImpl>();
+    return std::make_unique<UdpTransportImpl>(listenOnLoopback);
 }
 
 } // namespace GameEngine::Networking
