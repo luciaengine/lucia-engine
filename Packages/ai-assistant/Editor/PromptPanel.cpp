@@ -419,24 +419,15 @@ void PromptPanel::OnLayoutBound()
     }
 
     m_PromptText->SetFocusable(true);
-    auto updatePromptInputScroll = [this]()
+    m_PromptText->SetOnValueChanged([this](const std::string& value)
     {
-        if (!m_PromptInputScroll || !m_PromptText)
-            return;
-        const float textHeight = static_cast<float>(PromptInputVisualLineCount()) * PromptInputLineAdvancePx();
-        const float contentHeight = std::max(m_PromptInputScroll->GetViewportHeight(), textHeight + 20.0f);
-        m_PromptInputScroll->SetContentSize(std::max(0.0f, m_PromptInputScroll->GetViewportWidth()), contentHeight);
-        m_PromptInputScroll->SetScrollY(m_PromptInputScroll->GetContentHeight());
-        m_PromptText->MarkDirty(VisualDirty | LayoutDirty);
-    };
-    m_PromptText->SetOnValueChanged([this, updatePromptInputScroll](const std::string& value)
-    {
-        AutoSizePromptInputPane();
-        updatePromptInputScroll();
-        UpdatePromptPlaceholderVisibility(value);
-        // Typing takes the field back from dictation.
+        SyncPromptInputPresentation(value);
+        // Typing takes the field back from dictation and starts a fresh recall cycle on next Up.
         if (!m_SettingPromptText)
+        {
+            m_PromptRecallCursor = -1;
             AbandonDictation();
+        }
         if (m_MarkupPicker)
             m_MarkupPicker->OnPromptChanged(value);
     });
@@ -449,8 +440,11 @@ void PromptPanel::OnLayoutBound()
             const std::string suggestion(m_Controller->SuggestedPrompt());
             if (!suggestion.empty())
             {
+                m_SettingPromptText = true;
                 m_PromptText->SetValue(suggestion);
                 m_PromptText->SetSelection(static_cast<int>(suggestion.size()), static_cast<int>(suggestion.size()));
+                m_SettingPromptText = false;
+                SyncPromptInputPresentation(suggestion);
                 return true;
             }
         }
@@ -475,7 +469,7 @@ void PromptPanel::OnLayoutBound()
 
     m_ClearPromptButton->SetFocusable(false);
     m_ClearPromptButton->SetTooltip("Clear prompt");
-    m_ClearPromptButton->SetOnClick([this, updatePromptInputScroll](UIEvent&)
+    m_ClearPromptButton->SetOnClick([this](UIEvent&)
     {
         if (!m_PromptText || m_PromptText->GetValue().empty())
             return;
@@ -486,9 +480,7 @@ void PromptPanel::OnLayoutBound()
         RestartDictationText();
         m_PromptRecallCursor = -1;
         m_PromptRecallDraft.clear();
-        AutoSizePromptInputPane();
-        updatePromptInputScroll();
-        UpdatePromptPlaceholderVisibility("");
+        SyncPromptInputPresentation("");
         if (UIManager* ui = GetOwnerManager())
             ui->FocusElement(m_PromptText);
     });
@@ -500,7 +492,7 @@ void PromptPanel::OnLayoutBound()
               findElement("PromptFileDropArea"_sid), m_InputRow, findButton("PromptAttachButton"_sid));
 
     ApplyPromptInputPaneHeight(PromptInputPaneHeightForLines(1));
-    updatePromptInputScroll();
+    UpdatePromptInputScroll();
     UpdatePromptPlaceholderVisibility(m_PromptText->GetValue());
     SyncRows();
 
@@ -873,9 +865,41 @@ void PromptPanel::RefreshContinuedRow()
         m_HistoryEmpty->AddClass("hidden");
 }
 
+void PromptPanel::UpdatePromptInputScroll()
+{
+    if (!m_PromptInputScroll || !m_PromptText)
+        return;
+    const float textHeight = static_cast<float>(PromptInputVisualLineCount()) * PromptInputLineAdvancePx();
+    const float contentHeight = std::max(m_PromptInputScroll->GetViewportHeight(), textHeight + 20.0f);
+    m_PromptInputScroll->SetContentSize(std::max(0.0f, m_PromptInputScroll->GetViewportWidth()), contentHeight);
+    m_PromptInputScroll->SetScrollY(m_PromptInputScroll->GetContentHeight());
+    m_PromptText->MarkDirty(VisualDirty | LayoutDirty);
+}
+
+void PromptPanel::SyncPromptInputPresentation(const std::string& value)
+{
+    AutoSizePromptInputPane();
+    UpdatePromptInputScroll();
+    UpdatePromptPlaceholderVisibility(value);
+}
+
 bool PromptPanel::NavigatePromptRecall(int direction)
 {
-    if (!m_PromptText || m_PromptRecall.empty() || direction == 0)
+    if (!m_PromptText || direction == 0)
+        return false;
+
+    if (m_PromptRecall.empty() && m_Controller)
+    {
+        for (const ConversationMessage& message : m_Controller->GetConversation().Messages())
+        {
+            if (message.Role != MessageRole::User)
+                continue;
+            const std::string text = TrimWhitespace(message.Text);
+            if (!text.empty() && (m_PromptRecall.empty() || m_PromptRecall.back() != text))
+                m_PromptRecall.push_back(text);
+        }
+    }
+    if (m_PromptRecall.empty())
         return false;
 
     if (m_PromptRecallCursor < 0)
@@ -885,10 +909,16 @@ bool PromptPanel::NavigatePromptRecall(int direction)
     }
 
     m_PromptRecallCursor = std::clamp(m_PromptRecallCursor + direction, 0, static_cast<int>(m_PromptRecall.size()));
-    if (m_PromptRecallCursor == static_cast<int>(m_PromptRecall.size()))
-        m_PromptText->SetValue(m_PromptRecallDraft);
-    else
-        m_PromptText->SetValue(m_PromptRecall[static_cast<std::size_t>(m_PromptRecallCursor)]);
+    const std::string& nextValue = m_PromptRecallCursor == static_cast<int>(m_PromptRecall.size())
+        ? m_PromptRecallDraft
+        : m_PromptRecall[static_cast<std::size_t>(m_PromptRecallCursor)];
+
+    m_SettingPromptText = true;
+    m_PromptText->SetValue(nextValue);
+    const int caret = static_cast<int>(nextValue.size());
+    m_PromptText->SetSelection(caret, caret);
+    m_SettingPromptText = false;
+    SyncPromptInputPresentation(nextValue);
 
     return true;
 }
@@ -933,7 +963,11 @@ void PromptPanel::SubmitPrompt()
         m_PromptRecall.push_back(prompt);
     m_PromptRecallCursor = -1;
     m_PromptRecallDraft.clear();
+    m_SettingPromptText = true;
     m_PromptText->SetValue("");
+    m_PromptText->SetSelection(0, 0);
+    m_SettingPromptText = false;
+    SyncPromptInputPresentation("");
     if (m_FileStrip)
         m_FileStrip->Clear();
 #if defined(__EMSCRIPTEN__)
@@ -1060,9 +1094,12 @@ void PromptPanel::TakePrefill()
     if (!value.empty() && !std::isspace(static_cast<unsigned char>(value.back())))
         value += ' ';
     value += text;
+    m_SettingPromptText = true;
     m_PromptText->SetValue(value);
     const int caret = static_cast<int>(value.size());
     m_PromptText->SetSelection(caret, caret);
+    m_SettingPromptText = false;
+    SyncPromptInputPresentation(value);
     if (UIManager* ui = GetOwnerManager())
         ui->FocusElement(m_PromptText);
 }
@@ -1359,6 +1396,7 @@ void PromptPanel::ApplyDictation(const std::string& transcript)
     const int caret = static_cast<int>(text.size());
     m_PromptText->SetSelection(caret, caret);
     m_SettingPromptText = false;
+    SyncPromptInputPresentation(text);
 }
 
 // The prompt was cleared while dictation listens: keep listening, and let only the words

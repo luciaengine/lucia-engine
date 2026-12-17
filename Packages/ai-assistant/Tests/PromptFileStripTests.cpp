@@ -1653,3 +1653,43 @@ TEST_F(PromptFileStripTests, ClearResetsTheScrollerCapAndNextSingleItemTakesFull
     EXPECT_NEAR(firstItemWidth, Item(0).GetLayoutWidth(), kLayoutTolerance);
     ReleaseReads();
 }
+
+// When the key filter accepts Up/Down/Tab/Escape, PromptTextArea must stop the event so parent panels
+// (such as SplitView or history navigation) never act on the consumed keystroke.
+TEST_F(PromptFileStripTests, KeyFilterStopsHandledUpArrowBeforeParentReceivesIt)
+{
+    if (!HasDevice())
+        GTEST_SKIP() << "No headless device";
+    UITesting::FixedScalePlatform platform(1.0f);
+    Ui().SetPlatform(&platform);
+
+    int parentUpEvents = 0;
+    Pane->RegisterEventHandler(kEventKeyDown, [&parentUpEvents](UIEvent& event)
+    {
+        if (event.Key == Input::kKeyCode_Up)
+            ++parentUpEvents;
+    });
+
+    auto area = std::make_unique<PromptTextArea>();
+    PromptTextArea* input = area.get();
+    Pane->AddChild(std::move(area));
+    int filtered = 0;
+    input->SetKeyFilter([&filtered](UIEvent& event)
+    {
+        if (event.Key == Input::kKeyCode_Up)
+        {
+            ++filtered;
+            return true;
+        }
+        return false;
+    });
+
+    Ui().Update(0.0f, /*interactive=*/false);
+    Ui().FocusElement(input);
+    Ui().OnKey(Input::kKeyCode_Up, 1, 0);
+    Ui().Update(0.0f, /*interactive=*/false);
+
+    EXPECT_EQ(filtered, 1);
+    EXPECT_EQ(parentUpEvents, 0);
+    Ui().SetPlatform(nullptr);
+}
