@@ -1104,6 +1104,10 @@ SettingsCategoryDescriptor MakePlatformCategory(const BuildPlatformInfo& info,
             "Build folder", BuildPlatformPrefKey(platformName, "outputDir"),
             std::string(kDefaultBuildFolderName), "Folder for the browser export.",
             "build output folder directory standalone three js"));
+        platform.Fields.push_back(MakeStoreToggleField(
+            "Simulate on multiplayer server", BuildPlatformPrefKey(platformName, "serverSimulation"), false,
+            "Export scene visuals for clients that receive physics and navigation from a Lucia server.",
+            "multiplayer server physics navigation standalone three js"));
         SettingsFieldDescriptor scenes = MakeCustomField(
             "Scene to build", "build scene standalone three js",
             [platformName]() { return CreatePlatformSceneListBlock(platformName); });

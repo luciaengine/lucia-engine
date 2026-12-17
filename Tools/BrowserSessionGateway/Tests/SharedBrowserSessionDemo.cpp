@@ -5,9 +5,12 @@
 #include "Physics/PhysicsWorld.h"
 #include "Types/ParseNumber.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <string_view>
 #include <thread>
 
@@ -20,8 +23,15 @@ using namespace std::chrono_literals;
 
 constexpr uint64 kCube = 1;
 constexpr uint64 kSphere = 2;
-constexpr uint32 kActivate = 1;
+constexpr uint32 kStartSimulation = 1;
 constexpr float32 kTimeStep = 1.0f / 60.0f;
+constexpr float32 kSphereRadius = 0.45f;
+constexpr float32 kSphereSpeed = 3.0f;
+constexpr float32 kCubeStartHeight = 3.0f;
+constexpr float32 kCubeFloorHeight = 0.5f;
+constexpr float32 kPositionTolerance = 0.02f;
+constexpr WorldPosition kWallCenter{0.5, 1, 2};
+constexpr Vector3 kWallHalfExtents{0.5f, 1.0f, 2.0f};
 constexpr WorldPosition kSphereStart{-4.5, 0.45, 1.5};
 constexpr WorldPosition kSphereGoal{4.5, 0.45, 1.5};
 
@@ -37,56 +47,72 @@ class DemoWorld
         floor.shape = m_Physics.CreateShape(Physics::BoxShapeDef{{8, 0.5f, 8}});
         m_Floor = m_Physics.CreateBody(floor);
 
+        Physics::BodySettings wall = floor;
+        wall.position = kWallCenter;
+        wall.shape = m_Physics.CreateShape(Physics::BoxShapeDef{kWallHalfExtents});
+        m_Wall = m_Physics.CreateBody(wall);
+
         Physics::BodySettings cube{};
-        cube.position = {-2, 0.5, -2};
+        cube.position = {-2, kCubeStartHeight, -2};
         cube.shape = m_Physics.CreateShape(Physics::BoxShapeDef{});
         m_Cube = m_Physics.CreateBody(cube);
 
-        for (uint32 z = 8; z < 12; ++z)
-            m_Map.SetCellBlocked(8, z, true);
-    }
-
-    bool IsReady() const
-    {
-        return m_Physics.IsBodyValid(m_Floor) && m_Physics.IsBodyValid(m_Cube);
-    }
-
-    void Activate(uint64 id)
-    {
-        if (id == kCube && !m_CubeLaunched)
+        const auto& grid = m_Map.GetSettings();
+        const auto wallCenter = grid.ToLocal(kWallCenter);
+        const float32 margin = kSphereRadius + grid.CellSize * 0.5f;
+        for (uint32 z = 0; z < grid.Depth; ++z)
         {
-            m_CubeLaunched = true;
-            m_Physics.AddImpulse(m_Cube, {0, 7, 0});
-            return;
-        }
-
-        if (id == kSphere && !m_Path.IsValid())
-        {
-            Pathfinding::PathRequest request{};
-            request.Start = m_Sphere;
-            request.End = kSphereGoal;
-            request.AgentRadius = 0.45f;
-            request.SmoothPath = true;
-            if (m_Map.FindPath(request, m_PathBuffer, m_Path) == Pathfinding::PathStatus::Complete)
-                m_NextPoint = 1;
-            else
+            for (uint32 x = 0; x < grid.Width; ++x)
             {
-                m_PathBuffer.FreePath(m_Path);
-                m_Path = {};
+                const auto offset = m_Map.CellCenter(x, z) - wallCenter;
+                if (std::abs(offset.x) < kWallHalfExtents.x + margin &&
+                    std::abs(offset.z) < kWallHalfExtents.z + margin)
+                {
+                    m_Map.SetCellBlocked(x, z, true);
+                }
             }
         }
     }
 
+    bool IsReady() const
+    {
+        return m_Physics.IsBodyValid(m_Floor) && m_Physics.IsBodyValid(m_Wall) &&
+               m_Physics.IsBodyValid(m_Cube);
+    }
+
+    bool StartSimulation()
+    {
+        if (m_Path.IsValid())
+            return false;
+
+        Pathfinding::PathRequest request{};
+        request.Start = m_Sphere;
+        request.End = kSphereGoal;
+        request.AgentRadius = kSphereRadius;
+        request.SmoothPath = true;
+        if (m_Map.FindPath(request, m_PathBuffer, m_Path) == Pathfinding::PathStatus::Complete)
+        {
+            m_NextPoint = 1;
+            return true;
+        }
+
+        m_PathBuffer.FreePath(m_Path);
+        m_Path = {};
+        return false;
+    }
+
     void Step()
     {
+        if (!m_Path.IsValid())
+            return;
         m_Physics.Step(kTimeStep);
-        if (!m_Path.IsValid() || m_NextPoint >= m_PathBuffer.GetPointCount(m_Path))
+        if (m_NextPoint >= m_PathBuffer.GetPointCount(m_Path))
             return;
 
         auto target = m_PathBuffer.GetPoint(m_Path, m_NextPoint);
         target.Y = kSphereStart.Y;
         const Vector3 offset = target - m_Sphere;
-        constexpr float32 step = 3.0f * kTimeStep;
+        constexpr float32 step = kSphereSpeed * kTimeStep;
         const float32 distance = offset.Length();
         if (distance <= step)
         {
@@ -132,10 +158,10 @@ class DemoWorld
     Pathfinding::PathBuffer m_PathBuffer;
     Pathfinding::PathHandle m_Path{};
     Physics::BodyHandle m_Floor{};
+    Physics::BodyHandle m_Wall{};
     Physics::BodyHandle m_Cube{};
     WorldPosition m_Sphere = kSphereStart;
     uint32 m_NextPoint = 0;
-    bool m_CubeLaunched = false;
 };
 
 void WaitForNextStep(std::chrono::steady_clock::time_point& deadline)
@@ -165,13 +191,12 @@ int RunHost(uint16 port)
         NetRpcEvent event;
         while (host.PollRpc(event))
         {
-            if (event.MethodHash != kActivate || !event.Payload.empty())
-                continue;
-            if (event.TargetNetId != kCube && event.TargetNetId != kSphere)
-                continue;
-            world.Activate(event.TargetNetId);
-            std::cout << "Command peer=" << event.SenderPeerId << " entity=" << event.TargetNetId
-                      << " peers=" << host.PeerCount() << std::endl;
+            if (event.MethodHash == kStartSimulation && event.TargetNetId == kSphere &&
+                event.Payload.empty() && world.StartSimulation())
+            {
+                std::cout << "Started simulation from peer=" << event.SenderPeerId
+                          << " peers=" << host.PeerCount() << std::endl;
+            }
         }
         world.Step();
         host.UpdateEntityState(kCube, world.Cube());
@@ -191,9 +216,10 @@ int RunClient(std::string_view address)
     if (!client.Connect(config))
         return 1;
 
-    bool sent = false;
-    bool sawJump = false;
-    bool sawDetour = false;
+    bool sawStart = false;
+    bool sawFall = false;
+    std::optional<float32> crossingZ;
+    float32 closestToWall = std::numeric_limits<float32>::infinity();
     auto deadline = std::chrono::steady_clock::now();
     for (uint32 step = 0; client.IsRunning() && step < 2400; ++step)
     {
@@ -202,22 +228,39 @@ int RunClient(std::string_view address)
         const auto* sphere = client.FindEntity(kSphere);
         if (cube && sphere)
         {
-            if (!sent && sphere->Position.x > -4.25f)
-                sent = client.SendRpc(kCube, kActivate, {});
-            sawJump |= cube->Position.y > 1.25f;
-            sawDetour |= std::abs(sphere->Position.z - 1.5f) > 0.75f;
-            if (sent && sawJump && sawDetour && std::abs(cube->Position.y - 0.5f) < 0.02f &&
-                sphere->Position.x > 4.4f)
+            if (!sawStart && std::abs(cube->Position.y - kCubeStartHeight) < kPositionTolerance &&
+                std::abs(sphere->Position.x - kSphereStart.X) < kPositionTolerance)
             {
-                std::cout << "Native peer=" << client.LocalPeerId() << " saw jump and detour. Cube y="
-                          << cube->Position.y << ", sphere x=" << sphere->Position.x << std::endl;
+                sawStart = true;
+                std::cout << "Native peer=" << client.LocalPeerId() << " saw initial poses." << std::endl;
+            }
+            sawFall |= sawStart && cube->Position.y > 1.0f && cube->Position.y < 2.0f;
+            if (sawStart && !crossingZ && sphere->Position.x >= kWallCenter.X)
+                crossingZ = sphere->Position.z;
+            const auto offset = sphere->Position - (kWallCenter - WorldPosition{});
+            const float32 wallDistance = std::hypot(
+                std::max(0.0f, std::abs(offset.x) - kWallHalfExtents.x),
+                std::max(0.0f, std::abs(offset.z) - kWallHalfExtents.z));
+            closestToWall = std::min(closestToWall, wallDistance);
+            if (wallDistance < kSphereRadius)
+            {
+                std::cerr << "Native sphere overlapped the wall: distance=" << wallDistance << '\n';
+                return 1;
+            }
+            if (sawFall && crossingZ && std::abs(cube->Position.y - kCubeFloorHeight) < kPositionTolerance &&
+                (sphere->Position - (kSphereGoal - WorldPosition{})).Length() < kPositionTolerance)
+            {
+                std::cout << "Native peer=" << client.LocalPeerId() << " saw fall and detour. Cube y="
+                          << cube->Position.y << ", sphere=" << sphere->Position.x << ',' << sphere->Position.y
+                          << ',' << sphere->Position.z << ", crossing z=" << *crossingZ
+                          << ", closest to wall=" << closestToWall << std::endl;
                 return 0;
             }
         }
         WaitForNextStep(deadline);
     }
-    std::cerr << "Native session did not complete. sent=" << sent << " jump=" << sawJump
-              << " detour=" << sawDetour << '\n';
+    std::cerr << "Native session did not complete. start=" << sawStart << " fall=" << sawFall
+              << " wall crossing=" << crossingZ.has_value() << '\n';
     return 1;
 }
 } // namespace
