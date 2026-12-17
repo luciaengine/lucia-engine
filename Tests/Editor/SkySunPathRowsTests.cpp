@@ -84,11 +84,12 @@ std::string CaptionOf(UIElement& field)
     return "<no caption>";
 }
 
-void SendMouse(UIElement& element, EventId id, float x)
+void SendMouse(UIElement& element, EventId id, float x, int mods = 0)
 {
     UIEvent event{};
     event.Id = id;
     event.X = x;
+    event.Mods = mods;
     event.Target = &element;
     event.CurrentTarget = &element;
     element.DispatchEvent(event);
@@ -245,16 +246,20 @@ TEST_F(SkySunPathRowsTests, DraggingTheAxisAltitudeDownAndBackKeepsTheHeight)
     BuildCustom(75.0f, -50.0f);
     Label* label = RowLabel(Root, kAxisAltitude);
     ASSERT_NE(label, nullptr);
-    constexpr float kPressX = 4000.0f;
-    const float pixelsPerDegree = 1.0f / InspectorDrag::kInspectorDragFloatSensitivity;
+    // Shift selects the fine rate and keeps the scrub linear, so the return move
+    // cancels the outward move regardless of how fast the test process runs.
+    constexpr float kPressX = 30000.0f;
+    const int fine = Input::kModShift;
+    const double pixelsPerDegree =
+        1.0 / (static_cast<double>(InspectorDrag::kInspectorDragFloatSensitivity) * UI::kDragScrubFineScale);
 
-    SendMouse(*label, kEventMouseDown, kPressX);
-    SendMouse(*label, kEventMouseMove, kPressX - 70.0f * pixelsPerDegree);
+    SendMouse(*label, kEventMouseDown, kPressX, fine);
+    SendMouse(*label, kEventMouseMove, kPressX - static_cast<float>(70.0 * pixelsPerDegree), fine);
     Poll();
     EXPECT_NEAR(Stored().CustomAxisAltitude, 5.0f, 1e-3f);
-    SendMouse(*label, kEventMouseMove, kPressX);
+    SendMouse(*label, kEventMouseMove, kPressX, fine);
     Poll();
-    SendMouse(*label, kEventMouseUp, kPressX);
+    SendMouse(*label, kEventMouseUp, kPressX, fine);
     Poll();
 
     EXPECT_EQ(Stored().CustomAxisAltitude, 75.0f);
