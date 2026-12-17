@@ -83,7 +83,7 @@ void TerrainGrassRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipel
         return;
     grass.RequestComputePipelines(rs);
     if (const std::optional<Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey())
-        grass.RequestBladePipelines(rs, *terrainFeature, *formats);
+        grass.RequestBladePipelines(rs, *terrainFeature, ahead.View.id, *formats);
 }
 
 void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)

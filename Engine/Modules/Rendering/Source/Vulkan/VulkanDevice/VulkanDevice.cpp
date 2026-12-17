@@ -2652,9 +2652,11 @@ bool VulkanDevice::CreateLogicalDevice()
         vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &meshQuery);
     }
     bool meshShaderEnabled = meshFeatures.meshShader == VK_TRUE;
-    const bool taskShaderEnabled = meshFeatures.taskShader == VK_TRUE &&
+    // ClusterLOD uses a task stage even when static meshlet draws are off.
+    const bool taskShaderEnabled = meshShaderEnabled && meshFeatures.taskShader == VK_TRUE;
+    const bool staticMeshletsEnabled = taskShaderEnabled &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
-    deviceFeatures.vertexPipelineStoresAndAtomics = taskShaderEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
+    deviceFeatures.vertexPipelineStoresAndAtomics = staticMeshletsEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_TEMPORAL_MESHLETS", false);
     if (meshShaderEnabled)
     {
@@ -4233,7 +4235,8 @@ void VulkanDevice::QueryDeviceCapabilities()
     }
 
     // Query mesh shader properties if supported
-    if (m_TaskShaderEnabled && m_Capabilities.supportsBufferDeviceAddress && m_Capabilities.supportsShaderInt64)
+    if (m_TaskShaderEnabled && m_Capabilities.supportsBufferDeviceAddress && m_Capabilities.supportsShaderInt64 &&
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false))
     {
         VkPhysicalDeviceMeshShaderPropertiesEXT limits{};
         limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;

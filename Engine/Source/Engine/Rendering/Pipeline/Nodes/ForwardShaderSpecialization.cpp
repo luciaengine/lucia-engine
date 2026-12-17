@@ -8,6 +8,7 @@
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderComposer.h"
@@ -217,6 +218,30 @@ bool ForwardShaderSpecialization::HasHexMaterials(RenderServices& services)
     return m_HexMaterials;
 }
 
+Rendering::GraphicsPipelineId ForwardShaderSpecialization::ResolveWarmPipeline(
+    RenderServices& services, const Rendering::ViewDesc* view, Rendering::GraphicsPipelineId base,
+    const Rendering::SpecializationConstants* draw)
+{
+    auto* device = services.GetDevice();
+    if (!device || !base.IsValid() || !device->GetCapabilities().prefersForwardShaderSpecialization)
+        return base;
+
+    // PrepareForwardDrawCommand applies the draw first, then RGContext applies the pass.
+    auto& cache = device->GetMutablePipelineCache();
+    if (draw && !draw->IsEmpty())
+    {
+        const auto specialized = cache.SpecializeGraphicsPipeline(base, *draw);
+        if (specialized.IsValid())
+            base = specialized;
+    }
+    if (view)
+    {
+        if (const auto pass = Resolve(services, *view))
+            return cache.SpecializeGraphicsPipeline(base, *pass);
+    }
+    return base;
+}
+
 std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecialization::Resolve(
     RenderServices& services, const Rendering::ViewDesc& view)
 {
@@ -247,7 +272,8 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         }
     }
     // A probe capture view draws without local probes, so a capture never samples a probe cube.
-    int32_t localProbes = 1;
+    // A view can warm before IBL is created. Its absent probe table is equivalent to an empty one.
+    int32_t localProbes = 0;
     if (const auto* ibl = services.GetFeature<ImageBasedLightingFeature>())
     {
         const auto world = ibl->IsLocalProbeCaptureView(view.id) ? 0 : view.worldId;
