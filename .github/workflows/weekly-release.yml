@@ -320,8 +320,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/vcpkg/archives
-          key: web-editor-macos15-arm64-vcpkg-v2-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**', 'Tools/emsdk/setup.sh') }}
+          key: web-editor-macos15-arm64-vcpkg-v3-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**', 'Tools/emsdk/setup.sh') }}
           restore-keys: |
+            web-editor-macos15-arm64-vcpkg-v3-
             web-editor-macos15-arm64-vcpkg-v2-
             web-editor-macos-arm64-vcpkg-v1-
       # The host tree builds tools only: no video, tests or Editor workspaces (Swift apps).
