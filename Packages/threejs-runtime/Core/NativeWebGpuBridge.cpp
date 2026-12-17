@@ -1225,7 +1225,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         const size_t useSz = static_cast<size_t>(sz >= 0 ? std::min<uint64_t>(static_cast<uint64_t>(sz), maxAvail) : maxAvail);
         void* ptr = wgpuBufferGetMappedRange(it->second, static_cast<size_t>(safeOff), useSz);
         if (!ptr) return JS_NULL;
-        return JS_NewArrayBuffer(ctx, static_cast<uint8_t*>(ptr), useSz, useSz, nullptr, nullptr, false);
+        return JS_NewArrayBuffer(ctx, static_cast<uint8_t*>(ptr), useSz, 0, nullptr, nullptr, false);
     }, 3);
 
     addC("__luciaWgpuBufferUnmap", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {

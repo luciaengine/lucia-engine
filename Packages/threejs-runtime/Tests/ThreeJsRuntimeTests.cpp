@@ -8287,7 +8287,7 @@ TEST(ThreeJsRuntimeTests, RealWebGpuRendererMeshStandardNodeMaterialAndComputeWg
         std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
         mf << R"JS(
 import * as THREE from 'three/webgpu';
-import { Fn, instanceIndex, storage, vec4, ambientLight } from 'three/tsl';
+import { Fn, instanceIndex, storage, vec4 } from 'three/tsl';
 
 const canvas = document.createElement('canvas');
 canvas.width = 64;

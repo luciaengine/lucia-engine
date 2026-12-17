@@ -31,7 +31,10 @@ struct ShaderIncludeRoots
     const AssetManager* Manager = nullptr;
     uint64_t SourceSetVersion = 0;
     std::filesystem::path AssetRoot;
-    std::filesystem::path AdapterShaderDir;
+    // The engine shader tree that the export ships whole: the editor mount's Shaders directory, empty
+    // when no editor source is mounted. AdapterShaderDir is not this root, because its project-mount
+    // fallback holds project shaders whose includes must ship.
+    std::filesystem::path EngineShaderDir;
     std::vector<std::filesystem::path> Roots;
 };
 
@@ -50,7 +53,9 @@ const ShaderIncludeRoots& IncludeRootsOf(const AssetManager& assets)
     cached.Manager = &assets;
     cached.SourceSetVersion = version;
     cached.AssetRoot = std::move(assetRoot);
-    cached.AdapterShaderDir = context.AdapterShaderDir;
+    const std::filesystem::path& editorRoot = assets.GetSourceRoot(kAssetSourceAliasEditor);
+    cached.EngineShaderDir = editorRoot.empty() ? std::filesystem::path{}
+                                                : (editorRoot / "Shaders").lexically_normal();
     cached.Roots = Rendering::BuildMaterialIncludeRoots(context, {});
     return cached;
 }
@@ -125,7 +130,10 @@ bool ShaderSourceAssetParser::ExtractDependencies(const GUID& referrer,
 
     for (const std::filesystem::path& include : Rendering::ResolveShaderIncludes(metadata.Path, roots.Roots))
     {
-        if (!RelativePathUnderRoot(include, roots.AdapterShaderDir).empty())
+        // Asset paths are case-folded on Windows and macOS, while the mount root keeps the disk spelling.
+        if (!roots.EngineShaderDir.empty() &&
+            !RelativePathUnderRoot(FoldPathCaseForCompare(include), FoldPathCaseForCompare(roots.EngineShaderDir))
+                 .empty())
             continue;
         DepEdge edge;
         edge.TargetPath = include.generic_string();

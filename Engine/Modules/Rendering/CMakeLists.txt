@@ -4486,8 +4486,11 @@ if(RENDERING_HAS_WEBGPU AND BUILD_TESTING AND TARGET Engine)
     find_package(GTest CONFIG QUIET)
     if(GTest_FOUND OR TARGET GTest::gtest)
         add_executable(WebGpuDeviceSmokeTests
-            ${CMAKE_SOURCE_DIR}/Engine/Tests/WebGpuDeviceSmokeTests.cpp)
+            ${CMAKE_SOURCE_DIR}/Engine/Tests/WebGpuDeviceSmokeTests.cpp
+            ${CMAKE_SOURCE_DIR}/Engine/Tests/EngineTestShaderSetup.cpp)
         target_link_libraries(WebGpuDeviceSmokeTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+        target_compile_definitions(WebGpuDeviceSmokeTests PRIVATE
+            ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
         # The SPIR-V reader (Source/Materials/Shader/SpirvInstructions.h, private to Rendering) by module path.
         target_include_directories(WebGpuDeviceSmokeTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
         set_target_properties(WebGpuDeviceSmokeTests PROPERTIES
