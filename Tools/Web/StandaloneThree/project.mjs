@@ -73,12 +73,13 @@ export async function projectFile(root, path) {
     return source;
 }
 
-export async function rejectNativeScripts(path) {
+export async function validateProjectContents(path, serverSimulation) {
     for (const child of await readdir(path, { withFileTypes: true })) {
         if (child.name === '.git' || child.name === 'node_modules') continue;
         const entry = resolve(path, child.name);
-        if (child.isDirectory()) await rejectNativeScripts(entry);
-        if (child.isSymbolicLink() || /\.(cs|csproj|cpp|cc|cxx|c|h|hh|hpp|hxx|dll|so|dylib)$/i.test(child.name)) {
+        if (child.isDirectory()) await validateProjectContents(entry, serverSimulation);
+        if (child.isSymbolicLink() ||
+            (!serverSimulation && /\.(cs|csproj|cpp|cc|cxx|c|h|hh|hpp|hxx|dll|so|dylib)$/i.test(child.name))) {
             throw new Error('Cannot export native or linked project content: ' + entry);
         }
     }
@@ -108,7 +109,7 @@ async function projectMaterial(project, assetRoot, reference) {
     };
 }
 
-export async function projectScene(catalog, project, assetRoot, sceneFile) {
+export async function projectScene(catalog, project, assetRoot, sceneFile, serverSimulation) {
     const entities = [];
     let entry;
     let hostId;
@@ -120,6 +121,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile) {
             if (!props) throw new Error('Scene catalog is missing structured property data');
             for (const original of row.components) {
                 const component = original.toLowerCase();
+                if (serverSimulation && Object.hasOwn(simulationFields, component)) continue;
                 if (!Object.hasOwn(fields, component)) throw new Error('Unsupported component ' + original);
                 for (const key of Object.keys(props[component] ?? {})) {
                     if (!supportedField(component, key, props[component][key])) throw new Error('Unsupported property ' + original + '.' + key);
@@ -193,7 +195,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile) {
         }
     }
     if (!entry || !cameraId) throw new Error(sceneFile + ' needs one Three.js entry and one enabled perspective camera');
-    const simulation = projectSimulation(catalog, entities, sceneFile);
+    const simulation = serverSimulation ? undefined : projectSimulation(catalog, entities, sceneFile);
     return { entry, scene: { entities, cameraId, hostId, exposure, simulation } };
 }
 
