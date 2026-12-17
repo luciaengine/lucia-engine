@@ -1090,6 +1090,23 @@ TEST(NetworkSessionTest, LoopbackPieClusterMultiClientWithConditioner)
     EXPECT_FALSE(cluster.IsRunning());
 }
 
+TEST(NetworkSessionTest, MultipleSnapshotsWithinOneTickStayDistinct)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28926u));
+    ReplicatedEntityRecord record{};
+    const uint64 id = cluster.Host().RegisterReplicatedEntity(record);
+    const uint32 tick = cluster.Host().CurrentTick();
+    cluster.Update(0.0f);
+    record.Position.x = 9.0f;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.Update(0.0f);
+    cluster.Update(0.0f);
+    ASSERT_EQ(cluster.Host().CurrentTick(), tick);
+    ASSERT_NE(cluster.Client(0).FindEntity(id), nullptr);
+    EXPECT_EQ(cluster.Client(0).FindEntity(id)->Position.x, 9.0f);
+}
+
 TEST(NetTransportTest, ReliableReceiveBoundsAssemblyAndExpiresStalledChannels)
 {
     using Receiver = GameEngine::Networking::Detail::UdpReassembly;

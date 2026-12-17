@@ -36,7 +36,7 @@ constexpr uint8 kDirtyLinearVel = 1u << 2;
 constexpr uint8 kDirtyAngularVel = 1u << 3;
 constexpr uint8 kDirtyCustomState = 1u << 4;
 
-constexpr size_t kMaxSentHistoryTicks = 64u;
+constexpr size_t kMaxSentSnapshots = 64u;
 constexpr size_t kMaxRedundantInputFrames = 4u;
 constexpr float32 kDeltaEps = 1.0e-4f;
 
@@ -509,7 +509,7 @@ void NetworkSession::Stop(const char* reason)
     m_Running = false;
     m_LocalPeerId = 0u;
     m_Tick = 0u;
-    m_LatestServerSnapshotTick = 0u;
+    m_LatestSnapshotSequence = 0u;
     m_TickAccumulatorSeconds = 0.0;
     m_Peers.Clear();
     m_Entities.Clear();
@@ -1097,15 +1097,14 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
     if (!ReadU8(data, cursor, dgramType))
         return;
 
-    if (dgramType == kDgramSnapshotDelta && !IsHost())
+    if (dgramType == kDgramSnapshotDelta && !IsHost() && conn == m_ServerConnection)
     {
-        uint32 serverTick = 0u;
+        uint32 sequence = 0u;
         uint32 entityCount = 0u;
-        if (!ReadU32(data, cursor, serverTick) || !ReadU32(data, cursor, entityCount))
+        if (!ReadU32(data, cursor, sequence) || !ReadU32(data, cursor, entityCount))
             return;
-        if (serverTick <= m_LatestServerSnapshotTick)
+        if (sequence <= m_LatestSnapshotSequence)
             return;
-        m_LatestServerSnapshotTick = serverTick;
 
         for (uint32 i = 0u; i < entityCount; ++i)
         {
@@ -1144,12 +1143,13 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
             if (rec == &scratch && netId != 0ull)
                 m_Entities.InsertOrAssign(netId, scratch);
         }
+        m_LatestSnapshotSequence = sequence;
     }
     else if (dgramType == kDgramClientInputAck && IsHost())
     {
-        uint32 ackTick = 0u;
+        uint32 ackSequence = 0u;
         uint8 inputCount = 0u;
-        if (!ReadU32(data, cursor, ackTick) || !ReadU8(data, cursor, inputCount))
+        if (!ReadU32(data, cursor, ackSequence) || !ReadU8(data, cursor, inputCount))
             return;
         const uint32 peerId = FindPeerIdByConnection(conn);
         if (peerId == 0u)
@@ -1157,18 +1157,18 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
 
         if (PeerState* peer = m_Peers.Find(peerId))
         {
-            if (ackTick > peer->LastAckedSnapshotTick)
+            if (ackSequence > peer->LastAckedSequence && peer->SentHistory.Contains(ackSequence))
             {
-                peer->LastAckedSnapshotTick = ackTick;
-                if (const auto* ackedSnapshot = peer->SentHistory.Find(ackTick))
+                peer->LastAckedSequence = ackSequence;
+                if (const auto* ackedSnapshot = peer->SentHistory.Find(ackSequence))
                     peer->BaselineEntities = *ackedSnapshot;
 
                 std::vector<uint32> expired;
-                for (const auto& [histTick, snapMap] : peer->SentHistory)
+                for (const auto& [sequence, snapMap] : peer->SentHistory)
                 {
                     (void)snapMap;
-                    if (histTick < ackTick)
-                        expired.push_back(histTick);
+                    if (sequence < ackSequence)
+                        expired.push_back(sequence);
                 }
                 for (const uint32 t : expired)
                     peer->SentHistory.Erase(t);
@@ -1271,26 +1271,13 @@ void NetworkSession::BroadcastHostSnapshots()
             deltas.push_back(PackedDelta{netId, mask, &entity});
         }
 
-        // Cache snapshot indexed by current tick for baseline promotion upon client ACK.
-        if (peer.SentHistory.Size() >= kMaxSentHistoryTicks)
-        {
-            uint32 oldestTick = UINT32_MAX;
-            for (const auto& [t, snap] : peer.SentHistory)
-            {
-                (void)snap;
-                oldestTick = std::min(oldestTick, t);
-            }
-            if (oldestTick != UINT32_MAX)
-                peer.SentHistory.Erase(oldestTick);
-        }
-        peer.SentHistory.InsertOrAssign(m_Tick, std::move(currentVisibleSnapshot));
-
         if (deltas.empty())
             continue;
 
+        const uint32 sequence = peer.NextSequence++;
         std::vector<uint8> dgram;
         WriteU8(dgram, kDgramSnapshotDelta);
-        WriteU32(dgram, m_Tick);
+        WriteU32(dgram, sequence);
         WriteU32(dgram, static_cast<uint32>(deltas.size()));
         for (const PackedDelta& item : deltas)
         {
@@ -1316,8 +1303,22 @@ void NetworkSession::BroadcastHostSnapshots()
             }
         }
 
-        if (m_Transport->SendDatagram(peer.Connection, dgram))
-            ++m_SnapshotPacketsSent;
+        if (!m_Transport->SendDatagram(peer.Connection, dgram))
+            continue;
+        ++m_SnapshotPacketsSent;
+
+        if (peer.SentHistory.Size() >= kMaxSentSnapshots)
+        {
+            uint32 oldestSequence = UINT32_MAX;
+            for (const auto& [t, snap] : peer.SentHistory)
+            {
+                (void)snap;
+                oldestSequence = std::min(oldestSequence, t);
+            }
+            if (oldestSequence != UINT32_MAX)
+                peer.SentHistory.Erase(oldestSequence);
+        }
+        peer.SentHistory.InsertOrAssign(sequence, std::move(currentVisibleSnapshot));
     }
 }
 
@@ -1328,7 +1329,7 @@ void NetworkSession::SendClientInputAndAck()
 
     std::vector<uint8> dgram;
     WriteU8(dgram, kDgramClientInputAck);
-    WriteU32(dgram, m_LatestServerSnapshotTick);
+    WriteU32(dgram, m_LatestSnapshotSequence);
     const uint8 count = static_cast<uint8>(
         std::min<size_t>(m_LocalInputSendWindow.size(), kMaxRedundantInputFrames));
     WriteU8(dgram, count);
