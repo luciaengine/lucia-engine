@@ -47082,10 +47082,10 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineMeshShaderPathProducesVisB
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device));
     {
-        constexpr uint32_t kWidth = 64u;
-        constexpr uint32_t kHeight = 64u;
-        constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
-        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+        static constexpr uint32_t kWidth = 64u;
+        static constexpr uint32_t kHeight = 64u;
+        static constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
+        static constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
 
         ClusterLODCullViewGPU view{};
         view.viewProj[0] = 1.0f;
@@ -47307,7 +47307,7 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineTwoPassHzbCullsAndRecovers
         constexpr uint32_t kWidth = 64u;
         constexpr uint32_t kHeight = 64u;
         constexpr uint32_t kHzbDim = 16u;
-        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+        static constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
 
         ClusterLODCullViewGPU view{};
         view.viewProj[0] = 1.0f;
