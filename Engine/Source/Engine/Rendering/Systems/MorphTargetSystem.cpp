@@ -11,6 +11,7 @@
 #include "ECS/World.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
@@ -284,6 +285,15 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
             ApplyMorphTargets(sourceMesh, morph.weights, targetCount, m_MorphedVertices);
             if (meshRegistry.RewriteSubmeshVertices(runtimeHandle, sourceMesh, m_MorphedVertices))
             {
+                if (const auto* dynEntry = meshRegistry.Find(runtimeHandle))
+                {
+                    if (auto* sceneAS = m_RenderServices->GetSceneAccelerationStructureService())
+                    {
+                        sceneAS->RegisterDynamicBlasSource(dynEntry->gpuMeshIndex,
+                                                           static_cast<uint32_t>(sourceMesh.Vertices.size()),
+                                                           dynEntry->indexCount);
+                    }
+                }
                 AssignMeshGpuHandle(world, entity, meshRenderer, static_cast<uint64>(runtimeHandle));
                 MarkWeightsApplied(morph, targetCount);
                 WriteBounds(world, entity, localBounds, meshRegistry.Find(runtimeHandle));
@@ -304,6 +314,15 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
             ClearGuid(morph.runtimeModelGuid);
             morph.runtimeMeshGpuHandleId = 0;
             return;
+        }
+        if (const auto* dynEntry = meshRegistry.Find(runtimeHandle))
+        {
+            if (auto* sceneAS = m_RenderServices->GetSceneAccelerationStructureService())
+            {
+                sceneAS->RegisterDynamicBlasSource(dynEntry->gpuMeshIndex,
+                                                   static_cast<uint32_t>(morphedMesh.Vertices.size()),
+                                                   dynEntry->indexCount);
+            }
         }
 
         runtimeGuid.WriteBytes(morph.runtimeModelGuid);

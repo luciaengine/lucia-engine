@@ -212,6 +212,10 @@ layout(std430, set = 0, binding = 25) buffer PTRadianceCacheBuffer
 layout(set = 0, binding = 26) uniform sampler2D uSceneDepth;
 layout(set = 0, binding = 27) uniform sampler2D uMotionVectors;
 layout(set = 0, binding = 28) uniform sampler2D uNormalRoughness;
+layout(std430, set = 0, binding = 29) readonly buffer PTPrevSkinnedVertexAddrBuffer
+{
+    uint64_t ge_ptPrevSkinnedVertexAddr[];
+};
 layout(std140, set = 0, binding = 30) uniform HeightFogParamsBlock
 {
 #include "Includes/height_fog_params_fields.glsl"
@@ -1407,10 +1411,33 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
 
     hs.HitPos = ro + rd * hs.HitT;
     vec3 pLocal = p0 * b0 + p1 * bary.x + p2 * bary.y;
-    hs.PrevHitPos = (inst.skinPaletteOffset == 0u && inst.sectorPacked0 == 0u && inst.sectorPacked1 == 0u &&
-                     dot(inst.prevTransform[0].xyz, inst.prevTransform[0].xyz) > 1e-8)
-        ? (inst.prevTransform * vec4(pLocal, 1.0)).xyz
-        : hs.HitPos;
+    uint skinnedRow = (instIdx < uExtraCounts.x) ? ge_ptSkinnedRowMap[instIdx] : 0xFFFFFFFFu;
+    vec3 pPrevLocal = pLocal;
+    if (skinnedRow != 0xFFFFFFFFu)
+    {
+        uint64_t prevVertAddr = ge_ptPrevSkinnedVertexAddr[skinnedRow];
+        if (prevVertAddr != 0ul)
+        {
+            GE_MeshGeometryDesc prevMesh = mesh;
+            prevMesh.VertexAddress = prevVertAddr;
+            vec3 pp0 = FetchPosition(prevMesh, v0);
+            vec3 pp1 = FetchPosition(prevMesh, v1);
+            vec3 pp2 = FetchPosition(prevMesh, v2);
+            pPrevLocal = pp0 * b0 + pp1 * bary.x + pp2 * bary.y;
+        }
+    }
+    bool hasPrevXform = (inst.sectorPacked0 == 0u && inst.sectorPacked1 == 0u &&
+                         dot(inst.prevTransform[0].xyz, inst.prevTransform[0].xyz) > 1e-8);
+    if (skinnedRow != 0xFFFFFFFFu)
+    {
+        hs.PrevHitPos = hasPrevXform ? (inst.prevTransform * vec4(pPrevLocal, 1.0)).xyz
+                                     : (inst.transform * vec4(pPrevLocal, 1.0)).xyz;
+    }
+    else
+    {
+        hs.PrevHitPos = hasPrevXform ? (inst.prevTransform * vec4(pLocal, 1.0)).xyz
+                                     : hs.HitPos;
+    }
     hs.V = -rd;
 
     GE_PTMaterialData mat = ge_ptMaterials[GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex)];

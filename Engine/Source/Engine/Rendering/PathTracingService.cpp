@@ -14,9 +14,11 @@
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialDeformationClassify.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -25,13 +27,16 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/PassPhase.h"
+#include "Rendering/Geometry/VertexAttributeFlags.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Types/StringId.h"
 
 namespace GameEngine::Engine::Renderer
 {
@@ -120,6 +125,123 @@ struct DummySkinnedGeomRowGPU
 };
 static_assert(sizeof(DummySkinnedGeomRowGPU) == 40, "Must match GE_MeshGeometryDesc in path_trace.comp");
 
+struct alignas(16) DeformParamsUBO
+{
+    uint32_t Params[4]{};      // x = vertexCount, y = coreStrideFloats, z = mode (1=wind, 2=height), w = vertexOffset
+    uint32_t AttrOffsets[4]{}; // x = normalOffsetFloats, y = uv0OffsetFloats, z = 0, w = 0
+    Mathematics::Vector4 Deform0{};
+    Mathematics::Vector4 Deform1{};
+    Mathematics::Vector4 Deform2{};
+};
+static_assert(sizeof(DeformParamsUBO) == 80, "Must match PTDeformParams in pt_deform_positions.comp");
+
+constexpr uint32_t kDeformVertexStrideBytes = 32u;
+constexpr uint32_t kDeformUv0OffsetBytes = 24u;
+constexpr uint32_t kMaxDeformEntries = 1024u;
+constexpr uint64_t kDeformRetireTicks = 600u;
+
+uint32_t CoreNormalOffsetFloats(Rendering::VertexAttributeFlags flags)
+{
+    using Rendering::VertexAttributeFlags;
+    if ((flags & VertexAttributeFlags::HasNormal) == VertexAttributeFlags::None)
+        return 0xFFFFFFFFu;
+    return 3u;
+}
+
+uint32_t CoreUv0OffsetFloats(Rendering::VertexAttributeFlags flags)
+{
+    using Rendering::VertexAttributeFlags;
+    if ((flags & VertexAttributeFlags::HasUV0) == VertexAttributeFlags::None)
+        return 0xFFFFFFFFu;
+    uint32_t offset = 3u;
+    if ((flags & VertexAttributeFlags::HasNormal) != VertexAttributeFlags::None)
+        offset += 3u;
+    return offset;
+}
+
+ResolvedWind ResolveWeatherWindFromGpu(const Mathematics::Vector3& worldPos, const WeatherWindGPU* gpuWind)
+{
+    ResolvedWind wind{};
+    if (!gpuWind)
+        return wind;
+    const int count = std::clamp(static_cast<int>(gpuWind->Count[0]), 0, static_cast<int>(kMaxWeatherWindVolumes));
+    for (int i = 0; i < count; ++i)
+    {
+        const WeatherWindVolumeGPU& v = gpuWind->Volumes[i];
+        float spatial = 1.0f;
+        if (v.Gust[3] < 0.5f)
+        {
+            const float dx = worldPos.x - v.CenterBlend[0];
+            const float dy = worldPos.y - v.CenterBlend[1];
+            const float dz = worldPos.z - v.CenterBlend[2];
+            const float px = dx * v.AxisXExtent[0] + dy * v.AxisXExtent[1] + dz * v.AxisXExtent[2];
+            const float py = dx * v.AxisYExtent[0] + dy * v.AxisYExtent[1] + dz * v.AxisYExtent[2];
+            const float pz = dx * v.AxisZExtent[0] + dy * v.AxisZExtent[1] + dz * v.AxisZExtent[2];
+            const float ex = std::max(v.AxisXExtent[3], 0.001f);
+            const float ey = std::max(v.AxisYExtent[3], 0.001f);
+            const float ez = std::max(v.AxisZExtent[3], 0.001f);
+            float distOut = 0.0f;
+            if (v.Mode[0] < 0.5f)
+            {
+                const float qx = std::max(std::fabs(px) - ex, 0.0f);
+                const float qy = std::max(std::fabs(py) - ey, 0.0f);
+                const float qz = std::max(std::fabs(pz) - ez, 0.0f);
+                distOut = std::sqrt(qx * qx + qy * qy + qz * qz);
+            }
+            else if (v.Mode[0] < 1.5f)
+            {
+                const float nx = px / ex, ny = py / ey, nz = pz / ez;
+                const float k1 = std::sqrt(nx * nx + ny * ny + nz * nz);
+                const float ix = px / (ex * ex), iy = py / (ey * ey), iz = pz / (ez * ez);
+                const float k2 = std::sqrt(ix * ix + iy * iy + iz * iz);
+                distOut = (k2 > 0.0f) ? std::max(0.0f, k1 * (k1 - 1.0f) / k2) : 0.0f;
+            }
+            else
+            {
+                const float radius = std::max(ex, ez);
+                const float core = std::max(0.0f, ey - (v.Mode[0] < 2.5f ? radius : 0.0f));
+                const float y = std::max(std::fabs(py) - core, 0.0f);
+                const float rxz = std::sqrt(px * px + pz * pz);
+                if (v.Mode[0] < 2.5f)
+                    distOut = std::max(0.0f, std::sqrt(rxz * rxz + y * y) - radius);
+                else
+                {
+                    const float d = std::max(rxz - radius, 0.0f);
+                    distOut = std::sqrt(d * d + y * y);
+                }
+            }
+            if (distOut > 0.0f)
+                spatial = 1.0f - Math::SmoothStep(0.0f, 1.0f, distOut / std::max(v.CenterBlend[3], 1e-5f));
+        }
+        const float influence = v.VelocityWeight[3] * spatial;
+        if (influence <= 0.0f)
+            continue;
+        if (v.Mode[1] > 0.5f)
+        {
+            wind.VelocityX += (v.VelocityWeight[0] - wind.VelocityX) * influence;
+            wind.VelocityY += (v.VelocityWeight[1] - wind.VelocityY) * influence;
+            wind.VelocityZ += (v.VelocityWeight[2] - wind.VelocityZ) * influence;
+        }
+        else if (v.VelocityWeight[0] == 0.0f && v.VelocityWeight[1] == 0.0f && v.VelocityWeight[2] == 0.0f)
+        {
+            wind.VelocityX *= (1.0f - influence);
+            wind.VelocityY *= (1.0f - influence);
+            wind.VelocityZ *= (1.0f - influence);
+        }
+        else
+        {
+            wind.VelocityX += v.VelocityWeight[0] * influence;
+            wind.VelocityY += v.VelocityWeight[1] * influence;
+            wind.VelocityZ += v.VelocityWeight[2] * influence;
+        }
+        wind.GustFrequency += (v.Gust[1] - wind.GustFrequency) * influence;
+        wind.GustScale += (v.Gust[2] - wind.GustScale) * influence;
+    }
+    wind.GustFrequency = std::max(wind.GustFrequency, 0.0f);
+    wind.GustScale = std::max(wind.GustScale, 0.001f);
+    return wind;
+}
+
 constexpr uint32_t kMaxEmissiveTris = 2048u;
 
 bool EnsureOwnedBuffer(Rendering::IDevice* dev,
@@ -168,6 +290,9 @@ struct PtDispatchArgs
     Rendering::BufferHandle SkinnedGeomRowsBuf{};
     uint64_t SkinnedGeomRowsOffset = 0;
     uint64_t SkinnedGeomRowsBytes = 0;
+    Rendering::BufferHandle SkinnedPrevAddrBuf{};
+    uint64_t SkinnedPrevAddrOffset = 0;
+    uint64_t SkinnedPrevAddrBytes = 0;
     Rendering::DescriptorSetHandle BindlessSet{};
     Pipeline::PipelineBufferBindingRG Exposure{};
     Rendering::BufferHandle GpuInstanceBuf{};
@@ -278,6 +403,8 @@ bool BindPtCommonResources(Rendering::IDevice* dev,
     wd.AddStorageBuffer("PTRadianceCacheBuffer", a.RadianceCacheBuf, 0, a.RadianceCacheBytes);
     wd.AddStorageBuffer("PTSkinnedRowMapBuffer", a.SkinnedRowMapBuf, a.SkinnedRowMapOffset, a.SkinnedRowMapBytes);
     wd.AddStorageBuffer("PTSkinnedGeomRowsBuffer", a.SkinnedGeomRowsBuf, a.SkinnedGeomRowsOffset, a.SkinnedGeomRowsBytes);
+    wd.AddStorageBuffer("PTPrevSkinnedVertexAddrBuffer", a.SkinnedPrevAddrBuf, a.SkinnedPrevAddrOffset,
+                        a.SkinnedPrevAddrBytes);
     wd.AddStorageBuffer("PTEmissiveTriBuffer", a.EmissiveBuf, a.EmissiveOffset, a.EmissiveBytes);
     wd.AddStorageBuffer("PTMaterialFlagsBuffer", a.MatFlagBuf, a.MatFlagOffset, a.MatFlagBytes);
     wd.AddCombinedImageSampler("uSourceHdr", srcTex, a.PointSampler);
@@ -367,8 +494,27 @@ PathTracingService::PathTracingService(SceneAccelerationStructureService* sceneA
     m_Device = m_SceneAS ? m_SceneAS->GetDevice() : nullptr;
 }
 
+void PathTracingService::RetireDeformEntry(DeformEntry& entry)
+{
+    if (m_Backend && entry.Blas.IsValid())
+        m_Backend->DestroyBlas(entry.Blas);
+    for (uint32_t s = 0; s < 2u; ++s)
+    {
+        if (entry.DeformedPositions[s].IsValid())
+            m_RetiredInstanceBuffers.push_back(RetiredInstanceBuffer{entry.DeformedPositions[s], m_FrameClock});
+        entry.DeformedPositions[s] = {};
+        entry.DeformedPositionsAddress[s] = 0;
+    }
+    entry.Blas = {};
+    entry.BlasAddress = 0;
+    entry.Ready = false;
+}
+
 PathTracingService::~PathTracingService()
 {
+    for (auto& [k, entry] : m_DeformEntries)
+        RetireDeformEntry(entry);
+    m_DeformEntries.Clear();
     m_SkinnedGeometry.reset();
     if (m_SceneAS && m_TlasSlot.IsValid())
         m_SceneAS->ReleaseTlasChannel(m_TlasSlot);
@@ -501,6 +647,15 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfGlossySet0Layout = {};
     m_WfDeltaSet0Layout = {};
     m_WfResolveSet0Layout = {};
+    m_DeformPipeline = {};
+    m_DeformMeta.reset();
+    m_DeformSet0Layout = {};
+    m_DeformEntries.Clear();
+    m_DynamicDeformEpoch = 0;
+    m_WarnedDeformCap = false;
+    m_TickSkinnedPrevAddrBuffer = {};
+    m_TickSkinnedPrevAddrOffset = 0;
+    m_TickSkinnedPrevAddrBytes = 0;
     m_ActiveInstanceBuffer = {};
     m_ActiveInstanceBytes = 0;
     m_EnvCdfBuf = {};
@@ -527,6 +682,9 @@ void PathTracingService::OnDeviceRebuilt()
 void PathTracingService::TickInactive()
 {
     TickDeferredReclaim();
+    for (auto& [k, entry] : m_DeformEntries)
+        RetireDeformEntry(entry);
+    m_DeformEntries.Clear();
     if (m_SkinnedGeometry)
         m_SkinnedGeometry->RetireAll();
     m_TickSkinnedRowMapBuffer = {};
@@ -535,6 +693,10 @@ void PathTracingService::TickInactive()
     m_TickSkinnedGeomRowsBuffer = {};
     m_TickSkinnedGeomRowsOffset = 0;
     m_TickSkinnedGeomRowsBytes = 0;
+    m_TickSkinnedPrevAddrBuffer = {};
+    m_TickSkinnedPrevAddrOffset = 0;
+    m_TickSkinnedPrevAddrBytes = 0;
+    m_DynamicDeformEpoch = 0;
     m_EmissiveTris.clear();
     m_EmissiveTotalWeight = 0.0f;
     m_EmissiveHash = 0;
@@ -823,6 +985,8 @@ void PathTracingService::LoadShaders()
                 m_WfDeltaSet0Layout);
     loadCompute("Shaders/path_trace_wf_resolve.shaderpkg", "PathTracing.WF.Resolve", m_WfResolvePipeline,
                 m_WfResolveMeta, m_WfResolveSet0Layout);
+    loadCompute("Shaders/pt_deform_positions.shaderpkg", "PathTracing.DeformPositions", m_DeformPipeline,
+                m_DeformMeta, m_DeformSet0Layout);
 
     if (!m_PointSampler.IsValid())
         m_PointSampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("PathTracing.PointClamp"));
@@ -852,7 +1016,8 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
                                   uint64_t sceneEpoch,
                                   const MaterialSystem* materials,
                                   Rendering::BufferHandle skinPaletteBuffer,
-                                  uint64_t skinPaletteBytes)
+                                  uint64_t skinPaletteBytes,
+                                  const PathTracingDeformInputs* deformInputs)
 {
     if (!m_Backend || !m_SceneAS || !m_GpuScene)
         return;
@@ -872,6 +1037,15 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             m_BuiltInstanceHash = m_PendingTlasHash;
         }
         m_TlasBuildExecuted.reset();
+    }
+
+    for (auto& [k, entry] : m_DeformEntries)
+    {
+        if (entry.PendingConfirm && entry.PendingConfirm->load(std::memory_order_acquire))
+        {
+            entry.Ready = true;
+            entry.PendingConfirm.reset();
+        }
     }
 
     const std::vector<Rendering::GPUInstance>& instances = m_GpuScene->GetInstances();
@@ -899,15 +1073,407 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
     {
         m_SkinnedGeometry->RetireAll();
     }
-    const bool skinnedActive = !skinned.Builds.empty() || !skinned.TlasRows.empty();
-    m_TickSkinnedRowMapBuffer = skinned.RowMapBuffer;
-    m_TickSkinnedRowMapOffset = skinned.RowMapOffset;
-    m_TickSkinnedRowMapBytes = skinned.RowMapBytes;
-    m_TickSkinnedGeomRowsBuffer = skinned.GeomRowsBuffer;
-    m_TickSkinnedGeomRowsOffset = skinned.GeomRowsOffset;
-    m_TickSkinnedGeomRowsBytes = skinned.GeomRowsBytes;
 
+    // Vertex-modifier deformation baking (foliage wind sway, height displacement).
+    struct DeformDispatch
+    {
+        Rendering::RenderGraph::RGFrame::TypedUpload<DeformParamsUBO> Ub;
+        Rendering::BufferHandle CoreVB{};
+        uint64_t CoreBytes = 0;
+        Rendering::BufferHandle Out{};
+        uint64_t OutBytes = 0;
+        uint32_t Groups = 0;
+    };
+    struct PendingDeformBuild
+    {
+        Rendering::AccelerationStructureHandle Handle{};
+        Rendering::BlasTriangleGeometry Geometry{};
+        Rendering::RenderGraph::RGBuffer DeformRG{};
+        bool PreferUpdate = false;
+    };
+    struct DeformTlasRow
+    {
+        uint32_t InstanceIndex = 0;
+        uint64_t BlasAddress = 0;
+        DDGISkinnedGeometry::SkinnedGeomRowGPU GeomRow{};
+        uint64_t PrevVertexAddress = 0;
+    };
+
+    auto deformDispatches = std::make_shared<std::vector<DeformDispatch>>();
+    auto deformBuilds = std::make_shared<std::vector<PendingDeformBuild>>();
+    std::vector<DeformTlasRow> deformTlasRows;
+    std::vector<uint8_t> deformInstanceOverride(instances.size(), 0u);
+    std::shared_ptr<std::atomic<bool>> deformConfirmToken;
+    std::vector<Rendering::RenderGraph::RGBuffer> deformOutHandles;
+    bool hasTimeVaryingDeform = false;
+
+    if (m_DeformPipeline.IsValid() && m_DeformMeta != nullptr && m_MeshRegistry != nullptr && materials != nullptr)
+    {
+        const float deformTime = deformInputs ? deformInputs->DeformationTimeSeconds : 0.0f;
+        const WeatherWindGPU* weatherWind = deformInputs ? deformInputs->WeatherWind : nullptr;
+        const StringId kFoliageWindHeightId = HashStringId("foliageWindHeight");
+        const StringId kFoliageWindMotionId = HashStringId("foliageWindMotion");
+        const StringId kHeightDispParamsId = HashStringId("heightDisplacementParams");
+        const StringId kHeightFreqId = HashStringId("heightFrequency");
+
+        std::vector<DeformEntry*> touchedDeformEntries;
+        for (uint32_t i = 0; i < instances.size(); ++i)
+        {
+            const Rendering::GPUInstance& inst = instances[i];
+            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u || inst.skinPaletteOffset != 0u)
+                continue;
+            const Material* mat = materials->FindMaterialByGpuIndex(inst.materialIndex);
+            if (!mat || !MaterialDeformsVertices(*mat))
+                continue;
+
+            const std::string& vmPath = mat->GetCompileSpec().vertexModifierPath;
+            uint32_t deformMode = 0u;
+            if (vmPath.find("foliage_wind") != std::string::npos)
+                deformMode = 1u;
+            else if (vmPath.find("height_displacement") != std::string::npos)
+                deformMode = 2u;
+            if (deformMode == 0u)
+                continue;
+
+            const Rendering::MeshGPUEntry* meshEntry = nullptr;
+            {
+                Rendering::MeshGPURegistry::TableScope scope(*m_MeshRegistry);
+                m_MeshRegistry->ForEachEntry([&](const Rendering::MeshGPUEntry& cand) {
+                    if (!meshEntry && cand.gpuMeshIndex == inst.meshIndex &&
+                        cand.StorageDomain != Rendering::MeshGPUStorageDomain::ClusterFine)
+                    {
+                        meshEntry = &cand;
+                    }
+                });
+            }
+            if (!meshEntry || meshEntry->indexCount < 3u ||
+                meshEntry->topology != Rendering::PrimitiveTopology::TriangleList)
+                continue;
+            const uint32_t coreStride = m_MeshRegistry->GetEntryCoreStrideBytes(*meshEntry);
+            Rendering::MeshGPUEntryBindings bindings{};
+            if (coreStride < 12u || (coreStride % 4u) != 0u ||
+                !m_MeshRegistry->TryGetDrawableBindings(*meshEntry, bindings))
+                continue;
+            const uint32_t vertexCount = static_cast<uint32_t>(meshEntry->coreSubAlloc.Size / coreStride);
+            if (vertexCount == 0u)
+                continue;
+            const uint64_t indexAddr = m_Device->GetBufferDeviceAddress(bindings.indexBuffer);
+            if (indexAddr == 0u)
+                continue;
+
+            DeformParamsUBO dub{};
+            dub.Params[0] = vertexCount;
+            dub.Params[1] = coreStride / 4u;
+            dub.Params[2] = deformMode;
+            dub.Params[3] = meshEntry->vertexOffset;
+            dub.AttrOffsets[0] = CoreNormalOffsetFloats(meshEntry->vertexFlags);
+            dub.AttrOffsets[1] = CoreUv0OffsetFloats(meshEntry->vertexFlags);
+
+            if (deformMode == 1u)
+            {
+                Mathematics::Vector2 windHeight(0.0f, 1.0f);
+                Mathematics::Vector2 windMotion(0.0f, 0.0f);
+                (void)mat->GetVector(kFoliageWindHeightId, &windHeight.x, 2u);
+                (void)mat->GetVector(kFoliageWindMotionId, &windMotion.x, 2u);
+                const float swayMeters = windMotion.x;
+                if (swayMeters <= 0.0f || !weatherWind || weatherWind->Count[0] < 1.0f)
+                    continue;
+                const Mathematics::Matrix4x4 worldMatrix =
+                    ComposeWorldModelMatrix(inst.transform, inst.sectorPacked[0], inst.sectorPacked[1]);
+                const float* m = worldMatrix.Data();
+                const Mathematics::Vector3 root(m[12], m[13], m[14]);
+                const ResolvedWind resolved = ResolveWeatherWindFromGpu(root, weatherWind);
+                const float speed = std::sqrt(resolved.VelocityX * resolved.VelocityX +
+                                              resolved.VelocityZ * resolved.VelocityZ);
+                if (speed < 1e-4f)
+                    continue;
+                auto normLen = [](float x, float y, float z) {
+                    const float l = std::sqrt(x * x + y * y + z * z);
+                    return l > 1e-6f ? l : 1.0f;
+                };
+                const float l0 = normLen(m[0], m[1], m[2]);
+                const float l2 = normLen(m[8], m[9], m[10]);
+                float dirX = (resolved.VelocityX * m[0] + resolved.VelocityZ * m[2]) / l0;
+                float dirY = (resolved.VelocityX * m[8] + resolved.VelocityZ * m[10]) / l2;
+                const float dirLen = std::max(std::sqrt(dirX * dirX + dirY * dirY), 1e-4f);
+                dirX /= dirLen;
+                dirY /= dirLen;
+                const float strength = std::min(speed * 0.1f, 1.0f);
+                const float phase = (root.x * 0.6f + root.z * 0.8f) / resolved.GustScale;
+                dub.Deform0 = Mathematics::Vector4(dirX, dirY, strength, phase);
+                dub.Deform1 = Mathematics::Vector4(resolved.GustFrequency, deformTime, windHeight.x, windHeight.y);
+                dub.Deform2 = Mathematics::Vector4(swayMeters, 0.0f, 0.0f, 0.0f);
+                hasTimeVaryingDeform = true;
+            }
+            else
+            {
+                Mathematics::Vector2 dispParams(0.15f, 0.0f);
+                (void)mat->GetVector(kHeightDispParamsId, &dispParams.x, 2u);
+                const float freq = mat->GetFloat(kHeightFreqId, 2.0f);
+                dub.Deform0 = Mathematics::Vector4(dispParams.x, dispParams.y, freq, 0.0f);
+            }
+
+            const uint64_t key = (static_cast<uint64_t>(i) << 32) | inst.meshIndex;
+            DeformEntry* entry = m_DeformEntries.Find(key);
+            if (entry &&
+                (entry->VertexCount != vertexCount || entry->CoreStrideBytes != coreStride ||
+                 entry->IndexAddress != indexAddr || entry->FirstIndex != meshEntry->firstIndex ||
+                 entry->IndexCount != meshEntry->indexCount || entry->IndexKind != meshEntry->indexType))
+            {
+                RetireDeformEntry(*entry);
+                m_DeformEntries.Erase(key);
+                entry = nullptr;
+            }
+            if (!entry)
+            {
+                if (m_DeformEntries.Size() >= kMaxDeformEntries)
+                {
+                    if (!m_WarnedDeformCap)
+                    {
+                        m_WarnedDeformCap = true;
+                        Logger::Log::Warning("PathTracingService: over {} deformed instances", kMaxDeformEntries);
+                    }
+                    continue;
+                }
+                DeformEntry fresh{};
+                fresh.VertexCount = vertexCount;
+                fresh.CoreStrideBytes = coreStride;
+                fresh.IndexAddress = indexAddr;
+                fresh.FirstIndex = meshEntry->firstIndex;
+                fresh.IndexCount = meshEntry->indexCount;
+                fresh.IndexKind = meshEntry->indexType;
+                fresh.HasNormal = dub.AttrOffsets[0] != 0xFFFFFFFFu;
+                fresh.HasUv0 = dub.AttrOffsets[1] != 0xFFFFFFFFu;
+
+                const uint64_t deformBytes = static_cast<uint64_t>(vertexCount) * kDeformVertexStrideBytes;
+                const uint32_t deformUsage =
+                    static_cast<uint32_t>(Rendering::BufferUsage::Storage |
+                                          Rendering::BufferUsage::AccelerationStructureBuildInput |
+                                          Rendering::BufferUsage::ShaderDeviceAddress);
+                bool okAlloc = true;
+                for (uint32_t s = 0; s < 2u; ++s)
+                {
+                    size_t slotCap = 0u;
+                    if (!EnsureOwnedBuffer(m_Device, fresh.DeformedPositions[s], slotCap, deformBytes, deformUsage,
+                                           Rendering::BufferMemoryUsage::DeviceLocal,
+                                           Rendering::BufferCreateFlags::None, "PathTracing.DeformedPositions") ||
+                        !fresh.DeformedPositions[s].IsValid())
+                    {
+                        okAlloc = false;
+                        break;
+                    }
+                    fresh.DeformedPositionsAddress[s] =
+                        m_Device->GetBufferDeviceAddress(fresh.DeformedPositions[s]);
+                    if (fresh.DeformedPositionsAddress[s] == 0u)
+                    {
+                        okAlloc = false;
+                        break;
+                    }
+                }
+                if (!okAlloc)
+                {
+                    for (Rendering::BufferHandle b : fresh.DeformedPositions)
+                        if (b.IsValid())
+                            m_RetiredInstanceBuffers.push_back(RetiredInstanceBuffer{b, m_FrameClock});
+                    continue;
+                }
+                fresh.Geometry.VertexAddress = fresh.DeformedPositionsAddress[0];
+                fresh.Geometry.VertexStrideBytes = kDeformVertexStrideBytes;
+                fresh.Geometry.FirstVertex = 0u;
+                fresh.Geometry.MaxVertex = vertexCount - 1u;
+                fresh.Geometry.IndexAddress = indexAddr;
+                fresh.Geometry.FirstIndex = meshEntry->firstIndex;
+                fresh.Geometry.IndexCount = meshEntry->indexCount;
+                fresh.Geometry.IndexKind = static_cast<Rendering::IndexType>(meshEntry->indexType);
+                fresh.Geometry.AllowUpdate = true;
+                fresh.Geometry.AllowCompaction = false;
+                fresh.Blas = m_Backend->CreateBlas(fresh.Geometry);
+                if (!fresh.Blas.IsValid())
+                {
+                    for (Rendering::BufferHandle b : fresh.DeformedPositions)
+                        if (b.IsValid())
+                            m_RetiredInstanceBuffers.push_back(RetiredInstanceBuffer{b, m_FrameClock});
+                    continue;
+                }
+                fresh.BlasAddress = m_Backend->GetBlasDeviceAddress(fresh.Blas);
+                entry = &m_DeformEntries.GetOrInsert(key);
+                *entry = std::move(fresh);
+            }
+
+            entry->LastSeenTick = m_FrameClock;
+            if (entry->Ready)
+            {
+                const uint32_t prevSlot = entry->ActiveSlot & 1u;
+                entry->ActiveSlot ^= 1u;
+                entry->HasPrevPose = true;
+                const uint32_t curSlot = entry->ActiveSlot & 1u;
+                entry->Geometry.VertexAddress = entry->DeformedPositionsAddress[curSlot];
+
+                DeformTlasRow drow{};
+                drow.InstanceIndex = i;
+                drow.BlasAddress = entry->BlasAddress;
+                drow.GeomRow.VertexAddress = entry->DeformedPositionsAddress[curSlot];
+                drow.GeomRow.IndexAddress = entry->Geometry.IndexAddress;
+                drow.GeomRow.VertexStrideBytes = kDeformVertexStrideBytes;
+                drow.GeomRow.FirstVertex = 0u;
+                drow.GeomRow.FirstIndex = entry->FirstIndex;
+                drow.GeomRow.IndexKind = entry->IndexKind;
+                drow.GeomRow.UV0OffsetBytes = entry->HasUv0 ? kDeformUv0OffsetBytes : 0xFFFFFFFFu;
+                drow.GeomRow.NormalOffsetBytes = entry->HasNormal ? 12u : 0xFFFFFFFFu;
+                drow.PrevVertexAddress =
+                    entry->HasPrevPose ? entry->DeformedPositionsAddress[prevSlot] : entry->DeformedPositionsAddress[curSlot];
+                deformTlasRows.push_back(drow);
+                deformInstanceOverride[i] = 1u;
+            }
+            if (!m_Backend->ReserveBlasScratch(entry->Blas))
+                continue;
+
+            const uint32_t curSlot = entry->ActiveSlot & 1u;
+            const uint64_t vertEnd = static_cast<uint64_t>(meshEntry->vertexOffset) + vertexCount;
+            DeformDispatch d{};
+            d.Ub = frame.AllocUpload<DeformParamsUBO>();
+            if (!d.Ub.Valid())
+                continue;
+            *d.Ub.Ptr = dub;
+            d.CoreVB = bindings.coreVB;
+            d.CoreBytes = vertEnd * coreStride;
+            d.Out = entry->DeformedPositions[curSlot];
+            d.OutBytes = static_cast<uint64_t>(vertexCount) * kDeformVertexStrideBytes;
+            d.Groups = (vertexCount + 63u) / 64u;
+            deformDispatches->push_back(d);
+
+            const auto outRg = frame.ImportExternalBuffer("PathTracing.DeformedPositions", d.Out, d.OutBytes);
+            deformOutHandles.push_back(outRg);
+            deformBuilds->push_back(PendingDeformBuild{entry->Blas, entry->Geometry, outRg, entry->Ready});
+            touchedDeformEntries.push_back(entry);
+        }
+
+        if (!deformDispatches->empty())
+        {
+            deformConfirmToken = std::make_shared<std::atomic<bool>>(false);
+            for (DeformEntry* e : touchedDeformEntries)
+                e->PendingConfirm = deformConfirmToken;
+
+            const Rendering::ComputePipelineId deformPipe = m_DeformPipeline;
+            const Rendering::DescriptorSetLayoutDesc deformLayout = m_DeformSet0Layout;
+            const Rendering::ShaderMeta* deformMeta = m_DeformMeta.get();
+            frame.AddComputePass(
+                "PathTracing.DeformPositions", Rendering::PassPhase::kEarlySetup,
+                [deformOutHandles, &deformPipe](Rendering::RenderGraph::RGPassBuilder& p) {
+                    p.UsePipeline(deformPipe);
+                    p.PreventCulling();
+                    for (const auto& b : deformOutHandles)
+                        p.Write(b, Rendering::RenderGraph::RGBufferWrite::Storage);
+                },
+                [deformDispatches, deformPipe, deformLayout, deformMeta](Rendering::RenderGraph::RGContext& ctx) {
+                    auto* dev = ctx.GetDevice();
+                    auto* cl = ctx.Cmd;
+                    if (!dev || !cl || !deformMeta)
+                        return;
+                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(deformPipe);
+                    if (!pipe.IsValid())
+                        return;
+                    cl->SetPipeline(pipe);
+                    for (const DeformDispatch& d : *deformDispatches)
+                    {
+                        Rendering::DescriptorSetDesc dsDesc{};
+                        dsDesc.layout = deformLayout;
+                        dsDesc.transient = true;
+                        dsDesc.debugName = "PathTracing.DeformPositions.Set0";
+                        auto ds = dev->CreateDescriptorSet(dsDesc);
+                        if (!ds.IsValid())
+                            continue;
+                        Rendering::NamedDescriptorWriter wd(dev, ds, *deformMeta, 0);
+                        wd.AddUniformBuffer("DeformParams", d.Ub.Buffer, d.Ub.Offset, sizeof(DeformParamsUBO));
+                        wd.AddStorageBuffer("CoreVertices", d.CoreVB, 0, d.CoreBytes);
+                        wd.AddStorageBuffer("DeformedPositions", d.Out, 0, d.OutBytes);
+                        wd.Flush();
+                        cl->BindDescriptorSet(0, ds, pipe);
+                        cl->Dispatch(d.Groups, 1u, 1u);
+                    }
+                });
+        }
+    }
+
+    // Retire stale deform entries
+    {
+        std::vector<uint64_t> staleKeys;
+        m_DeformEntries.ForEach([&](uint64_t key, const DeformEntry& e) {
+            if ((m_FrameClock - e.LastSeenTick) > kDeformRetireTicks)
+                staleKeys.push_back(key);
+        });
+        for (uint64_t key : staleKeys)
+        {
+            if (DeformEntry* e = m_DeformEntries.Find(key))
+            {
+                RetireDeformEntry(*e);
+                m_DeformEntries.Erase(key);
+            }
+        }
+    }
+
+    if (deformTlasRows.empty())
+    {
+        m_TickSkinnedRowMapBuffer = skinned.RowMapBuffer;
+        m_TickSkinnedRowMapOffset = skinned.RowMapOffset;
+        m_TickSkinnedRowMapBytes = skinned.RowMapBytes;
+        m_TickSkinnedGeomRowsBuffer = skinned.GeomRowsBuffer;
+        m_TickSkinnedGeomRowsOffset = skinned.GeomRowsOffset;
+        m_TickSkinnedGeomRowsBytes = skinned.GeomRowsBytes;
+        m_TickSkinnedPrevAddrBuffer = skinned.PrevVertexAddrBuffer;
+        m_TickSkinnedPrevAddrOffset = skinned.PrevVertexAddrOffset;
+        m_TickSkinnedPrevAddrBytes = skinned.PrevVertexAddrBytes;
+    }
+    else
+    {
+        const size_t totalRows = skinned.TlasRows.size() + deformTlasRows.size();
+        const uint64_t mapBytes = static_cast<uint64_t>(std::max<size_t>(instances.size(), 1u)) * sizeof(uint32_t);
+        const uint64_t rowsBytes =
+            static_cast<uint64_t>(totalRows) * sizeof(DDGISkinnedGeometry::SkinnedGeomRowGPU);
+        const uint64_t prevBytes = static_cast<uint64_t>(totalRows) * sizeof(uint64_t);
+        auto mapAlloc = frame.AllocUpload(mapBytes, 4u);
+        auto rowsAlloc = frame.AllocUpload(rowsBytes, 16u);
+        auto prevAlloc = frame.AllocUpload(prevBytes, 8u);
+        if (mapAlloc.Valid() && rowsAlloc.Valid() && prevAlloc.Valid())
+        {
+            auto* map = static_cast<uint32_t*>(mapAlloc.Ptr);
+            std::fill(map, map + std::max<size_t>(instances.size(), 1u), 0xFFFFFFFFu);
+            auto* rows = static_cast<DDGISkinnedGeometry::SkinnedGeomRowGPU*>(rowsAlloc.Ptr);
+            auto* prevs = static_cast<uint64_t*>(prevAlloc.Ptr);
+            size_t dstRow = 0u;
+            for (const DDGISkinnedGeometry::SkinnedTlasRow& sr : skinned.TlasRows)
+            {
+                if (sr.InstanceIndex < instances.size())
+                    map[sr.InstanceIndex] = static_cast<uint32_t>(dstRow);
+                rows[dstRow] = sr.GeomRow;
+                prevs[dstRow] = sr.PrevVertexAddress;
+                ++dstRow;
+            }
+            for (const DeformTlasRow& dr : deformTlasRows)
+            {
+                if (dr.InstanceIndex < instances.size())
+                    map[dr.InstanceIndex] = static_cast<uint32_t>(dstRow);
+                rows[dstRow] = dr.GeomRow;
+                prevs[dstRow] = dr.PrevVertexAddress;
+                ++dstRow;
+            }
+            m_TickSkinnedRowMapBuffer = mapAlloc.Buffer;
+            m_TickSkinnedRowMapOffset = mapAlloc.Offset;
+            m_TickSkinnedRowMapBytes = mapBytes;
+            m_TickSkinnedGeomRowsBuffer = rowsAlloc.Buffer;
+            m_TickSkinnedGeomRowsOffset = rowsAlloc.Offset;
+            m_TickSkinnedGeomRowsBytes = rowsBytes;
+            m_TickSkinnedPrevAddrBuffer = prevAlloc.Buffer;
+            m_TickSkinnedPrevAddrOffset = prevAlloc.Offset;
+            m_TickSkinnedPrevAddrBytes = prevBytes;
+        }
+    }
+
+    const bool skinnedActive = !skinned.Builds.empty() || !skinned.TlasRows.empty();
+    const bool deformActive = !deformBuilds->empty() || !deformTlasRows.empty();
     const bool anyBecameReady = m_SceneAS->BlasBecameReadyThisFrame();
+    const bool anyBlasUpdatedInPlace = m_SceneAS->AnyBlasUpdatedInPlaceThisFrame();
+    const bool dynamicGeometryActive = anyBlasUpdatedInPlace || hasSkinnedInstances || hasTimeVaryingDeform;
     std::shared_ptr<SceneAccelerationStructureService::BuildConfirmToken> blasConfirmToken;
     std::vector<SceneAccelerationStructureService::PendingBlasBuild> builds =
         m_SceneAS->CollectPendingBuilds(blasConfirmToken);
@@ -918,7 +1484,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
     const bool hadExtra =
         m_ActiveInstanceBuffer.IsValid() && m_ActiveInstanceBuffer.id != m_GpuScene->GetInstanceBuffer().id;
     const bool needRefresh = epochChanged || anyBecameReady || !m_TlasContentValid || skinnedActive ||
-                             !m_ExtraInstances.empty() || hadExtra;
+                             deformActive || dynamicGeometryActive || !m_ExtraInstances.empty() || hadExtra;
     if (!needRefresh && builds.empty())
         return;
 
@@ -955,7 +1521,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             const Rendering::GPUInstance& inst = instances[i];
             if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u)
                 continue;
-            if (inst.skinPaletteOffset != 0u)
+            if (inst.skinPaletteOffset != 0u || deformInstanceOverride[i] != 0u)
                 continue;
             const uint64_t blasAddress = m_SceneAS->GetBlasAddress(inst.meshIndex);
             if (blasAddress == 0)
@@ -964,6 +1530,16 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         }
 
         for (const DDGISkinnedGeometry::SkinnedTlasRow& row : skinned.TlasRows)
+        {
+            if (row.InstanceIndex >= instances.size() || row.BlasAddress == 0)
+                continue;
+            const Rendering::GPUInstance& inst = instances[row.InstanceIndex];
+            if ((inst.flags & Rendering::kInstanceFlagShadowsOnly) != 0u)
+                continue;
+            pushInstance(row.InstanceIndex, inst, row.BlasAddress);
+        }
+
+        for (const DeformTlasRow& row : deformTlasRows)
         {
             if (row.InstanceIndex >= instances.size() || row.BlasAddress == 0)
                 continue;
@@ -993,6 +1569,11 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         refreshHash = FnvMix(refreshHash, m_InstanceScratch.data(), count * sizeof(Rendering::TlasInstanceData));
         if (!m_ExtraInstances.empty())
             refreshHash = FnvMix(refreshHash, m_ExtraInstances.data(), m_ExtraInstances.size() * sizeof(Rendering::GPUInstance));
+        if (dynamicGeometryActive)
+        {
+            ++m_DynamicDeformEpoch;
+            refreshHash = FnvMix(refreshHash, &m_DynamicDeformEpoch, sizeof(m_DynamicDeformEpoch));
+        }
         doTlasBuild = !m_TlasContentValid || refreshHash != m_BuiltInstanceHash;
 
         if (m_ExtraInstances.empty())
@@ -1039,7 +1620,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         }
     }
 
-    if (!doTlasBuild && builds.empty() && skinned.Builds.empty())
+    if (!doTlasBuild && builds.empty() && skinned.Builds.empty() && deformBuilds->empty())
         return;
 
     Rendering::BufferHandle instanceBufferHandle{};
@@ -1089,36 +1670,39 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
                    : Rendering::RenderGraph::RGAccelerationStructure{};
     frame.AddPass(
         "PathTracing.ASBuild", Rendering::PassPhase::kEarlySetup,
-        [skinnedBuilds, tlasRG](Rendering::RenderGraph::RGPassBuilder& p) {
+        [skinnedBuilds, deformBuilds, tlasRG](Rendering::RenderGraph::RGPassBuilder& p) {
             p.PreventCulling();
             if (tlasRG.IsValid())
                 p.Write(tlasRG);
             for (const auto& b : *skinnedBuilds)
                 if (b.SkinnedRG.IsValid())
                     p.Read(b.SkinnedRG, Rendering::RenderGraph::RGBufferRead::Storage);
+            for (const auto& b : *deformBuilds)
+                if (b.DeformRG.IsValid())
+                    p.Read(b.DeformRG, Rendering::RenderGraph::RGBufferRead::Storage);
         },
-        [backend, blasBuilds, skinnedBuilds, skinnedConfirm, blasConfirmToken, tlasSlot, instanceBuffer,
-         instanceCount, recordTlas, tlasExecuted](Rendering::RenderGraph::RGContext& ctx) {
+        [backend, blasBuilds, skinnedBuilds, deformBuilds, skinnedConfirm, deformConfirmToken, blasConfirmToken,
+         tlasSlot, instanceBuffer, instanceCount, recordTlas, tlasExecuted](Rendering::RenderGraph::RGContext& ctx) {
             if (!ctx.Cmd)
                 return;
             backend->RecordPreBuildBarrier(*ctx.Cmd);
-            for (const auto& b : *blasBuilds)
-                backend->RecordBlasBuild(*ctx.Cmd, b.Handle, b.Geometry);
-            if (skinnedBuilds->size() > 1)
+            if (!blasBuilds->empty())
             {
                 std::vector<Rendering::BlasBuildRequest> requests;
-                requests.reserve(skinnedBuilds->size());
-                for (const auto& b : *skinnedBuilds)
+                requests.reserve(blasBuilds->size());
+                for (const auto& b : *blasBuilds)
                     requests.push_back({b.Handle, b.Geometry, b.PreferUpdate});
                 backend->RecordBlasBuildBatch(*ctx.Cmd, requests);
             }
-            else
+            if (!skinnedBuilds->empty() || !deformBuilds->empty())
             {
+                std::vector<Rendering::BlasBuildRequest> requests;
+                requests.reserve(skinnedBuilds->size() + deformBuilds->size());
                 for (const auto& b : *skinnedBuilds)
-                {
-                    const Rendering::BlasBuildRequest req{b.Handle, b.Geometry, b.PreferUpdate};
-                    backend->RecordBlasBuildBatch(*ctx.Cmd, std::span(&req, 1));
-                }
+                    requests.push_back({b.Handle, b.Geometry, b.PreferUpdate});
+                for (const auto& b : *deformBuilds)
+                    requests.push_back({b.Handle, b.Geometry, b.PreferUpdate});
+                backend->RecordBlasBuildBatch(*ctx.Cmd, requests);
             }
             if (recordTlas)
             {
@@ -1130,6 +1714,8 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
                 blasConfirmToken->MarkExecuted();
             if (skinnedConfirm)
                 skinnedConfirm->store(true, std::memory_order_release);
+            if (deformConfirmToken)
+                deformConfirmToken->store(true, std::memory_order_release);
         });
 }
 
@@ -1440,6 +2026,20 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         skinnedGeomRowsBuf = geomRowFallback.Buffer;
         skinnedGeomRowsOffset = geomRowFallback.Offset;
         skinnedGeomRowsBytes = sizeof(DummySkinnedGeomRowGPU);
+    }
+
+    Rendering::BufferHandle skinnedPrevAddrBuf = m_TickSkinnedPrevAddrBuffer;
+    uint64_t skinnedPrevAddrOffset = m_TickSkinnedPrevAddrOffset;
+    uint64_t skinnedPrevAddrBytes = m_TickSkinnedPrevAddrBytes;
+    if (!skinnedPrevAddrBuf.IsValid() || skinnedPrevAddrBytes < sizeof(uint64_t))
+    {
+        auto prevAddrFallback = frame.AllocUpload<uint64_t>();
+        if (!prevAddrFallback.Valid())
+            return sourceHdr;
+        *prevAddrFallback.Ptr = 0ull;
+        skinnedPrevAddrBuf = prevAddrFallback.Buffer;
+        skinnedPrevAddrOffset = prevAddrFallback.Offset;
+        skinnedPrevAddrBytes = sizeof(uint64_t);
     }
 
     const uint32_t matFlagCount = static_cast<uint32_t>(m_MaterialFlags.size());
@@ -1886,6 +2486,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     commonArgs.SkinnedGeomRowsBuf = skinnedGeomRowsBuf;
     commonArgs.SkinnedGeomRowsOffset = skinnedGeomRowsOffset;
     commonArgs.SkinnedGeomRowsBytes = skinnedGeomRowsBytes;
+    commonArgs.SkinnedPrevAddrBuf = skinnedPrevAddrBuf;
+    commonArgs.SkinnedPrevAddrOffset = skinnedPrevAddrOffset;
+    commonArgs.SkinnedPrevAddrBytes = skinnedPrevAddrBytes;
     commonArgs.BindlessSet = bindlessSet;
     commonArgs.Exposure = exposure;
     commonArgs.GpuInstanceBuf = gpuInstanceBuffer;

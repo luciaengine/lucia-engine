@@ -90,8 +90,11 @@ DDGISkinnedGeometry::~DDGISkinnedGeometry()
     {
         if (backend && entry.Blas.IsValid())
             backend->DestroyBlas(entry.Blas);
-        if (m_Device && entry.SkinnedPositions.IsValid())
-            m_Device->DestroyBuffer(entry.SkinnedPositions);
+        for (Rendering::BufferHandle& posedBuf : entry.SkinnedPositions)
+        {
+            if (m_Device && posedBuf.IsValid())
+                m_Device->DestroyBuffer(posedBuf);
+        }
     }
     for (const RetiredBuffer& r : m_RetiredBuffers)
         if (m_Device && r.Buffer.IsValid())
@@ -172,20 +175,26 @@ void DDGISkinnedGeometry::RetireEntry(Entry& entry)
             m_SceneAS ? m_SceneAS->GetBackend() : nullptr;
         backend && entry.Blas.IsValid())
         backend->DestroyBlas(entry.Blas);  // backend defers past frames in flight
-    if (entry.SkinnedPositions.IsValid())
-        m_RetiredBuffers.push_back(RetiredBuffer{entry.SkinnedPositions, m_TickClock});
+    for (uint32_t s = 0; s < 2u; ++s)
+    {
+        if (entry.SkinnedPositions[s].IsValid())
+            m_RetiredBuffers.push_back(RetiredBuffer{entry.SkinnedPositions[s], m_TickClock});
+        entry.SkinnedPositions[s] = {};
+        entry.SkinnedPositionsAddress[s] = 0;
+    }
     entry.Blas = {};
-    entry.SkinnedPositions = {};
 }
 
 bool DDGISkinnedGeometry::TryGetPosedBuffer(uint32_t runtimeId, uint32_t meshIndex,
                                             uint32_t expectedVertexCount, PosedBuffer& out) const
 {
     const auto it = m_Entries.find(EntryKey(runtimeId, meshIndex));
-    if (it == m_Entries.end() || !it->second.SkinnedPositions.IsValid() ||
-        it->second.VertexCount != expectedVertexCount || !it->second.PosedRG.IsValid())
+    if (it == m_Entries.end())
         return false;
-    out.Buffer = it->second.SkinnedPositions;
+    const Rendering::BufferHandle activeBuf = it->second.SkinnedPositions[it->second.ActiveSlot & 1u];
+    if (!activeBuf.IsValid() || it->second.VertexCount != expectedVertexCount || !it->second.PosedRG.IsValid())
+        return false;
+    out.Buffer = activeBuf;
     out.RG = it->second.PosedRG;
     out.Bytes = static_cast<uint64_t>(it->second.VertexCount) * kSkinnedVertexStrideBytes;
     return true;
@@ -317,7 +326,7 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
         auto itEntry = m_Entries.find(key);
         if (itEntry != m_Entries.end() &&
             (itEntry->second.VertexCount != info.VertexCount ||
-             itEntry->second.UploadSequence != info.UploadSequence ||
+             itEntry->second.CoreStrideBytes != info.CoreStrideBytes ||
              itEntry->second.Geometry.IndexAddress != info.IndexAddress ||
              itEntry->second.Geometry.FirstIndex != info.FirstIndex ||
              itEntry->second.Geometry.IndexCount != info.IndexCount ||
@@ -343,8 +352,10 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
             }
             Entry fresh;
             fresh.VertexCount = info.VertexCount;
+            fresh.CoreStrideBytes = info.CoreStrideBytes;
             fresh.UploadSequence = info.UploadSequence;
             fresh.HasUv0 = info.Uv0OffsetFloats != 0xFFFFFFFFu;
+            fresh.HasNormal = info.NormalOffsetFloats != 0xFFFFFFFFu;
 
             Rendering::BufferDesc bd{};
             bd.size = static_cast<uint64_t>(info.VertexCount) * kSkinnedVertexStrideBytes;
@@ -352,12 +363,31 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
                                              Rendering::BufferUsage::AccelerationStructureBuildInput |
                                              Rendering::BufferUsage::ShaderDeviceAddress);
             bd.debugName = "DDGI.SkinnedPositions";
-            fresh.SkinnedPositions = m_Device->CreateBuffer(bd);
-            if (!fresh.SkinnedPositions.IsValid())
+            bool allocOk = true;
+            for (uint32_t s = 0; s < 2u; ++s)
+            {
+                fresh.SkinnedPositions[s] = m_Device->CreateBuffer(bd);
+                if (!fresh.SkinnedPositions[s].IsValid())
+                {
+                    allocOk = false;
+                    break;
+                }
+                fresh.SkinnedPositionsAddress[s] = m_Device->GetBufferDeviceAddress(fresh.SkinnedPositions[s]);
+                if (fresh.SkinnedPositionsAddress[s] == 0)
+                {
+                    allocOk = false;
+                    break;
+                }
+            }
+            if (!allocOk)
+            {
+                for (Rendering::BufferHandle b : fresh.SkinnedPositions)
+                    if (b.IsValid())
+                        m_RetiredBuffers.push_back(RetiredBuffer{b, m_TickClock});
                 continue;
-            fresh.SkinnedPositionsAddress = m_Device->GetBufferDeviceAddress(fresh.SkinnedPositions);
+            }
 
-            fresh.Geometry.VertexAddress = fresh.SkinnedPositionsAddress;
+            fresh.Geometry.VertexAddress = fresh.SkinnedPositionsAddress[0];
             fresh.Geometry.VertexStrideBytes = kSkinnedVertexStrideBytes;
             fresh.Geometry.FirstVertex = 0;  // dense output; index values stay mesh-local
             fresh.Geometry.MaxVertex = info.VertexCount - 1u;
@@ -369,7 +399,9 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
                 "GE_DDGI_SKINNED_REFIT", true);
             if (fresh.Geometry.VertexAddress == 0 || fresh.Geometry.IndexAddress == 0)
             {
-                m_RetiredBuffers.push_back(RetiredBuffer{fresh.SkinnedPositions, m_TickClock});
+                for (Rendering::BufferHandle b : fresh.SkinnedPositions)
+                    if (b.IsValid())
+                        m_RetiredBuffers.push_back(RetiredBuffer{b, m_TickClock});
                 continue;
             }
             if (hardwareLane)
@@ -377,7 +409,9 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
                 fresh.Blas = backend->CreateBlas(fresh.Geometry);
                 if (!fresh.Blas.IsValid())
                 {
-                    m_RetiredBuffers.push_back(RetiredBuffer{fresh.SkinnedPositions, m_TickClock});
+                    for (Rendering::BufferHandle b : fresh.SkinnedPositions)
+                        if (b.IsValid())
+                            m_RetiredBuffers.push_back(RetiredBuffer{b, m_TickClock});
                     continue;
                 }
                 fresh.BlasAddress = backend->GetBlasDeviceAddress(fresh.Blas);
@@ -385,7 +419,18 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
             itEntry = m_Entries.emplace(key, std::move(fresh)).first;
         }
         Entry& entry = itEntry->second;
+        entry.UploadSequence = info.UploadSequence;
         entry.LastSeenTick = m_TickClock;
+
+        if (firstTouch)
+        {
+            if (entry.Ready || entry.HasPrevPose)
+            {
+                entry.ActiveSlot ^= 1u;
+                entry.HasPrevPose = true;
+            }
+            entry.Geometry.VertexAddress = entry.SkinnedPositionsAddress[entry.ActiveSlot];
+        }
 
         if (hardwareLane && entry.Ready)
             result.TlasRows.push_back(SkinnedTlasRow{i, entry.BlasAddress});
@@ -423,27 +468,36 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
         auto mapAlloc = frame.AllocUpload(mapBytes, 4);
         auto rowsAlloc =
             frame.AllocUpload(result.TlasRows.size() * sizeof(SkinnedGeomRowGPU), 16);
-        if (mapAlloc.Valid() && rowsAlloc.Valid())
+        auto prevAddrAlloc =
+            frame.AllocUpload(result.TlasRows.size() * sizeof(uint64_t), 8);
+        if (mapAlloc.Valid() && rowsAlloc.Valid() && prevAddrAlloc.Valid())
         {
             auto* map = static_cast<uint32_t*>(mapAlloc.Ptr);
             std::fill(map, map + instances.size(), 0xFFFFFFFFu);
             auto* rows = static_cast<SkinnedGeomRowGPU*>(rowsAlloc.Ptr);
+            auto* prevAddrs = static_cast<uint64_t*>(prevAddrAlloc.Ptr);
             for (size_t r = 0; r < result.TlasRows.size(); ++r)
             {
-                const SkinnedTlasRow& tlasRow = result.TlasRows[r];
+                SkinnedTlasRow& tlasRow = result.TlasRows[r];
                 const Rendering::GPUInstance& rowInst = instances[tlasRow.InstanceIndex];
                 const uint64_t key = EntryKey(
                     rowInst.skinPaletteOffset != 0u ? rowInst.runtimeId : 0u, rowInst.meshIndex);
                 const Entry& entry = m_Entries.at(key);
+                const uint32_t curSlot = entry.ActiveSlot & 1u;
+                const uint32_t prevSlot = entry.HasPrevPose ? (curSlot ^ 1u) : curSlot;
                 SkinnedGeomRowGPU row;
-                row.VertexAddress = entry.SkinnedPositionsAddress;
+                row.VertexAddress = entry.SkinnedPositionsAddress[curSlot];
                 row.IndexAddress = entry.Geometry.IndexAddress;
                 row.VertexStrideBytes = entry.Geometry.VertexStrideBytes;
                 row.FirstVertex = 0;
                 row.FirstIndex = entry.Geometry.FirstIndex;
                 row.IndexKind = static_cast<uint32_t>(entry.Geometry.IndexKind);
                 row.UV0OffsetBytes = entry.HasUv0 ? kSkinnedUv0OffsetBytes : 0xFFFFFFFFu;
+                row.NormalOffsetBytes = entry.HasNormal ? 12u : 0xFFFFFFFFu;
+                tlasRow.GeomRow = row;
+                tlasRow.PrevVertexAddress = entry.SkinnedPositionsAddress[prevSlot];
                 rows[r] = row;
+                prevAddrs[r] = tlasRow.PrevVertexAddress;
                 map[tlasRow.InstanceIndex] = static_cast<uint32_t>(r);
             }
             result.RowMapBuffer = mapAlloc.Buffer;
@@ -452,6 +506,9 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
             result.GeomRowsBuffer = rowsAlloc.Buffer;
             result.GeomRowsOffset = rowsAlloc.Offset;
             result.GeomRowsBytes = result.TlasRows.size() * sizeof(SkinnedGeomRowGPU);
+            result.PrevVertexAddrBuffer = prevAddrAlloc.Buffer;
+            result.PrevVertexAddrOffset = prevAddrAlloc.Offset;
+            result.PrevVertexAddrBytes = result.TlasRows.size() * sizeof(uint64_t);
         }
         else
         {
@@ -516,15 +573,15 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
         d.Joints1Bytes = info.HasSecondInfluence ? vertEnd * 8u : d.JointsBytes;
         d.Weights1VB = info.HasSecondInfluence ? info.Weights1VB : info.WeightsVB;
         d.Weights1Bytes = info.HasSecondInfluence ? vertEnd * 16u : d.WeightsBytes;
-        d.Out = t.E->SkinnedPositions;
+        const Rendering::BufferHandle activeOutBuf = t.E->SkinnedPositions[t.E->ActiveSlot & 1u];
+        d.Out = activeOutBuf;
         d.OutBytes = static_cast<uint64_t>(t.E->VertexCount) * kSkinnedVertexStrideBytes;
         d.Palette = paletteBuffer;
         d.PaletteBytes = paletteBytes;
         d.Groups = (info.VertexCount + kSkinGroupSize - 1u) / kSkinGroupSize;
         dispatches->push_back(d);
 
-        t.OutRG = frame.ImportExternalBuffer("DDGI.SkinnedPositions", t.E->SkinnedPositions,
-                                             d.OutBytes);
+        t.OutRG = frame.ImportExternalBuffer("DDGI.SkinnedPositions", activeOutBuf, d.OutBytes);
         t.E->PosedRG = t.OutRG;
         outHandles.push_back(t.OutRG);
     }
@@ -569,7 +626,7 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
                 wd.AddStorageBuffer("WeightsStream", d.WeightsVB, 0, d.WeightsBytes);
                 wd.AddStorageBuffer("Joints1Stream", d.Joints1VB, 0, d.Joints1Bytes);
                 wd.AddStorageBuffer("Weights1Stream", d.Weights1VB, 0, d.Weights1Bytes);
-                wd.AddStorageBuffer("BonePaletteAtlasSSBO", d.Palette, 0, d.PaletteBytes);
+                wd.AddStorageBuffer("BonePaletteAtlas", d.Palette, 0, d.PaletteBytes);
                 wd.AddStorageBuffer("SkinnedPositions", d.Out, 0, d.OutBytes);
                 wd.Flush();
                 cl->BindDescriptorSet(0, ds, pipe);
