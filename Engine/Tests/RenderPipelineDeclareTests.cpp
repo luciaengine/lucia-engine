@@ -41136,9 +41136,15 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
     if (!LoadShaderPkg("Shaders/vrs_generate.shaderpkg", device->PreferredShaderSource(), pkg, &pkgError))
         GTEST_SKIP() << "vrs_generate shader package not staged: " << pkgError;
 
-    constexpr uint32_t kWidth = 64u;
-    constexpr uint32_t kHeight = 64u;
-    constexpr uint32_t kTile = 16u;
+    // Keep four tiles per axis at the attachment granularity selected by the device.
+    const auto& caps = device->GetCapabilities();
+    const uint32_t tileWidth = caps.vrsTileWidth ? caps.vrsTileWidth : 16u;
+    const uint32_t tileHeight = caps.vrsTileHeight ? caps.vrsTileHeight : 16u;
+    const uint32_t kWidth = 4u * tileWidth;
+    const uint32_t kHeight = 4u * tileHeight;
+    // The generator samples at most 16 points per axis.
+    const uint32_t strideX = (tileWidth + 15u) / 16u;
+    const uint32_t strideY = (tileHeight + 15u) / 16u;
     std::vector<uint8_t> rgba(static_cast<size_t>(kWidth) * kHeight * 4u, 0u);
     auto setPixel = [&](uint32_t x, uint32_t y, uint8_t v)
     {
@@ -41153,8 +41159,8 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
     {
         for (uint32_t x = 0u; x < kWidth; ++x)
         {
-            const uint32_t tx = x / kTile;
-            const uint32_t ty = y / kTile;
+            const uint32_t tx = x / tileWidth;
+            const uint32_t ty = y / tileHeight;
             uint8_t val = 128u;
             if (ty == 0u)
             {
@@ -41166,17 +41172,17 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
                 else if (tx == 1u)
                 {
                     // Horizontal stripes (varies vertically, constant horizontally) -> 2x1
-                    val = (y & 1u) ? 230u : 26u;
+                    val = ((y / strideY) & 1u) ? 230u : 26u;
                 }
                 else if (tx == 2u)
                 {
                     // Vertical stripes (varies horizontally, constant vertically) -> 1x2
-                    val = (x & 1u) ? 230u : 26u;
+                    val = ((x / strideX) & 1u) ? 230u : 26u;
                 }
                 else
                 {
                     // Checkerboard (high contrast on both axes) -> 1x1
-                    val = ((x + y) & 1u) ? 230u : 26u;
+                    val = ((x / strideX + y / strideY) & 1u) ? 230u : 26u;
                 }
             }
             setPixel(x, y, val);
@@ -41212,8 +41218,8 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
         VariableRateShadingSettings settings{};
         settings.Enabled = true;
         settings.VarianceThreshold = 0.12f;
-        settings.TileWidth = kTile;
-        settings.TileHeight = kTile;
+        settings.TileWidth = tileWidth;
+        settings.TileHeight = tileHeight;
 
         FramePools pools(device);
         RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
