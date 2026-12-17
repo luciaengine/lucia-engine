@@ -22,7 +22,8 @@ class ShaderSourceAssetParser final : public AssetParser
 
     // Emits a ShaderInclude edge per #include directive, to the file the shader compiler includes
     // (Rendering::ResolveShaderIncludes), and an Other edge per GUID or asset path in the text.
-    // An include in the engine's shader tree gets no edge: the export ships that tree whole.
+    // An include in the editor mount's Shaders tree gets no edge: the export ships that tree whole.
+    // Project shader includes get an edge, including those under a project mount's Shaders directory.
     bool ExtractDependencies(const GUID& referrer,
                              const AssetMetadata& metadata,
                              DepEdgeSink& sink) const override;
