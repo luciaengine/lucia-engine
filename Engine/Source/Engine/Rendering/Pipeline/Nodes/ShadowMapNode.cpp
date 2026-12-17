@@ -16,6 +16,7 @@
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Materials/MaterialHelper.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <bit>
@@ -398,7 +399,20 @@ void ShadowMapNode::Declare(RenderPipelineInstance& /*instance*/,
     auto& feature = ctx.Services.EnsureFeature<ShadowMapRenderFeature>();
     auto& virtualShadows = ctx.Services.EnsureFeature<VirtualShadowRenderFeature>();
     virtualShadows.Initialize(device);
-    virtualShadows.Configure(m_VirtualShadows);
+    VirtualShadowOptions effectiveVsm = m_VirtualShadows;
+    switch (::GameEngine::Rendering::Passes::GetVirtualShadowsMode())
+    {
+    case ::GameEngine::Rendering::Passes::VirtualShadowsMode::On:
+        effectiveVsm.Enabled = true;
+        break;
+    case ::GameEngine::Rendering::Passes::VirtualShadowsMode::Off:
+        effectiveVsm.Enabled = false;
+        break;
+    case ::GameEngine::Rendering::Passes::VirtualShadowsMode::Auto:
+    default:
+        break;
+    }
+    virtualShadows.Configure(effectiveVsm);
     CascadedShadowConfig config{};
     config.NumCascades = m_NumCascades;
     config.Resolution = m_Resolution;

@@ -125,6 +125,17 @@ enum class VolumetricFroxelLightingMode : uint8_t
 VolumetricFroxelLightingMode GetVolumetricFroxelLightingMode();
 void SetVolumetricFroxelLightingMode(VolumetricFroxelLightingMode mode);
 
+/// Process-wide Virtual Shadow Maps override (overridable via GE_VSM_MODE=auto|on|off).
+enum class VirtualShadowsMode : uint8_t
+{
+    Auto = 0,
+    On = 1,
+    Off = 2,
+};
+
+VirtualShadowsMode GetVirtualShadowsMode();
+void SetVirtualShadowsMode(VirtualShadowsMode mode);
+
 /// True when any active next-gen pass requires the reconstructed world G-buffer slices.
 bool IsAnyNextGenGBufferConsumerActive();
 

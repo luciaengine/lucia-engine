@@ -1,5 +1,6 @@
 #include "Engine/Rendering/AdaptiveVoxelOitFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
+#include "Engine/Rendering/LightBvh.h"
 #include "Engine/Rendering/Pipeline/Features/HairRenderFeature.h"
 #include "Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.h"
@@ -8,11 +9,15 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RestirDirectLighting.h"
+#include "Engine/Rendering/RestirDirectLightingFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
 #include "Engine/Rendering/TemporalSuperResolutionFeature.h"
+#include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Engine/Rendering/WorldRadianceCache.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
+#include "Rendering/Common/Utils.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -26,11 +31,15 @@
 
 #include <glm/gtc/packing.hpp>
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <vector>
 
 using namespace GameEngine;
@@ -1718,5 +1727,482 @@ TEST(NextGenRenderPassesGpuTests, ResolveViewVrsTargetsDoesNotAttachShrinkingMet
     }
 
     rs.reset();
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, MetalVrrUnwarpRestoresFullViewportDimensionsAndEdgeCoverage)
+{
+    DeviceDesc desc{};
+#ifdef PLATFORM_MACOS
+    desc.preferredAPI = GraphicsAPI::Metal;
+#else
+    desc.preferredAPI = GraphicsAPI::Vulkan;
+#endif
+    auto device = DeviceFactory::CreateDevice(desc);
+    if (!device || !device->Initialize(desc))
+        GTEST_SKIP() << "No headless GPU device available";
+    if (!device->GetCapabilities().supportsRasterizationRateMap)
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Hardware RasterizationRateMap unavailable on this device";
+    }
+
+    constexpr uint32_t kScreenW = 256u;
+    constexpr uint32_t kScreenH = 192u;
+    VariableRateShadingFeature vrsFeature;
+    VariableRateShadingSettings settings{};
+    settings.Enabled = true;
+    settings.FoveationRadius = 0.45f;
+    settings.FoveationPeripheryRate = 0.5f;
+    const IRasterizationRateMap* rateMap = vrsFeature.AcquireFoveatedRateMap(*device, kScreenW, kScreenH, settings);
+    ASSERT_NE(rateMap, nullptr);
+    ASSERT_LT(rateMap->PhysicalWidth(), kScreenW);
+    ASSERT_LT(rateMap->PhysicalHeight(), kScreenH);
+    ASSERT_TRUE(vrsFeature.EnsureUnwarpReady(*device)) << "vrr_unwarp.shaderpkg failed to load";
+
+    const uint32_t physW = rateMap->PhysicalWidth();
+    const uint32_t physH = rateMap->PhysicalHeight();
+    std::vector<glm::vec4> physColor(size_t(physW) * physH, glm::vec4(0.0f, 0.0f, 0.0f, 0.0f));
+    std::vector<float> physDepth(size_t(physW) * physH, 0.0f);
+    for (uint32_t y = physH / 3u; y < physH; ++y)
+    {
+        for (uint32_t x = 0u; x < physW; ++x)
+        {
+            physColor[size_t(y) * physW + x] = glm::vec4(0.90f, 0.40f, 0.10f, 1.0f);
+            physDepth[size_t(y) * physW + x] = 0.50f;
+        }
+    }
+    const std::vector<glm::vec4> backdrop(size_t(kScreenW) * kScreenH, glm::vec4(0.05f, 0.20f, 0.60f, 1.0f));
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 2 * 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    frame.BeginFrame(1u);
+    const auto vrrColorRg = UploadRgba16fTexture(frame, *device, "VrrPhysColor", physW, physH, physColor);
+    const auto vrrDepthRg = UploadR32fTexture(frame, *device, "VrrPhysDepth", physW, physH, physDepth);
+    const auto backdropRg = UploadRgba16fTexture(frame, *device, "VrrBackdrop", kScreenW, kScreenH, backdrop);
+
+    const auto outRg = vrsFeature.DeclareUnwarpPass(frame, *device, *rateMap, vrrColorRg, vrrDepthRg, backdropRg);
+    ASSERT_TRUE(outRg.IsValid());
+    const auto& outDesc = frame.Graph().ResourceDesc(outRg.Id);
+    EXPECT_EQ(outDesc.Width, kScreenW);
+    EXPECT_EQ(outDesc.Height, kScreenH);
+    EXPECT_NE(outDesc.Usage & static_cast<uint32_t>(TextureUsage::RenderTarget), 0u);
+
+    auto ticket = RequestTextureReadbackRG(device.get(), frame, outRg, "VrrUnwarpReadback");
+    ASSERT_NE(ticket, nullptr);
+
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rb{};
+    ASSERT_TRUE(ticket->TryGet(rb));
+    const auto pixels = UnpackRgba16fReadback(rb);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(pixels, "VrrUnwarp"));
+
+    // Outer bottom-right 5% corner must resolve unwarped world orange cleanly instead of being black.
+    const glm::vec4 cornerWorld = pixels[size_t(kScreenH - 4u) * kScreenW + (kScreenW - 4u)];
+    EXPECT_GT(cornerWorld.r, 0.80f);
+    EXPECT_LT(cornerWorld.b, 0.20f);
+
+    // Top-right uncovered sky pixel (depth == 0) must preserve backdrop sky blue.
+    const glm::vec4 topSky = pixels[size_t(2u) * kScreenW + (kScreenW - 4u)];
+    EXPECT_GT(topSky.b, 0.50f);
+    EXPECT_LT(topSky.r, 0.15f);
+
+    vrsFeature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, LightBvhReducesManyLightVarianceAndEvaluatesAreaSpecular)
+{
+    using Pipeline::Nodes::LightUploadNode;
+    constexpr uint32_t kLightCount = 256u;
+    std::vector<LightUploadNode::GPULightPacked> lights(kLightCount);
+
+    // Light 0: nearby bright one-sided rectangular area light above center
+    {
+        auto& hero = lights[0u];
+        hero.type = 4u;
+        hero.areaShape = 0u;
+        hero.castsLight = 1u;
+        hero.position[0] = 0.0f;
+        hero.position[1] = 2.0f;
+        hero.position[2] = 0.0f;
+        hero.directionWS[0] = 0.0f;
+        hero.directionWS[1] = -1.0f;
+        hero.directionWS[2] = 0.0f;
+        hero.areaRightWS[0] = 1.0f;
+        hero.areaRightWS[1] = 0.0f;
+        hero.areaRightWS[2] = 0.0f;
+        hero.areaWidth = 1.5f;
+        hero.areaHeight = 1.0f;
+        hero.range = 25.0f;
+        hero.intensity = 30.0f;
+        hero.color[0] = 1.0f;
+        hero.color[1] = 0.75f;
+        hero.color[2] = 0.45f;
+    }
+    // Lights 1..255: dim distant clutter far away
+    for (uint32_t i = 1u; i < kLightCount; ++i)
+    {
+        auto& d = lights[i];
+        d.type = 1u;
+        d.castsLight = 1u;
+        const float angle = static_cast<float>(i) * 0.6180339887f * 6.2831853f;
+        d.position[0] = std::cos(angle) * 28.0f;
+        d.position[1] = 2.5f + static_cast<float>(i % 5u);
+        d.position[2] = std::sin(angle) * 28.0f;
+        d.range = 35.0f;
+        d.intensity = 0.02f;
+        d.color[0] = 0.8f;
+        d.color[1] = 0.85f;
+        d.color[2] = 1.0f;
+    }
+
+    std::vector<RestirLightBvhNodeGPU> bvhNodes;
+    uint32_t activeCount = 0u;
+    BuildRestirLightBvh(lights, bvhNodes, &activeCount);
+    EXPECT_EQ(activeCount, kLightCount);
+    EXPECT_FALSE(bvhNodes.empty());
+
+    uint32_t rng = 0x12345678u;
+    uint32_t heroPicks = 0u;
+    for (uint32_t s = 0u; s < 256u; ++s)
+    {
+        float pdf = 0.0f;
+        const uint32_t picked =
+            SampleRestirLightBvhCpu(bvhNodes, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), rng, pdf);
+        ASSERT_LT(picked, kLightCount);
+        EXPECT_TRUE(std::isfinite(pdf) && pdf > 0.0f);
+        if (picked == 0u)
+            ++heroPicks;
+    }
+    EXPECT_GT(heroPicks, 80u) << "Light-BVH must heavily prioritize bright nearby area light over 255 dim lights";
+
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    const size_t lightBufBytes = LightUploadNode::kLightBufferHeaderBytes + kLightCount * sizeof(LightUploadNode::GPULightPacked);
+    std::vector<uint8_t> packedLights(lightBufBytes, 0u);
+    const std::array<uint32_t, 4> lightHeader = {kLightCount, 0u, 0u, 0u};
+    std::memcpy(packedLights.data(), lightHeader.data(), LightUploadNode::kLightBufferHeaderBytes);
+    std::memcpy(packedLights.data() + LightUploadNode::kLightBufferHeaderBytes, lights.data(),
+                kLightCount * sizeof(LightUploadNode::GPULightPacked));
+
+    BufferDesc lightBufDesc{};
+    lightBufDesc.size = lightBufBytes;
+    lightBufDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    lightBufDesc.memoryUsage = BufferMemoryUsage::Upload;
+    lightBufDesc.debugName = "LightBvhTest.Lights";
+    const BufferHandle lightGpuBuf = device->CreateBuffer(lightBufDesc);
+    ASSERT_TRUE(lightGpuBuf.IsValid());
+    device->UpdateBuffer(lightGpuBuf, 0u, lightBufBytes, packedLights.data());
+
+    std::vector<glm::vec4> worldPos(size_t(kSize) * kSize);
+    const std::vector<glm::vec4> normRough(size_t(kSize) * kSize, glm::vec4(0.0f, 1.0f, 0.0f, 0.35f));
+    const std::vector<glm::vec4> albedoMet(size_t(kSize) * kSize, glm::vec4(0.75f, 0.75f, 0.75f, 0.20f));
+    const glm::vec3 camPosRel(0.0f, 2.0f, -2.0f);
+    double gtSumLuma = 0.0;
+    for (uint32_t y = 0u; y < kSize; ++y)
+    {
+        for (uint32_t x = 0u; x < kSize; ++x)
+        {
+            const float px = (static_cast<float>(x) - 16.0f) * 0.08f;
+            const float pz = (static_cast<float>(y) - 16.0f) * 0.08f;
+            worldPos[size_t(y) * kSize + x] = glm::vec4(px, 0.0f, pz, 5.0f);
+            const auto gt = RestirBruteForceDirectRadiancePbr(
+                {px, 0.0f, pz}, {0.0f, 1.0f, 0.0f}, {camPosRel.x, camPosRel.y, camPosRel.z},
+                {0.75f, 0.75f, 0.75f}, 0.20f, 0.35f, true, lights);
+            gtSumLuma += 0.2126 * gt[0] + 0.7152 * gt[1] + 0.0722 * gt[2];
+        }
+    }
+    const double gtMeanLuma = gtSumLuma / double(kSize * kSize);
+
+    RestirDirectLightingFeature restirFeature;
+    auto runSingleFrame = [&](bool withBvh) -> std::pair<double, double>
+    {
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 2 * 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(withBvh ? 2u : 1u);
+
+        RestirDiInputs in{};
+        in.Width = kSize;
+        in.Height = kSize;
+        in.WorldPosDepth = UploadRgba32fTexture(frame, *device, "BvhWD", kSize, kSize, worldPos);
+        in.NormalRoughness = UploadRgba16fTexture(frame, *device, "BvhNR", kSize, kSize, normRough);
+        in.AlbedoMetallic = UploadRgba16fTexture(frame, *device, "BvhAM", kSize, kSize, albedoMet);
+        in.LightBuffer = frame.ImportExternalBuffer("BvhLights", lightGpuBuf, lightBufBytes);
+        in.LightBufferBytes = lightBufBytes;
+        if (withBvh)
+            in.LightBvhBuffer = restirFeature.UploadLightBvh(frame, bvhNodes, activeCount, &in.LightBvhBufferBytes);
+
+        RestirDiSettings settings{};
+        settings.Enabled = true;
+        settings.CandidateCount = 4u;
+        settings.EnableTemporalReuse = false;
+        settings.EnableSpatialReuse = false;
+        settings.EnableDenoise = false;
+        settings.EnablePbrSpecular = true;
+        settings.CameraPosRel = camPosRel;
+        settings.FrameIndex = withBvh ? 2u : 1u;
+
+        const RestirDiOutputs out = restirFeature.DeclarePasses(frame, *device, in, settings);
+        EXPECT_TRUE(out.DirectLighting.IsValid());
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, out.DirectLighting, "BvhReadback");
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+
+        ViewReadbackResult rb{};
+        EXPECT_TRUE(ticket && ticket->TryGet(rb));
+        const auto pixels = UnpackRgba16fReadback(rb);
+        double sum = 0.0;
+        std::vector<double> lumas;
+        lumas.reserve(pixels.size());
+        for (const glm::vec4& p : pixels)
+        {
+            const double l = 0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b;
+            sum += l;
+            lumas.push_back(l);
+        }
+        const double mean = sum / double(lumas.size());
+        double relErrSq = 0.0;
+        for (double l : lumas)
+        {
+            const double d = l - mean;
+            relErrSq += d * d;
+        }
+        return {mean, relErrSq / double(lumas.size())};
+    };
+
+    const auto [uniformMean, uniformVar] = runSingleFrame(false);
+    const auto [bvhMean, bvhVar] = runSingleFrame(true);
+    EXPECT_NEAR(bvhMean, gtMeanLuma, gtMeanLuma * 0.20)
+        << "Light-BVH + PBR/Area ReSTIR DI must converge accurately to CPU Area+GGX ground truth";
+    EXPECT_LT(bvhVar, uniformVar * 0.5 + 1e-4)
+        << "4-candidate Light-BVH sampling must substantially lower variance over 256 lights compared to uniform sampling (uniformMean="
+        << uniformMean << ", uniformVar=" << uniformVar << ", bvhVar=" << bvhVar << ")";
+
+    restirFeature.OnDeviceRebuilt(nullptr);
+    device->DestroyBuffer(lightGpuBuf);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, RestirTemporalHistoryPersistsAcrossFramesInLiveFeature)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    using Pipeline::Nodes::LightUploadNode;
+    LightUploadNode::GPULightPacked light{};
+    light.type = 1u;
+    light.castsLight = 1u;
+    light.position[0] = 0.0f;
+    light.position[1] = 2.0f;
+    light.position[2] = 0.0f;
+    light.range = 15.0f;
+    light.intensity = 12.0f;
+    light.color[0] = 1.0f;
+    light.color[1] = 1.0f;
+    light.color[2] = 1.0f;
+
+    const size_t lightBufBytes = LightUploadNode::kLightBufferHeaderBytes + sizeof(LightUploadNode::GPULightPacked);
+    std::vector<uint8_t> packedLights(lightBufBytes, 0u);
+    const std::array<uint32_t, 4> lightHeader = {1u, 0u, 0u, 0u};
+    std::memcpy(packedLights.data(), lightHeader.data(), LightUploadNode::kLightBufferHeaderBytes);
+    std::memcpy(packedLights.data() + LightUploadNode::kLightBufferHeaderBytes, &light, sizeof(light));
+
+    BufferDesc lightBufDesc{};
+    lightBufDesc.size = lightBufBytes;
+    lightBufDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    lightBufDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle lightGpuBuf = device->CreateBuffer(lightBufDesc);
+    ASSERT_TRUE(lightGpuBuf.IsValid());
+    device->UpdateBuffer(lightGpuBuf, 0u, lightBufBytes, packedLights.data());
+
+    constexpr uint32_t kSize = 16u;
+    const std::vector<float> depth(size_t(kSize) * kSize, 0.5f);
+    const std::vector<glm::vec4> normRough(size_t(kSize) * kSize, glm::vec4(0.0f, 1.0f, 0.0f, 0.5f));
+    const std::vector<glm::vec4> albedoMet(size_t(kSize) * kSize, glm::vec4(0.8f, 0.8f, 0.8f, 0.0f));
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 2.0f, -4.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+    const glm::mat4 invViewProj = Mathematics::Inverse(proj * view).GetGLM();
+
+    constexpr size_t kResBytes = size_t(kSize) * kSize * sizeof(RestirReservoir);
+    BufferDesc rbDesc{};
+    rbDesc.size = kResBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(rbBuf.IsValid());
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 2 * 1024 * 1024);
+    RestirDirectLightingFeature feature;
+    constexpr Rendering::ViewId kViewId = 42u;
+
+    for (uint32_t frameIdx = 0u; frameIdx < 2u; ++frameIdx)
+    {
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(frameIdx + 1u);
+
+        RestirDiInputs in{};
+        in.Width = kSize;
+        in.Height = kSize;
+        in.Depth = UploadR32fTexture(frame, *device, "HistDepth", kSize, kSize, depth);
+        in.NormalRoughness = UploadRgba16fTexture(frame, *device, "HistNR", kSize, kSize, normRough);
+        in.AlbedoMetallic = UploadRgba16fTexture(frame, *device, "HistAM", kSize, kSize, albedoMet);
+        in.LightBuffer = frame.ImportExternalBuffer("HistLights", lightGpuBuf, lightBufBytes);
+        in.LightBufferBytes = lightBufBytes;
+
+        RestirDiSettings s{};
+        s.Enabled = true;
+        s.CandidateCount = 8u;
+        s.EnableTemporalReuse = true;
+        s.EnableSpatialReuse = false;
+        s.EnableDenoise = false;
+        s.EnablePbrSpecular = true;
+        s.InvViewProj = invViewProj;
+        s.PrevInvViewProj = invViewProj;
+        s.CameraPosRel = glm::vec3(0.0f, 2.0f, -4.0f);
+        s.PrevCameraPosRel = s.CameraPosRel;
+        s.FrameIndex = frameIdx;
+
+        const RestirDiOutputs out = feature.DeclarePassesWithViewHistory(frame, *device, kViewId, in, s);
+        ASSERT_TRUE(out.DirectLighting.IsValid());
+        ASSERT_TRUE(out.Reservoirs.IsValid());
+        frame.MarkOutput(out.DirectLighting);
+
+        if (frameIdx == 1u)
+        {
+            const auto rbRg = frame.ImportExternalBuffer("HistResReadback", rbBuf, kResBytes);
+            frame.AddPass(
+                "HistResCopy", PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& b)
+                {
+                    b.Read(out.Reservoirs, RenderGraph::RGBufferRead::CopySrc);
+                    b.Write(rbRg, RenderGraph::RGBufferWrite::CopyDst);
+                },
+                [src = out.Reservoirs, rbRg](RenderGraph::RGContext& ctx)
+                {
+                    ctx.Cmd->CopyBuffer(ctx.GetBuffer(src), ctx.GetBuffer(rbRg), kResBytes, 0u, 0u);
+                });
+            frame.MarkOutput(rbRg);
+        }
+
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    const auto* resPtr = static_cast<const RestirReservoir*>(device->MapBuffer(rbBuf));
+    ASSERT_NE(resPtr, nullptr);
+    const RestirReservoir center = resPtr[size_t(kSize / 2u) * kSize + (kSize / 2u)];
+    device->UnmapBuffer(rbBuf);
+
+    EXPECT_EQ(center.SampleCountM, 16u)
+        << "Second frame via DeclarePassesWithViewHistory must accumulate previous frame's M (8 + 8 = 16)";
+    EXPECT_GT(center.UnbiasedWeightW, 0.0f);
+
+    feature.OnViewReleased(kViewId);
+    feature.OnDeviceRebuilt(nullptr);
+    device->DestroyBuffer(rbBuf);
+    device->DestroyBuffer(lightGpuBuf);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, ClusterLodForwardPlusWiringAndVsmRuntimeOverride)
+{
+    std::string rgJson;
+    for (const std::filesystem::path& candidate : {
+             std::filesystem::path(ENGINE_TEST_BUILD_DIR) /
+                 "bin/DebugFast/Apps/Editor/Editor.app/Contents/Resources/Assets/RenderPipelines/ForwardPlus.rendergraph",
+             std::filesystem::path(ENGINE_TEST_BUILD_DIR).parent_path().parent_path() /
+                 "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph",
+         })
+    {
+        std::ifstream in(candidate);
+        if (in.is_open())
+        {
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            rgJson = ss.str();
+            break;
+        }
+    }
+    ASSERT_FALSE(rgJson.empty()) << "Failed to locate ForwardPlus.rendergraph";
+
+    const nlohmann::json root = nlohmann::json::parse(rgJson);
+    ASSERT_TRUE(root.contains("passes") && root["passes"].is_array());
+    bool foundSw = false;
+    bool foundVis = false;
+    for (const auto& pass : root["passes"])
+    {
+        if (pass.value("id", "") == "ClusterLODSoftwareRaster")
+        {
+            foundSw = true;
+            EXPECT_EQ(pass.value("viewOut", ""), "ClusterLODView");
+            EXPECT_EQ(pass.value("instancesOut", ""), "ClusterLODInstances");
+            EXPECT_EQ(pass.value("clustersOut", ""), "ClusterLODClusters");
+            EXPECT_EQ(pass.value("candidatesOut", ""), "ClusterLODCandidates");
+            EXPECT_EQ(pass.value("verticesOut", ""), "ClusterLODVertices");
+            EXPECT_EQ(pass.value("indicesOut", ""), "ClusterLODIndices");
+            EXPECT_EQ(pass.value("materialsOut", ""), "ClusterLODMaterials");
+            EXPECT_EQ(pass.value("cullStateOut", ""), "ClusterLODCullState");
+        }
+        else if (pass.value("id", "") == "ClusterLODVisPipeline")
+        {
+            foundVis = true;
+            EXPECT_EQ(pass.value("cullState", ""), "ClusterLODCullState");
+        }
+    }
+    EXPECT_TRUE(foundSw);
+    EXPECT_TRUE(foundVis);
+
+    const auto prevVsm = Passes::GetVirtualShadowsMode();
+    Passes::SetVirtualShadowsMode(Passes::VirtualShadowsMode::On);
+    EXPECT_EQ(Passes::GetVirtualShadowsMode(), Passes::VirtualShadowsMode::On);
+    Passes::SetVirtualShadowsMode(Passes::VirtualShadowsMode::Off);
+    EXPECT_EQ(Passes::GetVirtualShadowsMode(), Passes::VirtualShadowsMode::Off);
+    Passes::SetVirtualShadowsMode(prevVsm);
+
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    ClusterLODVisPipelineFeature visFeature;
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(1u);
+
+    constexpr uint32_t kSize = 16u;
+    const std::vector<glm::vec4> color(size_t(kSize) * kSize, glm::vec4(0.25f, 0.25f, 0.25f, 1.0f));
+    const std::vector<float> depth(size_t(kSize) * kSize, 0.5f);
+    const auto sceneCol = UploadRgba16fTexture(frame, *device, "ClodSceneCol", kSize, kSize, color);
+    const auto sceneDep = UploadR32fTexture(frame, *device, "ClodSceneDep", kSize, kSize, depth);
+    const auto clodCol = UploadRgba16fTexture(frame, *device, "ClodShadedCol", kSize, kSize, color);
+    const auto clodDep = UploadR32fTexture(frame, *device, "ClodShadedDep", kSize, kSize, depth);
+
+    const ClusterLODVisCompositeOutputs comp =
+        visFeature.DeclareCompositePass(frame, *device, sceneCol, sceneDep, clodCol, clodDep, kSize, kSize);
+    ASSERT_TRUE(comp.CompositeColor.IsValid());
+    const auto& compDesc = frame.Graph().ResourceDesc(comp.CompositeColor.Id);
+    EXPECT_NE(compDesc.Usage & static_cast<uint32_t>(TextureUsage::RenderTarget), 0u);
+
+    visFeature.OnDeviceRebuilt(nullptr);
     device->Shutdown();
 }

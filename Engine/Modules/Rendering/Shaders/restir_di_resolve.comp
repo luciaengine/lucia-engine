@@ -78,7 +78,13 @@ void main()
                 uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x,
                 uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         }
-        const vec3 contrib = GE_RestirEvalLight(uLights.lights[r.lightIndex], wd.xyz, curN, am.rgb, am.a);
+        const vec3 contrib = GE_RestirEvalLightPbr(
+            uLights.lights[r.lightIndex], wd.xyz, curN,
+            (dot(uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - wd.xyz,
+                 uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - wd.xyz) > 1e-6)
+                ? normalize(uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - wd.xyz)
+                : curN,
+            am.rgb, am.a, clamp(nr.w, 0.04, 1.0), (pc._pad0 & 1u) != 0u);
         radiance = contrib * (r.unbiasedWeightW * vis);
     }
 

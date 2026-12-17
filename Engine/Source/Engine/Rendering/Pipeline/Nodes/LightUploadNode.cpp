@@ -91,20 +91,33 @@ LightUploadNode::GPULightPacked LightUploadNode::PackLight(const ExtractedLight&
     return p;
 }
 
+void LightUploadNode::CollectPackedLights(std::span<const ExtractedLight> lights,
+                                          const Rendering::CameraData& camera,
+                                          std::span<const int32_t> shadowSlotOfCluster,
+                                          std::vector<GPULightPacked>& outPacked)
+{
+    outPacked.clear();
+    uint32_t writeIdx = 0;
+    for (const auto& in : lights)
+    {
+        if (!IsBufferedLight(in))
+            continue;
+        if (writeIdx >= kMaxBufferedLights)
+            break;
+        const int32_t shadowSlot = writeIdx < shadowSlotOfCluster.size() ? shadowSlotOfCluster[writeIdx] : -1;
+        outPacked.push_back(PackLight(in, camera, shadowSlot));
+        ++writeIdx;
+    }
+}
+
 LightUploadNode::LightBufferUpload LightUploadNode::UploadLightBuffer(Rendering::RenderGraph::RGFrame& frame,
                                                                      std::span<const ExtractedLight> lights,
                                                                      const Rendering::CameraData& camera,
                                                                      std::span<const int32_t> shadowSlotOfCluster)
 {
-    uint32_t clusterableCount = 0;
-    for (const auto& in : lights)
-    {
-        if (!IsBufferedLight(in))
-            continue;
-        if (clusterableCount >= kMaxBufferedLights)
-            break;
-        ++clusterableCount;
-    }
+    std::vector<GPULightPacked> packed;
+    CollectPackedLights(lights, camera, shadowSlotOfCluster, packed);
+    const uint32_t clusterableCount = static_cast<uint32_t>(packed.size());
 
     // At least one (zeroed) record even with no clusterable lights: WebGPU
     // validates the binding against the WGSL struct's minimum size, which
@@ -119,19 +132,9 @@ LightUploadNode::LightBufferUpload LightUploadNode::UploadLightBuffer(Rendering:
     uint8_t* dst = static_cast<uint8_t*>(alloc.Ptr);
     std::memset(dst, 0, bytes);
     std::memcpy(dst, &clusterableCount, sizeof(uint32_t));
+    if (clusterableCount > 0u)
+        std::memcpy(dst + kLightBufferHeaderBytes, packed.data(), size_t(clusterableCount) * sizeof(GPULightPacked));
 
-    auto* outLights = reinterpret_cast<GPULightPacked*>(dst + kLightBufferHeaderBytes);
-    uint32_t writeIdx = 0;
-    for (const auto& in : lights)
-    {
-        if (!IsBufferedLight(in))
-            continue;
-        if (writeIdx >= kMaxBufferedLights)
-            break;
-        const int32_t shadowSlot = writeIdx < shadowSlotOfCluster.size() ? shadowSlotOfCluster[writeIdx] : -1;
-        outLights[writeIdx] = PackLight(in, camera, shadowSlot);
-        ++writeIdx;
-    }
     return {alloc.Buffer, alloc.Offset, bytes};
 }
 

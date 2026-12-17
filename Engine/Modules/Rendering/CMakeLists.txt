@@ -1798,6 +1798,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_depth_minmax_t8 cluster_depth_minmax_t8.comp)
     _ge_add_shaderpkg_compute(shadow_minmax_reduce shadow_minmax_reduce.comp)
     _ge_add_shaderpkg_compute(vrs_generate vrs_generate.comp)
+    _ge_add_shaderpkg_compute(vrr_unwarp vrr_unwarp.comp)
     _ge_add_shaderpkg_compute(local_exposure_grid local_exposure_grid.comp)
     _ge_add_shaderpkg_compute(local_exposure_blur local_exposure_blur.comp)
     _ge_add_shaderpkg_compute(local_exposure_apply local_exposure_apply.comp)

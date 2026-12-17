@@ -145,6 +145,19 @@ VolumetricFroxelLightingMode InitialVolumetricFroxelLightingMode()
     return VolumetricFroxelLightingMode::Off;
 }
 
+VirtualShadowsMode InitialVirtualShadowsMode()
+{
+    if (const char* env = std::getenv("GE_VSM_MODE"))
+    {
+        const std::string_view sv(env);
+        if (sv == "on" || sv == "On" || sv == "1" || sv == "true")
+            return VirtualShadowsMode::On;
+        if (sv == "off" || sv == "Off" || sv == "0" || sv == "false")
+            return VirtualShadowsMode::Off;
+    }
+    return VirtualShadowsMode::Auto;
+}
+
 std::atomic<VrsMode> g_VrsMode{InitialVrsMode()};
 std::atomic<float> g_VrsFoveationRadius{0.45f};
 std::atomic<TransparencyMode> g_TransparencyMode{InitialTransparencyMode()};
@@ -157,6 +170,7 @@ std::atomic<FrameGenerationMode> g_FrameGenerationMode{InitialFrameGenerationMod
 std::atomic<ClusterLodMode> g_ClusterLodMode{InitialClusterLodMode()};
 std::atomic<NextGenDebugView> g_NextGenDebugView{InitialNextGenDebugView()};
 std::atomic<VolumetricFroxelLightingMode> g_VolumetricFroxelLightingMode{InitialVolumetricFroxelLightingMode()};
+std::atomic<VirtualShadowsMode> g_VirtualShadowsMode{InitialVirtualShadowsMode()};
 
 } // namespace
 
@@ -278,6 +292,16 @@ VolumetricFroxelLightingMode GetVolumetricFroxelLightingMode()
 void SetVolumetricFroxelLightingMode(VolumetricFroxelLightingMode mode)
 {
     g_VolumetricFroxelLightingMode.store(mode, std::memory_order_relaxed);
+}
+
+VirtualShadowsMode GetVirtualShadowsMode()
+{
+    return g_VirtualShadowsMode.load(std::memory_order_relaxed);
+}
+
+void SetVirtualShadowsMode(VirtualShadowsMode mode)
+{
+    g_VirtualShadowsMode.store(mode, std::memory_order_relaxed);
 }
 
 bool IsAnyNextGenGBufferConsumerActive()

@@ -483,7 +483,12 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     {
         if (MTL::RasterizationRateMap* rateMap =
                 static_cast<const MetalRasterizationRateMap*>(desc.rasterizationRateMap)->GetMTLMap())
+        {
             rpd->setRasterizationRateMap(rateMap);
+            // Metal VRR viewports and scissor rects are expressed in logical screen coordinates.
+            m_PassTargets.Width = std::max(1u, desc.rasterizationRateMap->ScreenWidth());
+            m_PassTargets.Height = std::max(1u, desc.rasterizationRateMap->ScreenHeight());
+        }
     }
     // Occlusion queries of the pass write into the query pool's visibility buffer.
     if (IQueryPool* queryPool = m_Device.GetQueryPool())

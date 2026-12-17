@@ -117,6 +117,36 @@ struct RasterizationRateMapDesc
         desc.VerticalRates = buildAxis(rows);
         return desc;
     }
+
+    /// Computes analytical separable screen-to-physical pixel coordinate lookup tables
+    /// (`screenWidth` X samples at pixel centers + `screenHeight` Y samples at pixel centers).
+    bool BuildScreenToPhysicalLut(std::vector<float>& outMapX, std::vector<float>& outMapY) const
+    {
+        if (ScreenWidth == 0u || ScreenHeight == 0u || HorizontalRates.empty() || VerticalRates.empty())
+            return false;
+
+        auto integrateAxis = [](uint32_t screenExtent, const std::vector<float>& rates, std::vector<float>& outMap)
+        {
+            const uint32_t count = static_cast<uint32_t>(rates.size());
+            const float tileScreenSpan = static_cast<float>(screenExtent) / static_cast<float>(count);
+            std::vector<float> prefix(static_cast<size_t>(count) + 1u, 0.0f);
+            for (uint32_t i = 0; i < count; ++i)
+                prefix[i + 1u] = prefix[i] + tileScreenSpan * std::clamp(rates[i], 0.1f, 1.0f);
+
+            outMap.resize(screenExtent);
+            for (uint32_t s = 0; s < screenExtent; ++s)
+            {
+                const float center = static_cast<float>(s) + 0.5f;
+                const uint32_t tile = std::min(count - 1u, static_cast<uint32_t>(center / tileScreenSpan));
+                const float localT = Math::Clamp01((center - static_cast<float>(tile) * tileScreenSpan) / tileScreenSpan);
+                outMap[s] = prefix[tile] + localT * (prefix[tile + 1u] - prefix[tile]);
+            }
+        };
+
+        integrateAxis(ScreenWidth, HorizontalRates, outMapX);
+        integrateAxis(ScreenHeight, VerticalRates, outMapY);
+        return true;
+    }
 };
 
 /// Backend-owned variable rasterization rate map (MTLRasterizationRateMap on Metal).
@@ -131,6 +161,7 @@ class IRasterizationRateMap
     virtual uint32_t PhysicalHeight() const = 0;
     virtual size_t ParameterDataSizeBytes() const = 0;
     virtual bool CopyParameterData(BufferHandle dstBuffer, size_t offsetBytes = 0) const = 0;
+    virtual bool BuildScreenToPhysicalLut(std::vector<float>& outMapX, std::vector<float>& outMapY) const = 0;
 };
 
 } // namespace GameEngine::Rendering

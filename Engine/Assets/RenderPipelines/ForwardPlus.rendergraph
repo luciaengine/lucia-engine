@@ -263,7 +263,15 @@
       "type": "ClusterLODSoftwareRaster",
       "hzb": "View.HZB",
       "depthOut": "ClusterLODDepth",
-      "normalUvOut": "ClusterLODNormalUv"
+      "normalUvOut": "ClusterLODNormalUv",
+      "viewOut": "ClusterLODView",
+      "instancesOut": "ClusterLODInstances",
+      "clustersOut": "ClusterLODClusters",
+      "candidatesOut": "ClusterLODCandidates",
+      "verticesOut": "ClusterLODVertices",
+      "indicesOut": "ClusterLODIndices",
+      "materialsOut": "ClusterLODMaterials",
+      "cullStateOut": "ClusterLODCullState"
     },
     {
       "enabled": true,

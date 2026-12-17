@@ -695,7 +695,7 @@ ClusterLODVisCompositeOutputs ClusterLODVisPipelineFeature::DeclareCompositePass
     colorDesc.sampleCount = 1u;
     colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
     colorDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
-                                            TextureUsage::TransferSrc);
+                                            TextureUsage::TransferSrc | TextureUsage::RenderTarget);
     colorDesc.debugName = "CLODPipe.CompositeColor";
     const RenderGraph::RGTexture outColor = frame.CreateTexture("CLODPipe.CompositeColor", colorDesc);
 

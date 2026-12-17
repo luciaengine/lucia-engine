@@ -13,7 +13,9 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -297,17 +299,144 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
                                                  d.Frame.FrameIndex());
         d.Frame.MarkPersistentTextureInitialized(shadingNormal);
     }
+
+    const Rendering::IRasterizationRateMap* vrrMap = nullptr;
+    Rendering::RenderGraph::RGTexture vrrColor{};
+    Rendering::RenderGraph::RGTexture vrrColorResolve{};
+    Rendering::RenderGraph::RGTexture vrrBloomDelta{};
+    Rendering::RenderGraph::RGTexture vrrDepth{};
+    Rendering::RenderGraph::RGTexture vrrBackdrop{};
+    uint32_t vrrSampleCount = 1u;
+    if (IDevice* dev = d.Services.GetDevice();
+        dev != nullptr && dev->GetCapabilities().supportsRasterizationRateMap &&
+        !d.View.worldPaused && t.ExtraColorCount == 0u &&
+        d.RenderWidth > 0u && d.RenderHeight > 0u &&
+        d.ViewColor.IsValid() && d.ViewDepth.IsValid() &&
+        ::GameEngine::Rendering::Passes::GetVrsMode() != ::GameEngine::Rendering::Passes::VrsMode::Off)
+    {
+        VariableRateShadingSettings vrrSettings{};
+        vrrSettings.Enabled = true;
+        vrrSettings.FoveationRadius =
+            (::GameEngine::Rendering::Passes::GetVrsMode() == ::GameEngine::Rendering::Passes::VrsMode::Foveated)
+                ? ::GameEngine::Rendering::Passes::GetVrsFoveationRadius()
+                : 0.70f;
+        vrrSettings.FoveationPeripheryRate = 0.5f;
+        auto& vrsFeature = d.Services.EnsureFeature<VariableRateShadingFeature>();
+        if (const Rendering::IRasterizationRateMap* candidate =
+                vrsFeature.AcquireFoveatedRateMap(*dev, d.RenderWidth, d.RenderHeight, vrrSettings);
+            candidate != nullptr && vrsFeature.EnsureUnwarpReady(*dev) &&
+            (candidate->PhysicalWidth() < d.RenderWidth || candidate->PhysicalHeight() < d.RenderHeight))
+        {
+            vrrSampleCount = std::max(1u, d.Frame.Graph().ResourceDesc(d.ViewColor.Id).SampleCount);
+            const auto depthDesc = d.Frame.Graph().ResourceDesc(d.ViewDepth.Id);
+            TextureDesc vrrColDesc{};
+            vrrColDesc.width = candidate->PhysicalWidth();
+            vrrColDesc.height = candidate->PhysicalHeight();
+            vrrColDesc.mipLevels = 1u;
+            vrrColDesc.arrayLayers = 1u;
+            vrrColDesc.sampleCount = vrrSampleCount;
+            vrrColDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            vrrColDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                     TextureUsage::TransferSrc);
+            vrrColDesc.debugName = "VRR.PhysicalColor";
+            vrrColor = d.Frame.CreateTexture("VRR.PhysicalColor", vrrColDesc);
+
+            if (vrrSampleCount > 1u)
+            {
+                TextureDesc vrrResDesc = vrrColDesc;
+                vrrResDesc.sampleCount = 1u;
+                vrrResDesc.debugName = "VRR.PhysicalResolve";
+                vrrColorResolve = d.Frame.CreateTexture("VRR.PhysicalResolve", vrrResDesc);
+
+                if (d.ViewBloomSampleDelta.IsValid())
+                {
+                    TextureDesc vrrBloomDesc = vrrResDesc;
+                    vrrBloomDesc.format = d.Frame.Graph().ResourceDesc(d.ViewBloomSampleDelta.Id).Format;
+                    vrrBloomDesc.debugName = "VRR.PhysicalBloomDelta";
+                    vrrBloomDelta = d.Frame.CreateTexture("VRR.PhysicalBloomDelta", vrrBloomDesc);
+                }
+            }
+
+            TextureDesc vrrDepthDesc{};
+            vrrDepthDesc.width = candidate->PhysicalWidth();
+            vrrDepthDesc.height = candidate->PhysicalHeight();
+            vrrDepthDesc.mipLevels = 1u;
+            vrrDepthDesc.arrayLayers = 1u;
+            vrrDepthDesc.sampleCount = vrrSampleCount;
+            vrrDepthDesc.format = depthDesc.Format;
+            vrrDepthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil |
+                                                       (vrrSampleCount == 1u ? TextureUsage::ShaderResource
+                                                                             : TextureUsage::None));
+            vrrDepthDesc.debugName = "VRR.PhysicalDepth";
+            vrrDepth = d.Frame.CreateTexture("VRR.PhysicalDepth", vrrDepthDesc);
+
+            vrrBackdrop = d.ResolveTexture(Names::Res::SceneColor);
+            if (!vrrBackdrop.IsValid())
+                vrrBackdrop = d.ViewResolve.IsValid() ? d.ViewResolve : d.ViewColor;
+
+            vrrMap = candidate;
+            t.Color = vrrColor;
+            t.Depth = vrrDepth;
+            t.Resolve = (vrrSampleCount > 1u) ? vrrColorResolve : RenderGraph::RGTexture{};
+            t.BloomSampleDelta = vrrBloomDelta;
+            t.ResolveFromPipeline = false;
+            t.RasterizationRateMap = vrrMap;
+        }
+    }
+
     const auto worldPass = d.Services.AddWorldPassForView(d.Frame, d.View.id, t, effectiveKeywords, scope);
     d.Frame.SetGraphicsPipelineSpecialization(worldPass.Pass, m_ForwardSpecialization.Resolve(d.Services, d.View));
-    // The thumbnail/readback contract: what the pass ACTUALLY wrote.
-    if (worldPass.EffectiveColor.IsValid())
+    if (auto* vsmFeature = d.Services.GetFeature<Engine::Renderer::VirtualShadowRenderFeature>())
     {
-        d.PublishTexture(Names::View::EffectiveColor, worldPass.EffectiveColor);
+        const RenderGraph::RGTexture sunMask = vsmFeature->GetViewSunMask(d.Frame, d.View.id);
+        if (sunMask.IsValid())
+            d.PublishTexture(Names::View::VirtualShadowMask, sunMask);
+    }
+
+    RenderGraph::RGTexture effectiveColor = worldPass.EffectiveColor;
+    if (vrrMap != nullptr)
+    {
+        if (IDevice* dev = d.Services.GetDevice())
+        {
+            auto& vrsFeature = d.Services.EnsureFeature<VariableRateShadingFeature>();
+            const RenderGraph::RGTexture unwarped = vrsFeature.DeclareUnwarpPass(
+                d.Frame, *dev, *vrrMap, (vrrSampleCount > 1u) ? vrrColorResolve : vrrColor,
+                (vrrSampleCount == 1u) ? vrrDepth : RenderGraph::RGTexture{}, vrrBackdrop);
+            if (unwarped.IsValid())
+            {
+                if (vrrBackdrop.IsValid() && d.IsPreExposed(vrrBackdrop))
+                    d.MarkPreExposed(unwarped);
+                d.PublishTexture(Names::View::Color, unwarped);
+                if (d.ViewResolve.IsValid() || d.ResolveFromPipeline)
+                    d.PublishTexture(Names::View::Resolve, unwarped);
+                if (d.ResolveTexture(Names::Res::SceneColor).IsValid() || d.ResolveFromPipeline)
+                    d.PublishTexture(Names::Res::SceneColor, unwarped);
+                effectiveColor = unwarped;
+            }
+            if (vrrBloomDelta.IsValid())
+            {
+                const RenderGraph::RGTexture unwarpedBloom = vrsFeature.DeclareUnwarpPass(
+                    d.Frame, *dev, *vrrMap, vrrBloomDelta, RenderGraph::RGTexture{}, RenderGraph::RGTexture{},
+                    RenderGraph::RGTexture{}, "VRR.BloomUnwarp", "VRR.UnwarpedBloomDelta");
+                if (unwarpedBloom.IsValid())
+                {
+                    if (d.IsPreExposed(d.ViewBloomSampleDelta))
+                        d.MarkPreExposed(unwarpedBloom);
+                    d.PublishTexture(Names::View::BloomSampleDelta, unwarpedBloom);
+                }
+            }
+        }
+    }
+
+    // The thumbnail/readback contract: what the pass ACTUALLY wrote.
+    if (effectiveColor.IsValid())
+    {
+        d.PublishTexture(Names::View::EffectiveColor, effectiveColor);
         if (viewState.DDGI)
         {
             if (auto* ddgi = d.Services.GetFeature<Engine::Renderer::DDGIProbeFeature>())
                 ddgi->DeclareContactGISceneHistoryCapture(
-                    d.Frame, d.Services, worldPass.EffectiveColor,
+                    d.Frame, d.Services, effectiveColor,
                     static_cast<uint32_t>(d.View.id), d.RenderWidth, d.RenderHeight);
         }
     }
@@ -347,6 +476,14 @@ void WorldRenderNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     // The world pass resolves a multisampled View.Color after its pass. A live view's world pass adds no
     // pass when it has nothing to draw or clear, and then the node publishes no View.EffectiveColor.
     // A paused view asks for its first live frame.
+    if (::GameEngine::Rendering::Passes::GetVrsMode() != ::GameEngine::Rendering::Passes::VrsMode::Off)
+    {
+        if (IDevice* device = ahead.Services.GetDevice();
+            device && device->GetCapabilities().supportsRasterizationRateMap)
+        {
+            ahead.Services.EnsureFeature<VariableRateShadingFeature>().RequestPipelinesAhead(*device);
+        }
+    }
     if (ahead.View.worldPaused || ahead.PublishesTexture(Names::View::EffectiveColor))
         ahead.RequestMsaaColorResolvePipeline();
 }

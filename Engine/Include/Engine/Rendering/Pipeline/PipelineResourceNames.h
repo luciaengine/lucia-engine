@@ -93,6 +93,7 @@ inline constexpr const char* WorldNormalRoughness = "View.WorldNormalRoughness";
 inline constexpr const char* AlbedoMetallic = "View.AlbedoMetallic";
 inline constexpr const char* ReactiveMask = "View.ReactiveMask";
 inline constexpr const char* AvboitTransparentLayer = "View.AvboitTransparentLayer";
+inline constexpr const char* VirtualShadowMask = "View.VirtualShadowMask";
 } // namespace View
 
 // Well-known declared-resource / node-published names.

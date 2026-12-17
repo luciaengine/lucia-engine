@@ -1,7 +1,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/RestirDirectLightingNode.h"
 
 #include "Engine/Rendering/ExposureReadbackFeature.h"
+#include "Engine/Rendering/LightBvh.h"
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
+#include "Engine/Rendering/Pipeline/Nodes/LightUploadNode.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -134,6 +136,7 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
     settings.CandidateCount = m_CandidateCount;
     settings.EnableDenoise = m_EnableDenoise;
     settings.EnableVisibility = inputs.ShadowVisibilityMask.IsValid();
+    settings.EnablePbrSpecular = true;
     settings.FrameIndex = static_cast<uint32_t>(d.Frame.FrameIndex());
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
@@ -155,12 +158,24 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
         settings.EnableRayQueryVisibility = true;
     }
 
+    auto& feature = d.Services.EnsureFeature<RestirDirectLightingFeature>();
+    {
+        const auto lights = d.Services.GetWorldLights(d.View.worldId);
+        const auto bvhCamera = d.Services.Views().ResolveCameraData(d.View.id);
+        std::vector<LightUploadNode::GPULightPacked> packedLights;
+        LightUploadNode::CollectPackedLights(lights, bvhCamera, {}, packedLights);
+        std::vector<RestirLightBvhNodeGPU> bvhNodes;
+        uint32_t activeLights = 0u;
+        BuildRestirLightBvh(packedLights, bvhNodes, &activeLights);
+        if (!bvhNodes.empty())
+            inputs.LightBvhBuffer = feature.UploadLightBvh(d.Frame, bvhNodes, activeLights, &inputs.LightBvhBufferBytes);
+    }
+
     const RenderGraph::RGTexture explicitOut = d.ResolveTexture(m_OutputKey);
     const RenderGraph::RGTexture passthrough =
         !m_PassthroughKey.empty() ? d.ResolveTexture(m_PassthroughKey) : RenderGraph::RGTexture{};
-    auto& feature = d.Services.EnsureFeature<RestirDirectLightingFeature>();
-    const RestirDiOutputs out = feature.DeclarePasses(
-        d.Frame, *device, inputs, settings, passthrough.IsValid() ? RenderGraph::RGTexture{} : explicitOut);
+    const RestirDiOutputs out = feature.DeclarePassesWithViewHistory(
+        d.Frame, *device, d.View.id, inputs, settings, passthrough.IsValid() ? RenderGraph::RGTexture{} : explicitOut);
     if (out.DirectLighting.IsValid())
     {
         RenderGraph::RGTexture published = out.DirectLighting;

@@ -2694,7 +2694,9 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
 
     // Recover loads the phase-A colour (additive) — treat it as already
     // initialized so the attach below takes the Load branch, never Clear.
-    const bool colorAlreadyInit = isRecover || m_ViewRegistry.IsViewSkyBackdropScheduled(viewId);
+    const bool vrrActive = targets.RasterizationRateMap != nullptr && m_Device != nullptr &&
+                           m_Device->GetCapabilities().supportsRasterizationRateMap;
+    const bool colorAlreadyInit = !vrrActive && (isRecover || m_ViewRegistry.IsViewSkyBackdropScheduled(viewId));
 
     // MSAA resolve three-way, decided from declared descs (old: TryGetTextureDesc).
     bool canResolveColor = false;
@@ -2739,6 +2741,12 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     // Viewport snapshot at declaration (old: exec-time GetTextureSize).
     uint32_t viewportW = 0;
     uint32_t viewportH = 0;
+    if (vrrActive)
+    {
+        viewportW = std::max(1u, targets.RasterizationRateMap->ScreenWidth());
+        viewportH = std::max(1u, targets.RasterizationRateMap->ScreenHeight());
+    }
+    else
     {
         const RenderGraph::RGTexture vpTex = targets.Resolve.IsValid() ? targets.Resolve : targets.Color;
         if (vpTex.IsValid())
@@ -3142,8 +3150,13 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             if (targets.Color.IsValid())
             {
                 RenderGraph::RGAttachmentOps col{};
-                if (view->targets.clearColor && !colorAlreadyInit &&
-                    scope != WorldPassDrawScope::TransmissiveOnly)
+                if (vrrActive)
+                {
+                    col.Load = RenderGraph::RGLoadOp::Clear;
+                    col.Clear.Color = ColorLinear{0.0f, 0.0f, 0.0f, 0.0f};
+                }
+                else if (view->targets.clearColor && !colorAlreadyInit &&
+                         scope != WorldPassDrawScope::TransmissiveOnly)
                 {
                     col.Load = RenderGraph::RGLoadOp::Clear;
                     col.Clear.Color = view->targets.clearColorValue;
@@ -3168,11 +3181,11 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             {
                 RenderGraph::RGAttachmentOps dops{};
                 const bool clearDepthNow =
-                    needsClear && view->targets.clearDepth && !suppressDepthClear;
+                    vrrActive || (needsClear && view->targets.clearDepth && !suppressDepthClear);
                 dops.Load = clearDepthNow ? RenderGraph::RGLoadOp::Clear : RenderGraph::RGLoadOp::Load;
                 dops.Store = RenderGraph::RGStoreOp::Store;
                 if (clearDepthNow)
-                    dops.Clear.Depth = view->targets.clearDepthValue;
+                    dops.Clear.Depth = vrrActive ? Rendering::ReverseZ::kClearFar : view->targets.clearDepthValue;
                 // No stencil clear plumbing: D32 depth targets carry no stencil
                 // aspect. The recorder derives the stencil ops from the depth
                 // attach — load DontCare, store None when read-only else DontCare.

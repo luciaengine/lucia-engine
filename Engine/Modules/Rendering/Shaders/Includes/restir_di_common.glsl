@@ -55,10 +55,145 @@ uint GE_RestirSeed(uvec2 pixel, uint frameIndex, uint salt)
     return s;
 }
 
-vec3 GE_RestirEvalLight(RestirLight light, vec3 pos, vec3 normal, vec3 albedo, float metallic)
+vec3 GE_RestirEvalBrdf(vec3 normal, vec3 viewDir, vec3 lightDir, vec3 albedo, float metallic, float roughness,
+                       bool enableSpecular)
+{
+    const float met = clamp(metallic, 0.0, 1.0);
+    const vec3 diffuse = albedo * (1.0 - met) * 0.318309886;
+    if (!enableSpecular)
+        return diffuse;
+
+    const float NdotV = max(dot(normal, viewDir), 1e-4);
+    const float NdotL = max(dot(normal, lightDir), 1e-4);
+    const vec3 H = normalize(viewDir + lightDir);
+    const float NdotH = max(dot(normal, H), 0.0);
+    const float VdotH = max(dot(viewDir, H), 0.0);
+
+    const float rough = clamp(roughness, 0.04, 1.0);
+    const float a = rough * rough;
+    const float a2 = a * a;
+    const float denomD = (NdotH * NdotH) * (a2 - 1.0) + 1.0;
+    const float D = a2 / max(3.14159265 * denomD * denomD, 1e-5);
+
+    const float r1 = rough + 1.0;
+    const float k = (r1 * r1) * 0.125;
+    const float gV = NdotV / (NdotV * (1.0 - k) + k);
+    const float gL = NdotL / (NdotL * (1.0 - k) + k);
+    const float G = gV * gL;
+
+    const vec3 F0 = mix(vec3(0.04), albedo, met);
+    const vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+    const vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
+    return diffuse * (vec3(1.0) - F) + spec;
+}
+
+vec3 GE_RestirSafeRight(vec3 normal, vec3 authoredRight)
+{
+    vec3 right = authoredRight - normal * dot(authoredRight, normal);
+    if (dot(right, right) < 1e-5)
+    {
+        const vec3 fallback = (abs(normal.y) < 0.95) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        return normalize(cross(fallback, normal));
+    }
+    return normalize(right);
+}
+
+vec3 GE_RestirEvalAreaSample(vec3 samplePos, vec3 emitterNormal, bool oneSided, float sourceArea, float sampleWeight,
+                             RestirLight light, vec3 pos, vec3 normal, vec3 viewDir, vec3 albedo, float metallic,
+                             float roughness, bool enableSpecular)
+{
+    const vec3 toLight = samplePos - pos;
+    const float distSq = dot(toLight, toLight);
+    const float dist = sqrt(max(distSq, 1e-6));
+    const vec3 L = toLight / dist;
+    const float ndotl = max(dot(normal, L), 0.0);
+    if (ndotl <= 0.0)
+        return vec3(0.0);
+
+    float facing = 1.0;
+    if (oneSided)
+    {
+        facing = dot(-L, emitterNormal);
+        if (facing <= 0.0)
+            return vec3(0.0);
+    }
+
+    float atten = 1.0 / (distSq + 1e-3);
+    if (light.posRange.w > 0.0)
+    {
+        const float r = dist / light.posRange.w;
+        if (r >= 1.0)
+            return vec3(0.0);
+        const float r2 = r * r;
+        const float w = clamp(1.0 - r2 * r2, 0.0, 1.0);
+        atten *= w * w;
+    }
+
+    const vec3 brdf = GE_RestirEvalBrdf(normal, viewDir, L, albedo, metallic, roughness, enableSpecular);
+    return light.colorAreaWidth.rgb * (light.dirIntensity.w * atten * ndotl * facing * max(sourceArea, 0.001) * sampleWeight) * brdf;
+}
+
+vec3 GE_RestirEvalLightPbr(RestirLight light, vec3 pos, vec3 normal, vec3 viewDir, vec3 albedo, float metallic,
+                           float roughness, bool enableSpecular)
 {
     if (light.meta.w == 0u || light.dirIntensity.w <= 0.0)
         return vec3(0.0);
+
+    if (light.meta.x == 4u)
+    {
+        const vec3 center = light.posRange.xyz;
+        const vec3 dirLen = light.dirIntensity.xyz;
+        const vec3 emitN = (dot(dirLen, dirLen) > 1e-6) ? normalize(dirLen) : vec3(0.0, -1.0, 0.0);
+        const vec3 right = GE_RestirSafeRight(emitN, light.areaRight.xyz);
+        const vec3 up = normalize(cross(emitN, right));
+        const uint shape = light.meta.z;
+        const float width = max(light.colorAreaWidth.w, 0.001);
+        const float height = max(light.areaParams.x, 0.001);
+        const float radius = max(light.areaParams.y, 0.001);
+
+        vec3 total = vec3(0.0);
+        if (shape == 0u)
+        {
+            const float hx = 0.5 * width * 0.57735026919;
+            const float hy = 0.5 * height * 0.57735026919;
+            const float area = width * height;
+            total += GE_RestirEvalAreaSample(center - right * hx - up * hy, emitN, true, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + right * hx - up * hy, emitN, true, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - right * hx + up * hy, emitN, true, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + right * hx + up * hy, emitN, true, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+        }
+        else if (shape == 1u)
+        {
+            const float r = radius * 0.70710678118;
+            const float area = 3.14159265 * radius * radius;
+            total += GE_RestirEvalAreaSample(center, emitN, true, area, 0.20, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + right * r, emitN, true, area, 0.20, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - right * r, emitN, true, area, 0.20, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + up * r, emitN, true, area, 0.20, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - up * r, emitN, true, area, 0.20, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+        }
+        else if (shape == 2u)
+        {
+            const float area = 4.0 * 3.14159265 * radius * radius;
+            total += GE_RestirEvalAreaSample(center + right * radius, emitN, false, area, 1.0 / 6.0, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - right * radius, emitN, false, area, 1.0 / 6.0, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + up * radius, emitN, false, area, 1.0 / 6.0, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - up * radius, emitN, false, area, 1.0 / 6.0, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + emitN * radius, emitN, false, area, 1.0 / 6.0, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - emitN * radius, emitN, false, area, 1.0 / 6.0, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+        }
+        else
+        {
+            const float halfH = 0.5 * height;
+            const float area = 2.0 * 3.14159265 * radius * height;
+            total += GE_RestirEvalAreaSample(center + right * radius - up * halfH, emitN, false, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - right * radius - up * halfH, emitN, false, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center + right * radius + up * halfH, emitN, false, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+            total += GE_RestirEvalAreaSample(center - right * radius + up * halfH, emitN, false, area, 0.25, light, pos, normal, viewDir, albedo, metallic, roughness, enableSpecular);
+        }
+        return total;
+    }
+
     if (light.meta.x != 1u && light.meta.x != 2u)
         return vec3(0.0);
 
@@ -89,8 +224,13 @@ vec3 GE_RestirEvalLight(RestirLight light, vec3 pos, vec3 normal, vec3 albedo, f
         atten *= clamp((cosTheta - cosOut) / max(cosIn - cosOut, 1e-4), 0.0, 1.0);
     }
 
-    const vec3 diffuse = albedo * (1.0 - clamp(metallic, 0.0, 1.0)) * 0.318309886;
-    return light.colorAreaWidth.rgb * (light.dirIntensity.w * atten * ndotl) * diffuse;
+    const vec3 brdf = GE_RestirEvalBrdf(normal, viewDir, L, albedo, metallic, roughness, enableSpecular);
+    return light.colorAreaWidth.rgb * (light.dirIntensity.w * atten * ndotl) * brdf;
+}
+
+vec3 GE_RestirEvalLight(RestirLight light, vec3 pos, vec3 normal, vec3 albedo, float metallic)
+{
+    return GE_RestirEvalLightPbr(light, pos, normal, normal, albedo, metallic, 0.5, false);
 }
 
 float GE_RestirTargetPdf(vec3 radiance)

@@ -504,6 +504,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VariableRateShadingFeature.cpp
 	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
 	Source/Engine/Rendering/AdaptiveVoxelOitFeature.cpp
+	Source/Engine/Rendering/LightBvh.cpp
 	Source/Engine/Rendering/RestirDirectLightingFeature.cpp
 	Source/Engine/Rendering/WorldRadianceCacheFeature.cpp
 	Source/Engine/Rendering/SpatiotemporalDenoiserFeature.cpp

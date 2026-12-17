@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace GameEngine::Rendering
 {
@@ -93,6 +94,10 @@ class LightUploadNode final : public IRenderPipelineNode
     // Writes the LightBuffer of `lights` (a world light list) for a view whose camera is `camera`. The
     // buffer index of a light is its index among the buffered lights of the list; `shadowSlotOfCluster`
     // gives the point-shadow atlas slot by that index.
+    static void CollectPackedLights(std::span<const ExtractedLight> lights,
+                                    const Rendering::CameraData& camera,
+                                    std::span<const int32_t> shadowSlotOfCluster,
+                                    std::vector<GPULightPacked>& outPacked);
     static LightBufferUpload UploadLightBuffer(Rendering::RenderGraph::RGFrame& frame,
                                                std::span<const ExtractedLight> lights,
                                                const Rendering::CameraData& camera,

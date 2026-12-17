@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,11 @@ void RestirDirectLightingFeature::OnDeviceRebuilt(IDevice* device)
     m_Device = device;
 }
 
+void RestirDirectLightingFeature::OnViewReleased(ViewId view)
+{
+    m_ViewHistories.Erase(view);
+}
+
 void RestirDirectLightingFeature::ResetCachedResources()
 {
     m_LoadAttempted = false;
@@ -40,6 +46,7 @@ void RestirDirectLightingFeature::ResetCachedResources()
         prog.Set0Layout = {};
     }
     m_PointSampler = {};
+    m_ViewHistories.Clear();
 }
 
 bool RestirDirectLightingFeature::EnsureResources(IDevice& device)
@@ -162,6 +169,53 @@ void RestirDirectLightingFeature::RequestPipelinesAhead(IDevice& device, bool en
         device.RequestComputePipeline(m_Programs[Denoise].Pipeline);
 }
 
+RenderGraph::RGBuffer RestirDirectLightingFeature::UploadLightBvh(
+    RenderGraph::RGFrame& frame,
+    std::span<const RestirLightBvhNodeGPU> nodes,
+    uint32_t activeLightCount,
+    uint64_t* outBytes)
+{
+    const uint32_t nodeCount = static_cast<uint32_t>(nodes.size());
+    const uint64_t bytes =
+        sizeof(RestirLightBvhHeaderGPU) + std::max<uint64_t>(nodeCount, 1u) * sizeof(RestirLightBvhNodeGPU);
+    if (outBytes)
+        *outBytes = bytes;
+
+    const auto upload = frame.AllocUpload(bytes, 16u);
+    if (!upload.Valid())
+        return {};
+    std::memset(upload.Ptr, 0, bytes);
+    RestirLightBvhHeaderGPU header{};
+    header.NodeCount = nodeCount;
+    header.ActiveLightCount = activeLightCount;
+    header.RootIndex = 0u;
+    std::memcpy(upload.Ptr, &header, sizeof(header));
+    if (nodeCount > 0u)
+    {
+        std::memcpy(static_cast<uint8_t*>(upload.Ptr) + sizeof(RestirLightBvhHeaderGPU), nodes.data(),
+                    uint64_t(nodeCount) * sizeof(RestirLightBvhNodeGPU));
+    }
+
+    BufferDesc bvhDesc{};
+    bvhDesc.size = bytes;
+    bvhDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    bvhDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    bvhDesc.debugName = "ReSTIR.LightBvh";
+    const RenderGraph::RGBuffer bvhBuf = frame.CreateBuffer("ReSTIR.LightBvh", bvhDesc);
+    frame.AddPass(
+        "ReSTIR.UploadLightBvh", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.Write(bvhBuf, RenderGraph::RGBufferWrite::CopyDst);
+        },
+        [upload, bvhBuf, bytes](RenderGraph::RGContext& ctx)
+        {
+            if (ctx.Cmd)
+                ctx.Cmd->CopyBuffer(upload.Buffer, ctx.GetBuffer(bvhBuf), bytes, upload.Offset, 0u);
+        });
+    return bvhBuf;
+}
+
 RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,
@@ -209,7 +263,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     colorDesc.sampleCount = 1u;
     colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
     colorDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
-                                            TextureUsage::TransferSrc);
+                                            TextureUsage::TransferSrc | TextureUsage::RenderTarget);
     colorDesc.debugName = "ReSTIR.DirectLighting";
 
     const RenderGraph::RGTexture resolvedTex = settings.EnableDenoise
@@ -228,6 +282,13 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
     const RenderGraph::RGBuffer lightBuffer = inputs.LightBuffer;
     const uint64_t lightBufferBytes = inputs.LightBufferBytes;
+    constexpr uint64_t kFallbackBvhBytes = sizeof(RestirLightBvhHeaderGPU) + sizeof(RestirLightBvhNodeGPU);
+    const bool hasLightBvh = inputs.LightBvhBuffer.IsValid() && inputs.LightBvhBufferBytes >= sizeof(RestirLightBvhHeaderGPU);
+    const RenderGraph::RGBuffer lightBvhBuffer = hasLightBvh
+        ? inputs.LightBvhBuffer
+        : Pipeline::Nodes::Detail::CreateZeroFallbackBuffer(frame, "ReSTIR.FallbackLightBvh", kFallbackBvhBytes);
+    const uint64_t lightBvhBytes = hasLightBvh ? inputs.LightBvhBufferBytes : kFallbackBvhBytes;
+    const uint32_t enableSpecFlag = settings.EnablePbrSpecular ? 1u : 0u;
     const RenderGraph::RGBuffer prevReservoirs = inputs.PrevReservoirs;
     const RenderGraph::RGTexture prevWorldPosDepth = usePrevDepth ? inputs.PrevDepth : inputs.PrevWorldPosDepth;
     const RenderGraph::RGTexture prevNormalRoughness = inputs.PrevNormalRoughness;
@@ -312,6 +373,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
             builder.Read(albedoMetallic, RenderGraph::RGTextureRead::Sampled);
             builder.Read(lightBuffer, RenderGraph::RGBufferRead::Storage);
+            builder.Read(lightBvhBuffer, RenderGraph::RGBufferRead::Storage);
             builder.Read(effectivePrevReservoirs, RenderGraph::RGBufferRead::Storage);
             builder.Read(effectivePrevWorldPos, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectivePrevNormalRough, RenderGraph::RGTextureRead::Sampled);
@@ -321,9 +383,10 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             builder.Write(initialRes, RenderGraph::RGBufferWrite::Storage);
         },
         [this, initialProg, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes,
-         effectivePrevReservoirs, effectivePrevWorldPos, effectivePrevNormalRough, effectiveShadowMask, useRayQuery,
-         tlasSlot, visParamsBuf, visParamsOffset, unprojBuf, unprojOffset, initialRes, hasHistory, reservoirBytes,
-         width, height, candidateCount, maxTemporalM, frameIndex, groupsX, groupsY](RenderGraph::RGContext& ctx)
+         lightBvhBuffer, lightBvhBytes, effectivePrevReservoirs, effectivePrevWorldPos, effectivePrevNormalRough,
+         effectiveShadowMask, useRayQuery, tlasSlot, visParamsBuf, visParamsOffset, unprojBuf, unprojOffset, initialRes,
+         hasHistory, reservoirBytes, width, height, candidateCount, maxTemporalM, frameIndex, enableSpecFlag, groupsX,
+         groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -343,6 +406,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
             wd.AddCombinedImageSampler("uAlbedoMetallic", ctx.GetTexture(albedoMetallic), m_PointSampler);
             wd.AddStorageBuffer("uLights", ctx.GetBuffer(lightBuffer), 0u, lightBufferBytes);
+            wd.AddStorageBuffer("uLightBvh", ctx.GetBuffer(lightBvhBuffer), 0u, lightBvhBytes);
             wd.AddStorageBuffer("uPrevReservoirs", ctx.GetBuffer(effectivePrevReservoirs), 0u,
                                 hasHistory ? reservoirBytes : sizeof(RestirReservoir));
             wd.AddCombinedImageSampler("uPrevWorldPosDepth", ctx.GetTexture(effectivePrevWorldPos), m_PointSampler);
@@ -370,7 +434,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                     pc.Add("maxTemporalM", maxTemporalM);
                     pc.Add("frameIndex", frameIndex);
                     pc.Add("hasHistory", hasHistory ? 1u : 0u);
-                    pc.Add("_pad0", 0u);
+                    pc.Add("_pad0", enableSpecFlag);
                     pc.Add("_pad1", 0u);
                     pc.Flush(cl);
                 }
@@ -398,7 +462,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             },
             [this, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes, initialRes,
              finalRes, unprojBuf, unprojOffset, reservoirBytes, width, height, neighborCount, radiusPx, frameIndex,
-             groupsX, groupsY](RenderGraph::RGContext& ctx)
+             enableSpecFlag, groupsX, groupsY](RenderGraph::RGContext& ctx)
             {
                 IDevice* dev = ctx.GetDevice();
                 CommandList* cl = ctx.Cmd;
@@ -437,7 +501,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                         pc.Add("neighborCount", neighborCount);
                         pc.Add("radiusPx", radiusPx);
                         pc.Add("frameIndex", frameIndex);
-                        pc.Add("_pad0", 0u);
+                        pc.Add("_pad0", enableSpecFlag);
                         pc.Add("_pad1", 0u);
                         pc.Add("_pad2", 0u);
                         pc.Flush(cl);
@@ -466,7 +530,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
         },
         [this, resolveProg, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes, finalRes,
          resolvedTex, effectiveShadowMask, useRayQuery, tlasSlot, visParamsBuf, visParamsOffset, unprojBuf, unprojOffset,
-         reservoirBytes, width, height, groupsX, groupsY](RenderGraph::RGContext& ctx)
+         reservoirBytes, width, height, enableSpecFlag, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -507,7 +571,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                 {
                     pc.Add("width", width);
                     pc.Add("height", height);
-                    pc.Add("_pad0", 0u);
+                    pc.Add("_pad0", enableSpecFlag);
                     pc.Add("_pad1", 0u);
                     pc.Flush(cl);
                 }
@@ -589,6 +653,135 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     }
 
     return {outColor, finalRes};
+}
+
+RestirDiOutputs RestirDirectLightingFeature::DeclarePassesWithViewHistory(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    ViewId viewId,
+    const RestirDiInputs& inputs,
+    const RestirDiSettings& settings,
+    RenderGraph::RGTexture explicitOutput)
+{
+    if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
+        (!inputs.Depth.IsValid() && !inputs.WorldPosDepth.IsValid()) || !inputs.NormalRoughness.IsValid() ||
+        !inputs.AlbedoMetallic.IsValid() || !inputs.LightBuffer.IsValid() || inputs.LightBufferBytes == 0u)
+    {
+        return {};
+    }
+    if (!EnsureResources(device))
+        return {};
+
+    const uint32_t width = inputs.Width;
+    const uint32_t height = inputs.Height;
+    const uint64_t reservoirBytes = static_cast<uint64_t>(width) * height * sizeof(RestirReservoir);
+    const ViewHistoryState* existingHist = m_ViewHistories.Find(viewId);
+    const ViewHistoryState prevHist = existingHist ? *existingHist : ViewHistoryState{};
+    const uint32_t writeSlot = prevHist.HasPrevFrame ? (1u - prevHist.PrevSlot) : 0u;
+    const uint32_t readSlot = 1u - writeSlot;
+
+    const std::string viewPrefix = "ReSTIR.Hist." + std::to_string(static_cast<uint64_t>(viewId)) + ".";
+    const std::string writeResName = viewPrefix + "Res." + std::to_string(writeSlot);
+    const std::string readResName = viewPrefix + "Res." + std::to_string(readSlot);
+    const std::string writeDepthName = viewPrefix + "Depth." + std::to_string(writeSlot);
+    const std::string readDepthName = viewPrefix + "Depth." + std::to_string(readSlot);
+    const std::string writeNormName = viewPrefix + "Norm." + std::to_string(writeSlot);
+    const std::string readNormName = viewPrefix + "Norm." + std::to_string(readSlot);
+
+    BufferDesc resDesc{};
+    resDesc.size = reservoirBytes;
+    resDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    resDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    resDesc.debugName = "ReSTIR.PersistentReservoirs";
+
+    const bool useDepth = inputs.Depth.IsValid();
+    const RenderGraph::RGTexture curDepthSrc = useDepth ? inputs.Depth : inputs.WorldPosDepth;
+    TextureDesc depthHistDesc{};
+    depthHistDesc.width = width;
+    depthHistDesc.height = height;
+    depthHistDesc.mipLevels = 1u;
+    depthHistDesc.arrayLayers = 1u;
+    depthHistDesc.sampleCount = 1u;
+    depthHistDesc.format = static_cast<uint32_t>(
+        useDepth ? TextureFormat::R32_FLOAT : TextureFormat::R16G16B16A16_FLOAT);
+    depthHistDesc.usage = static_cast<uint32_t>(
+        TextureUsage::ShaderResource | TextureUsage::TransferDst | TextureUsage::TransferSrc);
+    depthHistDesc.debugName = "ReSTIR.PersistentDepth";
+
+    TextureDesc normHistDesc = depthHistDesc;
+    normHistDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    normHistDesc.debugName = "ReSTIR.PersistentNorm";
+
+    bool writeResZero = false;
+    const RenderGraph::RGBuffer writeRes =
+        frame.ImportPersistentBuffer(writeResName.c_str(), resDesc, &writeResZero);
+    if (writeResZero)
+        frame.AddBufferZeroInit(writeRes, "ReSTIR.HistZeroInit");
+    const RenderGraph::RGTexture writeDepth = frame.ImportPersistentTexture(writeDepthName.c_str(), depthHistDesc);
+    const RenderGraph::RGTexture writeNorm = frame.ImportPersistentTexture(writeNormName.c_str(), normHistDesc);
+
+    RestirDiInputs localInputs = inputs;
+    RestirDiSettings localSettings = settings;
+    if (settings.EnableTemporalReuse && prevHist.HasPrevFrame && prevHist.Width == width && prevHist.Height == height)
+    {
+        bool resZero = false;
+        bool depthFresh = false;
+        bool normFresh = false;
+        const RenderGraph::RGBuffer readRes = frame.ImportPersistentBuffer(readResName.c_str(), resDesc, &resZero);
+        const RenderGraph::RGTexture readDepth =
+            frame.ImportPersistentTexture(readDepthName.c_str(), depthHistDesc, &depthFresh);
+        const RenderGraph::RGTexture readNorm =
+            frame.ImportPersistentTexture(readNormName.c_str(), normHistDesc, &normFresh);
+        if (!resZero && !depthFresh && !normFresh && readRes.IsValid() && readDepth.IsValid() && readNorm.IsValid())
+        {
+            localInputs.PrevReservoirs = readRes;
+            if (useDepth)
+                localInputs.PrevDepth = readDepth;
+            else
+                localInputs.PrevWorldPosDepth = readDepth;
+            localInputs.PrevNormalRoughness = readNorm;
+            localSettings.PrevInvViewProj = prevHist.PrevInvViewProj;
+            localSettings.PrevCameraPosRel = prevHist.PrevCameraPosRel;
+        }
+    }
+
+    const RestirDiOutputs out = DeclarePasses(frame, device, localInputs, localSettings, explicitOutput, writeRes);
+    if (!out.DirectLighting.IsValid())
+        return out;
+
+    const RenderGraph::RGTexture curNormSrc = inputs.NormalRoughness;
+    frame.AddPass(
+        "ReSTIR.CaptureHistory", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.Read(curDepthSrc, RenderGraph::RGTextureRead::CopySrc);
+            builder.Read(curNormSrc, RenderGraph::RGTextureRead::CopySrc);
+            builder.Write(writeDepth, RenderGraph::RGTextureWrite::CopyDst);
+            builder.Write(writeNorm, RenderGraph::RGTextureWrite::CopyDst);
+        },
+        [curDepthSrc, curNormSrc, writeDepth, writeNorm](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            ctx.Cmd->CopyTexture(ctx.GetTexture(curDepthSrc), ctx.GetTexture(writeDepth));
+            ctx.Cmd->CopyTexture(ctx.GetTexture(curNormSrc), ctx.GetTexture(writeNorm));
+        });
+
+    frame.MarkPersistentTextureInitialized(writeDepth);
+    frame.MarkPersistentTextureInitialized(writeNorm);
+    frame.MarkOutput(writeRes);
+    frame.MarkOutput(writeDepth, RenderGraph::RGImageLayout::ShaderReadOnly);
+    frame.MarkOutput(writeNorm, RenderGraph::RGImageLayout::ShaderReadOnly);
+
+    ViewHistoryState& nextHist = m_ViewHistories.GetOrInsert(viewId);
+    nextHist.HasPrevFrame = true;
+    nextHist.Width = width;
+    nextHist.Height = height;
+    nextHist.PrevSlot = writeSlot;
+    nextHist.PrevInvViewProj = settings.InvViewProj;
+    nextHist.PrevCameraPosRel = settings.CameraPosRel;
+
+    return out;
 }
 
 } // namespace GameEngine::Engine::Renderer

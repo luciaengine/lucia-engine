@@ -11,6 +11,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -102,7 +103,9 @@ void ClusterLODSoftwareRasterNode::RequestPipelinesAhead(const ViewPipelinesAhea
     if (!device || ahead.View.worldPaused)
         return;
     const auto* feat = ahead.Services.GetFeature<ClusterLODFeature>();
-    if (!feat || !feat->IsGpuSoftwareRasterEnabled())
+    const bool swRasterActive = feat && feat->IsGpuSoftwareRasterEnabled();
+    const bool visPipeActive = Passes::GetClusterLodMode() != Passes::ClusterLodMode::Off;
+    if (!swRasterActive && !visPipeActive)
         return;
     if (!EnsureRasterizer(*device))
         return;
@@ -114,7 +117,9 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     auto& rs = d.Services;
     IDevice* device = rs.GetDevice();
     const auto* feat = rs.GetFeature<ClusterLODFeature>();
-    if (!device || !feat || !feat->IsGpuSoftwareRasterEnabled())
+    const bool swRasterActive = feat && feat->IsGpuSoftwareRasterEnabled();
+    const bool visPipeActive = Passes::GetClusterLodMode() != Passes::ClusterLodMode::Off;
+    if (!device || !feat || (!swRasterActive && !visPipeActive))
         return;
 
     const std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot> snap =
@@ -142,14 +147,18 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         return d.Frame.ImportPersistentTexture(d.PassName(suffix).c_str(), td);
     };
 
-    const RenderGraph::RGTexture outDepth = makePersistentTex("ClusterLODDepth", TextureFormat::R32_FLOAT);
+    const RenderGraph::RGTexture outDepth =
+        swRasterActive ? makePersistentTex("ClusterLODDepth", TextureFormat::R32_FLOAT) : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture outNormalUv =
-        makePersistentTex("ClusterLODNormalUv", TextureFormat::R16G16B16A16_FLOAT);
-    if (!outDepth.IsValid() || !outNormalUv.IsValid())
-        return;
-
-    d.Frame.MarkOutput(outDepth, RenderGraph::RGImageLayout::ShaderReadOnly);
-    d.Frame.MarkOutput(outNormalUv, RenderGraph::RGImageLayout::ShaderReadOnly);
+        swRasterActive ? makePersistentTex("ClusterLODNormalUv", TextureFormat::R16G16B16A16_FLOAT)
+                       : RenderGraph::RGTexture{};
+    if (swRasterActive)
+    {
+        if (!outDepth.IsValid() || !outNormalUv.IsValid())
+            return;
+        d.Frame.MarkOutput(outDepth, RenderGraph::RGImageLayout::ShaderReadOnly);
+        d.Frame.MarkOutput(outNormalUv, RenderGraph::RGImageLayout::ShaderReadOnly);
+    }
 
     const RenderGraph::RGTexture hzbTex = d.ResolveTexture(m_HzbRef);
     const bool hasHzb = hzbTex.IsValid();
@@ -474,8 +483,8 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         rin.VisBufferSize = visBufBytes;
         rin.HzbTexture = hasHzb ? ctx.GetTexture(hzbTex) : fallbackBlack;
         rin.HzbSampler = pointClamp;
-        rin.OutDepthTexture = ctx.GetTexture(outDepth);
-        rin.OutNormalUvTexture = ctx.GetTexture(outNormalUv);
+        rin.OutDepthTexture = outDepth.IsValid() ? ctx.GetTexture(outDepth) : TextureHandle{};
+        rin.OutNormalUvTexture = outNormalUv.IsValid() ? ctx.GetTexture(outNormalUv) : TextureHandle{};
         rin.Width = width;
         rin.Height = height;
         return rin;
@@ -486,136 +495,142 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const ComputePipelineId rasterPipe = m_Rasterizer.GetRasterPipelineId();
     const ComputePipelineId resolvePipe = m_Rasterizer.GetResolvePipelineId();
 
-    d.Frame.AddComputePass(
-        d.PassName("CLOD.Cull").c_str(), PassPhase::kEarlySetup,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            p.UsePipeline(cullPipe);
-            p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
-            p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(candBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
-            if (hasHzb)
-                p.Read(hzbTex, RenderGraph::RGTextureRead::SampledCompute);
-            p.Write(cullStateBuf, RenderGraph::RGBufferWrite::Storage);
-            p.Write(visEntriesBuf, RenderGraph::RGBufferWrite::Storage);
-            p.Write(retryBuf, RenderGraph::RGBufferWrite::Storage);
-            p.Write(pageReqBuf, RenderGraph::RGBufferWrite::Storage);
-        },
-        [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            m_Rasterizer.RecordCullIndirect(*ctx.Cmd, makeRasterInputs(ctx), ctx.GetBuffer(indirectBuf),
-                                            offsetof(ClusterLODIndirectArgsGPU, cullDispatch));
-        });
+    if (swRasterActive)
+    {
+        d.Frame.AddComputePass(
+            d.PassName("CLOD.Cull").c_str(), PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(cullPipe);
+                p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
+                p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(candBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
+                if (hasHzb)
+                    p.Read(hzbTex, RenderGraph::RGTextureRead::SampledCompute);
+                p.Write(cullStateBuf, RenderGraph::RGBufferWrite::Storage);
+                p.Write(visEntriesBuf, RenderGraph::RGBufferWrite::Storage);
+                p.Write(retryBuf, RenderGraph::RGBufferWrite::Storage);
+                p.Write(pageReqBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                m_Rasterizer.RecordCullIndirect(*ctx.Cmd, makeRasterInputs(ctx), ctx.GetBuffer(indirectBuf),
+                                                offsetof(ClusterLODIndirectArgsGPU, cullDispatch));
+            });
 
-    d.Frame.AddComputePass(
-        d.PassName("CLOD.BuildArgs").c_str(), PassPhase::kEarlySetup,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            p.UsePipeline(buildPipe);
-            p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Write(dagStateBuf, RenderGraph::RGBufferWrite::Storage);
-            p.Write(cullStateBuf, RenderGraph::RGBufferWrite::Storage);
-            p.Write(indirectBuf, RenderGraph::RGBufferWrite::Storage);
-            p.Write(hwDrawsBuf, RenderGraph::RGBufferWrite::Storage);
-        },
-        [this, clustersBuf, visEntriesBuf, dagStateBuf, cullStateBuf, indirectBuf, hwDrawsBuf,
-         clusterBytes, visEntryBytes, hwDrawBytes, visCap](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            ClusterLODBuildIndirectInputs bin{};
-            bin.DagStateBuffer = ctx.GetBuffer(dagStateBuf);
-            bin.CullStateBuffer = ctx.GetBuffer(cullStateBuf);
-            bin.ClustersBuffer = ctx.GetBuffer(clustersBuf);
-            bin.ClustersSize = clusterBytes;
-            bin.VisibleBuffer = ctx.GetBuffer(visEntriesBuf);
-            bin.VisibleSize = visEntryBytes;
-            bin.IndirectArgsBuffer = ctx.GetBuffer(indirectBuf);
-            bin.HwDrawsOutBuffer = ctx.GetBuffer(hwDrawsBuf);
-            bin.HwDrawsOutSize = hwDrawBytes;
-            m_Rasterizer.RecordBuildIndirect(*ctx.Cmd, bin, 1u, visCap);
-        });
+        d.Frame.AddComputePass(
+            d.PassName("CLOD.BuildArgs").c_str(), PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(buildPipe);
+                p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Write(dagStateBuf, RenderGraph::RGBufferWrite::Storage);
+                p.Write(cullStateBuf, RenderGraph::RGBufferWrite::Storage);
+                p.Write(indirectBuf, RenderGraph::RGBufferWrite::Storage);
+                p.Write(hwDrawsBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [this, clustersBuf, visEntriesBuf, dagStateBuf, cullStateBuf, indirectBuf, hwDrawsBuf,
+             clusterBytes, visEntryBytes, hwDrawBytes, visCap](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                ClusterLODBuildIndirectInputs bin{};
+                bin.DagStateBuffer = ctx.GetBuffer(dagStateBuf);
+                bin.CullStateBuffer = ctx.GetBuffer(cullStateBuf);
+                bin.ClustersBuffer = ctx.GetBuffer(clustersBuf);
+                bin.ClustersSize = clusterBytes;
+                bin.VisibleBuffer = ctx.GetBuffer(visEntriesBuf);
+                bin.VisibleSize = visEntryBytes;
+                bin.IndirectArgsBuffer = ctx.GetBuffer(indirectBuf);
+                bin.HwDrawsOutBuffer = ctx.GetBuffer(hwDrawsBuf);
+                bin.HwDrawsOutSize = hwDrawBytes;
+                m_Rasterizer.RecordBuildIndirect(*ctx.Cmd, bin, 1u, visCap);
+            });
+    }
 
-    d.Frame.AddComputePass(
-        d.PassName("CLOD.RasterSW.Depth").c_str(), PassPhase::kEarlySetup,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            p.UsePipeline(rasterPipe);
-            p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
-            p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(cullStateBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
-            p.Write(visBufferBuf, RenderGraph::RGBufferWrite::Storage);
-        },
-        [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            m_Rasterizer.RecordSoftwareRasterPassIndirect(*ctx.Cmd, makeRasterInputs(ctx), 0u,
-                                                          ctx.GetBuffer(indirectBuf),
-                                                          offsetof(ClusterLODIndirectArgsGPU, swDispatch));
-        });
+    if (swRasterActive)
+    {
+        d.Frame.AddComputePass(
+            d.PassName("CLOD.RasterSW.Depth").c_str(), PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(rasterPipe);
+                p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
+                p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(cullStateBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
+                p.Write(visBufferBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                m_Rasterizer.RecordSoftwareRasterPassIndirect(*ctx.Cmd, makeRasterInputs(ctx), 0u,
+                                                              ctx.GetBuffer(indirectBuf),
+                                                              offsetof(ClusterLODIndirectArgsGPU, swDispatch));
+            });
 
-    d.Frame.AddComputePass(
-        d.PassName("CLOD.RasterSW.VisId").c_str(), PassPhase::kEarlySetup,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            p.UsePipeline(rasterPipe);
-            p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
-            p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(cullStateBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
-            p.Write(visBufferBuf, RenderGraph::RGBufferWrite::Storage);
-        },
-        [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            m_Rasterizer.RecordSoftwareRasterPassIndirect(*ctx.Cmd, makeRasterInputs(ctx), 1u,
-                                                          ctx.GetBuffer(indirectBuf),
-                                                          offsetof(ClusterLODIndirectArgsGPU, swDispatch));
-        });
+        d.Frame.AddComputePass(
+            d.PassName("CLOD.RasterSW.VisId").c_str(), PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(rasterPipe);
+                p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
+                p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(cullStateBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(indirectBuf, RenderGraph::RGBufferRead::Indirect);
+                p.Write(visBufferBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [this, makeRasterInputs, indirectBuf](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                m_Rasterizer.RecordSoftwareRasterPassIndirect(*ctx.Cmd, makeRasterInputs(ctx), 1u,
+                                                              ctx.GetBuffer(indirectBuf),
+                                                              offsetof(ClusterLODIndirectArgsGPU, swDispatch));
+            });
 
-    d.Frame.AddComputePass(
-        d.PassName("CLOD.VisResolve").c_str(), PassPhase::kEarlySetup,
-        [&](RenderGraph::RGPassBuilder& p)
-        {
-            p.UsePipeline(resolvePipe);
-            p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
-            p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
-            p.Read(visBufferBuf, RenderGraph::RGBufferRead::Storage);
-            p.Write(outDepth, RenderGraph::RGTextureWrite::Storage);
-            p.Write(outNormalUv, RenderGraph::RGTextureWrite::Storage);
-            p.PreventCulling();
-        },
-        [this, makeRasterInputs](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            m_Rasterizer.RecordResolve(*ctx.Cmd, makeRasterInputs(ctx));
-        });
+        d.Frame.AddComputePass(
+            d.PassName("CLOD.VisResolve").c_str(), PassPhase::kEarlySetup,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(resolvePipe);
+                p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
+                p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(visEntriesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(visBufferBuf, RenderGraph::RGBufferRead::Storage);
+                p.Write(outDepth, RenderGraph::RGTextureWrite::Storage);
+                p.Write(outNormalUv, RenderGraph::RGTextureWrite::Storage);
+                p.PreventCulling();
+            },
+            [this, makeRasterInputs](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                m_Rasterizer.RecordResolve(*ctx.Cmd, makeRasterInputs(ctx));
+            });
 
-    if (!m_DepthOutRef.empty())
-        d.PublishTexture(m_DepthOutRef, outDepth);
-    if (!m_NormalUvOutRef.empty())
-        d.PublishTexture(m_NormalUvOutRef, outNormalUv);
+        if (!m_DepthOutRef.empty())
+            d.PublishTexture(m_DepthOutRef, outDepth);
+        if (!m_NormalUvOutRef.empty())
+            d.PublishTexture(m_NormalUvOutRef, outNormalUv);
+    }
 
     auto publishRgBuf = [&d](const std::string& key, RenderGraph::RGBuffer buf, uint64 bytes)
     {

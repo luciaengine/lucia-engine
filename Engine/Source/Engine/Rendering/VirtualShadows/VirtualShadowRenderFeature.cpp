@@ -157,6 +157,8 @@ struct VirtualShadowRenderFeature::ViewState
     const RenderGraph::RGFrame* PlanFrame = nullptr;
     uint64_t PlanFrameIndex = 0;
     RasterPlan Plan;
+    RenderGraph::RGFrameStamp SunMaskFor;
+    RenderGraph::RGTexture SunMaskTex;
 };
 
 VirtualShadowRenderFeature::VirtualShadowRenderFeature() = default;
@@ -310,7 +312,25 @@ RenderGraph::RGTexture VirtualShadowRenderFeature::DeclareSunMask(RenderGraph::R
         return {};
     if (!m_SunMask)
         m_SunMask = std::make_unique<VirtualShadowSunMask>(m_Device);
-    return m_SunMask->Declare(frame, request);
+    const RenderGraph::RGTexture mask = m_SunMask->Declare(frame, request);
+    if (mask.IsValid())
+    {
+        if (const auto found = m_Views.Find(request.ViewId))
+        {
+            (*found)->SunMaskFor.Stamp(frame);
+            (*found)->SunMaskTex = mask;
+        }
+    }
+    return mask;
+}
+
+RenderGraph::RGTexture VirtualShadowRenderFeature::GetViewSunMask(const RenderGraph::RGFrame& frame,
+                                                                  Rendering::ViewId view) const
+{
+    const auto found = m_Views.Find(view);
+    if (!found || !(*found)->SunMaskFor.IsFor(frame))
+        return {};
+    return (*found)->SunMaskTex;
 }
 
 void VirtualShadowRenderFeature::CollectRetiredViews()

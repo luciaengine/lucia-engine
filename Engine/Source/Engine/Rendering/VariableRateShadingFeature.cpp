@@ -32,13 +32,22 @@ void VariableRateShadingFeature::OnDeviceRebuilt(IDevice* device)
 void VariableRateShadingFeature::ResetCachedResources()
 {
     m_ShaderLoaded = false;
+    m_UnwarpLoaded = false;
     m_LoadAttempted = false;
     m_Meta.reset();
     m_Set0Layout = {};
     m_Pipeline = {};
     m_PointSampler = {};
+    m_LinearSampler = {};
+    m_UnwarpMeta.reset();
+    m_UnwarpSet0Layout = {};
+    m_UnwarpPipeline = {};
     m_CachedRateDesc = {};
     m_RateMap.reset();
+    m_CachedLutMap = nullptr;
+    m_CachedLutScreenW = 0u;
+    m_CachedLutScreenH = 0u;
+    m_CachedScreenToPhysicalLut.clear();
 }
 
 bool VariableRateShadingFeature::EnsureResources(IDevice& device)
@@ -90,6 +99,9 @@ bool VariableRateShadingFeature::EnsureResources(IDevice& device)
         device, *m_Meta, desc, MaterialBuilder::MergeMode::Auto, {true, 128}, patchLayout, &applyError);
     m_Pipeline = device.InternComputePipeline(std::move(desc));
     m_PointSampler = device.CreateSampler(SamplerDesc::PointClamp("VRS.PointClamp"));
+    SamplerDesc linDesc = SamplerDesc::MaterialLinearClamp("VRS.LinearClamp");
+    linDesc.maxAnisotropy = 1.0f;
+    m_LinearSampler = device.CreateSampler(linDesc);
 
     m_ShaderLoaded = m_Pipeline.IsValid() && m_PointSampler.IsValid();
     if (!m_ShaderLoaded)
@@ -97,7 +109,55 @@ bool VariableRateShadingFeature::EnsureResources(IDevice& device)
         Logger::Log::Warning("VariableRateShadingFeature: incomplete GPU init (pipeline={} sampler={})",
                              m_Pipeline.IsValid(), m_PointSampler.IsValid());
     }
-    return m_ShaderLoaded;
+
+    ShaderPackage unwarpPkg{};
+    std::string unwarpError;
+    if (LoadShaderPkg("Shaders/vrr_unwarp.shaderpkg", device.PreferredShaderSource(), unwarpPkg, &unwarpError))
+    {
+        auto ucs = unwarpPkg.stageBytes.find("cs");
+        if (ucs != unwarpPkg.stageBytes.end() && !ucs->second.empty())
+        {
+            m_UnwarpMeta = std::make_unique<ShaderMeta>(std::move(unwarpPkg.meta));
+            ComputePipelineDesc udesc{};
+            udesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(ucs->second));
+            udesc.DebugName = "VRR_Unwarp";
+            auto patchUnwarpLayout = [&](uint32_t setIndex, DescriptorSetLayoutDesc& layout)
+            {
+                if (setIndex != 0u)
+                    return;
+                for (auto& binding : layout.bindings)
+                {
+                    if (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture)
+                        binding.imageFilterableFloat = true;
+                }
+                m_UnwarpSet0Layout = layout;
+            };
+            std::string uApplyErr;
+            if (MaterialHelper::ApplyShaderMetaToComputeDesc(
+                    device, *m_UnwarpMeta, udesc, MaterialBuilder::MergeMode::Auto, {true, 128}, patchUnwarpLayout,
+                    &uApplyErr))
+            {
+                m_UnwarpPipeline = device.InternComputePipeline(std::move(udesc));
+                m_UnwarpLoaded = m_UnwarpPipeline.IsValid() && m_PointSampler.IsValid() && m_LinearSampler.IsValid();
+            }
+            else
+            {
+                Logger::Log::Warning("VariableRateShadingFeature: unwarp layout failed: {}", uApplyErr);
+            }
+        }
+    }
+    else
+    {
+        Logger::Log::Warning("VariableRateShadingFeature: failed to load vrr_unwarp.shaderpkg: {}", unwarpError);
+    }
+
+    return m_ShaderLoaded || m_UnwarpLoaded;
+}
+
+bool VariableRateShadingFeature::EnsureUnwarpReady(IDevice& device)
+{
+    EnsureResources(device);
+    return m_UnwarpLoaded;
 }
 
 void VariableRateShadingFeature::RequestPipelinesAhead(IDevice& device)
@@ -106,6 +166,8 @@ void VariableRateShadingFeature::RequestPipelinesAhead(IDevice& device)
         return;
     if (m_Pipeline.IsValid())
         device.RequestComputePipeline(m_Pipeline);
+    if (m_UnwarpPipeline.IsValid())
+        device.RequestComputePipeline(m_UnwarpPipeline);
 }
 
 RenderGraph::RGTexture VariableRateShadingFeature::DeclareGeneratePass(
@@ -248,8 +310,156 @@ IRasterizationRateMap* VariableRateShadingFeature::AcquireFoveatedRateMap(
     {
         m_RateMap = device.CreateRasterizationRateMap(desc);
         m_CachedRateDesc = m_RateMap ? desc : RasterizationRateMapDesc{};
+        m_CachedLutMap = nullptr;
+        m_CachedScreenToPhysicalLut.clear();
     }
     return m_RateMap.get();
+}
+
+RenderGraph::RGTexture VariableRateShadingFeature::DeclareUnwarpPass(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    const IRasterizationRateMap& rateMap,
+    RenderGraph::RGTexture vrrColor,
+    RenderGraph::RGTexture vrrDepth,
+    RenderGraph::RGTexture backdropColor,
+    RenderGraph::RGTexture explicitOutput,
+    const char* passName,
+    const char* outputName)
+{
+    const char* resolvedPassName = (passName && passName[0] != '\0') ? passName : "VRR.Unwarp";
+    const char* resolvedOutName = (outputName && outputName[0] != '\0') ? outputName : "VRR.UnwarpedColor";
+    const uint32_t screenW = rateMap.ScreenWidth();
+    const uint32_t screenH = rateMap.ScreenHeight();
+    const uint32_t physW = rateMap.PhysicalWidth();
+    const uint32_t physH = rateMap.PhysicalHeight();
+    if (screenW == 0u || screenH == 0u || physW == 0u || physH == 0u || !vrrColor.IsValid())
+        return {};
+    if (!EnsureResources(device) || !m_UnwarpLoaded)
+        return {};
+
+    if (m_CachedLutMap != &rateMap || m_CachedLutScreenW != screenW || m_CachedLutScreenH != screenH ||
+        m_CachedScreenToPhysicalLut.size() != size_t(screenW) + screenH)
+    {
+        std::vector<float> lutX;
+        std::vector<float> lutY;
+        if (!rateMap.BuildScreenToPhysicalLut(lutX, lutY) || lutX.size() != screenW || lutY.size() != screenH)
+            return {};
+        m_CachedScreenToPhysicalLut.resize(size_t(screenW) + screenH);
+        std::memcpy(m_CachedScreenToPhysicalLut.data(), lutX.data(), size_t(screenW) * sizeof(float));
+        std::memcpy(m_CachedScreenToPhysicalLut.data() + screenW, lutY.data(), size_t(screenH) * sizeof(float));
+        m_CachedLutMap = &rateMap;
+        m_CachedLutScreenW = screenW;
+        m_CachedLutScreenH = screenH;
+    }
+
+    const size_t lutBytes = m_CachedScreenToPhysicalLut.size() * sizeof(float);
+    const auto lutUpload = frame.AllocUpload(lutBytes, 16u);
+    if (!lutUpload.Valid())
+        return {};
+    std::memcpy(lutUpload.Ptr, m_CachedScreenToPhysicalLut.data(), lutBytes);
+
+    const bool hasBackdrop = backdropColor.IsValid();
+    const bool hasDepth = vrrDepth.IsValid();
+    const RenderGraph::RGTexture boundBackdrop = hasBackdrop
+        ? backdropColor
+        : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(frame, "VRR.FallbackBackdrop",
+                                                                TextureFormat::R16G16B16A16_FLOAT);
+    const RenderGraph::RGTexture boundDepth = hasDepth
+        ? vrrDepth
+        : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(frame, "VRR.FallbackDepth", TextureFormat::R32_FLOAT);
+
+    RenderGraph::RGTexture outTex = explicitOutput;
+    if (!outTex.IsValid())
+    {
+        TextureDesc outDesc{};
+        outDesc.width = screenW;
+        outDesc.height = screenH;
+        outDesc.mipLevels = 1u;
+        outDesc.arrayLayers = 1u;
+        outDesc.sampleCount = 1u;
+        outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                              TextureUsage::TransferSrc | TextureUsage::RenderTarget);
+        outDesc.debugName = resolvedOutName;
+        outTex = frame.CreateTexture(resolvedOutName, outDesc);
+    }
+
+    uint32_t flags = 0u;
+    if (hasBackdrop)
+        flags |= 1u;
+    if (hasDepth)
+        flags |= 2u;
+
+    const uint32_t groupsX = (screenW + 7u) / 8u;
+    const uint32_t groupsY = (screenH + 7u) / 8u;
+
+    frame.AddComputePass(
+        resolvedPassName, PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_UnwarpPipeline);
+            builder.Read(vrrColor, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(boundDepth, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(boundBackdrop, RenderGraph::RGTextureRead::Sampled);
+            builder.Write(outTex, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, vrrColor, boundDepth, boundBackdrop, lutUpload, lutBytes, outTex, screenW, screenH, physW, physH,
+         flags, groupsX, groupsY](RenderGraph::RGContext& ctx)
+        {
+            IDevice* ctxDevice = ctx.GetDevice();
+            if (!ctxDevice || !ctx.Cmd || !m_UnwarpMeta || !m_UnwarpPipeline.IsValid())
+                return;
+
+            const TextureHandle vrrTex = ctx.GetTexture(vrrColor);
+            const TextureHandle depthTex = ctx.GetTexture(boundDepth);
+            const TextureHandle backdropTex = ctx.GetTexture(boundBackdrop);
+            const TextureHandle dstTex = ctx.GetTexture(outTex);
+            if (!vrrTex.IsValid() || !depthTex.IsValid() || !backdropTex.IsValid() || !dstTex.IsValid())
+                return;
+
+            DescriptorSetDesc setDesc{};
+            setDesc.layout = m_UnwarpSet0Layout;
+            setDesc.transient = true;
+            setDesc.debugName = "VRR.Unwarp.Set0";
+            const DescriptorSetHandle set = ctxDevice->CreateDescriptorSet(setDesc);
+            if (!set.IsValid())
+                return;
+
+            NamedDescriptorWriter writer(ctxDevice, set, *m_UnwarpMeta, 0u);
+            writer.AddCombinedImageSampler("uVrrColor", vrrTex, m_LinearSampler);
+            writer.AddCombinedImageSampler("uVrrDepth", depthTex, m_PointSampler);
+            writer.AddCombinedImageSampler("uBackdropColor", backdropTex, m_PointSampler);
+            writer.AddStorageBuffer("uVrrLut", lutUpload.Buffer, lutUpload.Offset, lutBytes);
+            writer.Flush();
+            Pipeline::Nodes::Detail::BindStorageImageByName(ctxDevice, set, *m_UnwarpMeta, "oUnwarpedColor", dstTex);
+
+            const PipelineHandle pipeline = ctx.GetOrCreatePipelineVariant(m_UnwarpPipeline);
+            if (!pipeline.IsValid())
+                return;
+
+            ctx.Cmd->SetPipeline(pipeline);
+            if (!m_UnwarpMeta->PushConstants.empty())
+            {
+                NamedPushConstantWriter pc(*m_UnwarpMeta, m_UnwarpMeta->PushConstants[0].Name);
+                if (pc.IsValid())
+                {
+                    pc.Add("screenWidth", screenW);
+                    pc.Add("screenHeight", screenH);
+                    pc.Add("physicalWidth", physW);
+                    pc.Add("physicalHeight", physH);
+                    pc.Add("flags", flags);
+                    pc.Add("_pad0", 0u);
+                    pc.Add("_pad1", 0u);
+                    pc.Add("_pad2", 0u);
+                    pc.Flush(ctx.Cmd);
+                }
+            }
+            ctx.Cmd->BindDescriptorSet(0u, set, pipeline);
+            ctx.Cmd->Dispatch(groupsX, groupsY, 1u);
+        });
+
+    return outTex;
 }
 
 } // namespace GameEngine::Engine::Renderer

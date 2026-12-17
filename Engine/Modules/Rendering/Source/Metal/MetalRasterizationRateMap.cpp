@@ -86,4 +86,28 @@ bool MetalRasterizationRateMap::CopyParameterData(BufferHandle dstBuffer, size_t
     return true;
 }
 
+bool MetalRasterizationRateMap::BuildScreenToPhysicalLut(std::vector<float>& outMapX, std::vector<float>& outMapY) const
+{
+    if (!m_Map || m_ScreenWidth == 0u || m_ScreenHeight == 0u)
+        return false;
+
+    MTL::RasterizationRateMap* map = m_Map.get();
+    outMapX.resize(m_ScreenWidth);
+    for (uint32_t x = 0u; x < m_ScreenWidth; ++x)
+    {
+        const MTL::Coordinate2D phys = map->mapScreenToPhysicalCoordinates(
+            MTL::Coordinate2D::Make(static_cast<float>(x) + 0.5f, 0.5f), 0u);
+        outMapX[x] = phys.x;
+    }
+
+    outMapY.resize(m_ScreenHeight);
+    for (uint32_t y = 0u; y < m_ScreenHeight; ++y)
+    {
+        const MTL::Coordinate2D phys = map->mapScreenToPhysicalCoordinates(
+            MTL::Coordinate2D::Make(0.5f, static_cast<float>(y) + 0.5f), 0u);
+        outMapY[y] = phys.y;
+    }
+    return true;
+}
+
 } // namespace GameEngine::Rendering

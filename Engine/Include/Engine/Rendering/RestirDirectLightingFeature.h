@@ -1,15 +1,18 @@
 #pragma once
 
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Engine/Rendering/LightBvh.h"
 #include "Engine/Rendering/RestirDirectLighting.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/FlatMap.h"
 
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace GameEngine::Rendering
 {
@@ -19,7 +22,7 @@ struct ShaderMeta;
 namespace GameEngine::Engine::Renderer
 {
 
-/// Input G-buffer + LightBuffer + optional previous-frame state for ReSTIR DI.
+/// Input G-buffer + LightBuffer + optional Light-BVH + optional previous-frame state for ReSTIR DI.
 struct RestirDiInputs
 {
     Rendering::RenderGraph::RGTexture Depth{};
@@ -28,6 +31,8 @@ struct RestirDiInputs
     Rendering::RenderGraph::RGTexture AlbedoMetallic{};
     Rendering::RenderGraph::RGBuffer LightBuffer{};
     uint64_t LightBufferBytes = 0u;
+    Rendering::RenderGraph::RGBuffer LightBvhBuffer{};
+    uint64_t LightBvhBufferBytes = 0u;
     Rendering::RenderGraph::RGBuffer PrevReservoirs{};
     Rendering::RenderGraph::RGTexture PrevDepth{};
     Rendering::RenderGraph::RGTexture PrevWorldPosDepth{};
@@ -46,7 +51,7 @@ struct RestirDiOutputs
     Rendering::RenderGraph::RGBuffer Reservoirs{};
 };
 
-/// Spatiotemporal ReSTIR Direct Illumination + À-Trous bilateral denoiser feature.
+/// Spatiotemporal ReSTIR Direct Illumination + Light-BVH importance sampling + bilateral denoiser.
 class RestirDirectLightingFeature : public IRenderFeature
 {
   public:
@@ -54,7 +59,15 @@ class RestirDirectLightingFeature : public IRenderFeature
     ~RestirDirectLightingFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void OnViewReleased(Rendering::ViewId view) override;
     void RequestPipelinesAhead(Rendering::IDevice& device, bool enableRayQuery, bool enableDenoise);
+
+    /// Uploads a built Light-BVH node span + header into a device-local RG buffer for this frame.
+    Rendering::RenderGraph::RGBuffer UploadLightBvh(
+        Rendering::RenderGraph::RGFrame& frame,
+        std::span<const RestirLightBvhNodeGPU> nodes,
+        uint32_t activeLightCount,
+        uint64_t* outBytes = nullptr);
 
     /// Declares Initial (+ Temporal) -> optional Spatial -> Resolve -> optional 2-step Denoise.
     RestirDiOutputs DeclarePasses(
@@ -64,6 +77,16 @@ class RestirDirectLightingFeature : public IRenderFeature
         const RestirDiSettings& settings,
         Rendering::RenderGraph::RGTexture explicitOutput = {},
         Rendering::RenderGraph::RGBuffer explicitReservoirsOut = {});
+
+    /// Declares ReSTIR DI passes backed by persistent ping-pong temporal reservoirs and G-buffer history
+    /// keyed by @p viewId, automatically propagating frame N -> frame N+1.
+    RestirDiOutputs DeclarePassesWithViewHistory(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        Rendering::ViewId viewId,
+        const RestirDiInputs& inputs,
+        const RestirDiSettings& settings,
+        Rendering::RenderGraph::RGTexture explicitOutput = {});
 
     bool IsReady() const { return m_ShadersReady; }
 
@@ -86,6 +109,16 @@ class RestirDirectLightingFeature : public IRenderFeature
         Rendering::DescriptorSetLayoutDesc Set0Layout{};
     };
 
+    struct ViewHistoryState
+    {
+        bool HasPrevFrame = false;
+        uint32_t Width = 0u;
+        uint32_t Height = 0u;
+        uint32_t PrevSlot = 0u;
+        glm::mat4 PrevInvViewProj{1.0f};
+        glm::vec3 PrevCameraPosRel{0.0f};
+    };
+
     bool EnsureResources(Rendering::IDevice& device);
     void ResetCachedResources();
 
@@ -95,6 +128,7 @@ class RestirDirectLightingFeature : public IRenderFeature
     bool m_RtShadersReady = false;
     std::array<ComputeProgram, ProgramCount> m_Programs{};
     Rendering::SamplerHandle m_PointSampler{};
+    FlatMap<Rendering::ViewId, ViewHistoryState> m_ViewHistories;
 };
 
 } // namespace GameEngine::Engine::Renderer

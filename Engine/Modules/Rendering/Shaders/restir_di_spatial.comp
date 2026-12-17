@@ -67,8 +67,12 @@ void main()
 
     const vec3 curPos = curWD.xyz;
     const vec3 curN = curNR.xyz / nLen;
+    const float curRough = clamp(curNR.w, 0.04, 1.0);
+    const vec3 toCam = uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - curPos;
+    const vec3 curViewDir = (dot(toCam, toCam) > 1e-6) ? normalize(toCam) : curN;
     const vec3 curAlbedo = curAM.rgb;
     const float curMetallic = curAM.a;
+    const bool enableSpec = (pc._pad0 & 1u) != 0u;
 
     uint rng = GE_RestirSeed(uvec2(pixel), pc.frameIndex, 0x9E3779B9u);
     const RestirReservoir center = uInReservoirs.reservoirs[pixelIdx];
@@ -121,7 +125,8 @@ void main()
         if (nr.lightIndex != kRestirInvalidLight && nr.lightIndex < lightCount)
         {
             const RestirLight nLight = uLights.lights[nr.lightIndex];
-            const float pHat = GE_RestirTargetPdf(GE_RestirEvalLight(nLight, curPos, curN, curAlbedo, curMetallic));
+            const float pHat = GE_RestirTargetPdf(
+                GE_RestirEvalLightPbr(nLight, curPos, curN, curViewDir, curAlbedo, curMetallic, curRough, enableSpec));
             const float wNeighbor = pHat * nr.unbiasedWeightW * float(nr.sampleCountM);
             GE_RestirUpdate(comb, nr.lightIndex,
                             vec3(nr.samplePosX, nr.samplePosY, nr.samplePosZ),
@@ -151,8 +156,12 @@ void main()
         const float cNLen = length(cNR.xyz);
         if (cWD.w <= 0.0 || cNLen < 0.1)
             continue;
+        const vec3 cN = cNR.xyz / cNLen;
+        const float cRough = clamp(cNR.w, 0.04, 1.0);
+        const vec3 cToCam = uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - cWD.xyz;
+        const vec3 cViewDir = (dot(cToCam, cToCam) > 1e-6) ? normalize(cToCam) : cN;
         const float pHatJ = GE_RestirTargetPdf(
-            GE_RestirEvalLight(winLight, cWD.xyz, cNR.xyz / cNLen, cAM.rgb, cAM.a));
+            GE_RestirEvalLightPbr(winLight, cWD.xyz, cN, cViewDir, cAM.rgb, cAM.a, cRough, enableSpec));
         if (pHatJ > 0.0)
             zDenom += acceptedM[j];
     }

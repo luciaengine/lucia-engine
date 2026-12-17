@@ -1,0 +1,81 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uVrrColor;
+layout(set = 0, binding = 1) uniform sampler2D uVrrDepth;
+layout(set = 0, binding = 2) uniform sampler2D uBackdropColor;
+
+layout(std430, set = 0, binding = 3) readonly buffer VrrLutBuffer
+{
+    float coords[];
+} uVrrLut;
+
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D oUnwarpedColor;
+
+layout(push_constant) uniform VrrUnwarpPC
+{
+    uint screenWidth;
+    uint screenHeight;
+    uint physicalWidth;
+    uint physicalHeight;
+    uint flags;
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+} pc;
+
+void main()
+{
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (pixel.x >= int(pc.screenWidth) || pixel.y >= int(pc.screenHeight))
+        return;
+
+    const float physX = uVrrLut.coords[uint(pixel.x)];
+    const float physY = uVrrLut.coords[pc.screenWidth + uint(pixel.y)];
+
+    const float invPhysW = 1.0 / float(max(pc.physicalWidth, 1u));
+    const float invPhysH = 1.0 / float(max(pc.physicalHeight, 1u));
+    const vec2 physUv = clamp(
+        vec2(physX * invPhysW, physY * invPhysH),
+        vec2(0.5 * invPhysW, 0.5 * invPhysH),
+        vec2(1.0 - 0.5 * invPhysW, 1.0 - 0.5 * invPhysH));
+
+    const bool compositeOverBackdrop = (pc.flags & 1u) != 0u;
+    const bool hasDepth = (pc.flags & 2u) != 0u;
+
+    const vec4 vrrColor = textureLod(uVrrColor, physUv, 0.0);
+    if (!compositeOverBackdrop)
+    {
+        imageStore(oUnwarpedColor, pixel, vrrColor);
+        return;
+    }
+
+    const vec4 backdrop = texelFetch(uBackdropColor, pixel, 0);
+    bool covered = true;
+    if (hasDepth)
+    {
+        const ivec2 physTexel = clamp(
+            ivec2(int(floor(physX)), int(floor(physY))),
+            ivec2(0),
+            ivec2(int(max(pc.physicalWidth, 1u)) - 1, int(max(pc.physicalHeight, 1u)) - 1));
+        const float d = texelFetch(uVrrDepth, physTexel, 0).r;
+        covered = (d > 0.0) || (vrrColor.a > 0.001);
+    }
+    else
+    {
+        covered = (vrrColor.a > 0.001);
+    }
+
+    if (!covered)
+    {
+        imageStore(oUnwarpedColor, pixel, backdrop);
+        return;
+    }
+
+    // Premultiplied silhouette blend over backdrop so cleared physical neighbor texels (0,0,0,0)
+    // do not darken world edges under linear filtering.
+    const float cov = clamp(vrrColor.a, 0.0, 1.0);
+    const vec3 rgb = (cov < 0.999) ? (vrrColor.rgb + backdrop.rgb * (1.0 - cov)) : vrrColor.rgb;
+    imageStore(oUnwarpedColor, pixel, vec4(rgb, 1.0));
+}

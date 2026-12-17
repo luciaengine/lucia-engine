@@ -477,7 +477,12 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
     {
         if (MTL::RasterizationRateMap* rateMap =
                 static_cast<const MetalRasterizationRateMap*>(desc.rasterizationRateMap)->GetMTLMap())
+        {
             rpd->setRasterizationRateMap(rateMap);
+            // Metal VRR viewports and scissor rects are expressed in logical screen coordinates.
+            m_PassTargets.Width = std::max(1u, desc.rasterizationRateMap->ScreenWidth());
+            m_PassTargets.Height = std::max(1u, desc.rasterizationRateMap->ScreenHeight());
+        }
     }
 
     // GE_METAL_DUMP_PASSES=1: log the color target count and the depth state (clear, load, store) of each render pass.

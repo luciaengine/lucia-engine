@@ -127,4 +127,56 @@ TEST(MetalVrs, FoveatedRateMapShrinksPhysicalTargetAndRendersOnMetal4AndMetal3)
     }
 }
 
+TEST(MetalVrs, RasterizationRateMapScreenToPhysicalLutIsMonotonicAndWithinPhysicalBounds)
+{
+    constexpr uint32_t kScreenW = 512u;
+    constexpr uint32_t kScreenH = 320u;
+    const RasterizationRateMapDesc mapDesc =
+        RasterizationRateMapDesc::CreateFoveated(kScreenW, kScreenH, 16u, 0.45f, 0.5f);
+
+    std::vector<float> analyticalX;
+    std::vector<float> analyticalY;
+    ASSERT_TRUE(mapDesc.BuildScreenToPhysicalLut(analyticalX, analyticalY));
+    ASSERT_EQ(analyticalX.size(), kScreenW);
+    ASSERT_EQ(analyticalY.size(), kScreenH);
+    for (uint32_t i = 1u; i < kScreenW; ++i)
+        EXPECT_GT(analyticalX[i], analyticalX[i - 1u]);
+    for (uint32_t i = 1u; i < kScreenH; ++i)
+        EXPECT_GT(analyticalY[i], analyticalY[i - 1u]);
+
+    for (const bool disableMetal4 : {false, true})
+    {
+        const ScopedEnvVar metalMode("GE_METAL_DISABLE_METAL4", disableMetal4 ? "1" : "0");
+        auto device = CreateMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        if (!device->GetCapabilities().supportsRasterizationRateMap)
+            GTEST_SKIP() << "RasterizationRateMap unsupported on this GPU";
+
+        std::unique_ptr<IRasterizationRateMap> rateMap = device->CreateRasterizationRateMap(mapDesc);
+        ASSERT_NE(rateMap, nullptr);
+
+        std::vector<float> lutX;
+        std::vector<float> lutY;
+        ASSERT_TRUE(rateMap->BuildScreenToPhysicalLut(lutX, lutY));
+        ASSERT_EQ(lutX.size(), kScreenW);
+        ASSERT_EQ(lutY.size(), kScreenH);
+
+        const float physW = static_cast<float>(rateMap->PhysicalWidth());
+        const float physH = static_cast<float>(rateMap->PhysicalHeight());
+        EXPECT_GE(lutX.front(), 0.0f);
+        EXPECT_LE(lutX.back(), physW);
+        EXPECT_GT(lutX.back(), physW * 0.90f);
+        EXPECT_GE(lutY.front(), 0.0f);
+        EXPECT_LE(lutY.back(), physH);
+        EXPECT_GT(lutY.back(), physH * 0.90f);
+        for (uint32_t x = 1u; x < kScreenW; ++x)
+            EXPECT_GE(lutX[x], lutX[x - 1u]);
+        for (uint32_t y = 1u; y < kScreenH; ++y)
+            EXPECT_GE(lutY[y], lutY[y - 1u]);
+
+        device->Shutdown();
+    }
+}
+
 } // namespace GameEngine::Rendering::Tests
