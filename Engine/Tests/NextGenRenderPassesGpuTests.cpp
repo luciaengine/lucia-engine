@@ -5,6 +5,9 @@
 #include "Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.h"
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
+#include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
 #include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
@@ -17,6 +20,8 @@
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
+#include "Rendering/Core/VariableRateShading.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 #include "TestDeviceHelper.h"
 
 #include <glm/gtc/packing.hpp>
@@ -1577,5 +1582,141 @@ TEST(NextGenRenderPassesGpuTests, DepthOnlyReconstructionMatchesWorldPosPathForW
 
     wrcFeature.OnDeviceRebuilt(nullptr);
     reconstructFeature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, VolumetricFroxelOutputSupportsDownstreamColorTargetAttachment)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
+    std::vector<float> depth(size_t(kSize) * kSize, 0.05f);
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    VolumetricFroxelLightingFeature froxelFeature;
+    WorldPosReconstructFeature compositeFeature;
+
+    frame.BeginFrame(1u);
+    const auto sceneRg = UploadRgba16fTexture(frame, *device, "FroxelRtScene", kSize, kSize, sceneColor);
+    const auto depthRg = UploadR32fTexture(frame, *device, "FroxelRtDepth", kSize, kSize, depth);
+
+    VolumetricFroxelInputs in{};
+    in.SceneColor = sceneRg;
+    in.Depth = depthRg;
+    in.InvViewProj = Mathematics::Inverse(proj * view);
+    in.Width = kSize;
+    in.Height = kSize;
+    const VolumetricFroxelOutputs out = froxelFeature.DeclarePasses(frame, *device, in);
+    ASSERT_TRUE(froxelFeature.IsReady());
+    ASSERT_TRUE(out.OutputColor.IsValid());
+
+    const auto& outDesc = frame.Graph().ResourceDesc(out.OutputColor.Id);
+    EXPECT_NE(outDesc.Usage & static_cast<uint32_t>(TextureUsage::RenderTarget), 0u)
+        << "NextGen.FroxelOutput must declare TextureUsage::RenderTarget so downstream SunGlare/LensFlare passes can attach it";
+
+    const auto compRg = compositeFeature.DeclareCompositePass(
+        frame, *device, sceneRg, out.OutputColor, depthRg, kSize, kSize, 1.0f, 1.0f, {}, true);
+    ASSERT_TRUE(compRg.IsValid());
+    const auto& compDesc = frame.Graph().ResourceDesc(compRg.Id);
+    EXPECT_NE(compDesc.Usage & static_cast<uint32_t>(TextureUsage::RenderTarget), 0u)
+        << "NextGen.LightingComposite must declare TextureUsage::RenderTarget";
+
+    bool colorPassRecorded = false;
+    const auto downstreamPass = frame.AddPass(
+        "Test.SunGlareColorTarget", PassPhase::kPostProcess,
+        [&](RenderGraph::RGPassBuilder& b)
+        {
+            RenderGraph::RGAttachmentOps ops{};
+            ops.Load = RenderGraph::RGLoadOp::Load;
+            ops.Store = RenderGraph::RGStoreOp::Store;
+            b.AttachColor(0, out.OutputColor, ops);
+        },
+        [&colorPassRecorded](RenderGraph::RGContext&) { colorPassRecorded = true; });
+    EXPECT_TRUE(downstreamPass.IsValid());
+    frame.MarkOutput(out.OutputColor);
+    frame.Execute();
+    device->WaitForIdle();
+    EXPECT_TRUE(colorPassRecorded)
+        << "Downstream ColorTarget pass attaching NextGen.FroxelOutput must compile and execute cleanly";
+
+    compositeFeature.OnDeviceRebuilt(nullptr);
+    froxelFeature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, ResolveViewVrsTargetsDoesNotAttachShrinkingMetalRateMapToScreenSpaceWorldPass)
+{
+    DeviceDesc desc{};
+#ifdef PLATFORM_MACOS
+    desc.preferredAPI = GraphicsAPI::Metal;
+#else
+    desc.preferredAPI = GraphicsAPI::Vulkan;
+#endif
+    auto device = DeviceFactory::CreateDevice(desc);
+    if (!device || !device->Initialize(desc))
+        GTEST_SKIP() << "No headless GPU device available";
+
+    const auto prevVrsMode = Passes::GetVrsMode();
+    struct RestoreVrs
+    {
+        Passes::VrsMode Prev;
+        ~RestoreVrs() { Passes::SetVrsMode(Prev); }
+    } restoreVrs{prevVrsMode};
+
+    auto rs = std::make_unique<RenderServices>();
+    ASSERT_TRUE(rs->Initialize(device.get()));
+    const CameraId camId = rs->Views().AllocateCamera("VrsWorldCam");
+    const ViewId viewId = rs->Views().AllocateView("VrsWorldView", camId);
+    const Rendering::ViewDesc* foundView = nullptr;
+    for (const auto& v : rs->Views().GetViews())
+    {
+        if (v.id == viewId)
+        {
+            foundView = &v;
+            break;
+        }
+    }
+    ASSERT_NE(foundView, nullptr);
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(1u);
+
+    for (const auto mode : {Passes::VrsMode::Adaptive, Passes::VrsMode::Foveated})
+    {
+        Passes::SetVrsMode(mode);
+        Pipeline::ViewDeclare d(frame, *foundView, *rs, "World");
+        d.RenderWidth = 1531u;
+        d.RenderHeight = 997u;
+
+        RenderGraph::RGTexture rateImg{};
+        uint32_t tileW = 0u;
+        uint32_t tileH = 0u;
+        const IRasterizationRateMap* rateMap = nullptr;
+        Pipeline::Nodes::ResolveViewVrsTargets(d, rateImg, tileW, tileH, rateMap);
+
+        if (rateMap != nullptr)
+        {
+            EXPECT_EQ(rateMap->PhysicalWidth(), d.RenderWidth)
+                << "Screen-space World pass must not receive a shrinking physical rate map without a dedicated VRR resolve";
+            EXPECT_EQ(rateMap->PhysicalHeight(), d.RenderHeight);
+        }
+    }
+
+    rs.reset();
     device->Shutdown();
 }

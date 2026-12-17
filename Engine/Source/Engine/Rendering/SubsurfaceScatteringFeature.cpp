@@ -125,8 +125,8 @@ RenderGraph::RGTexture SubsurfaceScatteringFeature::DeclareSeparablePasses(
     interDesc.arrayLayers = 1u;
     interDesc.sampleCount = 1u;
     interDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    interDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
-                                            TextureUsage::TransferSrc);
+    interDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::UnorderedAccess |
+                                            TextureUsage::ShaderResource | TextureUsage::TransferSrc);
     interDesc.debugName = "SSSS.Horizontal";
 
     const RenderGraph::RGTexture horizontal = frame.CreateTexture("SSSS.Horizontal", interDesc);

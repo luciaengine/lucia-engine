@@ -153,8 +153,8 @@ VisBufferDecalOutputs VisBufferDecalFeature::DeclarePasses(
     outDesc.arrayLayers = 1u;
     outDesc.sampleCount = 1u;
     outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
-                                          TextureUsage::TransferSrc);
+    outDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::UnorderedAccess |
+                                          TextureUsage::ShaderResource | TextureUsage::TransferSrc);
     outDesc.debugName = "NextGen.VisBufferDecalOut";
     const RenderGraph::RGTexture outTex = explicitOutput.IsValid()
         ? explicitOutput

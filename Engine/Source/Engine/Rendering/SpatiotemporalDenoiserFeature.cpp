@@ -155,8 +155,8 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     colorDesc.arrayLayers = 1u;
     colorDesc.sampleCount = 1u;
     colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    colorDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::UnorderedAccess |
-                                          TextureUsage::TransferSrc);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
     colorDesc.debugName = "SVGF.Color";
 
     const RenderGraph::RGTexture temporalColor =

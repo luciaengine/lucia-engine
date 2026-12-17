@@ -27,8 +27,10 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 // compiles match the keywords the world draw will actually request.
 Rendering::MaterialKeyword ParseWorldPassKeywords(const std::string& passJson);
 
-// Resolves per-view VRS attachment (Vulkan shading rate image / Metal foveated rasterization rate map)
-// when VRS is active for the view. No-op when VRS mode is Off.
+// Resolves per-view VRS attachment (Vulkan shading rate image) when VRS is active for the view.
+// Screen-space World/SortedTransparent passes keep outRateMap null because Metal
+// MTLRasterizationRateMap packs fragments into a smaller physical region that requires
+// dedicated physical targets plus an unwarp resolve pass. No-op when VRS mode is Off.
 void ResolveViewVrsTargets(const ViewDeclare& d,
                            Rendering::RenderGraph::RGTexture& outShadingRate,
                            uint32_t& outTileW,

@@ -13,7 +13,6 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
-#include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
@@ -118,6 +117,7 @@ void ResolveViewVrsTargets(const ViewDeclare& d,
                            uint32_t& outTileH,
                            const Rendering::IRasterizationRateMap*& outRateMap)
 {
+    outRateMap = nullptr;
     const auto mode = ::GameEngine::Rendering::Passes::GetVrsMode();
     if (mode == ::GameEngine::Rendering::Passes::VrsMode::Off)
         return;
@@ -136,16 +136,10 @@ void ResolveViewVrsTargets(const ViewDeclare& d,
             outTileH = caps.vrsTileHeight > 0u ? caps.vrsTileHeight : 16u;
         }
     }
-    if (caps.supportsRasterizationRateMap && d.RenderWidth > 0u && d.RenderHeight > 0u)
-    {
-        VariableRateShadingSettings vrsSettings{};
-        vrsSettings.Enabled = true;
-        vrsSettings.FoveationRadius = (mode == ::GameEngine::Rendering::Passes::VrsMode::Foveated)
-                                          ? ::GameEngine::Rendering::Passes::GetVrsFoveationRadius()
-                                          : 0.70f;
-        outRateMap = d.Services.EnsureFeature<VariableRateShadingFeature>().AcquireFoveatedRateMap(
-            *dev, d.RenderWidth, d.RenderHeight, vrsSettings);
-    }
+    // Metal MTLRasterizationRateMap compresses rasterized fragments into a smaller physical sub-region of
+    // the color/depth attachments, so attaching it to linear screen-space World/SortedTransparent passes
+    // leaves the outer rim unshaded unless the pipeline allocates dedicated physical targets and runs a
+    // screen-space VRR resolve pass afterward.
 }
 
 bool WorldRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::string* /*outError*/)
