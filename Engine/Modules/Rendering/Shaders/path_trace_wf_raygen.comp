@@ -170,6 +170,16 @@ void main()
             bool primaryHit = PtTraceClosestHit(ro, rd, primaryTMin, primaryTMax, primaryHs, primaryIsWater);
             if (!primaryHit && (primaryTMin > 0.003 || primaryTMax < 9999.0))
                 primaryHit = PtTraceClosestHit(ro, rd, 0.002, 10000.0, primaryHs, primaryIsWater);
+            if (!primaryHit && PtSubmerged())
+            {
+                PtIntegrateSegment(ro, rd, 10000.0, pxIdx, true, false, throughput, sampleDiff, sampleSpec);
+                if (s == 0u)
+                {
+                    gDepth = 10000.0;
+                    gPrevHitPos = ro + rd * gDepth;
+                    gNormal = -rd;
+                }
+            }
             if (primaryHit)
             {
                 if (primaryIsWater)

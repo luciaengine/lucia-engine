@@ -4,9 +4,14 @@
 
 const float kPtSkyDistance = 10001.0; // Beyond the secondary ray limit of 10000 m.
 
+bool PtSubmerged()
+{
+    return uWaterPlane.w > 0.5 && uCameraPos.y < uWaterPlane.x;
+}
+
 bool PtSegmentLighting()
 {
-    return (uFlags.z & 512u) != 0u;
+    return (uFlags.z & 512u) != 0u || PtSubmerged();
 }
 
 vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)

@@ -185,8 +185,18 @@ void main()
                     primaryHit = PtTraceClosestHit(ro, rd, 0.002, 10000.0, primaryHs, primaryIsWater);
                 if (!primaryHit)
                 {
-                    if (!gRecorded)
-                        gRecorded = true;
+                    if (PtSubmerged())
+                    {
+                        PtIntegrateSegment(ro, rd, 10000.0, pxIdx, true, false, throughput, sampleDiff, sampleSpec);
+                        if (!gRecorded)
+                        {
+                            gDepth = 10000.0;
+                            gHitPos = ro + rd * gDepth;
+                            gPrevHitPos = gHitPos;
+                            gNormal = -rd;
+                        }
+                    }
+                    gRecorded = true;
                 }
                 else
                 {

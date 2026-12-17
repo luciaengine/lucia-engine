@@ -48899,7 +48899,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         auto renderScenario = [&](const Engine::Renderer::PathTracingOutdoorDesc& outdoor,
                                   const std::vector<Rendering::GPUInstance>& extraInst,
-                                  bool enableFog) -> ViewReadbackResult {
+                                  bool enableFog, bool wavefront = true) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 2; ++iter)
@@ -48975,7 +48975,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     cfg.Accumulate = false;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
-                    cfg.WavefrontSorting = true;
+                    cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
@@ -49023,6 +49023,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         terrainAndWater.WaterY = 0.5f;
         const ViewReadbackResult waterImg = renderScenario(terrainAndWater, {}, false);
 
+        // Below the surface, even a primary ray missing the finite seabed must see water.
+        Engine::Renderer::PathTracingOutdoorDesc openWater{};
+        openWater.HasWater = true;
+        openWater.WaterY = 8.0f;
+        openWater.WaterScatter = Mathematics::Vector3(0.01f, 0.9f, 0.2f);
+        const auto submerged = renderScenario(openWater, {}, false);
+        const auto submergedSingle = renderScenario(openWater, {}, false, false);
+
         // 3. Terrain + Forest extra instance + HeightFog
         const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);
         const ViewReadbackResult forestFogImg = renderScenario(terrainOnly, {forestInst}, true);
@@ -49047,6 +49055,13 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         ASSERT_EQ(waterImg.width, 64u);
         ASSERT_EQ(forestClearImg.width, 64u);
         ASSERT_EQ(forestFogImg.width, 64u);
+
+        for (const auto* image : {&submerged, &submergedSingle})
+        {
+            ASSERT_EQ(image->width, 64u);
+            const auto deep = readPixel(*image, 32u, 44u);
+            EXPECT_GT(deep[1], deep[2]); // The source HDR clear is blue, the medium is green.
+        }
 
         const auto tPx = readPixel(terrImg, 32u, 44u);
         const auto wPx = readPixel(waterImg, 32u, 44u);
