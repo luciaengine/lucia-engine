@@ -1,9 +1,12 @@
 #include "Connection/McpHttpSession.h"
 
+#include "Logger/Logger.h"
 #include "Platform/HttpClient.h"
 #include "Platform/SseParser.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 
 namespace GameEngine::TripoStudio
@@ -30,6 +33,44 @@ std::string RpcError(const nlohmann::json& error)
 {
     const std::string message = error.is_object() ? error.value("message", std::string()) : std::string();
     return message.empty() ? "Tripo returned an error without a message." : "Tripo: " + message;
+}
+
+std::string HttpErrorDetail(const HttpClient::HttpResponse& response)
+{
+    if (response.body.empty())
+        return {};
+    const nlohmann::json body = nlohmann::json::parse(response.body, nullptr, false);
+    if (body.is_object())
+    {
+        if (const auto errIt = body.find("error"); errIt != body.end())
+        {
+            if (errIt->is_object())
+            {
+                const std::string msg = errIt->value("message", std::string());
+                if (!msg.empty())
+                    return msg;
+            }
+            else if (errIt->is_string())
+            {
+                const std::string desc = body.value("error_description", std::string());
+                if (!desc.empty())
+                    return desc;
+                if (!errIt->get_ref<const std::string&>().empty())
+                    return errIt->get<std::string>();
+            }
+        }
+        for (const char* key : {"message", "detail"})
+        {
+            const std::string val = body.value(key, std::string());
+            if (!val.empty())
+                return val;
+        }
+    }
+    std::string text = TrimWhitespace(response.body);
+    constexpr size_t kMaxDetailLen = 240;
+    if (text.size() > kMaxDetailLen)
+        text.resize(kMaxDetailLen);
+    return text;
 }
 } // namespace
 
@@ -61,13 +102,15 @@ nlohmann::json McpHttpSession::FindMessage(std::string_view contentType, std::st
 }
 
 McpHttpSession::Posted McpHttpSession::Post(const nlohmann::json& message, const std::string& accessToken,
-                                            const std::string& sessionId, const std::atomic<bool>* cancel)
+                                            const std::string& sessionId, std::string_view protocolVersion,
+                                            const std::atomic<bool>* cancel)
 {
     std::unordered_map<std::string, std::string> headers = {
         {"Accept", "application/json, text/event-stream"},
         {"Authorization", "Bearer " + accessToken},
-        {"MCP-Protocol-Version", kProtocolVersion},
     };
+    if (!protocolVersion.empty())
+        headers["MCP-Protocol-Version"] = std::string(protocolVersion);
     if (!sessionId.empty())
         headers["Mcp-Session-Id"] = sessionId;
     const HttpClient::HttpResponse response = HttpClient::PostJson(
@@ -84,6 +127,21 @@ McpHttpSession::Posted McpHttpSession::Post(const nlohmann::json& message, const
         posted.Error = "Tripo did not answer: " + response.error;
     else if (message.contains("id") && response.statusCode / 100 == 2)
         posted.Message = FindMessage(Header(response, "Content-Type"), response.body, message["id"].get<int64_t>());
+    else if (response.statusCode / 100 != 2)
+    {
+        const std::string methodName = message.value("method", std::string());
+        const std::string detail = HttpErrorDetail(response);
+        if (!detail.empty())
+        {
+            posted.Error = ": " + detail;
+            Logger::Log::Warning("Tripo Studio MCP: {} returned HTTP {}: {}", methodName, response.statusCode, detail);
+        }
+        else
+        {
+            Logger::Log::Warning("Tripo Studio MCP: {} returned HTTP {} with empty body", methodName,
+                                 response.statusCode);
+        }
+    }
     return posted;
 }
 
@@ -99,21 +157,33 @@ McpAnswer McpHttpSession::Open(const std::string& accessToken, const std::atomic
           {"capabilities", nlohmann::json::object()},
           {"clientInfo", {{"name", kClientName}, {"version", "1"}}}}},
     };
-    const Posted opened = Post(initialize, accessToken, {}, cancel);
+    // MCP Streamable HTTP specifies protocolVersion in the initialize body;
+    // the MCP-Protocol-Version header belongs only on subsequent requests.
+    const Posted opened = Post(initialize, accessToken, {}, {}, cancel);
     if (opened.Status == 401)
         return {.Unauthorized = true};
+    if (opened.Status != 0 && opened.Message.is_null())
+    {
+        return {.Error = "Tripo answered the session start with HTTP " + std::to_string(opened.Status) +
+                         (opened.Error.empty() ? "." : opened.Error)};
+    }
     if (!opened.Error.empty())
         return {.Error = opened.Error};
-    if (opened.Message.is_null())
-        return {.Error = "Tripo answered the session start with HTTP " + std::to_string(opened.Status) + "."};
     if (opened.Message.contains("error"))
         return {.Error = RpcError(opened.Message["error"])};
 
     const nlohmann::json& result = opened.Message["result"];
     m_Instructions = result.is_object() ? result.value("instructions", std::string()) : std::string();
+    std::string negotiatedVersion =
+        result.is_object() ? result.value("protocolVersion", std::string()) : std::string();
+    m_ProtocolVersion = negotiatedVersion.empty() ? std::string(kProtocolVersion) : std::move(negotiatedVersion);
     m_SessionId = opened.SessionId;
     const nlohmann::json initialized = {{"jsonrpc", "2.0"}, {"method", "notifications/initialized"}};
-    if (const Posted notified = Post(initialized, accessToken, m_SessionId, cancel); !notified.Error.empty())
+    const Posted notified = Post(initialized, accessToken, m_SessionId, m_ProtocolVersion, cancel);
+    if (notified.Status != 0 && notified.Status / 100 != 2)
+        return {.Error = "Tripo answered notifications/initialized with HTTP " + std::to_string(notified.Status) +
+                         (notified.Error.empty() ? "." : notified.Error)};
+    if (!notified.Error.empty())
         return {.Error = notified.Error};
     m_Open = true;
     return {};
@@ -125,16 +195,18 @@ McpAnswer McpHttpSession::Request(std::string_view method, const nlohmann::json&
     for (int attempt = 0; attempt < 2; ++attempt)
     {
         std::string sessionId;
+        std::string protocolVersion;
         {
             std::lock_guard lock(m_Mutex);
             if (!m_Open)
                 if (McpAnswer opened = Open(accessToken, cancel); !opened.Ok())
                     return opened;
             sessionId = m_SessionId;
+            protocolVersion = m_ProtocolVersion;
         }
         const int64_t id = m_NextId++;
         const nlohmann::json request = {{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
-        const Posted posted = Post(request, accessToken, sessionId, cancel);
+        const Posted posted = Post(request, accessToken, sessionId, protocolVersion, cancel);
         if (posted.Status == 401)
             return {.Unauthorized = true};
         if (posted.Status == 404 && !sessionId.empty() && attempt == 0)
@@ -143,10 +215,13 @@ McpAnswer McpHttpSession::Request(std::string_view method, const nlohmann::json&
             Reset();
             continue;
         }
+        if (posted.Status != 0 && posted.Message.is_null())
+        {
+            return {.Error = "Tripo answered " + std::string(method) + " with HTTP " +
+                             std::to_string(posted.Status) + (posted.Error.empty() ? "." : posted.Error)};
+        }
         if (!posted.Error.empty())
             return {.Error = posted.Error};
-        if (posted.Message.is_null())
-            return {.Error = "Tripo answered " + std::string(method) + " with HTTP " + std::to_string(posted.Status) + "."};
         if (posted.Message.contains("error"))
             return {.Error = RpcError(posted.Message["error"])};
         return {.Result = posted.Message["result"]};
@@ -165,6 +240,7 @@ void McpHttpSession::Reset()
     std::lock_guard lock(m_Mutex);
     m_Open = false;
     m_SessionId.clear();
+    m_ProtocolVersion.clear();
     m_Instructions.clear();
 }
 } // namespace GameEngine::TripoStudio

@@ -44,6 +44,16 @@ enum class TargetPlatform : std::uint8_t
     Android_AynThor = 23,
     Android_AynOdin2 = 24,
     Android_AynOdin3 = 25,
+    DesktopLow = 26,
+    DesktopHigh = 27,
+    Desktop_NvidiaRtx3060 = 28,
+    Desktop_NvidiaRtx4070 = 29,
+    Desktop_NvidiaRtx5070Ti = 30,
+    Desktop_NvidiaRtx5090 = 31,
+    Desktop_AmdRx6600 = 32,
+    Desktop_AmdRx7800Xt = 33,
+    Desktop_AmdRx9070Xt = 34,
+    Desktop_AmdRx7900Xtx = 35,
 };
 
 inline constexpr TargetPlatform kDefaultTargetPlatform = TargetPlatform::SteamDeck;

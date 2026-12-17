@@ -2004,6 +2004,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
+    _ge_add_shaderpkg_compute(pt_deform_positions pt_deform_positions.comp)
+    _ge_add_shaderpkg_compute(pt_guide_pack pt_guide_pack.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)

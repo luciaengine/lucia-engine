@@ -1098,6 +1098,20 @@ SettingsCategoryDescriptor MakePlatformCategory(const BuildPlatformInfo& info,
     platform.TreeRowClass = std::string(info.SettingsTreeRowClass);
     platform.SearchKeywords = "build platform " + platformName;
 
+    if (platformName == kStandaloneThreeBuildPlatformName)
+    {
+        platform.Fields.push_back(MakeStoreStringField(
+            "Build folder", BuildPlatformPrefKey(platformName, "outputDir"),
+            std::string(kDefaultBuildFolderName), "Folder for the browser export.",
+            "build output folder directory standalone three js"));
+        SettingsFieldDescriptor scenes = MakeCustomField(
+            "Scene to build", "build scene standalone three js",
+            [platformName]() { return CreatePlatformSceneListBlock(platformName); });
+        scenes.SectionHeader = "Scenes";
+        platform.Fields.push_back(std::move(scenes));
+        return platform;
+    }
+
     {
         const std::string versionKey = BuildPlatformPrefKey(platformName, "version");
         // Not BuildPlatformInfo::DefaultVersion: that column feeds the Build

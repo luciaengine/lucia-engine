@@ -364,6 +364,7 @@ void RegisterAntiAliasingSettingsCategory(std::function<void()> onProjectRenderS
     page.CategoryId = "antiAliasing";
     page.Title = "Anti-Aliasing and Render Scale";
     page.Group = SettingsCategoryGroup::ProjectSettings;
+    page.TreeRowClass = "anti-aliasing-row";
     page.SearchKeywords =
         "anti aliasing antialiasing render scale resolution msaa fxaa taa smaa ssaa pixel density retina hidpi";
     page.PrepareFields = [state](SettingsCategoryDescriptor& p) { PreparePage(p, *state); };

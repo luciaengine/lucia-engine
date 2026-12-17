@@ -13,7 +13,7 @@ namespace
 constexpr double kBytesPerMiB = 1024.0 * 1024.0;
 constexpr double kMiBPerGiB = 1024.0;
 
-constexpr std::array<PlatformProfile, 25> kProfiles = {{
+constexpr std::array<PlatformProfile, 35> kProfiles = {{
     {
         TargetPlatform::SteamDeck,
         "steam_deck",
@@ -814,6 +814,326 @@ constexpr std::array<PlatformProfile, 25> kProfiles = {{
         true,       // SupportsDdgi
         8,          // MaxMsaaSamples
     },
+    {
+        TargetPlatform::DesktopHigh,
+        "desktop_high",
+        "High-End Desktop",
+        "1440p–4K · RTX 4080 / RX 7900 XT · 16 GB VRAM",
+        0.64f,      // BaselineFrameMs
+        12288.0f,   // TargetVramMiB
+        1080000.0f, // TrianglesPerMs
+        880.0f,     // DrawCallsPerMs
+        0.0195f,    // RenderPassMs
+        0.0041f,    // BarrierMs
+        0.145f,     // ShadowCascadeMs
+        0.220f,     // PunctualShadowLightMs
+        0.073f,     // ShadowCasterPerHundredMs
+        0.0235f,    // ActiveLightMs
+        0.178f,     // PostProcessVolumeMs
+        0.44f,      // PlanarReflectionMs
+        0.052f,     // ReflectionProbeMs
+        0.41f,      // DdgiVolumeMs
+        0.26f,      // ForestStandMs
+        0.015f,     // SkinnedMeshMs
+        0.49f,      // GaussianSplatMs
+        0.0096f,    // DecalMs
+        0.145f,     // PhysicsBodyPerHundredMs
+        0.125f,     // EntityPerThousandMs
+        1.65f,      // VramOverrunPenaltyMsPerGiB
+        6.80f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::DesktopLow,
+        "desktop_low",
+        "Low-End Desktop",
+        "1080p · GTX 1650 / RX 6400 · 4 GB VRAM",
+        1.45f,      // BaselineFrameMs
+        3072.0f,    // TargetVramMiB
+        240000.0f,  // TrianglesPerMs
+        290.0f,     // DrawCallsPerMs
+        0.062f,     // RenderPassMs
+        0.012f,     // BarrierMs
+        0.56f,      // ShadowCascadeMs
+        0.86f,      // PunctualShadowLightMs
+        0.27f,      // ShadowCasterPerHundredMs
+        0.088f,     // ActiveLightMs
+        0.64f,      // PostProcessVolumeMs
+        1.70f,      // PlanarReflectionMs
+        0.19f,      // ReflectionProbeMs
+        1.55f,      // DdgiVolumeMs
+        0.96f,      // ForestStandMs
+        0.047f,     // SkinnedMeshMs
+        1.85f,      // GaussianSplatMs
+        0.031f,     // DecalMs
+        0.30f,      // PhysicsBodyPerHundredMs
+        0.25f,      // EntityPerThousandMs
+        3.8f,       // VramOverrunPenaltyMsPerGiB
+        1.55f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_NvidiaRtx5090,
+        "desktop_nvidia_rtx_5090",
+        "NVIDIA RTX 5090",
+        "4K · Blackwell · 32 GB VRAM",
+        0.45f,      // BaselineFrameMs
+        24576.0f,   // TargetVramMiB
+        1950000.0f, // TrianglesPerMs
+        1350.0f,    // DrawCallsPerMs
+        0.012f,     // RenderPassMs
+        0.0025f,    // BarrierMs
+        0.085f,     // ShadowCascadeMs
+        0.13f,      // PunctualShadowLightMs
+        0.042f,     // ShadowCasterPerHundredMs
+        0.014f,     // ActiveLightMs
+        0.105f,     // PostProcessVolumeMs
+        0.25f,      // PlanarReflectionMs
+        0.030f,     // ReflectionProbeMs
+        0.24f,      // DdgiVolumeMs
+        0.15f,      // ForestStandMs
+        0.009f,     // SkinnedMeshMs
+        0.28f,      // GaussianSplatMs
+        0.0055f,    // DecalMs
+        0.12f,      // PhysicsBodyPerHundredMs
+        0.10f,      // EntityPerThousandMs
+        1.2f,       // VramOverrunPenaltyMsPerGiB
+        12.50f,     // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_NvidiaRtx5070Ti,
+        "desktop_nvidia_rtx_5070_ti",
+        "NVIDIA RTX 5070 Ti",
+        "1440p · Blackwell · 16 GB VRAM",
+        0.60f,      // BaselineFrameMs
+        12288.0f,   // TargetVramMiB
+        1150000.0f, // TrianglesPerMs
+        920.0f,     // DrawCallsPerMs
+        0.018f,     // RenderPassMs
+        0.0038f,    // BarrierMs
+        0.135f,     // ShadowCascadeMs
+        0.205f,     // PunctualShadowLightMs
+        0.068f,     // ShadowCasterPerHundredMs
+        0.022f,     // ActiveLightMs
+        0.165f,     // PostProcessVolumeMs
+        0.41f,      // PlanarReflectionMs
+        0.048f,     // ReflectionProbeMs
+        0.38f,      // DdgiVolumeMs
+        0.24f,      // ForestStandMs
+        0.014f,     // SkinnedMeshMs
+        0.45f,      // GaussianSplatMs
+        0.009f,     // DecalMs
+        0.14f,      // PhysicsBodyPerHundredMs
+        0.12f,      // EntityPerThousandMs
+        1.6f,       // VramOverrunPenaltyMsPerGiB
+        7.20f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_NvidiaRtx4070,
+        "desktop_nvidia_rtx_4070",
+        "NVIDIA RTX 4070",
+        "1440p · Ada Lovelace · 12 GB VRAM",
+        0.72f,      // BaselineFrameMs
+        9216.0f,    // TargetVramMiB
+        860000.0f,  // TrianglesPerMs
+        740.0f,     // DrawCallsPerMs
+        0.023f,     // RenderPassMs
+        0.0048f,    // BarrierMs
+        0.175f,     // ShadowCascadeMs
+        0.265f,     // PunctualShadowLightMs
+        0.088f,     // ShadowCasterPerHundredMs
+        0.029f,     // ActiveLightMs
+        0.215f,     // PostProcessVolumeMs
+        0.54f,      // PlanarReflectionMs
+        0.063f,     // ReflectionProbeMs
+        0.50f,      // DdgiVolumeMs
+        0.32f,      // ForestStandMs
+        0.018f,     // SkinnedMeshMs
+        0.60f,      // GaussianSplatMs
+        0.0115f,    // DecalMs
+        0.16f,      // PhysicsBodyPerHundredMs
+        0.135f,     // EntityPerThousandMs
+        1.9f,       // VramOverrunPenaltyMsPerGiB
+        5.40f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_NvidiaRtx3060,
+        "desktop_nvidia_rtx_3060",
+        "NVIDIA RTX 3060",
+        "1080p · Ampere · 12 GB VRAM",
+        0.92f,      // BaselineFrameMs
+        8192.0f,    // TargetVramMiB
+        520000.0f,  // TrianglesPerMs
+        520.0f,     // DrawCallsPerMs
+        0.033f,     // RenderPassMs
+        0.0067f,    // BarrierMs
+        0.27f,      // ShadowCascadeMs
+        0.405f,     // PunctualShadowLightMs
+        0.135f,     // ShadowCasterPerHundredMs
+        0.043f,     // ActiveLightMs
+        0.325f,     // PostProcessVolumeMs
+        0.82f,      // PlanarReflectionMs
+        0.096f,     // ReflectionProbeMs
+        0.75f,      // DdgiVolumeMs
+        0.48f,      // ForestStandMs
+        0.027f,     // SkinnedMeshMs
+        0.92f,      // GaussianSplatMs
+        0.0175f,    // DecalMs
+        0.185f,     // PhysicsBodyPerHundredMs
+        0.155f,     // EntityPerThousandMs
+        2.3f,       // VramOverrunPenaltyMsPerGiB
+        3.25f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_AmdRx7900Xtx,
+        "desktop_amd_rx_7900_xtx",
+        "AMD RX 7900 XTX",
+        "4K · RDNA 3 · 24 GB VRAM",
+        0.58f,      // BaselineFrameMs
+        18432.0f,   // TargetVramMiB
+        1220000.0f, // TrianglesPerMs
+        960.0f,     // DrawCallsPerMs
+        0.017f,     // RenderPassMs
+        0.0036f,    // BarrierMs
+        0.128f,     // ShadowCascadeMs
+        0.195f,     // PunctualShadowLightMs
+        0.064f,     // ShadowCasterPerHundredMs
+        0.021f,     // ActiveLightMs
+        0.158f,     // PostProcessVolumeMs
+        0.39f,      // PlanarReflectionMs
+        0.046f,     // ReflectionProbeMs
+        0.36f,      // DdgiVolumeMs
+        0.23f,      // ForestStandMs
+        0.0135f,    // SkinnedMeshMs
+        0.43f,      // GaussianSplatMs
+        0.0085f,    // DecalMs
+        0.14f,      // PhysicsBodyPerHundredMs
+        0.12f,      // EntityPerThousandMs
+        1.5f,       // VramOverrunPenaltyMsPerGiB
+        7.60f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_AmdRx9070Xt,
+        "desktop_amd_rx_9070_xt",
+        "AMD RX 9070 XT",
+        "1440p · RDNA 4 · 16 GB VRAM",
+        0.63f,      // BaselineFrameMs
+        12288.0f,   // TargetVramMiB
+        1100000.0f, // TrianglesPerMs
+        890.0f,     // DrawCallsPerMs
+        0.019f,     // RenderPassMs
+        0.0040f,    // BarrierMs
+        0.142f,     // ShadowCascadeMs
+        0.215f,     // PunctualShadowLightMs
+        0.072f,     // ShadowCasterPerHundredMs
+        0.023f,     // ActiveLightMs
+        0.174f,     // PostProcessVolumeMs
+        0.43f,      // PlanarReflectionMs
+        0.051f,     // ReflectionProbeMs
+        0.40f,      // DdgiVolumeMs
+        0.255f,     // ForestStandMs
+        0.0148f,    // SkinnedMeshMs
+        0.48f,      // GaussianSplatMs
+        0.0094f,    // DecalMs
+        0.145f,     // PhysicsBodyPerHundredMs
+        0.125f,     // EntityPerThousandMs
+        1.65f,      // VramOverrunPenaltyMsPerGiB
+        6.90f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_AmdRx7800Xt,
+        "desktop_amd_rx_7800_xt",
+        "AMD RX 7800 XT",
+        "1440p · RDNA 3 · 16 GB VRAM",
+        0.75f,      // BaselineFrameMs
+        12288.0f,   // TargetVramMiB
+        810000.0f,  // TrianglesPerMs
+        700.0f,     // DrawCallsPerMs
+        0.025f,     // RenderPassMs
+        0.0052f,    // BarrierMs
+        0.188f,     // ShadowCascadeMs
+        0.285f,     // PunctualShadowLightMs
+        0.094f,     // ShadowCasterPerHundredMs
+        0.031f,     // ActiveLightMs
+        0.230f,     // PostProcessVolumeMs
+        0.58f,      // PlanarReflectionMs
+        0.068f,     // ReflectionProbeMs
+        0.53f,      // DdgiVolumeMs
+        0.34f,      // ForestStandMs
+        0.0195f,    // SkinnedMeshMs
+        0.64f,      // GaussianSplatMs
+        0.0125f,    // DecalMs
+        0.165f,     // PhysicsBodyPerHundredMs
+        0.14f,      // EntityPerThousandMs
+        1.95f,      // VramOverrunPenaltyMsPerGiB
+        5.10f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Desktop_AmdRx6600,
+        "desktop_amd_rx_6600",
+        "AMD RX 6600",
+        "1080p · RDNA 2 · 8 GB VRAM",
+        1.00f,      // BaselineFrameMs
+        6144.0f,    // TargetVramMiB
+        465000.0f,  // TrianglesPerMs
+        470.0f,     // DrawCallsPerMs
+        0.038f,     // RenderPassMs
+        0.0076f,    // BarrierMs
+        0.30f,      // ShadowCascadeMs
+        0.45f,      // PunctualShadowLightMs
+        0.15f,      // ShadowCasterPerHundredMs
+        0.049f,     // ActiveLightMs
+        0.365f,     // PostProcessVolumeMs
+        0.91f,      // PlanarReflectionMs
+        0.108f,     // ReflectionProbeMs
+        0.84f,      // DdgiVolumeMs
+        0.54f,      // ForestStandMs
+        0.030f,     // SkinnedMeshMs
+        1.02f,      // GaussianSplatMs
+        0.0195f,    // DecalMs
+        0.20f,      // PhysicsBodyPerHundredMs
+        0.17f,      // EntityPerThousandMs
+        2.55f,      // VramOverrunPenaltyMsPerGiB
+        2.95f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
 }};
 
 constexpr std::array<ResolutionPreset, 6> kResolutionPresets = {{
@@ -985,9 +1305,21 @@ TargetResolution DefaultResolutionForPlatform(TargetPlatform platform)
     case TargetPlatform::AppleSilicon_M4:
     case TargetPlatform::AppleSilicon_M5:
     case TargetPlatform::DesktopMid:
+    case TargetPlatform::DesktopLow:
+    case TargetPlatform::Desktop_NvidiaRtx3060:
+    case TargetPlatform::Desktop_AmdRx6600:
     case TargetPlatform::None:
     default:
         return TargetResolution::P1080;
+    case TargetPlatform::DesktopHigh:
+    case TargetPlatform::Desktop_NvidiaRtx5070Ti:
+    case TargetPlatform::Desktop_NvidiaRtx4070:
+    case TargetPlatform::Desktop_AmdRx9070Xt:
+    case TargetPlatform::Desktop_AmdRx7800Xt:
+        return TargetResolution::P1440;
+    case TargetPlatform::Desktop_NvidiaRtx5090:
+    case TargetPlatform::Desktop_AmdRx7900Xtx:
+        return TargetResolution::P2160;
     }
 }
 

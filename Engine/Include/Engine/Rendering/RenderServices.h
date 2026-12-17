@@ -813,6 +813,7 @@ class RenderServices
     // owns the user-facing "RayTraced requested but unsupported" warning;
     // DDGINode's own no-ray-query fallback, M7, will own its own).
     SceneAccelerationStructureService* EnsureSceneAccelerationStructureService();
+    SceneAccelerationStructureService* GetSceneAccelerationStructureService() const { return m_SceneAS.get(); }
     // Phase-B "recover" scatter (design §5-A4/§1 SCATTER B): the second
     // ScheduleUnifiedScatter of the app frame for the main view. Registers a
     // phase-B slice bound to the view's reserved phase-B visibility slice

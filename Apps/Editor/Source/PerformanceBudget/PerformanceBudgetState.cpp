@@ -151,6 +151,12 @@ bool PerformanceBudgetState::SelectEntity(ECS::EntityHandle entity)
     return true;
 }
 
+void PerformanceBudgetState::HoverEntity(ECS::EntityHandle entity)
+{
+    if (m_HostServices.HoverEntity)
+        m_HostServices.HoverEntity(entity);
+}
+
 bool PerformanceBudgetState::ShowPlatformMenu(int anchorX,
                                               int anchorY,
                                               TargetPlatform currentPlatform,

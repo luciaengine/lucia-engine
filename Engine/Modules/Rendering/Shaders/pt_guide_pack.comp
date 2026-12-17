@@ -1,0 +1,96 @@
+#version 450
+
+// Unpacks PathTracingService's 3-vec4-per-pixel PTGuideBuffer into the individual
+// guide textures required by MTLFXTemporalDenoisedScaler and MTLFXTemporalScaler
+// (reverse-Z depth, pixel-space motion, diffuse/specular albedo, world normal,
+// roughness, and specular hit distance).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#if defined(GE_COMPAT_PROFILE)
+#define GE_WRITEONLY
+#else
+#define GE_WRITEONLY writeonly
+#endif
+
+layout(set = 0, binding = 0, r32f) uniform GE_WRITEONLY image2D oDepth;
+layout(set = 0, binding = 1, rg16f) uniform GE_WRITEONLY image2D oMotion;
+layout(set = 0, binding = 2, rgba16f) uniform GE_WRITEONLY image2D oDiffuseAlbedo;
+layout(set = 0, binding = 3, rgba16f) uniform GE_WRITEONLY image2D oSpecularAlbedo;
+layout(set = 0, binding = 4, rgba16f) uniform GE_WRITEONLY image2D oNormal;
+layout(set = 0, binding = 5, r16f) uniform GE_WRITEONLY image2D oRoughness;
+layout(set = 0, binding = 6, r16f) uniform GE_WRITEONLY image2D oSpecHitDist;
+
+layout(std140, set = 0, binding = 7) uniform PtGuidePackParams
+{
+    uvec4 uDims; // x = traceW, y = traceH, z = hasMotionTex, w = pad
+    mat4 uInvProj;
+    mat4 uInvView;
+    mat4 uViewProj;
+    mat4 uPrevViewProj;
+    vec4 uCameraPos;
+};
+
+layout(std430, set = 0, binding = 8) readonly buffer PTGuideBuffer
+{
+    vec4 ge_ptGuide[];
+};
+
+layout(set = 0, binding = 9) uniform sampler2D uMotionVectors;
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(uDims.x) || px.y >= int(uDims.y))
+        return;
+
+    uint idx = uint(px.y) * uDims.x + uint(px.x);
+    vec4 g0 = ge_ptGuide[idx * 3u + 0u]; // xyz = world normal, w = Euclidean ray hit distance (<= 0 sky)
+    vec4 g1 = ge_ptGuide[idx * 3u + 1u]; // rgb = diffuse albedo, w = packedHitMeta (<0 glass else bounce1Dist)
+    vec4 g2 = ge_ptGuide[idx * 3u + 2u]; // rgb = specular albedo, w = roughness
+
+    vec2 dimsF = vec2(max(uDims.xy, uvec2(1u)));
+    vec2 uv = (vec2(px) + 0.5) / dimsF;
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec4 viewPt = uInvProj * vec4(ndc, 1.0, 1.0);
+    vec3 rdView = normalize(viewPt.xyz / max(abs(viewPt.w), 1e-6));
+    vec3 rd = normalize((uInvView * vec4(rdView, 0.0)).xyz);
+
+    bool isHit = g0.w > 0.0;
+    vec3 worldPos = uCameraPos.xyz + rd * (isHit ? g0.w : 1000.0);
+
+    float depthNdc = 0.0;
+    if (isHit)
+    {
+        vec4 clipCur = uViewProj * vec4(worldPos, 1.0);
+        if (abs(clipCur.w) > 1e-6)
+            depthNdc = clamp(clipCur.z / clipCur.w, 0.0, 1.0);
+    }
+
+    vec2 motionPx = vec2(0.0);
+    if (uDims.z != 0u)
+    {
+        motionPx = -texture(uMotionVectors, uv).xy * dimsF;
+    }
+    else
+    {
+        vec4 prevClip = uPrevViewProj * vec4(worldPos, 1.0);
+        if (prevClip.w > 1e-5)
+        {
+            vec2 prevNdc = prevClip.xy / prevClip.w;
+            vec2 prevUv = vec2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+            motionPx = (prevUv - uv) * dimsF;
+        }
+    }
+
+    vec3 nrm = (isHit && dot(g0.xyz, g0.xyz) > 1e-6) ? normalize(g0.xyz) : vec3(0.0, 1.0, 0.0);
+    float specDist = (isHit && g1.w > 0.0) ? g1.w : 0.0;
+
+    imageStore(oDepth, px, vec4(depthNdc, 0.0, 0.0, 0.0));
+    imageStore(oMotion, px, vec4(motionPx, 0.0, 0.0));
+    imageStore(oDiffuseAlbedo, px, vec4(max(g1.rgb, vec3(0.0)), 1.0));
+    imageStore(oSpecularAlbedo, px, vec4(max(g2.rgb, vec3(0.0)), 1.0));
+    imageStore(oNormal, px, vec4(nrm, 1.0));
+    imageStore(oRoughness, px, vec4(clamp(g2.w, 0.0, 1.0), 0.0, 0.0, 0.0));
+    imageStore(oSpecHitDist, px, vec4(specDist, 0.0, 0.0, 0.0));
+}

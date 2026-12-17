@@ -6,7 +6,7 @@
 namespace GameEngine {
 namespace {
 
-constexpr std::array<BuildPlatformInfo, 8> kBuildPlatforms = {{
+constexpr auto kBuildPlatforms = std::to_array<BuildPlatformInfo>({
     {"Windows", "Windows", "1.0", true, true, "platform-windows-row"},
     {"Mac", "Mac", ".", false, true, "platform-mac-row"},
     {"Linux", "Linux", ".", false, true, "platform-linux-row"},
@@ -15,7 +15,10 @@ constexpr std::array<BuildPlatformInfo, 8> kBuildPlatforms = {{
     {"iOS", "iOS", "1.0", false, true, "platform-ios-row"},
     {"Android", "Android", "1.0", false, true, "platform-android-row"},
     {kWebBuildPlatformName, "Web", ".", false, true, "platform-web-row"},
-}};
+#if !defined(__EMSCRIPTEN__)
+    {kStandaloneThreeBuildPlatformName, "Standalone Three.js", ".", false, true, "platform-web-row"},
+#endif
+});
 
 } // namespace
 

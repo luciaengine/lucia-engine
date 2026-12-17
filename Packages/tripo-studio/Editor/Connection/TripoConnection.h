@@ -72,9 +72,10 @@ public:
 
     Status CurrentStatus() const;
 
-    /// Starts the connection when the package attaches to the editor: reads the saved sign-in
-    /// once (the state is Loading until it ends).
+    /// Marks the connection ready on attach without touching the OS credential store at startup.
     void Attach();
+    /// Loads the saved sign-in asynchronously once when the user opens Tripo Settings or calls Tripo.
+    void EnsureLoaded();
     /// Opens Tripo's sign-in page in the browser and waits for the account's consent.
     void SignIn();
     /// Stops a sign-in that waits for the browser.
@@ -106,7 +107,7 @@ private:
 
     JobSystem::JobChannel* Channel();
     void SetStatus(State state, std::string message);
-    void RunLoad();
+    void EnsureLoadedSync();
     void RunSignIn();
     void RunSignOut();
     std::string AccessToken(bool renew);
@@ -115,11 +116,13 @@ private:
 
     System m_System;
     McpHttpSession m_Session;
+    mutable std::mutex m_LoadMutex;
     mutable std::mutex m_Mutex;
     Status m_Status;
     Account m_Account;
     OAuthEndpoints m_Endpoints;
     bool m_Loaded = false;
+    std::atomic<bool> m_LoadStarted{false};
     bool m_Detached = true;
     std::atomic<bool> m_CancelSignIn{false};
     std::unique_ptr<JobSystem::JobChannel> m_Channel;

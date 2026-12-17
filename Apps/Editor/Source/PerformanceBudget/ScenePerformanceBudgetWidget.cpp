@@ -85,8 +85,28 @@ int DropdownIndexForPlatform(TargetPlatform platform)
         return 23;
     case TargetPlatform::AppleSilicon_M1:
         return 24;
-    case TargetPlatform::DesktopMid:
+    case TargetPlatform::DesktopHigh:
         return 25;
+    case TargetPlatform::DesktopMid:
+        return 26;
+    case TargetPlatform::DesktopLow:
+        return 27;
+    case TargetPlatform::Desktop_NvidiaRtx5090:
+        return 28;
+    case TargetPlatform::Desktop_NvidiaRtx5070Ti:
+        return 29;
+    case TargetPlatform::Desktop_NvidiaRtx4070:
+        return 30;
+    case TargetPlatform::Desktop_NvidiaRtx3060:
+        return 31;
+    case TargetPlatform::Desktop_AmdRx7900Xtx:
+        return 32;
+    case TargetPlatform::Desktop_AmdRx9070Xt:
+        return 33;
+    case TargetPlatform::Desktop_AmdRx7800Xt:
+        return 34;
+    case TargetPlatform::Desktop_AmdRx6600:
+        return 35;
     case TargetPlatform::None:
     default:
         return 0;
@@ -171,7 +191,17 @@ void ScenePerformanceBudgetWidget::WireControls()
         options.push_back({"apple_silicon", "Apple M3 (Mac)", "", "dropdown-icon--platform-mac"});
         options.push_back({"apple_silicon_m2", "Apple M2 (Mac)", "", "dropdown-icon--platform-mac"});
         options.push_back({"apple_silicon_m1", "Apple M1 (Mac)", "", "dropdown-icon--platform-mac"});
+        options.push_back({"desktop_high", "High-End Desktop", "", "dropdown-icon--platform-desktop"});
         options.push_back({"desktop_mid", "Mid-Range Desktop", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_low", "Low-End Desktop", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_nvidia_rtx_5090", "NVIDIA RTX 5090", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_nvidia_rtx_5070_ti", "NVIDIA RTX 5070 Ti", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_nvidia_rtx_4070", "NVIDIA RTX 4070", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_nvidia_rtx_3060", "NVIDIA RTX 3060", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_amd_rx_7900_xtx", "AMD RX 7900 XTX", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_amd_rx_9070_xt", "AMD RX 9070 XT", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_amd_rx_7800_xt", "AMD RX 7800 XT", "", "dropdown-icon--platform-desktop"});
+        options.push_back({"desktop_amd_rx_6600", "AMD RX 6600", "", "dropdown-icon--platform-desktop"});
         dropdown->SetOptions(options, DropdownIndexForPlatform(kDefaultTargetPlatform));
         dropdown->SetAutoWidthPopup(true);
         dropdown->SetMode(Dropdown::Mode::Native);

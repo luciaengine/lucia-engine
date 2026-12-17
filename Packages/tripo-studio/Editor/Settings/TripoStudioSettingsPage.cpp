@@ -62,6 +62,7 @@ void TripoStudioSettingsPage::OnOwnerManagerChanged(UIManager* owner)
         return;
     m_RefreshManager = UIManagerRef(owner);
     m_RefreshToken = owner->RegisterPeriodicRefresh([this] { Refresh(); });
+    TripoConnection::Get().EnsureLoaded();
     m_ShownVersion = 0;
     Refresh();
 }

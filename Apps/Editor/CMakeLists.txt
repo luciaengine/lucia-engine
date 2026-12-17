@@ -60,6 +60,7 @@ set(EDITOR_SOURCES
     Source/Editor/BuildExporters/SteamDeck/SteamDeckBuildExporter.cpp
     Source/Editor/BuildExporters/SteamDeck/SteamDeckToolLaunches.cpp
     Source/Editor/BuildExporters/WebBuildExporter.cpp
+    Source/Editor/BuildExporters/StandaloneThreeBuildExporter.cpp
     Source/Editor/Settings/BuildRenderPipelineSettings.cpp
     Source/Editor/Settings/BuildSettingsPage.cpp
     Source/Editor/Settings/BuildSettingsStore.cpp
@@ -2392,6 +2393,42 @@ endif()
 # Stage runtime DLL dependencies (e.g. GameEngine.Native.dll, vcpkg DLLs) next to Editor.exe
 ge_stage_runtime_dependencies(Editor USE_SYSTEM_FONTCONFIG)
 ge_register_application_directory(Editor)
+if(NOT GE_MOBILE)
+    set(_ge_three_export_source "${CMAKE_SOURCE_DIR}/Tools/Web/StandaloneThree")
+    set(_ge_three_export_modules "${CMAKE_SOURCE_DIR}/Apps/WebLibrary/ts/node_modules")
+    set(_ge_three_export_dest "$<TARGET_FILE_DIR:Editor>/Tools/StandaloneThree")
+    if(APPLE)
+        set(_ge_three_export_dest "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/StandaloneThree")
+    endif()
+    set(_ge_three_export_files export.mjs browser.mjs project.mjs session.mjs)
+    list(TRANSFORM _ge_three_export_files PREPEND "${_ge_three_export_source}/")
+    file(GLOB _ge_three_dependency_manifests CONFIGURE_DEPENDS
+        "${_ge_three_export_modules}/three/package.json"
+        "${_ge_three_export_modules}/esbuild/package.json"
+        "${_ge_three_export_modules}/@esbuild/*/package.json")
+    set(_ge_three_export_commands)
+    if(EXISTS "${_ge_three_export_modules}/three/package.json" AND
+       EXISTS "${_ge_three_export_modules}/esbuild/package.json" AND
+       IS_DIRECTORY "${_ge_three_export_modules}/@esbuild")
+        foreach(_ge_three_dependency IN ITEMS three esbuild @esbuild)
+            list(APPEND _ge_three_export_commands
+                COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                    "${_ge_three_export_modules}/${_ge_three_dependency}"
+                    "${_ge_three_export_dest}/node_modules/${_ge_three_dependency}")
+        endforeach()
+        set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_three_dependency_manifests})
+    endif()
+    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS
+        "$<TARGET_FILE:SceneSubsetCook>" ${_ge_three_export_files})
+    add_custom_command(TARGET Editor POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:SceneSubsetCook>"
+            "$<TARGET_FILE_DIR:Editor>/$<TARGET_FILE_NAME:SceneSubsetCook>"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_three_export_dest}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_ge_three_export_files} "${_ge_three_export_dest}"
+        ${_ge_three_export_commands}
+        COMMENT "Staging the Standalone Three.js exporter"
+        VERBATIM)
+endif()
 
 # First-party packages (Packages/eztree, ...) staged next to Editor.exe;
 # the package resolver's implicit engine-package scan mounts them per project.

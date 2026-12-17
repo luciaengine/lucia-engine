@@ -105,7 +105,8 @@ TEST(NextGenRenderSettingsTests, RegisterCategoryExposesRowsAndSavesEditsThrough
 
     Editor::SettingsCategoryDescriptor page;
     ASSERT_TRUE(Editor::EditorSettingsRegistry::Get().TryGet("nextGenRendering", page));
-    EXPECT_EQ(page.Title, "Next-Gen Rendering");
+    EXPECT_EQ(page.Title, "Rendering Options");
+    EXPECT_EQ(page.TreeRowClass, "rendering-options-row");
     EXPECT_EQ(page.Group, Editor::SettingsCategoryGroup::ProjectSettings);
     EXPECT_GE(page.Fields.size(), 12u);
 

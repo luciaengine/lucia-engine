@@ -1,0 +1,42 @@
+[scene name="Mixed" version=1]
+
+[entity id="camera"]
+Name.value = "Game Camera"
+Transform.position = (0, 3.2, -7)
+Transform.rotation = (0.13, 0, 0, 0.99151399)
+Camera.enabled = true
+Camera.fovY = 44
+
+[entity id="floor"]
+Name.value = "Lucia Floor"
+Transform.position = (0, -0.15, 2)
+Transform.scale = (12, 0.25, 12)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/Floor.material"]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = true
+
+[entity id="cube"]
+Name.value = "Lucia Cube"
+Transform.position = (-0.48, 0.65, 0)
+Transform.scale = (1.3, 1.3, 1.3)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = On
+
+[entity id="sun"]
+Name.value = "Lucia Key Light"
+Transform.position = (-3, 6, -3)
+Transform.rotation = (0.426547498, 0.339884716, -0.176683757, 0.820473239)
+Light.type = 0
+Light.intensity = 3
+Light.castsShadows = true
+
+[entity id="ambient"]
+Name.value = "Lucia Ambient Light"
+Light.type = 3
+Light.intensity = 0.55
+
+[entity id="game"]
+Name.value = "Three.js Game"
+ThreeJsScene.entryScript = "Assets/Scripts/game.mjs"
+ThreeJsScene.useSharedScene = true

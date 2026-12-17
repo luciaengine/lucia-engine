@@ -503,8 +503,9 @@ void RegisterNextGenRenderSettingsCategory(std::function<void()> onProjectRender
 
     SettingsCategoryDescriptor page;
     page.CategoryId = "nextGenRendering";
-    page.Title = "Next-Gen Rendering";
+    page.Title = "Rendering Options";
     page.Group = SettingsCategoryGroup::ProjectSettings;
+    page.TreeRowClass = "rendering-options-row";
     page.SearchKeywords =
         "restir gi radiance cache svgf denoiser clusterlod avboit oit froxel vrs foveated metalfx debug overlay";
     page.PrepareFields = [](SettingsCategoryDescriptor& p)

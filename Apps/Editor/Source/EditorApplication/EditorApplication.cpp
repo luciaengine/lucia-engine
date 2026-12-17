@@ -2,6 +2,7 @@
 #include "EditorApplication/EditorApplication.h"
 #include "Editor/BuildExporters/MobileBuildExporter.h"
 #include "Editor/BuildExporters/SteamDeckBuildExporter.h"
+#include "Editor/BuildExporters/StandaloneThreeBuildExporter.h"
 #include "Editor/BuildExporters/WebBuildExporter.h"
 #include "Editor/Application/EditorVersion.h"
 #include "Editor/Application/MainWindowTitle.h"
@@ -1814,6 +1815,15 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         else if (HierarchyPanel* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
             hierarchy->SelectEntity(entity);
     };
+    perfBudgetServices.HoverEntity = [this](ECS::EntityHandle entity) {
+        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->scene)
+        {
+            m_Windows[0]->scene->SetHoverEntity(
+                entity,
+                false,
+                SceneViewController::HoverEntitySource::Panel);
+        }
+    };
     perfBudgetServices.CommitEntityEdit = [this](ECS::EntityHandle entity,
                                                  const std::string& label,
                                                  const std::function<bool(ECS::World&)>& edit) -> bool {
@@ -1944,6 +1954,9 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             Ios,
             Android,
             AppleSilicon,
+            DesktopTier,
+            DesktopNvidia,
+            DesktopAmd,
         };
 
         struct MenuPlatformEntry
@@ -1955,7 +1968,7 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             SubmenuGroup Group;
         };
 
-        const std::array<MenuPlatformEntry, 26> entries = {{
+        const std::array<MenuPlatformEntry, 36> entries = {{
             {1u, Editor::TargetPlatform::None, "No Target", nullptr, SubmenuGroup::Root},
             {2u, Editor::TargetPlatform::SteamDeck, "Steam Deck", "editor:Icons/SettingsSteamDeck.svg", SubmenuGroup::Root},
             {3u, Editor::TargetPlatform::SteamMachine, "Steam Machine", "editor:Icons/SettingsSteamMachine.svg", SubmenuGroup::Root},
@@ -1981,7 +1994,17 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             {6u, Editor::TargetPlatform::AppleSilicon, "Apple M3 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
             {15u, Editor::TargetPlatform::AppleSilicon_M2, "Apple M2 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
             {14u, Editor::TargetPlatform::AppleSilicon_M1, "Apple M1 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
-            {13u, Editor::TargetPlatform::DesktopMid, "Mid-Range Desktop", "editor:Icons/desktop.svg", SubmenuGroup::Root},
+            {28u, Editor::TargetPlatform::DesktopHigh, "High-End Desktop", "editor:Icons/desktop.svg", SubmenuGroup::DesktopTier},
+            {13u, Editor::TargetPlatform::DesktopMid, "Mid-Range Desktop", "editor:Icons/desktop.svg", SubmenuGroup::DesktopTier},
+            {27u, Editor::TargetPlatform::DesktopLow, "Low-End Desktop", "editor:Icons/desktop.svg", SubmenuGroup::DesktopTier},
+            {32u, Editor::TargetPlatform::Desktop_NvidiaRtx5090, "NVIDIA RTX 5090", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {31u, Editor::TargetPlatform::Desktop_NvidiaRtx5070Ti, "NVIDIA RTX 5070 Ti", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {30u, Editor::TargetPlatform::Desktop_NvidiaRtx4070, "NVIDIA RTX 4070", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {29u, Editor::TargetPlatform::Desktop_NvidiaRtx3060, "NVIDIA RTX 3060", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {36u, Editor::TargetPlatform::Desktop_AmdRx7900Xtx, "AMD RX 7900 XTX", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
+            {35u, Editor::TargetPlatform::Desktop_AmdRx9070Xt, "AMD RX 9070 XT", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
+            {34u, Editor::TargetPlatform::Desktop_AmdRx7800Xt, "AMD RX 7800 XT", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
+            {33u, Editor::TargetPlatform::Desktop_AmdRx6600, "AMD RX 6600", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
         }};
 
         menu->AddItem(0,
@@ -1993,6 +2016,9 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         uint32_t iosSubmenuId = 0;
         uint32_t androidSubmenuId = 0;
         uint32_t macSubmenuId = 0;
+        uint32_t desktopSubmenuId = 0;
+        bool desktopNvidiaSepAdded = false;
+        bool desktopAmdSepAdded = false;
         for (std::size_t i = 1; i < entries.size(); ++i)
         {
             const MenuPlatformEntry& entry = entries[i];
@@ -2024,6 +2050,27 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                 }
                 parentId = macSubmenuId;
             }
+            else if (entry.Group == SubmenuGroup::DesktopTier ||
+                     entry.Group == SubmenuGroup::DesktopNvidia ||
+                     entry.Group == SubmenuGroup::DesktopAmd)
+            {
+                if (desktopSubmenuId == 0)
+                {
+                    desktopSubmenuId = menu->AddSubMenu(0, "Desktop");
+                    menu->SetSubMenuIcon(desktopSubmenuId, "editor:Icons/desktop.svg");
+                }
+                if (entry.Group == SubmenuGroup::DesktopNvidia && !desktopNvidiaSepAdded)
+                {
+                    desktopNvidiaSepAdded = true;
+                    menu->AddSeparator(desktopSubmenuId);
+                }
+                else if (entry.Group == SubmenuGroup::DesktopAmd && !desktopAmdSepAdded)
+                {
+                    desktopAmdSepAdded = true;
+                    menu->AddSeparator(desktopSubmenuId);
+                }
+                parentId = desktopSubmenuId;
+            }
             const uint32_t flags =
                 MenuItemFlag_Radio | (currentPlatform == entry.Platform ? MenuItemFlag_Checked : 0u);
             menu->AddItem(parentId, entry.Label, entry.CommandId, flags);
@@ -2031,14 +2078,16 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                 menu->SetItemIcon(entry.CommandId, entry.IconPath);
         }
 
-        menu->SetCommandHandler([entries, onSelected](uint32_t commandId) {
-            if (!onSelected)
-                return;
+        INativeContextMenu* menuRaw = menu.get();
+        menu->SetCommandHandler([entries, onSelected, menuRaw](uint32_t commandId) {
             for (const MenuPlatformEntry& entry : entries)
             {
                 if (entry.CommandId == commandId)
                 {
-                    onSelected(entry.Platform);
+                    for (const MenuPlatformEntry& other : entries)
+                        menuRaw->SetItemChecked(other.CommandId, other.CommandId == commandId);
+                    if (onSelected)
+                        onSelected(entry.Platform);
                     return;
                 }
             }
@@ -5090,6 +5139,7 @@ bool EditorApplication::Initialize()
                             Editor::RegisterSteamDeckBuildExporter();
 #if !defined(__EMSCRIPTEN__)
                             Editor::RegisterMobileBuildExporters();
+                            Editor::RegisterStandaloneThreeBuildExporter();
 #endif
                         }
                         // Load play fullscreen preference from cached prefs.

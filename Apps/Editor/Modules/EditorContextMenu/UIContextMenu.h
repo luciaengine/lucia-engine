@@ -86,6 +86,12 @@ namespace GameEngine
             std::string path;
         };
 
+        struct OpenSelectionRow
+        {
+            UIElement* Row = nullptr;
+            uint32_t CommandId = 0;
+        };
+
         void CloseAll();
         void SetCloseHandler(std::function<void()> cb) override { m_CloseHandler = std::move(cb); }
         void OpenSubMenu(uint32_t parentId, UIElement* anchorElement, int level);
@@ -144,6 +150,9 @@ namespace GameEngine
         // the submenu-open class so a parent stays highlighted while the
         // cursor is inside its submenu, the way a native menu keeps it lit.
         std::vector<UIElement*> m_OpenMenuAnchors;
+        // Selection rows per open menu level (parallel to m_OpenMenus), used so
+        // SetItemChecked can update live check visuals across root/separators/submenus.
+        std::vector<std::vector<OpenSelectionRow>> m_OpenMenuRows;
         std::string m_SavedFocusId;
         std::function<void()> m_CloseHandler;
     };

@@ -78,6 +78,9 @@ class SceneAccelerationStructureService
     // whose TLAS refresh is gated on content changes ORs this in so a
     // just-built mesh joins its TLAS without waiting for an epoch bump.
     bool BlasBecameReadyThisFrame() const { return m_BlasBecameReadyThisFrame; }
+    // True when an existing Ready dynamic/morphed BLAS was marked for in-place
+    // refit this frame so consumers rebuild TLAS AABBs and advance motion.
+    bool AnyBlasUpdatedInPlaceThisFrame() const { return m_BlasUpdatedInPlaceThisFrame; }
 
     bool IsBlasReady(uint32_t gpuMeshIndex) const;
     // 0 if the mesh has no BLAS yet or it is not yet Ready.
@@ -89,6 +92,7 @@ class SceneAccelerationStructureService
         uint32_t MeshIndex = 0;
         Rendering::AccelerationStructureHandle Handle;
         Rendering::BlasTriangleGeometry Geometry;
+        bool PreferUpdate = false;
     };
 
     // Confirmation token for one CollectPendingBuilds() call. The caller's
@@ -273,12 +277,14 @@ class SceneAccelerationStructureService
         bool operator==(const BlasSourceKey&) const = default;
     };
     static BlasSourceKey MakeSourceKey(const Rendering::MeshGPUEntry& entry);
+    static bool SameBlasTopology(const BlasSourceKey& a, const BlasSourceKey& b);
 
     struct MeshBlas
     {
         Rendering::AccelerationStructureHandle Handle;
         uint64_t Address = 0;
         bool Ready       = false;
+        bool NeedsUpdate = false;
         // The m_ClaimFrame value at which CollectPendingBuilds last claimed
         // this build (0 = never). Compared against the CURRENT m_ClaimFrame
         // rather than reset with an O(BLAS count) sweep every frame: once
@@ -337,6 +343,7 @@ class SceneAccelerationStructureService
     uint32_t m_HeldChannelCount = 0;  // claims on the pool; see AcquireTlasChannel
     uint64_t m_UnclaimedFrames  = 0;  // consecutive BeginFrames with no claim
     bool m_BlasBecameReadyThisFrame = false;
+    bool m_BlasUpdatedInPlaceThisFrame = false;
     // gpuMeshIndex values already written into m_MeshGeometryBuffer — avoids
     // re-uploading every Ready mesh's row every frame.
     std::unordered_map<uint32_t, bool> m_MeshGeometryPublished;

@@ -22,7 +22,10 @@ void PromptTextArea::SetOnPasteWithoutText(PasteWithoutText paste)
 void PromptTextArea::OnEvent(UIEvent& event)
 {
     if (event.Id == kEventKeyDown && m_KeyFilter && m_KeyFilter(event))
+    {
+        event.Stop();
         return;
+    }
     // A paste that the hook takes must not reach the shortcuts behind the panel.
     if (event.Id == kEventKeyDown && m_PasteWithoutText && IsPasteWithoutText(event) && m_PasteWithoutText())
     {

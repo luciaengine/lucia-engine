@@ -363,3 +363,84 @@ TEST_F(UIContextMenuSubmenuTests, OnlyVisibleMenuPanelsCoverNativeContent)
     EXPECT_TRUE(foreground.empty());
     EXPECT_TRUE(foregroundInput.empty());
 }
+
+TEST_F(UIContextMenuSubmenuTests, SetItemCheckedUpdatesOpenRowsAcrossRootAndSubmenu)
+{
+    const bool previousKeepOpen = GetContextMenuKeepOpenOnToggle();
+    SetContextMenuKeepOpenOnToggle(true);
+    struct KeepOpenGuard
+    {
+        bool Previous;
+        ~KeepOpenGuard() { SetContextMenuKeepOpenOnToggle(Previous); }
+    } guard{previousKeepOpen};
+
+    constexpr uint32_t kCmdRoot = 10;
+    constexpr uint32_t kCmdSubA = 11;
+    constexpr uint32_t kCmdSubB = 12;
+
+    m_Menu->Clear();
+    m_Menu->AddItem(0, "Root Choice", kCmdRoot, MenuItemFlag_Radio | MenuItemFlag_Checked);
+    m_Menu->AddSeparator(0);
+    const uint32_t groupId = m_Menu->AddSubMenu(0, "Create");
+    m_Menu->AddItem(groupId, "Sub Choice A", kCmdSubA, MenuItemFlag_Radio);
+    m_Menu->AddSeparator(groupId);
+    m_Menu->AddItem(groupId, "Sub Choice B", kCmdSubB, MenuItemFlag_Radio);
+
+    UIContextMenu* menuRaw = m_Menu.get();
+    m_Menu->SetCommandHandler([this, menuRaw](uint32_t id)
+    {
+        m_Commands.push_back(id);
+        for (uint32_t other : {kCmdRoot, kCmdSubA, kCmdSubB})
+            menuRaw->SetItemChecked(other, other == id);
+    });
+
+    auto hasCheckChild = [](const UIElement& row, const char* checkClass) -> bool
+    {
+        for (const auto& child : row.GetChildren())
+        {
+            if (child && child->HasClass(checkClass))
+                return true;
+        }
+        return false;
+    };
+
+    ShowAt(100.0f, 100.0f);
+    const OpenSubmenu open = HoverCreate();
+    ASSERT_NE(open.Root, nullptr);
+    ASSERT_NE(open.Submenu, nullptr);
+
+    UIElement* rootRow = FindRow(open.Root, "Root Choice");
+    UIElement* subRowA = FindRow(open.Submenu, "Sub Choice A");
+    UIElement* subRowB = FindRow(open.Submenu, "Sub Choice B");
+    ASSERT_NE(rootRow, nullptr);
+    ASSERT_NE(subRowA, nullptr);
+    ASSERT_NE(subRowB, nullptr);
+
+    EXPECT_TRUE(rootRow->HasClass("row-selected"));
+    EXPECT_TRUE(hasCheckChild(*rootRow, "dropdown-item-check"));
+
+    MoveOver(*subRowA);
+    Click();
+
+    EXPECT_EQ(OpenPanels(Ui()).size(), 2u);
+    EXPECT_TRUE(subRowA->HasClass("row-selected"));
+    EXPECT_TRUE(hasCheckChild(*subRowA, "dropdown-item-check"));
+    EXPECT_FALSE(hasCheckChild(*subRowA, "dropdown-item-check-slot"));
+    EXPECT_FALSE(rootRow->HasClass("row-selected"));
+    EXPECT_TRUE(rootRow->HasClass("dim-unselected"));
+    EXPECT_FALSE(hasCheckChild(*rootRow, "dropdown-item-check"));
+    EXPECT_TRUE(hasCheckChild(*rootRow, "dropdown-item-check-slot"));
+
+    MoveOver(*subRowB);
+    Click();
+
+    EXPECT_EQ(OpenPanels(Ui()).size(), 2u);
+    EXPECT_TRUE(subRowB->HasClass("row-selected"));
+    EXPECT_TRUE(hasCheckChild(*subRowB, "dropdown-item-check"));
+    EXPECT_FALSE(subRowA->HasClass("row-selected"));
+    EXPECT_TRUE(subRowA->HasClass("dim-unselected"));
+    EXPECT_FALSE(hasCheckChild(*subRowA, "dropdown-item-check"));
+    EXPECT_TRUE(hasCheckChild(*subRowA, "dropdown-item-check-slot"));
+    EXPECT_FALSE(rootRow->HasClass("row-selected"));
+    EXPECT_FALSE(hasCheckChild(*rootRow, "dropdown-item-check"));
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/ECS.h"
 #include "Events/Event.h"
 #include "PerformanceBudget/PerformanceBudgetModel.h"
 #include "UI/AssetBoundDockPanel.h"
@@ -61,6 +62,8 @@ private:
     void OnAskAiClicked();
     void OnCancelClicked();
     void ShowFeedback(const std::string& message);
+    void SetHoveredEntity(ECS::EntityHandle entity);
+    void ClearHoveredEntity();
 
     UIElement::WeakRef<UIElement> m_StatusBanner;
     UIElement::WeakRef<UIElement> m_StatusIcon;
@@ -97,6 +100,7 @@ private:
     bool m_UserEditedPrompt = false;
     std::function<void(const std::string&)> m_ClipboardWriter;
     std::string m_LastContentSignature;
+    ECS::EntityHandle m_HoveredEntity{};
 
     EventSubscription m_StateSubscription;
     UIManagerRef m_RefreshManager;

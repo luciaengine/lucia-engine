@@ -973,6 +973,20 @@ TEST_F(PerformanceBudgetUiTests, ToolbarOpenPanelButtonAndPlatformSubmenuService
     dropdown->OpenMenuNative();
     EXPECT_EQ(PerformanceBudgetState::Get().GetPlatform(), TargetPlatform::Android_AynThor);
     EXPECT_EQ(dropdown->GetSelectedValue(), "android_ayn_thor");
+
+    services = {};
+    services.ShowPlatformMenu = [](int,
+                                 int,
+                                 TargetPlatform,
+                                 const std::function<void(TargetPlatform)>& onSelected) -> bool {
+        if (onSelected)
+            onSelected(TargetPlatform::Desktop_AmdRx9070Xt);
+        return true;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+    dropdown->OpenMenuNative();
+    EXPECT_EQ(PerformanceBudgetState::Get().GetPlatform(), TargetPlatform::Desktop_AmdRx9070Xt);
+    EXPECT_EQ(dropdown->GetSelectedValue(), "desktop_amd_rx_9070_xt");
 }
 
 TEST(PerformanceBudgetModelTests, AndroidDevicesAndHandheldsOrderMonotonicallyAndRoundTrip)
@@ -1036,6 +1050,195 @@ TEST(PerformanceBudgetModelTests, AppleSiliconGenerationsOrderMonotonicallyAndRa
         const bool expectRtWarning =
             (mac == TargetPlatform::AppleSilicon_M1 || mac == TargetPlatform::AppleSilicon_M2);
         EXPECT_EQ(hasRtShadowWarning, expectRtWarning);
+    }
+}
+
+TEST_F(PerformanceBudgetUiTests, OverviewPanelHoverPreviewsEntitiesAndClearsOnLeaveAndRemoval)
+{
+    const ECS::EntityHandle warningEntity{77, 1};
+    const ECS::EntityHandle meshEntity{42, 1};
+
+    std::vector<ECS::EntityHandle> hoverLog;
+    PerformanceBudgetHostServices services;
+    services.HoverEntity = [&hoverLog](ECS::EntityHandle entity) { hoverLog.push_back(entity); };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+
+    PerformanceBudgetSample sample = MakeHeavySceneSample();
+    sample.UsesRayTracedShadows = true;
+    sample.RayTracedShadowsEntity = warningEntity;
+    sample.TopHeavyMeshes = {
+        {"HeroCathedralMesh", 820000, false, meshEntity},
+    };
+
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::SteamDeck);
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+    PerformanceBudgetState::Get().SetSampleForTesting(sample);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+    manager.SetRoot(std::move(panelOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    std::vector<UIElement*> warningCards;
+    std::vector<UIElement*> heavyRows;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        warningCards.clear();
+        heavyRows.clear();
+        CollectByClass(*panel, "perf-budget-unsupported-card", warningCards);
+        CollectByClass(*panel, "perf-budget-heavy-row", heavyRows);
+        if (!warningCards.empty() && !heavyRows.empty())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(warningCards.size(), 1u);
+    ASSERT_EQ(heavyRows.size(), 1u);
+
+    UIEvent enterHeavy{kEventMouseEnter};
+    heavyRows[0]->DispatchEvent(enterHeavy);
+    ASSERT_FALSE(hoverLog.empty());
+    EXPECT_EQ(hoverLog.back(), meshEntity);
+
+    UIEvent enterWarning{kEventMouseEnter};
+    warningCards[0]->DispatchEvent(enterWarning);
+    EXPECT_EQ(hoverLog.back(), warningEntity);
+
+    // Leaving the previously hovered row after moving onto another item must not clear active hover.
+    const size_t countBeforeStaleLeave = hoverLog.size();
+    UIEvent leaveHeavy{kEventMouseLeave};
+    heavyRows[0]->DispatchEvent(leaveHeavy);
+    EXPECT_EQ(hoverLog.size(), countBeforeStaleLeave);
+
+    UIEvent leaveWarning{kEventMouseLeave};
+    warningCards[0]->DispatchEvent(leaveWarning);
+    EXPECT_EQ(hoverLog.size(), countBeforeStaleLeave + 1);
+    EXPECT_FALSE(hoverLog.back().IsValid());
+
+    // Hovering an entity and then removing it from the sample clears the stale preview automatically.
+    UIEvent reenterHeavy{kEventMouseEnter};
+    heavyRows[0]->DispatchEvent(reenterHeavy);
+    EXPECT_EQ(hoverLog.back(), meshEntity);
+
+    const size_t countBeforeRemoval = hoverLog.size();
+    PerformanceBudgetState::Get().SetSampleForTesting(PerformanceBudgetSample{});
+    const auto clearDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < clearDeadline)
+    {
+        manager.GetDispatcher()->Drain();
+        if (hoverLog.size() > countBeforeRemoval && !hoverLog.back().IsValid())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_GT(hoverLog.size(), countBeforeRemoval);
+    EXPECT_FALSE(hoverLog.back().IsValid());
+
+    // Destroying the panel while a warning card is still hovered clears the preview cleanly.
+    PerformanceBudgetState::Get().SetSampleForTesting(sample);
+    const auto rehydrateDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < rehydrateDeadline)
+    {
+        manager.GetDispatcher()->Drain();
+        warningCards.clear();
+        CollectByClass(*panel, "perf-budget-unsupported-card", warningCards);
+        if (!warningCards.empty())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_FALSE(warningCards.empty());
+    UIEvent enterBeforeClose{kEventMouseEnter};
+    warningCards[0]->DispatchEvent(enterBeforeClose);
+    EXPECT_EQ(hoverLog.back(), warningEntity);
+
+    manager.SetRoot(nullptr);
+    EXPECT_FALSE(hoverLog.back().IsValid());
+}
+
+TEST(PerformanceBudgetModelTests, DesktopTiersNvidiaAndAmdConfigsOrderMonotonicallyAndRoundTrip)
+{
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::DesktopHigh), TargetResolution::P1440);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::DesktopMid), TargetResolution::P1080);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::DesktopLow), TargetResolution::P1080);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_NvidiaRtx5090), TargetResolution::P2160);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_NvidiaRtx5070Ti), TargetResolution::P1440);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_NvidiaRtx4070), TargetResolution::P1440);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_NvidiaRtx3060), TargetResolution::P1080);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_AmdRx7900Xtx), TargetResolution::P2160);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_AmdRx9070Xt), TargetResolution::P1440);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_AmdRx7800Xt), TargetResolution::P1440);
+    EXPECT_EQ(DefaultResolutionForPlatform(TargetPlatform::Desktop_AmdRx6600), TargetResolution::P1080);
+
+    PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    heavy.UsesPathTracing = true;
+    heavy.UsesRayTracedShadows = true;
+
+    const auto hasWarning = [](const PerformanceBudgetReport& report, std::string_view needle) {
+        for (const UnsupportedFeatureWarning& warning : report.UnsupportedFeatures)
+        {
+            if (warning.FeatureName.find(needle) != std::string::npos)
+                return true;
+        }
+        return false;
+    };
+
+    const TargetPlatform tiers[] = {
+        TargetPlatform::DesktopHigh,
+        TargetPlatform::DesktopMid,
+        TargetPlatform::DesktopLow,
+    };
+    float previousTierMs = 0.0f;
+    for (TargetPlatform tier : tiers)
+    {
+        ASSERT_NE(FindPlatformProfile(tier), nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(tier)), tier);
+        const PerformanceBudgetReport report =
+            EvaluatePerformanceBudget(tier, 60, heavy, TargetResolution::P1440);
+        EXPECT_GT(report.EstimatedFrameMs, previousTierMs);
+        previousTierMs = report.EstimatedFrameMs;
+        EXPECT_EQ(hasWarning(report, "Path Tracing"), tier != TargetPlatform::DesktopHigh);
+        EXPECT_EQ(hasWarning(report, "Ray-Traced Directional Shadows"), tier == TargetPlatform::DesktopLow);
+    }
+
+    const TargetPlatform nvidiaGpus[] = {
+        TargetPlatform::Desktop_NvidiaRtx5090,
+        TargetPlatform::Desktop_NvidiaRtx5070Ti,
+        TargetPlatform::Desktop_NvidiaRtx4070,
+        TargetPlatform::Desktop_NvidiaRtx3060,
+    };
+    float previousNvidiaMs = 0.0f;
+    for (TargetPlatform gpu : nvidiaGpus)
+    {
+        ASSERT_NE(FindPlatformProfile(gpu), nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(gpu)), gpu);
+        const PerformanceBudgetReport report =
+            EvaluatePerformanceBudget(gpu, 60, heavy, TargetResolution::P1440);
+        EXPECT_GT(report.EstimatedFrameMs, previousNvidiaMs);
+        previousNvidiaMs = report.EstimatedFrameMs;
+        EXPECT_EQ(hasWarning(report, "Path Tracing"), gpu == TargetPlatform::Desktop_NvidiaRtx3060);
+        EXPECT_FALSE(hasWarning(report, "Ray-Traced Directional Shadows"));
+    }
+
+    const TargetPlatform amdGpus[] = {
+        TargetPlatform::Desktop_AmdRx7900Xtx,
+        TargetPlatform::Desktop_AmdRx9070Xt,
+        TargetPlatform::Desktop_AmdRx7800Xt,
+        TargetPlatform::Desktop_AmdRx6600,
+    };
+    float previousAmdMs = 0.0f;
+    for (TargetPlatform gpu : amdGpus)
+    {
+        ASSERT_NE(FindPlatformProfile(gpu), nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(gpu)), gpu);
+        const PerformanceBudgetReport report =
+            EvaluatePerformanceBudget(gpu, 60, heavy, TargetResolution::P1440);
+        EXPECT_GT(report.EstimatedFrameMs, previousAmdMs);
+        previousAmdMs = report.EstimatedFrameMs;
+        EXPECT_EQ(hasWarning(report, "Path Tracing"), gpu == TargetPlatform::Desktop_AmdRx6600);
+        EXPECT_FALSE(hasWarning(report, "Ray-Traced Directional Shadows"));
     }
 }
 

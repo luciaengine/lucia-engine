@@ -1,3 +1,4 @@
+// Adapted from Open Engine #101 (MIT, see THIRD_PARTY_NOTICES.md).
 // What a game sees of its agents at any frame rate: the navigation systems as the module schedules
 // them, driven frame by frame through SystemManager::Update and the world's SimulationClock.
 
@@ -145,7 +146,7 @@ public:
         auto* worldTransform = world.GetComponentForWrite<Components::WorldTransform>(m_Root);
         if (!transform || !worldTransform)
             return;
-        const glm::quat& turn =
+        const glm::quat turn =
             Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3{0.0f, 1.0f, 0.0f}, kTurn).GetGLM();
         transform->Rotate(turn.x, turn.y, turn.z, turn.w);
         worldTransform->Basis = transform->Basis;

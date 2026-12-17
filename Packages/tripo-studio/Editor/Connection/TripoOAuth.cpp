@@ -123,11 +123,30 @@ OAuthResult<OAuthEndpoints> TripoOAuth::Discover(const std::string& resourceUrl,
     endpoints.Resource = StringField(resourceBody, "resource");
     if (endpoints.Resource.empty())
         endpoints.Resource = resourceUrl;
+    bool hasOfflineAccess = false;
     if (const auto scopes = resourceBody.find("scopes_supported"); scopes != resourceBody.end() && scopes->is_array())
+    {
         for (const nlohmann::json& scope : *scopes)
+        {
             if (scope.is_string())
-                endpoints.Scope += scope.get<std::string>() + " ";
-    endpoints.Scope += "offline_access";
+            {
+                const std::string& s = scope.get_ref<const std::string&>();
+                if (s.empty())
+                    continue;
+                if (s == "offline_access")
+                    hasOfflineAccess = true;
+                if (!endpoints.Scope.empty())
+                    endpoints.Scope += ' ';
+                endpoints.Scope += s;
+            }
+        }
+    }
+    if (!hasOfflineAccess)
+    {
+        if (!endpoints.Scope.empty())
+            endpoints.Scope += ' ';
+        endpoints.Scope += "offline_access";
+    }
 
     const std::string issuer = servers->front().get<std::string>();
     const HttpClient::HttpResponse server = GetJson(issuer + "/.well-known/oauth-authorization-server", cancel);

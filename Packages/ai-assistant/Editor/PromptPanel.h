@@ -108,6 +108,8 @@ private:
     void ApplyTextSize(float px);
     void ScrollRowIntoView(size_t rowIndex);
     bool NavigatePromptRecall(int direction);
+    void UpdatePromptInputScroll();
+    void SyncPromptInputPresentation(const std::string& value);
     void UpdatePromptPlaceholderVisibility(const std::string& value);
     void SetStatus(const std::string& text);
     float PromptInputLineAdvancePx() const;

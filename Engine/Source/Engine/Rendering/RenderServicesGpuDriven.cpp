@@ -539,12 +539,13 @@ void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
     if (!Spine().BindWorldGeometry(frame))
         return;
 
+    uint64 firstPtWorldId = 0u;
     bool anyPathTracing = false;
     for (const auto& [worldId, settings] : m_WorldPathTracingSettings)
     {
-        (void)worldId;
         if (settings.Enabled)
         {
+            firstPtWorldId = worldId;
             anyPathTracing = true;
             break;
         }
@@ -583,8 +584,12 @@ void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
         }
     }
     m_PathTracing->SetExtraInstances(std::move(extraInstances));
+    const float deformTime =
+        m_ViewTemporalHistory.ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
+    const PathTracingDeformInputs deformInputs{deformTime, FindWorldWeatherWind(firstPtWorldId)};
     m_PathTracing->Schedule(frame, m_GpuScene->GetContentEpoch(), &Materials(),
-                            m_SkinPaletteAtlas.GetBuffer(), m_SkinPaletteAtlas.GetBufferBytes());
+                            m_SkinPaletteAtlas.GetBuffer(), m_SkinPaletteAtlas.GetBufferBytes(),
+                            &deformInputs);
 }
 
 void RenderServices::ResetPathTracingAccumulation()
