@@ -19,7 +19,7 @@ Run the tools from this folder with Python 3 and NumPy. Run the tests with
 
 ## Capture and compare
 
-Use a static scene, fixed light, fixed exposure, fixed internal scale, no camera
+Put a Transform on the global volume so extraction includes it. Use a static scene, fixed light, fixed exposure, fixed internal scale, no camera
 animation and no animated materials. Check that the render graph actually runs
 the trace pass and identify its linear HDR output with `get_render_graph_resources`.
 Use a list of camera settings in `poses.json`, for example

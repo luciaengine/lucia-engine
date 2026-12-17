@@ -10,7 +10,7 @@ from score import decode
 
 
 def call(args, method, **params):
-    owner = subprocess.check_output(["lsof", "-nP", "-t", f"-iTCP:{args.port}", "-sTCP:LISTEN"], text=True)
+    owner = subprocess.check_output(["lsof", "-a", "-p", str(args.pid), "-nP", "-t", f"-iTCP:{args.port}", "-sTCP:LISTEN"], text=True)
     if owner.strip() != str(args.pid):
         raise RuntimeError("Editor port changed owner")
     with socket.create_connection(("127.0.0.1", args.port), timeout=90) as server:
