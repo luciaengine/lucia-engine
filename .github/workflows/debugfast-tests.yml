@@ -142,8 +142,8 @@ jobs:
       # The hosted runner has no GPU (Vulkan is Mesa lavapipe), no sound card and no window
       # manager, so the suites below cannot pass here; they stay registered and run on a
       # machine with that hardware (Tools/LinuxTestRunner). The second list holds suites
-      # that also fail on main today; each has an issue, and an entry leaves the list with
-      # the fix that turns it green.
+      # that also fail on main today; each has an issue (#1087 to #1092), and an entry leaves
+      # the list with the fix that turns it green.
       - name: Run ctest
         run: |
           needs_hardware=(
