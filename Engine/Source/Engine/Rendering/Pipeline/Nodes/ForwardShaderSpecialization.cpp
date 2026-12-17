@@ -8,6 +8,7 @@
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderComposer.h"
@@ -215,6 +216,30 @@ bool ForwardShaderSpecialization::HasHexMaterials(RenderServices& services)
         m_MaterialCount = count;
     }
     return m_HexMaterials;
+}
+
+Rendering::GraphicsPipelineId ForwardShaderSpecialization::ResolveWarmPipeline(
+    RenderServices& services, const Rendering::ViewDesc* view, Rendering::GraphicsPipelineId base,
+    const Rendering::SpecializationConstants* draw)
+{
+    auto* device = services.GetDevice();
+    if (!device || !base.IsValid() || !device->GetCapabilities().prefersForwardShaderSpecialization)
+        return base;
+
+    // PrepareForwardDrawCommand applies the draw first, then RGContext applies the pass.
+    auto& cache = device->GetMutablePipelineCache();
+    if (draw && !draw->IsEmpty())
+    {
+        const auto specialized = cache.SpecializeGraphicsPipeline(base, *draw);
+        if (specialized.IsValid())
+            base = specialized;
+    }
+    if (view)
+    {
+        if (const auto pass = Resolve(services, *view))
+            return cache.SpecializeGraphicsPipeline(base, *pass);
+    }
+    return base;
 }
 
 std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecialization::Resolve(

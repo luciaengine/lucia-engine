@@ -21,6 +21,7 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -448,7 +449,15 @@ public:
         return pipelineId;
     }
 
-    void RequestBladePipelines(const Rendering::PipelineFormatKey& worldColorFormats)
+    bool WarmBladePipeline(const Engine::Renderer::Material& material, Rendering::GraphicsPipelineId pipeline,
+                           Rendering::ViewId viewId, const Rendering::PipelineFormatKey& formats)
+    {
+        const auto warmId = m_ForwardSpecialization.ResolveWarmPipeline(
+            m_RenderServices, m_RenderServices.Views().FindViewDesc(viewId), pipeline);
+        return m_RenderServices.Materials().Variants().EnsureConcreteWarm(material, warmId, formats);
+    }
+
+    void RequestBladePipelines(Rendering::ViewId viewId, const Rendering::PipelineFormatKey& worldColorFormats)
     {
         auto* device = m_RenderServices.GetDevice();
         if (!device || worldColorFormats.ColorCount == 0u)
@@ -468,7 +477,7 @@ public:
         const Rendering::GraphicsPipelineId pipelineId = ResolveColorPipeline(mode, *material, *device);
         if (!pipelineId.IsValid())
             return;
-        (void)m_RenderServices.Materials().Variants().EnsureConcreteWarm(*material, pipelineId, worldColorFormats);
+        (void)WarmBladePipeline(*material, pipelineId, viewId, worldColorFormats);
     }
 
     void EmitForwardCommands(Engine::Renderer::ForwardEmitContext& ctx)
@@ -540,7 +549,7 @@ public:
         // draw never builds it on the recording thread. A view that has declared no world pass yet
         // has no formats to request it for; its draw resolves the pipeline when it records.
         if (worldFormats.ColorCount != 0 &&
-            !m_RenderServices.Materials().Variants().EnsureConcreteWarm(*material, pipelineId, worldFormats))
+            !WarmBladePipeline(*material, pipelineId, ctx.ViewId, worldFormats))
             return;
 
         auto& scratch = m_Scratch.GetOrInsert(ctx.ViewId);
@@ -770,6 +779,7 @@ private:
     TerrainGrassRenderFeature& m_Feature;
     TerrainECS::TerrainRenderFeature& m_TerrainFeature;
     Engine::Renderer::RenderServices& m_RenderServices;
+    Engine::Renderer::ForwardShaderSpecialization m_ForwardSpecialization;
     const Rendering::DrawProducerId m_DrawProducer = Rendering::DrawProducerRegistry::Register("Grass");
     // One material + one interned pipeline per GrassDrawMode, resolved lazily the
     // first frame a view draws in that mode.
@@ -876,11 +886,11 @@ void TerrainGrassRenderFeature::EnsureForwardContributor(
 void TerrainGrassRenderFeature::RequestBladePipelines(
     Engine::Renderer::RenderServices& rs,
     TerrainECS::TerrainRenderFeature& terrainFeature,
-    const Rendering::PipelineFormatKey& worldColorFormats)
+    Rendering::ViewId viewId, const Rendering::PipelineFormatKey& worldColorFormats)
 {
     EnsureForwardContributor(rs, terrainFeature);
     if (m_ForwardContributor)
-        m_ForwardContributor->RequestBladePipelines(worldColorFormats);
+        m_ForwardContributor->RequestBladePipelines(viewId, worldColorFormats);
 }
 
 Rendering::BufferHandle TerrainGrassRenderFeature::GetInstanceBuffer(Rendering::ViewId viewId,
