@@ -3,6 +3,7 @@
 
 #include "Assets/ModelAsset.h"
 #include "Components/Hierarchy.h"
+#include "Components/HierarchyQueries.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
@@ -11,6 +12,7 @@
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/RuntimeOnlyEntity.h"
+#include "Components/SceneEntityTag.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/MaterialSystem.h"
@@ -232,6 +234,7 @@ void ThreeJsSceneMirror::Shutdown()
             m_World->DestroyEntityImmediate(m_RootEntity);
     }
     m_Nodes.clear();
+    m_AuthoredPoseSources.clear();
     m_EntityBitsToMirrorId.clear();
     m_AppliedSavedOverrideIds.clear();
     m_PendingReplayOverrides.clear();
@@ -247,6 +250,46 @@ void ThreeJsSceneMirror::Shutdown()
     m_RenderServices = nullptr;
     m_OnStructureChanged = nullptr;
     m_OnRootComponentEdited = nullptr;
+}
+
+std::optional<std::array<double, 16>> ThreeJsSceneMirror::ReadAuthoredPose(std::string_view id, bool refreshIndex)
+{
+    if (!m_World)
+        return std::nullopt;
+
+    if (refreshIndex)
+    {
+        m_AuthoredPoseSources.clear();
+        m_World->Query<ECS::Read<Components::SceneEntityTag>, ECS::Read<Components::Transform>>().Each(
+            [&](ECS::EntityHandle entity, const Components::SceneEntityTag& tag, const Components::Transform&) {
+                if (m_World->HasComponent<Components::RuntimeOnlyEntity>(entity))
+                    return;
+                const auto [it, inserted] = m_AuthoredPoseSources.try_emplace(std::string(tag.View()), entity);
+                if (!inserted)
+                    it->second = {};
+            });
+    }
+    if (id.empty() || id.size() > sizeof(Components::SceneEntityTag::value))
+        return std::nullopt;
+    const auto found = m_AuthoredPoseSources.find(std::string(id));
+    if (found == m_AuthoredPoseSources.end() || !found->second.IsValid() || found->second == m_RootEntity)
+        return std::nullopt;
+    const auto source = found->second;
+    if (!m_World->IsValid(source) || !m_World->HasComponent<Components::Transform>(source))
+        return std::nullopt;
+    const auto world = Components::ComputeWorldPose(*m_World, source);
+    const auto host = Components::ComputeWorldPose(*m_World, m_RootEntity);
+    const auto& hostBasis = host.Basis.GetGLM();
+    if (glm::determinant(hostBasis) == 0.0f)
+        return std::nullopt;
+    const auto localBasis = glm::inverse(hostBasis) * world.Basis.GetGLM();
+    const auto position = Components::LocalPositionUnder(host, world.Position);
+    return std::array<double, 16>{
+        localBasis[0][0], localBasis[0][1], -localBasis[0][2], 0,
+        localBasis[1][0], localBasis[1][1], -localBasis[1][2], 0,
+        -localBasis[2][0], -localBasis[2][1], localBasis[2][2], 0,
+        position.X, position.Y, -position.Z, 1,
+    };
 }
 
 void ThreeJsSceneMirror::RegisterOutlineGeometry(uint32_t geoId, const float* positions, uint32_t vertexCount,
@@ -464,7 +507,8 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
             anyChange = true;
         }
 
-        if (const auto* curTf = m_World->GetComponent<Components::Transform>(tracked.Entity))
+        if (const auto* curTf = m_World->GetComponent<Components::Transform>(tracked.Entity);
+            curTf && !tracked.PoseBound)
         {
             if (TransformsDiffer(*curTf, tracked.LastWrittenTransform, 1e-4))
             {
@@ -611,6 +655,10 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
         structureChanged = true;
     }
 
+    const bool composeHostPose = std::ranges::any_of(nodes, &MirrorNodeDesc::PoseBound);
+    const auto hostPose = composeHostPose
+        ? Components::ComputeWorldPose(*m_World, m_RootEntity)
+        : Components::WorldTransform{};
     // Pass 1: ensure entities exist and sync Transform / Name / LocalBounds / Camera / Visibility
     for (const MirrorNodeDesc& desc : nodes)
     {
@@ -667,9 +715,12 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             structureChanged = true;
         }
 
+        tracked.PoseBound = desc.PoseBound;
         Components::Transform localTf{};
         ConvertThreeMatrixToLuciaTransform(desc.LocalMatrix, localTf);
-        if (TransformsDiffer(localTf, tracked.LastWrittenTransform, 1e-5))
+        const auto* existing = tracked.PoseBound ? m_World->GetComponent<Components::Transform>(tracked.Entity)
+                                                   : nullptr;
+        if (TransformsDiffer(localTf, existing ? *existing : tracked.LastWrittenTransform, 1e-5))
         {
             if (auto* tf = m_World->GetComponentForWrite<Components::Transform>(tracked.Entity))
                 *tf = localTf;
@@ -680,6 +731,13 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
 
         Components::Transform worldTf{};
         ConvertThreeMatrixToLuciaTransform(desc.WorldMatrix, worldTf);
+        if (composeHostPose)
+        {
+            Components::WorldTransform composed{};
+            Components::ComposeWorldPose(hostPose, worldTf, composed);
+            worldTf.Position = composed.Position;
+            worldTf.Basis = composed.Basis;
+        }
         if (auto* wt = m_World->GetComponentForWrite<Components::WorldTransform>(tracked.Entity))
         {
             if (WorldTransformsDiffer(*wt, worldTf, 1e-5))

@@ -47,6 +47,7 @@
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/RuntimeOnlyEntity.h"
+#include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -8704,3 +8705,114 @@ TEST(ThreeJsRuntimeTests, NativeGlLoaderResolvesAllRequiredOpenGl410Symbols)
 }
 
 } // namespace
+
+TEST(ThreeJsRuntimeTests, AuthoredPoseBindingFollowsComposedSimulationPose)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const auto tempDir = std::filesystem::temp_directory_path() /
+        ("lucia_threejs_pose_binding_" + GUID::Generate().ToString());
+    ASSERT_TRUE(std::filesystem::create_directories(tempDir));
+    struct TempCleanup
+    {
+        const std::filesystem::path& Path;
+        ~TempCleanup()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(Path, error);
+        }
+    } cleanup{tempDir};
+    const auto entry = tempDir / "bind.mjs";
+    std::ofstream(entry) << R"JS(
+import * as THREE from 'three';
+const renderer = new THREE.WebGLRenderer();
+const scene = new THREE.Scene();
+const missing = new THREE.Group();
+missing.userData.luciaEntityId = 'x'.repeat(65);
+scene.add(missing);
+const group = new THREE.Group();
+group.name = 'Follower Parent';
+group.position.x = 2;
+scene.add(group);
+const visual = new THREE.Group();
+visual.name = 'Follower';
+visual.userData.luciaEntityId = 'car';
+group.add(visual);
+const camera = new THREE.PerspectiveCamera();
+globalThis.drawFollower = (x, z) => {
+    renderer.render(scene, camera);
+    const position = new THREE.Vector3().setFromMatrixPosition(visual.matrixWorld);
+    if (Math.abs(position.x - x) > 1e-5 || Math.abs(position.z - z) > 1e-5)
+        throw new Error('Follower pose is ' + position.toArray());
+};
+globalThis.drawFollower(7, -3);
+)JS";
+
+    ECS::World world;
+    const auto host = world.CreateEntity();
+    Components::Transform hostTransform{};
+    hostTransform.Position.X = 10.0;
+    world.AddComponentImmediate(host, hostTransform);
+
+    const auto parent = world.CreateEntity();
+    Components::Transform parentTransform{};
+    parentTransform.Position.X = 12.0;
+    world.AddComponentImmediate(parent, parentTransform);
+    const auto source = world.CreateEntity();
+    world.AddComponentImmediate(source, Components::SceneEntityTag{{'c', 'a', 'r'}});
+    world.AddComponentImmediate(source, Components::Parent{parent});
+    Components::Transform sourceTransform{};
+    sourceTransform.Position.X = 5.0;
+    sourceTransform.Position.Z = 3.0;
+    world.AddComponentImmediate(source, sourceTransform);
+
+    ThreeJsSessionConfig config{};
+    config.EntryScript = entry;
+    config.ThreeRoot = std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps/WebLibrary/ts/node_modules/three";
+    config.MirrorRootEntity = host;
+    config.DeviceOverride = device;
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    ECS::EntityHandle follower{};
+    ECS::EntityHandle followerParent{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
+        if (name.View() == "Follower")
+            follower = entity;
+        else if (name.View() == "Follower Parent")
+            followerParent = entity;
+    });
+    ASSERT_TRUE(follower.IsValid());
+    ASSERT_TRUE(followerParent.IsValid());
+    world.AddComponentImmediate(followerParent, Components::WorldTransform{});
+    world.AddComponentImmediate(follower, Components::WorldTransform{});
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("drawFollower(7, -3);", "<stationary-follower>", error)) << error;
+    const auto* rendered = world.GetComponent<Components::WorldTransform>(follower);
+    ASSERT_NE(rendered, nullptr);
+    EXPECT_NEAR(rendered->Position.X, 17.0, 1e-5);
+    const auto* renderedParent = world.GetComponent<Components::WorldTransform>(followerParent);
+    ASSERT_NE(renderedParent, nullptr);
+    EXPECT_NEAR(renderedParent->Position.X, 12.0, 1e-5);
+
+    const auto duplicate = world.CreateEntity();
+    world.AddComponentImmediate(duplicate, Components::SceneEntityTag{{'c', 'a', 'r'}});
+    world.AddComponentImmediate(duplicate, Components::Transform{});
+    EXPECT_FALSE(session.SceneMirror().ReadAuthoredPose("car").has_value());
+    world.DestroyEntityImmediate(duplicate);
+
+    auto* transform = world.GetComponentForWrite<Components::Transform>(source);
+    ASSERT_NE(transform, nullptr);
+    transform->Position.X = 8.0;
+    transform->Position.Z = 5.0;
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("drawFollower(10, -5);", "<entity-movement>", error)) << error;
+    EXPECT_TRUE(world.IsValid(source));
+
+    world.DestroyEntityImmediate(source);
+    EXPECT_FALSE(session.SceneMirror().ReadAuthoredPose("car").has_value());
+    session.Stop();
+    EXPECT_TRUE(world.IsValid(host));
+    EXPECT_TRUE(world.IsValid(parent));
+}
