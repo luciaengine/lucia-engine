@@ -1,0 +1,12 @@
+---
+title: Three.js shared scenes
+description: Render supported Three.js meshes alongside native Lucia entities.
+---
+
+Add a Three.js Scene component and set its entry script. Enable **Use Shared Scene** on the component. Add a Lucia Camera for Game View, then place native meshes or lights in the same scene. Scene View uses the editor camera.
+
+Three.js still runs the script and updates its object transforms. The Hierarchy shows runtime proxies below the Three.js Scene entity. Lucia renders supported meshes through its scene renderer, so a native wall can hide a Three.js mesh that moves behind it. For Three.js meshes, set `castShadow` and `receiveShadow` as needed.
+
+Shared Scene supports static triangle geometry with one opaque, untextured `MeshStandardMaterial`. Object transforms can animate. Textures, custom shaders, deformation, instancing, and Three.js post-processing require standalone presentation. Turn off **Use Shared Scene** to use it. If an unsupported object is skipped in Shared Scene, its name appears in the log.
+
+A native entity stays in the Lucia world even if you parent it under the Three.js Scene entity. Native entities can use Lucia physics and gameplay components. Three.js meshes do not acquire a physics body by enabling Shared Scene.

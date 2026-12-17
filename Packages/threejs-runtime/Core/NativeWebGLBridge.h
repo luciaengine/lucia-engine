@@ -73,6 +73,8 @@ private:
     static JSValue JsSubmitPass(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsRegisterMirrorGeometry(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsPullMirrorEdits(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsUsesNativePresentation(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsReadAuthoredPose(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsSyncSceneMirror(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsReportAppCamera(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsFillEditCamera(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
@@ -156,6 +158,7 @@ private:
     JSAtom m_AtomLocalMatrix = JS_ATOM_NULL;
     JSAtom m_AtomWorldMatrix = JS_ATOM_NULL;
     JSAtom m_AtomVisible = JS_ATOM_NULL;
+    JSAtom m_AtomPoseBound = JS_ATOM_NULL;
     JSAtom m_AtomBoundsMin = JS_ATOM_NULL;
     JSAtom m_AtomBoundsMax = JS_ATOM_NULL;
     JSAtom m_AtomIsCamera = JS_ATOM_NULL;
@@ -166,6 +169,10 @@ private:
     JSAtom m_AtomPerspective = JS_ATOM_NULL;
     JSAtom m_AtomOutlineGeoId = JS_ATOM_NULL;
     JSAtom m_AtomHasMaterial = JS_ATOM_NULL;
+    JSAtom m_AtomSupportsSharedScene = JS_ATOM_NULL;
+    JSAtom m_AtomIsDrawable = JS_ATOM_NULL;
+    JSAtom m_AtomMeshCastsShadows = JS_ATOM_NULL;
+    JSAtom m_AtomMeshReceivesShadows = JS_ATOM_NULL;
     JSAtom m_AtomBaseColor = JS_ATOM_NULL;
     JSAtom m_AtomRoughness = JS_ATOM_NULL;
     JSAtom m_AtomMetallic = JS_ATOM_NULL;
