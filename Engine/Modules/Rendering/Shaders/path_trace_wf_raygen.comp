@@ -202,7 +202,8 @@ void main()
                     vec3 baseSpecTint = (primaryHs.Surf.Metalness > 0.5)
                         ? max(primaryHs.Surf.Albedo, vec3(0.04))
                         : max(mix(primaryHs.Surf.F0, vec3(1.0), 0.35), vec3(0.04));
-                    gSpecAlbedo = noDemod ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
+                    // Water in-scattering travels in the specular lobe independently of the hit material.
+                    gSpecAlbedo = (noDemod || PtSubmerged()) ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
                     gSpecRough = isGlassPx ? 0.0 : ((primaryHs.EmissivePeak > 0.05) ? 0.0 : mix(primaryHs.Surf.Roughness, primaryHs.Surf.CoatRough, clamp(primaryHs.Surf.ClearCoat, 0.0, 1.0)));
                 }
 
