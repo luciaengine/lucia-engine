@@ -272,7 +272,8 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         }
     }
     // A probe capture view draws without local probes, so a capture never samples a probe cube.
-    int32_t localProbes = 1;
+    // A view can warm before IBL is created. Its absent probe table is equivalent to an empty one.
+    int32_t localProbes = 0;
     if (const auto* ibl = services.GetFeature<ImageBasedLightingFeature>())
     {
         const auto world = ibl->IsLocalProbeCaptureView(view.id) ? 0 : view.worldId;
