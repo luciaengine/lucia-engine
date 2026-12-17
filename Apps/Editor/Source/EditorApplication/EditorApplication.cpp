@@ -1953,6 +1953,9 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             Ios,
             Android,
             AppleSilicon,
+            DesktopTier,
+            DesktopNvidia,
+            DesktopAmd,
         };
 
         struct MenuPlatformEntry
@@ -1964,7 +1967,7 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             SubmenuGroup Group;
         };
 
-        const std::array<MenuPlatformEntry, 26> entries = {{
+        const std::array<MenuPlatformEntry, 36> entries = {{
             {1u, Editor::TargetPlatform::None, "No Target", nullptr, SubmenuGroup::Root},
             {2u, Editor::TargetPlatform::SteamDeck, "Steam Deck", "editor:Icons/SettingsSteamDeck.svg", SubmenuGroup::Root},
             {3u, Editor::TargetPlatform::SteamMachine, "Steam Machine", "editor:Icons/SettingsSteamMachine.svg", SubmenuGroup::Root},
@@ -1990,7 +1993,17 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
             {6u, Editor::TargetPlatform::AppleSilicon, "Apple M3 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
             {15u, Editor::TargetPlatform::AppleSilicon_M2, "Apple M2 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
             {14u, Editor::TargetPlatform::AppleSilicon_M1, "Apple M1 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
-            {13u, Editor::TargetPlatform::DesktopMid, "Mid-Range Desktop", "editor:Icons/desktop.svg", SubmenuGroup::Root},
+            {28u, Editor::TargetPlatform::DesktopHigh, "High-End Desktop", "editor:Icons/desktop.svg", SubmenuGroup::DesktopTier},
+            {13u, Editor::TargetPlatform::DesktopMid, "Mid-Range Desktop", "editor:Icons/desktop.svg", SubmenuGroup::DesktopTier},
+            {27u, Editor::TargetPlatform::DesktopLow, "Low-End Desktop", "editor:Icons/desktop.svg", SubmenuGroup::DesktopTier},
+            {32u, Editor::TargetPlatform::Desktop_NvidiaRtx5090, "NVIDIA RTX 5090", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {31u, Editor::TargetPlatform::Desktop_NvidiaRtx5070Ti, "NVIDIA RTX 5070 Ti", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {30u, Editor::TargetPlatform::Desktop_NvidiaRtx4070, "NVIDIA RTX 4070", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {29u, Editor::TargetPlatform::Desktop_NvidiaRtx3060, "NVIDIA RTX 3060", "editor:Icons/desktop.svg", SubmenuGroup::DesktopNvidia},
+            {36u, Editor::TargetPlatform::Desktop_AmdRx7900Xtx, "AMD RX 7900 XTX", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
+            {35u, Editor::TargetPlatform::Desktop_AmdRx9070Xt, "AMD RX 9070 XT", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
+            {34u, Editor::TargetPlatform::Desktop_AmdRx7800Xt, "AMD RX 7800 XT", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
+            {33u, Editor::TargetPlatform::Desktop_AmdRx6600, "AMD RX 6600", "editor:Icons/desktop.svg", SubmenuGroup::DesktopAmd},
         }};
 
         menu->AddItem(0,
@@ -2002,6 +2015,9 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         uint32_t iosSubmenuId = 0;
         uint32_t androidSubmenuId = 0;
         uint32_t macSubmenuId = 0;
+        uint32_t desktopSubmenuId = 0;
+        bool desktopNvidiaSepAdded = false;
+        bool desktopAmdSepAdded = false;
         for (std::size_t i = 1; i < entries.size(); ++i)
         {
             const MenuPlatformEntry& entry = entries[i];
@@ -2032,6 +2048,27 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
                     menu->SetSubMenuIcon(macSubmenuId, "editor:Icons/SettingsMac.svg");
                 }
                 parentId = macSubmenuId;
+            }
+            else if (entry.Group == SubmenuGroup::DesktopTier ||
+                     entry.Group == SubmenuGroup::DesktopNvidia ||
+                     entry.Group == SubmenuGroup::DesktopAmd)
+            {
+                if (desktopSubmenuId == 0)
+                {
+                    desktopSubmenuId = menu->AddSubMenu(0, "Desktop");
+                    menu->SetSubMenuIcon(desktopSubmenuId, "editor:Icons/desktop.svg");
+                }
+                if (entry.Group == SubmenuGroup::DesktopNvidia && !desktopNvidiaSepAdded)
+                {
+                    desktopNvidiaSepAdded = true;
+                    menu->AddSeparator(desktopSubmenuId);
+                }
+                else if (entry.Group == SubmenuGroup::DesktopAmd && !desktopAmdSepAdded)
+                {
+                    desktopAmdSepAdded = true;
+                    menu->AddSeparator(desktopSubmenuId);
+                }
+                parentId = desktopSubmenuId;
             }
             const uint32_t flags =
                 MenuItemFlag_Radio | (currentPlatform == entry.Platform ? MenuItemFlag_Checked : 0u);

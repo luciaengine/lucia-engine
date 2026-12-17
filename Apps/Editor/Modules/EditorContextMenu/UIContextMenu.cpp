@@ -403,7 +403,7 @@ StringId IconColorToken(std::string_view path)
         stem == "capsule" || stem == "plane" || stem == "skyenvironment" || stem == "info" || stem == "list" ||
         stem == "arrowup" || stem == "arrowdown" || stem == "arrowmouse" || stem == "settingsversioncontrol" ||
         stem == "dropdown/shape-box" || stem == "sceneicon" || stem == "menulist" || stem == "layout3split" || stem == "computer" ||
-        stem == "desktop" || stem == "hardware-chip" || stem == "stats" || stem == "game-controller" ||
+        stem == "hardware-chip" || stem == "stats" || stem == "game-controller" ||
         stem == "tileset" || stem == "workspace-open-pencil")
         return HashStringId("--menu-icon-blue");
     if (stem == "undo" || stem == "redo" || stem == "resetreload" || stem == "draw_curve" ||
