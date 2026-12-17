@@ -2123,6 +2123,189 @@ TEST(NextGenRenderPassesGpuTests, RestirTemporalHistoryPersistsAcrossFramesInLiv
     device->Shutdown();
 }
 
+TEST(NextGenRenderPassesGpuTests, RestirTemporalHistoryMatchesSourceDepthFormatIncludingD32AndR32ViaWorldPosInput)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    using Pipeline::Nodes::LightUploadNode;
+    LightUploadNode::GPULightPacked light{};
+    light.type = 1u;
+    light.castsLight = 1u;
+    light.position[0] = 0.0f;
+    light.position[1] = 2.0f;
+    light.position[2] = 0.0f;
+    light.range = 15.0f;
+    light.intensity = 12.0f;
+    light.color[0] = 1.0f;
+    light.color[1] = 1.0f;
+    light.color[2] = 1.0f;
+
+    const size_t lightBufBytes = LightUploadNode::kLightBufferHeaderBytes + sizeof(LightUploadNode::GPULightPacked);
+    std::vector<uint8_t> packedLights(lightBufBytes, 0u);
+    const std::array<uint32_t, 4> lightHeader = {1u, 0u, 0u, 0u};
+    std::memcpy(packedLights.data(), lightHeader.data(), LightUploadNode::kLightBufferHeaderBytes);
+    std::memcpy(packedLights.data() + LightUploadNode::kLightBufferHeaderBytes, &light, sizeof(light));
+
+    BufferDesc lightBufDesc{};
+    lightBufDesc.size = lightBufBytes;
+    lightBufDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    lightBufDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle lightGpuBuf = device->CreateBuffer(lightBufDesc);
+    ASSERT_TRUE(lightGpuBuf.IsValid());
+    device->UpdateBuffer(lightGpuBuf, 0u, lightBufBytes, packedLights.data());
+
+    constexpr uint32_t kSize = 16u;
+    const std::vector<float> depth(size_t(kSize) * kSize, 0.5f);
+    const std::vector<glm::vec4> normRough(size_t(kSize) * kSize, glm::vec4(0.0f, 1.0f, 0.0f, 0.5f));
+    const std::vector<glm::vec4> albedoMet(size_t(kSize) * kSize, glm::vec4(0.8f, 0.8f, 0.8f, 0.0f));
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 2.0f, -4.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+    const glm::mat4 invViewProj = Mathematics::Inverse(proj * view).GetGLM();
+
+    constexpr size_t kResBytes = size_t(kSize) * kSize * sizeof(RestirReservoir);
+    BufferDesc rbDesc{};
+    rbDesc.size = kResBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(rbBuf.IsValid());
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 2 * 1024 * 1024);
+    RestirDirectLightingFeature feature;
+    constexpr Rendering::ViewId kViewId = 43u;
+
+    // Frame 0..1: legacy WorldPosDepth binding carrying R32_FLOAT (View.DepthResolved) must not crash on CopyTexture.
+    for (uint32_t frameIdx = 0u; frameIdx < 2u; ++frameIdx)
+    {
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(frameIdx + 1u);
+
+        RestirDiInputs in{};
+        in.Width = kSize;
+        in.Height = kSize;
+        in.WorldPosDepth = UploadR32fTexture(frame, *device, "R32ViaWorldPos", kSize, kSize, depth);
+        in.NormalRoughness = UploadRgba16fTexture(frame, *device, "HistNR", kSize, kSize, normRough);
+        in.AlbedoMetallic = UploadRgba16fTexture(frame, *device, "HistAM", kSize, kSize, albedoMet);
+        in.LightBuffer = frame.ImportExternalBuffer("HistLights", lightGpuBuf, lightBufBytes);
+        in.LightBufferBytes = lightBufBytes;
+
+        RestirDiSettings s{};
+        s.Enabled = true;
+        s.CandidateCount = 8u;
+        s.EnableTemporalReuse = true;
+        s.EnableSpatialReuse = false;
+        s.EnableDenoise = false;
+        s.EnablePbrSpecular = true;
+        s.InvViewProj = invViewProj;
+        s.PrevInvViewProj = invViewProj;
+        s.CameraPosRel = glm::vec3(0.0f, 2.0f, -4.0f);
+        s.PrevCameraPosRel = s.CameraPosRel;
+        s.FrameIndex = frameIdx;
+
+        const RestirDiOutputs out = feature.DeclarePassesWithViewHistory(frame, *device, kViewId, in, s);
+        ASSERT_TRUE(out.DirectLighting.IsValid());
+        frame.MarkOutput(out.DirectLighting);
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    // Frame 2..3: transition same view to D32_FLOAT Depth input and verify copy + temporal reuse remain clean.
+    for (uint32_t frameIdx = 2u; frameIdx < 4u; ++frameIdx)
+    {
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(frameIdx + 1u);
+
+        TextureDesc d32Desc{};
+        d32Desc.width = kSize;
+        d32Desc.height = kSize;
+        d32Desc.depth = d32Desc.mipLevels = d32Desc.arrayLayers = d32Desc.sampleCount = 1u;
+        d32Desc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+        d32Desc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource |
+                                                TextureUsage::TransferSrc);
+        const RenderGraph::RGTexture d32Tex = frame.CreateTexture("HistD32", d32Desc);
+        frame.AddPass(
+            "HistD32Clear", PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps dOps{};
+                dOps.Load = RenderGraph::RGLoadOp::Clear;
+                dOps.Store = RenderGraph::RGStoreOp::Store;
+                dOps.Clear.Depth = 0.5f;
+                p.AttachDepth(d32Tex, dOps);
+            },
+            [](RenderGraph::RGContext&) {});
+
+        RestirDiInputs in{};
+        in.Width = kSize;
+        in.Height = kSize;
+        in.Depth = d32Tex;
+        in.NormalRoughness = UploadRgba16fTexture(frame, *device, "HistNR", kSize, kSize, normRough);
+        in.AlbedoMetallic = UploadRgba16fTexture(frame, *device, "HistAM", kSize, kSize, albedoMet);
+        in.LightBuffer = frame.ImportExternalBuffer("HistLights", lightGpuBuf, lightBufBytes);
+        in.LightBufferBytes = lightBufBytes;
+
+        RestirDiSettings s{};
+        s.Enabled = true;
+        s.CandidateCount = 8u;
+        s.EnableTemporalReuse = true;
+        s.EnableSpatialReuse = false;
+        s.EnableDenoise = false;
+        s.EnablePbrSpecular = true;
+        s.InvViewProj = invViewProj;
+        s.PrevInvViewProj = invViewProj;
+        s.CameraPosRel = glm::vec3(0.0f, 2.0f, -4.0f);
+        s.PrevCameraPosRel = s.CameraPosRel;
+        s.FrameIndex = frameIdx;
+
+        const RestirDiOutputs out = feature.DeclarePassesWithViewHistory(frame, *device, kViewId, in, s);
+        ASSERT_TRUE(out.DirectLighting.IsValid());
+        ASSERT_TRUE(out.Reservoirs.IsValid());
+        frame.MarkOutput(out.DirectLighting);
+
+        if (frameIdx == 3u)
+        {
+            const auto rbRg = frame.ImportExternalBuffer("HistD32Readback", rbBuf, kResBytes);
+            frame.AddPass(
+                "HistD32ReadbackCopy", PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& b)
+                {
+                    b.Read(out.Reservoirs, RenderGraph::RGBufferRead::CopySrc);
+                    b.Write(rbRg, RenderGraph::RGBufferWrite::CopyDst);
+                },
+                [src = out.Reservoirs, rbRg](RenderGraph::RGContext& ctx)
+                {
+                    ctx.Cmd->CopyBuffer(ctx.GetBuffer(src), ctx.GetBuffer(rbRg), kResBytes, 0u, 0u);
+                });
+            frame.MarkOutput(rbRg);
+        }
+
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    const auto* resPtr = static_cast<const RestirReservoir*>(device->MapBuffer(rbBuf));
+    ASSERT_NE(resPtr, nullptr);
+    const RestirReservoir center = resPtr[size_t(kSize / 2u) * kSize + (kSize / 2u)];
+    device->UnmapBuffer(rbBuf);
+
+    EXPECT_EQ(center.SampleCountM, 16u)
+        << "D32_FLOAT history copy via DeclarePassesWithViewHistory must accumulate M (8 + 8 = 16)";
+    EXPECT_GT(center.UnbiasedWeightW, 0.0f);
+
+    feature.OnViewReleased(kViewId);
+    feature.OnDeviceRebuilt(nullptr);
+    device->DestroyBuffer(rbBuf);
+    device->DestroyBuffer(lightGpuBuf);
+    device->Shutdown();
+}
+
 TEST(NextGenRenderPassesGpuTests, ClusterLodForwardPlusWiringAndVsmRuntimeOverride)
 {
     std::string rgJson;

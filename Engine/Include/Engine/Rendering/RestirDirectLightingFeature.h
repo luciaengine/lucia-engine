@@ -115,6 +115,8 @@ class RestirDirectLightingFeature : public IRenderFeature
         uint32_t Width = 0u;
         uint32_t Height = 0u;
         uint32_t PrevSlot = 0u;
+        uint32_t DepthFormat = 0u;
+        uint32_t NormFormat = 0u;
         glm::mat4 PrevInvViewProj{1.0f};
         glm::vec3 PrevCameraPosRel{0.0f};
     };

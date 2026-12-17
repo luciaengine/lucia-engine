@@ -105,7 +105,16 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
     RenderGraph::RGTexture depthTex = m_DepthKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthKey);
     if (!depthTex.IsValid() && m_DepthKey == Names::View::DepthResolved)
         depthTex = d.ViewDepthResolved;
-    const RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
+    RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
+    if (!depthTex.IsValid() && worldPos.IsValid())
+    {
+        const auto worldPosFmt = static_cast<TextureFormat>(d.Frame.Graph().ResourceDesc(worldPos.Id).Format);
+        if (worldPosFmt == TextureFormat::R32_FLOAT || IsDepthFormat(worldPosFmt))
+        {
+            depthTex = worldPos;
+            worldPos = {};
+        }
+    }
     const RenderGraph::RGTexture normalRoughness = d.ResolveTexture(m_NormalRoughnessKey);
     const RenderGraph::RGTexture albedoMetallic = d.ResolveTexture(m_AlbedoMetallicKey);
     const PipelineBufferBindingRG lightBuf = d.ResolveBuffer(m_LightBufferKey);
