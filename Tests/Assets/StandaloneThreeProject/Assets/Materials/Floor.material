@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Floor",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "properties": {
+    "baseColor": [0.26, 0.32, 0.43, 1],
+    "roughness": 0.85,
+    "metallic": 0
+  },
+  "textures": {}
+}

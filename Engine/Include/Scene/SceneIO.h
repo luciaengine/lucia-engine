@@ -253,6 +253,13 @@ struct PreparedScene;
 std::shared_ptr<const PreparedScene> PrepareSceneFromFile(
     const std::filesystem::path& sceneFilePath, SceneReadTimings* outTimings = nullptr);
 
+struct PreparedSceneProperty
+{
+    std::string Component;
+    std::string Field;
+    SceneValue Value;
+};
+
 struct PreparedSceneEntityInfo
 {
     std::string Id;
@@ -260,6 +267,7 @@ struct PreparedSceneEntityInfo
     std::optional<std::string> Parent;
     std::vector<std::string> Components;
     std::vector<std::string> DependencyIds;
+    std::vector<PreparedSceneProperty> Properties;
 };
 
 // Canonical-parser projection for derived runtime scene packages. No world,
@@ -272,7 +280,7 @@ struct PreparedSceneEntityInfo
 // Runtime lookups by name, script-owned links and other semantic dependencies
 // are NOT inferred: the project must explicitly include those roots.
 std::optional<std::vector<PreparedSceneEntityInfo>> DescribePreparedScene(
-    const PreparedScene& prepared);
+    const PreparedScene& prepared, bool includeProperties = false);
 
 // Select roots AND their transitive DependencyIds, preserving document order,
 // authored ids/properties and the full resource table. Unknown roots fail; an

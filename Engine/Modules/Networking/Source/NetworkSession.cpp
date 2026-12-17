@@ -319,7 +319,7 @@ std::unique_ptr<INetTransport> NetworkSession::BuildTransport(const NetworkSessi
         base = CreateLoopbackTransport();
         break;
     case NetworkTransportKind::Udp:
-        base = CreateUdpTransport();
+        base = CreateUdpTransport(config.ListenOnLoopback);
         break;
     case NetworkTransportKind::SteamP2P:
         if (steamClient != nullptr)
@@ -1009,6 +1009,12 @@ void NetworkSession::HandleReliableMessage(ConnectionId conn, uint8 /*channel*/,
         }
         if (cursor + payloadLen > data.size())
             break;
+        if (IsHost())
+        {
+            rpc.SenderPeerId = FindPeerIdByConnection(conn);
+            if (rpc.SenderPeerId == 0u)
+                break;
+        }
         rpc.Payload.assign(data.begin() + static_cast<std::ptrdiff_t>(cursor),
                            data.begin() + static_cast<std::ptrdiff_t>(cursor + payloadLen));
         m_PendingRpcs.push_back(std::move(rpc));

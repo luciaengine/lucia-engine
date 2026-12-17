@@ -667,6 +667,41 @@ TEST(NetTransportTest, UdpLocalhostReliableFragmentedAndDatagrams)
     EXPECT_EQ("fast-dgram", gotDatagram);
 }
 
+TEST(NetTransportTest, UdpIdleConnectionExpiresAfterTransportDisappears)
+{
+    using namespace std::chrono_literals;
+    auto server = CreateUdpTransport(true);
+    auto client = CreateUdpTransport();
+    ASSERT_TRUE(server->Listen(0u));
+    const auto connection = client->Connect("127.0.0.1:" + std::to_string(server->BoundPort()));
+    ASSERT_NE(connection, kInvalidConnectionId);
+
+    NetEvent event;
+    const auto connectDeadline = std::chrono::steady_clock::now() + 2s;
+    while (!client->Poll(event) && std::chrono::steady_clock::now() < connectDeadline)
+    {
+        server->Update();
+        client->Update();
+        std::this_thread::sleep_for(2ms);
+    }
+    ASSERT_EQ(event.Type, NetEventType::Connected);
+    ASSERT_EQ(event.Connection, connection);
+    server.reset();
+
+    bool disconnected = false;
+    const auto disconnectDeadline = std::chrono::steady_clock::now() + 12s;
+    while (!disconnected && std::chrono::steady_clock::now() < disconnectDeadline)
+    {
+        client->Update();
+        disconnected = client->Poll(event) && event.Type == NetEventType::Disconnected;
+        std::this_thread::sleep_for(20ms);
+    }
+    ASSERT_TRUE(disconnected);
+    EXPECT_EQ(event.Connection, connection);
+    EXPECT_EQ(event.Text, "peer timed out");
+    EXPECT_FALSE(client->SendDatagram(connection, BytesFromString("expired")));
+}
+
 TEST(NetConditionerTest, ParseAndPreserveReliableOrderUnderJitterAndLoss)
 {
     NetConditions cond{};

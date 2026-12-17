@@ -1,0 +1,61 @@
+---
+title: Export a standalone Three.js game
+description: Bundle a portable mixed Lucia and Three.js game for a static web host.
+---
+
+Use the standalone exporter when your game runs browser JavaScript and uses Lucia for authoring the scene. The result contains HTML, JavaScript and the Three.js license. It does not load the Lucia Player or WebAssembly.
+
+## Prepare the scene
+
+Create a flat scene with one enabled perspective camera and one auto-start Three.js Scene component. The component's entry must be an ES module in the project that exports `startGame`. The exporter supplies a Three.js scene with the authored entities already inserted.
+
+```js title="Animate a native cube and create a Three.js sphere"
+import * as THREE from 'three';
+
+export function startGame({ scene, renderer, camera, entities, host }) {
+    const cube = entities.get('cube');
+    const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(),
+        new THREE.MeshStandardMaterial({ color: 0xff351f }));
+    sphere.castShadow = true;
+    host.add(sphere);
+
+    renderer.setAnimationLoop(time => {
+        if (cube) cube.rotation.y = time / 2000;
+        renderer.render(scene, camera);
+    });
+}
+```
+
+The `entities` map uses the scene's authored entity IDs. The `host` group has the position, orientation and scale of the Three.js Scene entity. Existing desktop scripts that create their own canvas or use Lucia runtime APIs need a browser entry point that uses this contract.
+
+## Build from the editor
+
+Open **Build** in the toolbar, enable **Standalone Three.js**, and select **Build**. In the platform's Build settings, select one scene and your output folder. The editor installs the finished site in the `StandaloneThreeJs` subfolder. A failed export keeps the previous build.
+
+Install Node.js 20 or later on the build machine. For a source build of the editor, run `npm ci` in `Apps/WebLibrary/ts` before building the Editor so it stages the pinned exporter dependencies.
+
+## Build and preview from the command line
+
+Install the pinned dependencies from `Apps/WebLibrary/ts` using `npm ci`. Configure Lucia with `BUILD_TOOLS=ON` and build the `SceneSubsetCook` target. Use that executable as `--scene-tool`.
+
+```bash title="Export the cube and sphere fixture"
+node Tools/Web/StandaloneThree/export.mjs \
+  --project Tests/Assets/StandaloneThreeProject \
+  --scene Assets/Scenes/Mixed.scene \
+  --scene-tool build/macos-arm64-ninja/bin/DebugFast/Tools/SceneSubsetCook \
+  --output ./three-js-site
+python3 -m http.server 8000 --bind 127.0.0.1 --directory ./three-js-site
+```
+
+Open `http://127.0.0.1:8000/`. To deploy, copy the output directory to a static web host. The exporter requires a new output directory and refuses to replace an existing build.
+
+## Supported content
+
+The exporter includes the entire selected flat scene and the JavaScript entry's statically resolvable module graph. Native scene support includes hierarchy, transforms, unit cube and sphere primitives, opaque scalar Standard PBR materials with explicit path references, and directional, point and ambient lights. The authored camera drives the browser view. Three.js handles lighting and shadows, so the appearance can vary from Lucia.
+
+Use module imports for assets referenced by JavaScript. PNG, JPEG, WebP and GLB imports can be embedded in the bundle. Assets fetched only at runtime, dynamic import paths that cannot be resolved during bundling, and other runtime URLs are the game's responsibility.
+
+An export refuses unsupported authored components and native source in Assets or Packages. Lucia C# systems, physics, navigation, native render effects, and prefab or subscene composition need a separate browser implementation or the [Lucia Web export](game-publishing.mdx). The exporter cannot infer or translate this behavior. It also cannot validate every path that arbitrary browser JavaScript might execute.
+
+Use the [browser session gateway](three-js-multiplayer.mdx) to connect a standalone game to the same authoritative session as native Lucia clients.
