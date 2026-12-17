@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { startGame } from 'lucia:game';
 import data from 'lucia:scene';
+import createPhysics from 'lucia:local-physics';
+import createNavigation from 'lucia:local-navigation';
+import { setAuthoredTransform } from './scene-values.mjs';
 
 function createMesh(spec) {
     const { primitive, material, castsShadows, receivesShadows } = spec;
@@ -49,13 +52,53 @@ function createEntity(row) {
     } else object = new THREE.Group();
     object.name = row.name;
     object.userData.luciaId = row.id;
-    // Reflect Z to convert Lucia's +Z forward into the Three.js camera convention.
-    const [x, y, z] = row.position;
-    object.position.set(x, y, -z);
-    const [qx, qy, qz, qw] = row.rotation;
-    object.quaternion.set(-qx, -qy, qz, qw);
-    object.scale.set(...row.scale);
+    setAuthoredTransform(object, row);
     return object;
+}
+
+async function startSimulation(entities) {
+    const physics = await createPhysics?.(data.simulation.physics, data.entities, entities);
+    try {
+        const navigation = await createNavigation?.(data.simulation.navigation, data.entities, entities);
+        if (!physics && !navigation) return null;
+        const { step = 1 / 60, maxSteps = 4 } = data.simulation.physics ?? {};
+        let remainder = 0;
+        return {
+            setDestination: (id, point) => navigation?.setDestination(id, point) ?? false,
+            advance(seconds) {
+                remainder = Math.min(remainder + Math.max(0, seconds), step * maxSteps);
+                for (let count = 0; count < maxSteps && remainder + 1e-10 >= step; ++count) {
+                    physics?.step(step);
+                    navigation?.step(step);
+                    remainder = Math.max(0, remainder - step);
+                }
+            },
+            dispose() {
+                navigation?.dispose();
+                physics?.dispose();
+            },
+        };
+    } catch (error) {
+        physics?.dispose();
+        throw error;
+    }
+}
+
+function useSimulationLoop(renderer, simulation, drawDefault) {
+    const setAnimationLoop = renderer.setAnimationLoop.bind(renderer);
+    let configured = false;
+    renderer.setAnimationLoop = draw => {
+        configured = true;
+        let previous;
+        return setAnimationLoop(draw ? (time, frame) => {
+            if (previous !== undefined) simulation.advance((time - previous) / 1000);
+            previous = time;
+            draw(time, frame);
+        } : null);
+    };
+    return () => {
+        if (!configured) renderer.setAnimationLoop(drawDefault);
+    };
 }
 
 async function start() {
@@ -83,7 +126,22 @@ async function start() {
         renderer.render(scene, camera);
     };
     resize();
-    await startGame({ scene, renderer, camera, entities, host });
+    const simulation = await startSimulation(entities);
+    const startDefaultLoop = simulation && useSimulationLoop(renderer, simulation, () => renderer.render(scene, camera));
+    try {
+        await startGame({ scene, renderer, camera, entities, host,
+            simulation: simulation && { setDestination: simulation.setDestination } });
+        startDefaultLoop?.();
+        if (simulation) window.addEventListener('pagehide', event => {
+            if (event.persisted) return;
+            renderer.setAnimationLoop(null);
+            simulation.dispose();
+        });
+    } catch (error) {
+        renderer.setAnimationLoop(null);
+        simulation?.dispose();
+        throw error;
+    }
     window.addEventListener('resize', resize);
     renderer.render(scene, camera);
     document.body.dataset.gameState = 'ready';

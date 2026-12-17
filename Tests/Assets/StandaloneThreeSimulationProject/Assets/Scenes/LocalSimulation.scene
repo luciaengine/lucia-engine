@@ -1,0 +1,72 @@
+[scene name="Standalone Physics and Navigation" version=1]
+
+[entity id="physics_settings"]
+Name.value = "Physics Settings"
+PhysicsWorldSettingsComponent.gravity = (0, -9.81, 0)
+PhysicsWorldSettingsComponent.fixedTimeStep = 0.016666668
+
+[entity id="camera"]
+Name.value = "Game Camera"
+Transform.position = (0, 5.5, -12)
+Transform.rotation = (0.18, 0, 0, 0.98366661)
+Camera.enabled = true
+Camera.fovY = 48
+
+[entity id="floor"]
+Name.value = "Floor"
+Transform.position = (0, -0.5, 0)
+Transform.scale = (16, 1, 16)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = true
+PhysicsBody.motionType = 0
+PhysicsCollider.layer = 0
+BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)
+
+[entity id="wall"]
+Name.value = "Navigation Wall"
+Transform.position = (0, 1, 1.5)
+Transform.scale = (0.5, 2, 3)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = On
+PhysicsBody.motionType = 0
+PhysicsCollider.layer = 0
+BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)
+
+[entity id="cube"]
+Name.value = "Rigid Cube"
+Transform.position = (-2, 3, -1.5)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.shadowCasting = On
+PhysicsBody.motionType = 2
+PhysicsCollider.layer = 1
+BoxColliderShape.halfExtents = (0.5, 0.5, 0.5)
+
+[entity id="surface"]
+Name.value = "Navigation Surface"
+NavigationSurface.fitBounds = true
+NavigationSurface.cellSize = 0.2
+NavigationSurface.agentRadius = 0.6
+
+[entity id="walker"]
+Name.value = "Sphere Agent"
+Transform.position = (-4, 0, 1.5)
+NavigationAgent.speed = 2.5
+NavigationAgent.radius = 0.45
+
+[entity id="sun"]
+Name.value = "Key Light"
+Transform.rotation = (0.426547498, 0.339884716, -0.176683757, 0.820473239)
+Light.type = 0
+Light.intensity = 3
+Light.castsShadows = true
+
+[entity id="ambient"]
+Name.value = "Ambient Light"
+Light.type = 3
+Light.intensity = 0.55
+
+[entity id="game"]
+Name.value = "Three.js Game"
+ThreeJsScene.entryScript = "Assets/Scripts/local-simulation.mjs"
+ThreeJsScene.useSharedScene = true

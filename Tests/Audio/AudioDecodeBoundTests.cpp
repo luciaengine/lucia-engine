@@ -1,3 +1,4 @@
+// Adapted from Open Engine #101 (MIT, see THIRD_PARTY_NOTICES.md).
 // AudioAsset PCM decode bounds memory by a byte cap, releases spare capacity,
 // and derives decoded duration from actual frames.
 

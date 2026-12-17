@@ -73,7 +73,12 @@ async function exportGame(args) {
     const scenePath = await projectFile(project, values.scene);
     const catalog = await projectCatalog(resolve(values['scene-tool']), scenePath);
     const { entry, scene } = await projectScene(catalog, project, assetRoot, values.scene);
+    if (scene.simulation?.navigation) {
+        const { bakeNavigation } = await import('./bake-navigation.mjs');
+        await bakeNavigation(scene, require);
+    }
     const { build } = require('esbuild');
+    const joltModule = scene.simulation?.physics && require.resolve('jolt-physics/wasm-compat');
     const threeLicense = await readFile(join(packageDir, 'node_modules/three/LICENSE'), 'utf8');
     const bundled = await build({
         entryPoints: [fileURLToPath(new URL('./browser.mjs', import.meta.url))],
@@ -90,6 +95,22 @@ async function exportGame(args) {
                 context.onResolve({ filter: /^lucia:game$/ }, () => ({ path: entry }));
                 context.onResolve({ filter: /^lucia:session$/ }, () => ({
                     path: fileURLToPath(new URL('./session.mjs', import.meta.url)),
+                }));
+                // Jolt's embedded WASM build probes for Node as well as a browser.
+                context.onResolve({ filter: /^node:module$/ }, ({ importer }) => importer === joltModule
+                    ? { path: 'jolt-node-loader', namespace: 'lucia-browser-only' }
+                    : undefined);
+                context.onLoad({ filter: /.*/, namespace: 'lucia-browser-only' }, () => ({
+                    contents: 'export function createRequire() { throw new Error("This Jolt bundle requires a browser"); }',
+                }));
+                context.onResolve({ filter: /^lucia:local-(physics|navigation)$/ }, ({ path }) => {
+                    const kind = path.slice('lucia:local-'.length);
+                    return scene.simulation?.[kind]
+                        ? { path: fileURLToPath(new URL('./local-' + kind + '.mjs', import.meta.url)) }
+                        : { path: kind, namespace: 'lucia-no-simulation' };
+                });
+                context.onLoad({ filter: /.*/, namespace: 'lucia-no-simulation' }, () => ({
+                    contents: 'export default null',
                 }));
                 context.onResolve({ filter: /^lucia:scene$/ }, () => ({ path: 'scene', namespace: 'lucia' }));
                 context.onLoad({ filter: /^scene$/, namespace: 'lucia' }, () => ({
@@ -112,9 +133,16 @@ async function exportGame(args) {
         await writeFile(join(stage, 'index.html'), template);
         await writeFile(join(stage, 'game.js'), bundled.outputFiles[0].contents);
         await writeFile(join(stage, 'THREE-LICENSE.txt'), threeLicense);
+        const files = ['game.js', 'THREE-LICENSE.txt', 'index.html'];
+        for (const [kind, name] of [['physics', 'JOLT-LICENSE.txt'], ['navigation', 'RECAST-LICENSE.txt']]) {
+            if (!scene.simulation?.[kind]) continue;
+            const license = await readFile(new URL('./' + name, import.meta.url), 'utf8');
+            await writeFile(join(stage, name), license);
+            files.push(name);
+        }
         await mkdir(output);
         claimed = true;
-        for (const name of ['game.js', 'THREE-LICENSE.txt', 'index.html']) {
+        for (const name of files) {
             await rename(join(stage, name), join(output, name));
         }
     } catch (error) {
