@@ -1814,6 +1814,15 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         else if (HierarchyPanel* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
             hierarchy->SelectEntity(entity);
     };
+    perfBudgetServices.HoverEntity = [this](ECS::EntityHandle entity) {
+        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->scene)
+        {
+            m_Windows[0]->scene->SetHoverEntity(
+                entity,
+                false,
+                SceneViewController::HoverEntitySource::Panel);
+        }
+    };
     perfBudgetServices.CommitEntityEdit = [this](ECS::EntityHandle entity,
                                                  const std::string& label,
                                                  const std::function<bool(ECS::World&)>& edit) -> bool {

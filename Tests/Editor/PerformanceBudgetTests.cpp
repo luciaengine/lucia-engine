@@ -1039,4 +1039,109 @@ TEST(PerformanceBudgetModelTests, AppleSiliconGenerationsOrderMonotonicallyAndRa
     }
 }
 
+TEST_F(PerformanceBudgetUiTests, OverviewPanelHoverPreviewsEntitiesAndClearsOnLeaveAndRemoval)
+{
+    const ECS::EntityHandle warningEntity{77, 1};
+    const ECS::EntityHandle meshEntity{42, 1};
+
+    std::vector<ECS::EntityHandle> hoverLog;
+    PerformanceBudgetHostServices services;
+    services.HoverEntity = [&hoverLog](ECS::EntityHandle entity) { hoverLog.push_back(entity); };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+
+    PerformanceBudgetSample sample = MakeHeavySceneSample();
+    sample.UsesRayTracedShadows = true;
+    sample.RayTracedShadowsEntity = warningEntity;
+    sample.TopHeavyMeshes = {
+        {"HeroCathedralMesh", 820000, false, meshEntity},
+    };
+
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::SteamDeck);
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+    PerformanceBudgetState::Get().SetSampleForTesting(sample);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+    manager.SetRoot(std::move(panelOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    std::vector<UIElement*> warningCards;
+    std::vector<UIElement*> heavyRows;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        warningCards.clear();
+        heavyRows.clear();
+        CollectByClass(*panel, "perf-budget-unsupported-card", warningCards);
+        CollectByClass(*panel, "perf-budget-heavy-row", heavyRows);
+        if (!warningCards.empty() && !heavyRows.empty())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(warningCards.size(), 1u);
+    ASSERT_EQ(heavyRows.size(), 1u);
+
+    UIEvent enterHeavy{kEventMouseEnter};
+    heavyRows[0]->DispatchEvent(enterHeavy);
+    ASSERT_FALSE(hoverLog.empty());
+    EXPECT_EQ(hoverLog.back(), meshEntity);
+
+    UIEvent enterWarning{kEventMouseEnter};
+    warningCards[0]->DispatchEvent(enterWarning);
+    EXPECT_EQ(hoverLog.back(), warningEntity);
+
+    // Leaving the previously hovered row after moving onto another item must not clear active hover.
+    const size_t countBeforeStaleLeave = hoverLog.size();
+    UIEvent leaveHeavy{kEventMouseLeave};
+    heavyRows[0]->DispatchEvent(leaveHeavy);
+    EXPECT_EQ(hoverLog.size(), countBeforeStaleLeave);
+
+    UIEvent leaveWarning{kEventMouseLeave};
+    warningCards[0]->DispatchEvent(leaveWarning);
+    EXPECT_EQ(hoverLog.size(), countBeforeStaleLeave + 1);
+    EXPECT_FALSE(hoverLog.back().IsValid());
+
+    // Hovering an entity and then removing it from the sample clears the stale preview automatically.
+    UIEvent reenterHeavy{kEventMouseEnter};
+    heavyRows[0]->DispatchEvent(reenterHeavy);
+    EXPECT_EQ(hoverLog.back(), meshEntity);
+
+    const size_t countBeforeRemoval = hoverLog.size();
+    PerformanceBudgetState::Get().SetSampleForTesting(PerformanceBudgetSample{});
+    const auto clearDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < clearDeadline)
+    {
+        manager.GetDispatcher()->Drain();
+        if (hoverLog.size() > countBeforeRemoval && !hoverLog.back().IsValid())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_GT(hoverLog.size(), countBeforeRemoval);
+    EXPECT_FALSE(hoverLog.back().IsValid());
+
+    // Destroying the panel while a warning card is still hovered clears the preview cleanly.
+    PerformanceBudgetState::Get().SetSampleForTesting(sample);
+    const auto rehydrateDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < rehydrateDeadline)
+    {
+        manager.GetDispatcher()->Drain();
+        warningCards.clear();
+        CollectByClass(*panel, "perf-budget-unsupported-card", warningCards);
+        if (!warningCards.empty())
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_FALSE(warningCards.empty());
+    UIEvent enterBeforeClose{kEventMouseEnter};
+    warningCards[0]->DispatchEvent(enterBeforeClose);
+    EXPECT_EQ(hoverLog.back(), warningEntity);
+
+    manager.SetRoot(nullptr);
+    EXPECT_FALSE(hoverLog.back().IsValid());
+}
+
 } // namespace GameEngine::Editor

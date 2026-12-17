@@ -18,6 +18,7 @@ namespace GameEngine::Editor
 struct PerformanceBudgetHostServices
 {
     std::function<void(ECS::EntityHandle)> SelectEntity;
+    std::function<void(ECS::EntityHandle)> HoverEntity;
     std::function<bool(ECS::EntityHandle, const std::string& label, const std::function<bool(ECS::World&)>& edit)>
         CommitEntityEdit;
     std::function<void(BudgetScope, LiveGpuPassTimings&)> ReadLiveGpuPassTimings;
@@ -56,6 +57,7 @@ public:
 
     void SetHostServices(PerformanceBudgetHostServices services);
     bool SelectEntity(ECS::EntityHandle entity);
+    void HoverEntity(ECS::EntityHandle entity);
     bool ApplyUnsupportedFeatureFix(const UnsupportedFeatureWarning& warning, std::string& outFeedback);
     bool ShowPlatformMenu(int anchorX,
                           int anchorY,

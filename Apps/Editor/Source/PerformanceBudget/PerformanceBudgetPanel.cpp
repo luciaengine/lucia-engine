@@ -192,6 +192,7 @@ PerformanceBudgetPanel::PerformanceBudgetPanel()
 
 PerformanceBudgetPanel::~PerformanceBudgetPanel()
 {
+    ClearHoveredEntity();
     if (UIManager* manager = m_RefreshManager.Get(); manager && m_RefreshToken != 0)
         manager->UnregisterPeriodicRefresh(m_RefreshToken);
 }
@@ -204,7 +205,10 @@ void PerformanceBudgetPanel::OnOwnerManagerChanged(UIManager* owner)
     m_RefreshToken = 0;
     m_RefreshManager = UIManagerRef(owner);
     if (!owner)
+    {
+        ClearHoveredEntity();
         return;
+    }
     m_RefreshToken = owner->RegisterPeriodicRefresh([this]() {
         if (GetLayoutWidth() <= 0.0f || GetLayoutHeight() <= 0.0f)
             return;
@@ -581,6 +585,9 @@ void PerformanceBudgetPanel::RebuildCostDrivers(const PerformanceBudgetReport& r
     {
         auto content = std::make_unique<UIElement>();
         content->AddClass("perf-budget-scroll-content");
+        content->RegisterEventHandler(kEventMouseLeave, [this](UIEvent&) {
+            ClearHoveredEntity();
+        });
         m_ScrollContent = MakeWeakRef(content.get());
         scroll->AddContent(std::move(content));
     }
@@ -634,10 +641,17 @@ void PerformanceBudgetPanel::RebuildCostDrivers(const PerformanceBudgetReport& r
             if (warning.Entity.IsValid())
             {
                 card->AddClass("perf-budget-clickable-row");
-                card->SetTooltip("Click to select offending entity in Hierarchy");
+                card->SetTooltip("Click to select offending entity in Hierarchy (hover previews in Scene View)");
                 const ECS::EntityHandle entity = warning.Entity;
                 card->RegisterEventHandler(kEventMouseDown, [entity](UIEvent&) {
                     PerformanceBudgetState::Get().SelectEntity(entity);
+                });
+                card->RegisterEventHandler(kEventMouseEnter, [this, entity](UIEvent&) {
+                    SetHoveredEntity(entity);
+                });
+                card->RegisterEventHandler(kEventMouseLeave, [this, entity](UIEvent&) {
+                    if (m_HoveredEntity == entity)
+                        ClearHoveredEntity();
                 });
             }
 
@@ -715,15 +729,48 @@ void PerformanceBudgetPanel::RebuildCostDrivers(const PerformanceBudgetReport& r
                 if (mesh.Entity.IsValid())
                 {
                     row->AddClass("perf-budget-clickable-row");
-                    row->SetTooltip("Click to select mesh entity in Hierarchy");
+                    row->SetTooltip("Click to select mesh entity in Hierarchy (hover previews in Scene View)");
                     const ECS::EntityHandle entity = mesh.Entity;
                     row->RegisterEventHandler(kEventMouseDown, [entity](UIEvent&) {
                         PerformanceBudgetState::Get().SelectEntity(entity);
+                    });
+                    row->RegisterEventHandler(kEventMouseEnter, [this, entity](UIEvent&) {
+                        SetHoveredEntity(entity);
+                    });
+                    row->RegisterEventHandler(kEventMouseLeave, [this, entity](UIEvent&) {
+                        if (m_HoveredEntity == entity)
+                            ClearHoveredEntity();
                     });
                 }
                 content.AddChild(std::move(row));
             }
         }
+    }
+
+    if (m_HoveredEntity.IsValid())
+    {
+        bool stillPresent = false;
+        for (const UnsupportedFeatureWarning& warning : report.UnsupportedFeatures)
+        {
+            if (warning.Entity == m_HoveredEntity)
+            {
+                stillPresent = true;
+                break;
+            }
+        }
+        if (!stillPresent)
+        {
+            for (const HeavyMeshEntry& mesh : sample.TopHeavyMeshes)
+            {
+                if (mesh.Entity == m_HoveredEntity)
+                {
+                    stillPresent = true;
+                    break;
+                }
+            }
+        }
+        if (!stillPresent)
+            ClearHoveredEntity();
     }
 }
 
@@ -774,7 +821,22 @@ void PerformanceBudgetPanel::OnAskAiClicked()
 
 void PerformanceBudgetPanel::OnCancelClicked()
 {
+    ClearHoveredEntity();
     EditorPanelRegistry::Get().ClosePanel(kPerformanceBudgetPanelId);
+}
+
+void PerformanceBudgetPanel::SetHoveredEntity(ECS::EntityHandle entity)
+{
+    if (m_HoveredEntity == entity)
+        return;
+    m_HoveredEntity = entity;
+    PerformanceBudgetState::Get().HoverEntity(entity);
+}
+
+void PerformanceBudgetPanel::ClearHoveredEntity()
+{
+    if (m_HoveredEntity.IsValid())
+        SetHoveredEntity({});
 }
 
 void PerformanceBudgetPanel::ShowFeedback(const std::string& message)
