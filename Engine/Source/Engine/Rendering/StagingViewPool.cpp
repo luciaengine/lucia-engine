@@ -6,6 +6,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderWorldHooks.h"
 #include "Engine/Rendering/WorldDrawBuilder.h"
+#include "Rendering/Core/Device.h"
 #include "Rendering/Core/NoneCullingStrategy.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/Passes/TonemapPass.h"
@@ -23,6 +24,17 @@ constexpr Rendering::TextureFormat kColorFormat = Rendering::TextureFormat::R16G
 std::string SizedTargetName(const char* base, uint32 width, uint32 height)
 {
     return std::string(base) + "." + std::to_string(width) + "x" + std::to_string(height);
+}
+
+void RequestOutputTonemapPipeline(Rendering::IDevice* device)
+{
+    if (!device || !device->BuildsPipelineRequestsOffCallingThread())
+        return;
+    Rendering::PipelineFormatKey formats{};
+    formats.ColorFormats[0] = kColorFormat;
+    formats.ColorCount = 1u;
+    formats.RasterizationSamples = 1u;
+    Rendering::Passes::RequestTonemapPipeline(*device, formats);
 }
 } // namespace
 
@@ -103,6 +115,7 @@ StagingView StagingViewPool::Acquire(const StagingViewDesc& desc)
     }
     views.SetViewWorldId(entry.View, entry.World->GetWorldId());
     WriteCameraData(entry);
+    RequestOutputTonemapPipeline(m_RenderServices.GetDevice());
     return StagingView(*this, handle);
 }
 
@@ -190,8 +203,10 @@ StagingWorldPassRG StagingViewPool::DeclareWorldPass(StagingViewHandle handle, R
     namespace RenderGraph = Rendering::RenderGraph;
     Entry& entry = Resolve(handle);
     StagingWorldPassRG result{};
-    if (!m_RenderServices.GetDevice())
+    Rendering::IDevice* device = m_RenderServices.GetDevice();
+    if (!device)
         return result;
+    RequestOutputTonemapPipeline(device);
 
     m_RenderServices.WriteViewLightBuffer(entry.View);
     m_RenderServices.BuildWorldBatchKeysForView(entry.View);

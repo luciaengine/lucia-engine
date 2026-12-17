@@ -125,6 +125,7 @@ struct WorldSpaceUIQuadSubmission
     uint32 PixelHeight = 512u;
     bool DoubleSided = true;
     bool Lit = false;
+    bool PanelDirty = true;
     Mathematics::Vector4 TintOpacity{1.0f, 1.0f, 1.0f, 1.0f};
     Rendering::TextureHandle PanelTexture{};
     std::function<bool(Rendering::RenderGraph::RGFrame&, Rendering::RenderGraph::RGTexture)> RenderPanelFn{};
@@ -135,6 +136,7 @@ struct GaussianSplatSubmission
     std::shared_ptr<const GaussianSplatting::SplatCloud> Cloud;
     Mathematics::Matrix4x4 WorldMatrix{glm::mat4(1.0f)};
     float OpacityScale = 1.0f;
+    uint32 MaxShDegree = 3u;
 };
 
 struct ParticleMediaStamp
@@ -1645,6 +1647,7 @@ class RenderServices
         m_WorldMaterialCollectionValues.InsertOrAssign(worldId, values);
     }
     void SetWorldWeatherWind(uint64 worldId, const WeatherWindGPU& wind) { m_WorldWeatherWind.InsertOrAssign(worldId, wind); }
+    const WeatherWindGPU* FindWorldWeatherWind(uint64 worldId) const { return m_WorldWeatherWind.Find(worldId); }
     void PackViewMaterialGlobals(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
 
     // Sort a world's submitted lights strongest-first (view-independent
@@ -2434,10 +2437,22 @@ class RenderServices
         Rendering::RenderGraph::RGFrame::TypedUpload<SpotShadowDataGPU> SpotShadowData{};
         struct WaterRipplePoolGPU
         {
-            Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
-            Mathematics::Vector4 WaterParams{0.0f, 1.0f, 2.0f, 0.0f};
+            static constexpr uint32_t kMaxWaterRipplePools = 8u;
+            struct Entry
+            {
+                Mathematics::Vector4 BoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
+                Mathematics::Vector4 WaterParams{0.0f, 1.0f, 2.0f, 0.0f};
+                uint32_t BindlessIndex = 0u;
+                uint32_t HasBindless = 0u;
+                uint32_t Pad0 = 0u;
+                uint32_t Pad1 = 0u;
+            };
+            uint32_t PoolCount[4]{0u, 0u, 0u, 0u};
+            Entry Pools[kMaxWaterRipplePools]{};
         };
-        Rendering::RenderGraph::RGTexture WaterRipplePoolTex{};
+        static_assert(sizeof(WaterRipplePoolGPU) == 16u + WaterRipplePoolGPU::kMaxWaterRipplePools * 48u);
+        std::array<Rendering::RenderGraph::RGTexture, WaterRipplePoolGPU::kMaxWaterRipplePools> WaterRipplePoolTextures{};
+        uint32_t WaterRipplePoolTextureCount = 0u;
         Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).

@@ -27,6 +27,8 @@ using PageStreaming::VirtualMaterialEncoding;
 constexpr float kPoolBudgetStepMB = 8.0f;
 constexpr float kMipBiasStep = 0.25f;
 constexpr float kMipBiasTolerance = 1e-4f;
+constexpr float kMipFadeStep = 0.05f;
+constexpr float kMipFadeTolerance = 1e-4f;
 
 struct PageState
 {
@@ -125,6 +127,27 @@ void SetMipBias(PageState& state, float bias)
         return;
     SaveAndApply(state, "mip bias",
                  [clamped](Rendering::VirtualMaterialProjectSettings& s) { s.MipBias = clamped; });
+}
+
+void PreviewMipFadeDuration(float durationSeconds)
+{
+    if (auto* rs = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (auto* vm = rs->GetFeature<VirtualMaterialRenderFeature>())
+            vm->SetDefaultMipFadeDurationSeconds(durationSeconds);
+    }
+}
+
+void SetMipFadeDuration(PageState& state, float durationSeconds)
+{
+    const float clamped = std::clamp(
+        durationSeconds, Rendering::VirtualMaterialProjectSettings::kMinMipFadeDurationSeconds,
+        Rendering::VirtualMaterialProjectSettings::kMaxMipFadeDurationSeconds);
+    if (std::abs(Load().MipFadeDurationSeconds - clamped) < kMipFadeTolerance)
+        return;
+    SaveAndApply(state, "mip fade duration",
+                 [clamped](Rendering::VirtualMaterialProjectSettings& s)
+                 { s.MipFadeDurationSeconds = clamped; });
 }
 
 void SetDebugMode(PageState& state, const std::string& token)
@@ -227,6 +250,23 @@ void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRend
     mipBiasSlider.Preview = PreviewMipBias;
     mipBiasRow.Control = std::move(mipBiasSlider);
     page.Fields.push_back(std::move(mipBiasRow));
+
+    SettingsFieldDescriptor mipFadeRow = MakeSettingsFieldRow(
+        "Mip Arrival Crossfade (s)",
+        "virtual material vmat mip fade crossfade arrival blend smooth transition",
+        "Duration in seconds to crossfade newly streamed fine mip pages over their coarse parent "
+        "pages. Set to 0 for instant snapping.");
+    SettingsFieldDescriptor::SliderField mipFadeSlider;
+    mipFadeSlider.MinValue =
+        Rendering::VirtualMaterialProjectSettings::kMinMipFadeDurationSeconds;
+    mipFadeSlider.MaxValue =
+        Rendering::VirtualMaterialProjectSettings::kMaxMipFadeDurationSeconds;
+    mipFadeSlider.Step = kMipFadeStep;
+    mipFadeSlider.Get = []() { return Load().MipFadeDurationSeconds; };
+    mipFadeSlider.Set = [state](float value) { SetMipFadeDuration(*state, value); };
+    mipFadeSlider.Preview = PreviewMipFadeDuration;
+    mipFadeRow.Control = std::move(mipFadeSlider);
+    page.Fields.push_back(std::move(mipFadeRow));
 
     SettingsFieldDescriptor debugModeRow = MakeSettingsFieldRow(
         "Debug Visualization",

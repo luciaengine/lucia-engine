@@ -243,9 +243,31 @@ void HostViews::DeclareTargets(RG::RGFrame& frame, Engine::Renderer::FrameOrches
     m_StageEnds.clear();
     m_Canvas = {};
     m_CanvasWritten = false;
-    const Rendering::IDevice* device = m_RenderServices.GetDevice();
+    Rendering::IDevice* device = m_RenderServices.GetDevice();
     if (!device)
         return;
+    if (device->BuildsPipelineRequestsOffCallingThread())
+    {
+        for (const FrameView& view : m_FrameViews)
+        {
+            const bool target = IsTargetView(view.Record);
+            const Rendering::TextureFormat dstFormat =
+                target ? m_Targets.Format(view.Record.Target) : kCanvasFormat;
+            if (dstFormat == Rendering::TextureFormat::Unknown)
+                continue;
+            Rendering::PipelineFormatKey formats{};
+            formats.ColorFormats[0] = dstFormat;
+            formats.ColorCount = 1u;
+            formats.RasterizationSamples = 1u;
+            const Rendering::Passes::ViewCompositeBlend blend =
+                view.Record.Clear ? Rendering::Passes::ViewCompositeBlend::Replace
+                                  : Rendering::Passes::ViewCompositeBlend::PremultipliedOver;
+            const bool fillsRect = view.Record.Clear.has_value() && !view.Record.Scissor.IsEmpty();
+            Rendering::Passes::RequestViewCompositePipelines(*device, formats, blend, fillsRect);
+            if (target && m_Targets.HasMipmaps(view.Record.Target))
+                Rendering::Passes::RequestMipChainPipeline(*device, formats);
+        }
+    }
     m_CubeStage = m_CubeCaptures->HasFed();
     if (m_CubeStage)
         m_StageEnds.push_back(0u);

@@ -473,7 +473,7 @@ bool RGFrame::PreparePasses()
         resources.m_Pass = pass;
         resources.m_AttFirst = m_ScratchAttRange[pass].first;
         resources.m_AttCount = m_ScratchAttRange[pass].second;
-        RGPrepareContext context(resources);
+        RGPrepareContext context(resources, m_UploadRing);
         const auto passBegin = std::chrono::steady_clock::now();
         bool ready = true;
         for (uint32_t index = 0; index < prepare.RequiredCount; ++index)

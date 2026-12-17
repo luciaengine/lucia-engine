@@ -2862,9 +2862,11 @@ bool VulkanDevice::CreateLogicalDevice()
         vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &dbQry);
         if (supportedDescBuffer.descriptorBuffer == VK_TRUE)
         {
-            // Enable only the core feature bit; capture-replay / layout-ignored / push are
-            // opt-in by device and can be toggled on in later phases if needed.
+            // Enable only the core feature bit (and descriptorBufferPushDescriptors when
+            // available so VK_KHR_push_descriptor can pair with DB-enabled pipelines).
             descBufferFeatures.descriptorBuffer = VK_TRUE;
+            if (supportedDescBuffer.descriptorBufferPushDescriptors == VK_TRUE)
+                descBufferFeatures.descriptorBufferPushDescriptors = VK_TRUE;
             descBufferFeatures.pNext = enabled13.pNext;
             enabled13.pNext = &descBufferFeatures;
             m_Capabilities.supportsDescriptorBuffer = true;
@@ -2973,6 +2975,38 @@ bool VulkanDevice::CreateLogicalDevice()
                          rayQueryExtsAvailable ? "present" : "missing",
                          supported12.bufferDeviceAddress == VK_TRUE ? "supported" : "unsupported");
 
+    // VK_EXT_extended_dynamic_state3 (depthClampEnable): collapses cascade
+    // pancaking variants into one dynamic state call when supported.
+    const bool dynamicRasterStateDisabled =
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_VK_NO_DYNAMIC_RASTER_STATE", false);
+    m_DynamicDepthClampEnabledAtInit = false;
+    const bool pushDescriptorDisabled =
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_VK_NO_PUSH_DESCRIPTOR", false);
+    const bool pushDescriptorExtAvailable = CheckExtensionSupport(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    m_PushDescriptorEnabledAtInit = !pushDescriptorDisabled &&
+        (pushDescriptorExtAvailable || m_DeviceProperties.apiVersion >= VK_API_VERSION_1_4);
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT eds3Features{};
+    eds3Features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT;
+    if (!dynamicRasterStateDisabled && supportedFeatures.depthClamp == VK_TRUE &&
+        CheckExtensionSupport(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceExtendedDynamicState3FeaturesEXT supportedEds3{};
+        supportedEds3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT;
+        VkPhysicalDeviceFeatures2 eds3Qry{};
+        eds3Qry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        eds3Qry.pNext = &supportedEds3;
+        vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &eds3Qry);
+        if (supportedEds3.extendedDynamicState3DepthClampEnable == VK_TRUE)
+        {
+            eds3Features.extendedDynamicState3DepthClampEnable = VK_TRUE;
+            eds3Features.pNext = enabled13.pNext;
+            enabled13.pNext = &eds3Features;
+            m_DynamicDepthClampEnabledAtInit = true;
+        }
+    }
+#endif
+
     enabled12.pNext = m_DeviceProperties.apiVersion >= VK_API_VERSION_1_3
         ? static_cast<void*>(&enabled13) : enabled13.pNext;
 
@@ -3074,6 +3108,16 @@ bool VulkanDevice::CreateLogicalDevice()
     if (m_MaximalReconvergenceEnabledAtInit)
     {
         deviceExtensions.push_back(VK_KHR_SHADER_MAXIMAL_RECONVERGENCE_EXTENSION_NAME);
+    }
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    if (m_DynamicDepthClampEnabledAtInit)
+    {
+        deviceExtensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME);
+    }
+#endif
+    if (m_PushDescriptorEnabledAtInit && pushDescriptorExtAvailable)
+    {
+        deviceExtensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
     }
     // If descriptor indexing is available and running on < 1.2, enable the extension for bindless
     if (m_DeviceProperties.apiVersion < VK_API_VERSION_1_2 && CheckExtensionSupport(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME))
@@ -3267,6 +3311,8 @@ bool VulkanDevice::CreateLogicalDevice()
         // Clear their flags before resolving device entry points.
         m_DeviceDiagnosticCheckpointsEnabledAtInit = false;
         m_DeviceFaultEnabledAtInit = false;
+        m_DynamicDepthClampEnabledAtInit = false;
+        m_PushDescriptorEnabledAtInit = false;
         // m_DebugUtilsExtEnabled is deliberately NOT cleared with them:
         // VK_EXT_debug_utils is enabled on the INSTANCE, which this fallback does
         // not rebuild, so it survives intact. What the fallback does invalidate is
@@ -3331,13 +3377,58 @@ bool VulkanDevice::CreateLogicalDevice()
     }
 
     m_FpCmdSetDepthWriteEnable = nullptr;
-    if (m_DeviceProperties.apiVersion >= VK_API_VERSION_1_3)
+    m_FpCmdSetCullMode = nullptr;
+    m_FpCmdSetFrontFace = nullptr;
+    m_FpCmdSetDepthBiasEnable = nullptr;
+    m_FpCmdSetDepthTestEnable = nullptr;
+    m_FpCmdSetDepthCompareOp = nullptr;
+    m_FpCmdSetPrimitiveTopology = nullptr;
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    m_FpCmdSetDepthClampEnableEXT = nullptr;
+#endif
+    m_DynamicRasterStateEnabledAtInit = false;
+    if (m_DeviceProperties.apiVersion >= VK_API_VERSION_1_3 && !dynamicRasterStateDisabled)
     {
         m_FpCmdSetDepthWriteEnable = reinterpret_cast<PFN_vkCmdSetDepthWriteEnable>(vkGetDeviceProcAddr(m_Device, "vkCmdSetDepthWriteEnable"));
+        m_FpCmdSetCullMode = reinterpret_cast<PFN_vkCmdSetCullMode>(vkGetDeviceProcAddr(m_Device, "vkCmdSetCullMode"));
+        m_FpCmdSetFrontFace = reinterpret_cast<PFN_vkCmdSetFrontFace>(vkGetDeviceProcAddr(m_Device, "vkCmdSetFrontFace"));
+        m_FpCmdSetDepthBiasEnable = reinterpret_cast<PFN_vkCmdSetDepthBiasEnable>(vkGetDeviceProcAddr(m_Device, "vkCmdSetDepthBiasEnable"));
+        m_FpCmdSetDepthTestEnable = reinterpret_cast<PFN_vkCmdSetDepthTestEnable>(vkGetDeviceProcAddr(m_Device, "vkCmdSetDepthTestEnable"));
+        m_FpCmdSetDepthCompareOp = reinterpret_cast<PFN_vkCmdSetDepthCompareOp>(vkGetDeviceProcAddr(m_Device, "vkCmdSetDepthCompareOp"));
+        m_FpCmdSetPrimitiveTopology = reinterpret_cast<PFN_vkCmdSetPrimitiveTopology>(vkGetDeviceProcAddr(m_Device, "vkCmdSetPrimitiveTopology"));
     }
 
     if (const char* value = std::getenv("GE_VK_NO_DYNAMIC_DEPTH_WRITE"); value && value[0] == '1')
         m_FpCmdSetDepthWriteEnable = nullptr;
+
+    m_DynamicRasterStateEnabledAtInit =
+        !dynamicRasterStateDisabled && m_DeviceProperties.apiVersion >= VK_API_VERSION_1_3 &&
+        m_FpCmdSetDepthWriteEnable != nullptr && m_FpCmdSetCullMode != nullptr &&
+        m_FpCmdSetFrontFace != nullptr && m_FpCmdSetDepthBiasEnable != nullptr &&
+        m_FpCmdSetDepthTestEnable != nullptr && m_FpCmdSetDepthCompareOp != nullptr &&
+        m_FpCmdSetPrimitiveTopology != nullptr;
+
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    if (m_DynamicDepthClampEnabledAtInit)
+    {
+        m_FpCmdSetDepthClampEnableEXT = reinterpret_cast<PFN_vkCmdSetDepthClampEnableEXT>(
+            vkGetDeviceProcAddr(m_Device, "vkCmdSetDepthClampEnableEXT"));
+        if (m_FpCmdSetDepthClampEnableEXT == nullptr)
+            m_DynamicDepthClampEnabledAtInit = false;
+    }
+#endif
+    if (m_PushDescriptorEnabledAtInit)
+    {
+        m_FpCmdPushDescriptorSetKHR = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(
+            vkGetDeviceProcAddr(m_Device, "vkCmdPushDescriptorSetKHR"));
+        if (!m_FpCmdPushDescriptorSetKHR && m_DeviceProperties.apiVersion >= VK_API_VERSION_1_4)
+        {
+            m_FpCmdPushDescriptorSetKHR = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(
+                vkGetDeviceProcAddr(m_Device, "vkCmdPushDescriptorSet"));
+        }
+        if (m_FpCmdPushDescriptorSetKHR == nullptr)
+            m_PushDescriptorEnabledAtInit = false;
+    }
 
     m_FpCmdDrawMeshTasksEXT = meshShaderEnabled
         ? reinterpret_cast<PFN_vkCmdDrawMeshTasksEXT>(vkGetDeviceProcAddr(m_Device, "vkCmdDrawMeshTasksEXT"))
@@ -3699,6 +3790,8 @@ void VulkanDevice::QueryDeviceCapabilities()
     // list emulates DrawIndexedIndirectCount by iterating maxDrawCount records
     // and producers must zero-fill unused trailing draw records.
     m_Capabilities.supportsDrawIndirectCountNative = m_SupportsDrawIndirectCount;
+    m_Capabilities.supportsDynamicRasterState = m_DynamicRasterStateEnabledAtInit;
+    m_Capabilities.supportsDynamicDepthClamp = m_DynamicDepthClampEnabledAtInit;
     m_Capabilities.supportsTextureLayerCopy = true;
 
     // shaderInt64 is enabled by CreateLogicalDevice whenever the device supports
@@ -4011,6 +4104,13 @@ void VulkanDevice::QueryDeviceCapabilities()
             m_DescBufferDiag.descriptorBufferPushDescriptors = (dbFeatures.descriptorBufferPushDescriptors == VK_TRUE);
         }
     }
+    m_Capabilities.supportsPushDescriptors =
+        m_PushDescriptorEnabledAtInit &&
+        m_FpCmdPushDescriptorSetKHR != nullptr &&
+        m_DescBufferDiag.maxPushDescriptors > 0 &&
+        (!IsDescriptorBufferEnabled() || m_DescBufferDiag.descriptorBufferPushDescriptors);
+    m_Capabilities.maxPushDescriptors =
+        m_Capabilities.supportsPushDescriptors ? m_DescBufferDiag.maxPushDescriptors : 0u;
 
     // Storage buffer offset alignment (used for buffer slice bindings in GPU culling, etc.).
     // This is the Vulkan device limit minStorageBufferOffsetAlignment exposed through our
@@ -5404,6 +5504,55 @@ uint32_t ReflectComputePushConstantSize(const std::vector<uint8_t>& spirv)
     return 0;
 #endif
 }
+
+void AppendUniqueDynamicState(std::vector<VkDynamicState>& states, VkDynamicState state)
+{
+    if (std::find(states.begin(), states.end(), state) == states.end())
+        states.push_back(state);
+}
+
+void AppendDynamicRasterStates(std::vector<VkDynamicState>& states, bool dynamicDepthWrite, bool dynamicRaster,
+                               bool dynamicDepthClamp, bool isMeshPipeline)
+{
+    AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_VIEWPORT);
+    AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_SCISSOR);
+    if (dynamicDepthWrite)
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE);
+    if (dynamicRaster)
+    {
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_CULL_MODE);
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_FRONT_FACE);
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE);
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_DEPTH_BIAS);
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE);
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP);
+        // Mesh-shader pipelines have no input assembly and forbid VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY.
+        if (!isMeshPipeline)
+            AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY);
+    }
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    if (dynamicDepthClamp)
+        AppendUniqueDynamicState(states, VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT);
+#else
+    (void)dynamicDepthClamp;
+#endif
+}
+
+void PopulatePipelineRasterDefaults(VulkanPipeline& vp, const PipelineDesc& desc, bool isMeshPipeline)
+{
+    vp.cullMode = desc.rasterizationState.cullMode;
+    vp.frontFace = desc.rasterizationState.frontFace;
+    vp.depthBiasEnable = desc.rasterizationState.depthBiasEnable;
+    vp.depthBiasConstantFactor = desc.rasterizationState.depthBiasConstantFactor;
+    vp.depthBiasClamp = desc.rasterizationState.depthBiasClamp;
+    vp.depthBiasSlopeFactor = desc.rasterizationState.depthBiasSlopeFactor;
+    vp.depthClampEnable = desc.rasterizationState.depthClampEnable;
+    vp.depthTestEnable = desc.depthStencilState.depthTestEnable;
+    vp.depthWriteEnable = desc.depthStencilState.depthWriteEnable;
+    vp.depthCompareOp = desc.depthStencilState.depthCompareOp;
+    vp.topology = desc.topology;
+    vp.isMeshPipeline = isMeshPipeline;
+}
 } // namespace
 
 PipelineHandle VulkanDevice::CreateConcreteGraphicsPipeline(
@@ -5679,7 +5828,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
         VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        inputAssembly.topology = static_cast<VkPrimitiveTopology>(desc.topology);
+        inputAssembly.topology = VulkanMappings::TranslatePrimitiveTopology(desc.topology);
         VkPipelineViewportStateCreateInfo viewportState{};
         viewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
         viewportState.viewportCount = 1;
@@ -5688,9 +5837,15 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         viewportState.pScissors = nullptr;
         VkPipelineRasterizationStateCreateInfo rasterizer{};
         rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        rasterizer.depthClampEnable = desc.rasterizationState.depthClampEnable ? VK_TRUE : VK_FALSE;
+        rasterizer.rasterizerDiscardEnable = desc.rasterizationState.rasterizerDiscardEnable ? VK_TRUE : VK_FALSE;
         rasterizer.polygonMode = VulkanMappings::TranslatePolygonMode(desc.rasterizationState.polygonMode);
         rasterizer.cullMode = VulkanMappings::TranslateCullMode(desc.rasterizationState.cullMode);
         rasterizer.frontFace = VulkanMappings::TranslateFrontFace(desc.rasterizationState.frontFace);
+        rasterizer.depthBiasEnable = desc.rasterizationState.depthBiasEnable ? VK_TRUE : VK_FALSE;
+        rasterizer.depthBiasConstantFactor = desc.rasterizationState.depthBiasConstantFactor;
+        rasterizer.depthBiasClamp = desc.rasterizationState.depthBiasClamp;
+        rasterizer.depthBiasSlopeFactor = desc.rasterizationState.depthBiasSlopeFactor;
         rasterizer.lineWidth = desc.rasterizationState.lineWidth;
         const uint32_t requestedRasterSamples = desc.rasterizationSamples ? desc.rasterizationSamples : 1u;
         const uint32_t resolvedRasterSamples =
@@ -5749,15 +5904,9 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         std::vector<VkDynamicState> dynamicStates;
         for (auto ds : desc.dynamicState.states)
             dynamicStates.push_back(static_cast<VkDynamicState>(ds));
-        // Ensure viewport/scissor are dynamic to avoid hard-coded states
-        auto ensureDyn = [&](VkDynamicState s)
-        { if (std::find(dynamicStates.begin(), dynamicStates.end(), s) == dynamicStates.end()) dynamicStates.push_back(s); };
-        ensureDyn(VK_DYNAMIC_STATE_VIEWPORT);
-        ensureDyn(VK_DYNAMIC_STATE_SCISSOR);
-        // Allow depth write to be toggled dynamically so passes with read-only depth
-        // attachments can disable writes without needing separate pipeline variants.
-        if (GetCmdSetDepthWriteEnable())
-            ensureDyn(VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE);
+        AppendDynamicRasterStates(dynamicStates, GetCmdSetDepthWriteEnable() != nullptr,
+                                  m_DynamicRasterStateEnabledAtInit, m_DynamicDepthClampEnabledAtInit,
+                                  /*isMeshPipeline=*/true);
         VkPipelineDynamicStateCreateInfo dynamicState{};
         dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
         dynamicState.dynamicStateCount = (uint32_t)dynamicStates.size();
@@ -5846,7 +5995,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         vulkanPipeline.renderPass = m_SwapchainRenderPass; // may be null when dynamic rendering used
         vulkanPipeline.type = PipelineType::Mesh;
         vulkanPipeline.rasterizationSamples = resolvedRasterSamples;
-        vulkanPipeline.depthWriteEnable = desc.depthStencilState.depthWriteEnable;
+        PopulatePipelineRasterDefaults(vulkanPipeline, desc, /*isMeshPipeline=*/true);
         vulkanPipeline.pushConstantSize = desc.pushConstantSize;
         vulkanPipeline.pushConstantStagesMask = desc.pushConstantStagesMask
                                                     ? desc.pushConstantStagesMask
@@ -5968,7 +6117,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
             vulkanPipeline.descriptorSetLayout = pipelineResult.descriptorSetLayout;
             vulkanPipeline.renderPass = m_SwapchainRenderPass;
             vulkanPipeline.type = PipelineType::Graphics;
-            vulkanPipeline.depthWriteEnable = reflected.depthStencilState.depthWriteEnable;
+            PopulatePipelineRasterDefaults(vulkanPipeline, reflected, /*isMeshPipeline=*/false);
             vulkanPipeline.rasterizationSamples = ResolveSupportedSampleCount(
                 reflected.rasterizationSamples ? reflected.rasterizationSamples : 1u, 0u);
             uint32_t declaredPcSize = reflected.pushConstantSize;
@@ -6097,7 +6246,7 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
         vulkanPipeline.descriptorSetLayout = pipelineResult.descriptorSetLayout;
         vulkanPipeline.renderPass = m_SwapchainRenderPass;
         vulkanPipeline.type = PipelineType::Graphics;
-        vulkanPipeline.depthWriteEnable = desc.depthStencilState.depthWriteEnable;
+        PopulatePipelineRasterDefaults(vulkanPipeline, desc, /*isMeshPipeline=*/false);
         // Store push constant layout for typed push constants. Stage metadata
         // is canonical for classic graphics pipelines (see
         // kGraphicsPushConstantStages); sizes/names stay as declared for
@@ -14191,7 +14340,7 @@ VulkanDevice::PipelineCreationResult VulkanDevice::CreateVulkanPipelineFromDesc(
     // Input assembly
     VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
     inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = static_cast<VkPrimitiveTopology>(desc.topology);
+    inputAssembly.topology = VulkanMappings::TranslatePrimitiveTopology(desc.topology);
     inputAssembly.primitiveRestartEnable = VK_FALSE;
 
     // Viewport state (will be dynamic)
@@ -14319,20 +14468,9 @@ VulkanDevice::PipelineCreationResult VulkanDevice::CreateVulkanPipelineFromDesc(
         dynamicStates.push_back(static_cast<VkDynamicState>(state));
     }
 
-    // Always include viewport and scissor as dynamic
-    if (std::find(dynamicStates.begin(), dynamicStates.end(), VK_DYNAMIC_STATE_VIEWPORT) == dynamicStates.end())
-    {
-        dynamicStates.push_back(VK_DYNAMIC_STATE_VIEWPORT);
-    }
-    if (std::find(dynamicStates.begin(), dynamicStates.end(), VK_DYNAMIC_STATE_SCISSOR) == dynamicStates.end())
-    {
-        dynamicStates.push_back(VK_DYNAMIC_STATE_SCISSOR);
-    }
-    if (GetCmdSetDepthWriteEnable() &&
-        std::find(dynamicStates.begin(), dynamicStates.end(), VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE) == dynamicStates.end())
-    {
-        dynamicStates.push_back(VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE);
-    }
+    AppendDynamicRasterStates(dynamicStates, GetCmdSetDepthWriteEnable() != nullptr,
+                              m_DynamicRasterStateEnabledAtInit, m_DynamicDepthClampEnabledAtInit,
+                              /*isMeshPipeline=*/false);
 
     VkPipelineDynamicStateCreateInfo dynamicState{};
     dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
@@ -14955,13 +15093,14 @@ VkDescriptorSetLayout VulkanDevice::CreateVulkanDescriptorSetLayout(const Descri
     // a routing change and a pool-capacity bump are needed; tracked as a
     // follow-up.
     const bool buildingDbLayout = IsDescriptorBufferEnabled();
+    const bool isPushDescriptorLayout = layoutDesc.pushDescriptor && m_Capabilities.supportsPushDescriptors;
     bool hasBindingFlags = false;
     bool hasUpdateAfterBind = false;
     std::vector<VkDescriptorBindingFlags> bindingFlags(vkBindings.size(), 0);
     for (size_t i = 0; i < layoutDesc.bindings.size(); ++i)
     {
         const auto& src = layoutDesc.bindings[i];
-        if ((src.flags & kDescriptorBindingUpdateAfterBind) && !buildingDbLayout)
+        if ((src.flags & kDescriptorBindingUpdateAfterBind) && !buildingDbLayout && !isPushDescriptorLayout)
         {
             bindingFlags[i] |= VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
             hasUpdateAfterBind = true;
@@ -14985,10 +15124,16 @@ VkDescriptorSetLayout VulkanDevice::CreateVulkanDescriptorSetLayout(const Descri
         createInfo.pNext = &flagsInfo;
     if (hasUpdateAfterBind)
         createInfo.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
+    if (isPushDescriptorLayout)
+    {
+        createInfo.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        if (buildingDbLayout && m_DescBufferDiag.descriptorBufferPushDescriptors)
+            createInfo.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
+    }
     // Descriptor-buffer migration: layouts without UAB are eligible for the DB
     // path and carry DESCRIPTOR_BUFFER_BIT_EXT so they pair with DB-enabled
     // pipeline layouts. UAB layouts stay plain — they live on the legacy pool.
-    if (buildingDbLayout)
+    else if (buildingDbLayout)
     {
         createInfo.flags |= VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
     }
@@ -16296,6 +16441,129 @@ void VulkanDevice::UpdateDescriptorSetBatch(DescriptorSetHandle descriptorSet, s
     }
 }
 
+void VulkanDevice::PushDescriptorSet(VkCommandBuffer commandBuffer,
+                                     VkPipelineBindPoint bindPoint,
+                                     VkPipelineLayout pipelineLayout,
+                                     uint32_t set,
+                                     std::span<const DescriptorWrite> writes)
+{
+    if (!m_Capabilities.supportsPushDescriptors || !m_FpCmdPushDescriptorSetKHR ||
+        commandBuffer == VK_NULL_HANDLE || pipelineLayout == VK_NULL_HANDLE || writes.empty())
+        return;
+
+    constexpr size_t kMaxPushWrites = 32;
+    if (writes.size() > kMaxPushWrites || writes.size() > m_Capabilities.maxPushDescriptors)
+    {
+        Logger::Log::Error(
+            "VulkanDevice::PushDescriptorSet: write count {} exceeds limit {} (maxPushDescriptors={})",
+            writes.size(), kMaxPushWrites, m_Capabilities.maxPushDescriptors);
+        assert(false && "PushDescriptorSet write count exceeds limit");
+        return;
+    }
+
+    std::array<VkDescriptorBufferInfo, kMaxPushWrites> bufferInfos{};
+    std::array<VkDescriptorImageInfo, kMaxPushWrites> imageInfos{};
+    std::array<VkWriteDescriptorSet, kMaxPushWrites> vkWrites{};
+    size_t bufferCount = 0;
+    size_t imageCount = 0;
+    uint32_t writeCount = 0;
+
+    for (const DescriptorWrite& w : writes)
+    {
+        VkWriteDescriptorSet vkWrite{};
+        vkWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        vkWrite.dstBinding = w.Binding;
+        vkWrite.dstArrayElement = w.ArrayElement;
+        vkWrite.descriptorCount = 1;
+
+        if (w.Type == DescriptorType::UniformBuffer || w.Type == DescriptorType::StorageBuffer)
+        {
+            const VulkanBuffer* buf = GetVulkanBufferConst(w.Buffer);
+            if (!buf)
+                return;
+            VkDescriptorBufferInfo& bi = bufferInfos[bufferCount++];
+            bi.buffer = buf->buffer;
+            bi.offset = w.Offset;
+            bi.range = ResolveBufferDescriptorRange(buf->size, w.Offset, w.Range);
+            if (bi.range == 0)
+                return;
+            vkWrite.descriptorType = (w.Type == DescriptorType::StorageBuffer)
+                                         ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                                         : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            vkWrite.pBufferInfo = &bi;
+        }
+        else if (w.Type == DescriptorType::Sampler)
+        {
+            VkDescriptorImageInfo& ii = imageInfos[imageCount++];
+            ii.sampler = GetVkSampler(w.Sampler, m_Device);
+            if (ii.sampler == VK_NULL_HANDLE)
+                return;
+            vkWrite.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+            vkWrite.pImageInfo = &ii;
+        }
+        else if (w.Type == DescriptorType::Texture ||
+                 w.Type == DescriptorType::CombinedImageSampler ||
+                 w.Type == DescriptorType::StorageImage)
+        {
+            VkDescriptorImageInfo& ii = imageInfos[imageCount++];
+            if (w.View.IsValid())
+            {
+                const auto info = ResolveTextureViewForDescriptor(w.View);
+                ii.imageView = info.view;
+                if (w.Type != DescriptorType::StorageImage && info.sampledInGeneral)
+                    ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                else if (info.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
+                    ii.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                else
+                    ii.imageLayout = (w.Type == DescriptorType::StorageImage)
+                                         ? VK_IMAGE_LAYOUT_GENERAL
+                                         : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
+            else
+            {
+                const VulkanTexture* tex = GetVulkanTextureConst(w.Texture);
+                if (!tex)
+                    return;
+                ii.imageView = tex->view;
+                if (w.Type == DescriptorType::StorageImage || tex->sampledInGeneralLayout)
+                    ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                else
+                {
+                    const bool isDepthFmt =
+                        (tex->format == VK_FORMAT_D16_UNORM ||
+                         tex->format == VK_FORMAT_D32_SFLOAT ||
+                         tex->format == VK_FORMAT_D24_UNORM_S8_UINT ||
+                         tex->format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
+                         tex->format == VK_FORMAT_X8_D24_UNORM_PACK32);
+                    ii.imageLayout = isDepthFmt
+                                         ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                         : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                }
+            }
+            if (w.Type == DescriptorType::CombinedImageSampler)
+                ii.sampler = GetVkSampler(w.Sampler, m_Device);
+            if (!DescriptorImageInfoIsComplete(ii, w.Type))
+                return;
+            switch (w.Type)
+            {
+            case DescriptorType::Texture:              vkWrite.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; break;
+            case DescriptorType::CombinedImageSampler: vkWrite.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; break;
+            case DescriptorType::StorageImage:         vkWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; break;
+            default: break;
+            }
+            vkWrite.pImageInfo = &ii;
+        }
+        else
+        {
+            return;
+        }
+        vkWrites[writeCount++] = vkWrite;
+    }
+
+    WatchCheckDescriptorWrites(vkWrites.data(), writeCount);
+    m_FpCmdPushDescriptorSetKHR(commandBuffer, bindPoint, pipelineLayout, set, writeCount, vkWrites.data());
+}
+
 VkDescriptorSet VulkanDevice::GetVkDescriptorSet(DescriptorSetHandle handle)
 {
     // DB-backed handles don't have a VkDescriptorSet — callers that need one must
@@ -16776,6 +17044,7 @@ VkDescriptorSetLayout VulkanDevice::GetOrCreateDescriptorSetLayoutCached(const D
     // otherwise-identical bindings hash differently because per-binding flags
     // are mixed in.
     uint64_t key = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, layoutDesc.bindings.size());
+    key = Hashing::Fnv1a64Value(key, layoutDesc.pushDescriptor);
     for (const auto& binding : layoutDesc.bindings)
     {
         key = Hashing::Fnv1a64Value(key, binding.binding);
@@ -16804,7 +17073,7 @@ VkDescriptorSetLayout VulkanDevice::GetOrCreateDescriptorSetLayoutCached(const D
     LayoutCacheEntry entry;
     entry.layout = layout;
     entry.refCount = 1;
-    entry.descriptorBufferEligible = IsDescriptorBufferEnabled();
+    entry.descriptorBufferEligible = IsDescriptorBufferEnabled() && !layoutDesc.pushDescriptor;
     if (entry.descriptorBufferEligible && m_FpGetDescriptorSetLayoutSizeEXT)
         m_FpGetDescriptorSetLayoutSizeEXT(m_Device, layout, &entry.descriptorBufferSize);
     m_SetLayoutCache[key] = entry;

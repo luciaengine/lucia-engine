@@ -257,6 +257,40 @@
       "id": "ScatterB",
       "type": "ScatterB"
     },
+    {
+      "enabled": true,
+      "id": "ClusterLODSoftwareRaster",
+      "type": "ClusterLODSoftwareRaster",
+      "hzb": "View.HZB",
+      "depthOut": "ClusterLODDepth",
+      "normalUvOut": "ClusterLODNormalUv",
+      "viewOut": "ClusterLODView",
+      "instancesOut": "ClusterLODInstances",
+      "clustersOut": "ClusterLODClusters",
+      "candidatesOut": "ClusterLODCandidates",
+      "verticesOut": "ClusterLODVertices",
+      "indicesOut": "ClusterLODIndices",
+      "materialsOut": "ClusterLODMaterials",
+      "cullStateOut": "ClusterLODCullState"
+    },
+    {
+      "enabled": true,
+      "id": "ClusterLODVisPipeline",
+      "type": "ClusterLODVisPipeline",
+      "viewBuffer": "ClusterLODView",
+      "instances": "ClusterLODInstances",
+      "clusters": "ClusterLODClusters",
+      "candidates": "ClusterLODCandidates",
+      "vertices": "ClusterLODVertices",
+      "indices": "ClusterLODIndices",
+      "materials": "ClusterLODMaterials",
+      "cullState": "ClusterLODCullState",
+      "hzb": "View.HZB",
+      "sceneColor": "SceneColor",
+      "sceneDepth": "View.DepthResolved",
+      "output": "ClusterLODShadedColor",
+      "visibleCapacity": 65536
+    },
     { "id": "DecalProjector", "type": "DecalProjector", "enabled": true },
     {
       "enabled": true,
@@ -268,6 +302,14 @@
         "IBL"
       ],
       "type": "SortedTransparent"
+    },
+    {
+      "enabled": true,
+      "id": "HairRender",
+      "input": "SceneColor",
+      "depth": "View.DepthResolved",
+      "output": "SceneColor",
+      "type": "HairRender"
     },
     {
       "enabled": true,
@@ -307,11 +349,30 @@
     },
     {
       "enabled": true,
+      "id": "WorldPosReconstruct",
+      "depth": "View.DepthResolved",
+      "sceneColor": "SceneColorOIT",
+      "worldPosOut": "",
+      "normalOut": "View.WorldNormalRoughness",
+      "albedoMetallicOut": "View.AlbedoMetallic",
+      "type": "WorldPosReconstruct"
+    },
+    {
+      "enabled": true,
+      "id": "VisBufferDecal",
+      "input": "HDRSSSR",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "output": "HDRVisDecal",
+      "type": "VisBufferDecal"
+    },
+    {
+      "enabled": true,
       "id": "RestirDirectLighting",
-      "passthrough": "HDRSSSR",
-      "worldPos": "View.DepthResolved",
-      "normalRoughness": "View.NormalRoughness",
-      "albedoMetallic": "SceneColorOIT",
+      "passthrough": "HDRVisDecal",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "albedoMetallic": "View.AlbedoMetallic",
       "lightBuffer": "LightBuffer",
       "output": "HDRRestirDirect",
       "type": "RestirDirectLighting"
@@ -319,9 +380,9 @@
     {
       "enabled": true,
       "id": "WorldRadianceCache",
-      "worldPos": "View.DepthResolved",
-      "worldNormal": "View.NormalRoughness",
-      "albedoMetallic": "SceneColorOIT",
+      "depth": "View.DepthResolved",
+      "worldNormal": "View.WorldNormalRoughness",
+      "albedoMetallic": "View.AlbedoMetallic",
       "directLight": "HDRRestirDirect",
       "sceneColor": "HDRRestirDirect",
       "hzb": "View.HZB",
@@ -331,9 +392,9 @@
     {
       "enabled": true,
       "id": "RestirSpecularGI",
-      "worldPos": "View.DepthResolved",
-      "normalRoughness": "View.NormalRoughness",
-      "albedoMetallic": "SceneColorOIT",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.WorldNormalRoughness",
+      "albedoMetallic": "View.AlbedoMetallic",
       "sceneColor": "HDRWorldRadiance",
       "output": "HDRSpecularGI",
       "type": "RestirSpecularGI"
@@ -342,8 +403,8 @@
       "enabled": true,
       "id": "SpatiotemporalDenoiser",
       "input": "HDRSpecularGI",
-      "worldPos": "View.DepthResolved",
-      "normalRoughness": "View.NormalRoughness",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.WorldNormalRoughness",
       "output": "HDRDenoised",
       "type": "SpatiotemporalDenoiser"
     },
@@ -361,6 +422,14 @@
       "depth": "View.DepthResolved",
       "output": "HDRSubsurface",
       "type": "SubsurfaceScattering"
+    },
+    {
+      "enabled": true,
+      "id": "VolumetricFroxelLighting",
+      "input": "HDRSubsurface",
+      "depth": "View.DepthResolved",
+      "output": "HDRSubsurface",
+      "type": "VolumetricFroxelLighting"
     },
     {
       "alphaBlend": true,
@@ -921,6 +990,15 @@
         "heatDistortionActive": 0.0
       },
       "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "ReactiveMask",
+      "currentColor": "HDRHeatDistortion",
+      "opaqueColor": "SceneColor",
+      "depth": "View.DepthResolved",
+      "output": "View.ReactiveMask",
+      "type": "ReactiveMask"
     },
     {
       "enabled": true,
@@ -1774,6 +1852,13 @@
     },
     {
       "enabled": true,
+      "id": "NextGenDebugOverlay",
+      "input": "HDRLocalExposure",
+      "output": "HDRLocalExposure",
+      "type": "NextGenDebugOverlay"
+    },
+    {
+      "enabled": true,
       "id": "Tonemap",
       "inputs": {
         "uHDRColor": "HDRLocalExposure"
@@ -2255,11 +2340,18 @@
       "type": "LensDistortion"
     },
     {
+      "enabled": true,
+      "id": "FrameInterpolation",
+      "input": "LDRAfterLensDistortion",
+      "output": "LDRAfterFrameInterpolation",
+      "type": "FrameInterpolation"
+    },
+    {
       "elideWhenIdentity": true,
       "enabled": true,
       "id": "FinalCopy",
       "inputs": {
-        "uTex": "LDRAfterLensDistortion"
+        "uTex": "LDRAfterFrameInterpolation"
       },
       "output": "View.Resolve",
       "samplers": {
@@ -2983,6 +3075,19 @@
       ]
     },
     "LDRAfterLensDistortion": {
+      "extent": { "basis": "resolve" },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "LDRAfterFrameInterpolation": {
       "extent": { "basis": "resolve" },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

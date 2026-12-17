@@ -42,6 +42,7 @@ add_library(Ocean OBJECT
     Source/OceanDynWavesReadback.cpp
     Source/WaterRippleSimulation.cpp
     Source/WaterRippleFeature.cpp
+    Source/WaterRipplesScriptApi.cpp
     Source/LakeSurfaceAtlas.cpp
     Source/LakeRenderFeature.cpp
     Source/VesselWash.cpp
@@ -93,6 +94,8 @@ target_link_libraries(Ocean
         PhysicsECS
         Spline
         SplineECS
+        Wind
+        WindECS
 )
 
 # Engine's public headers are needed by Ocean's implementation. We can't link

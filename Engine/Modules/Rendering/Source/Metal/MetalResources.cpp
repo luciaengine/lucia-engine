@@ -1377,6 +1377,8 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     // this because depthTestEnable lives in the PSO itself.) depthTestEnable=false
     // maps to CompareFunctionAlways — no effective test — and the read-only-depth
     // bind path also reads wrapper.depthCompare, so it must be Always too.
+    wrapper.depthTestEnable = gd.DepthStencil.depthTestEnable;
+    wrapper.depthWriteEnable = gd.DepthStencil.depthWriteEnable;
     wrapper.depthCompare = gd.DepthStencil.depthTestEnable
                                ? MetalMappings::ToMTLCompareFunction(gd.DepthStencil.depthCompareOp)
                                : MTL::CompareFunctionAlways;

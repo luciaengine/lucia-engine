@@ -692,7 +692,7 @@ bool DagBuilder::Simplify(std::span<const uint32> merged, Vector<uint32>& output
             const size_t pieceTarget = std::max<size_t>(
                 1, static_cast<size_t>(static_cast<double>(pieceTriangles) * kSimplifyRatio));
             const ClusterLODInternal::ThinnedPieceResult thinned = ClusterLODInternal::ThinClusterPieces(
-                merged, m_Vertices, m_Positions, thinSet, pieceTarget);
+                merged, m_Vertices, m_Positions, thinSet, pieceTarget, m_Config.ThinPieceAreaScale);
 
             // Validate triangle areas before appending new vertices to the working pool.
             bool thinnedValid = !thinned.Triangles.empty() && !thinned.NewVertices.empty() &&

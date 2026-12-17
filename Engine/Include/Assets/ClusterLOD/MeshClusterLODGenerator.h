@@ -31,6 +31,8 @@ struct MeshClusterLODConfig
     bool KeepOptionalVertexStreams = false;
     // Thin disconnected small pieces (leaves, blades, twigs) while enlarging survivors to preserve area.
     bool PreserveThinPieceArea = true;
+    // Area enlargement multiplier applied to surviving thin pieces when PreserveThinPieceArea is enabled ([0.25, 4.0]).
+    float ThinPieceAreaScale = 1.0f;
 };
 
 /// The group value of a unit made from source triangles.

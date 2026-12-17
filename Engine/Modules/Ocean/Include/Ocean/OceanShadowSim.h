@@ -38,6 +38,11 @@ class OceanShadowSim
     {
         m_Settings = settings;
     }
+    bool IsEnabled() const
+    {
+        return m_Settings.Enabled;
+    }
+    void RequestPipelineAhead(Rendering::IDevice &device);
     void SetInputs(std::vector<OceanInputDrawPacket> inputs)
     {
         m_Inputs = std::move(inputs);

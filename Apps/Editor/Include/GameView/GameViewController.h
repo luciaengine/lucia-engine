@@ -213,6 +213,7 @@ class GameViewController
 
     Rendering::CameraId m_CameraId{0};
     Rendering::ViewId m_ViewId{0};
+    Engine::Renderer::StereoEyeViewsState m_StereoViews{};
 
     std::optional<DeclaredCamera> m_DeclaredCamera;
     bool m_HadCameraThisFrame = false;

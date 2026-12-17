@@ -25,6 +25,7 @@ class SubsurfaceScatteringFeature : public IRenderFeature
     ~SubsurfaceScatteringFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     /// Declares separable H + V compute passes over @p sceneColor, depth-stopping against
     /// @p depth and masked by optional @p sssMask (.rgb = MFP tint, .a = strength).

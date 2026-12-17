@@ -6,6 +6,7 @@
 #include "Assets/ClusterLOD/MeshletGeometry.h"
 #include "ECSModules/Rendering/ClipStore.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
+#include "Engine/Rendering/AnimationComputePass.h"
 #include "Engine/Rendering/AnimationSampling.h"
 #include "Engine/Rendering/BonePaletteLayout.h"
 #include "Engine/Rendering/CrowdPoseBlendPass.h"
@@ -678,5 +679,127 @@ TEST(SkinnedMeshletBoundsTest, ComputeBoundsContainAllSkinnedCornersAndEnforceRa
     device->DestroyBuffer(atlas);
     device->DestroyBuffer(descBuf);
     store.Shutdown();
+    device->Shutdown();
+}
+
+TEST(SkinnedMeshletBoundsTest, AnimationComputePassOrchestratesCrowdBlendAndSkinnedMeshletBoundsInOneFrame)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const uint32 skeletonId = CreateChainSkeleton();
+    const uint32 clipA = RegisterClip({
+        MakeChannel(0, AnimPath::Translation, {MakeTransKey(0.0f, 1.0f, 0.0f, 0.0f), MakeTransKey(1.0f, 5.0f, 0.0f, 0.0f)}),
+    });
+    const uint32 clipB = RegisterClip({
+        MakeChannel(1, AnimPath::Translation, {MakeTransKey(0.0f, 0.0f, 3.0f, 0.0f), MakeTransKey(1.0f, 0.0f, 7.0f, 0.0f)}),
+    });
+
+    GPUAnimationDataStore store;
+    ASSERT_TRUE(store.Initialize(device.get()));
+    store.BeginFrame(0);
+    const uint32 skelGpu = store.EnsureSkeletonUploaded(skeletonId);
+    const uint32 clipAGpu = store.EnsureClipUploaded(clipA);
+    const uint32 clipBGpu = store.EnsureClipUploaded(clipB);
+
+    AnimationComputePass animPass;
+    animPass.SetDataStore(&store);
+    if (!animPass.InitializeAuxPasses(*device) || !animPass.IsCrowdPoseBlendReady() ||
+        !animPass.IsSkinnedMeshletBoundsReady())
+    {
+        store.Shutdown();
+        device->Shutdown();
+        GTEST_SKIP() << "Aux crowd/bounds shaderpkg unavailable in this test environment";
+    }
+
+    const SkinnedMeshletDescGPU desc = {{-0.5f, -0.5f, -0.5f}, 2u, {0.5f, 0.5f, 0.5f}, 0.0f, {0u, 1u, 0u, 0u}};
+    BufferDesc descBufInfo{};
+    descBufInfo.size = sizeof(SkinnedMeshletDescGPU);
+    descBufInfo.usage = static_cast<uint32>(BufferUsage::Storage);
+    descBufInfo.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle descBuf = device->CreateBuffer(descBufInfo);
+    ASSERT_TRUE(descBuf.IsValid());
+    {
+        void* p = device->MapBuffer(descBuf);
+        ASSERT_NE(p, nullptr);
+        std::memcpy(p, &desc, descBufInfo.size);
+        device->UnmapBuffer(descBuf);
+    }
+
+    constexpr uint32 kReservedSlots = 1u;
+    const size_t atlasFloats = (kReservedSlots + kChainJointCount) * BonePaletteLayout::kFloatsPerBone;
+    BufferDesc atlasDesc{};
+    atlasDesc.size = atlasFloats * sizeof(float);
+    atlasDesc.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    atlasDesc.memoryUsage = BufferMemoryUsage::Readback;
+    atlasDesc.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle atlas = device->CreateBuffer(atlasDesc);
+
+    BufferDesc outDesc{};
+    outDesc.size = sizeof(SkinnedMeshletBoundsGPU);
+    outDesc.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    outDesc.memoryUsage = BufferMemoryUsage::Readback;
+    outDesc.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle outBuf = device->CreateBuffer(outDesc);
+    ASSERT_TRUE(atlas.IsValid() && outBuf.IsValid());
+
+    GPUCrowdBlendInstance crowdInst{};
+    crowdInst.skeletonGPUIndex = skelGpu;
+    crowdInst.atlasOutputOffset = kReservedSlots;
+    crowdInst.flags = PackCrowdBlendFlags(2u);
+    crowdInst.clips[0] = {clipAGpu, 0.5f, 0.5f, 0u};
+    crowdInst.clips[1] = {clipBGpu, 0.5f, 0.5f, 0u};
+    ASSERT_TRUE(store.TryAddCrowdBlendInstance(crowdInst));
+
+    SkinnedMeshletWorkItemGPU workItem{};
+    workItem.worldMatrix = Mathematics::Matrix4x4::Translation({2.0f, 1.0f, -1.0f});
+    workItem.atlasBoneOffset = kReservedSlots;
+    workItem.firstMeshlet = 0u;
+    workItem.meshletCount = 1u;
+    workItem.outputOffset = 0u;
+    const std::array<SkinnedMeshletWorkItemGPU, 1> workItems{workItem};
+    ASSERT_TRUE(store.EnqueueSkinnedMeshletBoundsDispatch(descBuf, outBuf, workItems));
+    EXPECT_TRUE(store.HasPendingGPUAnimationWork());
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    frame.BeginFrame(0);
+    const RG::RGBuffer atlasRG = frame.ImportExternalBuffer("AnimCompute.Atlas", atlas, atlasDesc.size);
+    animPass.Declare(frame, atlasRG, {});
+    frame.MarkOutput(atlasRG);
+    frame.Execute();
+    device->WaitForIdle();
+
+    std::vector<float> rows(atlasFloats);
+    SkinnedMeshletBoundsGPU actualBounds{};
+    {
+        void* pA = device->MapBuffer(atlas);
+        void* pB = device->MapBuffer(outBuf);
+        ASSERT_NE(pA, nullptr);
+        ASSERT_NE(pB, nullptr);
+        std::memcpy(rows.data(), pA, atlasDesc.size);
+        std::memcpy(&actualBounds, pB, outDesc.size);
+        device->UnmapBuffer(atlas);
+        device->UnmapBuffer(outBuf);
+    }
+
+    EXPECT_EQ(actualBounds.flags, 1u);
+    const glm::mat4 skinMat0 = ReadPaletteMatrix(rows, kReservedSlots + 0u);
+    const glm::mat4 skinMat1 = ReadPaletteMatrix(rows, kReservedSlots + 1u);
+    const glm::vec3 wp0 = glm::vec3(ToGlm(workItem.worldMatrix) * skinMat0 * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+    const glm::vec3 wp1 = glm::vec3(ToGlm(workItem.worldMatrix) * skinMat1 * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+    EXPECT_GE(wp0.x, actualBounds.worldMin[0] - kTolerance);
+    EXPECT_LE(wp0.x, actualBounds.worldMax[0] + kTolerance);
+    EXPECT_GE(wp1.y, actualBounds.worldMin[1] - kTolerance);
+    EXPECT_LE(wp1.y, actualBounds.worldMax[1] + kTolerance);
+
+    animPass.ShutdownAuxPasses();
+    store.Shutdown();
+    device->DestroyBuffer(outBuf);
+    device->DestroyBuffer(atlas);
+    device->DestroyBuffer(descBuf);
     device->Shutdown();
 }

@@ -1,7 +1,10 @@
 #version 460
 #extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : enable
 
+#include "Includes/world_pos_depth.glsl"
 #include "Includes/restir_di_common.glsl"
+#include "Includes/restir_light_bvh.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -38,6 +41,62 @@ layout(set = 0, binding = 9, std140) uniform RestirVisibilityBlock
 } uVisParams;
 
 layout(set = 0, binding = 10) uniform accelerationStructureEXT uTlas;
+
+layout(set = 0, binding = 11, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
+
+layout(std430, set = 0, binding = 12) readonly buffer LightBvhBuffer
+{
+    uvec4 header;
+    RestirLightBvhNode nodes[];
+} uLightBvh;
+
+uint SampleLightBvh(vec3 pos, vec3 normal, inout uint rng, out float outPdf)
+{
+    outPdf = 1.0;
+    const uint nodeCount = uLightBvh.header.x;
+    uint curr = uLightBvh.header.z;
+    if (nodeCount == 0u || curr >= nodeCount)
+    {
+        outPdf = 0.0;
+        return kRestirInvalidLight;
+    }
+
+    for (uint step = 0u; step < 64u && curr < nodeCount; ++step)
+    {
+        const uint childWord = floatBitsToUint(uLightBvh.nodes[curr].boundsMaxAndChild.w);
+        if ((childWord & 0x80000000u) != 0u)
+            return childWord & 0x7FFFFFFFu;
+
+        const uint leftIdx = curr + 1u;
+        const uint rightIdx = childWord;
+        if (leftIdx >= nodeCount || rightIdx >= nodeCount)
+        {
+            outPdf = 0.0;
+            return kRestirInvalidLight;
+        }
+
+        const float wL = GE_LightBvhNodeImportance(uLightBvh.nodes[leftIdx], pos, normal);
+        const float wR = GE_LightBvhNodeImportance(uLightBvh.nodes[rightIdx], pos, normal);
+        const float wSum = wL + wR;
+        const float pLeft = (wSum > 1e-12) ? clamp(wL / wSum, 1e-4, 1.0 - 1e-4) : 0.5;
+        if (GE_RestirRand01(rng) < pLeft)
+        {
+            curr = leftIdx;
+            outPdf *= pLeft;
+        }
+        else
+        {
+            curr = rightIdx;
+            outPdf *= (1.0 - pLeft);
+        }
+    }
+
+    outPdf = 0.0;
+    return kRestirInvalidLight;
+}
 
 layout(push_constant) uniform RestirInitialPC
 {
@@ -77,7 +136,10 @@ void main()
         return;
 
     const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
-    const vec4 worldDepth = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 worldDepth = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 normRough = texelFetch(uNormalRoughness, pixel, 0);
     const vec4 albedoMet = texelFetch(uAlbedoMetallic, pixel, 0);
 
@@ -91,19 +153,42 @@ void main()
 
     const vec3 curPos = worldDepth.xyz;
     const vec3 curN = normRough.xyz / nLen;
+    const float curRough = clamp(normRough.w, 0.04, 1.0);
+    const vec3 toCam = uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - curPos;
+    const vec3 viewDir = (dot(toCam, toCam) > 1e-6) ? normalize(toCam) : curN;
     const vec3 albedo = albedoMet.rgb;
     const float metallic = albedoMet.a;
+    const bool enableSpec = (pc._pad0 & 1u) != 0u;
 
     uint rng = GE_RestirSeed(uvec2(pixel), pc.frameIndex, 0x13572468u);
     RestirReservoir cur = GE_RestirEmptyReservoir();
     const uint numCand = max(pc.candidateCount, 1u);
-    const float invSourcePdf = float(lightCount);
+    const bool useBvh = (uLightBvh.header.x > 0u);
+    const float uniformInvPdf = float(lightCount);
 
     for (uint i = 0u; i < numCand; ++i)
     {
-        const uint idx = min(uint(GE_RestirRand01(rng) * float(lightCount)), lightCount - 1u);
+        uint idx = kRestirInvalidLight;
+        float invSourcePdf = uniformInvPdf;
+        if (useBvh)
+        {
+            float bvhPdf = 0.0;
+            idx = SampleLightBvh(curPos, curN, rng, bvhPdf);
+            if (idx < lightCount && bvhPdf > 1e-10)
+                invSourcePdf = 1.0 / bvhPdf;
+            else
+            {
+                idx = min(uint(GE_RestirRand01(rng) * float(lightCount)), lightCount - 1u);
+                invSourcePdf = uniformInvPdf;
+            }
+        }
+        else
+        {
+            idx = min(uint(GE_RestirRand01(rng) * float(lightCount)), lightCount - 1u);
+        }
         const RestirLight light = uLights.lights[idx];
-        const float pHat = GE_RestirTargetPdf(GE_RestirEvalLight(light, curPos, curN, albedo, metallic));
+        const float pHat = GE_RestirTargetPdf(
+            GE_RestirEvalLightPbr(light, curPos, curN, viewDir, albedo, metallic, curRough, enableSpec));
         const float weight = pHat * invSourcePdf;
         GE_RestirUpdate(cur, idx, light.posRange.xyz, weight, pHat, rng);
     }
@@ -125,7 +210,8 @@ void main()
             vis *= GE_RestirTraceScreenShadow(
                 uWorldPosDepth, uVisParams.viewProj, curPos, curN,
                 uLights.lights[cur.lightIndex].posRange.xyz,
-                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x);
+                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x,
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         }
         if (vis <= 0.001)
             cur.unbiasedWeightW = 0.0;
@@ -133,7 +219,10 @@ void main()
 
     if (pc.hasHistory != 0u)
     {
-        const vec4 prevWD = texelFetch(uPrevWorldPosDepth, pixel, 0);
+        const bool usePrevDepth = (uWorldPosUnproj.unproj.prevCameraPosAndFlags.w > 0.5);
+        const vec4 prevWD = GE_FetchWorldPosDepth(
+            uPrevWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+            uWorldPosUnproj.unproj.prevInvViewProj, uWorldPosUnproj.unproj.prevCameraPosAndFlags.xyz, usePrevDepth);
         const vec4 prevNR = texelFetch(uPrevNormalRoughness, pixel, 0);
         if (GE_RestirSurfaceCompatible(curPos, curN, worldDepth.w, prevWD, prevNR))
         {
@@ -153,8 +242,8 @@ void main()
                 if (prev.lightIndex != kRestirInvalidLight && prev.lightIndex < lightCount)
                 {
                     const RestirLight prevLight = uLights.lights[prev.lightIndex];
-                    const float pHatPrev =
-                        GE_RestirTargetPdf(GE_RestirEvalLight(prevLight, curPos, curN, albedo, metallic));
+                    const float pHatPrev = GE_RestirTargetPdf(
+                        GE_RestirEvalLightPbr(prevLight, curPos, curN, viewDir, albedo, metallic, curRough, enableSpec));
                     const float wPrev = pHatPrev * prev.unbiasedWeightW * float(clampedM);
                     GE_RestirUpdate(comb, prev.lightIndex,
                                     vec3(prev.samplePosX, prev.samplePosY, prev.samplePosZ),

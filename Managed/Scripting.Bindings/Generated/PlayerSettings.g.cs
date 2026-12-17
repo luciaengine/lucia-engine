@@ -70,6 +70,7 @@ namespace GameEngine.Scripting
         FramesPerSecond = 2,
         Pixels = 3,
         ScreenCoordinates = 4,
+        Megabytes = 5,
     }
 
     /// <summary>
@@ -94,7 +95,7 @@ namespace GameEngine.Scripting
     /// <summary>
     /// The quality values a player can change. Each field has a matching row in GetRows that gives its label, unit, and choices or range.
     /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 28)]
+    [StructLayout(LayoutKind.Explicit, Size = 36)]
     public struct PlayerQualitySettings
     {
         /// <summary>
@@ -120,6 +121,10 @@ namespace GameEngine.Scripting
         public bool DrawWorldAtFullDensity;
         [FieldOffset(24)]
         public float LodErrorBudgetPx = 10f;
+        [FieldOffset(28)]
+        public uint VirtualMaterialPoolBudgetMB = 64u;
+        [FieldOffset(32)]
+        public float VirtualMaterialMipBias;
     }
 
     /// <summary>
@@ -158,7 +163,7 @@ namespace GameEngine.Scripting
     /// </summary>
     public static unsafe partial class PlayerSettings
     {
-        private static readonly BindingTable s_Table = BindingTable.Acquire("PlayerSettings", 0xEB149B6E5B468E8CUL, 23);
+        private static readonly BindingTable s_Table = BindingTable.Acquire("PlayerSettings", 0x012FD5DFDD54384FUL, 23);
         private static readonly delegate* unmanaged[Cdecl]<int> s_Apply = (delegate* unmanaged[Cdecl]<int>)s_Table[0];
         private static readonly delegate* unmanaged[Cdecl]<int, byte*, int> s_ChoosePreset = (delegate* unmanaged[Cdecl]<int, byte*, int>)s_Table[1];
         private static readonly delegate* unmanaged[Cdecl]<int*, int> s_GetChosenPresetIndex = (delegate* unmanaged[Cdecl]<int*, int>)s_Table[2];

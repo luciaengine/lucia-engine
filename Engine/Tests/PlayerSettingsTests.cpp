@@ -4,6 +4,8 @@
 
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettings.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "EngineLogCapture.h"
@@ -130,6 +132,8 @@ TEST_F(PlayerSettingsTest, EveryRowSetsAndAppliesToItsEngineSetter)
         {"dynamicResolutionTargetFps", 30.0, PlayerSettingUnit::FramesPerSecond},
         {"drawWorldAtFullDensity", 1.0},
         {"lodErrorBudgetPx", 25.0, PlayerSettingUnit::Pixels},
+        {"virtualMaterialPoolBudgetMB", 128.0, PlayerSettingUnit::Megabytes},
+        {"virtualMaterialMipBias", 1.5, PlayerSettingUnit::None},
         {"windowWidth", 1600.0, PlayerSettingUnit::ScreenCoordinates},
         {"windowHeight", 900.0, PlayerSettingUnit::ScreenCoordinates},
     };
@@ -163,6 +167,9 @@ TEST_F(PlayerSettingsTest, EveryRowSetsAndAppliesToItsEngineSetter)
     EXPECT_FLOAT_EQ(m_Renderer.ResolveViewRenderScale(GameEngine::Rendering::ViewId{1u}), 0.5f)
         << "full density is on, so the density does not lower the scale";
     EXPECT_FLOAT_EQ(m_Renderer.GetLODErrorBudgetPx(), 25.0f);
+    const auto* vm = m_Renderer.GetFeature<er::VirtualMaterialRenderFeature>();
+    ASSERT_NE(vm, nullptr);
+    EXPECT_FLOAT_EQ(vm->DefaultMipBias(), 1.5f);
     EXPECT_EQ(m_Window.Width, 1600);
     EXPECT_EQ(m_Window.Height, 900);
 
@@ -315,6 +322,8 @@ TEST_F(PlayerSettingsTest, EnginePresetsTakeTheTierValuesAndNeverRaiseAShippedCo
             EXPECT_EQ(quality.FxaaQuality, shipped.FxaaQuality) << presets[index].Name;
             EXPECT_EQ(quality.DynamicResolutionTargetFps, shipped.DynamicResolutionTargetFps);
             EXPECT_FALSE(quality.DrawWorldAtFullDensity) << presets[index].Name << " draws at one pixel per point";
+            EXPECT_LE(quality.VirtualMaterialPoolBudgetMB, shipped.VirtualMaterialPoolBudgetMB) << presets[index].Name;
+            EXPECT_GE(quality.VirtualMaterialMipBias, shipped.VirtualMaterialMipBias) << presets[index].Name;
             if (shipped.RenderScaleMode == DynamicResolutionMode::Dynamic)
             {
                 EXPECT_EQ(quality.RenderScaleMode, DynamicResolutionMode::Dynamic) << presets[index].Name;
@@ -370,7 +379,9 @@ TEST_F(PlayerSettingsTest, ChoosePresetSetsTheChosenPresetAndAChangedRowIsAnOver
     // Values equal to the Low table by hand stay overrides of the chosen Medium.
     m_Settings.SetQuality(m_Settings.GetPresets()[0].Quality);
     EXPECT_EQ(m_Settings.GetChosenPresetIndex(), 1u);
-    EXPECT_EQ(OverriddenKeys(m_Settings), (std::vector<std::string>{"renderScale", "lodErrorBudgetPx"}));
+    EXPECT_EQ(OverriddenKeys(m_Settings),
+              (std::vector<std::string>{"renderScale", "lodErrorBudgetPx",
+                                        "virtualMaterialPoolBudgetMB", "virtualMaterialMipBias"}));
 
     // New presets: the default preset is the chosen one, and the values do not change.
     const PlayerQualitySettings before = m_Settings.GetQuality();
@@ -540,12 +551,17 @@ TEST(PlayerSettingsHostTest, QualityFromProjectSettingsResolvesTheLadderAndCapsS
     chosen.ScaleMode = DynamicResolutionMode::Fixed;
     chosen.RenderScale = 0.75f;
     chosen.DrawWorldAtFullDensity = true;
+    GameEngine::Rendering::VirtualMaterialProjectSettings vmProject;
+    vmProject.PoolBudgetMB = 256u;
+    vmProject.MipBias = 0.75f;
     const PlayerQualitySettings onFourX =
-        PlayerSettingsHost::QualityFromProjectSettings(chosen, 10.0f, {4u, false});
+        PlayerSettingsHost::QualityFromProjectSettings(chosen, 10.0f, {4u, false}, &vmProject);
     EXPECT_EQ(onFourX.MsaaSamples, 4u);
     EXPECT_TRUE(onFourX.DrawWorldAtFullDensity);
     EXPECT_EQ(onFourX.RenderScaleMode, DynamicResolutionMode::Fixed);
     EXPECT_FLOAT_EQ(onFourX.RenderScale, 0.75f);
+    EXPECT_EQ(onFourX.VirtualMaterialPoolBudgetMB, 256u);
+    EXPECT_FLOAT_EQ(onFourX.VirtualMaterialMipBias, 0.75f);
 }
 
 } // namespace

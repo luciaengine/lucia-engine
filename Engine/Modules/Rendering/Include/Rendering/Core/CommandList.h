@@ -5,11 +5,24 @@
 #include "Rendering/Core/VariableRateShading.h"
 #include "Types/Color.h"
 #include <cstdint>
+#include <span>
 
 namespace GameEngine
 {
 namespace Rendering
 {
+
+struct TextureRegionCopy
+{
+    uint32_t SrcLayer = 0;
+    uint32_t SrcX = 0;
+    uint32_t SrcY = 0;
+    uint32_t DstLayer = 0;
+    uint32_t DstX = 0;
+    uint32_t DstY = 0;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+};
 
 // Enhanced render pass description with comprehensive clear control
 struct RenderPassDesc
@@ -343,6 +356,12 @@ class CommandList
 
     // Backend-agnostic binding (preferred)
     virtual void BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline) = 0;
+    virtual void PushDescriptorSet(uint32_t set, PipelineHandle pipeline, std::span<const DescriptorWrite> writes)
+    {
+        (void)set;
+        (void)pipeline;
+        (void)writes;
+    }
 
     // Descriptor-buffer bindings. Backend-agnostic shape; the Vulkan backend maps
     // address to a device address and kind to the matching buffer usage. Base class provides
@@ -451,6 +470,15 @@ class CommandList
     // src and dst are two textures. The pass declares each layer as a copy access, and the graph puts a barrier
     // on each layer.
     virtual void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) = 0;
+
+    /// Copy non-overlapping 2D sub-regions of mip 0 from `src` to `dst`. Returns false when unsupported or unrecorded.
+    virtual bool CopyTextureRegions(TextureHandle src, TextureHandle dst, std::span<const TextureRegionCopy> regions)
+    {
+        (void)src;
+        (void)dst;
+        (void)regions;
+        return false;
+    }
 
     // GPU-side buffer fill: writes `value` (a u32) across [offset, offset+size)
     // of `dst` in the GPU timeline, sequenced with subsequent commands. Use
@@ -570,6 +598,17 @@ class CommandList
 
     // Depth bounds (requires depth-bounds testing support and, on some backends, appropriate dynamic state enablement)
     virtual void SetDepthBounds(float minDepth, float maxDepth) = 0;
+
+    // Dynamic raster and depth state overrides (no-op on backends without dynamic state support)
+    virtual void SetCullMode(CullModeFlags /*cullMode*/) {}
+    virtual void SetFrontFace(FrontFace /*frontFace*/) {}
+    virtual void SetDepthBiasEnable(bool /*enable*/) {}
+    virtual void SetDepthBias(float /*constantFactor*/, float /*clamp*/, float /*slopeFactor*/) {}
+    virtual void SetDepthClampEnable(bool /*enable*/) {}
+    virtual void SetDepthTestEnable(bool /*enable*/) {}
+    virtual void SetDepthWriteEnable(bool /*enable*/) {}
+    virtual void SetDepthCompareOp(CompareOp /*compareOp*/) {}
+    virtual void SetPrimitiveTopology(PrimitiveTopology /*topology*/) {}
 
     // Variable Rate Shading per-draw rate and combiners (no-op when unsupported).
     virtual void SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner = ShadingRateCombiner::Keep,

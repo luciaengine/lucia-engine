@@ -54,6 +54,7 @@ struct LightningFlashState
     bool HoldExposure = false;
     LightningKind Kind = LightningKind::InCloud;
     Mathematics::Vector3 CloudOriginWS{};
+    Mathematics::Vector3 GroundTargetWS{};
     float IlluminanceLux = 0.0f;
     float DistanceMeters = 0.0f;
 };
@@ -95,6 +96,7 @@ class LightningSystem
     {
         LightningKind Kind = LightningKind::InCloud;
         Mathematics::Vector3 CloudOriginWS{};
+        Mathematics::Vector3 GroundTargetWS{};
         float DistanceMeters = 0.0f;
         float AgeSeconds = 0.0f;
         float BaseIlluminanceLux = 0.0f;

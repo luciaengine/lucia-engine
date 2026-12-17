@@ -208,7 +208,7 @@ TerrainShadowBake::Kernel* TerrainShadowBake::EnsureKernel(Rendering::IDevice& d
         kernel.PipelineId = {};
         return nullptr;
     }
-    if (!kernel.PipelineId.IsValid() || !device.GetOrCreateComputePipeline(kernel.PipelineId).IsValid())
+    if (!kernel.PipelineId.IsValid())
     {
         Logger::Log::Error("TerrainShadowBake: {}.shaderpkg gives no compute pipeline, so the terrain casts no "
                            "shadow; the device's error line above names the cause",
@@ -219,6 +219,13 @@ TerrainShadowBake::Kernel* TerrainShadowBake::EnsureKernel(Rendering::IDevice& d
     if (!m_HeightSampler.IsValid())
         m_HeightSampler = device.CreateSampler(Rendering::SamplerDesc::MaterialLinearClamp("TerrainShadow.Height"));
     return m_HeightSampler.IsValid() ? &kernel : nullptr;
+}
+
+void TerrainShadowBake::RequestPipelinesAhead(Rendering::IDevice& device, bool paged)
+{
+    if (const Kernel* kernel = EnsureKernel(device, paged); kernel && kernel->PipelineId.IsValid())
+        device.RequestComputePipeline(kernel->PipelineId);
+    m_FieldLit.RequestPipelineAhead(device);
 }
 
 RG::RGTexture TerrainShadowBake::ImportMap(Engine::Renderer::RenderServices& rs, RG::RGFrame& frame, const char* name,

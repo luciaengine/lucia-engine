@@ -1,5 +1,9 @@
 #include "Engine/Weather/WeatherSystem.h"
 
+#include "Core/Engine.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WeatherContactField.h"
+#include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Weather/LightningFeature.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Particles.h"
@@ -221,5 +225,30 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
 
     LightningFeature::Get().UpdateWorld(world.GetWorldId(), seconds, stormIntensity,
                                         cameraPosWS, cloudBaseAltitudeY, 0.0f);
+
+    if (auto* services = EngineCore::GetInstance().GetRenderServices())
+    {
+        const float activeRain = std::max(weather.Rain, weather.Wetness * 0.35f);
+        if (activeRain > 0.01f)
+        {
+            auto& wc = services->EnsureFeature<Renderer::WeatherContactFeature>();
+            const Renderer::ResolvedWind wind = Renderer::WindVolumeResolver::ResolveAt(
+                world, cameraPosWS.x, cameraPosWS.y, cameraPosWS.z);
+            Renderer::WeatherContactWorldConfig cfg{};
+            cfg.maxSplashes = 256u;
+            cfg.maxDrips = 256u;
+            cfg.groundY = (shelters.Map.Elevation.y > 0.0f)
+                              ? shelters.Map.Elevation.x
+                              : (cameraPosWS.y - 2.0f);
+            cfg.windVel = {wind.VelocityX, wind.VelocityY, wind.VelocityZ};
+            wc.SetWorldConfig(world.GetWorldId(), cfg);
+            wc.SetWorldDripEmitters(world.GetWorldId(),
+                                    Renderer::ExtractOverhangDripEmitters(shelters, cameraPosWS, 128u));
+        }
+        else if (auto* wc = services->GetFeature<Renderer::WeatherContactFeature>())
+        {
+            wc->ClearWorld(world.GetWorldId());
+        }
+    }
 }
 }

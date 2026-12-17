@@ -20,32 +20,71 @@ struct AnimationComputePass::PreparedDispatch
     Parameters Constants;
 };
 
+bool AnimationComputePass::InitializeAuxPasses(GameEngine::Rendering::IDevice& device)
+{
+    const bool crowdReady = m_CrowdPoseBlendPass.Initialize(device);
+    if (crowdReady)
+        m_CrowdPoseBlendPass.SetDataStore(m_DataStore);
+    const bool boundsReady = m_SkinnedMeshletBoundsPass.Initialize(device);
+    return crowdReady || boundsReady;
+}
+
+void AnimationComputePass::ShutdownAuxPasses()
+{
+    m_CrowdPoseBlendPass.Shutdown();
+    m_SkinnedMeshletBoundsPass.Shutdown();
+}
+
 void AnimationComputePass::Declare(RenderGraph::RGFrame& frame, RenderGraph::RGBuffer atlas,
                                    RenderGraph::RGBuffer runtimeVisible)
 {
-    if (!m_DataStore || m_ComputeShader.empty() || !atlas.IsValid())
+    if (!m_DataStore || !atlas.IsValid())
         return;
-    // Preview worlds can append instances after declaration. Preparation reads
-    // the final live count before any command list records.
-    const bool gate = m_GateEnabled && runtimeVisible.IsValid();
-    auto* dispatch = frame.AllocatePassData<PreparedDispatch>();
-    frame.AddPass("AnimSkinningCompute",
-                  static_cast<int32_t>(GameEngine::Rendering::PassPhase::kEarlySetup),
-                  [this, dispatch, atlas, runtimeVisible, gate](RenderGraph::RGPassBuilder& builder)
-                  {
-                      builder.Prepare([this, dispatch, atlas, runtimeVisible, gate](RenderGraph::RGPrepareContext& context)
+
+    if (!m_ComputeShader.empty())
+    {
+        // Preview worlds can append instances after declaration. Preparation reads
+        // the final live count before any command list records.
+        const bool gate = m_GateEnabled && runtimeVisible.IsValid();
+        auto* dispatch = frame.AllocatePassData<PreparedDispatch>();
+        frame.AddPass("AnimSkinningCompute",
+                      static_cast<int32_t>(GameEngine::Rendering::PassPhase::kEarlySetup),
+                      [this, dispatch, atlas, runtimeVisible, gate](RenderGraph::RGPassBuilder& builder)
                       {
-                          return PrepareDispatch(context, context.GetBuffer(atlas),
-                                                 gate ? context.GetBuffer(runtimeVisible) : BufferHandle{}, *dispatch);
+                          builder.Prepare([this, dispatch, atlas, runtimeVisible, gate](RenderGraph::RGPrepareContext& context)
+                          {
+                              return PrepareDispatch(context, context.GetBuffer(atlas),
+                                                     gate ? context.GetBuffer(runtimeVisible) : BufferHandle{}, *dispatch);
+                          });
+                          builder.Write(atlas);
+                          if (gate)
+                              builder.Read(runtimeVisible); // Orders skinning before the visibility aggregate.
+                      },
+                      [this, dispatch](RenderGraph::RGContext& context)
+                      {
+                          RecordDispatch(context.Cmd, *dispatch);
                       });
-                      builder.Write(atlas);
-                      if (gate)
-                          builder.Read(runtimeVisible); // Orders skinning before the visibility aggregate.
-                  },
-                  [this, dispatch](RenderGraph::RGContext& context)
-                  {
-                      RecordDispatch(context.Cmd, *dispatch);
-                  });
+    }
+
+    if (m_CrowdPoseBlendPass.IsInitialized() && !m_DataStore->GetCrowdBlendInstances().empty())
+    {
+        m_CrowdPoseBlendPass.SetDataStore(m_DataStore);
+        m_CrowdPoseBlendPass.SetRuntimeVisibility(m_GateEnabled, m_RuntimeVisibleCap);
+        m_CrowdPoseBlendPass.Declare(frame, m_DataStore->GetCrowdBlendInstances(), atlas, runtimeVisible);
+    }
+
+    if (m_SkinnedMeshletBoundsPass.IsInitialized() && !m_DataStore->GetSkinnedMeshletBoundsDispatches().empty())
+    {
+        for (const SkinnedMeshletBoundsDispatch& req : m_DataStore->GetSkinnedMeshletBoundsDispatches())
+        {
+            const RenderGraph::RGBuffer descsRG =
+                frame.ImportExternalBuffer("SkinnedMeshletDescs", req.meshletDescsBuffer);
+            const RenderGraph::RGBuffer outBoundsRG =
+                frame.ImportExternalBuffer("SkinnedMeshletBounds", req.outBoundsBuffer);
+            if (m_SkinnedMeshletBoundsPass.Declare(frame, descsRG, req.workItems, atlas, outBoundsRG))
+                frame.MarkOutput(outBoundsRG);
+        }
+    }
 }
 
 bool AnimationComputePass::PrepareDispatch(RenderGraph::RGPrepareContext& context,

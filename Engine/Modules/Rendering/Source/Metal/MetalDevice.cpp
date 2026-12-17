@@ -4,6 +4,7 @@
 #include "MetalCommand/MetalCommandEncoding.h"
 #include "MetalCommand/MetalCommandList.h"
 #include "MetalCompletedHandler.h"
+#include "MetalFrameInterpolator.h"
 #include "MetalHdrOutput.h"
 #include "MetalIndirectCount/MetalIndirectCountResources.h"
 #include "MetalLayerBridge.h"
@@ -11,6 +12,7 @@
 #include "MetalRasterizationRateMap.h"
 #include "MetalSpatialUpscaler.h"
 #include "MetalSwapchain.h"
+#include "MetalDenoisedUpscaler.h"
 #include "MetalTemporalUpscaler.h"
 #include "Metal4/Metal4CommandList.h"
 #include "Metal4/Metal4Context.h"
@@ -101,6 +103,8 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
         Shutdown();
         return false;
     }
+    m_IdleDrainSemaphore = CreateTimelineSemaphore(0);
+    m_IdleDrainValue = 0;
     if (IsMetal4Available(m_Device) && !InitializeMetal4())
     {
         Logger::Log::Warning("MetalDevice: Metal 4 command path unavailable; using the Metal 3 path");
@@ -145,6 +149,10 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     // MTLBuffer::gpuAddress + per-encoder useResource residency (see
     // DeclareDeviceAddressResidency) back the engine's BDA contract.
     m_Capabilities.supportsBufferDeviceAddress = tier2ArgumentBuffers;
+    // Metal encodes cull, winding, depth bias, depth clip, depth-stencil state, and
+    // draw primitive type on the command encoder rather than baking them into the PSO.
+    m_Capabilities.supportsDynamicRasterState = true;
+    m_Capabilities.supportsDynamicDepthClamp = true;
     // Mesh shaders need Metal 3 + an Apple-family-7 GPU (M1/A14 and later);
     // both Apple7 and Metal3 capability imply the drawMeshThreadgroups API.
     m_Capabilities.supportsMeshShaders =
@@ -491,6 +499,8 @@ void MetalDevice::Shutdown()
         m_Semaphores.Clear();
         m_UploadSemaphore = SemaphoreHandle{};
         m_GraphicsTimeline = SemaphoreHandle{};
+        m_IdleDrainSemaphore = SemaphoreHandle{};
+        m_IdleDrainValue = 0;
 
         m_DescriptorSets.ForEach([](::GenerationalVector::Handle, MetalDescriptorSet& set) {
             if (set.ownsArgumentBuffer)
@@ -537,7 +547,7 @@ void MetalDevice::Shutdown()
             m_DebugAlwaysDepthState->release();
             m_DebugAlwaysDepthState = nullptr;
         }
-        for (MTL::DepthStencilState*& state : m_ReadOnlyDepthStates)
+        for (MTL::DepthStencilState*& state : m_DepthStencilStates)
         {
             if (state != nullptr)
             {
@@ -1498,6 +1508,25 @@ std::unique_ptr<ITemporalUpscaler> MetalDevice::CreateTemporalUpscaler(const Tem
     return MetalTemporalUpscaler::Create(*this, desc);
 }
 
+std::unique_ptr<ITemporalDenoisedUpscaler> MetalDevice::CreateTemporalDenoisedUpscaler(
+    const TemporalDenoisedUpscalerDesc& desc)
+{
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalDenoisedUpscaler::Create(*this, desc);
+}
+
+std::unique_ptr<IFrameInterpolator> MetalDevice::CreateFrameInterpolator(const FrameInterpolatorDesc& desc)
+{
+    if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
+    {
+        return nullptr;
+    }
+    return MetalFrameInterpolator::Create(*this, desc);
+}
+
 std::unique_ptr<ISpatialUpscaler> MetalDevice::CreateSpatialUpscaler(const SpatialUpscalerDesc& desc)
 {
     if (Platform::EnvironmentSwitchEnabled("GE_METAL_DISABLE_METALFX", false))
@@ -1600,16 +1629,25 @@ void MetalDevice::EndGpuCaptureIfActive()
 
 MTL::DepthStencilState* MetalDevice::GetReadOnlyDepthState(MTL::CompareFunction compare)
 {
-    const size_t index = static_cast<size_t>(compare) & 7;
-    if (m_ReadOnlyDepthStates[index] == nullptr && m_Device != nullptr)
+    return GetDepthStencilState(true, false, compare);
+}
+
+MTL::DepthStencilState* MetalDevice::GetDepthStencilState(bool depthTestEnable, bool depthWriteEnable,
+                                                          MTL::CompareFunction compare)
+{
+    const MTL::CompareFunction effectiveCompare = depthTestEnable ? compare : MTL::CompareFunctionAlways;
+    const size_t index = (depthTestEnable ? 16u : 0u) | (depthWriteEnable ? 8u : 0u) |
+                         (static_cast<size_t>(effectiveCompare) & 7u);
+    std::lock_guard<std::mutex> lock(m_DepthStateMutex);
+    if (m_DepthStencilStates[index] == nullptr && m_Device != nullptr)
     {
         MTL::DepthStencilDescriptor* dsd = MTL::DepthStencilDescriptor::alloc()->init();
-        dsd->setDepthCompareFunction(compare);
-        dsd->setDepthWriteEnabled(false);
-        m_ReadOnlyDepthStates[index] = m_Device->newDepthStencilState(dsd);
+        dsd->setDepthCompareFunction(effectiveCompare);
+        dsd->setDepthWriteEnabled(depthWriteEnable);
+        m_DepthStencilStates[index] = m_Device->newDepthStencilState(dsd);
         dsd->release();
     }
-    return m_ReadOnlyDepthStates[index];
+    return m_DepthStencilStates[index];
 }
 
 MTL::DepthStencilState* MetalDevice::GetDebugAlwaysDepthState()
@@ -1764,6 +1802,32 @@ void MetalDevice::WaitForIdle()
     // No new command buffer allocation is needed when memory is exhausted.
     for (uint32_t slot = 0; slot < kFramesInFlight; ++slot)
         WaitForSlotCommandBuffers(slot);
+    // On Metal 4, explicit QueueSubmit signals execute via MTL4CommandQueue::signalEvent
+    // after the command buffer's commit feedback retires the slot counter. Drain every
+    // Metal 4 queue through a pre-allocated shared event so all prior signalEvent calls
+    // are visible to QueryGpuSyncToken immediately when WaitForIdle returns.
+    if (UsesMetal4() && m_Metal4 != nullptr && m_IdleDrainSemaphore.IsValid() &&
+        GetDeviceHealth() == DeviceHealth::Healthy)
+    {
+        for (const QueueType queueType : {QueueType::Graphics, QueueType::Compute, QueueType::Transfer})
+        {
+            if (MTL4::CommandQueue* queue = m_Metal4->GetQueue(queueType))
+            {
+                uint64_t targetValue = 0;
+                {
+                    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+                    if (MetalSemaphore* sem = m_Semaphores.Get(ToGeneric(m_IdleDrainSemaphore));
+                        sem != nullptr && sem->event != nullptr)
+                    {
+                        targetValue = ++m_IdleDrainValue;
+                        queue->signalEvent(sem->event, targetValue);
+                    }
+                }
+                if (targetValue != 0)
+                    WaitTimelineSemaphoreValue(m_IdleDrainSemaphore, targetValue);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

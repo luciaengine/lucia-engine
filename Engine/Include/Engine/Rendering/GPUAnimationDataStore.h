@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Engine/Rendering/CrowdPoseBlendPass.h"
+#include "Engine/Rendering/SkinnedMeshletBoundsPass.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/FrameBufferAllocator.h"
 #include "Types/FlatMap.h"
@@ -7,12 +9,20 @@
 #include "Types/Types.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace GameEngine { namespace Rendering { class IDevice; } }
 namespace GameEngine { namespace Animation { struct SkeletonData; class BoneEvaluationPlan; class AnimationClipData; } }
 
 namespace GameEngine { namespace Engine { namespace Renderer {
+
+struct SkinnedMeshletBoundsDispatch
+{
+    GameEngine::Rendering::BufferHandle meshletDescsBuffer{};
+    GameEngine::Rendering::BufferHandle outBoundsBuffer{};
+    std::vector<SkinnedMeshletWorkItemGPU> workItems;
+};
 
 // GPU-side skeleton header. Packed std430 — 128 bytes per entry.
 // Evaluated bones are the joint closure or an ancestor-closed LOD selection in
@@ -129,6 +139,34 @@ public:
     [[nodiscard]] bool TryAddInstance(const GPUAnimInstance& instance);
     uint32 GetInstanceCount() const { return static_cast<uint32>(m_FrameInstances.size()); }
 
+    /// Enqueue a multi-clip blended instance (up to 4 weighted clips) for CrowdPoseBlendPass.
+    [[nodiscard]] bool TryAddCrowdBlendInstance(const GPUCrowdBlendInstance& instance);
+    std::span<const GPUCrowdBlendInstance> GetCrowdBlendInstances() const { return m_FrameCrowdBlendInstances; }
+    uint32 GetCrowdBlendInstanceCount() const { return static_cast<uint32>(m_FrameCrowdBlendInstances.size()); }
+
+    /// Enqueue a post-skinning meshlet bounds computation batch for SkinnedMeshletBoundsPass.
+    [[nodiscard]] bool EnqueueSkinnedMeshletBoundsDispatch(
+        GameEngine::Rendering::BufferHandle meshletDescsBuffer,
+        GameEngine::Rendering::BufferHandle outBoundsBuffer,
+        std::span<const SkinnedMeshletWorkItemGPU> workItems);
+    std::span<const SkinnedMeshletBoundsDispatch> GetSkinnedMeshletBoundsDispatches() const
+    {
+        return m_FrameSkinnedBoundsDispatches;
+    }
+    uint32 GetSkinnedMeshletBoundsDispatchCount() const
+    {
+        return static_cast<uint32>(m_FrameSkinnedBoundsDispatches.size());
+    }
+
+    bool HasPendingGPUAnimationWork() const
+    {
+        return !m_FrameInstances.empty() || !m_FrameCrowdBlendInstances.empty() ||
+               !m_FrameSkinnedBoundsDispatches.empty();
+    }
+
+    void SetCrowdPoseBlendAvailable(bool available) { m_CrowdPoseBlendAvailable = available; }
+    bool IsCrowdPoseBlendAvailable() const { return m_CrowdPoseBlendAvailable; }
+
     /// Upload admitted rows after device BeginFrame. Unchanged rows reuse their range;
     /// appended rows receive a disjoint range so earlier prepared bindings stay valid.
     [[nodiscard]] bool FlushInstances();
@@ -195,6 +233,9 @@ private:
     // therefore has device pacing plus one slot, even though copying happens later.
     GameEngine::Rendering::FrameBufferAllocator m_InstanceAllocator;
     std::vector<GPUAnimInstance> m_FrameInstances;
+    std::vector<GPUCrowdBlendInstance> m_FrameCrowdBlendInstances;
+    std::vector<SkinnedMeshletBoundsDispatch> m_FrameSkinnedBoundsDispatches;
+    bool m_CrowdPoseBlendAvailable = false;
     size_t m_InstanceBufferOffset = 0;
     size_t m_InstanceAlignment = sizeof(GPUAnimInstance);
     size_t m_AdmittedUploadEndBytes = 0;

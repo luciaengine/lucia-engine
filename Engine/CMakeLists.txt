@@ -218,9 +218,11 @@ set(ENGINE_SOURCES
     Source/Engine/Rendering/Systems/DDGIVolumeSystem.cpp
 
     # Audio ECS integration sources (engine-owned, ECS-dependent)
+    Source/Engine/Audio/AcousticWorldService.cpp
     Source/Engine/Audio/PhysicsAudioBridge.cpp
     Source/Engine/Audio/Systems/AudioListenerSystem.cpp
     Source/Engine/Audio/Systems/AudioEmitterSystem.cpp
+    Source/Engine/Audio/Systems/PhysicsAudioSystem.cpp
     Source/Engine/Audio/Systems/RegisterAudioSystems.cpp
 
     # LevelDesign runtime conversion bridge
@@ -400,6 +402,7 @@ set(ENGINE_HEADERS
     # Engine-level UI integration helpers
     Include/Engine/UI/FontResolver.h
     Include/Engine/Weather/LightningFeature.h
+    Include/Engine/Audio/AcousticWorldService.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h
@@ -501,6 +504,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VariableRateShadingFeature.cpp
 	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
 	Source/Engine/Rendering/AdaptiveVoxelOitFeature.cpp
+	Source/Engine/Rendering/LightBvh.cpp
 	Source/Engine/Rendering/RestirDirectLightingFeature.cpp
 	Source/Engine/Rendering/WorldRadianceCacheFeature.cpp
 	Source/Engine/Rendering/SpatiotemporalDenoiserFeature.cpp
@@ -618,6 +622,21 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/RenderPipeline.cpp
 	Source/Engine/Rendering/Pipeline/DepthUpsamplePass.cpp
 	Source/Engine/Rendering/Pipeline/DeviceTemporalUpscale.cpp
+	Source/Engine/Rendering/Pipeline/Features/FrameInterpolationFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/HairRenderFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.cpp
+	Source/Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.cpp
+	Source/Engine/Rendering/NextGenRenderProjectSettings.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/FrameInterpolationNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/HairRenderNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/NextGenDebugOverlayNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/ReactiveMaskNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VisBufferDecalNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/VolumetricFroxelLightingNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/WorldPosReconstructNode.cpp
 	Source/Engine/Rendering/Pipeline/PipelineEnumTables.cpp
 	Source/Engine/Rendering/Pipeline/ExpressionEvaluator.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldRenderNode.cpp
@@ -719,8 +738,15 @@ target_include_directories(RenderServices
 		$<TARGET_PROPERTY:SceneBvh,INTERFACE_INCLUDE_DIRECTORIES>
 		# Forest placements use the directory and slot pool linked into Engine.dll.
 		$<TARGET_PROPERTY:PageStreaming,INTERFACE_INCLUDE_DIRECTORIES>
+		# VirtualMaterialAssetCook.cpp cooks ProceduralMaterial graphs directly into .vmat; ProceduralMaterial links into Engine alongside these objects.
+		$<TARGET_PROPERTY:ProceduralMaterial,INTERFACE_INCLUDE_DIRECTORIES>
+		# DDGIMaterialMapAtlas.cpp decodes BC7 .vmat tail pages via BlockCompression; BlockCompression links into Engine alongside these objects.
+		$<TARGET_PROPERTY:BlockCompression,INTERFACE_INCLUDE_DIRECTORIES>
 		# WaterRippleFeature is queried per view in RenderServicesWorldPass.cpp; Ocean links into Engine alongside these objects.
 		$<TARGET_PROPERTY:Ocean,INTERFACE_INCLUDE_DIRECTORIES>
+		# TerrainRenderFeature & CBTRenderFeature are queried read-only by PathTracingNode.cpp; both modules link into Engine alongside these objects.
+		$<TARGET_PROPERTY:TerrainECS,INTERFACE_INCLUDE_DIRECTORIES>
+		$<TARGET_PROPERTY:CBTTerrainECS,INTERFACE_INCLUDE_DIRECTORIES>
 		# PageReflection reads the generated Core/EngineVersion.h header.
 		"${CMAKE_BINARY_DIR}/generated"
 )
@@ -819,6 +845,8 @@ target_include_directories(Engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 
 # Model-to-entity factory, render setup utilities, and primitive generator (depends on ECS + RenderServices).
 target_sources(Engine PRIVATE
+    Source/Engine/Physics/ConvexMeshColliderSystem.cpp
+    Source/Engine/Physics/GranularSimulationSystem.cpp
     Source/Engine/Rendering/Systems/GaussianSplatExtractionSystem.cpp
     Source/Engine/Rendering/Systems/LensFlareExtractionSystem.cpp
     Source/Engine/World/ProceduralWorldSystems.cpp
@@ -1100,6 +1128,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Build/TexturePackageCook.cpp
     Source/Engine/Build/StagedAssetCook.cpp
     Source/Engine/Build/VirtualMaterialPackageCook.cpp
+    Source/Engine/Rendering/VirtualMaterial/VirtualMaterialBatchCook.cpp
     Source/Engine/Build/ContentCheckRegistry.cpp
     Source/Engine/Build/ForestStandExport.cpp
     Source/Engine/Build/SceneExportStrip.cpp
@@ -1481,7 +1510,7 @@ set(GE_ENGINE_MODULES
     Pathfinding PathfindingECS AI AIECS SpatialGrid SpatialGridECS Wind WindECS Terrain PageStreaming TerrainECS TerrainGrass CBTTerrain CBTTerrainECS Ocean Spline SplineGeometry SplineLayout SplineECS SplineRecipes MarkupECS Graph
     Scheduler SceneLoadTracker Scene SceneBvh MeshPicking Text Input PluginAPI Image BlockCompression
     Sprite2D TileMap TileMapECS Localization
-    Networking ProceduralMaterial LevelDesign GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
+    Networking NetworkingECS ProceduralMaterial LevelDesign GaussianSplatting PlatformServices PlatformProvider${GE_PLATFORM_BACKEND})
 target_link_libraries(Engine
     PRIVATE ${GE_ENGINE_MODULES} GenerationalVector ${PLATFORM_LIBS} concurrentqueue::concurrentqueue
 )
@@ -1829,6 +1858,7 @@ set(_ge_script_abi_sources
       Source/Scripting/UIElementValueABI.cpp
       Source/Scripting/UIElementTypeABI.cpp
       Source/Scripting/PlatformServicesABI.cpp
+      Source/Scripting/NetworkingABI.cpp
 )
 if(GE_MOBILE AND GE_MOBILE_MANAGED_LINK_INPUTS)
     target_sources(Engine PRIVATE ${_ge_script_abi_sources})
@@ -2723,7 +2753,8 @@ endif()
             # Virtual material textures: GPU physical pools, page-table ring upload & shader lookup.
             ge_add_render_services_test(EngineVirtualMaterialTests
                 Tests/VirtualMaterialGpuTests.cpp
-                Tests/VirtualMaterialEcosystemTests.cpp)
+                Tests/VirtualMaterialEcosystemTests.cpp
+                Tests/VirtualMaterialFullStackTests.cpp)
             target_include_directories(EngineVirtualMaterialTests PRIVATE
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests"
                 "${CMAKE_SOURCE_DIR}/Engine/Modules/PageStreaming/Include")
@@ -2972,6 +3003,19 @@ endif()
                 ge_set_output_tests(EngineScreenSpaceShadowTests)
                 ge_stage_runtime_dependencies(EngineScreenSpaceShadowTests)
                 add_test(NAME EngineScreenSpaceShadowTests COMMAND $<TARGET_FILE:EngineScreenSpaceShadowTests>)
+
+                add_executable(NextGenRenderPassesGpuTests
+                    Tests/NextGenRenderPassesGpuTests.cpp
+                    Tests/EngineTestShaderSetup.cpp)
+                target_link_libraries(NextGenRenderPassesGpuTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+                target_compile_definitions(NextGenRenderPassesGpuTests PRIVATE
+                    ENGINE_TEST_BUILD_DIR="${CMAKE_BINARY_DIR}")
+                set_target_properties(NextGenRenderPassesGpuTests PROPERTIES
+                    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+                add_dependencies(NextGenRenderPassesGpuTests CompileShaderPkgs)
+                ge_set_output_tests(NextGenRenderPassesGpuTests)
+                ge_stage_runtime_dependencies(NextGenRenderPassesGpuTests)
+                add_test(NAME NextGenRenderPassesGpuTests COMMAND $<TARGET_FILE:NextGenRenderPassesGpuTests>)
             endif()
 
 			endif()

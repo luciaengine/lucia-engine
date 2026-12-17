@@ -69,6 +69,7 @@ class ClusterLODVisMaterialShadeFeature : public IRenderFeature
     ~ClusterLODVisMaterialShadeFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     /// Declares ClearArgs -> VisClassify -> DispatchIndirect(VisShade).
     ClusterLODVisShadeOutputs DeclarePasses(

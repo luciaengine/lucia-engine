@@ -37,6 +37,14 @@ TEST(LightningSystemTests, DeterministicTriggerProducesValidBranchingBoltAndEnve
     EXPECT_GT(flash.IlluminanceLux, 1.0f);
     EXPECT_GE(flash.DistanceMeters, kNearestStrikeMeters);
     EXPECT_LE(flash.DistanceMeters, kFarthestStrikeMeters);
+    EXPECT_NEAR(flash.GroundTargetWS.y, kGroundY, 1.0e-3f);
+    EXPECT_LE(std::abs(flash.GroundTargetWS.x - flash.CloudOriginWS.x), 40.01f);
+    EXPECT_LE(std::abs(flash.GroundTargetWS.z - flash.CloudOriginWS.z), 40.01f);
+    const Mathematics::Vector3 boltDelta = flash.GroundTargetWS - flash.CloudOriginWS;
+    EXPECT_GT(boltDelta.LengthSquared(), 1.0e4f);
+    const Mathematics::Vector3 boltAxis = boltDelta / boltDelta.Length();
+    EXPECT_LT(boltAxis.y, -0.95f);
+    EXPECT_NEAR(boltAxis.Length(), 1.0f, 1.0e-4f);
 
     const std::vector<LightningSegment>& segs = sys.GetActiveBoltSegments();
     ASSERT_FALSE(segs.empty());
@@ -138,6 +146,7 @@ TEST(LightningSystemTests, InCloudStrikeHasNoBoltAndPoissonRateScalesWithStorm)
     EXPECT_TRUE(cloudStrike.GetFlashState().Active);
     EXPECT_EQ(cloudStrike.GetFlashState().Kind, LightningKind::InCloud);
     EXPECT_GT(cloudStrike.GetFlashState().IlluminanceLux, 1.0f);
+    EXPECT_LT((cloudStrike.GetFlashState().GroundTargetWS - cloudStrike.GetFlashState().CloudOriginWS).y, 0.0f);
     EXPECT_TRUE(cloudStrike.GetActiveBoltSegments().empty());
 
     LightningSystem stormy;

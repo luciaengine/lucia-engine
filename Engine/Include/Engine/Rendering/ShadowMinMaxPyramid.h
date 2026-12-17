@@ -99,6 +99,9 @@ class ShadowMinMaxPyramid
                                               float widestKernelTexels, bool enabled,
                                               std::optional<uint32_t> scheduledDepthMask = {});
 
+    /// Intern and pre-warm the min/max reduction compute pipeline ahead of record.
+    void RequestPipelineAhead(IDevice* device);
+
     // The pyramid `viewId` has THIS frame. Everything a later phase needs to
     // publish it, answered through one lookup so the three facts can never come
     // from different declarations.

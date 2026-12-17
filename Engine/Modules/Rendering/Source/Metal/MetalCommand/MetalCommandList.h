@@ -73,6 +73,8 @@ class MetalCommandList : public CommandList
     void CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset = 0, size_t dstOffset = 0) override;
     void CopyTexture(TextureHandle src, TextureHandle dst) override;
     void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) override;
+    bool CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                            std::span<const TextureRegionCopy> regions) override;
     void FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value) override;
     void CopyTextureToBuffer(TextureHandle srcTexture, BufferHandle dstBuffer, uint32_t width, uint32_t height,
                              uint32_t SrcX = 0, uint32_t SrcY = 0, size_t DstOffsetBytes = 0,
@@ -95,6 +97,15 @@ class MetalCommandList : public CommandList
     void SetViewport(float x, float y, float width, float height) override;
     void SetScissor(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
     void SetDepthBounds(float minDepth, float maxDepth) override;
+    void SetCullMode(CullModeFlags cullMode) override;
+    void SetFrontFace(FrontFace frontFace) override;
+    void SetDepthBiasEnable(bool enable) override;
+    void SetDepthBias(float constantFactor, float clamp, float slopeFactor) override;
+    void SetDepthClampEnable(bool enable) override;
+    void SetDepthTestEnable(bool enable) override;
+    void SetDepthWriteEnable(bool enable) override;
+    void SetDepthCompareOp(CompareOp compareOp) override;
+    void SetPrimitiveTopology(PrimitiveTopology topology) override;
 
     // Metal tracks hazards automatically for tracked resources; engine
     // barriers are recorded as encoder-boundary hints only.
@@ -175,6 +186,7 @@ class MetalCommandList : public CommandList
     void ApplyPushConstants();
     void BindDirectDescriptorSet(uint32_t setIndex, MetalDescriptorSet& descriptors, const MetalPipeline& pipeline);
     void BindMeshDescriptorSet(uint32_t setIndex, const MetalDescriptorSet& descriptors);
+    void BindObjectDescriptorSet(uint32_t setIndex, const MetalDescriptorSet& descriptors);
     void CollectDescriptorResidents(const MetalDescriptorSet& descriptors,
                                     FastHashMap<MTL::Resource*, MTL::ResourceUsage>& cache);
     std::array<uint32_t, 31> m_DirectBufferSizes{};
@@ -213,6 +225,7 @@ class MetalCommandList : public CommandList
     // What draws read from the bound pipeline, copied at SetPipeline, so that a draw does not
     // look the pipeline up again.
     MTL::PrimitiveType m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    MetalDynamicRasterState m_DynamicRaster{};
     bool m_IsMeshPipeline = false;
     bool m_FragmentSamplesTextures = false;
     bool m_UsesPaddedCountedDraws = false;
@@ -259,6 +272,7 @@ class MetalCommandList : public CommandList
     };
     std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderBoundSets{};
     std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderMeshBoundSets{};
+    std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderObjectBoundSets{};
     // The usage that the open encoder declares for each resource. A new encoder clears the map, and the
     // map keeps its storage. A bind allocates only when an encoder holds more residents than any before.
     FastHashMap<MTL::Resource*, MTL::ResourceUsage> m_EncoderResidents;

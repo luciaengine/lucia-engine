@@ -1,10 +1,12 @@
 #include <gtest/gtest.h>
 
 #include "Engine/Rendering/WeatherContactField.h"
+#include "Engine/Weather/RainShelter.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "TestDeviceHelper.h"
 
 #include <algorithm>
@@ -351,4 +353,114 @@ TEST(WeatherContactFieldTest, GpuOverhangDripsFormDetachFallUnderGravityAndImpac
     device->DestroyBuffer(cntBuf);
     device->DestroyBuffer(dripBuf);
     device->Shutdown();
+}
+
+TEST(WeatherContactFieldTest, WeatherContactFeatureDeclaresFieldSplashesAndDrips)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 19u;
+
+    const std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    const TextureHandle depthTex = CreateAndUploadTexture2D(*device, kWidth, kHeight, TextureFormat::R32_FLOAT,
+                                                            depthPixels.data(), depthPixels.size() * sizeof(float));
+    ASSERT_TRUE(depthTex.IsValid());
+
+    WeatherContactFeature feature;
+    WeatherContactWorldConfig cfg{};
+    cfg.gridRes = 32u;
+    cfg.cellSize = 0.25f;
+    cfg.maxSplashes = 16u;
+    cfg.maxDrips = 16u;
+    cfg.windVel = {1.5f, 0.0f, 0.0f};
+    feature.SetWorldConfig(kWorldId, cfg);
+    feature.SetWorldStamps(kWorldId, {MakeWeatherRippleStamp({0.0f, 0.0f}, 1.0f, 2.0f)});
+    feature.SetWorldDripEmitters(kWorldId, {
+        {Mathematics::Vector4(1.0f, 3.0f, -1.0f, 0.0f), Mathematics::Vector4(4.0f, 0.0f, 0.0f, 0.0f)},
+    });
+    EXPECT_TRUE(feature.HasWorldData(kWorldId));
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    for (uint32 step = 0u; step < 2u; ++step)
+    {
+        frame.BeginFrame(step);
+        const RG::RGTexture depthRG = frame.ImportExternalTexture(
+            "WeatherFeat.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        WeatherContactFrameBuffers frameBufs{};
+        ASSERT_TRUE(feature.DeclareFrame(frame, *device, kWorldId, 0u, {0.0f, 5.0f, 0.0f},
+                                         MakePlanarOrthoInverseViewProj(4.0f), depthRG, {}, 0.9f, 0.05f, &frameBufs));
+        EXPECT_TRUE(frameBufs.field.IsValid());
+        EXPECT_TRUE(frameBufs.hasSplashes);
+        EXPECT_TRUE(frameBufs.splashes.IsValid());
+        EXPECT_EQ(frameBufs.maxSplashes, cfg.maxSplashes);
+        EXPECT_TRUE(frameBufs.hasDrips);
+        EXPECT_TRUE(frameBufs.drips.IsValid());
+        EXPECT_EQ(frameBufs.maxDrips, cfg.maxDrips);
+        frame.Execute();
+        device->WaitForIdle();
+    }
+    EXPECT_EQ(feature.GetDispatchedFrameCount(), 2u);
+
+    feature.Shutdown();
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}
+
+TEST(WeatherContactFieldTest, ExtractOverhangDripEmittersFindsCanopyLipsAndSortsNearestFirst)
+{
+    Engine::RainShelterField shelters{};
+    auto& map = shelters.Map;
+    map.Footprint = Mathematics::Vector4(0.0f, 0.0f, 56.0f, 56.0f);
+    map.Elevation = Mathematics::Vector4(0.0f, 0.01f, 0.0f, 0.0f);
+    for (uint32 i = 0; i < Engine::kRainMapSize; ++i)
+    {
+        map.Columns[i] = static_cast<float>(i);
+        map.Rows[i] = static_cast<float>(i);
+    }
+
+    auto setHeight = [&](uint32 x, uint32 z, float y)
+    {
+        const uint32 cell = z * Engine::kRainMapSize + x;
+        const uint32 code = static_cast<uint32>(std::round(y / map.Elevation.y)) + 1u;
+        const uint32 shift = 16u * (cell % 2u);
+        map.Heights[cell / 2u] = (map.Heights[cell / 2u] & ~(0xFFFFu << shift)) | ((code & 0xFFFFu) << shift);
+    };
+
+    // Place a 3x3 canopy block at height 4.0 m around (10..12, 10..12) and a far block at (40, 40).
+    for (uint32 z = 10u; z <= 12u; ++z)
+        for (uint32 x = 10u; x <= 12u; ++x)
+            setHeight(x, z, 4.0f);
+    setHeight(40u, 40u, 5.0f);
+
+    const Mathematics::Vector3 focus{11.5f, 1.5f, 11.5f};
+    const auto emitters = ExtractOverhangDripEmitters(shelters, focus, 8u, 0.35f);
+    ASSERT_EQ(emitters.size(), 8u);
+    for (const auto& em : emitters)
+    {
+        // Only perimeter/lip cells of the 3x3 block (not interior cell (11,11)) should be picked first.
+        EXPECT_NEAR(em.posAndRadius.y, 3.98f, 0.02f);
+        EXPECT_LT(em.posAndRadius.x, 15.0f);
+        EXPECT_LT(em.posAndRadius.z, 15.0f);
+        EXPECT_GE(em.rateAndPhase.x, 0.25f);
+        EXPECT_LE(em.rateAndPhase.x, 0.70f);
+    }
+}
+
+TEST(WeatherContactFieldTest, WeatherParticlesShaderPackageLoads)
+{
+    ShaderPackage pkg{};
+    std::string err;
+    ASSERT_TRUE(LoadShaderPkg("Shaders/weather_particles.shaderpkg", ShaderSourceKind::SpirV, pkg, &err)) << err;
+    EXPECT_TRUE(pkg.stageBytes.contains("vs"));
+    EXPECT_TRUE(pkg.stageBytes.contains("fs"));
+    EXPECT_FALSE(pkg.stageBytes.at("vs").empty());
+    EXPECT_FALSE(pkg.stageBytes.at("fs").empty());
 }

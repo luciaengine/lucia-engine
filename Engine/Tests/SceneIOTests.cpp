@@ -4612,6 +4612,9 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     pt.RestirGi = false;
     pt.CheckerboardTracing = true;
     pt.HybridGBufferPrimary = false;
+    pt.WavefrontSorting = false;
+    pt.InternalResolutionScale = 0.70f;
+    pt.TemporalUpscale = false;
     w1.AddComponentImmediate(e, pt);
     ASSERT_TRUE(Scene::WriteSceneFile(w1, scenePath, Scene::SceneWriteOptions{}));
 
@@ -4634,6 +4637,9 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     EXPECT_FALSE(pt2->RestirGi);
     EXPECT_TRUE(pt2->CheckerboardTracing);
     EXPECT_FALSE(pt2->HybridGBufferPrimary);
+    EXPECT_FALSE(pt2->WavefrontSorting);
+    EXPECT_FLOAT_EQ(pt2->InternalResolutionScale, 0.70f);
+    EXPECT_FALSE(pt2->TemporalUpscale);
 }
 
 // A scene whose DebandEffect predates thresholdLsb (no such line) loads the
@@ -18004,5 +18010,19 @@ TEST(SceneIO, ExampleDemoScenesLoadAndWireFeatures)
         EXPECT_TRUE(nightWorld.GetComponent<Components::ContrastAdaptiveSharpenEffect>(post)->Enabled);
         EXPECT_TRUE(nightWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
         EXPECT_TRUE(nightWorld.GetComponent<Components::DDGIVolume>(ddgi)->ContactGIEnabled);
+    }
+
+    {
+        ECS::World lodWorld;
+        const auto res = ReadCommittedScene(lodWorld, repo / "Apps/Editor/Assets/Examples/Scenes/ClusterLODShowcaseDemo.scene", repo);
+        ASSERT_TRUE(res);
+        EXPECT_TRUE(res.Degradation.skips.empty());
+
+        const auto sky = FindByTag(lodWorld, "sky");
+        const auto post = FindByTag(lodWorld, "post");
+        const auto farArch = FindByTag(lodWorld, "far_arch_center");
+        ASSERT_TRUE(sky.IsValid() && post.IsValid() && farArch.IsValid());
+        EXPECT_TRUE(lodWorld.GetComponent<Components::VolumetricClouds>(post)->Enabled);
+        EXPECT_TRUE(lodWorld.GetComponent<Components::ScreenSpaceReflectionsEffect>(post)->Enabled);
     }
 }

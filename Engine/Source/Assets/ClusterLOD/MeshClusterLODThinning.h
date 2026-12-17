@@ -51,6 +51,6 @@ void SetAsideWideThinPieces(std::span<const uint32> mergedIndices, std::span<con
 /// enlarging survivors to preserve total surface area.
 ThinnedPieceResult ThinClusterPieces(std::span<const uint32> mergedIndices, std::span<const Vertex> vertices,
                                      std::span<const uint32> positions, const ThinPieceSet& set,
-                                     size_t targetTriangles);
+                                     size_t targetTriangles, float areaScale = 1.0f);
 
 } // namespace GameEngine::ClusterLODInternal

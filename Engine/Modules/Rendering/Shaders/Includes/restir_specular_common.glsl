@@ -22,6 +22,10 @@ struct RestirSpecularParamsData
     vec4 traceParams;
     vec4 reuseParams;
     uvec4 counts;
+    mat4 invViewProj;
+    mat4 prevInvViewProj;
+    vec4 prevCameraPosAndFlags;
+    vec4 depthFlags;
 };
 
 uint GE_SpecHash(uint v)

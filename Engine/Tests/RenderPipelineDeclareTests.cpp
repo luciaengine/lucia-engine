@@ -33,6 +33,8 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 #include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 #include "Engine/Rendering/Pipeline/DeviceTemporalUpscale.h"
+#include "Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.h"
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
@@ -47,6 +49,7 @@
 #include "Mathematics/HalfFloat.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "Engine/Rendering/FogSunLightingResolver.h"
+#include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Engine/Rendering/PathTracingService.h"
 #include "Engine/Rendering/RTShadowMaskService.h"
@@ -54,6 +57,9 @@
 #include "Engine/Rendering/ScreenSpaceShadows/ScreenSpaceShadowPasses.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 #include "ECSModules/Rendering/Systems/RenderExtractionSystem.h"
 #include "ECS/World.h"
 #include "ECS/ECSTemplates.h"
@@ -197,12 +203,16 @@
 #include "Engine/Rendering/WorldDrawTypes.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MeshPoolGroupPlan.h"
+#include "Engine/Rendering/StagingViewPool.h"
+#include "Engine/Rendering/ViewFinalize.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Assets/RenderPipelineAsset.h"
 #include "Assets/ModelAsset.h" // Mesh/Vertex — the tint-activation test registers a resident mesh
+#include "Rendering/Passes/MipChainPass.h"
 #include "Rendering/Passes/PixelPerfectUpscalePass.h"
 #include "Rendering/Passes/SRGBEncodePass.h"
 #include "Rendering/Passes/TonemapPass.h"
+#include "Rendering/Passes/ViewCompositePass.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Device.h"
@@ -19091,11 +19101,15 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithGaussianSplattingAsksForItsPipelin
     const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
     ASSERT_TRUE(active);
     RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
-    EXPECT_GE(active->HeldAtDeclare, 3u)
-        << "GaussianSplatting must ask for project, sort, and splat draw pipelines at declare";
+    EXPECT_GE(active->HeldAtDeclare, 5u)
+        << "GaussianSplatting must ask for project, radix sort, and splat draw pipelines at declare";
     EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.Project"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
-    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.Sort"), active->BuiltAtDeclare.end())
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.RadixHist"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.RadixScan"), active->BuiltAtDeclare.end())
+        << "the declare asked for: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GaussianSplat.RadixScatter"), active->BuiltAtDeclare.end())
         << "the declare asked for: " << Joined(active->BuiltAtDeclare);
     EXPECT_EQ(active->Blocking, 0u) << "GaussianSplatting record waited on a pipeline that was not asked for";
 }
@@ -19234,13 +19248,16 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithPathTracingAsksForItsComputePipeli
         FramePools pools(device.get());
         RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
 
-        auto runDeclare = [&frame, &rs, &instance, &held, &device, viewId](uint64_t frameIndex,
-                                                                           std::vector<std::string>& outBuilt)
+        auto runDeclare = [&frame, &rs, &instance, &held, &device, viewId](
+                              uint64_t frameIndex, const ResolvedPathTracingSettings* ptSettings,
+                              std::vector<std::string>& outBuilt)
         {
             frame.BeginFrame(frameIndex);
             const RenderGraph::RGTexture color = frame.ImportPersistentTexture("PT.Color", ColorTargetDesc());
             const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("PT.Depth", DepthTargetDesc());
             rs.BeginWorldDrawFrame();
+            if (ptSettings)
+                rs.SetWorldPathTracingSettings(0u, *ptSettings);
             rs.SchedulePathTracing(frame);
             const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
             const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
@@ -19258,17 +19275,16 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithPathTracingAsksForItsComputePipeli
         };
 
         std::vector<std::string> built;
-        EXPECT_EQ(runDeclare(0u, built), 0u);
+        EXPECT_EQ(runDeclare(0u, nullptr, built), 0u);
 
         ResolvedPathTracingSettings ptSettings{};
         ptSettings.Enabled = true;
         ptSettings.Denoise = true;
         ptSettings.DenoiseStrength = 0.5f;
         ptSettings.RadianceCache = true;
-        rs.SetWorldPathTracingSettings(0u, ptSettings);
 
         built.clear();
-        const size_t scheduledActive = runDeclare(1u, built);
+        const size_t scheduledActive = runDeclare(1u, &ptSettings, built);
         EXPECT_GE(scheduledActive, 4u);
         EXPECT_NE(std::ranges::find(built, "PathTracing.Trace"), built.end()) << Joined(built);
         EXPECT_NE(std::ranges::find(built, "PathTracing.Denoise"), built.end()) << Joined(built);
@@ -19563,6 +19579,459 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithWorldSpaceUIAsksForItsDrawPipeline
     EXPECT_GE(active->HeldAtDeclare, 1u)
         << "WorldSpaceUI must ask for its draw pipeline at declare when quads are active";
     EXPECT_EQ(active->Blocking, 0u) << "WorldSpaceUI record waited on a pipeline that was not asked for";
+}
+
+// Automated coverage guard: every registered runtime pipeline node that owns or delegates to
+// GPU pipelines overrides IRenderPipelineNode::RequestPipelinesAhead. Adding a new GPU node
+// without pre-warming breaks this contract immediately instead of silently regressing to
+// record-time stalls.
+TEST(RenderPipelineDeclareTests, EveryRegisteredGpuPipelineNodeOverridesRequestPipelinesAhead)
+{
+    RenderPipelineNodeRegistry registry;
+    Nodes::RegisterEngineNodeTypes(registry);
+    GameEngine::CBTTerrainECS::RegisterCBTPipelineNodes(registry);
+    GameEngine::Ocean::RegisterOceanPipelineNodes(registry);
+    GameEngine::TerrainECS::RegisterTerrainPipelineNodes(registry);
+    GameEngine::TerrainGrass::RegisterTerrainGrassPipelineNodes(registry);
+
+    std::vector<std::string> nonOverriding;
+    const std::vector<std::string> types = registry.GetRegisteredTypes();
+    EXPECT_GE(types.size(), 62u);
+    for (const std::string& type : types)
+    {
+        const RenderPipelineNodeTypeInfo* info = registry.Find(type);
+        ASSERT_NE(info, nullptr) << type;
+        if (!info->OverridesRequestPipelinesAhead)
+            nonOverriding.push_back(type);
+    }
+    std::ranges::sort(nonOverriding);
+
+    const std::vector<std::string> expectedCpuOrWorldDrawOnlyNodes = {
+        "ColorGradeParamsUpload",
+        "CpuTextureInput",
+        "DepthPrepass",
+        "HeightFogParamsUpload",
+        "LightUpload",
+        "SortedTransparent",
+        "TerrainUpload",
+        "TransmissiveRender",
+        "ViewParamsUpload",
+        "VolumetricCloudsParamsUpload",
+    };
+    EXPECT_EQ(nonOverriding, expectedCpuOrWorldDrawOnlyNodes);
+}
+
+// A live view running the shipped ForwardPlus.rendergraph asks ahead for all active pipelines
+// across declare so frame preparation never hits a blocking pipeline build.
+TEST(RenderPipelineDeclareTests, ShippedForwardPlusRendergraphPrewarmsAllActivePipelinesWithoutBlocking)
+{
+    const std::filesystem::path graphPath =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
+    std::ifstream stream(graphPath, std::ios::binary);
+    ASSERT_TRUE(stream.is_open()) << graphPath;
+    const std::string jsonText((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(jsonText.empty());
+
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        GameEngine::CBTTerrainECS::RegisterCBTPipelineNodes(registry);
+        GameEngine::Ocean::RegisterOceanPipelineNodes(registry);
+        GameEngine::TerrainECS::RegisterTerrainPipelineNodes(registry);
+        GameEngine::TerrainGrass::RegisterTerrainGrassPipelineNodes(registry);
+
+        RenderPipelineAsset asset(GUID::Null(), graphPath);
+        Vector<uint8> data(jsonText.begin(), jsonText.end());
+        ASSERT_TRUE(asset.LoadFromData(data));
+        RenderPipelineCompiler compiler;
+        RenderPipelineBlueprint bp = compiler.Compile(asset, registry);
+        ASSERT_FALSE(bp.HasErrors()) << "ForwardPlus.rendergraph failed to compile";
+
+        const CameraId camId = rs.Views().AllocateCamera("ShippedFPPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("ShippedFPPrewarmView", camId);
+        rs.Views().SetViewRenderLayerMask(viewId, GameEngine::Rendering::RenderLayerMask::Default());
+        rs.Views().SetViewWorldPaused(viewId, false);
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+        camera.viewProj = camera.proj;
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(camera), kTestCameraRanges);
+
+        auto& sky = rs.EnsureFeature<SkyRenderFeature>();
+        EXPECT_TRUE(sky.Initialize(device.get()));
+        sky.SetSettings(Rendering::SkySettings{}, Rendering::SkySunState{});
+
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(std::move(bp));
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+
+        TextureDesc colorDesc = ColorTargetDesc();
+        TextureDesc depthDesc = DepthTargetDesc();
+        TextureDesc resolveDesc = ColorTargetDesc();
+        resolveDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+
+        size_t totalRequested = 0;
+        uint32_t totalBlocking = 0;
+        for (uint64_t frameIndex = 0; frameIndex < 2; ++frameIndex)
+        {
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("SFP.Color", colorDesc);
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("SFP.Depth", depthDesc);
+            const RenderGraph::RGTexture resolve = frame.ImportPersistentTexture("SFP.Resolve", resolveDesc);
+            rs.BeginWorldDrawFrame();
+            ExtractedLight sun{};
+            sun.type = GameEngine::Components::LightType::Directional;
+            sun.castsLight = 1;
+            sun.castsShadows = 1;
+            sun.directionWS[1] = -1.0f;
+            sun.cascadeCount = 2;
+            rs.SubmitLight(0u, sun);
+            rs.FinalizeWorldLights(0u);
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, resolve}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(), rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            const std::set<std::string> warmComputeBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+            instance.Declare(frame, targets, views);
+            totalRequested += held.RunAll();
+            const uint32_t declareBlocking = held.TakeBlockingCount();
+            if (const RenderGraph::RGTexture finalOut = instance.GetOutputRG(viewId, "FinalColor"); finalOut.IsValid())
+                frame.MarkOutput(finalOut);
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            rs.Materials().FlushAsyncMaterialCompiles();
+            totalRequested += held.RunAll();
+            const uint32_t execBlocking = held.TakeBlockingCount();
+            const uint32_t frameBlocking = declareBlocking + execBlocking;
+            if (frameBlocking > 0u)
+            {
+                std::vector<std::string> warmDiff;
+                for (const std::string& n : HeldPipelineBuilds::WarmComputePipelineNames(*device))
+                    if (!warmComputeBefore.contains(n))
+                        warmDiff.push_back(n);
+                ADD_FAILURE() << "Frame " << frameIndex << " declareBlocking=" << declareBlocking
+                              << " execBlocking=" << execBlocking << " newWarmCompute=" << Joined(warmDiff);
+            }
+            totalBlocking += frameBlocking;
+        }
+        RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(totalBlocking));
+        EXPECT_GT(totalRequested, 0u);
+        EXPECT_EQ(totalBlocking, 0u) << "Shipped ForwardPlus.rendergraph had a blocking build not requested ahead";
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// A live view with LocalExposure enabled asks for Grid/Blur/Apply compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithLocalExposureAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Resources.push_back(
+        {"ExposureHistory",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":16},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"HDRLocalExposure",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back(
+        {"LocalExposure", "LocalExposure",
+         R"({"id":"LocalExposure","type":"LocalExposure","input":"View.Color","exposureBuffer":"ExposureHistory","output":"HDRLocalExposure"})"});
+    setup.OutputRefs.push_back("HDRLocalExposure");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    PostProcessSettings pp{};
+    pp.LocalExposureHighlightContrast = 0.5f;
+    pp.LocalExposureShadowContrast = 0.5f;
+    ASSERT_TRUE(pp.IsLocalExposureActive());
+    setup.PostProcess = pp;
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 3u) << "LocalExposure must ask for Grid/Blur/Apply at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "LocalExposure record waited on a pipeline that was not asked for";
+}
+
+// A live view with AdaptiveVoxelOit enabled asks for Bounds/Accumulate/Resolve compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithAdaptiveVoxelOitAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    const auto prevMode = Rendering::Passes::GetTransparencyMode();
+    Rendering::Passes::SetTransparencyMode(Rendering::Passes::TransparencyMode::Sorted);
+
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"AvboitFragments",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":256},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"HDROit",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back(
+        {"AdaptiveVoxelOit", "AdaptiveVoxelOit",
+         R"({"id":"AdaptiveVoxelOit","type":"AdaptiveVoxelOit","input":"View.Color","depth":"View.Depth","fragments":"AvboitFragments","output":"HDROit"})"});
+    setup.OutputRefs.push_back("HDROit");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+    {
+        Rendering::Passes::SetTransparencyMode(prevMode);
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    Rendering::Passes::SetTransparencyMode(Rendering::Passes::TransparencyMode::AdaptiveVoxelOit);
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    Rendering::Passes::SetTransparencyMode(prevMode);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 3u) << "AdaptiveVoxelOit must ask for Bounds/Accumulate/Resolve at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "AdaptiveVoxelOit record waited on a pipeline that was not asked for";
+}
+
+// A live view with ClusterLODVisPipeline asks for Cull, RasterSW/HW, and MaterialShade compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithClusterLODVisPipelineAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    for (const char* bufName : {"ClusterLODView", "ClusterLODInstances", "ClusterLODClusters",
+                                "ClusterLODCandidates", "ClusterLODVertices", "ClusterLODIndices",
+                                "ClusterLODMaterials"})
+    {
+        setup.Resources.push_back(
+            {bufName,
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage","uniform"],"size":{"bytes":256},"zeroOnCreate":true})"});
+    }
+    setup.Resources.push_back(
+        {"ClusterLODShadedColor",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back(
+        {"ClusterLODVisPipeline", "ClusterLODVisPipeline",
+         R"({"id":"ClusterLODVisPipeline","type":"ClusterLODVisPipeline","viewBuffer":"ClusterLODView","instances":"ClusterLODInstances","clusters":"ClusterLODClusters","candidates":"ClusterLODCandidates","vertices":"ClusterLODVertices","indices":"ClusterLODIndices","materials":"ClusterLODMaterials","output":"ClusterLODShadedColor"})"});
+    setup.OutputRefs.push_back("ClusterLODShadedColor");
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    if (!active)
+        GTEST_SKIP() << "No Vulkan device available";
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 5u)
+        << "ClusterLODVisPipeline must ask for Cull, RasterSW, RasterHW, Classify, and Shade at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "ClusterLODVisPipeline record waited on a pipeline that was not asked for";
+}
+
+// A live view with RestirDirectLighting, WorldRadianceCache, RestirSpecularGI, and SpatiotemporalDenoiser enabled
+// asks for all next-gen lighting/GI/denoiser compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithNextGenLightingAndGiNodesAsksForAllComputePipelinesBeforeTheirFirstRecord)
+{
+    const auto prevDl = Rendering::Passes::GetDirectLightingMode();
+    const auto prevGi = Rendering::Passes::GetGiMode();
+    const auto prevSpec = Rendering::Passes::GetSpecularGiMode();
+    const auto prevDen = Rendering::Passes::GetDenoiserMode();
+    Rendering::Passes::SetDirectLightingMode(Rendering::Passes::DirectLightingMode::Clustered);
+    Rendering::Passes::SetGiMode(Rendering::Passes::GiMode::DDGI);
+    Rendering::Passes::SetSpecularGiMode(Rendering::Passes::SpecularGiMode::SSSR);
+    Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::Off);
+
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"LightBuffer",
+         R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage"],"size":{"bytes":256},"zeroOnCreate":true})"});
+    setup.Resources.push_back(
+        {"GBufferNormal",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    for (const char* texName : {"ReSTIRDirectLight", "IndirectGI", "SpecularGI", "DenoisedRadiance"})
+    {
+        setup.Resources.push_back(
+            {texName,
+             R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    }
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"RestirDirectLighting", "RestirDirectLighting",
+         R"({"id":"RestirDirectLighting","type":"RestirDirectLighting","passthrough":"View.Color","worldPos":"View.DepthResolved","normalRoughness":"GBufferNormal","albedoMetallic":"View.Color","lightBuffer":"LightBuffer","output":"ReSTIRDirectLight"})"});
+    setup.Passes.push_back(
+        {"WorldRadianceCache", "WorldRadianceCache",
+         R"({"id":"WorldRadianceCache","type":"WorldRadianceCache","worldPos":"View.DepthResolved","worldNormal":"GBufferNormal","albedoMetallic":"View.Color","directLight":"ReSTIRDirectLight","sceneColor":"ReSTIRDirectLight","output":"IndirectGI"})"});
+    setup.Passes.push_back(
+        {"RestirSpecularGI", "RestirSpecularGI",
+         R"({"id":"RestirSpecularGI","type":"RestirSpecularGI","worldPos":"View.DepthResolved","normalRoughness":"GBufferNormal","albedoMetallic":"View.Color","sceneColor":"IndirectGI","output":"SpecularGI"})"});
+    setup.Passes.push_back(
+        {"SpatiotemporalDenoiser", "SpatiotemporalDenoiser",
+         R"({"id":"SpatiotemporalDenoiser","type":"SpatiotemporalDenoiser","input":"SpecularGI","worldPos":"View.DepthResolved","normalRoughness":"GBufferNormal","output":"DenoisedRadiance"})"});
+    setup.OutputRefs.push_back("DenoisedRadiance");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+    {
+        Rendering::Passes::SetDirectLightingMode(prevDl);
+        Rendering::Passes::SetGiMode(prevGi);
+        Rendering::Passes::SetSpecularGiMode(prevSpec);
+        Rendering::Passes::SetDenoiserMode(prevDen);
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+    // DepthResolve asks for 1 compute pipeline even when next-gen modes are off.
+    EXPECT_EQ(off->HeldAtDeclare, 1u);
+
+    Rendering::Passes::SetDirectLightingMode(Rendering::Passes::DirectLightingMode::RestirDI);
+    Rendering::Passes::SetGiMode(Rendering::Passes::GiMode::WorldRadianceCache);
+    Rendering::Passes::SetSpecularGiMode(Rendering::Passes::SpecularGiMode::RestirSpecularGI);
+    Rendering::Passes::SetDenoiserMode(Rendering::Passes::DenoiserMode::SpatiotemporalSVGF);
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    Rendering::Passes::SetDirectLightingMode(prevDl);
+    Rendering::Passes::SetGiMode(prevGi);
+    Rendering::Passes::SetSpecularGiMode(prevSpec);
+    Rendering::Passes::SetDenoiserMode(prevDen);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    // DepthResolve (1) + ReSTIR DI (4: Initial, Spatial, Resolve, Denoise) + WRC (4) + ReSTIR SpecGI (3) + SVGF (2) = 14.
+    EXPECT_GE(active->HeldAtDeclare, 14u) << "built at declare: " << Joined(active->BuiltAtDeclare);
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "ReSTIR_DI_Initial"), active->BuiltAtDeclare.end());
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "GI_HashGrid_Inject"), active->BuiltAtDeclare.end());
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "ReSTIRSpec_Trace"), active->BuiltAtDeclare.end());
+    EXPECT_NE(std::ranges::find(active->BuiltAtDeclare, "SVGF_Temporal"), active->BuiltAtDeclare.end());
+    EXPECT_EQ(active->Blocking, 0u) << "Next-gen lighting/GI/denoiser record waited on a pipeline that was not asked for";
+}
+
+// A live view with SubsurfaceScattering active asks for its separable blur compute pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithSubsurfaceScatteringAsksForItsComputePipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.SetDefaultCamera = true;
+    setup.Resources.push_back(
+        {"HDRSubsurface",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"SubsurfaceScattering", "SubsurfaceScattering",
+         R"({"id":"SubsurfaceScattering","type":"SubsurfaceScattering","input":"View.Color","depth":"View.DepthResolved","output":"HDRSubsurface"})"});
+    setup.OutputRefs.push_back("HDRSubsurface");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+        GTEST_SKIP() << "No Vulkan device available";
+    // DepthResolve asks for 1 compute pipeline even when SubsurfaceScattering is off.
+    EXPECT_EQ(off->HeldAtDeclare, 1u);
+
+    PostProcessSettings pp{};
+    pp.SubsurfaceScatterScale = 1.0f;
+    ASSERT_TRUE(pp.IsSubsurfaceScatteringActive());
+    setup.PostProcess = pp;
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 2u) << "DepthResolve + SubsurfaceScattering must ask for compute pipelines at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "SubsurfaceScattering record waited on a pipeline that was not asked for";
+}
+
+// A live view with TemporalSuperResolution asks for Resolve and RCAS compute pipelines during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithTemporalSuperResolutionAsksForItsComputePipelinesBeforeTheirFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Resources.push_back(
+        {"UpscaledColor",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource","unorderedAccess"]})"});
+    setup.Passes.push_back({"DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"});
+    setup.Passes.push_back(
+        {"TemporalSuperResolution", "TemporalSuperResolution",
+         R"({"id":"TemporalSuperResolution","type":"TemporalSuperResolution","input":"View.Color","depth":"View.DepthResolved","output":"UpscaledColor","enableRcas":true,"sharpness":0.35})"});
+    setup.OutputRefs.push_back("UpscaledColor");
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    if (!active)
+        GTEST_SKIP() << "No Vulkan device available";
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 2u) << "TemporalSuperResolution must ask for Resolve and RCAS at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "TemporalSuperResolution record waited on a pipeline that was not asked for";
+}
+
+// A live view with VariableRateShading active asks for its classification compute pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithVariableRateShadingAsksForItsComputePipelineBeforeItsFirstRecord)
+{
+    const auto prevVrs = Rendering::Passes::GetVrsMode();
+    Rendering::Passes::SetVrsMode(Rendering::Passes::VrsMode::Off);
+
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Passes.push_back(
+        {"VariableRateShading", "VariableRateShading",
+         R"({"id":"VariableRateShading","type":"VariableRateShading","input":"View.Color","output":"View.VRSRateImage"})"});
+    setup.OutputRefs.push_back("View.VRSRateImage");
+
+    const std::optional<PausedViewBuilds> off = RunPausedNodeView(setup);
+    if (!off)
+    {
+        Rendering::Passes::SetVrsMode(prevVrs);
+        GTEST_SKIP() << "No Vulkan device available";
+    }
+    EXPECT_EQ(off->HeldAtDeclare, 0u);
+
+    Rendering::Passes::SetVrsMode(Rendering::Passes::VrsMode::Adaptive);
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    Rendering::Passes::SetVrsMode(prevVrs);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u) << "VariableRateShading must ask for its compute pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "VariableRateShading record waited on a pipeline that was not asked for";
+}
+
+// A live view with an active pixel-perfect crossing asks for the PixelPerfectUpscale graphics pipeline during declare.
+TEST(RenderPipelineDeclareTests, ALiveViewWithPixelPerfectUpscaleAsksForItsDrawPipelineBeforeItsFirstRecord)
+{
+    PausedNodeViewSetup setup;
+    setup.LiveFromBoot = true;
+    setup.Width = 34u;
+    setup.Height = 34u;
+    setup.Resources.push_back(
+        {"HDRPixelPerfect",
+         R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"basis":"output"},"usage":["renderTarget","shaderResource"]})"});
+    setup.Passes.push_back(
+        {"PixelPerfectUpscale", "PixelPerfectUpscale",
+         R"({"id":"PixelPerfectUpscale","type":"PixelPerfectUpscale","input":"View.Color","output":"HDRPixelPerfect"})"});
+    setup.OutputRefs.push_back("HDRPixelPerfect");
+    setup.OutputRefs.push_back("View.Resolve");
+
+    const std::optional<PausedViewBuilds> inactive = RunPausedNodeView(setup);
+    if (!inactive)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_EQ(inactive->HeldAtDeclare, 0u);
+
+    setup.ConfigureBeforeDeclare =
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId viewId, CameraId)
+    {
+        PixelPerfectViewState pp{};
+        pp.Active = true;
+        pp.ReferenceWidth = 32u;
+        pp.ReferenceHeight = 32u;
+        pp.PaddedWidth = 34u;
+        pp.PaddedHeight = 34u;
+        pp.DisplayWidth = 64u;
+        pp.DisplayHeight = 64u;
+        pp.Zoom = 2u;
+        rs.Views().SetViewPixelPerfect(viewId, pp);
+    };
+
+    const std::optional<PausedViewBuilds> active = RunPausedNodeView(setup);
+    ASSERT_TRUE(active);
+    RecordProperty("BlockingBuildsNotAskedAhead", static_cast<int>(active->Blocking));
+    EXPECT_GE(active->HeldAtDeclare, 1u) << "PixelPerfectUpscale must ask for its draw pipeline at declare";
+    EXPECT_EQ(active->Blocking, 0u) << "PixelPerfectUpscale record waited on a pipeline that was not asked for";
 }
 
 // A live sky view with its height fog on: the declare asks for the draw variant that the record picks,
@@ -40077,6 +40546,8 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         ptComp.RestirGi = false;
         ptComp.CheckerboardTracing = true;
         ptComp.HybridGBufferPrimary = false;
+        ptComp.InternalResolutionScale = 0.72f;
+        ptComp.TemporalUpscale = false;
         world.AddComponentImmediate(volEnt, ptComp);
 
         Engine::Renderer::PostProcessExtractedVolume extracted{};
@@ -40093,6 +40564,8 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         EXPECT_TRUE(extracted.PathTracing.Denoise);
         EXPECT_FLOAT_EQ(extracted.PathTracing.DenoiseStrength, 1.35f);
         EXPECT_EQ(extracted.PathTracing.DenoiseIterations, 4);
+        EXPECT_FLOAT_EQ(extracted.PathTracing.InternalResolutionScale, 0.72f);
+        EXPECT_FALSE(extracted.PathTracing.TemporalUpscale);
         EXPECT_FALSE(extracted.PathTracing.RadianceCache);
         EXPECT_FALSE(extracted.PathTracing.RestirGi);
         EXPECT_TRUE(extracted.PathTracing.CheckerboardTracing);
@@ -41182,7 +41655,7 @@ TEST(RenderPipelineDeclareTests, SubsurfaceScatteringDiffusesRedWiderThanBlueAnd
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -41377,7 +41850,7 @@ TEST(RenderPipelineDeclareTests, AvboitOrderIndependentCompositeMatchesSortedRef
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -41692,7 +42165,7 @@ TEST(RenderPipelineDeclareTests, RestirDiConvergesToManyLightGroundTruthAndReduc
                         builder.Read(out.DirectLighting, RenderGraph::RGTextureRead::CopySrc);
                         builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
                     },
-                    [tex = out.DirectLighting, rgReadback](RenderGraph::RGContext& ctx)
+                    [tex = out.DirectLighting, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
                     {
                         if (!ctx.Cmd)
                             return;
@@ -44588,7 +45061,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
                 TextureDesc hdrDesc = ColorTargetDesc();
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
-                                                      TextureUsage::UnorderedAccess);
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
                 const auto srcHdr = frame.ImportPersistentTexture("PTRestir.SrcHdr", hdrDesc);
                 const auto dstHdr = frame.ImportPersistentTexture("PTRestir.DstHdr", hdrDesc);
                 frame.AddPass(
@@ -46583,6 +47056,466 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisShadeBindlessTexturesSelectMipViaA
     f.Down();
 }
 
+TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineMeshShaderPathProducesVisBufferAndRadiance)
+{
+    using namespace GameEngine::Engine::Renderer;
+    using namespace GameEngine::Rendering;
+
+    DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = GraphicsAPI::Metal;
+    std::unique_ptr<IDevice> metalDevice = DeviceFactory::CreateDevice(metalDesc);
+    if (!metalDevice || !metalDevice->Initialize(metalDesc) || metalDevice->GetAPI() != GraphicsAPI::Metal ||
+        !metalDevice->GetCapabilities().supportsMeshShaders)
+    {
+        GTEST_SKIP() << "Metal mesh shader device unavailable";
+    }
+
+    auto* device = metalDevice.get();
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device));
+    {
+        constexpr uint32_t kWidth = 64u;
+        constexpr uint32_t kHeight = 64u;
+        constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
+        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+
+        ClusterLODCullViewGPU view{};
+        view.viewProj[0] = 1.0f;
+        view.viewProj[5] = 1.0f;
+        view.viewProj[10] = 1.0f;
+        view.viewProj[15] = 1.0f;
+        const std::vector<Mathematics::Vector4> planes = {
+            { 1.0f,  0.0f,  0.0f, 10.0f},
+            {-1.0f,  0.0f,  0.0f, 10.0f},
+            { 0.0f,  1.0f,  0.0f, 10.0f},
+            { 0.0f, -1.0f,  0.0f, 10.0f},
+            { 0.0f,  0.0f,  1.0f, 10.0f},
+            { 0.0f,  0.0f, -1.0f, 10.0f},
+        };
+        for (size_t i = 0; i < 6; ++i)
+        {
+            view.frustumPlanes[i][0] = planes[i].x;
+            view.frustumPlanes[i][1] = planes[i].y;
+            view.frustumPlanes[i][2] = planes[i].z;
+            view.frustumPlanes[i][3] = planes[i].w;
+        }
+        view.cameraPosAndNear[2] = -2.0f;
+        view.cameraPosAndNear[3] = 0.1f;
+        view.viewportAndError[0] = static_cast<float>(kWidth);
+        view.viewportAndError[1] = static_cast<float>(kHeight);
+        view.viewportAndError[2] = 100.0f;
+        view.viewportAndError[3] = 32.0f;
+        view.candidateAndHzb[0] = 1u;
+        view.candidateAndHzb[3] = 1u;
+        view.extraParams[0] = 0.0f; // route all visible clusters to HW path
+
+        std::vector<ClusterLODInstanceGPU> instances(1);
+        instances[0].boundsScaleFlags[1] = 1.0f;
+
+        std::vector<ClusterLODClusterGPU> clusters(1);
+        clusters[0].boundSphere[2] = 0.5f;
+        clusters[0].boundSphere[3] = 0.25f;
+        clusters[0].geomRange[1] = 4u;
+        clusters[0].geomRange[3] = 2u;
+        clusters[0].lodErrorAndFlags[1] = 1.0e9f;
+
+        std::vector<ClusterLODVertexGPU> vertices(4);
+        auto setV = [&](size_t idx, float x, float y, float z, float u, float v)
+        {
+            vertices[idx].posU[0] = x;
+            vertices[idx].posU[1] = y;
+            vertices[idx].posU[2] = z;
+            vertices[idx].posU[3] = u;
+            vertices[idx].normalV[2] = -1.0f;
+            vertices[idx].normalV[3] = v;
+        };
+        setV(0u, -0.5f, -0.5f, 0.5f, 0.0f, 0.0f);
+        setV(1u,  0.5f, -0.5f, 0.5f, 1.0f, 0.0f);
+        setV(2u,  0.5f,  0.5f, 0.5f, 1.0f, 1.0f);
+        setV(3u, -0.5f,  0.5f, 0.5f, 0.0f, 1.0f);
+
+        const std::vector<uint32_t> indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        std::vector<ClusterLODVisibleClusterGPU> candidates(1);
+        candidates[0].instanceIndex = 0u;
+        candidates[0].clusterIndex = 0u;
+        candidates[0].reserved = 0u;
+
+        std::vector<ClusterLODVisMaterialGPU> materials(1);
+        materials[0].BaseColorAndAlpha = Mathematics::Vector4(0.9f, 0.35f, 0.15f, 1.0f);
+        materials[0].EmissiveAndRoughness[3] = 0.5f;
+
+        auto makeBuf = [&](BufferUsage usage, size_t bytes, const void* data, const char* name)
+        {
+            BufferDesc bd{};
+            bd.size = bytes;
+            bd.usage = static_cast<uint32_t>(usage) | static_cast<uint32_t>(BufferUsage::TransferDst);
+            bd.memoryUsage = BufferMemoryUsage::Upload;
+            bd.debugName = name;
+            const BufferHandle h = device->CreateBuffer(bd);
+            if (h.IsValid() && data != nullptr)
+                device->UpdateBuffer(h, 0u, bytes, data);
+            return h;
+        };
+
+        const BufferHandle viewBuf = makeBuf(BufferUsage::Uniform, sizeof(view), &view, "CLODMesh.View");
+        const BufferHandle instBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODInstanceGPU), instances.data(), "CLODMesh.Inst");
+        const BufferHandle clusBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODClusterGPU), clusters.data(), "CLODMesh.Clus");
+        const BufferHandle candBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODVisibleClusterGPU), candidates.data(), "CLODMesh.Cand");
+        const BufferHandle vtxBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODVertexGPU) * vertices.size(), vertices.data(), "CLODMesh.Vtx");
+        const BufferHandle idxBuf = makeBuf(BufferUsage::Storage, sizeof(uint32_t) * indices.size(), indices.data(), "CLODMesh.Idx");
+        const BufferHandle matBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODVisMaterialGPU), materials.data(), "CLODMesh.Mat");
+
+        BufferDesc rbDesc{};
+        rbDesc.size = kReadbackBytes;
+        rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+        rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+        const BufferHandle colorRb = device->CreateBuffer(rbDesc);
+
+        BufferDesc visRbDesc{};
+        visRbDesc.size = kVisBytes;
+        visRbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+        visRbDesc.memoryUsage = BufferMemoryUsage::Readback;
+        const BufferHandle visRb = device->CreateBuffer(visRbDesc);
+
+        auto runOnce = [&](bool preferMeshShaders, bool& outUsedMesh, Mathematics::Vector4& outCenterColor,
+                           uint32_t& outCenterVisId)
+        {
+            ClusterLODVisPipelineFeature pipeFeature;
+            ClusterLODVisPipelineInputs inputs{};
+            inputs.Width = kWidth;
+            inputs.Height = kHeight;
+            inputs.CandidateCount = 1u;
+            inputs.VisibleCapacity = 32u;
+            inputs.MaterialCount = 1u;
+            inputs.PreferMeshShaders = preferMeshShaders;
+            inputs.Params.SunDirectionAndIntensity = Mathematics::Vector4(0.0f, 0.0f, -1.0f, 3.0f);
+            inputs.ViewBufferBytes = sizeof(view);
+            inputs.InstancesBytes = sizeof(ClusterLODInstanceGPU);
+            inputs.ClustersBytes = sizeof(ClusterLODClusterGPU);
+            inputs.CandidatesBytes = sizeof(ClusterLODVisibleClusterGPU);
+            inputs.VerticesBytes = sizeof(ClusterLODVertexGPU) * vertices.size();
+            inputs.IndicesBytes = sizeof(uint32_t) * indices.size();
+            inputs.MaterialsBytes = sizeof(ClusterLODVisMaterialGPU);
+            inputs.BindlessSet = rs.Textures().BindlessTextureSet();
+
+            FramePools pools(device);
+            RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(0);
+            inputs.ViewBuffer = frame.ImportExternalBuffer("CLODMesh.View", viewBuf, inputs.ViewBufferBytes);
+            inputs.InstancesBuffer = frame.ImportExternalBuffer("CLODMesh.Inst", instBuf, inputs.InstancesBytes);
+            inputs.ClustersBuffer = frame.ImportExternalBuffer("CLODMesh.Clus", clusBuf, inputs.ClustersBytes);
+            inputs.CandidatesBuffer = frame.ImportExternalBuffer("CLODMesh.Cand", candBuf, inputs.CandidatesBytes);
+            inputs.VerticesBuffer = frame.ImportExternalBuffer("CLODMesh.Vtx", vtxBuf, inputs.VerticesBytes);
+            inputs.IndicesBuffer = frame.ImportExternalBuffer("CLODMesh.Idx", idxBuf, inputs.IndicesBytes);
+            inputs.MaterialsBuffer = frame.ImportExternalBuffer("CLODMesh.Mat", matBuf, inputs.MaterialsBytes);
+
+            const ClusterLODVisPipelineOutputs pipeOut = pipeFeature.DeclarePasses(frame, *device, inputs);
+            ASSERT_TRUE(pipeOut.ShadedColor.IsValid() && pipeOut.VisBuffer.IsValid());
+            outUsedMesh = pipeOut.UsedMeshShaderHwPath;
+
+            const RenderGraph::RGBuffer rgColorRb = frame.ImportExternalBuffer("CLODMesh.ColorRb", colorRb, kReadbackBytes);
+            const RenderGraph::RGBuffer rgVisRb = frame.ImportExternalBuffer("CLODMesh.VisRb", visRb, kVisBytes);
+            frame.AddPass(
+                "CLODMesh.CopyReadback", PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& b)
+                {
+                    b.Read(pipeOut.ShadedColor, RenderGraph::RGTextureRead::CopySrc);
+                    b.Read(pipeOut.VisBuffer, RenderGraph::RGBufferRead::CopySrc);
+                    b.Write(rgColorRb, RenderGraph::RGBufferWrite::CopyDst);
+                    b.Write(rgVisRb, RenderGraph::RGBufferWrite::CopyDst);
+                    b.PreventCulling();
+                },
+                [cTex = pipeOut.ShadedColor, vBuf = pipeOut.VisBuffer, rgColorRb, rgVisRb](RenderGraph::RGContext& ctx)
+                {
+                    if (!ctx.Cmd)
+                        return;
+                    ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(cTex), ctx.GetBuffer(rgColorRb), kWidth, kHeight);
+                    ctx.Cmd->CopyBuffer(ctx.GetBuffer(vBuf), ctx.GetBuffer(rgVisRb), kVisBytes, 0u, 0u);
+                });
+            frame.MarkOutput(pipeOut.ShadedColor);
+            frame.Execute();
+            device->WaitForIdle();
+
+            const auto* colorBytes = static_cast<const uint8_t*>(device->MapBuffer(colorRb));
+            const auto* visPtr = static_cast<const uint32_t*>(device->MapBuffer(visRb));
+            ASSERT_NE(colorBytes, nullptr);
+            ASSERT_NE(visPtr, nullptr);
+            const size_t px = 32u * kWidth + 32u;
+            uint16_t h[4] = {};
+            std::memcpy(h, colorBytes + px * 8u, sizeof(h));
+            outCenterColor = Mathematics::Vector4(
+                Mathematics::HalfToFloat(h[0]),
+                Mathematics::HalfToFloat(h[1]),
+                Mathematics::HalfToFloat(h[2]),
+                Mathematics::HalfToFloat(h[3]));
+            outCenterVisId = visPtr[kWidth * kHeight + px];
+            device->UnmapBuffer(colorRb);
+            device->UnmapBuffer(visRb);
+        };
+
+        bool usedMeshTrue = false;
+        bool usedMeshFalse = true;
+        Mathematics::Vector4 meshColor{};
+        Mathematics::Vector4 computeColor{};
+        uint32_t meshVisId = 0u;
+        uint32_t computeVisId = 0u;
+
+        runOnce(true, usedMeshTrue, meshColor, meshVisId);
+        runOnce(false, usedMeshFalse, computeColor, computeVisId);
+
+        EXPECT_TRUE(usedMeshTrue);
+        EXPECT_FALSE(usedMeshFalse);
+        EXPECT_NE(meshVisId, 0u);
+        EXPECT_NE(computeVisId, 0u);
+        EXPECT_GT(meshColor.x, 0.1f);
+        EXPECT_NEAR(meshColor.x, computeColor.x, 0.15f);
+        EXPECT_NEAR(meshColor.y, computeColor.y, 0.15f);
+
+        device->DestroyBuffer(colorRb);
+        device->DestroyBuffer(visRb);
+        device->DestroyBuffer(viewBuf);
+        device->DestroyBuffer(instBuf);
+        device->DestroyBuffer(clusBuf);
+        device->DestroyBuffer(candBuf);
+        device->DestroyBuffer(vtxBuf);
+        device->DestroyBuffer(idxBuf);
+        device->DestroyBuffer(matBuf);
+    }
+    rs.Shutdown();
+    metalDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineTwoPassHzbCullsAndRecovers)
+{
+    using namespace GameEngine::Engine::Renderer;
+    using namespace GameEngine::Rendering;
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan/Metal headless device available";
+
+    auto* device = f.Device;
+    {
+        constexpr uint32_t kWidth = 64u;
+        constexpr uint32_t kHeight = 64u;
+        constexpr uint32_t kHzbDim = 16u;
+        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+
+        ClusterLODCullViewGPU view{};
+        view.viewProj[0] = 1.0f;
+        view.viewProj[5] = 1.0f;
+        view.viewProj[10] = 1.0f;
+        view.viewProj[15] = 1.0f;
+        const std::vector<Mathematics::Vector4> planes = {
+            { 1.0f,  0.0f,  0.0f, 10.0f},
+            {-1.0f,  0.0f,  0.0f, 10.0f},
+            { 0.0f,  1.0f,  0.0f, 10.0f},
+            { 0.0f, -1.0f,  0.0f, 10.0f},
+            { 0.0f,  0.0f,  1.0f, 10.0f},
+            { 0.0f,  0.0f, -1.0f, 10.0f},
+        };
+        for (size_t i = 0; i < 6; ++i)
+        {
+            view.frustumPlanes[i][0] = planes[i].x;
+            view.frustumPlanes[i][1] = planes[i].y;
+            view.frustumPlanes[i][2] = planes[i].z;
+            view.frustumPlanes[i][3] = planes[i].w;
+        }
+        view.cameraPosAndNear[2] = -2.0f;
+        view.cameraPosAndNear[3] = 0.1f;
+        view.viewportAndError[0] = static_cast<float>(kWidth);
+        view.viewportAndError[1] = static_cast<float>(kHeight);
+        view.viewportAndError[2] = 100.0f;
+        view.viewportAndError[3] = 32.0f;
+        view.candidateAndHzb[0] = 1u;
+        view.candidateAndHzb[2] = 1u;
+        view.candidateAndHzb[3] = 1u;
+        view.extraParams[0] = 0.0f;
+
+        std::vector<ClusterLODInstanceGPU> instances(1);
+        instances[0].boundsScaleFlags[1] = 1.0f;
+
+        std::vector<ClusterLODClusterGPU> clusters(1);
+        clusters[0].boundSphere[2] = 0.5f;
+        clusters[0].boundSphere[3] = 0.25f;
+        clusters[0].geomRange[1] = 4u;
+        clusters[0].geomRange[3] = 2u;
+        clusters[0].lodErrorAndFlags[1] = 1.0e9f;
+
+        std::vector<ClusterLODVertexGPU> vertices(4);
+        auto setV = [&](size_t idx, float x, float y, float z)
+        {
+            vertices[idx].posU[0] = x;
+            vertices[idx].posU[1] = y;
+            vertices[idx].posU[2] = z;
+            vertices[idx].normalV[2] = -1.0f;
+        };
+        setV(0u, -0.5f, -0.5f, 0.5f);
+        setV(1u,  0.5f, -0.5f, 0.5f);
+        setV(2u,  0.5f,  0.5f, 0.5f);
+        setV(3u, -0.5f,  0.5f, 0.5f);
+
+        const std::vector<uint32_t> indices = {0u, 1u, 2u, 0u, 2u, 3u};
+        std::vector<ClusterLODVisibleClusterGPU> candidates(1);
+        std::vector<ClusterLODVisMaterialGPU> materials(1);
+
+        auto makeBuf = [&](BufferUsage usage, size_t bytes, const void* data, const char* name)
+        {
+            BufferDesc bd{};
+            bd.size = bytes;
+            bd.usage = static_cast<uint32_t>(usage) | static_cast<uint32_t>(BufferUsage::TransferDst);
+            bd.memoryUsage = BufferMemoryUsage::Upload;
+            bd.debugName = name;
+            const BufferHandle h = device->CreateBuffer(bd);
+            if (h.IsValid() && data != nullptr)
+                device->UpdateBuffer(h, 0u, bytes, data);
+            return h;
+        };
+
+        const BufferHandle viewBuf = makeBuf(BufferUsage::Uniform, sizeof(view), &view, "CLODHzb.View");
+        const BufferHandle instBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODInstanceGPU), instances.data(), "CLODHzb.Inst");
+        const BufferHandle clusBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODClusterGPU), clusters.data(), "CLODHzb.Clus");
+        const BufferHandle candBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODVisibleClusterGPU), candidates.data(), "CLODHzb.Cand");
+        const BufferHandle vtxBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODVertexGPU) * vertices.size(), vertices.data(), "CLODHzb.Vtx");
+        const BufferHandle idxBuf = makeBuf(BufferUsage::Storage, sizeof(uint32_t) * indices.size(), indices.data(), "CLODHzb.Idx");
+        const BufferHandle matBuf = makeBuf(BufferUsage::Storage, sizeof(ClusterLODVisMaterialGPU), materials.data(), "CLODHzb.Mat");
+
+        auto makeHzbTex = [&](float fillDepth, const char* name)
+        {
+            TextureDesc td{};
+            td.width = kHzbDim;
+            td.height = kHzbDim;
+            td.mipLevels = 1u;
+            td.arrayLayers = 1u;
+            td.sampleCount = 1u;
+            td.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+            td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+            td.debugName = name;
+            const TextureHandle tex = device->CreateTexture(td);
+            std::vector<float> px(kHzbDim * kHzbDim, fillDepth);
+            UploadTexture2D(device, tex, px.data(), kHzbDim, kHzbDim, kHzbDim * sizeof(float), name);
+            return tex;
+        };
+
+        const TextureHandle nearOccluderHzb = makeHzbTex(0.95f, "CLODHzb.NearOccluder");
+        const TextureHandle clearHzb = makeHzbTex(0.0f, "CLODHzb.Clear");
+
+        BufferDesc rbDesc{};
+        rbDesc.size = sizeof(ClusterLODOcclusionStatsGPU);
+        rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+        rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+        const BufferHandle statsRb = device->CreateBuffer(rbDesc);
+
+        BufferDesc visRbDesc{};
+        visRbDesc.size = kVisBytes;
+        visRbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+        visRbDesc.memoryUsage = BufferMemoryUsage::Readback;
+        const BufferHandle visRb = device->CreateBuffer(visRbDesc);
+
+        auto runHzb = [&](TextureHandle p1Hzb, TextureHandle p2Hzb, ClusterLODOcclusionStatsGPU& outStats,
+                          uint32_t& outCenterVisId)
+        {
+            ClusterLODVisPipelineFeature pipeFeature;
+            ClusterLODVisPipelineInputs inputs{};
+            inputs.Width = kWidth;
+            inputs.Height = kHeight;
+            inputs.CandidateCount = 1u;
+            inputs.VisibleCapacity = 32u;
+            inputs.MaterialCount = 1u;
+            inputs.HzbMipCount = 1u;
+            inputs.EnableTwoPassHzbOcclusion = true;
+            inputs.PreferMeshShaders = true;
+            inputs.ViewBufferBytes = sizeof(view);
+            inputs.InstancesBytes = sizeof(ClusterLODInstanceGPU);
+            inputs.ClustersBytes = sizeof(ClusterLODClusterGPU);
+            inputs.CandidatesBytes = sizeof(ClusterLODVisibleClusterGPU);
+            inputs.VerticesBytes = sizeof(ClusterLODVertexGPU) * vertices.size();
+            inputs.IndicesBytes = sizeof(uint32_t) * indices.size();
+            inputs.MaterialsBytes = sizeof(ClusterLODVisMaterialGPU);
+            inputs.BindlessSet = f.Rs->Textures().BindlessTextureSet();
+
+            FramePools pools(device);
+            RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(0);
+            inputs.ViewBuffer = frame.ImportExternalBuffer("CLODHzb.View", viewBuf, inputs.ViewBufferBytes);
+            inputs.InstancesBuffer = frame.ImportExternalBuffer("CLODHzb.Inst", instBuf, inputs.InstancesBytes);
+            inputs.ClustersBuffer = frame.ImportExternalBuffer("CLODHzb.Clus", clusBuf, inputs.ClustersBytes);
+            inputs.CandidatesBuffer = frame.ImportExternalBuffer("CLODHzb.Cand", candBuf, inputs.CandidatesBytes);
+            inputs.VerticesBuffer = frame.ImportExternalBuffer("CLODHzb.Vtx", vtxBuf, inputs.VerticesBytes);
+            inputs.IndicesBuffer = frame.ImportExternalBuffer("CLODHzb.Idx", idxBuf, inputs.IndicesBytes);
+            inputs.MaterialsBuffer = frame.ImportExternalBuffer("CLODHzb.Mat", matBuf, inputs.MaterialsBytes);
+            inputs.Phase1HzbTexture = frame.ImportExternalTexture(
+                "CLODHzb.P1", p1Hzb, ResourceState::ShaderResource, TextureFormat::R32_FLOAT, 1u, 1u);
+            inputs.HzbTexture = frame.ImportExternalTexture(
+                "CLODHzb.P2", p2Hzb, ResourceState::ShaderResource, TextureFormat::R32_FLOAT, 1u, 1u);
+
+            const ClusterLODVisPipelineOutputs pipeOut = pipeFeature.DeclarePasses(frame, *device, inputs);
+            ASSERT_TRUE(pipeOut.OcclusionStatsBuffer.IsValid() && pipeOut.VisBuffer.IsValid());
+
+            const RenderGraph::RGBuffer rgStatsRb =
+                frame.ImportExternalBuffer("CLODHzb.StatsRb", statsRb, sizeof(ClusterLODOcclusionStatsGPU));
+            const RenderGraph::RGBuffer rgVisRb = frame.ImportExternalBuffer("CLODHzb.VisRb", visRb, kVisBytes);
+            frame.AddPass(
+                "CLODHzb.Readback", PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& b)
+                {
+                    b.Read(pipeOut.OcclusionStatsBuffer, RenderGraph::RGBufferRead::CopySrc);
+                    b.Read(pipeOut.VisBuffer, RenderGraph::RGBufferRead::CopySrc);
+                    b.Write(rgStatsRb, RenderGraph::RGBufferWrite::CopyDst);
+                    b.Write(rgVisRb, RenderGraph::RGBufferWrite::CopyDst);
+                    b.PreventCulling();
+                },
+                [sBuf = pipeOut.OcclusionStatsBuffer, vBuf = pipeOut.VisBuffer, rgStatsRb,
+                 rgVisRb](RenderGraph::RGContext& ctx)
+                {
+                    if (!ctx.Cmd)
+                        return;
+                    ctx.Cmd->CopyBuffer(ctx.GetBuffer(sBuf), ctx.GetBuffer(rgStatsRb),
+                                        sizeof(ClusterLODOcclusionStatsGPU), 0u, 0u);
+                    ctx.Cmd->CopyBuffer(ctx.GetBuffer(vBuf), ctx.GetBuffer(rgVisRb), kVisBytes, 0u, 0u);
+                });
+            frame.MarkOutput(pipeOut.ShadedColor);
+            frame.Execute();
+            device->WaitForIdle();
+
+            std::memcpy(&outStats, device->MapBuffer(statsRb), sizeof(outStats));
+            device->UnmapBuffer(statsRb);
+            const auto* visPtr = static_cast<const uint32_t*>(device->MapBuffer(visRb));
+            outCenterVisId = visPtr[kWidth * kHeight + 32u * kWidth + 32u];
+            device->UnmapBuffer(visRb);
+        };
+
+        ClusterLODOcclusionStatsGPU occludedStats{};
+        uint32_t occludedVisId = 0u;
+        runHzb(nearOccluderHzb, nearOccluderHzb, occludedStats, occludedVisId);
+        EXPECT_GE(occludedStats.Tested, 1u);
+        EXPECT_GE(occludedStats.Culled, 1u);
+        EXPECT_EQ(occludedStats.Recovered, 0u);
+        EXPECT_EQ(occludedVisId, 0u);
+
+        ClusterLODOcclusionStatsGPU recoveredStats{};
+        uint32_t recoveredVisId = 0u;
+        runHzb(nearOccluderHzb, clearHzb, recoveredStats, recoveredVisId);
+        EXPECT_GE(recoveredStats.Tested, 1u);
+        EXPECT_EQ(recoveredStats.Culled, 0u);
+        EXPECT_GE(recoveredStats.Recovered, 1u);
+        EXPECT_NE(recoveredVisId, 0u);
+
+        device->DestroyTexture(nearOccluderHzb);
+        device->DestroyTexture(clearHzb);
+        device->DestroyBuffer(statsRb);
+        device->DestroyBuffer(visRb);
+        device->DestroyBuffer(viewBuf);
+        device->DestroyBuffer(instBuf);
+        device->DestroyBuffer(clusBuf);
+        device->DestroyBuffer(candBuf);
+        device->DestroyBuffer(vtxBuf);
+        device->DestroyBuffer(idxBuf);
+        device->DestroyBuffer(matBuf);
+    }
+    f.Down();
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSubsurface)
 {
     namespace fs = std::filesystem;
@@ -46753,7 +47686,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSub
                 TextureDesc hdrDesc = ColorTargetDesc();
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
-                                                      TextureUsage::UnorderedAccess);
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
                 const auto srcHdr = frame.ImportPersistentTexture("PTHdriSss.SrcHdr", hdrDesc);
                 const auto dstHdr = frame.ImportPersistentTexture("PTHdriSss.DstHdr", hdrDesc);
                 frame.AddPass(
@@ -46973,7 +47906,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAdaptiveInteractiveResolution
                 TextureDesc hdrDesc = ColorTargetDesc();
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
-                                                      TextureUsage::UnorderedAccess);
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
                 const auto srcHdr = frame.ImportPersistentTexture("PTAdaptive.SrcHdr", hdrDesc);
                 const auto dstHdr = frame.ImportPersistentTexture("PTAdaptive.DstHdr", hdrDesc);
                 frame.AddPass(
@@ -47023,7 +47956,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAdaptiveInteractiveResolution
                 OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                 device->WaitForIdle();
                 ViewReadbackResult rb{};
-                ASSERT_TRUE(ticket->TryGet(rb));
+                ASSERT_TRUE(ticket->TryGet(rb)) << "iter=" << iter << " errors=" << errors.size();
                 if (executedFrames == 1)
                     interactiveImg = rb;
                 settledImg = rb;
@@ -47206,7 +48139,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
                 TextureDesc hdrDesc = ColorTargetDesc();
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
-                                                      TextureUsage::UnorderedAccess);
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
                 const auto srcHdr = frame.ImportPersistentTexture("PTSD.SrcHdr", hdrDesc);
                 const auto dstHdr = frame.ImportPersistentTexture("PTSD.DstHdr", hdrDesc);
 
@@ -47284,7 +48217,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
                 OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                 device->WaitForIdle();
                 ViewReadbackResult rb{};
-                ASSERT_TRUE(ticket->TryGet(rb));
+                ASSERT_TRUE(ticket->TryGet(rb)) << "iter=" << iter << " errors=" << errors.size();
                 if (executedFrames == 1)
                     interactiveImg = rb;
                 settledImg = rb;
@@ -47335,6 +48268,3731 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
         // Checkerboard neighbor infill should stay coherent between adjacent even/odd texels on flat wall.
         EXPECT_GT(settledOdd[0], settledEven[0] * 0.5f);
         EXPECT_LT(settledOdd[0], settledEven[0] * 1.6f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+// Exercises ReBLUR specular virtual-hit parallax + angular anti-lag, independent dual-lobe
+// reprojection, zero-primary-ray G-buffer inactive checkerboard reconstruction (uNormalRoughness),
+// async EarlySetup cache/env passes, and TSR + R8_UNORM ReactiveMask temporal upscaling.
+TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpscaleAndNormalRoughnessHybrid)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+
+        const CameraId camId = rs.Views().AllocateCamera("PTReblurTsrCam");
+        const Mathematics::Matrix4x4 proj =
+            Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0471976f, 1.0f, 0.1f, 100.0f);
+        const ViewId viewId = rs.Views().AllocateView("PTReblurTsrView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_reblur_tsr_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        std::vector<std::string> errors;
+        GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
+
+        // Low-roughness metallic/glossy mirror wall + lit floor so specular parallax & TSR run together.
+        MaterialDocument glossyDoc{};
+        glossyDoc.materialName = "PTReblurGlossy";
+        glossyDoc.lightingModel = "StandardPBR";
+        glossyDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        glossyDoc.properties["baseColor"] = std::vector<float>{0.88f, 0.86f, 0.84f, 1.0f};
+        glossyDoc.properties["roughness"] = 0.08f;
+        glossyDoc.properties["metallic"] = 0.90f;
+        Material* glossyMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), glossyDoc);
+        ASSERT_NE(glossyMat, nullptr);
+
+        Mesh wall{};
+        wall.Name = "PT.GlossyWall";
+        Vertex wv[8]{};
+        wv[0].Position[0] = -1.6f; wv[0].Position[1] = -1.6f; wv[0].Position[2] = 0.0f;
+        wv[1].Position[0] = 1.6f;  wv[1].Position[1] = -1.6f; wv[1].Position[2] = 0.0f;
+        wv[2].Position[0] = 1.6f;  wv[2].Position[1] = 1.6f;  wv[2].Position[2] = 0.0f;
+        wv[3].Position[0] = -1.6f; wv[3].Position[1] = 1.6f;  wv[3].Position[2] = 0.0f;
+        for (int k = 0; k < 4; ++k)
+            wv[k].Normal[2] = -1.0f;
+        wv[4].Position[0] = -1.6f; wv[4].Position[1] = -1.0f; wv[4].Position[2] = -2.2f;
+        wv[5].Position[0] = 1.6f;  wv[5].Position[1] = -1.0f; wv[5].Position[2] = -2.2f;
+        wv[6].Position[0] = 1.6f;  wv[6].Position[1] = -1.0f; wv[6].Position[2] = 0.0f;
+        wv[7].Position[0] = -1.6f; wv[7].Position[1] = -1.0f; wv[7].Position[2] = 0.0f;
+        for (int k = 4; k < 8; ++k)
+            wv[k].Normal[1] = 1.0f;
+        wall.Vertices = {wv[0], wv[1], wv[2], wv[3], wv[4], wv[5], wv[6], wv[7]};
+        wall.Indices = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+        const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, wall, false);
+        const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+        ASSERT_NE(entry, nullptr);
+
+        Rendering::GPUInstance inst{};
+        inst.transform = Mathematics::Matrix4x4::Identity();
+        inst.prevTransform = Mathematics::Matrix4x4::Identity();
+        inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+        inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+        inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+        inst.renderLayerMask = 0xFFFFFFFFu;
+        inst.meshIndex = entry->gpuMeshIndex;
+        inst.materialIndex = glossyMat->GetGpuSceneMaterialIndex();
+        inst.boundingRadius = 5.0f;
+        rs.GetGPUScene()->AddInstance(inst);
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[0] = 0.30f;
+        sun.directionWS[1] = -0.60f;
+        sun.directionWS[2] = 0.74f;
+        sun.intensity = 7.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.96f;
+        sun.color[2] = 0.92f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+
+        FramePools pools(device.get());
+        ViewReadbackResult orbitImg{};
+        uint64_t frameIndex = 1;
+        int executedFrames = 0;
+
+        for (int iter = 0; iter < 18 && executedFrames < 5; ++iter)
+        {
+            const float eyeX = 0.14f * static_cast<float>(executedFrames);
+            CameraData cam{};
+            const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+                Mathematics::Vector3(eyeX, 0.25f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+                Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+            cam.view = view;
+            cam.proj = proj;
+            cam.viewProj = proj * view;
+            cam.viewRel = view;
+            cam.viewProjRel = cam.viewProj;
+            cam.cameraPos = Mathematics::Vector4(eyeX, 0.25f, -3.0f, 0.0f);
+            cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+            rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+            const Mathematics::Vector4 wallClip =
+                cam.viewProj.Transform(Mathematics::Vector4(0.0f, 0.0f, 0.0f, 1.0f));
+            const float wallRevZ = wallClip.z / std::max(1e-4f, wallClip.w);
+
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            scene->BeginFrame();
+
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex++);
+            ptService.Schedule(frame, static_cast<uint64_t>(iter + 1), &rs.Materials());
+
+            std::shared_ptr<RGReadbackTicket> ticket;
+            if (ptService.CanDeclarePass())
+            {
+                TextureDesc hdrDesc = ColorTargetDesc();
+                hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                const auto srcHdr = frame.ImportPersistentTexture("PTTsr.SrcHdr", hdrDesc);
+                const auto dstHdr = frame.ImportPersistentTexture("PTTsr.DstHdr", hdrDesc);
+
+                TextureDesc depthResolvedDesc = ColorTargetDesc();
+                depthResolvedDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+                depthResolvedDesc.usage =
+                    static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+                const auto depthResolved = frame.ImportPersistentTexture("PTTsr.DepthResolved", depthResolvedDesc);
+
+                TextureDesc mvDesc = ColorTargetDesc();
+                mvDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                mvDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+                const auto mvTex = frame.ImportPersistentTexture("PTTsr.MotionVectors", mvDesc);
+
+                TextureDesc nrDesc = ColorTargetDesc();
+                nrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                nrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+                const auto nrTex = frame.ImportPersistentTexture("PTTsr.NormalRoughness", nrDesc);
+
+                frame.AddPass(
+                    "PTTsr.ClearInputs", 0,
+                    [&](RenderGraph::RGPassBuilder& p) {
+                        RenderGraph::RGAttachmentOps srcOps{};
+                        srcOps.Load = RenderGraph::RGLoadOp::Clear;
+                        srcOps.Store = RenderGraph::RGStoreOp::Store;
+                        srcOps.Clear.Color = ColorLinear(0.06f, 0.09f, 0.16f, 1.0f);
+                        p.AttachColor(0, srcHdr, srcOps);
+
+                        RenderGraph::RGAttachmentOps dOps{};
+                        dOps.Load = RenderGraph::RGLoadOp::Clear;
+                        dOps.Store = RenderGraph::RGStoreOp::Store;
+                        dOps.Clear.Color = ColorLinear(wallRevZ, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(1, depthResolved, dOps);
+
+                        RenderGraph::RGAttachmentOps mvOps{};
+                        mvOps.Load = RenderGraph::RGLoadOp::Clear;
+                        mvOps.Store = RenderGraph::RGStoreOp::Store;
+                        mvOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(2, mvTex, mvOps);
+
+                        // Camera-facing octahedral normal (0.5, 0.5) + roughness 0.08 + coverage 1.0
+                        RenderGraph::RGAttachmentOps nrOps{};
+                        nrOps.Load = RenderGraph::RGLoadOp::Clear;
+                        nrOps.Store = RenderGraph::RGStoreOp::Store;
+                        nrOps.Clear.Color = ColorLinear(0.5f, 0.5f, 0.08f, 1.0f);
+                        p.AttachColor(3, nrTex, nrOps);
+                    },
+                    [](RenderGraph::RGContext&) {});
+
+                BufferDesc expDesc{};
+                expDesc.size = 16u;
+                expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                bool zeroInit = false;
+                const auto expBuf = frame.ImportPersistentBuffer("PTTsr.Exposure", expDesc, &zeroInit);
+                if (zeroInit)
+                    frame.AddBufferZeroInit(expBuf, "ZeroInit.PTTsr.Exposure");
+                Pipeline::PipelineBufferBindingRG exposure{};
+                exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                exposure.Offset = 0u;
+                exposure.Size = 16u;
+                exposure.Graph = expBuf;
+
+                Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                cfg.Enabled = true;
+                cfg.MaxBounces = 2;
+                cfg.SamplesPerPixel = 1;
+                cfg.Accumulate = true;
+                cfg.Denoise = true;
+                cfg.DenoiseStrength = 1.15f;
+                cfg.DenoiseIterations = 3;
+                cfg.InternalResolutionScale = 0.65f;
+                cfg.TemporalUpscale = true;
+                cfg.AdaptiveResolution = true;
+                cfg.InteractiveResolutionScale = 0.60f;
+                cfg.RadianceCache = true;
+                cfg.RestirGi = true;
+                cfg.CheckerboardTracing = true;
+                cfg.HybridGBufferPrimary = true;
+
+                RenderGraph::RGTexture reactiveOut{};
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                                                              cfg, depthResolved, mvTex, nrTex, &reactiveOut);
+                frame.MarkOutput(outHdr);
+                ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTsr.Readback");
+            }
+            frame.Execute();
+            if (ticket)
+            {
+                OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                ViewReadbackResult rb{};
+                ASSERT_TRUE(ticket->TryGet(rb)) << "iter=" << iter << " errors=" << errors.size();
+                orbitImg = rb;
+                ++executedFrames;
+            }
+            else
+            {
+                device->WaitForIdle();
+            }
+        }
+        Logger::Log::Flush();
+
+        ASSERT_GE(executedFrames, 5);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            std::array<float, 4> rgba{};
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            for (size_t c = 0; c < 4u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                rgba[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgba;
+        };
+
+        EXPECT_EQ(orbitImg.width, 64u);
+        EXPECT_EQ(orbitImg.height, 64u);
+
+        const auto evenPx = readPixel(orbitImg, 32u, 32u);
+        const auto oddPx = readPixel(orbitImg, 33u, 32u);
+        const auto cornerPx = readPixel(orbitImg, 2u, 2u);
+        for (const auto& px : {evenPx, oddPx, cornerPx})
+        {
+            EXPECT_TRUE(std::isfinite(px[0]) && std::isfinite(px[1]) && std::isfinite(px[2]));
+        }
+        EXPECT_GT(evenPx[0] + evenPx[1] + evenPx[2], 0.05f);
+        EXPECT_GT(oddPx[0] + oddPx[1] + oddPx[2], 0.05f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMegakernelAndDispatchesIndirect)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture errorCapture(&errors, Logger::LogLevel::Error);
+
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTWfCam");
+        const ViewId viewId = rs.Views().AllocateView("PTWfView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_wf_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const float aspect = 1.0f;
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(60.0f), aspect, 0.1f, 100.0f);
+        CameraData cam{};
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 0.2f, -3.0f), Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 0.2f, -3.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        MaterialDocument diffDoc{};
+        diffDoc.lightingModel = "StandardPBR";
+        diffDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        diffDoc.properties["baseColor"] = std::vector<float>{0.82f, 0.24f, 0.18f, 1.0f};
+        diffDoc.properties["roughness"] = 0.85f;
+        diffDoc.properties["metallic"] = 0.0f;
+        Material* diffMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), diffDoc);
+        ASSERT_NE(diffMat, nullptr);
+
+        MaterialDocument glassDoc{};
+        glassDoc.lightingModel = "StandardPBR";
+        glassDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        glassDoc.properties["baseColor"] = std::vector<float>{0.95f, 0.98f, 1.0f, 1.0f};
+        glassDoc.properties["roughness"] = 0.04f;
+        glassDoc.properties["metallic"] = 0.0f;
+        glassDoc.properties["transmissionFactor"] = 0.95f;
+        glassDoc.properties["ior"] = 1.50f;
+        Material* glassMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), glassDoc);
+        ASSERT_NE(glassMat, nullptr);
+
+        Mesh wall{};
+        wall.Name = "PT.WF.Wall";
+        Vertex v[4]{};
+        v[0].Position[0] = -2.0f; v[0].Position[1] = -2.0f; v[0].Position[2] = 0.5f;
+        v[1].Position[0] = 2.0f;  v[1].Position[1] = -2.0f; v[1].Position[2] = 0.5f;
+        v[2].Position[0] = 2.0f;  v[2].Position[1] = 2.0f;  v[2].Position[2] = 0.5f;
+        v[3].Position[0] = -2.0f; v[3].Position[1] = 2.0f;  v[3].Position[2] = 0.5f;
+        for (int k = 0; k < 4; ++k)
+            v[k].Normal[2] = -1.0f;
+        wall.Vertices = {v[0], v[1], v[2], v[3]};
+        wall.Indices = {0, 1, 2, 0, 2, 3};
+        const MeshGPUHandle wallMh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, wall, false);
+        const MeshGPUEntry* wallEntry = rs.GetMeshGPURegistry().Find(wallMh);
+        ASSERT_NE(wallEntry, nullptr);
+
+        auto addInst = [&](uint32_t meshIdx, uint32_t matIdx, float tx, float tz) {
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::MakeTranslation(Mathematics::Vector3(tx, 0.0f, tz));
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = meshIdx;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 5.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+        addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, 0.0f);
+        addInst(wallEntry->gpuMeshIndex, glassMat->GetGpuSceneMaterialIndex(), 0.8f, -1.0f);
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[0] = 0.25f;
+        sun.directionWS[1] = -0.60f;
+        sun.directionWS[2] = 0.76f;
+        sun.intensity = 8.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.96f;
+        sun.color[2] = 0.92f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+        uint64_t frameIndex = 1;
+
+        auto runMode = [&](bool wavefront) -> ViewReadbackResult {
+            ViewReadbackResult outImg{};
+            int executed = 0;
+            for (int iter = 0; iter < 16 && executed < 3; ++iter)
+            {
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                ptService.Schedule(frame, 100u, &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTWF.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTWF.DstHdr", hdrDesc);
+
+                    TextureDesc depthDesc = ColorTargetDesc();
+                    depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+                    depthDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+                    const auto depthTex = frame.ImportPersistentTexture("PTWF.Depth", depthDesc);
+
+                    frame.AddPass(
+                        "PTWF.Clear", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps sOps{};
+                            sOps.Load = RenderGraph::RGLoadOp::Clear;
+                            sOps.Store = RenderGraph::RGStoreOp::Store;
+                            sOps.Clear.Color = ColorLinear(0.05f, 0.08f, 0.14f, 1.0f);
+                            p.AttachColor(0, srcHdr, sOps);
+                            RenderGraph::RGAttachmentOps dOps{};
+                            dOps.Load = RenderGraph::RGLoadOp::Clear;
+                            dOps.Store = RenderGraph::RGStoreOp::Store;
+                            dOps.Clear.Color = ColorLinear(0.5f, 0.0f, 0.0f, 1.0f);
+                            p.AttachColor(1, depthTex, dOps);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTWF.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTWF.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 3;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = true;
+                    cfg.Denoise = true;
+                    cfg.DenoiseIterations = 2;
+                    cfg.InternalResolutionScale = 0.75f;
+                    cfg.TemporalUpscale = true;
+                    cfg.WavefrontSorting = wavefront;
+                    cfg.HybridGBufferPrimary = false;
+
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                                                                  cfg, depthTex);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    ViewReadbackResult rb{};
+                    if (ticket->TryGet(rb))
+                    {
+                        outImg = rb;
+                        ++executed;
+                    }
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            return outImg;
+        };
+
+        ptService.ResetAccumulation();
+        const ViewReadbackResult megaImg = runMode(false);
+        ptService.ResetAccumulation();
+        const ViewReadbackResult wfImg = runMode(true);
+        Logger::Log::Flush();
+
+        ASSERT_EQ(megaImg.width, 64u);
+        ASSERT_EQ(wfImg.width, 64u);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readLum = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            float sum = 0.0f;
+            for (size_t c = 0; c < 3u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                sum += Mathematics::HalfToFloat(bits);
+            }
+            return sum;
+        };
+        const float megaCenter = readLum(megaImg, 24u, 32u);
+        const float wfCenter = readLum(wfImg, 24u, 32u);
+        const float wfGlass = readLum(wfImg, 48u, 32u);
+        EXPECT_GT(megaCenter, 0.05f);
+        EXPECT_GT(wfCenter, 0.05f);
+        EXPECT_GT(wfGlass, 0.03f);
+        EXPECT_GT(wfCenter, megaCenter * 0.25f);
+        EXPECT_LT(wfCenter, megaCenter * 4.0f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndHeightFog)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture errorCapture(&errors, Logger::LogLevel::Error);
+
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTOutCam");
+        const ViewId viewId = rs.Views().AllocateView("PTOutView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_outdoor_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(60.0f), 1.0f, 0.1f, 200.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 6.0f, -10.0f), Mathematics::Vector3(0.0f, 0.0f, 12.0f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 6.0f, -10.0f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 200.0f});
+
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.directionWS[0] = 0.25f;
+        sun.directionWS[1] = -0.75f;
+        sun.directionWS[2] = 0.61f;
+        sun.intensity = 9.0f;
+        sun.color[0] = 1.0f;
+        sun.color[1] = 0.97f;
+        sun.color[2] = 0.92f;
+        sun.castsLight = 1u;
+        sun.castsShadows = 1u;
+        rs.SubmitLight(1u, sun);
+
+        // Prepare a Forest extra mesh instance with 0 regular GPUScene instances
+        MaterialDocument treeMatDoc{};
+        treeMatDoc.lightingModel = "StandardPBR";
+        treeMatDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        treeMatDoc.properties["baseColor"] = std::vector<float>{0.15f, 0.65f, 0.18f, 1.0f};
+        treeMatDoc.properties["roughness"] = 0.7f;
+        Material* treeMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), treeMatDoc);
+        ASSERT_NE(treeMat, nullptr);
+
+        Mesh treeQuad{};
+        treeQuad.Name = "PT.ForestTree";
+        Vertex tv[4]{};
+        tv[0].Position[0] = -1.2f; tv[0].Position[1] = 0.0f; tv[0].Position[2] = 2.0f;
+        tv[1].Position[0] = 1.2f;  tv[1].Position[1] = 0.0f; tv[1].Position[2] = 2.0f;
+        tv[2].Position[0] = 1.2f;  tv[2].Position[1] = 4.0f; tv[2].Position[2] = 2.0f;
+        tv[3].Position[0] = -1.2f; tv[3].Position[1] = 4.0f; tv[3].Position[2] = 2.0f;
+        for (int k = 0; k < 4; ++k)
+            tv[k].Normal[2] = -1.0f;
+        treeQuad.Vertices = {tv[0], tv[1], tv[2], tv[3]};
+        treeQuad.Indices = {0, 1, 2, 0, 2, 3};
+        const MeshGPUHandle treeMh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, treeQuad, false);
+        const MeshGPUEntry* treeEntry = rs.GetMeshGPURegistry().Find(treeMh);
+        ASSERT_NE(treeEntry, nullptr);
+
+        Rendering::GPUInstance forestInst{};
+        forestInst.transform = Mathematics::Matrix4x4::Identity();
+        forestInst.prevTransform = forestInst.transform;
+        forestInst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+        forestInst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+        forestInst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+        forestInst.renderLayerMask = 0xFFFFFFFFu;
+        forestInst.meshIndex = treeEntry->gpuMeshIndex;
+        forestInst.materialIndex = treeMat->GetGpuSceneMaterialIndex();
+        forestInst.boundingRadius = 5.0f;
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+        uint64_t frameIndex = 1;
+
+        auto renderScenario = [&](const Engine::Renderer::PathTracingOutdoorDesc& outdoor,
+                                  const std::vector<Rendering::GPUInstance>& extraInst,
+                                  bool enableFog) -> ViewReadbackResult {
+            ViewReadbackResult outImg{};
+            int executed = 0;
+            for (int iter = 0; iter < 16 && executed < 2; ++iter)
+            {
+                ptService.SetExtraInstances(extraInst);
+                ptService.SetOutdoorOverride(&outdoor);
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                ptService.Schedule(frame, 200u + static_cast<uint64_t>(enableFog ? 10 : 0), &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTOut.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTOut.DstHdr", hdrDesc);
+
+                    frame.AddPass(
+                        "PTOut.Clear", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Store = RenderGraph::RGStoreOp::Store;
+                            ops.Clear.Color = ColorLinear(0.05f, 0.08f, 0.14f, 1.0f);
+                            p.AttachColor(0, srcHdr, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTOut.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTOut.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Pipeline::PipelineBufferBindingRG fogBinding{};
+                    if (enableFog)
+                    {
+                        auto fogUb = frame.AllocUpload<HeightFogParamsUBO>();
+                        HeightFogParamsUBO fog{};
+                        fog.intensity = 1.0f;
+                        fog.density = 0.85f;
+                        fog.maxDistance = 40.0f;
+                        fog.flags = HeightFogFlagDistanceEnabled;
+                        fog.emissiveR = 0.90f;
+                        fog.emissiveG = 0.25f;
+                        fog.emissiveB = 0.15f;
+                        fog.maxOpacity = 0.95f;
+                        *fogUb.Ptr = fog;
+                        fogBinding.Buffer = fogUb.Buffer;
+                        fogBinding.Offset = fogUb.Offset;
+                        fogBinding.Size = sizeof(HeightFogParamsUBO);
+                    }
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 2;
+                    cfg.SamplesPerPixel = 1;
+                    cfg.Accumulate = false;
+                    cfg.Denoise = true;
+                    cfg.DenoiseIterations = 2;
+                    cfg.WavefrontSorting = true;
+                    cfg.HybridGBufferPrimary = false;
+
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                                                                  cfg, {}, {}, {}, nullptr, fogBinding, {}, &outdoor);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTOut.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    ViewReadbackResult rb{};
+                    if (ticket->TryGet(rb))
+                    {
+                        outImg = rb;
+                        ++executed;
+                    }
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            return outImg;
+        };
+
+        // 1. Terrain heightfield only (0 static meshes)
+        Engine::Renderer::PathTracingOutdoorDesc terrainOnly{};
+        terrainOnly.HasTerrain = true;
+        terrainOnly.TerrainCornerX = -40.0f;
+        terrainOnly.TerrainCornerZ = -40.0f;
+        terrainOnly.TerrainSizeX = 80.0f;
+        terrainOnly.TerrainSizeZ = 80.0f;
+        terrainOnly.TerrainOriginY = 0.0f;
+        terrainOnly.TerrainHeightScale = 1.0f;
+        terrainOnly.TerrainMinY = -0.5f;
+        terrainOnly.TerrainMaxY = 0.5f;
+        terrainOnly.TerrainHeightNormalized = false;
+        const ViewReadbackResult terrImg = renderScenario(terrainOnly, {}, false);
+
+        // 2. Terrain + Ocean Water plane above it
+        Engine::Renderer::PathTracingOutdoorDesc terrainAndWater = terrainOnly;
+        terrainAndWater.HasWater = true;
+        terrainAndWater.WaterY = 0.5f;
+        const ViewReadbackResult waterImg = renderScenario(terrainAndWater, {}, false);
+
+        // 3. Terrain + Forest extra instance + HeightFog
+        const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);
+        const ViewReadbackResult forestFogImg = renderScenario(terrainOnly, {forestInst}, true);
+        Logger::Log::Flush();
+
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto readPixel = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) {
+            std::array<float, 3> rgb{};
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            for (size_t c = 0; c < 3u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                rgb[c] = Mathematics::HalfToFloat(bits);
+            }
+            return rgb;
+        };
+
+        ASSERT_EQ(terrImg.width, 64u);
+        ASSERT_EQ(waterImg.width, 64u);
+        ASSERT_EQ(forestClearImg.width, 64u);
+        ASSERT_EQ(forestFogImg.width, 64u);
+
+        const auto tPx = readPixel(terrImg, 32u, 44u);
+        const auto wPx = readPixel(waterImg, 32u, 44u);
+        const auto fPx = readPixel(forestClearImg, 32u, 32u);
+        const auto fogPx = readPixel(forestFogImg, 32u, 44u);
+
+        EXPECT_GT(tPx[0] + tPx[1] + tPx[2], 0.02f);
+        EXPECT_GT(wPx[0] + wPx[1] + wPx[2], 0.02f);
+        EXPECT_GT(fPx[1], fPx[0]); // green foliage hit in TLAS from SetExtraInstances
+        EXPECT_GT(fogPx[0], tPx[0] + 0.01f); // warm red-tinted height fog in-scattering over distant terrain
+
+        ptService.SetOutdoorOverride(nullptr);
+        ptService.SetExtraInstances({});
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, RTShadowMaskServicePrewarmsMaskAndDenoisePipelinesWithoutBlocking)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+            ASSERT_NE(scene, nullptr);
+            const MeshGPUHandle triangle = RegisterTestTriangle(rs, true);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(triangle);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance caster{};
+            caster.transform = Mathematics::Matrix4x4::Identity();
+            caster.transform.Data()[14] = 5.0f;
+            caster.boundingRadius = 1.0f;
+            caster.meshIndex = entry->gpuMeshIndex;
+            caster.flags = 1u;
+            rs.GetGPUScene()->AddInstance(caster);
+
+            RTShadowMaskService service(scene, rs.GetGPUScene());
+            HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+            const std::set<std::string> warmBefore = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+
+            FramePools pools(device.get());
+            bool maskRan = false;
+            size_t scheduledAhead = 0u;
+            uint32_t blocking = 0u;
+            for (uint64_t frameIndex = 0u; frameIndex < 8u && !maskRan; ++frameIndex)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex);
+                scene->BeginFrame();
+                service.Schedule(frame, 1u);
+                if (service.CanDeclareMaskPass())
+                {
+                    const auto depth = frame.CreateTexture("RTShadow.Prewarm.Depth", DepthTargetDesc());
+                    frame.AddPass(
+                        "RTShadow.Prewarm.DepthClear", 0,
+                        [depth](RenderGraph::RGPassBuilder& p)
+                        {
+                            RenderGraph::RGAttachmentOps ops{};
+                            ops.Load = RenderGraph::RGLoadOp::Clear;
+                            ops.Clear.Depth = 0.5f;
+                            p.AttachDepth(depth, ops);
+                        },
+                        [](RenderGraph::RGContext&) {});
+                    const auto mask = service.DeclareMaskPass(
+                        frame, 1u, depth, RebuildTestCamera(), Mathematics::Vector3(0.3f, 1.0f, -0.2f), 100.0f,
+                        0.1f, 0.5f, false, Components::RayTracedShadowQuality::Performance, nullptr);
+                    maskRan = mask.IsValid();
+                    if (maskRan)
+                        frame.MarkOutput(mask);
+                }
+                scheduledAhead += held.RunAll();
+                frame.Execute();
+                device->WaitForIdle();
+                scheduledAhead += held.RunAll();
+                blocking += held.TakeBlockingCount();
+            }
+
+            const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+            EXPECT_TRUE(maskRan);
+            EXPECT_GE(scheduledAhead, 2u);
+            EXPECT_FALSE(warmBefore.contains("RTShadowMask.Mask"));
+            EXPECT_TRUE(warmAfter.contains("RTShadowMask.Mask"));
+            EXPECT_TRUE(warmAfter.contains("RTShadowMask.Denoise"));
+            EXPECT_EQ(blocking, 0u);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, CBTRenderNodePrewarmsTerrainShadowBakeAndFieldLitPipelinesWithoutBlocking)
+{
+    TerrainFixture f;
+    if (!f.Up(TerrainFixtureDevice::Own))
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        auto& terrain = f.Rs->EnsureFeature<TerrainECS::TerrainRenderFeature>();
+        const ViewId v = f.AddView("TerrainShadowPrewarmView", 1u);
+        if (!ActivateCbtTerrain(f, terrain))
+        {
+            f.Down();
+            GTEST_SKIP() << "staged shader sources or CBT kernels unavailable";
+        }
+        TextureHandle heights{};
+        const uint32 heightIndex = UploadRidgeHeightTexture(f, heights);
+        if (heightIndex == 0u || !f.Rs->Textures().IsBindlessEnabled())
+        {
+            if (heights.IsValid())
+                f.Device->DestroyTexture(heights);
+            f.Down();
+            GTEST_SKIP() << "the device has no bindless textures";
+        }
+        SetShadowTestTerrain(terrain, heights, heightIndex, true);
+        const RenderPipelineBlueprint bp = CompileTestBlueprint(f, R"json({
+          "schemaVersion": 2, "pipelineName": "TerrainShadowPrewarmTest",
+          "passes": [
+            { "id": "Upload", "type": "TerrainUpload" },
+            { "id": "Terrain", "type": "CBTRender" },
+            { "id": "Prepass", "type": "DepthPrepass", "clearDepthValue": 0.0 },
+            { "id": "World", "type": "WorldRender" }
+          ]
+        })json", "terrain_shadow_prewarm.rendergraph");
+        EXPECT_FALSE(bp.HasErrors());
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*f.Device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        (void)f.Rs->EnsureFeature<ShadowMapRenderFeature>();
+        FramePools pools(f.Device);
+        bool baked = false;
+        uint32_t blocking = 0u;
+        for (uint32 frameIndex = 0u; frameIndex < 16u && !baked; ++frameIndex)
+        {
+            UploadCbtTerrainParams(terrain, frameIndex);
+            RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex);
+            const RenderGraph::RGTexture color = frame.ImportPersistentTexture("TSPre.Color", ColorTargetDesc());
+            const RenderGraph::RGTexture depth = frame.ImportPersistentTexture("TSPre.Depth", DepthTargetDesc());
+            f.Rs->BeginWorldDrawFrame();
+            f.Rs->BuildWorldBatchKeys();
+            ExtractedLight sun{};
+            sun.type = GameEngine::Components::LightType::Directional;
+            sun.castsShadows = 1;
+            sun.castsLight = 1;
+            const float elev = 15.0f * GameEngine::Mathematics::Pi / 180.0f;
+            sun.directionWS[0] = -std::cos(elev);
+            sun.directionWS[1] = -std::sin(elev);
+            sun.directionWS[2] = 0.0f;
+            sun.shadowAngularDiameter = kTerrainShadowSunDiameterDeg;
+            f.Rs->SubmitLight(0u, sun);
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{v, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(),
+                                                         f.Rs->Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            instance.Declare(frame, targets, views);
+            held.RunAll();
+            frame.MarkOutput(color);
+            frame.Execute();
+            for (const RenderGraph::RGPassId passId : frame.Graph().ScheduledOrder())
+            {
+                const char* name = frame.Graph().PassName(passId);
+                if (name && std::string_view(name) == "TerrainShadow.Bake")
+                    baked = true;
+            }
+            f.Device->WaitForIdle();
+            held.RunAll();
+            blocking += held.TakeBlockingCount();
+        }
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*f.Device);
+        EXPECT_TRUE(baked);
+        EXPECT_TRUE(warmAfter.contains("TerrainShadow.Bake"));
+        EXPECT_TRUE(warmAfter.contains("TerrainShadow.FieldLit"));
+        EXPECT_EQ(blocking, 0u);
+        f.Device->DestroyTexture(heights);
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, IBLGenNodePrewarmsSceneReflectionProbeBakePipelinesWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& ibl = rs.EnsureFeature<ImageBasedLightingFeature>();
+        ASSERT_TRUE(ibl.Initialize(device.get()));
+
+        SceneReflectionProbeEnvironmentDesc localDesc{};
+        localDesc.SourceKey = 77u;
+        localDesc.CaptureResolution = 64u;
+        localDesc.UpdateMode = SceneReflectionProbeUpdateMode::Once;
+        ibl.UpdateLocalProbes(rs, 0u, std::span<const SceneReflectionProbeEnvironmentDesc>(&localDesc, 1));
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "IBLProbePrewarmTest";
+        RenderPipelineBlueprint::Pass iblPass;
+        iblPass.id = "IBLGen";
+        iblPass.type = "IBLGen";
+        iblPass.enabled = true;
+        iblPass.perView = false;
+        iblPass.passJson = R"({"id":"IBLGen","type":"IBLGen"})";
+        bp.passes.push_back(std::move(iblPass));
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        const CameraId camId = rs.Views().AllocateCamera("IBLPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("IBLPrewarmView", camId);
+        rs.Views().SetViewWorldId(viewId, 0u);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        size_t heldAtDeclare = 0u;
+        uint32_t blocking = 0u;
+        for (uint64_t frameIndex = 0u; frameIndex < 16u; ++frameIndex)
+        {
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex);
+            const auto color = frame.ImportPersistentTexture("IBLPre.Color", ColorTargetDesc());
+            const auto depth = frame.ImportPersistentTexture("IBLPre.Depth", DepthTargetDesc());
+            rs.BeginWorldDrawFrame();
+            rs.BuildWorldBatchKeys();
+            const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+            const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                         rs.Views().GetViews().end());
+            (void)held.TakeBlockingCount();
+            instance.Declare(frame, targets, views);
+            if (frameIndex == 0u)
+                heldAtDeclare = held.RunAll();
+            else
+                held.RunAll();
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            held.RunAll();
+            blocking += held.TakeBlockingCount();
+        }
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(heldAtDeclare, 4u);
+        EXPECT_TRUE(warmAfter.contains("IBL_BrdfLut"));
+        EXPECT_TRUE(warmAfter.contains("IBL_SceneProbeEnvMipDownsample") ||
+                    warmAfter.contains("IBL_EnvMipDownsample"));
+        EXPECT_TRUE(warmAfter.contains("IBL_SceneProbeDiffuseConvolve"));
+        EXPECT_TRUE(warmAfter.contains("IBL_SceneProbeSpecularPrefilter"));
+        EXPECT_EQ(blocking, 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, DDGISkinnedGeometryPrewarmsSkinComputePipelineWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& ddgi = rs.EnsureFeature<DDGIProbeFeature>();
+        ASSERT_TRUE(ddgi.Initialize(device.get(), rs.EnsureSceneAccelerationStructureService(), rs.GetGPUScene(),
+                                    &rs.GetMeshGPURegistry(), &rs.Materials()));
+        DDGIVolumeDesc volume{};
+        volume.Enabled = true;
+        volume.WorldId = 0u;
+        ddgi.SetActiveVolume(volume);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        ddgi.RequestProbePipelinesAhead();
+        const size_t scheduled = held.RunAll();
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduled, 1u);
+        EXPECT_TRUE(warmAfter.contains("DDGI.SkinPositions"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneRenderingPassesPrewarmMipChainSRGBEncodeTonemapAndViewCompositeWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        FramePools pools(device.get());
+
+        auto makeTex = [&device](uint32_t mips, const char* dbg)
+        {
+            TextureDesc td{};
+            td.width = 4u;
+            td.height = 4u;
+            td.depth = 1u;
+            td.mipLevels = mips;
+            td.arrayLayers = 1u;
+            td.sampleCount = 1u;
+            td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                             TextureUsage::TransferSrc);
+            td.debugName = dbg;
+            return device->CreateTexture(td);
+        };
+        const TextureHandle srcTex = makeTex(1u, "Prewarm.Src");
+        const TextureHandle dstTex = makeTex(3u, "Prewarm.DstMips");
+        ASSERT_TRUE(srcTex.IsValid() && dstTex.IsValid());
+        std::vector<TextureViewHandle> mipViews;
+        for (uint32_t mip = 0u; mip < 3u; ++mip)
+        {
+            TextureViewDesc vd{};
+            vd.baseMip = mip;
+            vd.levelCount = 1u;
+            vd.debugName = "Prewarm.DstMipView";
+            const TextureViewHandle vh = device->CreateTextureView(dstTex, vd);
+            ASSERT_TRUE(vh.IsValid());
+            mipViews.push_back(vh);
+        }
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        PipelineFormatKey rgba16f{};
+        rgba16f.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+        rgba16f.ColorCount = 1u;
+        rgba16f.RasterizationSamples = 1u;
+        Passes::RequestMipChainPipeline(*device, rgba16f);
+        Passes::RequestViewCompositePipelines(*device, rgba16f, Passes::ViewCompositeBlend::PremultipliedOver, true);
+        Engine::Renderer::RequestViewFinalizePipelineAhead(device.get(), TextureFormat::R16G16B16A16_FLOAT);
+        Engine::Renderer::StagingViewPool pool(rs);
+        Engine::Renderer::StagingView staging = pool.Acquire({4u, 4u, "Prewarm.Staging"});
+        const size_t scheduled = held.RunAll();
+        EXPECT_GE(scheduled, 5u);
+        (void)held.TakeBlockingCount();
+
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto srcRG = frame.ImportExternalTexture("Prewarm.Src", srcTex, ResourceState::Undefined,
+                                                       TextureFormat::R16G16B16A16_FLOAT, 1u, 1u);
+        const auto dstRG = frame.ImportExternalTexture("Prewarm.Dst", dstTex, ResourceState::Undefined,
+                                                       TextureFormat::R16G16B16A16_FLOAT, 3u, 1u);
+        frame.AddPass(
+            "Prewarm.ClearSrc", 0,
+            [srcRG](RenderGraph::RGPassBuilder& p)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, srcRG, ops);
+            },
+            [](RenderGraph::RGContext&) {});
+
+        Passes::ViewCompositeParamsRG vc{};
+        vc.Source = srcRG;
+        vc.Destination = dstRG;
+        vc.Viewport = {0, 0, 4, 4};
+        vc.Scissor = {0, 0, 2, 2};
+        vc.Blend = Passes::ViewCompositeBlend::PremultipliedOver;
+        vc.Clear = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+        EXPECT_TRUE(Passes::AddViewCompositePassRG(frame, vc, "Prewarm.ViewComposite").IsValid());
+        EXPECT_TRUE(Passes::AddMipChainPassesRG(frame, {dstRG, mipViews}, "Prewarm.MipChain"));
+        const auto finalize = Engine::Renderer::DeclareViewFinalize(
+            frame, srcRG, srcRG, UI::UITextureSpace::DisplayLinearSdr(), "Prewarm.Finalize", 0.0f,
+            TextureFormat::RGBA8_SRGB, false);
+        EXPECT_TRUE(finalize.Step.has_value());
+        EXPECT_TRUE(staging.DeclareOutput(frame, srcRG, Passes::TonemapParams{}));
+        frame.MarkOutput(dstRG);
+        frame.MarkOutput(finalize.Image);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+
+        staging = {};
+        for (const TextureViewHandle vh : mipViews)
+            device->DestroyTextureView(vh);
+        device->DestroyTexture(dstTex);
+        device->DestroyTexture(srcTex);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, WorldPosReconstructUnprojectsDepthAndPreservesSkySentinel)
+{
+    std::unique_ptr<IDevice> ownedDevice = CreateVulkanDeviceFast();
+    if (!ownedDevice)
+        GTEST_SKIP() << "No Vulkan device available";
+    IDevice* device = ownedDevice.get();
+
+    constexpr uint32_t kWidth = 16u;
+    constexpr uint32_t kHeight = 16u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+
+    std::vector<float> depthPixels(kPixelCount, 0.0f);
+    std::vector<uint16_t> basePixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> addPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> viewNrPixels(kPixelCount * 4u, 0u);
+    for (uint32_t y = 0u; y < kHeight; ++y)
+    {
+        for (uint32_t x = 0u; x < kWidth; ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * kWidth + x;
+            const bool isGeo = (x >= kWidth / 2u);
+            depthPixels[i] = isGeo ? 0.5f : 0.0f;
+
+            basePixels[i * 4u + 0u] = Mathematics::FloatToHalf(0.25f);
+            basePixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.50f);
+            basePixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.75f);
+            basePixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.00f);
+
+            addPixels[i * 4u + 0u] = Mathematics::FloatToHalf(1.00f);
+            addPixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.50f);
+            addPixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.25f);
+            addPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.00f);
+
+            // Octahedral +Z view normal is (0.5, 0.5); roughness is packed in .b
+            viewNrPixels[i * 4u + 0u] = Mathematics::FloatToHalf(0.50f);
+            viewNrPixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.50f);
+            viewNrPixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.25f);
+            viewNrPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.00f);
+        }
+    }
+
+    auto makeTex = [&](TextureFormat fmt, const char* dbg, const void* data, size_t bytesPerRow) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(fmt);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = dbg;
+        TextureHandle tex = device->CreateTexture(td);
+        if (tex.IsValid())
+            UploadTexture2D(device, tex, data, kWidth, kHeight, bytesPerRow, dbg);
+        return tex;
+    };
+
+    const TextureHandle depthTex = makeTex(TextureFormat::R32_FLOAT, "WPR.Depth", depthPixels.data(), kWidth * 4u);
+    const TextureHandle baseTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "WPR.Base", basePixels.data(), kWidth * 8u);
+    const TextureHandle addTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "WPR.Add", addPixels.data(), kWidth * 8u);
+    const TextureHandle nrTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "WPR.ViewNR", viewNrPixels.data(), kWidth * 8u);
+    ASSERT_TRUE(depthTex.IsValid() && baseTex.IsValid() && addTex.IsValid() && nrTex.IsValid());
+
+    const size_t rbBytes = kPixelCount * 8u;
+    BufferDesc rbDesc{};
+    rbDesc.size = rbBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle wpRb = device->CreateBuffer(rbDesc);
+    const BufferHandle normRb = device->CreateBuffer(rbDesc);
+    const BufferHandle compRb = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(wpRb.IsValid() && normRb.IsValid() && compRb.IsValid());
+
+    Engine::Renderer::WorldPosReconstructFeature feature;
+    FramePools pools(device);
+    {
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto rgDepth = frame.ImportExternalTexture("WPR.InDepth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const auto rgBase = frame.ImportExternalTexture("WPR.InBase", baseTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgAdd = frame.ImportExternalTexture("WPR.InAdd", addTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgNr = frame.ImportExternalTexture("WPR.InNR", nrTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+
+        Engine::Renderer::WorldPosReconstructInputs inputs{};
+        inputs.Depth = rgDepth;
+        inputs.SceneColor = rgBase;
+        inputs.ViewNormalRoughness = rgNr;
+        inputs.InvViewProj = Mathematics::Matrix4x4::Identity();
+        inputs.InvView = Mathematics::Matrix4x4::Identity();
+        inputs.CameraPosRel = Mathematics::Vector3(0.0f, 0.0f, -5.0f);
+        inputs.Width = kWidth;
+        inputs.Height = kHeight;
+
+        const auto recon = feature.DeclareReconstructPasses(frame, *device, inputs);
+        ASSERT_TRUE(recon.WorldPosDepth.IsValid() && recon.WorldNormalRoughness.IsValid());
+        const auto comp = feature.DeclareCompositePass(
+            frame, *device, rgBase, rgAdd, recon.WorldPosDepth, kWidth, kHeight, 1.0f, 1.0f);
+        ASSERT_TRUE(comp.IsValid());
+
+        auto addRb = [&](RenderGraph::RGTexture tex, BufferHandle dst, const char* name)
+        {
+            const auto rgDst = frame.ImportExternalBuffer(name, dst, rbBytes);
+            frame.AddPass(
+                name, PassPhase::kDefault,
+                [tex, rgDst](RenderGraph::RGPassBuilder& p)
+                {
+                    p.Read(tex, RenderGraph::RGTextureRead::CopySrc);
+                    p.Write(rgDst, RenderGraph::RGBufferWrite::CopyDst);
+                },
+                [tex, rgDst, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+                {
+                    ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(tex), ctx.GetBuffer(rgDst), w, h, 0u, 0u, 0u, w * 8u);
+                });
+            frame.MarkOutput(rgDst);
+        };
+        addRb(recon.WorldPosDepth, wpRb, "WPR.CopyWP");
+        addRb(recon.WorldNormalRoughness, normRb, "WPR.CopyNorm");
+        addRb(comp, compRb, "WPR.CopyComp");
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    auto readRgba = [&](BufferHandle buf, uint32_t x, uint32_t y)
+    {
+        const auto* ptr = static_cast<const uint16_t*>(device->MapBuffer(buf));
+        const size_t idx = (static_cast<size_t>(y) * kWidth + x) * 4u;
+        Mathematics::Vector4 v(
+            Mathematics::HalfToFloat(ptr[idx + 0u]),
+            Mathematics::HalfToFloat(ptr[idx + 1u]),
+            Mathematics::HalfToFloat(ptr[idx + 2u]),
+            Mathematics::HalfToFloat(ptr[idx + 3u]));
+        device->UnmapBuffer(buf);
+        return v;
+    };
+
+    const Mathematics::Vector4 skyWP = readRgba(wpRb, 2u, 8u);
+    const Mathematics::Vector4 skyComp = readRgba(compRb, 2u, 8u);
+    const Mathematics::Vector4 geoWP = readRgba(wpRb, 12u, 8u);
+    const Mathematics::Vector4 geoNorm = readRgba(normRb, 12u, 8u);
+    const Mathematics::Vector4 geoComp = readRgba(compRb, 12u, 8u);
+
+    EXPECT_FLOAT_EQ(skyWP.w, 0.0f);
+    EXPECT_NEAR(skyComp.x, 0.25f, 1e-2f);
+    EXPECT_NEAR(skyComp.y, 0.50f, 1e-2f);
+    EXPECT_NEAR(skyComp.z, 0.75f, 1e-2f);
+
+    EXPECT_NEAR(geoWP.z, 0.5f, 1e-2f);
+    EXPECT_GT(geoWP.w, 5.0f);
+    EXPECT_NEAR(geoNorm.z, 1.0f, 2e-2f);
+    EXPECT_NEAR(geoNorm.w, 0.25f, 2e-2f);
+    EXPECT_NEAR(geoComp.x, 1.25f, 2e-2f);
+    EXPECT_NEAR(geoComp.y, 1.00f, 2e-2f);
+    EXPECT_NEAR(geoComp.z, 1.00f, 2e-2f);
+
+    device->DestroyBuffer(compRb);
+    device->DestroyBuffer(normRb);
+    device->DestroyBuffer(wpRb);
+    device->DestroyTexture(nrTex);
+    device->DestroyTexture(addTex);
+    device->DestroyTexture(baseTex);
+    device->DestroyTexture(depthTex);
+    ownedDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ReactiveMaskFeatureFlagsTransparentsMotionAndEmissiveSpikes)
+{
+    std::unique_ptr<IDevice> ownedDevice = CreateVulkanDeviceFast();
+    if (!ownedDevice)
+        GTEST_SKIP() << "No Vulkan device available";
+    IDevice* device = ownedDevice.get();
+
+    constexpr uint32_t kWidth = 16u;
+    constexpr uint32_t kHeight = 16u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+
+    std::vector<uint16_t> curPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> opqPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> mvPixels(kPixelCount * 4u, 0u);
+    std::vector<float> depthPixels(kPixelCount, 0.5f);
+
+    for (uint32_t y = 0u; y < kHeight; ++y)
+    {
+        for (uint32_t x = 0u; x < kWidth; ++x)
+        {
+            const size_t i = static_cast<size_t>(y) * kWidth + x;
+            // Quadrant (0..7, 0..7): static opaque (cur == opq, sentinel MV = 50)
+            // Quadrant (8..15, 0..7): transparent delta (cur != opq)
+            // Quadrant (0..7, 8..15): fast motion (0.5 UV shift = 8px)
+            // Quadrant (8..15, 8..15): emissive spike (cur = 10.0)
+            const bool right = (x >= 8u);
+            const bool bottom = (y >= 8u);
+
+            float opqVal = 0.25f;
+            float curVal = 0.25f;
+            float mvX = 50.0f;
+            float mvY = 50.0f;
+            if (right && !bottom)
+            {
+                curVal = 1.6f; // transparent delta over 0.25 opaque
+            }
+            else if (!right && bottom)
+            {
+                mvX = 0.5f;
+                mvY = 0.0f; // 8px movement in 16px width
+            }
+            else if (right && bottom)
+            {
+                curVal = 12.0f;
+                opqVal = 12.0f; // pure emissive spike
+            }
+
+            for (size_t c = 0u; c < 3u; ++c)
+            {
+                curPixels[i * 4u + c] = Mathematics::FloatToHalf(curVal);
+                opqPixels[i * 4u + c] = Mathematics::FloatToHalf(opqVal);
+            }
+            curPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+            opqPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+            mvPixels[i * 4u + 0u] = Mathematics::FloatToHalf(mvX);
+            mvPixels[i * 4u + 1u] = Mathematics::FloatToHalf(mvY);
+        }
+    }
+
+    auto makeTex = [&](TextureFormat fmt, const char* dbg, const void* data, size_t bytesPerRow) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(fmt);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = dbg;
+        TextureHandle tex = device->CreateTexture(td);
+        if (tex.IsValid())
+            UploadTexture2D(device, tex, data, kWidth, kHeight, bytesPerRow, dbg);
+        return tex;
+    };
+
+    const TextureHandle curTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "RM.Cur", curPixels.data(), kWidth * 8u);
+    const TextureHandle opqTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "RM.Opq", opqPixels.data(), kWidth * 8u);
+    const TextureHandle mvTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "RM.MV", mvPixels.data(), kWidth * 8u);
+    const TextureHandle depthTex = makeTex(TextureFormat::R32_FLOAT, "RM.Depth", depthPixels.data(), kWidth * 4u);
+    ASSERT_TRUE(curTex.IsValid() && opqTex.IsValid() && mvTex.IsValid() && depthTex.IsValid());
+
+    const size_t rbBytes = kPixelCount;
+    BufferDesc rbDesc{};
+    rbDesc.size = rbBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle maskRb = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(maskRb.IsValid());
+
+    Engine::Renderer::ReactiveMaskFeature feature;
+    FramePools pools(device);
+    {
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        Engine::Renderer::ReactiveMaskInputs inputs{};
+        inputs.CurrentColor = frame.ImportExternalTexture("RM.InCur", curTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.OpaqueColor = frame.ImportExternalTexture("RM.InOpq", opqTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.MotionVectors = frame.ImportExternalTexture("RM.InMV", mvTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.Depth = frame.ImportExternalTexture("RM.InDepth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        inputs.Width = kWidth;
+        inputs.Height = kHeight;
+
+        const auto mask = feature.DeclarePass(frame, *device, inputs);
+        ASSERT_TRUE(mask.IsValid());
+        const auto rgRb = frame.ImportExternalBuffer("RM.Rb", maskRb, rbBytes);
+        frame.AddPass(
+            "RM.CopyRb", PassPhase::kDefault,
+            [mask, rgRb](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(mask, RenderGraph::RGTextureRead::CopySrc);
+                p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+            },
+            [mask, rgRb, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+            {
+                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(mask), ctx.GetBuffer(rgRb), w, h, 0u, 0u, 0u, w);
+            });
+        frame.MarkOutput(rgRb);
+        frame.Execute();
+        device->WaitForIdle();
+    }
+
+    const auto* ptr = static_cast<const uint8_t*>(device->MapBuffer(maskRb));
+    ASSERT_NE(ptr, nullptr);
+    auto readMask = [&](uint32_t x, uint32_t y) { return static_cast<float>(ptr[y * kWidth + x]) / 255.0f; };
+    EXPECT_LT(readMask(2u, 2u), 0.05f);
+    EXPECT_GT(readMask(12u, 2u), 0.50f);
+    EXPECT_GT(readMask(2u, 12u), 0.35f);
+    EXPECT_GT(readMask(12u, 12u), 0.50f);
+    device->UnmapBuffer(maskRb);
+
+    device->DestroyBuffer(maskRb);
+    device->DestroyTexture(depthTex);
+    device->DestroyTexture(mvTex);
+    device->DestroyTexture(opqTex);
+    device->DestroyTexture(curTex);
+    ownedDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, AdaptiveVoxelOitLayerCaptureCompositesOverlappingLayersOrderIndependently)
+{
+    std::unique_ptr<IDevice> ownedDevice = CreateVulkanDeviceFast();
+    if (!ownedDevice)
+        GTEST_SKIP() << "No Vulkan device available";
+    IDevice* device = ownedDevice.get();
+
+    constexpr uint32_t kWidth = 16u;
+    constexpr uint32_t kHeight = 16u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+
+    std::vector<uint16_t> bgPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> frontPixels(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> backPixels(kPixelCount * 4u, 0u);
+    std::vector<float> opqDepth(kPixelCount, 0.01f);    // near / (z=10)
+    std::vector<float> frontDepth(kPixelCount, 0.05f);  // near=0.1 -> z=2.0m
+    std::vector<float> backDepth(kPixelCount, 0.02f);   // near=0.1 -> z=5.0m
+
+    for (size_t i = 0u; i < kPixelCount; ++i)
+    {
+        bgPixels[i * 4u + 1u] = Mathematics::FloatToHalf(1.0f);
+        bgPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+
+        frontPixels[i * 4u + 0u] = Mathematics::FloatToHalf(1.0f);
+        frontPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.5f);
+
+        backPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+        backPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.5f);
+    }
+
+    auto makeTex = [&](TextureFormat fmt, const char* dbg, const void* data, size_t bytesPerRow) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(fmt);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        td.debugName = dbg;
+        TextureHandle tex = device->CreateTexture(td);
+        if (tex.IsValid())
+            UploadTexture2D(device, tex, data, kWidth, kHeight, bytesPerRow, dbg);
+        return tex;
+    };
+
+    const TextureHandle bgTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "AvboitLC.Bg", bgPixels.data(), kWidth * 8u);
+    const TextureHandle opqDepthTex = makeTex(TextureFormat::R32_FLOAT, "AvboitLC.OpqD", opqDepth.data(), kWidth * 4u);
+    const TextureHandle frontTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "AvboitLC.Front", frontPixels.data(), kWidth * 8u);
+    const TextureHandle frontDepthTex = makeTex(TextureFormat::R32_FLOAT, "AvboitLC.FrontD", frontDepth.data(), kWidth * 4u);
+    const TextureHandle backTex = makeTex(TextureFormat::R16G16B16A16_FLOAT, "AvboitLC.Back", backPixels.data(), kWidth * 8u);
+    const TextureHandle backDepthTex = makeTex(TextureFormat::R32_FLOAT, "AvboitLC.BackD", backDepth.data(), kWidth * 4u);
+
+    const size_t rbBytes = kPixelCount * 8u;
+    BufferDesc rbDesc{};
+    rbDesc.size = rbBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+
+    auto runOrder = [&](bool frontFirst) -> Mathematics::Vector4
+    {
+        Engine::Renderer::AdaptiveVoxelOitFeature oit;
+        FramePools pools(device);
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(frontFirst ? 0u : 1u);
+
+        const auto rgBg = frame.ImportExternalTexture("AvLC.Bg", bgTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgOpqD = frame.ImportExternalTexture("AvLC.OpqD", opqDepthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const auto rgFront = frame.ImportExternalTexture("AvLC.Front", frontTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgFrontD = frame.ImportExternalTexture("AvLC.FrontD", frontDepthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        const auto rgBack = frame.ImportExternalTexture("AvLC.Back", backTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        const auto rgBackD = frame.ImportExternalTexture("AvLC.BackD", backDepthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+
+        const std::array<Engine::Renderer::AvboitLayerInput, 2> layers = frontFirst
+            ? std::array<Engine::Renderer::AvboitLayerInput, 2>{{{rgFront, rgFrontD, 0.99f}, {rgBack, rgBackD, 0.99f}}}
+            : std::array<Engine::Renderer::AvboitLayerInput, 2>{{{rgBack, rgBackD, 0.99f}, {rgFront, rgFrontD, 0.99f}}};
+
+        uint32_t fragCount = 0u;
+        const auto frags = oit.DeclareLayerCapturePasses(
+            frame, *device, layers, rgOpqD, kWidth, kHeight, 0.1f, 0.0f, 1e-4f, &fragCount);
+        EXPECT_EQ(fragCount, kPixelCount * 2u);
+
+        Engine::Renderer::AvboitSettings settings{};
+        settings.Enabled = true;
+        settings.SlabCount = 8u;
+        const auto out = oit.DeclarePasses(
+            frame, *device, rgBg, rgOpqD, frags, fragCount, kWidth, kHeight, 0.1f, 0.0f, settings);
+        EXPECT_TRUE(out.IsValid());
+
+        const auto rgRb = frame.ImportExternalBuffer("AvLC.Rb", rbBuf, rbBytes);
+        frame.AddPass(
+            "AvLC.CopyRb", PassPhase::kDefault,
+            [out, rgRb](RenderGraph::RGPassBuilder& p)
+            {
+                p.Read(out, RenderGraph::RGTextureRead::CopySrc);
+                p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+            },
+            [out, rgRb, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+            {
+                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(out), ctx.GetBuffer(rgRb), w, h, 0u, 0u, 0u, w * 8u);
+            });
+        frame.MarkOutput(rgRb);
+        frame.Execute();
+        device->WaitForIdle();
+
+        const auto* ptr = static_cast<const uint16_t*>(device->MapBuffer(rbBuf));
+        const size_t idx = (8u * kWidth + 8u) * 4u;
+        Mathematics::Vector4 v(
+            Mathematics::HalfToFloat(ptr[idx + 0u]),
+            Mathematics::HalfToFloat(ptr[idx + 1u]),
+            Mathematics::HalfToFloat(ptr[idx + 2u]),
+            Mathematics::HalfToFloat(ptr[idx + 3u]));
+        device->UnmapBuffer(rbBuf);
+        return v;
+    };
+
+    const Mathematics::Vector4 resA = runOrder(true);
+    const Mathematics::Vector4 resB = runOrder(false);
+    // Front red (alpha 0.5) in front of back blue (alpha 0.5) over green bg -> R > B and both orders match.
+    EXPECT_GT(resA.x, resA.z + 0.1f);
+    EXPECT_GT(resA.y, 0.1f);
+    EXPECT_NEAR(resA.x, resB.x, 1e-2f);
+    EXPECT_NEAR(resA.y, resB.y, 1e-2f);
+    EXPECT_NEAR(resA.z, resB.z, 1e-2f);
+
+    device->DestroyBuffer(rbBuf);
+    device->DestroyTexture(backDepthTex);
+    device->DestroyTexture(backTex);
+    device->DestroyTexture(frontDepthTex);
+    device->DestroyTexture(frontTex);
+    device->DestroyTexture(opqDepthTex);
+    device->DestroyTexture(bgTex);
+    ownedDevice->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, WorldRadianceCacheRayQueryOccludesSkyAgainstLiveTlas)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+            ASSERT_NE(scene, nullptr);
+            const MeshGPUHandle triangle = RegisterTestTriangle(rs, true);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(triangle);
+            ASSERT_NE(entry, nullptr);
+
+            constexpr uint32_t kWidth = 8u;
+            constexpr uint32_t kHeight = 8u;
+            constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+            std::vector<uint16_t> wpPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> nrPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> amPixels(kPixelCount * 4u, 0u);
+            for (size_t i = 0u; i < kPixelCount; ++i)
+            {
+                wpPixels[i * 4u + 3u] = Mathematics::FloatToHalf(5.0f);
+                nrPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+                nrPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.5f);
+                amPixels[i * 4u + 0u] = Mathematics::FloatToHalf(1.0f);
+                amPixels[i * 4u + 1u] = Mathematics::FloatToHalf(1.0f);
+                amPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+            }
+
+            auto makeRgba = [&](const char* dbg, const std::vector<uint16_t>& pixels)
+            {
+                TextureDesc td{};
+                td.width = kWidth;
+                td.height = kHeight;
+                td.mipLevels = 1u;
+                td.arrayLayers = 1u;
+                td.sampleCount = 1u;
+                td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+                td.debugName = dbg;
+                TextureHandle tex = device->CreateTexture(td);
+                if (tex.IsValid())
+                    UploadTexture2D(device.get(), tex, pixels.data(), kWidth, kHeight, kWidth * 8u, dbg);
+                return tex;
+            };
+
+            const TextureHandle wpTex = makeRgba("WrcRT.WP", wpPixels);
+            const TextureHandle nrTex = makeRgba("WrcRT.NR", nrPixels);
+            const TextureHandle amTex = makeRgba("WrcRT.AM", amPixels);
+            const TextureHandle zeroTex = makeRgba("WrcRT.Direct", std::vector<uint16_t>(kPixelCount * 4u, 0u));
+
+            BufferDesc rbDesc{};
+            rbDesc.size = kPixelCount * 8u;
+            rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+            rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+            const BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+
+            auto measureIndirect = [&](bool withCanopy, bool& outUsedRt) -> float
+            {
+                RenderServices armRs;
+                EXPECT_TRUE(armRs.Initialize(device.get()));
+                SceneAccelerationStructureService* armScene = armRs.EnsureSceneAccelerationStructureService();
+                EXPECT_NE(armScene, nullptr);
+                const MeshGPUHandle armTri = RegisterTestTriangle(armRs, true);
+                const MeshGPUEntry* armEntry = armRs.GetMeshGPURegistry().Find(armTri);
+                EXPECT_NE(armEntry, nullptr);
+                Rendering::GPUInstance caster{};
+                caster.transform = Mathematics::Matrix4x4::Identity();
+                if (withCanopy)
+                {
+                    caster.transform.Data()[0] = 40.0f;
+                    caster.transform.Data()[5] = 40.0f;
+                    caster.transform.Data()[14] = 1.0f;
+                    caster.boundingRadius = 40.0f;
+                }
+                else
+                {
+                    caster.transform.Data()[14] = -50.0f;
+                    caster.boundingRadius = 1.0f;
+                }
+                caster.meshIndex = armEntry->gpuMeshIndex;
+                caster.flags = 1u;
+                armRs.GetGPUScene()->AddInstance(caster);
+
+                RTShadowMaskService rtService(armScene, armRs.GetGPUScene());
+                WorldRadianceCacheFeature giFeature;
+                FramePools pools(device.get());
+                float centerVal = -1.0f;
+                outUsedRt = false;
+                for (uint64_t f = 0u; f < 10u && centerVal < 0.0f; ++f)
+                {
+                    RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                    frame.BeginFrame(f);
+                    armScene->BeginFrame();
+                    rtService.Schedule(frame, 1u);
+                    const TlasSlotHandle tlasSlot = rtService.GetTlasSlot();
+                    if (tlasSlot.IsValid() && rtService.CanDeclareMaskPass())
+                    {
+                        WorldRadianceCacheInputs giIn{};
+                        giIn.WorldPosDepth = frame.ImportExternalTexture("WrcRT.WP", wpTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.WorldNormal = frame.ImportExternalTexture("WrcRT.NR", nrTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.AlbedoMetallic = frame.ImportExternalTexture("WrcRT.AM", amTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.DirectLight = frame.ImportExternalTexture("WrcRT.Dir", zeroTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                        giIn.TlasSlot = tlasSlot;
+                        giIn.TlasRG = frame.ImportAccelerationStructure("WrcRT.TLAS", tlasSlot);
+                        giIn.Width = kWidth;
+                        giIn.Height = kHeight;
+
+                        WorldRadianceCacheSettings cfg{};
+                        cfg.Enabled = true;
+                        cfg.EnableRayQuery = true;
+                        cfg.EnableScreenSpaceTrace = false;
+                        cfg.SkyRadiance = glm::vec3(2.0f, 2.0f, 2.0f);
+                        cfg.MaxTraceDistance = 16.0f;
+                        cfg.ResetCache = true;
+
+                        const auto out = giFeature.DeclarePasses(frame, *device, giIn, cfg);
+                        EXPECT_TRUE(out.IndirectLight.IsValid());
+                        outUsedRt = giFeature.UsedRayQueryPath();
+
+                        const auto rgRb = frame.ImportExternalBuffer("WrcRT.Rb", rbBuf, rbDesc.size);
+                        frame.AddPass(
+                            "WrcRT.CopyRb", PassPhase::kDefault,
+                            [out, rgRb](RenderGraph::RGPassBuilder& p)
+                            {
+                                p.Read(out.IndirectLight, RenderGraph::RGTextureRead::CopySrc);
+                                p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+                            },
+                            [out, rgRb, w = kWidth, h = kHeight](RenderGraph::RGContext& ctx)
+                            {
+                                ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(out.IndirectLight), ctx.GetBuffer(rgRb), w, h, 0u, 0u, 0u, w * 8u);
+                            });
+                        frame.MarkOutput(rgRb);
+                        frame.Execute();
+                        device->WaitForIdle();
+
+                        const auto* ptr = static_cast<const uint16_t*>(device->MapBuffer(rbBuf));
+                        const size_t idx = (4u * kWidth + 4u) * 4u;
+                        centerVal = Mathematics::HalfToFloat(ptr[idx]);
+                        device->UnmapBuffer(rbBuf);
+                    }
+                    else
+                    {
+                        frame.Execute();
+                        device->WaitForIdle();
+                    }
+                }
+                armRs.Shutdown();
+                return centerVal;
+            };
+
+            bool usedRtSky = false;
+            bool usedRtOccluded = false;
+            const float unoccludedGi = measureIndirect(false, usedRtSky);
+            const float occludedGi = measureIndirect(true, usedRtOccluded);
+            EXPECT_TRUE(usedRtSky);
+            EXPECT_TRUE(usedRtOccluded);
+            EXPECT_GT(unoccludedGi, 0.5f);
+            EXPECT_LT(occludedGi, unoccludedGi * 0.35f);
+
+            device->DestroyBuffer(rbBuf);
+            device->DestroyTexture(zeroTex);
+            device->DestroyTexture(amTex);
+            device->DestroyTexture(nrTex);
+            device->DestroyTexture(wpTex);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ShadowMapNodePrewarmsShadowMinMaxPyramidPipelineForPcssWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig shadowCfg{};
+        shadowCfg.NumCascades = 2;
+        shadowCfg.Resolution = 128u;
+        ASSERT_TRUE(shadowFeature.Initialize(device.get(), shadowCfg));
+        shadowFeature.SetFilterQuality(ShadowFilterQuality::PCSS);
+
+        const CameraId camId = rs.Views().AllocateCamera("PcssPrewarmCam");
+        CameraData cd{};
+        cd.proj[0][0] = 1.0f;
+        cd.proj[1][1] = 1.0f;
+        cd.proj[2][2] = 0.001f;
+        cd.proj[2][3] = 1.0f;
+        cd.proj[3][2] = 0.1f;
+        cd.view = Mathematics::Matrix4x4::Identity();
+        cd.viewProj = Mathematics::Matrix4x4::Identity();
+        rs.Views().SetCameraData(camId, ::GameEngine::Tests::TestCameraWithEye(cd), kTestCameraRanges);
+        const ViewId viewId = rs.Views().AllocateView("PcssPrewarmView", camId);
+        rs.Views().SetViewWorldId(viewId, 0u);
+        rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+        const auto depHandle = rs.RegisterDepthEmit(
+            [viewId](DepthEmitContext& ctx, DepthPassType passType)
+            {
+                if (ctx.ViewId == viewId && passType == DepthPassType::ShadowCascade)
+                    ctx.Services->EmitDepthCommand(ctx.ViewId, passType, DrawCommand{});
+            });
+        (void)depHandle;
+
+        if (shadowFeature.ResolveEffectiveFilterQuality(rs, viewId) != ShadowFilterQuality::PCSS)
+        {
+            rs.Shutdown();
+            device->Shutdown();
+            GTEST_SKIP() << "Device demoted PCSS shadow filter (bindless or backend constraint)";
+        }
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "ShadowMinMaxPyramidPrewarmTest";
+        bp.resources.push_back(
+            {"ShadowData",
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":4096}})"});
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "DepthResolve";
+            p.type = "DepthResolve";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"DepthResolve","type":"DepthResolve"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "Params";
+            p.type = "ViewParamsUpload";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"buffer":"ViewParams"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "CSM";
+            p.type = "ShadowMap";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"CSM","type":"ShadowMap","buffer":"ShadowData","cascades":2,"resolution":128})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "World";
+            p.type = "WorldRender";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"World","type":"WorldRender","keywords":["Shadows"]})";
+            bp.passes.push_back(std::move(p));
+        }
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto color = frame.ImportPersistentTexture("PcssPre.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("PcssPre.Depth", DepthTargetDesc());
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+        ExtractedLight sun{};
+        sun.type = Components::LightType::Directional;
+        sun.castsLight = 1;
+        sun.castsShadows = 1;
+        sun.directionWS[1] = -1.0f;
+        sun.cascadeCount = 2;
+        rs.SubmitLight(0u, sun);
+        rs.FinalizeWorldLights(0u);
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                     rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduled = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduled, 2u);
+        EXPECT_TRUE(warmAfter.contains("ShadowMinMaxPyramid"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, RestirSpecularGIRayQueryHitsOccluderInLiveTlas)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+            ASSERT_NE(scene, nullptr);
+            const MeshGPUHandle triangle = RegisterTestTriangle(rs, true);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(triangle);
+            ASSERT_NE(entry, nullptr);
+
+            Rendering::GPUInstance caster{};
+            caster.transform = Mathematics::Matrix4x4::Identity();
+            caster.transform.Data()[0] = 30.0f;
+            caster.transform.Data()[5] = 30.0f;
+            caster.transform.Data()[14] = 2.0f;
+            caster.boundingRadius = 30.0f;
+            caster.meshIndex = entry->gpuMeshIndex;
+            caster.flags = 1u;
+            rs.GetGPUScene()->AddInstance(caster);
+
+            constexpr uint32_t kWidth = 8u;
+            constexpr uint32_t kHeight = 8u;
+            constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+            std::vector<uint16_t> wpPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> nrPixels(kPixelCount * 4u, 0u);
+            std::vector<uint16_t> amPixels(kPixelCount * 4u, 0u);
+            for (size_t i = 0u; i < kPixelCount; ++i)
+            {
+                wpPixels[i * 4u + 3u] = Mathematics::FloatToHalf(4.0f);
+                nrPixels[i * 4u + 2u] = Mathematics::FloatToHalf(1.0f);
+                nrPixels[i * 4u + 3u] = Mathematics::FloatToHalf(0.02f); // near-mirror reflection along +Z
+                amPixels[i * 4u + 0u] = Mathematics::FloatToHalf(0.9f);
+                amPixels[i * 4u + 1u] = Mathematics::FloatToHalf(0.9f);
+                amPixels[i * 4u + 2u] = Mathematics::FloatToHalf(0.9f);
+                amPixels[i * 4u + 3u] = Mathematics::FloatToHalf(1.0f);
+            }
+
+            auto makeRgba = [&](const char* dbg, const std::vector<uint16_t>& pixels)
+            {
+                TextureDesc td{};
+                td.width = kWidth;
+                td.height = kHeight;
+                td.mipLevels = 1u;
+                td.arrayLayers = 1u;
+                td.sampleCount = 1u;
+                td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+                td.debugName = dbg;
+                TextureHandle tex = device->CreateTexture(td);
+                if (tex.IsValid())
+                    UploadTexture2D(device.get(), tex, pixels.data(), kWidth, kHeight, kWidth * 8u, dbg);
+                return tex;
+            };
+
+            const TextureHandle wpTex = makeRgba("SpecRT.WP", wpPixels);
+            const TextureHandle nrTex = makeRgba("SpecRT.NR", nrPixels);
+            const TextureHandle amTex = makeRgba("SpecRT.AM", amPixels);
+
+            BufferDesc resRbDesc{};
+            resRbDesc.size = kPixelCount * sizeof(Engine::Renderer::RestirSpecularReservoirGPU);
+            resRbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+            resRbDesc.memoryUsage = BufferMemoryUsage::Readback;
+            const BufferHandle resRbBuf = device->CreateBuffer(resRbDesc);
+
+            RTShadowMaskService rtService(scene, rs.GetGPUScene());
+            Engine::Renderer::RestirSpecularGIFeature specFeature;
+            FramePools pools(device.get());
+            bool ran = false;
+            for (uint64_t f = 0u; f < 10u && !ran; ++f)
+            {
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(f);
+                scene->BeginFrame();
+                rtService.Schedule(frame, 1u);
+                const TlasSlotHandle tlasSlot = rtService.GetTlasSlot();
+                if (tlasSlot.IsValid() && rtService.CanDeclareMaskPass())
+                {
+                    Engine::Renderer::RestirSpecularGIInputs in{};
+                    in.WorldPosDepth = frame.ImportExternalTexture("SpecRT.WP", wpTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                    in.NormalRoughness = frame.ImportExternalTexture("SpecRT.NR", nrTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                    in.AlbedoMetallic = frame.ImportExternalTexture("SpecRT.AM", amTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+                    in.TlasSlot = tlasSlot;
+                    in.TlasRG = frame.ImportAccelerationStructure("SpecRT.TLAS", tlasSlot);
+                    in.Width = kWidth;
+                    in.Height = kHeight;
+
+                    Engine::Renderer::RestirSpecularSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.EnableRayQuery = true;
+                    cfg.EnableScreenSpaceTrace = false;
+                    cfg.EnableTemporalReuse = false;
+                    cfg.EnableSpatialReuse = false;
+                    cfg.CameraPos = glm::vec3(0.0f, 0.0f, 4.0f);
+                    cfg.SkyRadiance = glm::vec3(1.0f, 1.0f, 2.0f);
+                    cfg.MaxHashTraceDistance = 16.0f;
+
+                    const auto out = specFeature.DeclarePasses(frame, *device, in, cfg);
+                    EXPECT_TRUE(out.SpecularRadiance.IsValid() && out.Reservoirs.IsValid());
+                    EXPECT_TRUE(specFeature.UsedRayQueryPath());
+
+                    const auto rgRb = frame.ImportExternalBuffer("SpecRT.Rb", resRbBuf, resRbDesc.size);
+                    frame.AddPass(
+                        "SpecRT.CopyRes", PassPhase::kDefault,
+                        [out, rgRb](RenderGraph::RGPassBuilder& p)
+                        {
+                            p.Read(out.Reservoirs, RenderGraph::RGBufferRead::CopySrc);
+                            p.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+                        },
+                        [out, rgRb, resRbDesc](RenderGraph::RGContext& ctx)
+                        {
+                            ctx.Cmd->CopyBuffer(ctx.GetBuffer(out.Reservoirs), ctx.GetBuffer(rgRb), resRbDesc.size);
+                        });
+                    frame.MarkOutput(rgRb);
+                    frame.Execute();
+                    device->WaitForIdle();
+                    ran = true;
+                }
+                else
+                {
+                    frame.Execute();
+                    device->WaitForIdle();
+                }
+            }
+
+            EXPECT_TRUE(ran);
+            const auto* reservoirs = static_cast<const Engine::Renderer::RestirSpecularReservoirGPU*>(device->MapBuffer(resRbBuf));
+            ASSERT_NE(reservoirs, nullptr);
+            const auto& centerRes = reservoirs[4u * kWidth + 4u];
+            EXPECT_FLOAT_EQ(centerRes.HitNormalAndValid.w, 1.0f);
+            EXPECT_EQ(centerRes.Flags & 1u, 0u); // hit TLAS triangle rather than missing to sky
+            EXPECT_NEAR(centerRes.HitPosAndDist.w, 1.96f, 0.25f);
+            device->UnmapBuffer(resRbBuf);
+
+            device->DestroyBuffer(resRbBuf);
+            device->DestroyTexture(amTex);
+            device->DestroyTexture(nrTex);
+            device->DestroyTexture(wpTex);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, ShadowMapNodePrewarmsVirtualShadowMinMaxSunMaskAndSoftwareRasterPipelinesWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
+        CascadedShadowConfig shadowCfg{};
+        shadowCfg.NumCascades = 2;
+        shadowCfg.Resolution = 128u;
+        ASSERT_TRUE(shadowFeature.Initialize(device.get(), shadowCfg));
+        auto& vsm = rs.EnsureFeature<VirtualShadowRenderFeature>();
+        ASSERT_TRUE(vsm.Configure(VirtualShadowOptions{.Enabled = true}));
+
+        const CameraId camId = rs.Views().AllocateCamera("VsmPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("VsmPrewarmView", camId, ViewPurpose::Game);
+        rs.Views().SetViewWorldId(viewId, 0u);
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "VsmPrewarmTest";
+        bp.resources.push_back(
+            {"ShadowData",
+             R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["uniform"],"size":{"bytes":4096}})"});
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "DepthResolve";
+            p.type = "DepthResolve";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"DepthResolve","type":"DepthResolve"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "Params";
+            p.type = "ViewParamsUpload";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"buffer":"ViewParams"})";
+            bp.passes.push_back(std::move(p));
+        }
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "CSM";
+            p.type = "ShadowMap";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"CSM","type":"ShadowMap","buffer":"ShadowData","cascades":2,"resolution":128,"virtualShadows":true})";
+            bp.passes.push_back(std::move(p));
+        }
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto color = frame.ImportPersistentTexture("VsmPre.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("VsmPre.Depth", DepthTargetDesc());
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                     rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduledAtDeclare = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device->WaitForIdle();
+
+        EXPECT_NE(vsm.EnsureSoftwareRasterizer(), nullptr);
+        const size_t scheduledSw = held.RunAll();
+
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduledAtDeclare, 3u);
+        EXPECT_GE(scheduledSw, 2u);
+        EXPECT_TRUE(warmAfter.contains("VirtualShadowPageRequests"));
+        EXPECT_TRUE(warmAfter.contains("VirtualShadowDepthMinMax"));
+        EXPECT_TRUE(warmAfter.contains("VirtualShadow_SwRaster"));
+        constexpr uint32_t kMaskUsage =
+            static_cast<uint32_t>(TextureUsage::UnorderedAccess) |
+            static_cast<uint32_t>(TextureUsage::ShaderResource);
+        if (device->IsTextureFormatSupported(TextureFormat::R32_UINT, kMaskUsage))
+            EXPECT_TRUE(warmAfter.contains("VirtualShadowSunMask"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, WorldRenderNodePrewarmsVirtualMaterialFeedbackPipelineWithoutBlocking)
+{
+    const std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        auto& vm = rs.EnsureFeature<VirtualMaterialRenderFeature>();
+
+        const CameraId camId = rs.Views().AllocateCamera("VmPrewarmCam");
+        const ViewId viewId = rs.Views().AllocateView("VmPrewarmView", camId, ViewPurpose::Game);
+        rs.Views().SetViewWorldId(viewId, 0u);
+
+        VirtualMaterialBundleRegistration reg{};
+        reg.Header.BundleId = 1u;
+        reg.Header.BaseWidth = 128u;
+        reg.Header.BaseHeight = 128u;
+        reg.Header.MipCount = 1u;
+        reg.Header.TailStartMip = 0u;
+        reg.Header.Mips.push_back(PageStreaming::VirtualMaterialMipDesc{128u, 128u, 1u, 1u, 0u, 1u});
+        ASSERT_TRUE(vm.AdmitBundle(viewId, reg));
+
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "VmFeedbackPrewarmTest";
+        {
+            RenderPipelineBlueprint::Pass p;
+            p.id = "World";
+            p.type = "WorldRender";
+            p.enabled = true;
+            p.perView = true;
+            p.passJson = R"({"id":"World","type":"WorldRender"})";
+            bp.passes.push_back(std::move(p));
+        }
+        bp.outputs.push_back({"FinalColor", "View.Resolve"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0u);
+        const auto color = frame.ImportPersistentTexture("VmPre.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("VmPre.Depth", DepthTargetDesc());
+        rs.BeginWorldDrawFrame();
+        rs.BuildWorldBatchKeys();
+
+        const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{viewId, color, depth, {}}};
+        const std::vector<Rendering::ViewDesc> views(rs.Views().GetViews().begin(),
+                                                     rs.Views().GetViews().end());
+        (void)held.TakeBlockingCount();
+        instance.Declare(frame, targets, views);
+        const size_t scheduled = held.RunAll();
+        frame.MarkOutput(color);
+        frame.Execute();
+        device->WaitForIdle();
+        held.RunAll();
+
+        const std::set<std::string> warmAfter = HeldPipelineBuilds::WarmComputePipelineNames(*device);
+        EXPECT_GE(scheduled, 1u);
+        EXPECT_TRUE(warmAfter.contains("VirtualMaterial.Feedback"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, WorldRadianceCacheMsmeReactsFasterToStepChangeAndBridgesLodHysteresis)
+{
+    using namespace GameEngine::Engine::Renderer;
+    using namespace GameEngine::Rendering;
+
+    // CPU hysteresis band checks: baseCellSize = 0.25m -> LOD0=[0, 16m], top 15% band=[14.42m, 16m).
+    {
+        const glm::vec3 cam(0.0f, 0.0f, 0.0f);
+        const RadianceLodBand inner = ComputeRadianceLodBand(glm::vec3(0.0f, 0.0f, 5.0f), cam, 0.25f);
+        EXPECT_EQ(inner.PrimaryLod, 0u);
+        EXPECT_EQ(inner.SecondaryLod, 0u);
+        EXPECT_FLOAT_EQ(inner.BlendToSecondary, 0.0f);
+
+        const RadianceLodBand band = ComputeRadianceLodBand(glm::vec3(0.0f, 0.0f, 15.2f), cam, 0.25f);
+        EXPECT_EQ(band.PrimaryLod, 0u);
+        EXPECT_EQ(band.SecondaryLod, 1u);
+        EXPECT_GT(band.BlendToSecondary, 0.0f);
+        EXPECT_LT(band.BlendToSecondary, 1.0f);
+
+        const RadianceLodBand outer = ComputeRadianceLodBand(glm::vec3(0.0f, 0.0f, 16.4f), cam, 0.25f);
+        EXPECT_EQ(outer.PrimaryLod, 1u);
+        EXPECT_EQ(outer.SecondaryLod, 1u);
+        EXPECT_FLOAT_EQ(outer.BlendToSecondary, 0.0f);
+    }
+
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan/Metal headless device available";
+
+    constexpr uint32_t kWidth = 64u;
+    constexpr uint32_t kHeight = 64u;
+    constexpr size_t kPixelCount = static_cast<size_t>(kWidth) * kHeight;
+    constexpr size_t kRowPitch = static_cast<size_t>(kWidth) * 8u;
+    constexpr size_t kTexBytes = kRowPitch * kHeight;
+    constexpr uint32_t kMaxCells = 65536u;
+
+    auto packRgba16f = [&](std::vector<uint16_t>& dst, uint32_t px, float r, float g, float b, float a)
+    {
+        const size_t base = static_cast<size_t>(px) * 4u;
+        dst[base + 0u] = Mathematics::FloatToHalf(r);
+        dst[base + 1u] = Mathematics::FloatToHalf(g);
+        dst[base + 2u] = Mathematics::FloatToHalf(b);
+        dst[base + 3u] = Mathematics::FloatToHalf(a);
+    };
+
+    std::vector<uint16_t> worldPosData(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> worldPosFloorOnlyData(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> worldNormalData(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> albedoData(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> directLitData(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> directZeroData(kPixelCount * 4u, 0u);
+    std::vector<uint16_t> directSpikeData(kPixelCount * 4u, 0u);
+
+    for (uint32_t y = 0u; y < kHeight; ++y)
+    {
+        for (uint32_t x = 0u; x < kWidth; ++x)
+        {
+            const uint32_t px = y * kWidth + x;
+            if (x < 24u)
+            {
+                const float wy = 0.25f + (static_cast<float>(y) / static_cast<float>(kHeight - 1u)) * 1.5f;
+                const float wz = ((static_cast<float>(x) - 11.5f) / 12.0f) * 0.48f;
+                packRgba16f(worldPosData, px, -1.0f, wy, wz, 1.0f);
+                packRgba16f(worldNormalData, px, 1.0f, 0.0f, 0.0f, 1.0f);
+                packRgba16f(albedoData, px, 0.85f, 0.10f, 0.10f, 0.0f);
+                packRgba16f(directLitData, px, 12.0f, 0.20f, 0.20f, 1.0f);
+                packRgba16f(directSpikeData, px, 240.0f, 0.20f, 0.20f, 1.0f);
+            }
+            else
+            {
+                const float wx = -0.40f + (static_cast<float>(x - 24u) / 39.0f) * 0.60f;
+                const float wz = ((static_cast<float>(y) - 31.5f) / 32.0f) * 0.45f;
+                packRgba16f(worldPosData, px, wx, 0.0f, wz, 1.0f);
+                packRgba16f(worldPosFloorOnlyData, px, wx, 0.0f, wz, 1.0f);
+                packRgba16f(worldNormalData, px, 0.0f, 1.0f, 0.0f, 1.0f);
+                packRgba16f(albedoData, px, 0.90f, 0.90f, 0.90f, 0.0f);
+            }
+        }
+    }
+
+    auto makeRgba16fTex = [&](const void* data, const char* name, TextureUsage extraUsage = TextureUsage::None)
+    {
+        TextureDesc td{};
+        td.width = kWidth;
+        td.height = kHeight;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst | extraUsage);
+        td.debugName = name;
+        const TextureHandle h = device->CreateTexture(td);
+        if (h.IsValid() && data != nullptr)
+            UploadTexture2D(device, h, data, kWidth, kHeight, kRowPitch, name);
+        return h;
+    };
+
+    const TextureHandle worldPosTex = makeRgba16fTex(worldPosData.data(), "GI.MsmeWorldPos");
+    const TextureHandle worldNormalTex = makeRgba16fTex(worldNormalData.data(), "GI.MsmeWorldNormal");
+    const TextureHandle albedoTex = makeRgba16fTex(albedoData.data(), "GI.MsmeAlbedo");
+    const TextureHandle directTex = makeRgba16fTex(directLitData.data(), "GI.MsmeDirect");
+    const std::array<TextureHandle, 2> indirectTex = {
+        makeRgba16fTex(nullptr, "GI.MsmeIndirect0", TextureUsage::UnorderedAccess | TextureUsage::TransferSrc),
+        makeRgba16fTex(nullptr, "GI.MsmeIndirect1", TextureUsage::UnorderedAccess | TextureUsage::TransferSrc),
+    };
+    ASSERT_TRUE(worldPosTex.IsValid() && worldNormalTex.IsValid() && albedoTex.IsValid() &&
+                directTex.IsValid() && indirectTex[0].IsValid() && indirectTex[1].IsValid());
+
+    BufferDesc hgDesc{};
+    hgDesc.size = static_cast<uint64_t>(kMaxCells) * sizeof(RadianceGridCellGPU);
+    hgDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    hgDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    hgDesc.debugName = "GI.MsmeHashGrid";
+    const BufferHandle hashGridBuf = device->CreateBuffer(hgDesc);
+
+    BufferDesc rbDesc{};
+    rbDesc.size = kTexBytes;
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    rbDesc.debugName = "GI.MsmeReadback";
+    const BufferHandle readbackBuf = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(hashGridBuf.IsValid() && readbackBuf.IsValid());
+
+    WorldRadianceCacheFeature giFeature;
+    std::array<ResourceState, 2> indirectState = {ResourceState::Undefined, ResourceState::Undefined};
+    FramePools pools(device);
+    uint32_t frameIdx = 0u;
+
+    auto stepFrame = [&](const glm::vec3& camPos, bool resetCache, bool readback) -> float
+    {
+        const uint32_t currSlot = frameIdx % 2u;
+        const uint32_t prevSlot = (frameIdx + 1u) % 2u;
+
+        RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(frameIdx);
+
+        WorldRadianceCacheInputs inputs{};
+        inputs.Width = kWidth;
+        inputs.Height = kHeight;
+        inputs.WorldPosDepth = frame.ImportExternalTexture(
+            "GI.MsmeWorldPos", worldPosTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.WorldNormal = frame.ImportExternalTexture(
+            "GI.MsmeWorldNormal", worldNormalTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.AlbedoMetallic = frame.ImportExternalTexture(
+            "GI.MsmeAlbedo", albedoTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.DirectLight = frame.ImportExternalTexture(
+            "GI.MsmeDirect", directTex, ResourceState::ShaderResource, TextureFormat::R16G16B16A16_FLOAT);
+        inputs.HashGridBuffer = frame.ImportExternalBuffer("GI.MsmeHashGrid", hashGridBuf, hgDesc.size);
+        if (!resetCache && frameIdx > 0u)
+        {
+            inputs.PrevIndirect = frame.ImportExternalTexture(
+                "GI.MsmePrevIndirect", indirectTex[prevSlot], indirectState[prevSlot], TextureFormat::R16G16B16A16_FLOAT);
+        }
+
+        const RenderGraph::RGTexture rgOutTex = frame.ImportExternalTexture(
+            "GI.MsmeCurrIndirect", indirectTex[currSlot], indirectState[currSlot], TextureFormat::R16G16B16A16_FLOAT);
+
+        WorldRadianceCacheSettings settings{};
+        settings.Enabled = true;
+        settings.MaxHashCells = kMaxCells;
+        settings.BaseCellSize = 0.25f;
+        settings.TemporalAlpha = 0.08f;
+        settings.MaxAgeFrames = 240u;
+        settings.TileSize = 8u;
+        settings.RaysPerProbe = 64u;
+        settings.MaxTraceDistance = 6.0f;
+        settings.SkyRadiance = glm::vec3(0.01f, 0.01f, 0.02f);
+        settings.CameraPos = camPos;
+        settings.FrameIndex = frameIdx;
+        settings.ResetCache = resetCache;
+
+        const WorldRadianceCacheOutputs out = giFeature.DeclarePasses(frame, *device, inputs, settings, rgOutTex);
+        EXPECT_TRUE(out.IndirectLight.IsValid());
+
+        if (readback)
+        {
+            const RenderGraph::RGBuffer rgRb = frame.ImportExternalBuffer("GI.MsmeRb", readbackBuf, kTexBytes);
+            frame.AddPass(
+                "GI.MsmeCopyReadback", PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& builder)
+                {
+                    builder.Read(out.IndirectLight, RenderGraph::RGTextureRead::CopySrc);
+                    builder.Write(rgRb, RenderGraph::RGBufferWrite::CopyDst);
+                },
+                [tex = out.IndirectLight, rgRb, w = kWidth, h = kHeight, pitch = kRowPitch](RenderGraph::RGContext& ctx)
+                {
+                    if (ctx.Cmd)
+                        ctx.Cmd->CopyTextureToBuffer(ctx.GetTexture(tex), ctx.GetBuffer(rgRb), w, h, 0u,
+                                                     0u, 0u, pitch);
+                });
+            frame.MarkOutput(rgRb);
+            indirectState[currSlot] = ResourceState::CopySource;
+        }
+        else
+        {
+            frame.MarkOutput(out.IndirectLight);
+            indirectState[currSlot] = ResourceState::UnorderedAccess;
+        }
+        if (!resetCache && frameIdx > 0u)
+            indirectState[prevSlot] = ResourceState::ShaderResource;
+
+        frame.Execute();
+        device->WaitForIdle();
+        ++frameIdx;
+
+        if (!readback)
+            return 0.0f;
+        const auto* rbHalf = static_cast<const uint16_t*>(device->MapBuffer(readbackBuf));
+        EXPECT_NE(rbHalf, nullptr);
+        const size_t base = (static_cast<size_t>(32u) * kWidth + 36u) * 4u;
+        const float r = rbHalf ? Mathematics::HalfToFloat(rbHalf[base + 0u]) : 0.0f;
+        device->UnmapBuffer(readbackBuf);
+        return r;
+    };
+
+    // Part A: MSME step response + steady-state firefly resistance.
+    // Even with slow TemporalAlpha = 0.08, turning off the red wall light drops resolved red bleed fast (< 0.35 * litRed).
+    const glm::vec3 nearCam(0.0f, 0.5f, 1.5f);
+    for (int f = 0; f < 5; ++f)
+        (void)stepFrame(nearCam, f == 0, false);
+    const float litRed = stepFrame(nearCam, false, true);
+    ASSERT_GT(litRed, 0.10f);
+
+    // 1. Firefly test: a single-frame 20x spike on a converged cache should be clamped rather than spiking 2x+.
+    UploadTexture2D(device, directTex, directSpikeData.data(), kWidth, kHeight, kRowPitch, "GI.MsmeSpikeDirect");
+    const float afterSpikeRed = stepFrame(nearCam, false, true);
+    EXPECT_LT(afterSpikeRed, litRed * 1.65f);
+
+    // Restore lit level briefly, then cut direct light to 0 for 5 frames and verify MSME reacts faster than fixed 0.08 EMA.
+    UploadTexture2D(device, directTex, directLitData.data(), kWidth, kHeight, kRowPitch, "GI.MsmeRestoreDirect");
+    for (int f = 0; f < 4; ++f)
+        (void)stepFrame(nearCam, false, false);
+    UploadTexture2D(device, directTex, directZeroData.data(), kWidth, kHeight, kRowPitch, "GI.MsmeZeroDirect");
+    for (int f = 0; f < 4; ++f)
+        (void)stepFrame(nearCam, false, false);
+    const float decayedRed = stepFrame(nearCam, false, true);
+    EXPECT_LT(decayedRed, litRed * 0.35f);
+
+    // Part B: LOD boundary hysteresis.
+    // Inject lit red wall inside top 15% of LOD 0 (dist ~ 15.24m for baseCellSize = 0.25m), then move camera 1.2m
+    // farther into LOD 1 (dist ~ 16.44m) with wall removed from injection so only LOD 1 cache retains prior energy.
+    UploadTexture2D(device, worldPosTex, worldPosData.data(), kWidth, kHeight, kRowPitch, "GI.MsmeFullPos");
+    UploadTexture2D(device, directTex, directLitData.data(), kWidth, kHeight, kRowPitch, "GI.MsmeHystDirect");
+    const glm::vec3 lod0BandCam(0.0f, 0.5f, 15.2f);
+    for (int f = 0; f < 4; ++f)
+        (void)stepFrame(lod0BandCam, f == 0, false);
+    const float bandLitRed = stepFrame(lod0BandCam, false, true);
+    ASSERT_GT(bandLitRed, 0.05f);
+
+    UploadTexture2D(device, worldPosTex, worldPosFloorOnlyData.data(), kWidth, kHeight, kRowPitch, "GI.MsmeFloorOnlyPos");
+    const glm::vec3 lod1Cam(0.0f, 0.5f, 16.4f);
+    const float bridgedLod1Red = stepFrame(lod1Cam, false, true);
+    EXPECT_GT(bridgedLod1Red, bandLitRed * 0.15f);
+
+    device->DestroyBuffer(readbackBuf);
+    device->DestroyBuffer(hashGridBuf);
+    device->DestroyTexture(indirectTex[1]);
+    device->DestroyTexture(indirectTex[0]);
+    device->DestroyTexture(directTex);
+    device->DestroyTexture(albedoTex);
+    device->DestroyTexture(worldNormalTex);
+    device->DestroyTexture(worldPosTex);
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCacheConvergeInteriorWindow)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture errorCapture(&errors, Logger::LogLevel::Error);
+
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTGuideCam");
+        const ViewId viewId = rs.Views().AllocateView("PTGuideView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_guide_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(60.0f), 1.0f, 0.1f, 100.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 0.5f, -2.5f), Mathematics::Vector3(0.0f, 0.0f, 1.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 0.5f, -2.5f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        MaterialDocument whiteDoc{};
+        whiteDoc.lightingModel = "StandardPBR";
+        whiteDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        whiteDoc.properties["baseColor"] = std::vector<float>{0.88f, 0.86f, 0.82f, 1.0f};
+        whiteDoc.properties["roughness"] = 0.90f;
+        whiteDoc.properties["metallic"] = 0.0f;
+        Material* whiteMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), whiteDoc);
+        ASSERT_NE(whiteMat, nullptr);
+
+        MaterialDocument blockerDoc{};
+        blockerDoc.lightingModel = "StandardPBR";
+        blockerDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        blockerDoc.properties["baseColor"] = std::vector<float>{0.10f, 0.10f, 0.12f, 1.0f};
+        blockerDoc.properties["roughness"] = 0.95f;
+        blockerDoc.properties["metallic"] = 0.0f;
+        Material* blockerMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), blockerDoc);
+        ASSERT_NE(blockerMat, nullptr);
+
+        auto addQuad = [&](const char* name, const std::array<Mathematics::Vector3, 4>& pts,
+                           const Mathematics::Vector3& n, uint32_t matIdx) {
+            Mesh m{};
+            m.Name = name;
+            Vertex v[4]{};
+            for (int i = 0; i < 4; ++i)
+            {
+                v[i].Position[0] = pts[i].x;
+                v[i].Position[1] = pts[i].y;
+                v[i].Position[2] = pts[i].z;
+                v[i].Normal[0] = n.x;
+                v[i].Normal[1] = n.y;
+                v[i].Normal[2] = n.z;
+            }
+            m.Vertices = {v[0], v[1], v[2], v[3]};
+            m.Indices = {0, 1, 2, 0, 2, 3};
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 10.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        // Unlit diffuse back wall (shadowed from overhead sun by partial roof) + sunlit floor patch below.
+        addQuad("PTG.BackWall",
+                {{{-2.5f, -1.5f, 1.5f}, {2.5f, -1.5f, 1.5f}, {2.5f, 2.5f, 1.5f}, {-2.5f, 2.5f, 1.5f}}},
+                {0.0f, 0.0f, -1.0f}, whiteMat->GetGpuSceneMaterialIndex());
+        addQuad("PTG.Floor",
+                {{{-2.5f, -1.5f, -3.5f}, {2.5f, -1.5f, -3.5f}, {2.5f, -1.5f, 1.5f}, {-2.5f, -1.5f, 1.5f}}},
+                {0.0f, 1.0f, 0.0f}, whiteMat->GetGpuSceneMaterialIndex());
+        // Roof with a small window slit at z in [-1.8, -0.8], x in [-0.75, 0.75] so sun hits only that floor patch.
+        addQuad("PTG.RoofBack",
+                {{{-2.5f, 2.5f, -0.8f}, {2.5f, 2.5f, -0.8f}, {2.5f, 2.5f, 2.0f}, {-2.5f, 2.5f, 2.0f}}},
+                {0.0f, -1.0f, 0.0f}, blockerMat->GetGpuSceneMaterialIndex());
+        addQuad("PTG.RoofFront",
+                {{{-2.5f, 2.5f, -4.0f}, {2.5f, 2.5f, -4.0f}, {2.5f, 2.5f, -1.8f}, {-2.5f, 2.5f, -1.8f}}},
+                {0.0f, -1.0f, 0.0f}, blockerMat->GetGpuSceneMaterialIndex());
+        addQuad("PTG.RoofLeft",
+                {{{-2.5f, 2.5f, -1.8f}, {-0.75f, 2.5f, -1.8f}, {-0.75f, 2.5f, -0.8f}, {-2.5f, 2.5f, -0.8f}}},
+                {0.0f, -1.0f, 0.0f}, blockerMat->GetGpuSceneMaterialIndex());
+        addQuad("PTG.RoofRight",
+                {{{0.75f, 2.5f, -1.8f}, {2.5f, 2.5f, -1.8f}, {2.5f, 2.5f, -0.8f}, {0.75f, 2.5f, -0.8f}}},
+                {0.0f, -1.0f, 0.0f}, blockerMat->GetGpuSceneMaterialIndex());
+
+        auto setSunIntensity = [&](float intensity) {
+            rs.ResetWorldLights(1u);
+            if (intensity <= 0.0f)
+                return;
+            ExtractedLight sun{};
+            sun.type = Components::LightType::Directional;
+            sun.directionWS[0] = 0.0f;
+            sun.directionWS[1] = -0.99f;
+            sun.directionWS[2] = 0.14f;
+            sun.intensity = intensity;
+            sun.color[0] = 1.0f;
+            sun.color[1] = 0.96f;
+            sun.color[2] = 0.90f;
+            sun.castsLight = 1u;
+            sun.castsShadows = 1u;
+            rs.SubmitLight(1u, sun);
+        };
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+        uint64_t frameIndex = 1;
+
+        auto runFrames = [&](bool wavefront, int targetFrames, float sunIntensity) -> ViewReadbackResult {
+            setSunIntensity(sunIntensity);
+            ViewReadbackResult outImg{};
+            int executed = 0;
+            for (int iter = 0; iter < targetFrames + 12 && executed < targetFrames; ++iter)
+            {
+                rs.Materials().BeginFrame();
+                rs.Materials().FinalizeFrameBuffers();
+                rs.GetGPUScene()->BeginFrame();
+                scene->BeginFrame();
+
+                RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+                frame.BeginFrame(frameIndex++);
+                ptService.Schedule(frame, 100u, &rs.Materials());
+
+                std::shared_ptr<RGReadbackTicket> ticket;
+                if (ptService.CanDeclarePass())
+                {
+                    TextureDesc hdrDesc = ColorTargetDesc();
+                    hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                    hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                    const auto srcHdr = frame.ImportPersistentTexture("PTG.SrcHdr", hdrDesc);
+                    const auto dstHdr = frame.ImportPersistentTexture("PTG.DstHdr", hdrDesc);
+
+                    frame.AddPass(
+                        "PTG.Clear", 0,
+                        [&](RenderGraph::RGPassBuilder& p) {
+                            RenderGraph::RGAttachmentOps sOps{};
+                            sOps.Load = RenderGraph::RGLoadOp::Clear;
+                            sOps.Store = RenderGraph::RGStoreOp::Store;
+                            sOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                            p.AttachColor(0, srcHdr, sOps);
+                        },
+                        [](RenderGraph::RGContext&) {});
+
+                    BufferDesc expDesc{};
+                    expDesc.size = 16u;
+                    expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                    expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                    bool zeroInit = false;
+                    const auto expBuf = frame.ImportPersistentBuffer("PTG.Exposure", expDesc, &zeroInit);
+                    if (zeroInit)
+                        frame.AddBufferZeroInit(expBuf, "ZeroInit.PTG.Exposure");
+                    Pipeline::PipelineBufferBindingRG exposure{};
+                    exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                    exposure.Size = 16u;
+                    exposure.Graph = expBuf;
+
+                    Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                    cfg.Enabled = true;
+                    cfg.MaxBounces = 3;
+                    cfg.SamplesPerPixel = 2;
+                    cfg.Accumulate = false;
+                    cfg.Denoise = false;
+                    cfg.RadianceCache = true;
+                    cfg.RestirGi = true;
+                    cfg.WavefrontSorting = wavefront;
+                    cfg.HybridGBufferPrimary = false;
+                    cfg.SkyIntensity = 0.02f;
+
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    frame.MarkOutput(outHdr);
+                    ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTG.Readback");
+                }
+                frame.Execute();
+                if (ticket)
+                {
+                    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                    device->WaitForIdle();
+                    ViewReadbackResult rb{};
+                    if (ticket->TryGet(rb))
+                    {
+                        outImg = rb;
+                        ++executed;
+                    }
+                }
+                else
+                {
+                    device->WaitForIdle();
+                }
+            }
+            return outImg;
+        };
+
+        auto meanUpperWallLum = [](const ViewReadbackResult& rb) -> float {
+            double total = 0.0;
+            uint32_t count = 0u;
+            for (uint32_t y = 20u; y < 40u; ++y)
+            {
+                for (uint32_t x = 20u; x < 44u; ++x)
+                {
+                    const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+                    for (size_t c = 0; c < 3u; ++c)
+                    {
+                        uint16_t bits = 0;
+                        std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                        const float v = Mathematics::HalfToFloat(bits);
+                        EXPECT_TRUE(std::isfinite(v));
+                        total += static_cast<double>(v);
+                    }
+                    ++count;
+                }
+            }
+            return count > 0u ? static_cast<float>(total / static_cast<double>(count)) : 0.0f;
+        };
+
+        ptService.ResetAccumulation();
+        const ViewReadbackResult megaLit = runFrames(false, 8, 25.0f);
+        ptService.ResetAccumulation();
+        const ViewReadbackResult wfLit = runFrames(true, 8, 25.0f);
+        const ViewReadbackResult wfDark = runFrames(true, 6, 0.0f);
+        Logger::Log::Flush();
+
+        ASSERT_EQ(megaLit.width, 64u);
+        ASSERT_EQ(wfLit.width, 64u);
+        ASSERT_EQ(wfDark.width, 64u);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        const float megaLum = meanUpperWallLum(megaLit);
+        const float wfLum = meanUpperWallLum(wfLit);
+        const float darkLum = meanUpperWallLum(wfDark);
+
+        EXPECT_GT(megaLum, 0.04f);
+        EXPECT_GT(wfLum, 0.04f);
+        EXPECT_GT(wfLum, megaLum * 0.50f);
+        EXPECT_LT(wfLum, megaLum * 2.00f);
+        EXPECT_LT(darkLum, wfLum * 0.45f);
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFirefliesAndMaintainsTemporalStability)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    std::vector<std::string> errors;
+    {
+        GameEngine::TestLog::ScopedEngineLogCapture errorCapture(&errors, Logger::LogLevel::Error);
+
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTStaticConvCam");
+        const ViewId viewId = rs.Views().AllocateView("PTStaticConvView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_static_conv_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(52.0f), 1.0f, 0.1f, 100.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 1.5f, -4.5f), Mathematics::Vector3(0.0f, 1.3f, 0.8f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 1.5f, -4.5f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        auto makeDiffuse = [&](const char* name, float r, float g, float b) -> Material* {
+            MaterialDocument doc{};
+            doc.materialName = name;
+            doc.lightingModel = "StandardPBR";
+            doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+            doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
+            doc.properties["roughness"] = 0.88f;
+            doc.properties["metallic"] = 0.0f;
+            return rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
+        };
+        Material* whiteMat = makeDiffuse("PT.SC.White", 0.82f, 0.80f, 0.78f);
+        Material* redMat = makeDiffuse("PT.SC.Red", 0.78f, 0.16f, 0.14f);
+        Material* greenMat = makeDiffuse("PT.SC.Green", 0.16f, 0.74f, 0.24f);
+        ASSERT_NE(whiteMat, nullptr);
+        ASSERT_NE(redMat, nullptr);
+        ASSERT_NE(greenMat, nullptr);
+
+        MaterialDocument emitDoc{};
+        emitDoc.materialName = "PT.SC.CeilEmit";
+        emitDoc.lightingModel = "StandardPBR";
+        emitDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        emitDoc.properties["baseColor"] = std::vector<float>{0.1f, 0.1f, 0.1f, 1.0f};
+        emitDoc.properties["emissive"] = std::vector<float>{1.0f, 0.94f, 0.84f};
+        emitDoc.properties["emissionLuminance"] = 1200.0f;
+        Material* emitMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), emitDoc);
+        ASSERT_NE(emitMat, nullptr);
+
+        MaterialDocument glassDoc{};
+        glassDoc.materialName = "PT.SC.Glass";
+        glassDoc.lightingModel = "StandardPBR";
+        glassDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        glassDoc.properties["baseColor"] = std::vector<float>{1.0f, 1.0f, 1.0f, 1.0f};
+        glassDoc.properties["roughness"] = 0.04f;
+        glassDoc.properties["metallic"] = 0.0f;
+        glassDoc.properties["enableTransmission"] = true;
+        glassDoc.properties["specularIor"] = 1.5f;
+        glassDoc.properties["transmissionColor"] = std::vector<float>{0.88f, 0.96f, 1.0f};
+        glassDoc.properties["transmissionWeight"] = 0.95f;
+        Material* glassMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), glassDoc);
+        ASSERT_NE(glassMat, nullptr);
+        const float transCol[3] = {0.88f, 0.96f, 1.0f};
+        glassMat->SetVector(HashStringId("transmissionColor"), transCol, 3);
+        glassMat->SetFloat(HashStringId("transmissionWeight"), 0.95f);
+        glassMat->SetFloat(HashStringId("specularIor"), 1.5f);
+
+        auto addQuad = [&](const char* name, const std::array<Mathematics::Vector3, 4>& pts,
+                           const Mathematics::Vector3& n, uint32_t matIdx, bool retainCpu) {
+            Mesh m{};
+            m.Name = name;
+            Vertex v[4]{};
+            for (int i = 0; i < 4; ++i)
+            {
+                v[i].Position[0] = pts[i].x;
+                v[i].Position[1] = pts[i].y;
+                v[i].Position[2] = pts[i].z;
+                v[i].Normal[0] = n.x;
+                v[i].Normal[1] = n.y;
+                v[i].Normal[2] = n.z;
+            }
+            m.Vertices = {v[0], v[1], v[2], v[3]};
+            m.Indices = {0, 1, 2, 0, 2, 3};
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, retainCpu);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 10.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        auto addSphere = [&](const char* name, const Mathematics::Vector3& center, float radius, uint32_t matIdx) {
+            Mesh s{};
+            s.Name = name;
+            constexpr int kStacks = 14;
+            constexpr int kSlices = 20;
+            constexpr float kLocalPi = 3.14159265358979323846f;
+            for (int st = 0; st <= kStacks; ++st)
+            {
+                const float phi = kLocalPi * static_cast<float>(st) / static_cast<float>(kStacks);
+                const float sinPhi = std::sin(phi);
+                const float cosPhi = std::cos(phi);
+                for (int sl = 0; sl <= kSlices; ++sl)
+                {
+                    const float theta = 2.0f * kLocalPi * static_cast<float>(sl) / static_cast<float>(kSlices);
+                    const float nx = sinPhi * std::cos(theta);
+                    const float ny = cosPhi;
+                    const float nz = sinPhi * std::sin(theta);
+                    Vertex v{};
+                    v.Position[0] = center.x + radius * nx;
+                    v.Position[1] = center.y + radius * ny;
+                    v.Position[2] = center.z + radius * nz;
+                    v.Normal[0] = nx;
+                    v.Normal[1] = ny;
+                    v.Normal[2] = nz;
+                    s.Vertices.push_back(v);
+                }
+            }
+            for (int st = 0; st < kStacks; ++st)
+            {
+                for (int sl = 0; sl < kSlices; ++sl)
+                {
+                    const uint32_t a = static_cast<uint32_t>(st * (kSlices + 1) + sl);
+                    const uint32_t b = a + static_cast<uint32_t>(kSlices + 1);
+                    s.Indices.push_back(a);
+                    s.Indices.push_back(b);
+                    s.Indices.push_back(a + 1u);
+                    s.Indices.push_back(a + 1u);
+                    s.Indices.push_back(b);
+                    s.Indices.push_back(b + 1u);
+                }
+            }
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, s, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = radius + 0.5f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        // Closed Cornell box matching NativePathTracerDemo geometry
+        addQuad("PTSC.Floor", {{{-3.2f, 0.0f, -3.0f}, {3.2f, 0.0f, -3.0f}, {3.2f, 0.0f, 3.8f}, {-3.2f, 0.0f, 3.8f}}},
+                {0.0f, 1.0f, 0.0f}, whiteMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PTSC.Ceiling", {{{-3.2f, 4.2f, 3.8f}, {3.2f, 4.2f, 3.8f}, {3.2f, 4.2f, -3.0f}, {-3.2f, 4.2f, -3.0f}}},
+                {0.0f, -1.0f, 0.0f}, whiteMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PTSC.BackWall", {{{-3.2f, 0.0f, 3.8f}, {3.2f, 0.0f, 3.8f}, {3.2f, 4.2f, 3.8f}, {-3.2f, 4.2f, 3.8f}}},
+                {0.0f, 0.0f, -1.0f}, whiteMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PTSC.LeftWall", {{{-3.2f, 0.0f, -3.0f}, {-3.2f, 0.0f, 3.8f}, {-3.2f, 4.2f, 3.8f}, {-3.2f, 4.2f, -3.0f}}},
+                {1.0f, 0.0f, 0.0f}, redMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PTSC.RightWall", {{{3.2f, 0.0f, 3.8f}, {3.2f, 0.0f, -3.0f}, {3.2f, 4.2f, -3.0f}, {3.2f, 4.2f, 3.8f}}},
+                {-1.0f, 0.0f, 0.0f}, greenMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PTSC.CeilEmit", {{{-0.9f, 4.16f, 1.5f}, {0.9f, 4.16f, 1.5f}, {0.9f, 4.16f, -0.3f}, {-0.9f, 4.16f, -0.3f}}},
+                {0.0f, -1.0f, 0.0f}, emitMat->GetGpuSceneMaterialIndex(), true);
+        addSphere("PTSC.GlassSphere", {0.0f, 0.85f, -1.1f}, 0.72f, glassMat->GetGpuSceneMaterialIndex());
+
+        rs.ResetWorldLights(1u);
+        ExtractedLight ptLight{};
+        ptLight.type = Components::LightType::Point;
+        ptLight.positionWS = Mathematics::WorldPosition(0.0, 3.8, 0.6);
+        ptLight.intensity = 220.0f;
+        ptLight.range = 16.0f;
+        ptLight.color[0] = 1.0f;
+        ptLight.color[1] = 0.95f;
+        ptLight.color[2] = 0.86f;
+        ptLight.castsLight = 1u;
+        ptLight.castsShadows = 1u;
+        rs.SubmitLight(1u, ptLight);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+
+        ViewReadbackResult frame20{};
+        ViewReadbackResult frame24{};
+        uint64_t frameIndex = 1;
+        int executed = 0;
+        for (int iter = 0; iter < 40 && executed < 24; ++iter)
+        {
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            scene->BeginFrame();
+
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex++);
+            ptService.Schedule(frame, 100u, &rs.Materials());
+
+            std::shared_ptr<RGReadbackTicket> ticket;
+            if (ptService.CanDeclarePass())
+            {
+                TextureDesc hdrDesc = ColorTargetDesc();
+                hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                const auto srcHdr = frame.ImportPersistentTexture("PTSC.SrcHdr", hdrDesc);
+                const auto dstHdr = frame.ImportPersistentTexture("PTSC.DstHdr", hdrDesc);
+
+                frame.AddPass(
+                    "PTSC.Clear", 0,
+                    [&](RenderGraph::RGPassBuilder& p) {
+                        RenderGraph::RGAttachmentOps sOps{};
+                        sOps.Load = RenderGraph::RGLoadOp::Clear;
+                        sOps.Store = RenderGraph::RGStoreOp::Store;
+                        sOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(0, srcHdr, sOps);
+                    },
+                    [](RenderGraph::RGContext&) {});
+
+                BufferDesc expDesc{};
+                expDesc.size = 16u;
+                expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                bool zeroInit = false;
+                const auto expBuf = frame.ImportPersistentBuffer("PTSC.Exposure", expDesc, &zeroInit);
+                if (zeroInit)
+                    frame.AddBufferZeroInit(expBuf, "ZeroInit.PTSC.Exposure");
+                Pipeline::PipelineBufferBindingRG exposure{};
+                exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                exposure.Size = 16u;
+                exposure.Graph = expBuf;
+
+                Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                cfg.Enabled = true;
+                cfg.MaxBounces = 4;
+                cfg.SamplesPerPixel = 1;
+                cfg.Accumulate = true;
+                cfg.Denoise = true;
+                cfg.DenoiseStrength = 1.0f;
+                cfg.DenoiseIterations = 3;
+                cfg.RadianceCache = true;
+                cfg.RestirGi = true;
+                cfg.WavefrontSorting = true;
+                cfg.HybridGBufferPrimary = false;
+                cfg.RadianceClamp = 32.0f;
+                cfg.SkyIntensity = 1.0f;
+
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                frame.MarkOutput(outHdr);
+                ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSC.Readback");
+            }
+            frame.Execute();
+            if (ticket)
+            {
+                OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                ViewReadbackResult rb{};
+                if (ticket->TryGet(rb))
+                {
+                    ++executed;
+                    if (executed == 20)
+                        frame20 = rb;
+                    else if (executed == 24)
+                        frame24 = rb;
+                }
+            }
+            else
+            {
+                device->WaitForIdle();
+            }
+        }
+        Logger::Log::Flush();
+
+        ASSERT_EQ(executed, 24);
+        ASSERT_EQ(frame20.width, 64u);
+        ASSERT_EQ(frame24.width, 64u);
+        for (const auto& e : errors)
+            EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
+
+        auto pixelLum = [](const ViewReadbackResult& rb, uint32_t x, uint32_t y) -> float {
+            const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+            float rgb[3]{};
+            for (size_t c = 0; c < 3u; ++c)
+            {
+                uint16_t bits = 0;
+                std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                rgb[c] = Mathematics::HalfToFloat(bits);
+                EXPECT_TRUE(std::isfinite(rgb[c]));
+            }
+            return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+        };
+
+        auto roiStats = [&](uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1,
+                            float& outMedian24, float& outP99_24, float& outMeanRelDelta, float& outMean24) {
+            std::vector<float> lums24;
+            double sum24 = 0.0;
+            double sumAbsRel = 0.0;
+            uint32_t cnt = 0u;
+            for (uint32_t y = y0; y < y1; ++y)
+            {
+                for (uint32_t x = x0; x < x1; ++x)
+                {
+                    const float l20 = pixelLum(frame20, x, y);
+                    const float l24 = pixelLum(frame24, x, y);
+                    lums24.push_back(l24);
+                    sum24 += static_cast<double>(l24);
+                    const float denom = std::max(0.5f * (l20 + l24), 1e-2f);
+                    sumAbsRel += static_cast<double>(std::abs(l24 - l20) / denom);
+                    ++cnt;
+                }
+            }
+            std::sort(lums24.begin(), lums24.end());
+            outMedian24 = lums24[lums24.size() / 2u];
+            outP99_24 = lums24[(lums24.size() * 99u) / 100u];
+            outMeanRelDelta = cnt > 0u ? static_cast<float>(sumAbsRel / static_cast<double>(cnt)) : 1.0f;
+            outMean24 = cnt > 0u ? static_cast<float>(sum24 / static_cast<double>(cnt)) : 0.0f;
+        };
+
+        // Upper matte back wall (clear of ceiling emitter and glass sphere): x in [14,50], y in [18,30]
+        float wallMed = 0.0f, wallP99 = 0.0f, wallRelDelta = 0.0f, wallMean = 0.0f;
+        roiStats(14u, 50u, 18u, 30u, wallMed, wallP99, wallRelDelta, wallMean);
+        EXPECT_GT(wallMed, 0.05f);
+        EXPECT_LT(wallP99 / std::max(wallMed, 1e-3f), 2.2f)
+            << "wallMed=" << wallMed << " wallP99=" << wallP99;
+        EXPECT_LT(wallRelDelta, 0.04f)
+            << "wallRelDelta=" << wallRelDelta << " wallMed=" << wallMed;
+
+        // Glass sphere center ROI: x in [27,37], y in [36,46]
+        float glassMed = 0.0f, glassP99 = 0.0f, glassRelDelta = 0.0f, glassMean = 0.0f;
+        roiStats(27u, 37u, 36u, 46u, glassMed, glassP99, glassRelDelta, glassMean);
+        EXPECT_GT(glassMean, 0.05f);
+        EXPECT_LT(glassRelDelta, 0.08f)
+            << "glassRelDelta=" << glassRelDelta << " glassMean=" << glassMean;
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceUpdatesEveryFrameDuringContinuousInstanceDrag)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTDragCam");
+        const ViewId viewId = rs.Views().AllocateView("PTDragView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_drag_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(52.0f), 1.0f, 0.1f, 100.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 1.5f, -4.5f), Mathematics::Vector3(0.0f, 1.2f, 0.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 1.5f, -4.5f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        MaterialDocument darkDoc{};
+        darkDoc.materialName = "PT.Drag.DarkBg";
+        darkDoc.lightingModel = "StandardPBR";
+        darkDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        darkDoc.properties["baseColor"] = std::vector<float>{0.03f, 0.03f, 0.04f, 1.0f};
+        darkDoc.properties["roughness"] = 0.9f;
+        Material* darkMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), darkDoc);
+        ASSERT_NE(darkMat, nullptr);
+
+        MaterialDocument brightDoc{};
+        brightDoc.materialName = "PT.Drag.BrightSphere";
+        brightDoc.lightingModel = "StandardPBR";
+        brightDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
+        brightDoc.properties["baseColor"] = std::vector<float>{0.95f, 0.78f, 0.25f, 1.0f};
+        brightDoc.properties["roughness"] = 0.35f;
+        Material* brightMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), brightDoc);
+        ASSERT_NE(brightMat, nullptr);
+
+        auto registerUnitCube = [&](const char* name, float halfExt) -> const MeshGPUEntry* {
+            Mesh m{};
+            m.Name = name;
+            const Mathematics::Vector3 p[8] = {
+                {-halfExt, -halfExt, -halfExt}, {halfExt, -halfExt, -halfExt},
+                {halfExt, halfExt, -halfExt},   {-halfExt, halfExt, -halfExt},
+                {-halfExt, -halfExt, halfExt},  {halfExt, -halfExt, halfExt},
+                {halfExt, halfExt, halfExt},    {-halfExt, halfExt, halfExt},
+            };
+            const uint32_t faces[6][4] = {
+                {0, 1, 2, 3}, {5, 4, 7, 6}, {4, 0, 3, 7},
+                {1, 5, 6, 2}, {3, 2, 6, 7}, {4, 5, 1, 0},
+            };
+            const Mathematics::Vector3 norms[6] = {
+                {0, 0, -1}, {0, 0, 1}, {-1, 0, 0},
+                {1, 0, 0},  {0, 1, 0}, {0, -1, 0},
+            };
+            for (int f = 0; f < 6; ++f)
+            {
+                const uint32_t base = static_cast<uint32_t>(m.Vertices.size());
+                for (int k = 0; k < 4; ++k)
+                {
+                    Vertex v{};
+                    v.Position[0] = p[faces[f][k]].x;
+                    v.Position[1] = p[faces[f][k]].y;
+                    v.Position[2] = p[faces[f][k]].z;
+                    v.Normal[0] = norms[f].x;
+                    v.Normal[1] = norms[f].y;
+                    v.Normal[2] = norms[f].z;
+                    m.Vertices.push_back(v);
+                }
+                m.Indices.push_back(base + 0u);
+                m.Indices.push_back(base + 1u);
+                m.Indices.push_back(base + 2u);
+                m.Indices.push_back(base + 0u);
+                m.Indices.push_back(base + 2u);
+                m.Indices.push_back(base + 3u);
+            }
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, false);
+            return rs.GetMeshGPURegistry().Find(mh);
+        };
+
+        auto addBoxInstance = [&](const char* name, float halfExt, const Mathematics::Matrix4x4& xform,
+                                  uint32_t matIdx) -> uint32_t {
+            const MeshGPUEntry* entry = registerUnitCube(name, halfExt);
+            EXPECT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = xform;
+            inst.prevTransform = xform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 4.0f;
+            return rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        addBoxInstance("PTDrag.BackWall", 4.0f, Mathematics::Matrix4x4::Translation(Mathematics::Vector3(0.0f, 1.2f, 5.5f)),
+                       darkMat->GetGpuSceneMaterialIndex());
+        const Mathematics::Vector3 initPos(-1.1f, 1.2f, 0.2f);
+        const uint32_t movingIdx = addBoxInstance(
+            "PTDrag.MovingBox", 0.55f, Mathematics::Matrix4x4::Translation(initPos),
+            brightMat->GetGpuSceneMaterialIndex());
+        ASSERT_NE(movingIdx, Rendering::GPUScene::kInvalidInstanceIndex);
+
+        rs.ResetWorldLights(1u);
+        ExtractedLight dirLight{};
+        dirLight.type = Components::LightType::Directional;
+        dirLight.directionWS[0] = 0.0f;
+        dirLight.directionWS[1] = -0.4472f;
+        dirLight.directionWS[2] = 0.8944f;
+        dirLight.intensity = 14.0f;
+        dirLight.color[0] = 1.0f;
+        dirLight.color[1] = 1.0f;
+        dirLight.color[2] = 1.0f;
+        dirLight.castsLight = 1u;
+        dirLight.castsShadows = 0u;
+        rs.SubmitLight(1u, dirLight);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+
+        auto runStep = [&](ViewReadbackResult* outRb, bool expectPassDeclared) {
+            static uint64_t sFrame = 1;
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            rs.GetGPUScene()->FlushGPUBuffers();
+            scene->BeginFrame();
+
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(sFrame++);
+            ptService.Schedule(frame, rs.GetGPUScene()->GetContentEpoch(), &rs.Materials());
+
+            const bool canDeclare = ptService.CanDeclarePass();
+            if (expectPassDeclared)
+                EXPECT_TRUE(canDeclare);
+
+            std::shared_ptr<RGReadbackTicket> ticket;
+            if (canDeclare)
+            {
+                TextureDesc hdrDesc = ColorTargetDesc();
+                hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                const auto srcHdr = frame.ImportPersistentTexture("PTDrag.SrcHdr", hdrDesc);
+                const auto dstHdr = frame.ImportPersistentTexture("PTDrag.DstHdr", hdrDesc);
+
+                frame.AddPass(
+                    "PTDrag.Clear", 0,
+                    [&](RenderGraph::RGPassBuilder& p) {
+                        RenderGraph::RGAttachmentOps ops{};
+                        ops.Load = RenderGraph::RGLoadOp::Clear;
+                        ops.Store = RenderGraph::RGStoreOp::Store;
+                        ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(0, srcHdr, ops);
+                    },
+                    [](RenderGraph::RGContext&) {});
+
+                BufferDesc expDesc{};
+                expDesc.size = 16u;
+                expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                bool zeroInit = false;
+                const auto expBuf = frame.ImportPersistentBuffer("PTDrag.Exposure", expDesc, &zeroInit);
+                if (zeroInit)
+                    frame.AddBufferZeroInit(expBuf, "ZeroInit.PTDrag.Exposure");
+                Pipeline::PipelineBufferBindingRG exposure{};
+                exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                exposure.Size = 16u;
+                exposure.Graph = expBuf;
+
+                Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                cfg.Enabled = true;
+                cfg.MaxBounces = 2;
+                cfg.SamplesPerPixel = 1;
+                cfg.Accumulate = true;
+                cfg.Denoise = true;
+                cfg.DenoiseStrength = 1.0f;
+                cfg.DenoiseIterations = 2;
+                cfg.WavefrontSorting = true;
+                cfg.HybridGBufferPrimary = false;
+                cfg.SkyIntensity = 0.05f;
+
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                frame.MarkOutput(outHdr);
+                ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTDrag.Readback");
+            }
+            frame.Execute();
+            if (ticket)
+            {
+                OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                if (outRb)
+                    EXPECT_TRUE(ticket->TryGet(*outRb));
+            }
+            else
+            {
+                device->WaitForIdle();
+            }
+        };
+
+        // Warm up until initial TLAS build completes and 2 static frames execute.
+        ViewReadbackResult leftRb{};
+        int warmupRan = 0;
+        for (int i = 0; i < 12 && warmupRan < 2; ++i)
+        {
+            const bool readyBefore = ptService.CanDeclarePass();
+            runStep(&leftRb, false);
+            if (readyBefore)
+                ++warmupRan;
+        }
+        ASSERT_GE(warmupRan, 2);
+        ASSERT_TRUE(ptService.CanDeclarePass());
+
+        // Continuous per-frame drag from x = -1.1 to x = +1.1 across 5 consecutive frames.
+        ViewReadbackResult draggedRb{};
+        for (int step = 0; step < 5; ++step)
+        {
+            const float xPos = -0.66f + 0.44f * static_cast<float>(step);
+            const Mathematics::Vector3 pos(xPos, 1.2f, 0.2f);
+            ASSERT_TRUE(rs.GetGPUScene()->UpdateInstanceTransform(
+                movingIdx, Mathematics::Matrix4x4::Translation(pos), pos, 1.0f, 0u, 0u));
+            runStep(&draggedRb, true);
+        }
+
+        auto halfMeanLum = [](const ViewReadbackResult& rb, uint32_t xStart, uint32_t xEnd) -> float {
+            if (rb.pixels.empty() || rb.width == 0u || rb.height == 0u)
+                return 0.0f;
+            double sum = 0.0;
+            uint32_t cnt = 0u;
+            for (uint32_t y = 8u; y < rb.height - 8u; ++y)
+            {
+                for (uint32_t x = xStart; x < xEnd; ++x)
+                {
+                    const size_t base = (static_cast<size_t>(y) * rb.width + x) * 8u;
+                    float rgb[3]{};
+                    for (size_t c = 0; c < 3u; ++c)
+                    {
+                        uint16_t bits = 0;
+                        std::memcpy(&bits, rb.pixels.data() + base + c * 2u, sizeof(bits));
+                        rgb[c] = Mathematics::HalfToFloat(bits);
+                    }
+                    sum += static_cast<double>(0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]);
+                    ++cnt;
+                }
+            }
+            return cnt > 0u ? static_cast<float>(sum / static_cast<double>(cnt)) : 0.0f;
+        };
+
+        const float initRightLum = halfMeanLum(leftRb, leftRb.width / 2u + 4u, leftRb.width - 4u);
+        const float dragRightLum = halfMeanLum(draggedRb, draggedRb.width / 2u + 4u, draggedRb.width - 4u);
+        const float dragLeftLum = halfMeanLum(draggedRb, 4u, draggedRb.width / 2u - 4u);
+        EXPECT_GT(dragRightLum, initRightLum * 1.8f + 0.05f)
+            << "initRightLum=" << initRightLum << " dragRightLum=" << dragRightLum;
+        EXPECT_GT(dragRightLum, dragLeftLum * 1.5f)
+            << "dragRightLum=" << dragRightLum << " dragLeftLum=" << dragLeftLum;
+
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckCheckerboardPreservesSharpMirrorWithoutWorkgroupBlocking)
+{
+    namespace fs = std::filesystem;
+    using namespace GameEngine::Engine::Renderer;
+
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
+    const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
+    if (!fs::exists(adapterDir / "Adapters"))
+        GTEST_SKIP() << "staged shader sources not found: " << adapterDir.string();
+
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const CameraId camId = rs.Views().AllocateCamera("PTSteamDeckBlkCam");
+        const ViewId viewId = rs.Views().AllocateView("PTSteamDeckBlkView", camId);
+        rs.Views().SetViewWorldId(viewId, 1u);
+
+        MaterialBuildContext mbc{};
+        mbc.AdapterShaderDir = adapterDir;
+        mbc.CacheRoot = fs::temp_directory_path() / "ge_pt_deck_blk_mat_cache";
+        mbc.IncludeDirs = {adapterDir};
+        rs.Materials().SetMaterialBuildContext(mbc);
+
+        const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+            Mathematics::ToRadians(48.0f), 2.0f, 0.1f, 100.0f);
+        const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.0f, 1.4f, -3.6f), Mathematics::Vector3(0.0f, 1.3f, 0.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        CameraData cam{};
+        cam.view = view;
+        cam.proj = proj;
+        cam.viewProj = proj * view;
+        cam.viewRel = view;
+        cam.viewProjRel = cam.viewProj;
+        cam.cameraPos = Mathematics::Vector4(0.0f, 1.4f, -3.6f, 0.0f);
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+
+        auto makeMat = [&](const char* name, float r, float g, float b, float rough, float metal) -> Material* {
+            MaterialDocument doc{};
+            doc.materialName = name;
+            doc.lightingModel = "StandardPBR";
+            doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+            doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
+            doc.properties["roughness"] = rough;
+            doc.properties["metallic"] = metal;
+            return rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), doc);
+        };
+        Material* whiteMat = makeMat("PT.SDB.White", 0.85f, 0.84f, 0.82f, 0.9f, 0.0f);
+        Material* redMat = makeMat("PT.SDB.Red", 0.85f, 0.12f, 0.12f, 0.9f, 0.0f);
+        Material* greenMat = makeMat("PT.SDB.Green", 0.12f, 0.82f, 0.20f, 0.9f, 0.0f);
+        Material* chromeMat = makeMat("PT.SDB.Chrome", 0.96f, 0.96f, 0.96f, 0.03f, 1.0f);
+        ASSERT_NE(whiteMat, nullptr);
+        ASSERT_NE(redMat, nullptr);
+        ASSERT_NE(greenMat, nullptr);
+        ASSERT_NE(chromeMat, nullptr);
+
+        auto addQuad = [&](const char* name, const std::array<Mathematics::Vector3, 4>& pts,
+                           const Mathematics::Vector3& n, uint32_t matIdx) {
+            Mesh m{};
+            m.Name = name;
+            Vertex v[4]{};
+            for (int i = 0; i < 4; ++i)
+            {
+                v[i].Position[0] = pts[i].x;
+                v[i].Position[1] = pts[i].y;
+                v[i].Position[2] = pts[i].z;
+                v[i].Normal[0] = n.x;
+                v[i].Normal[1] = n.y;
+                v[i].Normal[2] = n.z;
+            }
+            m.Vertices = {v[0], v[1], v[2], v[3]};
+            m.Indices = {0, 1, 2, 0, 2, 3};
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, m, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = 12.0f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        auto addSphere = [&](const char* name, const Mathematics::Vector3& center, float radius, uint32_t matIdx) {
+            Mesh s{};
+            s.Name = name;
+            constexpr int kStacks = 24;
+            constexpr int kSlices = 36;
+            constexpr float kLocalPi = 3.14159265358979323846f;
+            for (int st = 0; st <= kStacks; ++st)
+            {
+                const float phi = kLocalPi * static_cast<float>(st) / static_cast<float>(kStacks);
+                const float sinPhi = std::sin(phi);
+                const float cosPhi = std::cos(phi);
+                for (int sl = 0; sl <= kSlices; ++sl)
+                {
+                    const float theta = 2.0f * kLocalPi * static_cast<float>(sl) / static_cast<float>(kSlices);
+                    const float nx = sinPhi * std::cos(theta);
+                    const float ny = cosPhi;
+                    const float nz = sinPhi * std::sin(theta);
+                    Vertex v{};
+                    v.Position[0] = center.x + radius * nx;
+                    v.Position[1] = center.y + radius * ny;
+                    v.Position[2] = center.z + radius * nz;
+                    v.Normal[0] = nx;
+                    v.Normal[1] = ny;
+                    v.Normal[2] = nz;
+                    s.Vertices.push_back(v);
+                }
+            }
+            for (int st = 0; st < kStacks; ++st)
+            {
+                for (int sl = 0; sl < kSlices; ++sl)
+                {
+                    const uint32_t a = static_cast<uint32_t>(st * (kSlices + 1) + sl);
+                    const uint32_t b = a + static_cast<uint32_t>(kSlices + 1);
+                    s.Indices.push_back(a);
+                    s.Indices.push_back(b);
+                    s.Indices.push_back(a + 1u);
+                    s.Indices.push_back(a + 1u);
+                    s.Indices.push_back(b);
+                    s.Indices.push_back(b + 1u);
+                }
+            }
+            const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, s, false);
+            const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
+            ASSERT_NE(entry, nullptr);
+            Rendering::GPUInstance inst{};
+            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.prevTransform = inst.transform;
+            inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+            inst.normalMatrixCol2 = Mathematics::Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+            inst.renderLayerMask = 0xFFFFFFFFu;
+            inst.meshIndex = entry->gpuMeshIndex;
+            inst.materialIndex = matIdx;
+            inst.boundingRadius = radius + 0.5f;
+            rs.GetGPUScene()->AddInstance(inst);
+        };
+
+        // High-contrast red/white/green Cornell room + large smooth Chrome Sphere in center.
+        addQuad("PTSDB.Floor", {{{-4.0f, 0.0f, -4.0f}, {4.0f, 0.0f, -4.0f}, {4.0f, 0.0f, 4.0f}, {-4.0f, 0.0f, 4.0f}}},
+                {0.0f, 1.0f, 0.0f}, whiteMat->GetGpuSceneMaterialIndex());
+        addQuad("PTSDB.LeftWall", {{{-3.5f, 0.0f, -4.0f}, {-3.5f, 0.0f, 4.0f}, {-3.5f, 4.5f, 4.0f}, {-3.5f, 4.5f, -4.0f}}},
+                {1.0f, 0.0f, 0.0f}, redMat->GetGpuSceneMaterialIndex());
+        addQuad("PTSDB.RightWall", {{{3.5f, 0.0f, 4.0f}, {3.5f, 0.0f, -4.0f}, {3.5f, 4.5f, -4.0f}, {3.5f, 4.5f, 4.0f}}},
+                {-1.0f, 0.0f, 0.0f}, greenMat->GetGpuSceneMaterialIndex());
+        addQuad("PTSDB.BackWall", {{{-3.5f, 0.0f, 4.0f}, {3.5f, 0.0f, 4.0f}, {3.5f, 4.5f, 4.0f}, {-3.5f, 4.5f, 4.0f}}},
+                {0.0f, 0.0f, -1.0f}, whiteMat->GetGpuSceneMaterialIndex());
+        addSphere("PTSDB.ChromeSphere", {0.0f, 1.35f, -1.1f}, 1.25f, chromeMat->GetGpuSceneMaterialIndex());
+
+        rs.ResetWorldLights(1u);
+        ExtractedLight dirLight{};
+        dirLight.type = Components::LightType::Directional;
+        dirLight.directionWS[0] = 0.2019f;
+        dirLight.directionWS[1] = -0.8077f;
+        dirLight.directionWS[2] = 0.5553f;
+        dirLight.intensity = 6.0f;
+        dirLight.color[0] = 1.0f;
+        dirLight.color[1] = 0.98f;
+        dirLight.color[2] = 0.95f;
+        dirLight.castsLight = 1u;
+        dirLight.castsShadows = 0u;
+        rs.SubmitLight(1u, dirLight);
+
+        SceneAccelerationStructureService* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+        FramePools pools(device.get());
+
+        ViewReadbackResult finalRb{};
+        uint64_t frameIndex = 1;
+        int executed = 0;
+        for (int iter = 0; iter < 40 && executed < 24; ++iter)
+        {
+            rs.Materials().BeginFrame();
+            rs.Materials().FinalizeFrameBuffers();
+            rs.GetGPUScene()->BeginFrame();
+            scene->BeginFrame();
+
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex++);
+            ptService.Schedule(frame, 100u, &rs.Materials());
+
+            std::shared_ptr<RGReadbackTicket> ticket;
+            if (ptService.CanDeclarePass())
+            {
+                TextureDesc hdrDesc = ColorTargetDesc();
+                hdrDesc.width = 128u;
+                hdrDesc.height = 64u;
+                hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+                hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                      TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
+                const auto srcHdr = frame.ImportPersistentTexture("PTSDB.SrcHdr", hdrDesc);
+                const auto dstHdr = frame.ImportPersistentTexture("PTSDB.DstHdr", hdrDesc);
+
+                frame.AddPass(
+                    "PTSDB.Clear", 0,
+                    [&](RenderGraph::RGPassBuilder& p) {
+                        RenderGraph::RGAttachmentOps ops{};
+                        ops.Load = RenderGraph::RGLoadOp::Clear;
+                        ops.Store = RenderGraph::RGStoreOp::Store;
+                        ops.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        p.AttachColor(0, srcHdr, ops);
+                    },
+                    [](RenderGraph::RGContext&) {});
+
+                BufferDesc expDesc{};
+                expDesc.size = 16u;
+                expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+                expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+                bool zeroInit = false;
+                const auto expBuf = frame.ImportPersistentBuffer("PTSDB.Exposure", expDesc, &zeroInit);
+                if (zeroInit)
+                    frame.AddBufferZeroInit(expBuf, "ZeroInit.PTSDB.Exposure");
+                Pipeline::PipelineBufferBindingRG exposure{};
+                exposure.Buffer = frame.PhysicalBuffer(expBuf);
+                exposure.Size = 16u;
+                exposure.Graph = expBuf;
+
+                // Steam Deck checkerboard preset at 128x64 (exact 8x4 workgroups)
+                Engine::Renderer::ResolvedPathTracingSettings cfg{};
+                cfg.Enabled = true;
+                cfg.MaxBounces = 2;
+                cfg.SamplesPerPixel = 1;
+                cfg.Accumulate = true;
+                cfg.Denoise = true;
+                cfg.DenoiseStrength = 1.15f;
+                cfg.DenoiseIterations = 3;
+                cfg.RadianceCache = true;
+                cfg.RestirGi = true;
+                cfg.CheckerboardTracing = true;
+                cfg.WavefrontSorting = true;
+                cfg.HybridGBufferPrimary = false;
+                cfg.InternalResolutionScale = 1.0f;
+                cfg.TemporalUpscale = false;
+                cfg.AdaptiveResolution = false;
+                cfg.SkyIntensity = 0.8f;
+
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                frame.MarkOutput(outHdr);
+                ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSDB.Readback");
+            }
+            frame.Execute();
+            if (ticket)
+            {
+                OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+                device->WaitForIdle();
+                ViewReadbackResult rb{};
+                if (ticket->TryGet(rb))
+                {
+                    ++executed;
+                    if (executed == 24)
+                        finalRb = rb;
+                }
+            }
+            else
+            {
+                device->WaitForIdle();
+            }
+        }
+        ASSERT_EQ(executed, 24);
+        ASSERT_EQ(finalRb.width, 128u);
+        ASSERT_EQ(finalRb.height, 64u);
+
+        auto pixelRgbDiff = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1) -> float {
+            auto load = [&](uint32_t x, uint32_t y) {
+                const size_t base = (static_cast<size_t>(y) * finalRb.width + x) * 8u;
+                std::array<float, 3> c{};
+                for (size_t k = 0; k < 3u; ++k)
+                {
+                    uint16_t bits = 0;
+                    std::memcpy(&bits, finalRb.pixels.data() + base + k * 2u, sizeof(bits));
+                    c[k] = Mathematics::HalfToFloat(bits);
+                    EXPECT_TRUE(std::isfinite(c[k]));
+                }
+                return c;
+            };
+            const auto a = load(x0, y0);
+            const auto b = load(x1, y1);
+            return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]);
+        };
+
+        // Sample inside the Chrome Sphere projection ([40..88) x [14..50)) crossing several 8-pixel workgroup edges.
+        double seamSum = 0.0;
+        double interiorSum = 0.0;
+        uint32_t seamCount = 0u;
+        uint32_t interiorCount = 0u;
+        for (uint32_t y = 14u; y < 50u; ++y)
+        {
+            for (uint32_t x = 40u; x < 87u; ++x)
+            {
+                const float d = pixelRgbDiff(x, y, x + 1u, y);
+                if ((x + 1u) % 8u == 0u)
+                {
+                    seamSum += static_cast<double>(d);
+                    ++seamCount;
+                }
+                else
+                {
+                    interiorSum += static_cast<double>(d);
+                    ++interiorCount;
+                }
+            }
+        }
+        const float seamMean = seamCount > 0u ? static_cast<float>(seamSum / static_cast<double>(seamCount)) : 0.0f;
+        const float interiorMean =
+            interiorCount > 0u ? static_cast<float>(interiorSum / static_cast<double>(interiorCount)) : 0.0f;
+        const float blockinessRatio = seamMean / std::max(interiorMean, 1e-4f);
+        EXPECT_GT(interiorMean, 0.005f) << "mirror reflection should have smooth non-flat horizontal detail";
+        EXPECT_LT(blockinessRatio, 1.8f)
+            << "8x4 workgroup seam jump detected: seamMean=" << seamMean << " interiorMean=" << interiorMean
+            << " blockinessRatio=" << blockinessRatio;
 
         rs.Shutdown();
     }

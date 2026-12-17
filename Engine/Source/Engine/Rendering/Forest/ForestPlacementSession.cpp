@@ -78,10 +78,13 @@ constexpr auto kCardIndices = []
 constexpr std::array<uint16, 6> kSplatCorners{0, 1, 2, 0, 2, 3};
 constexpr uint32 kSplatVertices = 4;
 
-BufferHandle CreateFilledBuffer(IDevice& device, uint32 usage, std::span<const std::byte> bytes, const char* name)
+BufferHandle CreateFilledBuffer(IDevice& device, uint32 usage, std::span<const std::byte> bytes, const char* name,
+                                BufferMemoryUsage memoryUsage = BufferMemoryUsage::DeviceLocal)
 {
-    const BufferDesc desc{.size = bytes.size(), .usage = usage | static_cast<uint32>(BufferUsage::TransferDst),
-                          .memoryUsage = BufferMemoryUsage::DeviceLocal, .debugName = name};
+    BufferDesc desc{.size = bytes.size(), .usage = usage | static_cast<uint32>(BufferUsage::TransferDst),
+                    .memoryUsage = memoryUsage, .debugName = name};
+    if (memoryUsage == BufferMemoryUsage::UploadDeviceLocalPreferred)
+        desc.flags = BufferCreateFlags::PersistentlyMapped;
     const BufferHandle buffer = device.CreateBuffer(desc);
     if (buffer.IsValid())
         device.UpdateBuffer(buffer, 0, bytes.size(), bytes.data());
@@ -196,12 +199,14 @@ bool ForestPlacementSession::EnsureGpu(IDevice& device)
         SplatIndices = CreateIndexBuffer(device, Splats.get());
     if (Splats && !SplatCells.IsValid())
         SplatCells = CreateFilledBuffer(device, static_cast<uint32>(BufferUsage::Storage),
-                                        std::as_bytes(std::span(Splats->Cells)), "Forest.SplatCells");
+                                        std::as_bytes(std::span(Splats->Cells)), "Forest.SplatCells",
+                                        BufferMemoryUsage::UploadDeviceLocalPreferred);
     if (CoarseSplats && !CoarseSplatIndices.IsValid())
         CoarseSplatIndices = CreateIndexBuffer(device, CoarseSplats.get());
     if (CoarseSplats && !CoarseSplatCells.IsValid())
         CoarseSplatCells = CreateFilledBuffer(device, static_cast<uint32>(BufferUsage::Storage),
-            std::as_bytes(std::span(CoarseSplats->Cells)), "Forest.CoarseSplatCells");
+            std::as_bytes(std::span(CoarseSplats->Cells)), "Forest.CoarseSplatCells",
+            BufferMemoryUsage::UploadDeviceLocalPreferred);
     if (!Slots.IsValid() || !Indices.IsValid() || (Splats && (!SplatCells.IsValid() || !SplatIndices.IsValid())))
         return false;
     if (!Stream)

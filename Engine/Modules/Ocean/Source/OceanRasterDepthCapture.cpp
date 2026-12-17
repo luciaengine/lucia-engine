@@ -204,6 +204,12 @@ bool OceanRasterDepthCapture::EnsurePipeline(IDevice& device)
     return m_PipelineId.IsValid();
 }
 
+void OceanRasterDepthCapture::RequestPipelineAhead(IDevice& device)
+{
+    if (EnsurePipeline(device) && m_PipelineId.IsValid())
+        device.RequestComputePipeline(m_PipelineId);
+}
+
 bool OceanRasterDepthCapture::EnsureOutput(IDevice& device, uint32 resolution)
 {
     if (!m_Sampler.IsValid())

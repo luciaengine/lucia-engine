@@ -113,11 +113,17 @@ bool VirtualShadowSunMask::Load()
         }
         m_Pipeline = m_Device->InternComputePipeline(std::move(desc));
     }
-    if (!m_Pipeline.IsValid() || !m_Device->GetOrCreateComputePipeline(m_Pipeline).IsValid())
+    if (!m_Pipeline.IsValid())
         return false;
     if (!m_Sampler.IsValid())
         m_Sampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("VirtualShadowSunMask"));
     return m_Sampler.IsValid();
+}
+
+void VirtualShadowSunMask::RequestPipelineAhead()
+{
+    if (m_Device && Load() && m_Pipeline.IsValid())
+        m_Device->RequestComputePipeline(m_Pipeline);
 }
 
 RenderGraph::RGTexture VirtualShadowSunMask::Declare(RenderGraph::RGFrame& frame,

@@ -1270,6 +1270,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/Scripting)
     add_subdirectory(Engine/Modules/NativeScripting)
     add_subdirectory(Engine/Modules/Networking)
+    add_subdirectory(Engine/Modules/NetworkingECS)
     add_subdirectory(Engine/Modules/PlatformServices)
     add_subdirectory(Engine/Modules/PlatformProviders/${GE_PLATFORM_BACKEND})
     add_subdirectory(Engine/Modules/Scene)
@@ -1367,6 +1368,7 @@ add_subdirectory(Engine/Modules/Platform)       # Platform abstractions stub
 # whose std::filesystem spelling is wrong on at least one platform (OPFS).
 add_subdirectory(Engine/Modules/FileSystem)
 add_subdirectory(Engine/Modules/Networking)
+add_subdirectory(Engine/Modules/NetworkingECS)
 add_subdirectory(Engine/Modules/PlatformServices) # Platform-blind services facade (accounts/saves/achievements)
 add_subdirectory(Engine/Modules/PlatformProviders/${GE_PLATFORM_BACKEND}) # Selected platform provider
 add_subdirectory(Engine/Modules/Memory)         # Memory manager stub

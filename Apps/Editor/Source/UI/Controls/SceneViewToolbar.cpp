@@ -220,6 +220,23 @@ void SceneViewToolbar::ApplyPerformanceBudgetToolbarVisible(bool visible)
             button->AddClass("icon-active");
         else
             button->RemoveClass("icon-active");
+
+        const bool showCollapsedWarning =
+            !visible && Editor::SceneViewSettings::Get().GetPerformanceBudgetWarning();
+        const bool hadWarningClass = button->HasClass("perf-budget-toggle-warning");
+        if (showCollapsedWarning != hadWarningClass)
+        {
+            if (showCollapsedWarning)
+            {
+                button->AddClass("perf-budget-toggle-warning");
+                button->SetTooltip("Toggle Performance Budget toolbar (target budget warning active)");
+            }
+            else
+            {
+                button->RemoveClass("perf-budget-toggle-warning");
+                button->SetTooltip("Toggle Performance Budget toolbar");
+            }
+        }
     }
 }
 

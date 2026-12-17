@@ -42,6 +42,7 @@
 #include <thread>
 #include <unistd.h>
 #if defined(__APPLE__)
+#include <Availability.h>
 #include <mach-o/dyld.h>
 #endif
 extern char** environ;
@@ -254,11 +255,13 @@ DWORD WINAPI PromoteDialogToForegroundThread(LPVOID lpParam)
 void AddSpawnWorkingDirectory(posix_spawn_file_actions_t& actions, const char* directory)
 {
 #if defined(__APPLE__)
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (__builtin_available(macOS 26.0, *))
     {
         posix_spawn_file_actions_addchdir(&actions, directory);
         return;
     }
+#endif
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     posix_spawn_file_actions_addchdir_np(&actions, directory);

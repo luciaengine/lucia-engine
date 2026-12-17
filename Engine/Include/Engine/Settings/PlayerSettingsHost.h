@@ -10,6 +10,7 @@
 namespace GameEngine::Rendering
 {
 struct AntiAliasingProjectSettings;
+struct VirtualMaterialProjectSettings;
 }
 
 namespace GameEngine::Engine::Renderer
@@ -42,7 +43,8 @@ struct PlayerSettingsHost
     /// MSAA count is capped to the device, as ApplyAntiAliasingTo and SetDefaultMSAASampleCount do.
     static PlayerQualitySettings QualityFromProjectSettings(
         const Rendering::AntiAliasingProjectSettings& renderQuality, float lodErrorBudgetPx,
-        Engine::Renderer::AntiAliasingDeviceCaps caps);
+        Engine::Renderer::AntiAliasingDeviceCaps caps,
+        const Rendering::VirtualMaterialProjectSettings* virtualMaterials = nullptr);
 
     /// The values the game ships, which the host has already applied to its targets. The current
     /// values become these, and the engine presets are built from them.

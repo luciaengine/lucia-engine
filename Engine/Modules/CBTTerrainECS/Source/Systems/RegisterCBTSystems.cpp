@@ -24,11 +24,8 @@ void AddCBTSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
 
 void RegisterCBTPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNodeRegistry& registry)
 {
-    registry.Register(
-        "CBTRender",
-        []() -> std::unique_ptr<Engine::Renderer::Pipeline::IRenderPipelineNode>
-        { return std::make_unique<CBTRenderNode>(); },
-        /*perView*/ true, /*resourceFields*/ {}, /*feedsDepthPrepass*/ true);
+    registry.RegisterNode<CBTRenderNode>(
+        "CBTRender", /*perView*/ true, /*resourceFields*/ {}, /*feedsDepthPrepass*/ true);
 }
 
 } // namespace GameEngine::CBTTerrainECS

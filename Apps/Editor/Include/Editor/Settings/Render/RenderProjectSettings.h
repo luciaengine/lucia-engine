@@ -14,6 +14,7 @@ class RenderServices;
 
 namespace GameEngine::Rendering
 {
+struct NextGenRenderProjectSettings;
 struct VirtualMaterialProjectSettings;
 }
 
@@ -102,6 +103,14 @@ Rendering::VirtualMaterialProjectSettings LoadProjectVirtualMaterialSettings(
 bool SaveProjectVirtualMaterialSettings(const std::filesystem::path& workspaceRoot,
                                         const Rendering::VirtualMaterialProjectSettings& settings);
 
+Rendering::NextGenRenderProjectSettings GetNextGenRenderSettings(const SettingsStore& store);
+void SetNextGenRenderSettings(SettingsStore& store,
+                              const Rendering::NextGenRenderProjectSettings& settings);
+Rendering::NextGenRenderProjectSettings LoadProjectNextGenRenderSettings(
+    const std::filesystem::path& workspaceRoot);
+bool SaveProjectNextGenRenderSettings(const std::filesystem::path& workspaceRoot,
+                                      const Rendering::NextGenRenderProjectSettings& settings);
+
 // Applies an already-loaded project settings snapshot. The all-window editor
 // path uses this overload so every window receives the exact same snapshot and
 // the project file is read only once for the fan-out. Read-only: the fan-out's
@@ -165,5 +174,9 @@ void RegisterAntiAliasingSettingsCategory(std::function<void()> onProjectRenderS
 // Registers the Project Settings page that configures virtual material streaming pool budgets,
 // encoding, world-pool sharing, mip bias, and live visualization mode.
 void RegisterVirtualMaterialSettingsCategory(std::function<void()> onProjectRenderSettingsChanged);
+
+// Registers the Project Settings page for next-generation rendering features (ReSTIR, GI-1.0,
+// ClusterLOD, SVGF, VRS, MetalFX upscaling/frame generation, froxel volumetrics, and debug views).
+void RegisterNextGenRenderSettingsCategory(std::function<void()> onProjectRenderSettingsChanged);
 
 } // namespace GameEngine::Editor

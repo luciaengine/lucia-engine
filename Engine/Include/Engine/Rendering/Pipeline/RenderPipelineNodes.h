@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -331,6 +332,7 @@ struct RenderPipelineNodeTypeInfo
     // Warning when it moves one), since the prepass declares its reads of
     // those buffers when it is declared.
     bool FeedsDepthPrepass = false;
+    bool OverridesRequestPipelinesAhead = false;
     // Owning module + load generation (C12, ECS/ModuleRegistration.h): empty
     // for engine/static registrations. The factory callable's code lives in the
     // owning module's image, so the reload reconcile / abort purge / unload
@@ -347,7 +349,21 @@ class RenderPipelineNodeRegistry
     // replaces the entry in place so the factory comes from the newest mapped
     // image.
     bool Register(const std::string& type, RenderPipelineNodeFactory factory, bool perView,
-                  RenderPipelineNodeResourceFields resourceFields = {}, bool feedsDepthPrepass = false);
+                  RenderPipelineNodeResourceFields resourceFields = {}, bool feedsDepthPrepass = false,
+                  bool overridesRequestPipelinesAhead = false);
+    template <typename NodeT>
+    bool RegisterNode(const std::string& type, bool perView,
+                      RenderPipelineNodeResourceFields resourceFields = {}, bool feedsDepthPrepass = false)
+    {
+        static_assert(std::is_base_of_v<IRenderPipelineNode, NodeT>,
+                      "RegisterNode requires an IRenderPipelineNode subclass");
+        constexpr bool overridesPrewarm =
+            !std::is_same_v<decltype(&NodeT::RequestPipelinesAhead),
+                            void (IRenderPipelineNode::*)(const ViewPipelinesAhead&)>;
+        return Register(
+            type, []() -> std::unique_ptr<IRenderPipelineNode> { return std::make_unique<NodeT>(); }, perView,
+            std::move(resourceFields), feedsDepthPrepass, overridesPrewarm);
+    }
     // The pointer stays valid until the next Register, RetireSupersededModuleNodes or PurgeModuleNodes.
     const RenderPipelineNodeTypeInfo* Find(const std::string& type) const;
     std::vector<std::string> GetRegisteredTypes() const;

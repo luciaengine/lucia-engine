@@ -812,6 +812,31 @@ bool ShouldBindSet(const Rendering::DescriptorSetMeta& set, uint32_t pipelineSet
     return !set.Bindings.empty() && set.Set < kMaxDescriptorSets
         && (pipelineSetCount == 0 || set.Set < pipelineSetCount);
 }
+
+void ApplyDynamicRasterState(Rendering::CommandList& cmd, const Rendering::RenderingDeviceCapabilities& caps,
+                             const Rendering::DynamicRasterState& state)
+{
+    if (caps.supportsDynamicRasterState)
+    {
+        cmd.SetCullMode(state.CullMode);
+        cmd.SetFrontFace(state.Winding);
+        cmd.SetDepthBiasEnable(state.DepthBiasEnable);
+        if (state.DepthBiasEnable)
+            cmd.SetDepthBias(state.DepthBiasConstant, state.DepthBiasClamp, state.DepthBiasSlope);
+        else
+            cmd.SetDepthBias(0.0f, 0.0f, 0.0f);
+        if (state.HasDepthOverride)
+        {
+            cmd.SetDepthTestEnable(state.DepthTestEnable);
+            cmd.SetDepthWriteEnable(state.DepthWriteEnable);
+            cmd.SetDepthCompareOp(state.DepthCompareOp);
+        }
+        if (state.HasTopology)
+            cmd.SetPrimitiveTopology(state.Topology);
+    }
+    if (caps.supportsDynamicDepthClamp)
+        cmd.SetDepthClampEnable(state.DepthClampEnable);
+}
 } // namespace
 
 PreparedDrawBindings MaterialBinder::PrepareMaterialForDraw(
@@ -892,12 +917,21 @@ Rendering::PipelineHandle MaterialBinder::BindPreparedForDraw(
     assert(pass.Cmd && "BindPreparedForDraw requires a command list");
     if (!pass.Cmd || !prepared.Pipeline.IsValid())
         return {};
-    if (prepared.Pipeline != pass.CurrentPipeline)
+    const bool pipelineChanged = (prepared.Pipeline != pass.CurrentPipeline);
+    if (pipelineChanged)
     {
         pass.Cmd->SetPipeline(prepared.Pipeline);
         pass.CurrentPipeline = prepared.Pipeline;
         ++pass.PipelineBinds;
         InvalidateStickyBindsForPipeline(pass, std::span(prepared.Layouts).first(prepared.LayoutCount));
+        pass.HasCurrentRasterState = false;
+    }
+    if (prepared.RasterState.Active &&
+        (pipelineChanged || !pass.HasCurrentRasterState || prepared.RasterState != pass.CurrentRasterState))
+    {
+        ApplyDynamicRasterState(*pass.Cmd, m_Device.GetCapabilities(), prepared.RasterState);
+        pass.CurrentRasterState = prepared.RasterState;
+        pass.HasCurrentRasterState = true;
     }
     for (uint32_t setIndex = 0; setIndex < kMaxDescriptorSets; ++setIndex)
     {

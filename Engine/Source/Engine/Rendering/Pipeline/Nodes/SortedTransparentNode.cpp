@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h" // ParseWorldPassKeywords
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
@@ -49,6 +50,61 @@ void SortedTransparentNode::DeclareForView(ViewDeclare& d)
     t.ResolveFromPipeline = d.ResolveFromPipeline;
     ResolveViewVrsTargets(d, t.ShadingRateImage, t.ShadingRateTexelWidth, t.ShadingRateTexelHeight,
                           t.RasterizationRateMap);
+
+    const bool routeToAvboit =
+        ::GameEngine::Rendering::Passes::GetTransparencyMode() ==
+            ::GameEngine::Rendering::Passes::TransparencyMode::AdaptiveVoxelOit &&
+        d.RenderWidth > 0u && d.RenderHeight > 0u && d.ViewColor.IsValid();
+    if (routeToAvboit)
+    {
+        const auto& colorDesc = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
+        TextureDesc layerDesc{};
+        layerDesc.width = d.RenderWidth;
+        layerDesc.height = d.RenderHeight;
+        layerDesc.mipLevels = 1u;
+        layerDesc.arrayLayers = 1u;
+        layerDesc.sampleCount = 1u;
+        layerDesc.format = colorDesc.Format;
+        layerDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+        layerDesc.debugName = "AVBOIT.TransparentLayer";
+        const RenderGraph::RGTexture avboitLayer =
+            d.Frame.CreateTexture(d.PassName("AVBOIT.TransparentLayer").c_str(), layerDesc);
+        RenderGraph::RGTexture clearTarget = avboitLayer;
+
+        if (colorDesc.SampleCount > 1u)
+        {
+            TextureDesc msDesc = layerDesc;
+            msDesc.sampleCount = colorDesc.SampleCount;
+            msDesc.debugName = "AVBOIT.TransparentLayer.MS";
+            clearTarget = d.Frame.CreateTexture(d.PassName("AVBOIT.TransparentLayer.MS").c_str(), msDesc);
+            t.Color = clearTarget;
+            t.Resolve = avboitLayer;
+        }
+        else
+        {
+            t.Color = avboitLayer;
+            t.Resolve = {};
+        }
+        t.BloomSampleDelta = {};
+        t.ResolveFromPipeline = false;
+
+        RenderGraph::RGAttachmentOps clearOps{};
+        clearOps.Load = RenderGraph::RGLoadOp::Clear;
+        clearOps.Store = RenderGraph::RGStoreOp::Store;
+        clearOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);
+        clearOps.WritesEveryPixel = true;
+        d.Frame.AddPass(
+            d.PassName("AVBOIT.ClearTransparentLayer").c_str(), PassPhase::kDefault,
+            [clearTarget, clearOps](RenderGraph::RGPassBuilder& builder)
+            { builder.AttachColor(0u, clearTarget, clearOps); },
+            [](RenderGraph::RGContext&) {});
+
+        d.Services.AddSortedTransparentDrainForView(d.Frame, d.View.id, t,
+                                                    m_PassKeywords | HeightFogPassKeyword(d) |
+                                                        DecideViewSkyLightKeyword(d.Services, d.View, m_PassKeywords));
+        d.PublishTexture(Names::View::AvboitTransparentLayer, avboitLayer);
+        return;
+    }
 
     // These transparents draw before the volumetric fog composite, which fogs them by the opaque
     // depth behind them; the height fog they take in their own shaders.

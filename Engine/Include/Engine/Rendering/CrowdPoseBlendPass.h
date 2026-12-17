@@ -57,6 +57,7 @@ public:
 
     bool Initialize(Rendering::IDevice& device);
     void Shutdown();
+    bool IsInitialized() const { return m_Initialized; }
 
     void SetDataStore(GPUAnimationDataStore* store) { m_DataStore = store; }
     void SetRuntimeVisibility(bool gateEnabled, uint32 runtimeVisibleCap)

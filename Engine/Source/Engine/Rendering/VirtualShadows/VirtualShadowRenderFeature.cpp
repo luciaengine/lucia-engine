@@ -157,6 +157,8 @@ struct VirtualShadowRenderFeature::ViewState
     const RenderGraph::RGFrame* PlanFrame = nullptr;
     uint64_t PlanFrameIndex = 0;
     RasterPlan Plan;
+    RenderGraph::RGFrameStamp SunMaskFor;
+    RenderGraph::RGTexture SunMaskTex;
 };
 
 VirtualShadowRenderFeature::VirtualShadowRenderFeature() = default;
@@ -293,8 +295,13 @@ VirtualShadowSoftwareRasterizer* VirtualShadowRenderFeature::EnsureSoftwareRaste
         return nullptr;
     if (!m_SoftwareRaster)
         m_SoftwareRaster = std::make_unique<VirtualShadowSoftwareRasterizer>();
-    if (!m_SoftwareRaster->IsInitialized() && !m_SoftwareRaster->Initialize(*m_Device))
-        return nullptr;
+    if (!m_SoftwareRaster->IsInitialized())
+    {
+        if (!m_SoftwareRaster->Initialize(*m_Device))
+            return nullptr;
+        if (m_Device->BuildsPipelineRequestsOffCallingThread())
+            m_SoftwareRaster->RequestPipelinesAhead();
+    }
     return m_SoftwareRaster.get();
 }
 
@@ -305,7 +312,25 @@ RenderGraph::RGTexture VirtualShadowRenderFeature::DeclareSunMask(RenderGraph::R
         return {};
     if (!m_SunMask)
         m_SunMask = std::make_unique<VirtualShadowSunMask>(m_Device);
-    return m_SunMask->Declare(frame, request);
+    const RenderGraph::RGTexture mask = m_SunMask->Declare(frame, request);
+    if (mask.IsValid())
+    {
+        if (const auto found = m_Views.Find(request.ViewId))
+        {
+            (*found)->SunMaskFor.Stamp(frame);
+            (*found)->SunMaskTex = mask;
+        }
+    }
+    return mask;
+}
+
+RenderGraph::RGTexture VirtualShadowRenderFeature::GetViewSunMask(const RenderGraph::RGFrame& frame,
+                                                                  Rendering::ViewId view) const
+{
+    const auto found = m_Views.Find(view);
+    if (!found || !(*found)->SunMaskFor.IsFor(frame))
+        return {};
+    return (*found)->SunMaskTex;
 }
 
 void VirtualShadowRenderFeature::CollectRetiredViews()
@@ -495,6 +520,8 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
             {
                 return std::ranges::any_of(layout.Projections, [&page, spheres](const auto& projection)
                 {
+                    if (projection.StaticFoliageShadow)
+                        return false;
                     return VirtualShadowPageTouchedByCasters(projection, page, spheres);
                 });
             });
@@ -583,7 +610,8 @@ VirtualShadowRenderFeature::RasterPlan VirtualShadowRenderFeature::DeclareFeedba
         descriptor.depth = descriptor.mipLevels = descriptor.sampleCount = 1;
         descriptor.format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
         descriptor.usage = static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil |
-            Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferSrc);
+            Rendering::TextureUsage::ShaderResource | Rendering::TextureUsage::TransferSrc |
+            Rendering::TextureUsage::TransferDst);
         descriptor.flags = Rendering::TextureCreateFlags::ForceArrayView;
         const std::string name = "VirtualShadowDepth.View" + std::to_string(view);
         descriptor.debugName = name.c_str();

@@ -33,20 +33,28 @@ struct RestirSpecularParamsGPU
     glm::vec4 TraceParams{0.0f};  // x=enableScreenTrace, y=screenTraceMaxDist, z=thickness, w=roughnessCutoff
     glm::vec4 ReuseParams{0.0f};  // x=spatialRadiusPx, y=maxTemporalM, z=roughnessRejectThresh, w=jacobianClampMax
     glm::uvec4 Counts{0u};        // x=width, y=height, z=maxHashCells, w=frameIndex
+    glm::mat4 InvViewProj{1.0f};
+    glm::mat4 PrevInvViewProj{1.0f};
+    glm::vec4 PrevCameraPosAndFlags{0.0f}; // xyz=prevCameraPos, w>0.5 => R32_FLOAT PrevDepth
+    glm::vec4 DepthFlags{0.0f};            // x>0.5 => R32_FLOAT Depth
 };
-static_assert(sizeof(RestirSpecularParamsGPU) == 144u,
-              "RestirSpecularParamsGPU must stay 144 bytes for GLSL std140 parity");
+static_assert(sizeof(RestirSpecularParamsGPU) == 304u,
+              "RestirSpecularParamsGPU must stay 304 bytes for GLSL std140 parity");
 
 /// Configuration for 1-spp GGX VNDF ReSTIR Specular / Glossy GI.
 struct RestirSpecularSettings
 {
     bool Enabled = true;
     glm::vec3 CameraPos{0.0f, 0.0f, 0.0f};
+    glm::vec3 PrevCameraPos{0.0f, 0.0f, 0.0f};
     glm::mat4 ViewProj{1.0f};
+    glm::mat4 InvViewProj{1.0f};
+    glm::mat4 PrevInvViewProj{1.0f};
     glm::vec3 SkyRadiance{0.04f, 0.07f, 0.14f};
     uint32_t MaxHashCells = 0u;
     float BaseCellSize = 0.25f;
     bool EnableScreenSpaceTrace = true;
+    bool EnableRayQuery = false;
     float ScreenTraceMaxDistance = 4.0f;
     float ScreenTraceThickness = 0.25f;
     float MaxHashTraceDistance = 8.0f;

@@ -133,6 +133,7 @@ void TerrainShadowFieldLit::DeclareRebuildPass(RG::RGFrame& frame, RG::RGTexture
         "TerrainShadow.FieldLit", kRebuildPhase,
         [&](RG::RGPassBuilder& p)
         {
+            p.UsePipeline(m_PipelineId);
             p.Read(map, RG::RGTextureRead::Storage);
             p.Write(field, RG::RGTextureWrite::Storage);
         },
@@ -217,6 +218,12 @@ void TerrainShadowFieldLit::OnDeviceRebuilt()
     m_Side = 0;
     m_Levels = 0;
     m_Field = {};
+}
+
+void TerrainShadowFieldLit::RequestPipelineAhead(Rendering::IDevice& device)
+{
+    if (EnsurePipeline(device) && m_PipelineId.IsValid())
+        device.RequestComputePipeline(m_PipelineId);
 }
 
 bool TerrainShadowFieldLit::EnsurePipeline(Rendering::IDevice& device)

@@ -117,13 +117,24 @@ bool TemporalSuperResolutionFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void TemporalSuperResolutionFeature::RequestPipelinesAhead(IDevice& device, bool enableRcas)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Programs[Resolve].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Resolve].Pipeline);
+    if (enableRcas && m_Programs[Rcas].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Rcas].Pipeline);
+}
+
 TemporalSuperResolutionOutputs TemporalSuperResolutionFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,
     const TemporalSuperResolutionInputs& inputs,
     const TemporalSuperResolutionSettings& settings,
     RenderGraph::RGTexture explicitUpscaledOut,
-    RenderGraph::RGTexture explicitHistoryOut)
+    RenderGraph::RGTexture explicitHistoryOut,
+    int32_t passPhase)
 {
     if (!settings.Enabled || inputs.RenderWidth == 0u || inputs.RenderHeight == 0u ||
         inputs.OutputWidth == 0u || inputs.OutputHeight == 0u ||
@@ -196,7 +207,7 @@ TemporalSuperResolutionOutputs TemporalSuperResolutionFeature::DeclarePasses(
 
     // 1. Temporal reprojection + Catmull-Rom 5-tap + YCoCg variance clipping + reactive blend
     frame.AddComputePass(
-        "TSR.Resolve", PassPhase::kDefault,
+        "TSR.Resolve", passPhase,
         [&](RenderGraph::RGPassBuilder& builder)
         {
             builder.UsePipeline(m_Programs[Resolve].Pipeline);
@@ -269,7 +280,7 @@ TemporalSuperResolutionOutputs TemporalSuperResolutionFeature::DeclarePasses(
 
         // 2. Optional RCAS sharpening pass
         frame.AddComputePass(
-            "TSR.RCAS", PassPhase::kDefault,
+            "TSR.RCAS", passPhase,
             [&](RenderGraph::RGPassBuilder& builder)
             {
                 builder.UsePipeline(m_Programs[Rcas].Pipeline);

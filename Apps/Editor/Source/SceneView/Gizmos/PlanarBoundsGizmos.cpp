@@ -1,11 +1,16 @@
 #include "Components/Rendering/ContactShadow.h"
 #include "Components/Rendering/Lake.h"
 #include "Components/Rendering/WaterRipplePool.h"
+#include "Components/Spline/SplineComponent.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Ocean/LakeSimulationMath.h"
 #include "SceneView/ComponentGizmoRegistry.h"
 #include "SceneView/SceneViewGizmos.h"
+#include "Spline/SplineData.h"
+#include "Spline/SplineEvaluator.h"
+#include "SplineECS/SplineService.h"
 #include "Types/Color.h"
 
 #include <algorithm>
@@ -135,7 +140,51 @@ void DrawLakeSurfaceGizmo(GizmoRenderContext& context, const ECS::World& world, 
     const Color kLakeColor(0.18f, 0.88f, 0.78f, 0.95f);
     GizmoLineBatch batch(context, kLakeColor, kPrimaryThickness);
 
-    if (lake->Shape == Components::LakeShape::Rectangle)
+    if (lake->Shape == Components::LakeShape::Spline)
+    {
+        const auto* splineComp = world.GetComponent<Components::SplineComponent>(entity);
+        auto* splineService = SplineECS::SplineService::TryGet();
+        const Spline::SplineData* data = (splineComp && splineService)
+            ? splineService->GetSplineData(
+                  SplineECS::SplineHandle(splineComp->SplineDataIndex, splineComp->SplineDataGeneration))
+            : nullptr;
+        if (data && data->Points.size() >= 3u && data->TotalArcLength > 1e-3f)
+        {
+            const uint32_t sampleCount = std::clamp<uint32_t>(
+                static_cast<uint32_t>(std::ceil(data->TotalArcLength / 2.5f)),
+                8u,
+                Ocean::kMaxLakeSplinePolygonPoints);
+            std::vector<Spline::SplineFrame> frames;
+            Spline::SampleUniform(*data, sampleCount, frames);
+            if (frames.size() >= 3u)
+            {
+                const glm::mat3& basis = xf->Basis.GetGLM();
+                for (size_t i = 0; i < frames.size(); ++i)
+                {
+                    const auto& a = frames[i].Position;
+                    const auto& b = frames[(i + 1u) % frames.size()].Position;
+                    const glm::vec3 wa = basis * glm::vec3(a.x, a.y, a.z);
+                    const glm::vec3 wb = basis * glm::vec3(b.x, b.y, b.z);
+                    batch.AddLine(center + Mathematics::Vector3(wa.x, 0.0f, wa.z),
+                                  center + Mathematics::Vector3(wb.x, 0.0f, wb.z));
+                }
+            }
+        }
+        else
+        {
+            constexpr int kSegments = 40;
+            constexpr float kTwoPi = 6.28318530718f;
+            for (int i = 0; i < kSegments; ++i)
+            {
+                const float a0 = (static_cast<float>(i) / static_cast<float>(kSegments)) * kTwoPi;
+                const float a1 = (static_cast<float>(i + 1) / static_cast<float>(kSegments)) * kTwoPi;
+                const GizmoPoint p0 = center + toWorldOffset(std::cos(a0) * hx, std::sin(a0) * hz);
+                const GizmoPoint p1 = center + toWorldOffset(std::cos(a1) * hx, std::sin(a1) * hz);
+                batch.AddLine(p0, p1);
+            }
+        }
+    }
+    else if (lake->Shape == Components::LakeShape::Rectangle)
     {
         const GizmoPoint c0 = center + toWorldOffset(-hx, -hz);
         const GizmoPoint c1 = center + toWorldOffset(hx, -hz);

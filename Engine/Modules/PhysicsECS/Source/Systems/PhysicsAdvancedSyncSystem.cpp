@@ -6,12 +6,14 @@
 #include "ECS/Query.h"
 #include "ECS/World.h"
 #include "Physics/ClothSimulation.h"
+#include "Physics/GeometryCollection.h"
 #include "Physics/PhysicsConstraints.h"
 #include "Physics/PhysicsRagdoll.h"
 #include "Physics/PhysicsShapes.h"
 #include "Physics/PhysicsVehicles.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/ClothSurface.h"
+#include "PhysicsECS/Components/DestructibleGeometryCollection.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsConstraint.h"
 #include "PhysicsECS/Components/PhysicsRagdoll.h"
@@ -30,11 +32,18 @@ namespace GameEngine::PhysicsECS
 namespace
 {
 
+struct DestructibleRuntimeEntry
+{
+    std::uint64_t worldGeneration = 0u;
+    std::unique_ptr<Physics::GeometryCollectionInstance> instance;
+};
+
 struct ClothRuntimeStore
 {
     std::mutex Mutex;
     std::uint64_t NextId = 1u;
     FlatMap<std::uint64_t, Physics::ClothMesh> Meshes;
+    FlatMap<std::uint64_t, DestructibleRuntimeEntry> Destructibles;
     FlatMap<uint32, Physics::ShapeHandle> RagdollCapsuleShapes;
     FlatMap<uint32, Physics::ShapeHandle> RagdollHeadShapes;
     std::uint64_t LastWorldGeneration = 0u;
@@ -444,6 +453,96 @@ void SyncRagdolls(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t ge
         });
 }
 
+Physics::Transform ExtractDestructibleRootTransform(const GameEngine::Components::WorldTransform* wt,
+                                                    const GameEngine::Components::Transform* t)
+{
+    Physics::Transform out{};
+    if (wt)
+    {
+        out.position = wt->Position;
+        GameEngine::Components::Transform temp{};
+        temp.Position = wt->Position;
+        temp.Basis = wt->Basis;
+        const auto q = temp.GetRotation().GetGLM();
+        out.rotation = Physics::Quaternion(q.w, q.x, q.y, q.z);
+    }
+    else if (t)
+    {
+        out.position = t->Position;
+        const auto q = t->GetRotation().GetGLM();
+        out.rotation = Physics::Quaternion(q.w, q.x, q.y, q.z);
+    }
+    return out;
+}
+
+void SyncDestructibles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t gen)
+{
+    auto& store = GetStore();
+    std::lock_guard<std::mutex> lock(store.Mutex);
+
+    auto query = world.Query<ECS::Optional<GameEngine::Components::WorldTransform>,
+                             ECS::Optional<GameEngine::Components::Transform>,
+                             ECS::Write<GameEngine::Components::DestructibleGeometryCollection>>();
+    query.Each(
+        [&](ECS::EntityHandle /*entity*/,
+            const GameEngine::Components::WorldTransform* wt,
+            const GameEngine::Components::Transform* t,
+            GameEngine::Components::DestructibleGeometryCollection& dc)
+        {
+            const Physics::Transform rootTransform = ExtractDestructibleRootTransform(wt, t);
+
+            DestructibleRuntimeEntry* entry =
+                (dc.runtimeId != 0u) ? store.Destructibles.Find(dc.runtimeId) : nullptr;
+            if (!dc.initialized || dc.worldGeneration != gen || dc.runtimeId == 0u || !entry || !entry->instance)
+            {
+                if (entry && entry->instance && entry->worldGeneration != gen)
+                    entry->instance->DetachWorld();
+
+                const float32 hx = 0.5f * std::max(0.05f, dc.boundsX);
+                const float32 hy = 0.5f * std::max(0.05f, dc.boundsY);
+                const float32 hz = 0.5f * std::max(0.05f, dc.boundsZ);
+
+                Physics::VoronoiFractureDesc desc{};
+                desc.boundsMin = Physics::Vector3(-hx, -hy, -hz);
+                desc.boundsMax = Physics::Vector3(hx, hy, hz);
+                desc.seedCount = std::clamp(dc.seedCount, 2u, 64u);
+                desc.randomSeed = dc.randomSeed;
+                desc.density = std::max(1.0f, dc.density);
+                desc.baseDamageThreshold = std::max(0.1f, dc.baseDamageThreshold);
+                desc.bondStrengthPerArea = std::max(0.1f, dc.bondStrengthPerArea);
+                desc.anchorBottomPieces = dc.anchorBottomPieces;
+                desc.anchorBandHeight = dc.anchorBandHeight;
+
+                const Physics::GeometryCollectionAsset asset = Physics::BuildVoronoiBoxCollection(desc);
+                auto instance = std::make_unique<Physics::GeometryCollectionInstance>();
+                instance->Initialize(asset, rootTransform, &pw);
+
+                const std::uint64_t id = store.NextId++;
+                dc.runtimeId = id;
+                dc.worldGeneration = gen;
+                dc.totalPieceCount = static_cast<uint32>(asset.pieces.size());
+                dc.intactPieceCount = instance->GetIntactPieceCount();
+                dc.detachedPieceCount = instance->GetDetachedPieceCount();
+                dc.initialized = true;
+
+                DestructibleRuntimeEntry newEntry{};
+                newEntry.worldGeneration = gen;
+                newEntry.instance = std::move(instance);
+                entry = &store.Destructibles.InsertOrAssign(id, std::move(newEntry));
+            }
+
+            if (dc.triggerBlast && entry && entry->instance)
+            {
+                const Physics::Vector3 rootOrigin = rootTransform.position - Physics::WorldPosition{};
+                const Physics::Vector3 blastWorld = rootOrigin + rootTransform.rotation.Rotate(dc.blastLocalOffset);
+                entry->instance->ApplyRadialStrain(blastWorld, dc.blastRadius, dc.blastStrain, dc.blastImpulse);
+                dc.triggerBlast = false;
+                dc.intactPieceCount = entry->instance->GetIntactPieceCount();
+                dc.detachedPieceCount = entry->instance->GetDetachedPieceCount();
+            }
+        });
+}
+
 } // namespace
 
 Physics::ClothMesh* PhysicsAdvancedSyncSystem::FindRuntimeClothMesh(std::uint64_t runtimeId)
@@ -468,6 +567,31 @@ bool PhysicsAdvancedSyncSystem::CopyClothVertices(std::uint64_t runtimeId,
         return false;
     outPositions = mesh->GetPositions();
     return !outPositions.empty();
+}
+
+Physics::GeometryCollectionInstance* PhysicsAdvancedSyncSystem::FindRuntimeDestructible(std::uint64_t runtimeId)
+{
+    if (runtimeId == 0u)
+        return nullptr;
+    auto& store = GetStore();
+    std::lock_guard<std::mutex> lock(store.Mutex);
+    DestructibleRuntimeEntry* entry = store.Destructibles.Find(runtimeId);
+    return entry ? entry->instance.get() : nullptr;
+}
+
+bool PhysicsAdvancedSyncSystem::CopyDestructibleShardTransforms(std::uint64_t runtimeId,
+                                                                std::vector<Physics::Transform>& outTransforms)
+{
+    outTransforms.clear();
+    if (runtimeId == 0u)
+        return false;
+    auto& store = GetStore();
+    std::lock_guard<std::mutex> lock(store.Mutex);
+    const DestructibleRuntimeEntry* entry = store.Destructibles.Find(runtimeId);
+    if (!entry || !entry->instance)
+        return false;
+    entry->instance->SyncTransformsFromPhysics(outTransforms);
+    return !outTransforms.empty();
 }
 
 bool PhysicsAdvancedSyncSystem::GetVehicleWheelTelemetry(Physics::VehicleHandle handle,
@@ -498,6 +622,7 @@ void PhysicsAdvancedSyncSystem::ClearRuntimeState()
     auto& store = GetStore();
     std::lock_guard<std::mutex> lock(store.Mutex);
     store.Meshes.Clear();
+    store.Destructibles.Clear();
     store.RagdollCapsuleShapes.Clear();
     store.RagdollHeadShapes.Clear();
     store.NextId = 1u;
@@ -513,6 +638,12 @@ void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
         {
             store.RagdollCapsuleShapes.Clear();
             store.RagdollHeadShapes.Clear();
+            for (auto& [id, entry] : store.Destructibles)
+            {
+                if (entry.instance && entry.worldGeneration != gen)
+                    entry.instance->DetachWorld();
+            }
+            store.Destructibles.Clear();
             store.LastWorldGeneration = gen;
         }
     }
@@ -527,6 +658,7 @@ void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
     SyncConstraints(world, *pw, gen);
     SyncVehicles(world, *pw, gen);
     SyncRagdolls(world, *pw, gen);
+    SyncDestructibles(world, *pw, gen);
 }
 
 void PhysicsAdvancedWritebackSystem::Update(ECS::World& world, float32 /*deltaTime*/)
@@ -581,6 +713,23 @@ void PhysicsAdvancedWritebackSystem::Update(ECS::World& world, float32 /*deltaTi
                     rag.rootY = static_cast<float32>(transforms[0].position.Y);
                     rag.rootZ = static_cast<float32>(transforms[0].position.Z);
                 }
+            });
+    }
+
+    {
+        auto& store = GetStore();
+        std::lock_guard<std::mutex> lock(store.Mutex);
+        auto qDestr = world.Query<ECS::Write<GameEngine::Components::DestructibleGeometryCollection>>();
+        qDestr.Each(
+            [&store](ECS::EntityHandle /*e*/, GameEngine::Components::DestructibleGeometryCollection& dc)
+            {
+                if (!dc.initialized || dc.runtimeId == 0u)
+                    return;
+                const DestructibleRuntimeEntry* entry = store.Destructibles.Find(dc.runtimeId);
+                if (!entry || !entry->instance)
+                    return;
+                dc.intactPieceCount = entry->instance->GetIntactPieceCount();
+                dc.detachedPieceCount = entry->instance->GetDetachedPieceCount();
             });
     }
 }

@@ -296,7 +296,7 @@ jobs:
   web-editor:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 330
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '3'
@@ -320,15 +320,20 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/vcpkg/archives
-          key: web-editor-macos-arm64-vcpkg-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**', 'Tools/emsdk/setup.sh') }}
-          restore-keys: web-editor-macos-arm64-vcpkg-v1-
+          key: web-editor-macos15-arm64-vcpkg-v3-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**', 'Tools/emsdk/setup.sh') }}
+          restore-keys: |
+            web-editor-macos15-arm64-vcpkg-v3-
+            web-editor-macos15-arm64-vcpkg-v2-
+            web-editor-macos-arm64-vcpkg-v1-
+      # The host tree builds tools only: no video, tests or Editor workspaces (Swift apps).
       - name: Build the host tools and the desktop shader packages
         shell: bash
         run: |
           set -euo pipefail
           cmake --preset macos-arm64-ninja -B build/web-host -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=OFF -DBUILD_TOOLS=ON -DBUILD_EDITOR=OFF -DBUILD_PLAYER=OFF \
-            -DENABLE_SCRIPTING=OFF -DVCPKG_MANIFEST_FEATURES=web-validation-tools
+            -DENABLE_SCRIPTING=OFF -DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON \
+            "-DVCPKG_MANIFEST_FEATURES=web-validation-tools;physics;nav;ui-extras"
           cmake --build build/web-host --target ComponentScanner CompileShaderPkgs MaterialVariantCook
       - name: Build the managed Web Editor
         shell: bash
@@ -337,9 +342,13 @@ jobs:
           tools="$PWD/build/web-host/vcpkg_installed/arm64-osx/tools"
           export PATH="$tools/shaderc:$tools/spirv-tools:$PATH"
           python3 Tools/ShaderCook/toolchain/setup.py
-          # Activating the SDK exports the compiler and its tools into this shell.
+          # Activating the SDK exports the compiler and its tools into this shell. The script
+          # expects a shell without errexit and pipefail, and returns its own status.
+          set +eo pipefail
           source Tools/emsdk/setup.sh
-          test "$_ge_emsdk_status" -eq 0
+          status=$?
+          set -eo pipefail
+          test "$status" -eq 0
           cmake --preset wasm-release -B build/web-editor -DGE_WEB_MANAGED_EDITOR=ON \
             -DGE_COMPONENT_SCANNER_EXECUTABLE="$PWD/build/web-host/bin/Release/Tools/ComponentScanner" \
             -DGE_WEB_SHADERPKG_DIR="$PWD/build/web-host/Shaders" \

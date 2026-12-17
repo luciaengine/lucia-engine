@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <optional>
 #include <sstream>
 
@@ -580,6 +581,9 @@ bool NormalInputUsesTangentSpace(const CompileContext& ctx, const SgGraphEdge& e
         kTangentSpaceNormalNodes.end())
         return true;
 
+    if (typeId == "VirtualMaterialSample" && edge.SourcePortId == "Normal")
+        return true;
+
     return false;
 }
 
@@ -898,6 +902,55 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
             ctx.result.Errors.push_back({"Surface nodes require the fragment stage.", node.Id});
         else
             CompileSurfaceOperation(ctx, node, def->Overloads.front());
+        return;
+    }
+    if (typeId == "VirtualMaterialSample")
+    {
+        if (vertexStage)
+        {
+            ctx.result.Errors.push_back({"VirtualMaterialSample requires the fragment stage.", node.Id});
+            return;
+        }
+        const std::string p = ctx.prefix + SanitizeTemp(node.Id);
+        std::string uvExpr = GetInputForPort(ctx, node, def->Overloads.front().Inputs[0], false);
+        if (uvExpr.empty())
+            uvExpr = "sIn.uv0";
+        if (ctx.nodeBody)
+        {
+            *ctx.nodeBody += std::format(
+                "vec4 {0}_color = vec4(1.0);\n"
+                "vec3 {0}_normal = vec3(0.0, 0.0, 1.0);\n"
+                "float {0}_roughness = 1.0;\n"
+                "float {0}_metallic = 0.0;\n"
+                "float {0}_ao = 1.0;\n"
+                "float {0}_resolved = 0.0;\n"
+                "#ifdef GE_VIRTUAL_MATERIAL_TEXTURES\n"
+                "vec2 {0}_uv = {1};\n"
+                "vec2 {0}_dx = GE_DFDX({0}_uv);\n"
+                "vec2 {0}_dy = GE_DFDY({0}_uv);\n"
+                "if (Mat.VirtualMaterialBundleId != 0u)\n{{\n"
+                "    bool {0}_ok = false;\n"
+                "    GE_VirtualMaterialSample {0}_s = GE_VirtualMaterialSampleByBundleId(\n"
+                "        Mat.VirtualMaterialBundleId, {0}_uv, {0}_dx, {0}_dy,\n"
+                "        GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(), {0}_ok);\n"
+                "    if ({0}_ok)\n    {{\n"
+                "        {0}_color = {0}_s.Color;\n"
+                "        {0}_normal = GE_DecodeTangentNormal({0}_s.Normal);\n"
+                "        {0}_roughness = {0}_s.Orm.g;\n"
+                "        {0}_metallic = {0}_s.Orm.b;\n"
+                "        {0}_ao = {0}_s.Orm.r;\n"
+                "        {0}_resolved = 1.0;\n"
+                "    }}\n}}\n"
+                "#endif\n",
+                p, uvExpr);
+        }
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Color"), p + "_color");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Normal"), p + "_normal");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Roughness"), p + "_roughness");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Metallic"), p + "_metallic");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "AO"), p + "_ao");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Resolved"), p + "_resolved");
+        ctx.tangentNormals.Insert(PortKey(node.Id, "Normal"));
         return;
     }
     if (!def->SourceFile.empty() && std::find(ctx.result.Includes.begin(), ctx.result.Includes.end(),

@@ -202,7 +202,9 @@ inline bool MatchesIndexedOwnerMeshVertexLayout(
         return false;
 
     Rendering::GraphicsPipelineDesc expected;
-    const auto consumed = flags & (VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor);
+    const auto consumed = flags & (VertexAttributeFlags::StandardMesh |
+                                   VertexAttributeFlags::HasTangent |
+                                   VertexAttributeFlags::HasColor);
     Rendering::BuildVertexLayoutFromFlags(consumed, expected);
 
     for (const auto& binding : expected.VertexBindings)

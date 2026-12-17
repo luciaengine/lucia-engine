@@ -356,6 +356,7 @@ bool RuntimeHost::InitRendering()
     // Engine-wide AA + render scale, cooked into game.config the same way.
     // Cameras with mode Default inherit these; per-camera overrides still win.
     m_Desc.RenderQuality.ApplyTo(*rs);
+    m_Desc.VirtualMaterials.ApplyTo(*rs, engine.GetResolvedAssetRoot());
     std::string sortingError;
     if (!Rendering::SortingLayers::SetCurrent(m_Desc.SortingLayers, sortingError))
         Logger::Log::Error("Runtime sorting layers: {}", sortingError);
@@ -373,8 +374,8 @@ bool RuntimeHost::InitRendering()
     auto& playerSettings = engine.GetPlayerSettings();
     Settings::PlayerSettingsHost::SetShippedValues(
         playerSettings,
-        Settings::PlayerSettingsHost::QualityFromProjectSettings(m_Desc.RenderQuality,
-                                                                 rs->GetLODErrorBudgetPx(), caps),
+        Settings::PlayerSettingsHost::QualityFromProjectSettings(
+            m_Desc.RenderQuality, rs->GetLODErrorBudgetPx(), caps, &m_Desc.VirtualMaterials),
         shippedDisplay, caps);
     Settings::PlayerSettingsHost::SetTargets(playerSettings,
                                              [this] { return CollectPlayerSettingsTargets(); });
@@ -605,6 +606,8 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         m_GameUI->GetUIManager()->SetScaleSettings(m_Desc.UIScale);
     }
     GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceRenderServices(&rs);
+    m_GameUI->SetWorldSpaceCameraId(m_CameraId);
     const bool hasHudDocuments =
         m_GameUI->SyncDocuments(EngineCore::GetInstance().GetPrimaryWorld());
     const bool sceneCoveredByUI = m_GameUI->CoversTargetOpaque();
@@ -617,6 +620,25 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     const float debandLsb = Engine::Renderer::ResolveViewDebandThresholdLsb(&rs);
     const Rendering::TextureFormat presentedFormat =
         device.GetWindowTargetSwapchainFormat(m_RenderCtx->GetWindowTarget());
+    if (device.BuildsPipelineRequestsOffCallingThread())
+    {
+        Engine::Renderer::RequestViewFinalizePipelineAhead(&device, Rendering::TextureFormat::R16G16B16A16_FLOAT);
+        if (backbuffer.IsValid())
+        {
+            const Rendering::TextureFormat bbFormat =
+                presentedFormat != Rendering::TextureFormat::Unknown
+                    ? presentedFormat
+                    : device.GetSwapchainTextureFormat();
+            if (bbFormat != Rendering::TextureFormat::Unknown)
+            {
+                Rendering::PipelineFormatKey bbFormats{};
+                bbFormats.ColorFormats[0] = bbFormat;
+                bbFormats.ColorCount = 1u;
+                bbFormats.RasterizationSamples = 1u;
+                Rendering::Passes::RequestSRGBEncodePipeline(device, bbFormats);
+            }
+        }
+    }
 
     RenderGraph::RGTexture presentSrc{};
     auto finalizeInput = Rendering::Passes::FinalizeInputSpace::Linear;

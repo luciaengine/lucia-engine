@@ -10,6 +10,7 @@
 
 #include "Editor/Settings/AudioEnabledSettings.h"
 #include "Editor/Settings/SettingsStore.h"
+#include "NetworkingECS/NetworkWorldService.h"
 #include "PlayMode/PlayButtonMenu.h"
 #include "UI/EditorIcons.h"
 
@@ -101,12 +102,13 @@ TEST_F(PlayButtonMenuTest, AudioEnabledItemIsCheckedOnAFreshProfile)
     EXPECT_TRUE(Editor::AudioEnabledSettings::ApplySaved(&audio));
     const std::vector<ContextMenuManipulator::Item> items = Editor::PlayButtonMenuItems(&audio, {});
 
-    ASSERT_EQ(items.size(), 1u);
-    EXPECT_EQ(items[0].Path, kAudioEnabledLabel);
-    EXPECT_EQ(items[0].IconPath, EditorIcons::kAudioEnabled);
-    ASSERT_TRUE(items[0].State);
-    EXPECT_TRUE(items[0].State().Enabled);
-    EXPECT_TRUE(items[0].State().Checked) << "audio is enabled until the user turns it off";
+    ASSERT_EQ(items.size(), 12u);
+    const ContextMenuManipulator::Item* item = FindItem(items, kAudioEnabledLabel);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->IconPath, EditorIcons::kAudioEnabled);
+    ASSERT_TRUE(item->State);
+    EXPECT_TRUE(item->State().Enabled);
+    EXPECT_TRUE(item->State().Checked) << "audio is enabled until the user turns it off";
     EXPECT_FALSE(audio.IsMasterMuted());
     EXPECT_FALSE(SavedAudioEnabledPreference().has_value()) << "a fresh profile saves nothing";
 }
@@ -128,18 +130,22 @@ TEST_F(PlayButtonMenuTest, AudioEnabledItemTogglesTheAudioSystemAndThePreference
     EXPECT_EQ(SavedAudioEnabledPreference(), std::optional<bool>(false));
     EXPECT_FALSE(item->State().Checked);
     const auto mutedMenu = Editor::PlayButtonMenuItems(&audio, {});
-    ASSERT_EQ(mutedMenu.size(), 1u);
-    EXPECT_EQ(mutedMenu[0].IconPath, EditorIcons::kAudioMuted);
-    EXPECT_TRUE(mutedMenu[0].State().Enabled) << "muted audio remains available to unmute";
+    ASSERT_EQ(mutedMenu.size(), 12u);
+    const ContextMenuManipulator::Item* mutedItem = FindItem(mutedMenu, kAudioEnabledLabel);
+    ASSERT_NE(mutedItem, nullptr);
+    EXPECT_EQ(mutedItem->IconPath, EditorIcons::kAudioMuted);
+    EXPECT_TRUE(mutedItem->State().Enabled) << "muted audio remains available to unmute";
 
     item->OnActivate();
     EXPECT_FALSE(audio.IsMasterMuted());
     EXPECT_EQ(SavedAudioEnabledPreference(), std::optional<bool>(true));
     EXPECT_TRUE(item->State().Checked);
     const auto enabledMenu = Editor::PlayButtonMenuItems(&audio, {});
-    ASSERT_EQ(enabledMenu.size(), 1u);
-    EXPECT_EQ(enabledMenu[0].IconPath, EditorIcons::kAudioEnabled);
-    EXPECT_TRUE(enabledMenu[0].State().Enabled);
+    ASSERT_EQ(enabledMenu.size(), 12u);
+    const ContextMenuManipulator::Item* enabledItem = FindItem(enabledMenu, kAudioEnabledLabel);
+    ASSERT_NE(enabledItem, nullptr);
+    EXPECT_EQ(enabledItem->IconPath, EditorIcons::kAudioEnabled);
+    EXPECT_TRUE(enabledItem->State().Enabled);
 
     EXPECT_EQ(reported, (std::vector<bool>{false, true})) << "the toolbar tooltip hears every toggle";
 }
@@ -156,10 +162,12 @@ TEST_F(PlayButtonMenuTest, SavedDisabledAudioIsAppliedToTheNextSessionsAudioSyst
     EXPECT_FALSE(Editor::AudioEnabledSettings::ApplySaved(&nextSession));
     EXPECT_TRUE(nextSession.IsMasterMuted());
     const auto items = Editor::PlayButtonMenuItems(&nextSession, {});
-    ASSERT_EQ(items.size(), 1u);
-    EXPECT_EQ(items[0].IconPath, EditorIcons::kAudioMuted);
-    EXPECT_FALSE(items[0].State().Checked);
-    EXPECT_TRUE(items[0].State().Enabled);
+    ASSERT_EQ(items.size(), 12u);
+    const ContextMenuManipulator::Item* item = FindItem(items, kAudioEnabledLabel);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->IconPath, EditorIcons::kAudioMuted);
+    EXPECT_FALSE(item->State().Checked);
+    EXPECT_TRUE(item->State().Enabled);
 }
 
 TEST_F(PlayButtonMenuTest, UnsetPreferenceLeavesAudioEnabled)
@@ -181,9 +189,58 @@ TEST_F(PlayButtonMenuTest, AudioEnabledItemWorksWithoutAnAudioSystem)
     EXPECT_EQ(SavedAudioEnabledPreference(), std::optional<bool>(false));
     EXPECT_FALSE(item->State().Checked) << "with audio disabled the check mark reads the preference";
     const auto mutedMenu = Editor::PlayButtonMenuItems(nullptr, {});
-    ASSERT_EQ(mutedMenu.size(), 1u);
-    EXPECT_EQ(mutedMenu[0].IconPath, EditorIcons::kAudioMuted);
-    EXPECT_TRUE(mutedMenu[0].State().Enabled);
+    ASSERT_EQ(mutedMenu.size(), 12u);
+    const ContextMenuManipulator::Item* mutedItem = FindItem(mutedMenu, kAudioEnabledLabel);
+    ASSERT_NE(mutedItem, nullptr);
+    EXPECT_EQ(mutedItem->IconPath, EditorIcons::kAudioMuted);
+    EXPECT_TRUE(mutedItem->State().Enabled);
+}
+
+TEST_F(PlayButtonMenuTest, MultiplayerPieModeAndConditionerItemsUpdatePieSettings)
+{
+    const auto savedPie = NetworkingECS::NetworkWorldService::GetPieSettings();
+    NetworkingECS::NetworkWorldService::GetPieSettings() = {};
+
+    const auto items = Editor::PlayButtonMenuItems(nullptr, {});
+    ASSERT_EQ(items.size(), 12u);
+
+    const ContextMenuManipulator::Item* single =
+        FindItem(items, "Multiplayer PIE/Mode/Single Player");
+    const ContextMenuManipulator::Item* hostTwo =
+        FindItem(items, "Multiplayer PIE/Mode/Host + 2 Clients");
+    const ContextMenuManipulator::Item* condNone =
+        FindItem(items, "Multiplayer PIE/Conditioner/None");
+    const ContextMenuManipulator::Item* condLossy =
+        FindItem(items, "Multiplayer PIE/Conditioner/Lossy Mobile");
+    ASSERT_NE(single, nullptr);
+    ASSERT_NE(hostTwo, nullptr);
+    ASSERT_NE(condNone, nullptr);
+    ASSERT_NE(condLossy, nullptr);
+
+    EXPECT_TRUE(single->State().Checked);
+    EXPECT_FALSE(hostTwo->State().Checked);
+    EXPECT_TRUE(condNone->State().Checked);
+    EXPECT_FALSE(condLossy->State().Checked);
+
+    hostTwo->OnActivate();
+    EXPECT_TRUE(NetworkingECS::NetworkWorldService::GetPieSettings().Enabled);
+    EXPECT_EQ(NetworkingECS::NetworkWorldService::GetPieSettings().ClientCount, 2u);
+    EXPECT_FALSE(single->State().Checked);
+    EXPECT_TRUE(hostTwo->State().Checked);
+
+    condLossy->OnActivate();
+    EXPECT_EQ(NetworkingECS::NetworkWorldService::GetPieSettings().Conditioner,
+              Networking::NetConditionerPreset::LossyMobile);
+    EXPECT_FALSE(condNone->State().Checked);
+    EXPECT_TRUE(condLossy->State().Checked);
+
+    single->OnActivate();
+    condNone->OnActivate();
+    EXPECT_FALSE(NetworkingECS::NetworkWorldService::GetPieSettings().Enabled);
+    EXPECT_EQ(NetworkingECS::NetworkWorldService::GetPieSettings().Conditioner,
+              Networking::NetConditionerPreset::None);
+
+    NetworkingECS::NetworkWorldService::GetPieSettings() = savedPie;
 }
 
 } // namespace

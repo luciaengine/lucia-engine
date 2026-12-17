@@ -1280,6 +1280,98 @@ std::optional<ForestStageCounts> ReadForestStageCounts(RenderServices& services,
     return forests ? forests->ReadStageCounts(view, world) : std::nullopt;
 }
 
+void ForestPlacementFeature::CollectPathTracingNearInstances(
+    uint64 worldId, const RenderServices& services,
+    std::vector<Rendering::GPUInstance>& outInstances, uint32 maxTrees) const
+{
+    if (maxTrees == 0u || m_Sessions.empty())
+        return;
+
+    const auto& registry = services.GetMeshGPURegistry();
+    const MeshGPURegistry::TableScope scope(registry);
+    uint32 addedTrees = 0u;
+    for (const auto& entry : m_Sessions)
+    {
+        if (addedTrees >= maxTrees)
+            break;
+        const auto session = entry.lock();
+        if (!session || session->World != worldId || session->NearDemand.empty() || session->SourceParts.empty())
+            continue;
+
+        struct ResolvedPart
+        {
+            uint32 gpuMeshIndex = 0xFFFFFFFFu;
+            uint32 gpuMaterialIndex = 0xFFFFFFFFu;
+            Mathematics::Vector3 boundsCenter{};
+            float boundsRadius = 1.0f;
+        };
+        std::vector<ResolvedPart> parts;
+        parts.reserve(session->SourceParts.size());
+        const Mathematics::Vector3 partBoundsCenter =
+            session->Card ? Mathematics::Vector3(session->Card->Bounds.x, session->Card->Bounds.y,
+                                                 session->Card->Bounds.z)
+                          : Mathematics::Vector3(0.0f, 5.0f, 0.0f);
+        const float partBoundsRadius =
+            session->Card ? std::max(0.1f, session->Card->Bounds.w) : 10.0f;
+        for (const auto& src : session->SourceParts)
+        {
+            const auto* mesh = registry.Find(src.Mesh);
+            const auto* surface = services.Materials().Registry().Find(src.Material);
+            if (!mesh || !surface || mesh->gpuMeshIndex == 0xFFFFFFFFu || mesh->indexCount == 0u ||
+                surface->GetGpuSceneMaterialIndex() == Material::kInvalidSSBOIndex || IsSkinned(mesh->vertexFlags))
+                continue;
+            parts.push_back({mesh->gpuMeshIndex, surface->GetGpuSceneMaterialIndex(),
+                             partBoundsCenter, partBoundsRadius});
+        }
+        if (parts.empty())
+            continue;
+
+        for (const ForestNearMeshCandidate& tree : session->NearDemand)
+        {
+            if (addedTrees >= maxTrees)
+                break;
+            const auto row = PackForestMeshTransform(tree);
+            if (!row)
+                continue;
+            const float s = std::max(1e-4f, row->LocalAndScale.w);
+            const float c = row->YawCos * s;
+            const float sn = row->YawSin * s;
+            const float invS = 1.0f / s;
+            const float ic = row->YawCos * invS;
+            const float isn = row->YawSin * invS;
+
+            Mathematics::Matrix4x4 xf = Mathematics::Matrix4x4::Identity();
+            xf[0][0] = c;   xf[0][2] = -sn;
+            xf[1][1] = s;
+            xf[2][0] = sn;  xf[2][2] = c;
+            xf[3][0] = row->LocalAndScale.x;
+            xf[3][1] = row->LocalAndScale.y;
+            xf[3][2] = row->LocalAndScale.z;
+
+            for (const auto& p : parts)
+            {
+                Rendering::GPUInstance inst{};
+                inst.transform = xf;
+                inst.prevTransform = xf;
+                inst.normalMatrixCol0 = Mathematics::Vector3(ic, 0.0f, isn);
+                inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, invS, 0.0f, 0.0f);
+                inst.normalMatrixCol2 = Mathematics::Vector4(-isn, 0.0f, ic, 0.0f);
+                inst.meshIndex = p.gpuMeshIndex;
+                inst.materialIndex = p.gpuMaterialIndex;
+                inst.flags = 0u;
+                inst.lodBias = 0.0f;
+                inst.boundingCenter = p.boundsCenter;
+                inst.boundingRadius = p.boundsRadius * s;
+                inst.skinPaletteOffset = 0u;
+                inst.sectorPacked[0] = row->SectorPacked[0];
+                inst.sectorPacked[1] = row->SectorPacked[1];
+                outInstances.push_back(inst);
+            }
+            ++addedTrees;
+        }
+    }
+}
+
 void ForestPlacementFeature::OnDeviceRebuilt(IDevice*)
 {
     for (const auto& entry : m_Sessions)

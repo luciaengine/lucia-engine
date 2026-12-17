@@ -90,6 +90,7 @@ add_executable(EditorSdkRegistryTests
     # The anti-aliasing and render-scale page: its rows, and the rows that each mode shows.
     AntiAliasingSettingsPageTests.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/Render/AntiAliasingSettingsPage.cpp
+    NextGenRenderSettingsPageTests.cpp
     # The guard that keeps an unchanged HDR re-apply (project open, settings
     # page edit) from recreating the swapchain. A pure predicate over
     # HdrOutputState, so it compiles in here without a device.

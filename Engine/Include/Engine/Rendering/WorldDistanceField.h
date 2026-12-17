@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstddef>
@@ -138,6 +140,62 @@ private:
     Rendering::ComputePipelineId m_DfaoPipe{};
     Rendering::ComputePipelineId m_SunShadowPipe{};
     bool m_Initialized = false;
+};
+
+struct WorldDistanceFieldConfig
+{
+    uint32 resolution = kWdfDefaultResolution;
+    uint32 cascadeCount = 2u;
+    float baseVoxelSize = 0.25f;
+    float maxDistance = 16.0f;
+    float traceMaxDistance = 8.0f;
+    float coneBias = 0.1f;
+    float sunTanAngle = 0.05f;
+    bool traceSunShadow = false;
+};
+
+/// Per-world GPU clipmap distance field feature driving DFAO and far soft sun-shadow tracing.
+class WorldDistanceFieldFeature final : public IRenderFeature
+{
+public:
+    ~WorldDistanceFieldFeature() override;
+
+    void OnDeviceRebuilt(Rendering::IDevice* device) override;
+
+    void SetWorldPrimitives(uint64_t worldId,
+                            std::vector<WdfPrimitiveGPU> primitives,
+                            const WorldDistanceFieldConfig& config = {});
+    void ClearWorld(uint64_t worldId);
+    bool HasWorldData(uint64_t worldId) const;
+
+    bool DeclareFrame(Rendering::RenderGraph::RGFrame& frame,
+                      Rendering::IDevice& device,
+                      uint64_t worldId,
+                      uint32_t viewId,
+                      const Mathematics::Vector3& focusPos,
+                      const Mathematics::Matrix4x4& invViewProj,
+                      const Mathematics::Vector3& sunDir,
+                      Rendering::RenderGraph::RGTexture depthTex,
+                      Rendering::RenderGraph::RGTexture normalTex,
+                      uint32_t width,
+                      uint32_t height,
+                      Rendering::RenderGraph::RGTexture* outDfao = nullptr,
+                      Rendering::RenderGraph::RGTexture* outFarShadow = nullptr);
+
+    uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
+    void Shutdown();
+
+private:
+    struct WorldEntry
+    {
+        WorldDistanceFieldConfig config{};
+        std::vector<WdfPrimitiveGPU> primitives;
+    };
+
+    Rendering::IDevice* m_Device = nullptr;
+    WorldDistanceFieldPass m_Pass;
+    FlatMap<uint64_t, WorldEntry> m_Worlds;
+    uint64_t m_DispatchedFrameCount = 0u;
 };
 
 } // namespace GameEngine::Engine::Renderer

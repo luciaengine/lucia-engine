@@ -30,6 +30,8 @@ void WorldRadianceCacheFeature::ResetCachedResources()
 {
     m_LoadAttempted = false;
     m_ShadersReady = false;
+    m_RtShadersReady = false;
+    m_UsedRayQueryPath = false;
     for (auto& prog : m_Programs)
     {
         prog.Pipeline = {};
@@ -57,29 +59,42 @@ bool WorldRadianceCacheFeature::EnsureResources(IDevice& device)
         "Shaders/gi_hashgrid_resolve.shaderpkg",
         "Shaders/gi_screen_probes_trace.shaderpkg",
         "Shaders/gi_screen_probes_interpolate.shaderpkg",
+        "Shaders/gi_screen_probes_trace_rt.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "GI_HashGrid_Inject",
         "GI_HashGrid_Resolve",
         "GI_ScreenProbes_Trace",
         "GI_ScreenProbes_Interpolate",
+        "GI_ScreenProbes_TraceRT",
     };
 
     bool ok = true;
+    bool rtOk = device.GetCapabilities().supportsRayQuery;
     for (size_t i = 0; i < ProgramCount; ++i)
     {
+        const bool isRtVariant = (i == ScreenProbesTraceRT);
+        if (isRtVariant && !device.GetCapabilities().supportsRayQuery)
+            continue;
+
         ShaderPackage pkg{};
         std::string error;
         if (!LoadShaderPkg(paths[i], device.PreferredShaderSource(), pkg, &error))
         {
             Logger::Log::Warning("WorldRadianceCacheFeature: failed to load {}: {}", paths[i], error);
-            ok = false;
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
             continue;
         }
         const auto cs = pkg.stageBytes.find("cs");
         if (cs == pkg.stageBytes.end() || cs->second.empty())
         {
-            ok = false;
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
             continue;
         }
 
@@ -103,18 +118,42 @@ bool WorldRadianceCacheFeature::EnsureResources(IDevice& device)
                 device, *prog.Meta, desc, MaterialBuilder::MergeMode::Auto, {true, 128}, patchLayout, &error))
         {
             Logger::Log::Warning("WorldRadianceCacheFeature: layout failed for {}: {}", paths[i], error);
-            ok = false;
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
             continue;
         }
         prog.Pipeline = device.InternComputePipeline(std::move(desc));
-        ok &= prog.Pipeline.IsValid();
+        if (!prog.Pipeline.IsValid())
+        {
+            if (isRtVariant)
+                rtOk = false;
+            else
+                ok = false;
+        }
     }
 
     if (!m_PointSampler.IsValid())
         m_PointSampler = device.CreateSampler(SamplerDesc::PointClamp("GI.PointClamp"));
 
+    m_RtShadersReady = rtOk;
     m_ShadersReady = ok && m_PointSampler.IsValid();
     return m_ShadersReady;
+}
+
+void WorldRadianceCacheFeature::RequestPipelinesAhead(IDevice& device, bool enableRayQuery)
+{
+    if (!EnsureResources(device))
+        return;
+    const bool useRt = enableRayQuery && device.GetCapabilities().supportsRayQuery && m_RtShadersReady;
+    const Program traceProg = useRt ? ScreenProbesTraceRT : ScreenProbesTrace;
+    const Program selected[] = {HashGridInject, HashGridResolve, traceProg, ScreenProbesInterpolate};
+    for (Program prog : selected)
+    {
+        if (m_Programs[prog].Pipeline.IsValid())
+            device.RequestComputePipeline(m_Programs[prog].Pipeline);
+    }
 }
 
 WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
@@ -125,7 +164,7 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
     RenderGraph::RGTexture explicitOutput)
 {
     if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
-        !inputs.WorldPosDepth.IsValid() || !inputs.WorldNormal.IsValid() ||
+        (!inputs.Depth.IsValid() && !inputs.WorldPosDepth.IsValid()) || !inputs.WorldNormal.IsValid() ||
         !inputs.AlbedoMetallic.IsValid() || !inputs.DirectLight.IsValid())
     {
         return {};
@@ -176,7 +215,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
     const RenderGraph::RGTexture indirectOut =
         explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("GI.IndirectLight", outDesc);
 
-    const RenderGraph::RGTexture worldPosDepth = inputs.WorldPosDepth;
+    const bool useDepth = inputs.Depth.IsValid();
+    const RenderGraph::RGTexture worldPosDepth = useDepth ? inputs.Depth : inputs.WorldPosDepth;
     const RenderGraph::RGTexture worldNormal = inputs.WorldNormal;
     const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
     const RenderGraph::RGTexture directLight = inputs.DirectLight;
@@ -236,8 +276,28 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
         ? glm::vec4(1.0f, static_cast<float>(hzbMipCount - 1u), static_cast<float>(hzbWidth),
                     static_cast<float>(hzbHeight))
         : glm::vec4(0.0f);
+    traceUpload.Ptr->InvViewProj = settings.InvViewProj;
+    traceUpload.Ptr->DepthFlags = glm::vec4(useDepth ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     const BufferHandle traceParamsBuf = traceUpload.Buffer;
     const uint64_t traceParamsOffset = traceUpload.Offset;
+
+    struct GiWorldPosUnprojGPU
+    {
+        glm::mat4 InvViewProj{1.0f};
+        glm::mat4 PrevInvViewProj{1.0f};
+        glm::vec4 CameraPosAndFlags{0.0f};
+        glm::vec4 PrevCameraPosAndFlags{0.0f};
+    };
+    static_assert(sizeof(GiWorldPosUnprojGPU) == 160, "GiWorldPosUnprojGPU must stay 160 bytes for GLSL std140 parity");
+    auto unprojUpload = frame.AllocUpload<GiWorldPosUnprojGPU>();
+    if (!unprojUpload.Valid())
+        return {};
+    unprojUpload.Ptr->InvViewProj = settings.InvViewProj;
+    unprojUpload.Ptr->PrevInvViewProj = settings.InvViewProj;
+    unprojUpload.Ptr->CameraPosAndFlags = glm::vec4(cameraPos, useDepth ? 1.0f : 0.0f);
+    unprojUpload.Ptr->PrevCameraPosAndFlags = glm::vec4(cameraPos, useDepth ? 1.0f : 0.0f);
+    const BufferHandle unprojBuf = unprojUpload.Buffer;
+    const uint64_t unprojOffset = unprojUpload.Offset;
 
     // 0. Optional hash-grid clear on first frame / reset
     if (needsClear)
@@ -269,8 +329,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             builder.Write(hashGrid, RenderGraph::RGBufferWrite::Storage);
         },
         [this, worldPosDepth, worldNormal, albedoMetallic, directLight, effectivePrevIndirect, hashGrid,
-         hashGridBytes, cameraPos, baseCellSize, screenSize, maxHashCells, frameIndex, groupsX,
-         groupsY](RenderGraph::RGContext& ctx)
+         hashGridBytes, unprojBuf, unprojOffset, cameraPos, baseCellSize, screenSize, maxHashCells, frameIndex,
+         groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -292,6 +352,7 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uDirectLightTex", ctx.GetTexture(directLight), m_PointSampler);
             wd.AddCombinedImageSampler("uPrevIndirectTex", ctx.GetTexture(effectivePrevIndirect), m_PointSampler);
             wd.AddStorageBuffer("HashGridBuffer", ctx.GetBuffer(hashGrid), 0u, hashGridBytes);
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(GiWorldPosUnprojGPU));
             wd.Flush();
 
             const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
@@ -364,27 +425,38 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             cl->Dispatch(resolveGroups, 1u, 1u);
         });
 
-    // 3. Place screen probes per 8x8 tile and trace stratified hemisphere rays (screen-space + world hash grid)
+    const TlasSlotHandle tlasSlot = inputs.TlasSlot;
+    const RenderGraph::RGAccelerationStructure tlasRG = inputs.TlasRG;
+    const bool useRayQuery =
+        settings.EnableRayQuery && tlasSlot.IsValid() && tlasRG.IsValid() &&
+        device.GetCapabilities().supportsRayQuery && m_RtShadersReady;
+    m_UsedRayQueryPath = useRayQuery;
+    const Program traceProg = useRayQuery ? ScreenProbesTraceRT : ScreenProbesTrace;
+
+    // 3. Place screen probes per 8x8 tile and trace stratified hemisphere rays (RT / screen-space + hash grid)
     frame.AddComputePass(
         "GI.ScreenProbesTrace", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
         {
-            builder.UsePipeline(m_Programs[ScreenProbesTrace].Pipeline);
+            builder.UsePipeline(m_Programs[traceProg].Pipeline);
             builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
             builder.Read(worldNormal, RenderGraph::RGTextureRead::Sampled);
             builder.Read(sceneColor, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectiveHzb, RenderGraph::RGTextureRead::Sampled);
             builder.Read(hashGrid, RenderGraph::RGBufferRead::Storage);
+            if (useRayQuery && tlasRG.IsValid())
+                builder.Read(tlasRG);
             builder.Write(probeBuffer, RenderGraph::RGBufferWrite::Storage);
         },
-        [this, worldPosDepth, worldNormal, sceneColor, effectiveHzb, hashGrid, hashGridBytes, probeBuffer,
-         probeBytes, traceParamsBuf, traceParamsOffset, probeGridX, probeGridY](RenderGraph::RGContext& ctx)
+        [this, traceProg, worldPosDepth, worldNormal, sceneColor, effectiveHzb, hashGrid, hashGridBytes, probeBuffer,
+         probeBytes, traceParamsBuf, traceParamsOffset, useRayQuery, tlasSlot, probeGridX,
+         probeGridY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
             if (!dev || !cl)
                 return;
-            const ComputeProgram& prog = m_Programs[ScreenProbesTrace];
+            const ComputeProgram& prog = m_Programs[traceProg];
             DescriptorSetDesc dsDesc{};
             dsDesc.layout = prog.Set0Layout;
             dsDesc.transient = true;
@@ -401,6 +473,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uSceneColorTex", ctx.GetTexture(sceneColor), m_PointSampler);
             wd.AddUniformBuffer("uTraceParams", traceParamsBuf, traceParamsOffset, sizeof(GiScreenProbeTraceParamsGPU));
             wd.AddCombinedImageSampler("uHzbTex", ctx.GetTexture(effectiveHzb), m_PointSampler);
+            if (useRayQuery && !wd.TryAddAccelerationStructure("uTlas", tlasSlot))
+                return;
             wd.Flush();
 
             const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
@@ -423,8 +497,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             builder.Read(probeBuffer, RenderGraph::RGBufferRead::Storage);
             builder.Write(indirectOut, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, worldPosDepth, worldNormal, albedoMetallic, probeBuffer, probeBytes, indirectOut, screenSize,
-         probeGridSize, tileSize, baseCellSize, groupsX, groupsY](RenderGraph::RGContext& ctx)
+        [this, worldPosDepth, worldNormal, albedoMetallic, probeBuffer, probeBytes, unprojBuf, unprojOffset, indirectOut,
+         screenSize, probeGridSize, tileSize, baseCellSize, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -444,6 +518,7 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uWorldNormalTex", ctx.GetTexture(worldNormal), m_PointSampler);
             wd.AddCombinedImageSampler("uAlbedoTex", ctx.GetTexture(albedoMetallic), m_PointSampler);
             wd.AddStorageBuffer("ScreenProbeBuffer", ctx.GetBuffer(probeBuffer), 0u, probeBytes);
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(GiWorldPosUnprojGPU));
             wd.Flush();
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oIndirectOut",
                                                             ctx.GetTexture(indirectOut));

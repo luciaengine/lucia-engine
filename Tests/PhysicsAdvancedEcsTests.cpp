@@ -8,6 +8,7 @@
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/ClothSurface.h"
+#include "PhysicsECS/Components/DestructibleGeometryCollection.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
 #include "PhysicsECS/Components/PhysicsConstraint.h"
@@ -28,6 +29,7 @@ using namespace GameEngine::PhysicsECS;
 static_assert(ECS::Component<Components::PhysicsConstraint>);
 static_assert(ECS::Component<Components::WheeledVehicle>);
 static_assert(ECS::Component<Components::ClothSurface>);
+static_assert(ECS::Component<Components::DestructibleGeometryCollection>);
 static_assert(ECS::Component<Components::PhysicsRagdoll>);
 
 namespace
@@ -201,6 +203,119 @@ TEST_F(PhysicsAdvancedEcsTests, SyncSystemProvisionsConstraintVehicleClothAndRag
     EXPECT_TRUE(rComp->initialized);
     EXPECT_EQ(rComp->partCount, 3u);
     EXPECT_LT(rComp->rootY, 4.0f);
+}
+
+namespace
+{
+void VerifyDestructibleEcsLifecycle(Physics::PhysicsBackend backend)
+{
+    ECS::World world;
+    PhysicsInitSystem initSys;
+    PhysicsAdvancedSyncSystem advSync;
+    PhysicsAdvancedWritebackSystem advWriteback;
+
+    // Ground box
+    {
+        Components::Transform t{};
+        t.Position = Mathematics::WorldPosition{0.0, -1.0, 0.0};
+        Components::WorldTransform wt{};
+        wt.Position = t.Position;
+        Components::PhysicsBody pb{};
+        pb.motionType = Physics::MotionType::Static;
+        Components::BoxColliderShape box{50.0f, 1.0f, 50.0f};
+        world.Create<Components::Transform, Components::WorldTransform, Components::PhysicsBody,
+                     Components::PhysicsCollider, Components::BoxColliderShape>(
+            t, wt, pb, Components::PhysicsCollider{}, box);
+    }
+
+    auto destructible = world.Create<Components::Transform, Components::WorldTransform,
+                                     Components::DestructibleGeometryCollection>(
+        [] {
+            Components::Transform t{};
+            t.Position = Mathematics::WorldPosition{0.0, 5.0, 0.0};
+            return t;
+        }(),
+        [] {
+            Components::WorldTransform wt{};
+            wt.Position = Mathematics::WorldPosition{0.0, 5.0, 0.0};
+            return wt;
+        }(),
+        [] {
+            Components::DestructibleGeometryCollection dc{};
+            dc.boundsX = 1.0f;
+            dc.boundsY = 1.0f;
+            dc.boundsZ = 1.0f;
+            dc.seedCount = 6u;
+            dc.randomSeed = 31415u;
+            dc.baseDamageThreshold = 40.0f;
+            dc.bondStrengthPerArea = 80.0f;
+            dc.triggerBlast = true;
+            dc.blastRadius = 2.5f;
+            dc.blastStrain = 250.0f;
+            dc.blastImpulse = 120.0f;
+            return dc;
+        }());
+
+    const float32 dt = 1.0f / 60.0f;
+    initSys.Update(world, dt);
+    advSync.Update(world, dt);
+
+    const auto* initialComp = world.GetComponent<Components::DestructibleGeometryCollection>(destructible.GetHandle());
+    ASSERT_NE(initialComp, nullptr);
+    EXPECT_TRUE(initialComp->initialized);
+    EXPECT_FALSE(initialComp->triggerBlast);
+    EXPECT_EQ(initialComp->totalPieceCount, 6u);
+    EXPECT_GT(initialComp->detachedPieceCount, 0u);
+    EXPECT_EQ(PhysicsWorldService::Get().GetActiveBackend(), backend);
+
+    std::vector<Physics::Transform> beforeTransforms;
+    ASSERT_TRUE(PhysicsAdvancedSyncSystem::CopyDestructibleShardTransforms(initialComp->runtimeId, beforeTransforms));
+    ASSERT_EQ(beforeTransforms.size(), 6u);
+
+    for (int i = 0; i < 30; ++i)
+    {
+        advSync.Update(world, dt);
+        PhysicsWorldService::Get().Step(dt);
+        advWriteback.Update(world, dt);
+    }
+
+    const auto* afterComp = world.GetComponent<Components::DestructibleGeometryCollection>(destructible.GetHandle());
+    ASSERT_NE(afterComp, nullptr);
+    std::vector<Physics::Transform> afterTransforms;
+    ASSERT_TRUE(PhysicsAdvancedSyncSystem::CopyDestructibleShardTransforms(afterComp->runtimeId, afterTransforms));
+    ASSERT_EQ(afterTransforms.size(), 6u);
+
+    uint32 fallenCount = 0u;
+    for (std::size_t i = 0; i < afterTransforms.size(); ++i)
+    {
+        if (afterTransforms[i].position.Y < beforeTransforms[i].position.Y - 0.5)
+            ++fallenCount;
+    }
+    EXPECT_EQ(fallenCount, afterComp->detachedPieceCount);
+}
+} // namespace
+
+TEST_F(PhysicsAdvancedEcsTests, DestructibleGeometryCollectionProvisionsBlastsAndWritesBackOnJolt)
+{
+    VerifyDestructibleEcsLifecycle(Physics::PhysicsBackend::Jolt);
+}
+
+TEST(PhysicsAdvancedEcsBox3DTests, DestructibleGeometryCollectionProvisionsBlastsAndWritesBackOnBox3D)
+{
+    ASSERT_TRUE(Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Box3D));
+    PhysicsAdvancedSyncSystem::ClearRuntimeState();
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Box3D;
+    settings.numThreads = 1;
+    settings.maxBodies = 512;
+    settings.maxBodyPairs = 512;
+    settings.maxContactConstraints = 512;
+    settings.gravity = Physics::Vector3{0.0f, -9.81f, 0.0f};
+    PhysicsWorldService::Initialize(settings, nullptr);
+
+    VerifyDestructibleEcsLifecycle(Physics::PhysicsBackend::Box3D);
+
+    PhysicsWorldService::Shutdown();
 }
 
 } // namespace

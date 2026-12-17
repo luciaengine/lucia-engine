@@ -1,14 +1,20 @@
 #version 460
+#extension GL_GOOGLE_include_directive : enable
 
-// Per-frame temporal decay and eviction pass for PathTracingService's
-// world-space spatial hash radiance cache.
+#include "Includes/gi_msme_common.glsl"
+
+// Per-frame temporal MSME resolve, decay, and eviction pass for
+// PathTracingService's world-space spatial hash radiance and guiding cache.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 struct GE_PTRadCacheEntry
 {
-    uvec4 KeyAndRgb;    // x = 32-bit key (0 = empty), yzw = fixed-point RGB * 1024
-    uvec4 CountAndMeta; // x = sampleCount, y = lastFrame, z = 0, w = 0
+    uvec4 KeyAndFrameRgb;  // x = tag (0 = empty), yzw = per-frame atomic RGB * 1024
+    uvec4 FrameCountMeta;  // x = per-frame atomic count, y = lastFrame, z = totalSamples, w = guideTotalSamples
+    vec4  MeanAndShortR;   // rgb = MSME long-term radiance, w = MSME shortMean.r
+    vec4  ShortGBAndStats; // x = shortMean.g, y = shortMean.b, z = variance, w = packed half2x16(inconsistency, vbbr)
+    uint  GuideBins[16];   // 4x4 hemi-octahedral directional luminance bins (fixed-point * 64)
 };
 
 layout(std140, set = 0, binding = 0) uniform PtCacheDecayParams
@@ -21,6 +27,30 @@ layout(std430, set = 0, binding = 1) buffer PTRadianceCacheBuffer
     GE_PTRadCacheEntry ge_ptRadCache[];
 };
 
+void ClearRadCacheEntry(uint idx)
+{
+    ge_ptRadCache[idx].KeyAndFrameRgb = uvec4(0u);
+    ge_ptRadCache[idx].FrameCountMeta = uvec4(0u);
+    ge_ptRadCache[idx].MeanAndShortR = vec4(0.0);
+    ge_ptRadCache[idx].ShortGBAndStats = vec4(0.0);
+    ge_ptRadCache[idx].GuideBins[0]  = 0u;
+    ge_ptRadCache[idx].GuideBins[1]  = 0u;
+    ge_ptRadCache[idx].GuideBins[2]  = 0u;
+    ge_ptRadCache[idx].GuideBins[3]  = 0u;
+    ge_ptRadCache[idx].GuideBins[4]  = 0u;
+    ge_ptRadCache[idx].GuideBins[5]  = 0u;
+    ge_ptRadCache[idx].GuideBins[6]  = 0u;
+    ge_ptRadCache[idx].GuideBins[7]  = 0u;
+    ge_ptRadCache[idx].GuideBins[8]  = 0u;
+    ge_ptRadCache[idx].GuideBins[9]  = 0u;
+    ge_ptRadCache[idx].GuideBins[10] = 0u;
+    ge_ptRadCache[idx].GuideBins[11] = 0u;
+    ge_ptRadCache[idx].GuideBins[12] = 0u;
+    ge_ptRadCache[idx].GuideBins[13] = 0u;
+    ge_ptRadCache[idx].GuideBins[14] = 0u;
+    ge_ptRadCache[idx].GuideBins[15] = 0u;
+}
+
 void main()
 {
     uint idx = gl_GlobalInvocationID.x;
@@ -29,31 +59,66 @@ void main()
 
     if (uParams.z != 0u)
     {
-        ge_ptRadCache[idx].KeyAndRgb = uvec4(0u);
-        ge_ptRadCache[idx].CountAndMeta = uvec4(0u);
+        ClearRadCacheEntry(idx);
         return;
     }
 
-    uvec4 km = ge_ptRadCache[idx].CountAndMeta;
-    uint key = ge_ptRadCache[idx].KeyAndRgb.x;
-    if (key == 0u || km.x == 0u || (uParams.y - km.y) > 12u)
+    uvec4 kr = ge_ptRadCache[idx].KeyAndFrameRgb;
+    uvec4 km = ge_ptRadCache[idx].FrameCountMeta;
+    uint key = kr.x;
+    if (key == 0u || (km.x == 0u && km.z == 0u && km.w == 0u) || (uParams.y - km.y) > 12u)
     {
-        ge_ptRadCache[idx].KeyAndRgb = uvec4(0u);
-        ge_ptRadCache[idx].CountAndMeta = uvec4(0u);
+        ClearRadCacheEntry(idx);
         return;
     }
 
-    uint thresh = (uParams.w != 0u) ? 2u : 4u;
-    if (km.x > thresh)
+    vec4 meanShortR = ge_ptRadCache[idx].MeanAndShortR;
+    vec4 shortGbStats = ge_ptRadCache[idx].ShortGBAndStats;
+    vec2 incVbbr = unpackHalf2x16(floatBitsToUint(shortGbStats.w));
+    float inconsistency = incVbbr.x;
+    float vbbr = incVbbr.y;
+
+    if (km.x > 0u)
     {
-        uvec4 kr = ge_ptRadCache[idx].KeyAndRgb;
-        uint num = (uParams.w != 0u) ? 12u : 15u;
+        vec3 frameMean = vec3(kr.yzw) / (1024.0 * float(km.x));
+        vec3 mean = meanShortR.rgb;
+        vec3 shortMean = vec3(meanShortR.w, shortGbStats.x, shortGbStats.y);
+        float variance = shortGbStats.z;
+        float baseAlpha = (uParams.w != 0u) ? 0.25 : 0.10;
+        vbbr = GE_MsmeUpdate(frameMean, baseAlpha, km.z, mean, shortMean, variance, inconsistency, vbbr);
+
+        ge_ptRadCache[idx].MeanAndShortR = vec4(mean, shortMean.r);
+        ge_ptRadCache[idx].ShortGBAndStats = vec4(
+            shortMean.g,
+            shortMean.b,
+            variance,
+            uintBitsToFloat(packHalf2x16(vec2(inconsistency, vbbr))));
+        ge_ptRadCache[idx].KeyAndFrameRgb.yzw = uvec3(0u);
+        ge_ptRadCache[idx].FrameCountMeta.x = 0u;
+        ge_ptRadCache[idx].FrameCountMeta.z = min(km.z + km.x, 1024u);
+    }
+
+    if (km.w > 64u || vbbr > 0.45 || uParams.w != 0u)
+    {
+        uint num = (vbbr > 0.45 || uParams.w != 0u) ? 12u : 15u;
         uint den = 16u;
-        kr.y = (kr.y * num) / den;
-        kr.z = (kr.z * num) / den;
-        kr.w = (kr.w * num) / den;
-        uint newCnt = max(1u, (km.x * num) / den);
-        ge_ptRadCache[idx].KeyAndRgb = kr;
-        ge_ptRadCache[idx].CountAndMeta.x = newCnt;
+        ge_ptRadCache[idx].GuideBins[0]  = (ge_ptRadCache[idx].GuideBins[0]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[1]  = (ge_ptRadCache[idx].GuideBins[1]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[2]  = (ge_ptRadCache[idx].GuideBins[2]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[3]  = (ge_ptRadCache[idx].GuideBins[3]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[4]  = (ge_ptRadCache[idx].GuideBins[4]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[5]  = (ge_ptRadCache[idx].GuideBins[5]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[6]  = (ge_ptRadCache[idx].GuideBins[6]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[7]  = (ge_ptRadCache[idx].GuideBins[7]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[8]  = (ge_ptRadCache[idx].GuideBins[8]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[9]  = (ge_ptRadCache[idx].GuideBins[9]  * num) / den;
+        ge_ptRadCache[idx].GuideBins[10] = (ge_ptRadCache[idx].GuideBins[10] * num) / den;
+        ge_ptRadCache[idx].GuideBins[11] = (ge_ptRadCache[idx].GuideBins[11] * num) / den;
+        ge_ptRadCache[idx].GuideBins[12] = (ge_ptRadCache[idx].GuideBins[12] * num) / den;
+        ge_ptRadCache[idx].GuideBins[13] = (ge_ptRadCache[idx].GuideBins[13] * num) / den;
+        ge_ptRadCache[idx].GuideBins[14] = (ge_ptRadCache[idx].GuideBins[14] * num) / den;
+        ge_ptRadCache[idx].GuideBins[15] = (ge_ptRadCache[idx].GuideBins[15] * num) / den;
+        if (km.w > 0u)
+            ge_ptRadCache[idx].FrameCountMeta.w = max(1u, (km.w * num) / den);
     }
 }

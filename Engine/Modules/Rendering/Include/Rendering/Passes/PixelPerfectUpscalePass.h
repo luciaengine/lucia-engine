@@ -12,6 +12,7 @@ struct Vector2;
 namespace Rendering {
 
 class IDevice;
+struct PipelineFormatKey;
 
 namespace Passes {
 
@@ -85,6 +86,9 @@ RenderGraph::RGPass AddPixelPerfectUpscalePassRG(RenderGraph::RGFrame& frame,
                                          const PixelPerfectUpscaleParamsRG& params,
                                          FinalizeInputSpace inputSpace,
                                          const char* passName = "PixelPerfectUpscale");
+
+// Requests the pixel-perfect upscale pipeline ahead of record for @p formatKey.
+void RequestPixelPerfectUpscalePipeline(IDevice& device, const PipelineFormatKey& formatKey);
 
 // Release any per-device upscale resources for the given logical device. Safe to
 // call multiple times or with a null device.

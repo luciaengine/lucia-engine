@@ -9,4 +9,5 @@
     <Label id="PerfBudgetLikelihoodLabel" class="perf-budget-likelihood-label" text="--%" />
   </UIElement>
   <Button id="PerfBudgetWarningBtn" class="perf-budget-warning-btn hidden" />
+  <Button id="PerfBudgetOpenPanelBtn" class="button small secondary icon-button perf-budget-open-panel-btn" />
 </UIElement>

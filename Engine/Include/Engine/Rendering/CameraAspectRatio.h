@@ -104,11 +104,30 @@ class RenderServices;
 
 class Camera;
 
+struct StereoEyeViewsState
+{
+    ::GameEngine::Rendering::CameraId LeftCam{0};
+    ::GameEngine::Rendering::CameraId RightCam{0};
+    ::GameEngine::Rendering::ViewId LeftView{0};
+    ::GameEngine::Rendering::ViewId RightView{0};
+};
+
 void ApplyActiveCameraAspect(RenderServices& rs,
                              ::GameEngine::Rendering::ViewId viewId,
                              ::GameEngine::Rendering::CameraId cameraId,
                              const Camera& activeCamera,
                              uint32_t viewportWidth,
                              uint32_t viewportHeight);
+
+void ReleaseStereoRigViews(RenderServices& rs, StereoEyeViewsState& state);
+
+void ApplyStereoRigViews(RenderServices& rs,
+                         uint64_t worldId,
+                         ::GameEngine::Rendering::CameraId primaryCameraId,
+                         const Camera& activeCamera,
+                         uint32_t viewportWidth,
+                         uint32_t viewportHeight,
+                         StereoEyeViewsState& state,
+                         ::GameEngine::Rendering::ViewPurpose purpose);
 
 } // namespace GameEngine::Engine::Renderer

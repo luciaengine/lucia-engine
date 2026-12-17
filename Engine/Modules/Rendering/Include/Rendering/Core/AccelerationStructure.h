@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 #include "Rendering/Core/CommandList.h"  // IndexType
 #include "Rendering/Core/Device.h"
@@ -45,6 +46,15 @@ struct BlasTriangleGeometry
     IndexType IndexKind        = IndexType::Uint16;
     // Updates require fixed indices, topology and active primitive membership.
     bool AllowUpdate          = false;
+    // Allow static BLAS compaction after initial build (ignored when AllowUpdate is true).
+    bool AllowCompaction      = false;
+};
+
+// Backend-opaque handle pair representing one queued BLAS compaction copy operation.
+struct BlasCompactionOp
+{
+    uint64_t SrcNative = 0;
+    uint64_t DstNative = 0;
 };
 
 struct BlasBuildRequest
@@ -204,6 +214,12 @@ class IAccelerationStructureBackend
     // Diagnostics (log-once summaries, tests).
     virtual uint64_t GetTotalBlasMemoryBytes() const = 0;
     virtual uint32_t GetLiveBlasCount() const = 0;
+
+    // Two-phase BLAS compaction: PreparePendingCompactions allocates compacted storage
+    // on the render thread and updates slot metadata; RecordBlasCompactions records copies.
+    virtual void PreparePendingCompactions(std::vector<BlasCompactionOp>& /*outOps*/) {}
+    virtual void RecordBlasCompactions(CommandList& /*cmd*/, std::span<const BlasCompactionOp> /*ops*/) {}
+    virtual uint32_t GetCompactedBlasCount() const { return 0u; }
 };
 
 }  // namespace Rendering

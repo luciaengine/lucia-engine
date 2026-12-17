@@ -648,7 +648,15 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.Color = input;
     inputs.Depth = d.ViewDepthResolved;
     inputs.Motion = motion;
-    inputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    inputs.ReactiveMask = d.ResolveTexture(Names::View::ReactiveMask);
+    if (!inputs.ReactiveMask.IsValid())
+        inputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    inputs.AlbedoMetallic = d.ResolveTexture(Names::View::AlbedoMetallic);
+    if (!inputs.AlbedoMetallic.IsValid())
+        inputs.AlbedoMetallic = input;
+    inputs.NormalRoughness = d.ResolveTexture(Names::View::WorldNormalRoughness);
+    if (!inputs.NormalRoughness.IsValid())
+        inputs.NormalRoughness = d.ResolveTexture(Names::View::NormalRoughness);
     inputs.Output = outColor;
     inputs.Exposure = exposure;
     inputs.RenderWidth = renderWidth;
@@ -662,6 +670,8 @@ bool TemporalAANode::DeclareDeviceUpscale(ViewDeclare& d, const ViewRegistry::Vi
     inputs.VerticalFovRadians = 2.0f * std::atan2(1.0f, std::abs(state.CurrCamera.proj[1][1]));
     inputs.JitterX = state.JitterX;
     inputs.JitterY = state.JitterY;
+    inputs.ViewMatrix = state.CurrCamera.view;
+    inputs.ProjMatrix = state.CurrCamera.proj;
     inputs.InvViewProj = GameEngine::Mathematics::Inverse(state.CurrCamera.viewProj);
     inputs.PrevViewProj = state.PrevValid ? state.PrevCamera.viewProj : state.CurrCamera.viewProj;
     inputs.HistoryValid = historyValid;
@@ -744,7 +754,9 @@ bool TemporalAANode::DeclareTemporalSuperResolution(
     tsrInputs.ColorInput = input;
     tsrInputs.DepthInput = d.ViewDepthResolved;
     tsrInputs.MotionVectors = motion;
-    tsrInputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
+    tsrInputs.ReactiveMask = d.ResolveTexture(Names::View::ReactiveMask);
+    if (!tsrInputs.ReactiveMask.IsValid())
+        tsrInputs.ReactiveMask = d.ResolveTexture("ReactiveMask");
     tsrInputs.PrevHistory = historyRead;
     tsrInputs.RenderWidth = renderWidth;
     tsrInputs.RenderHeight = renderHeight;
@@ -937,6 +949,10 @@ void TemporalAANode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
                       (ahead.OutputWidth != ahead.RenderWidth || ahead.OutputHeight != ahead.RenderHeight);
     if (taau)
     {
+        if (Passes::IsTemporalSuperResolutionEnabled())
+            ahead.Services.EnsureFeature<TemporalSuperResolutionFeature>().RequestPipelinesAhead(*device, true);
+        else
+            m_DeviceUpscale.RequestPipelinesAhead(*device, static_cast<uint32_t>(ahead.View.id));
         LoadTaauShaders(device);
         if (m_UpscalePipelineId.IsValid())
             device->RequestComputePipeline(m_UpscalePipelineId);

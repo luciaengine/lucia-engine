@@ -1881,5 +1881,34 @@ TEST_F(MeshClusterLODAssetTest, ThinnedFoliageCookAndDecodeRoundtrip)
     EXPECT_GT(cutTris, 0u);
 }
 
+TEST(MeshClusterLODThinningTests, ThinPieceAreaScaleEnlargesSurvivingBladesProportionally)
+{
+    const Mesh meadow = MakeGrassBladeMeadow(80);
+    String error;
+
+    MeshClusterLODConfig baseCfg = TestConfig();
+    baseCfg.MeshletTriangles = 124;
+    baseCfg.MeshletsPerGroup = 16;
+    baseCfg.PreserveThinPieceArea = true;
+    baseCfg.ThinPieceAreaScale = 1.0f;
+
+    MeshClusterLODDag baseDag;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(meadow, baseCfg, baseDag, error)) << error;
+    Mesh baseExt = meadow;
+    AppendMeshClusterLODExtraVertices(baseExt, baseDag);
+    const double baseArea = MeshArea(baseExt, CollectDagLevelIndices(baseDag, 1));
+
+    MeshClusterLODConfig boostedCfg = baseCfg;
+    boostedCfg.ThinPieceAreaScale = 1.5f;
+    MeshClusterLODDag boostedDag;
+    ASSERT_TRUE(GenerateMeshClusterLODDag(meadow, boostedCfg, boostedDag, error)) << error;
+    Mesh boostedExt = meadow;
+    AppendMeshClusterLODExtraVertices(boostedExt, boostedDag);
+    const double boostedArea = MeshArea(boostedExt, CollectDagLevelIndices(boostedDag, 1));
+
+    EXPECT_GT(boostedArea, baseArea * 1.35);
+    EXPECT_NEAR(boostedArea / baseArea, 1.5, 0.15);
+}
+
 } // namespace
 } // namespace GameEngine

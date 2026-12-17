@@ -541,6 +541,10 @@ constexpr EffectFieldIO kPathTracingIO[]{
      .HasClamp = true,
      .ClampMin = Components::PathTracingEffect::kInteractiveScaleMin,
      .ClampMax = Components::PathTracingEffect::kInteractiveScaleMax},
+    {.FieldName = "InternalResolutionScale",
+     .HasClamp = true,
+     .ClampMin = Components::PathTracingEffect::kInternalScaleMin,
+     .ClampMax = Components::PathTracingEffect::kInternalScaleMax},
 };
 
 constexpr EffectFieldIO kDepthPixelationIO[]{
@@ -2287,10 +2291,16 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     pt->InteractiveResolutionScale,
                     Components::PathTracingEffect::kInteractiveScaleMin,
                     Components::PathTracingEffect::kInteractiveScaleMax);
+                out.PathTracing.InternalResolutionScale = std::clamp(
+                    pt->InternalResolutionScale,
+                    Components::PathTracingEffect::kInternalScaleMin,
+                    Components::PathTracingEffect::kInternalScaleMax);
+                out.PathTracing.TemporalUpscale = pt->TemporalUpscale;
                 out.PathTracing.RadianceCache = pt->RadianceCache;
                 out.PathTracing.RestirGi = pt->RestirGi;
                 out.PathTracing.CheckerboardTracing = pt->CheckerboardTracing;
                 out.PathTracing.HybridGBufferPrimary = pt->HybridGBufferPrimary;
+                out.PathTracing.WavefrontSorting = pt->WavefrontSorting;
             }
         },
     });

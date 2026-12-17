@@ -109,7 +109,7 @@ void RegisterPathTracingEffectInspector()
         std::vector<InspectorUI::ActionButtonSpec> presetButtons;
         presetButtons.push_back(makePresetAction(
             "Steam Deck",
-            "Configure real-time 1-SPP path tracing with checkerboard half-rate, ReSTIR GI, radiance cache, and adaptive scale (30-60 FPS target).",
+            "Configure real-time 1-SPP path tracing with TSR upscaling, checkerboard half-rate, ReSTIR GI, and radiance cache (30-60 FPS target).",
             [](PT& p) {
                 p.MaxBounces = 2;
                 p.SamplesPerPixel = 1;
@@ -117,15 +117,18 @@ void RegisterPathTracingEffectInspector()
                 p.RestirGi = true;
                 p.CheckerboardTracing = true;
                 p.HybridGBufferPrimary = true;
+                p.WavefrontSorting = true;
+                p.InternalResolutionScale = 0.65f;
+                p.TemporalUpscale = true;
                 p.AdaptiveResolution = true;
-                p.InteractiveResolutionScale = 0.65f;
+                p.InteractiveResolutionScale = 0.55f;
                 p.Denoise = true;
                 p.DenoiseStrength = 1.15f;
                 p.DenoiseIterations = 3;
             }));
         presetButtons.push_back(makePresetAction(
             "Balanced",
-            "Configure full-rate 1-SPP path tracing with ReSTIR GI, radiance cache, and adaptive motion scaling.",
+            "Configure 75% TSR path tracing with full-rate 1-SPP, ReSTIR GI, radiance cache, and adaptive motion scaling.",
             [](PT& p) {
                 p.MaxBounces = 4;
                 p.SamplesPerPixel = 1;
@@ -133,8 +136,11 @@ void RegisterPathTracingEffectInspector()
                 p.RestirGi = true;
                 p.CheckerboardTracing = false;
                 p.HybridGBufferPrimary = true;
+                p.WavefrontSorting = true;
+                p.InternalResolutionScale = 0.75f;
+                p.TemporalUpscale = true;
                 p.AdaptiveResolution = true;
-                p.InteractiveResolutionScale = 0.70f;
+                p.InteractiveResolutionScale = 0.65f;
                 p.Denoise = true;
                 p.DenoiseStrength = 1.0f;
                 p.DenoiseIterations = 3;
@@ -149,6 +155,9 @@ void RegisterPathTracingEffectInspector()
                 p.RestirGi = true;
                 p.CheckerboardTracing = false;
                 p.HybridGBufferPrimary = true;
+                p.WavefrontSorting = true;
+                p.InternalResolutionScale = 1.0f;
+                p.TemporalUpscale = false;
                 p.AdaptiveResolution = false;
                 p.InteractiveResolutionScale = 1.0f;
                 p.Denoise = true;
@@ -227,6 +236,21 @@ void RegisterPathTracingEffectInspector()
             "Internal path-tracing resolution scale while camera or objects move (0.5..1.0).",
             {}, PT::kInteractiveScaleMin, PT::kInteractiveScaleMax);
 
+        AddComponentFloatRowWithDrag<PT>(ctx.Parent, "Internal Scale", effect->InternalResolutionScale, w, e, n, undo,
+            "Change Path Tracing Internal Resolution Scale",
+            [](PT& p, float v) { p.InternalResolutionScale = std::clamp(v, PT::kInternalScaleMin, PT::kInternalScaleMax); },
+            1.0f,
+            "Always-on internal tracing scale (0.5..1.0); pairs with TSR/MetalFX temporal upscaling.",
+            {}, PT::kInternalScaleMin, PT::kInternalScaleMax);
+
+        AddToggleRow(ctx.Parent, "Temporal Upscale (TSR)", effect->TemporalUpscale,
+            [w, e, n, undo](bool v)
+            {
+                CommitComponentWithUndo<PT>(w, e, n, undo, "Toggle Path Tracing Temporal Upscale",
+                    [v](PT& p) { p.TemporalUpscale = v; });
+            },
+            "Upscale sub-resolution path-traced frames with Temporal Super-Resolution and reactive anti-ghosting.");
+
         AddToggleRow(ctx.Parent, "Radiance Cache", effect->RadianceCache,
             [w, e, n, undo](bool v)
             {
@@ -258,6 +282,14 @@ void RegisterPathTracingEffectInspector()
                     [v](PT& p) { p.HybridGBufferPrimary = v; });
             },
             "Use raster depth and motion vectors to skip sky primary rays, tighten primary trace intervals, and reproject movers.");
+
+        AddToggleRow(ctx.Parent, "Wavefront Ray Sorting", effect->WavefrontSorting,
+            [w, e, n, undo](bool v)
+            {
+                CommitComponentWithUndo<PT>(w, e, n, undo, "Toggle Path Tracing Wavefront Sorting",
+                    [v](PT& p) { p.WavefrontSorting = v; });
+            },
+            "Split secondary bounces into compacted diffuse, glossy, and delta/transmission queues to cut VGPR pressure and divergence on RDNA 2 / mobile GPUs.");
 
         InspectorUI::AddActionButton(ctx.Parent, "pt-reset-accum-row", "Reset Accumulation",
             []()

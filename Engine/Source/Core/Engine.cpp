@@ -118,6 +118,9 @@
 #include "Scene/SceneSchemaRegistry.h" // built-in schema registration, C12 load-abort purge
 #include "Engine/Rendering/FrameOrchestrator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
+#include "Engine/Physics/ConvexMeshColliderSystem.h"
+#include "Engine/Physics/GranularSimulationSystem.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
 #include "Engine/World/ProceduralWorldSystems.h"
@@ -1295,6 +1298,14 @@ void EngineCore::ShutdownStartedServices(Teardown reason)
     m_FileReadQueue.reset();
     if (m_JobSystem)
     {
+        if (m_RenderServices)
+        {
+            if (auto* vm =
+                    m_RenderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+            {
+                vm->SetJobSystem(nullptr);
+            }
+        }
         if (m_PrimaryWorld && m_PrimaryWorld->GetJobSystem() == m_JobSystem.get())
             m_PrimaryWorld->SetJobSystem(nullptr);
         m_JobSystem.reset();
@@ -1560,6 +1571,10 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
         "VesselWake", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
     schedule.Add<Engine::WorldSystems::ConveyorBeltSystem>(
         "ConveyorBelt", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Engine::PhysicsSystems::ConvexMeshColliderSystem>(
+        "ConvexMeshCollider", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Engine::PhysicsSystems::GranularSimulationSystem>(
+        "GranularSimulation", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
     AIECS::AiRegistry::Get().AddSystemsToSchedule(schedule);
 }
 
@@ -1621,6 +1636,15 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
         {
             renderServices->Materials().ReportLoadingWork(*m_SceneLoadTracker);
             renderServices->Textures().ReportLoadingWork(*m_SceneLoadTracker);
+        }
+        if (renderServices && m_JobSystem)
+        {
+            if (auto* vm =
+                    renderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+            {
+                if (!vm->JobSystem())
+                    vm->SetJobSystem(m_JobSystem.get());
+            }
         }
         m_RenderingLoopEnabled = true;
         const bool createdPrimaryWorld = !m_PrimaryWorld;
@@ -1720,6 +1744,15 @@ void EngineCore::DisableRenderingLoop()
     Plugins::EnginePluginRegistry::Get().OnRuntimeShutdown();
     m_RenderingLoopEnabled = false;
     m_RenderingLoop.reset();
+    if (m_RenderServices)
+    {
+        if (auto* vm =
+                m_RenderServices->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        {
+            vm->WaitForPendingFetches();
+            vm->SetJobSystem(nullptr);
+        }
+    }
     m_RenderServices = nullptr;
     Logger::Log::Info("Engine-managed rendering loop disabled");
 }

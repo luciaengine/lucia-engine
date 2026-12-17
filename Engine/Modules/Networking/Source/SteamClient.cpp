@@ -85,6 +85,7 @@ bool PopulateTableFromLibrary(void* lib, SteamApiTable& t)
     Resolve(lib, "SteamAPI_SteamRemoteStorage_v016", t.RemoteStorageAccessor);
     Resolve(lib, "SteamAPI_SteamUserStats_v013", t.UserStatsAccessor);
     Resolve(lib, "SteamAPI_SteamApps_v008", t.AppsAccessor);
+    Resolve(lib, "SteamAPI_SteamMatchmaking_v009", t.MatchmakingAccessor);
     Resolve(lib, "SteamAPI_SteamNetworkingSockets_SteamAPI_v012", t.NetworkingSocketsAccessor);
     if (t.NetworkingSocketsAccessor == nullptr)
         Resolve(lib, "SteamAPI_SteamNetworkingSockets_v013", t.NetworkingSocketsAccessor);
@@ -98,6 +99,19 @@ bool PopulateTableFromLibrary(void* lib, SteamApiTable& t)
     Resolve(lib, "SteamAPI_ISteamFriends_ActivateGameOverlay", t.FriendsActivateGameOverlay);
     Resolve(lib, "SteamAPI_ISteamFriends_ActivateGameOverlayToStore",
             t.FriendsActivateGameOverlayToStore);
+    Resolve(lib, "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog",
+            t.FriendsActivateGameOverlayInviteDialog);
+
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_CreateLobby", t.MatchmakingCreateLobby);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_JoinLobby", t.MatchmakingJoinLobby);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_LeaveLobby", t.MatchmakingLeaveLobby);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_InviteUserToLobby", t.MatchmakingInviteUserToLobby);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_SetLobbyData", t.MatchmakingSetLobbyData);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_GetLobbyData", t.MatchmakingGetLobbyData);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_GetLobbyOwner", t.MatchmakingGetLobbyOwner);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_GetNumLobbyMembers", t.MatchmakingGetNumLobbyMembers);
+    Resolve(lib, "SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex",
+            t.MatchmakingGetLobbyMemberByIndex);
 
     Resolve(lib, "SteamAPI_ISteamRemoteStorage_GetFileCount", t.RemoteStorageGetFileCount);
     Resolve(lib, "SteamAPI_ISteamRemoteStorage_GetFileNameAndSize",

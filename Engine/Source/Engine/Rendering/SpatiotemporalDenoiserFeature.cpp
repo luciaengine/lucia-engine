@@ -113,6 +113,16 @@ bool SpatiotemporalDenoiserFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void SpatiotemporalDenoiserFeature::RequestPipelinesAhead(IDevice& device, uint32_t atrousIterations)
+{
+    if (!EnsureResources(device))
+        return;
+    if (m_Programs[Temporal].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Temporal].Pipeline);
+    if (atrousIterations > 0u && m_Programs[Atrous].Pipeline.IsValid())
+        device.RequestComputePipeline(m_Programs[Atrous].Pipeline);
+}
+
 SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,
@@ -123,7 +133,8 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     RenderGraph::RGTexture explicitMomentsOut)
 {
     if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
-        !inputs.NoisyInput.IsValid() || !inputs.WorldPosDepth.IsValid() || !inputs.NormalRoughness.IsValid())
+        !inputs.NoisyInput.IsValid() || (!inputs.Depth.IsValid() && !inputs.WorldPosDepth.IsValid()) ||
+        !inputs.NormalRoughness.IsValid())
     {
         return {};
     }
@@ -144,8 +155,8 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     colorDesc.arrayLayers = 1u;
     colorDesc.sampleCount = 1u;
     colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    colorDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::UnorderedAccess |
-                                          TextureUsage::TransferSrc);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                          TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
     colorDesc.debugName = "SVGF.Color";
 
     const RenderGraph::RGTexture temporalColor =
@@ -153,18 +164,20 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     const RenderGraph::RGTexture accumMoments =
         explicitMomentsOut.IsValid() ? explicitMomentsOut : frame.CreateTexture("SVGF.Moments", colorDesc);
 
+    const bool useDepth = inputs.Depth.IsValid();
+    const bool usePrevDepth = inputs.PrevDepth.IsValid();
     const RenderGraph::RGTexture noisyInput = inputs.NoisyInput;
-    const RenderGraph::RGTexture worldPosDepth = inputs.WorldPosDepth;
+    const RenderGraph::RGTexture worldPosDepth = useDepth ? inputs.Depth : inputs.WorldPosDepth;
     const RenderGraph::RGTexture normalRoughness = inputs.NormalRoughness;
     const RenderGraph::RGTexture motionVectors = inputs.MotionVectors;
     const RenderGraph::RGTexture prevColor = inputs.PrevColor;
     const RenderGraph::RGTexture prevMoments = inputs.PrevMoments;
-    const RenderGraph::RGTexture prevWorldPosDepth = inputs.PrevWorldPosDepth;
+    const RenderGraph::RGTexture prevWorldPosDepth = usePrevDepth ? inputs.PrevDepth : inputs.PrevWorldPosDepth;
     const RenderGraph::RGTexture prevNormalRoughness = inputs.PrevNormalRoughness;
 
     const bool hasMotion = motionVectors.IsValid();
     const bool hasHistory = prevColor.IsValid() && prevMoments.IsValid() &&
-                            prevWorldPosDepth.IsValid() && prevNormalRoughness.IsValid();
+                            (usePrevDepth || inputs.PrevWorldPosDepth.IsValid()) && prevNormalRoughness.IsValid();
     RenderGraph::RGTexture fallbackZero;
     auto getFallbackZero = [&]() -> RenderGraph::RGTexture
     {
@@ -185,6 +198,25 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
     const float normalThresh = std::clamp(settings.NormalRejectThreshold, 0.0f, 0.999f);
     const float planeThresh = std::max(1e-3f, settings.PlaneRejectThreshold);
 
+    struct SvgfWorldPosUnprojGPU
+    {
+        glm::mat4 InvViewProj{1.0f};
+        glm::mat4 PrevInvViewProj{1.0f};
+        glm::vec4 CameraPosAndFlags{0.0f};
+        glm::vec4 PrevCameraPosAndFlags{0.0f};
+    };
+    static_assert(sizeof(SvgfWorldPosUnprojGPU) == 160u,
+                  "SvgfWorldPosUnprojGPU must stay 160 bytes for GLSL std140 parity");
+    auto unprojUpload = frame.AllocUpload<SvgfWorldPosUnprojGPU>();
+    if (!unprojUpload.Valid())
+        return {};
+    unprojUpload.Ptr->InvViewProj = settings.InvViewProj;
+    unprojUpload.Ptr->PrevInvViewProj = settings.PrevInvViewProj;
+    unprojUpload.Ptr->CameraPosAndFlags = glm::vec4(settings.CameraPos, useDepth ? 1.0f : 0.0f);
+    unprojUpload.Ptr->PrevCameraPosAndFlags = glm::vec4(settings.PrevCameraPos, usePrevDepth ? 1.0f : 0.0f);
+    const BufferHandle unprojBuf = unprojUpload.Buffer;
+    const uint64_t unprojOffset = unprojUpload.Offset;
+
     // 1. Temporal reprojection + luminance moment accumulation + variance estimation
     frame.AddComputePass(
         "SVGF.Temporal", PassPhase::kDefault,
@@ -203,8 +235,8 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
             builder.Write(accumMoments, RenderGraph::RGTextureWrite::Storage);
         },
         [this, noisyInput, effectivePrevColor, effectivePrevMoments, worldPosDepth, normalRoughness, effectiveMotion,
-         effectivePrevWorldPos, effectivePrevNormRough, temporalColor, accumMoments, hasHistory, screenSize,
-         minAlpha, minMomentsAlpha, maxHistoryLen, depthThresh, normalThresh, planeThresh, groupsX,
+         effectivePrevWorldPos, effectivePrevNormRough, temporalColor, accumMoments, unprojBuf, unprojOffset, hasHistory,
+         screenSize, minAlpha, minMomentsAlpha, maxHistoryLen, depthThresh, normalThresh, planeThresh, groupsX,
          groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
@@ -229,6 +261,7 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uMotionVectors", ctx.GetTexture(effectiveMotion), m_PointSampler);
             wd.AddCombinedImageSampler("uPrevWorldPosDepth", ctx.GetTexture(effectivePrevWorldPos), m_PointSampler);
             wd.AddCombinedImageSampler("uPrevNormalRoughness", ctx.GetTexture(effectivePrevNormRough), m_PointSampler);
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(SvgfWorldPosUnprojGPU));
             wd.Flush();
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oAccumColor",
                                                             ctx.GetTexture(temporalColor));
@@ -292,8 +325,8 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
                 builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
                 builder.Write(nextOut, RenderGraph::RGTextureWrite::Storage);
             },
-            [this, currentColor, worldPosDepth, normalRoughness, nextOut, screenSize, stepSize, phiDepth, phiNormal,
-             phiLuma, groupsX, groupsY](RenderGraph::RGContext& ctx)
+            [this, currentColor, worldPosDepth, normalRoughness, unprojBuf, unprojOffset, nextOut, screenSize, stepSize,
+             phiDepth, phiNormal, phiLuma, groupsX, groupsY](RenderGraph::RGContext& ctx)
             {
                 IDevice* dev = ctx.GetDevice();
                 CommandList* cl = ctx.Cmd;
@@ -312,6 +345,7 @@ SpatiotemporalDenoiserOutputs SpatiotemporalDenoiserFeature::DeclarePasses(
                 wd.AddCombinedImageSampler("uColorVarIn", ctx.GetTexture(currentColor), m_PointSampler);
                 wd.AddCombinedImageSampler("uWorldPosDepth", ctx.GetTexture(worldPosDepth), m_PointSampler);
                 wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
+                wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(SvgfWorldPosUnprojGPU));
                 wd.Flush();
                 Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oColorVarOut",
                                                                 ctx.GetTexture(nextOut));

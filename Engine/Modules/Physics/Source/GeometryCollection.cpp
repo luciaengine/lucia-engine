@@ -467,7 +467,8 @@ void GeometryCollectionInstance::SpawnDynamicBodyForPiece(const uint32 pieceIdx,
 
     const FracturePieceMesh& mesh = m_Meshes[pieceIdx];
     ShapeHandle shape{};
-    if (mesh.vertices.size() >= 4u &&
+    if (m_World->GetActiveBackend() == PhysicsBackend::Jolt &&
+        mesh.vertices.size() >= 4u &&
         mesh.halfExtents.x >= 0.02f && mesh.halfExtents.y >= 0.02f && mesh.halfExtents.z >= 0.02f)
     {
         ConvexHullShapeDef hull{};

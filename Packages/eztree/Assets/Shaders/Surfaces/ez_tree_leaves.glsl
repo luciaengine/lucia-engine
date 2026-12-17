@@ -8,6 +8,10 @@
 // @depthUv1X
 // Depth coverage reads the seed in UV1.x. UV1.y is needed only for color-pass occlusion.
 #include "Includes/mask_coverage.glsl"
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#include "Includes/water_weather.glsl"
+#include "Includes/surface_rain_beads.glsl"
+#endif
 
 float GE_EZTreeLeafAlpha(vec4 albedo)
 {
@@ -100,6 +104,68 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.normalWS = normalize(sIn.TBN * tn);
 #else
     o.normalWS = normalize(sIn.normalWS);
+#endif
+
+    // Thin-leaf subsurface translucency (backlit wrap scatter).
+    o.subsurfaceColor = o.baseColor * vec3(0.74, 0.98, 0.36);
+    o.thickness = 0.14;
+
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+    // Backlit fake-SSS fallback when the material variant does not enable GE_SUBSURFACE_ENABLED.
+#ifndef GE_SUBSURFACE_ENABLED
+    if (Light.uLightDirWorld.w > 0.0)
+    {
+        vec3 sunToLight = normalize(-Light.uLightDirWorld.xyz);
+        vec3 distorted = normalize(sunToLight + o.normalWS * 0.35);
+        float backView = pow(clamp(dot(sIn.viewDirWS, -distorted), 0.0, 1.0), 3.0);
+        float wrap = 0.06 + backView * 0.28;
+        o.emissive += o.subsurfaceColor * Light.uLightColorWorld.rgb * (Light.uLightDirWorld.w * wrap * o.ao * 0.08);
+    }
+#endif
+
+    // Shelter-gated foliage wetness, glossy specular tightening, and photoreal surface beads.
+    float leafWetness = clamp(Light.uClimate.y, 0.0, 1.0);
+    if (leafWetness > 0.001 && Light.uRainFootprint.z > Light.uRainFootprint.x)
+        leafWetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);
+    float dropScale = GE_WaterDropScale(Light.uWeatherWindCount.y, 0.0);
+    vec2 cardRel = sIn.uv0 * 0.40;
+    vec2 cardCoord = cardRel + vec2(sIn.uv1.x * 7.1, sIn.uv1.x * 3.3);
+    float beadIntensity = leafWetness * max(Light.uClimate.x, leafWetness * 0.5);
+    GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
+        cardCoord, cardRel, vec2(0.0, -1.0), 0.25, beadIntensity, dropScale);
+    if (leafWetness > 0.001)
+    {
+        o.baseColor *= mix(1.0, 0.76, leafWetness);
+        o.roughness = mix(o.roughness, min(o.roughness, 0.16), leafWetness);
+
+        o.baseColor *= 1.0 - beads.contactShadow * 0.24 * leafWetness;
+        o.baseColor *= 1.0 + beads.internalCaustic * 0.32 * leafWetness;
+
+        vec3 baseN = o.normalWS;
+#ifdef HAS_TANGENT
+        vec3 leafTan = normalize(sIn.TBN[0]);
+        vec3 leafBit = normalize(sIn.TBN[1]);
+#else
+        vec3 upRef = abs(baseN.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 leafTan = normalize(cross(upRef, baseN));
+        vec3 leafBit = cross(baseN, leafTan);
+#endif
+        vec3 beadNormal = normalize(baseN + (leafTan * beads.normalSlope.x + leafBit * beads.normalSlope.y) * leafWetness);
+        o.clearCoat = clamp(leafWetness * 0.35 + beads.coverage * 0.95, 0.0, 1.0);
+        o.clearCoatIor = 1.333;
+        o.clearCoatRoughness = mix(0.08, 0.015, beads.coverage);
+        o.coatDarkening = 0.16 * leafWetness;
+        o.coatNormalWS = beadNormal;
+#ifdef GE_CLEARCOAT_ENABLED
+        o.roughness = mix(o.roughness, o.roughness * 0.78, leafWetness);
+#ifndef GE_COAT_NORMAL_ENABLED
+        o.normalWS = beadNormal;
+#endif
+#else
+        o.roughness = mix(o.roughness, 0.045, smoothstep(0.0, 0.55, beads.coverage * leafWetness));
+        o.normalWS = beadNormal;
+#endif
+    }
 #endif
 #endif
 

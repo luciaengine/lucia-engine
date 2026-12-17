@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ECS/ECS.h"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -19,7 +21,32 @@ enum class TargetPlatform : std::uint8_t
     None = 0,
     SteamDeck = 1,
     SteamMachine = 2,
+    IOS = 3,
+    Android = 4,
+    Web = 5,
+    AppleSilicon = 6,
+    DesktopMid = 7,
+    IOS_iPhone12 = 8,
+    IOS_iPhone13 = 9,
+    IOS_iPhone14 = 10,
+    IOS_iPhone16Pro = 11,
+    IOS_iPhone17Pro = 12,
+    AppleSilicon_M1 = 13,
+    AppleSilicon_M2 = 14,
+    AppleSilicon_M4 = 15,
+    AppleSilicon_M5 = 16,
+    IOS_iPhone18Pro = 17,
+    Android_GalaxyA55 = 18,
+    Android_Pixel8 = 19,
+    Android_Pixel9Pro = 20,
+    Android_GalaxyS24Ultra = 21,
+    Android_GalaxyS25Ultra = 22,
+    Android_AynThor = 23,
+    Android_AynOdin2 = 24,
+    Android_AynOdin3 = 25,
 };
+
+inline constexpr TargetPlatform kDefaultTargetPlatform = TargetPlatform::SteamDeck;
 
 enum class TargetResolution : std::uint8_t
 {
@@ -38,6 +65,50 @@ struct ResolutionPreset
     std::string_view DisplayName;
     std::uint32_t Width = 0;
     std::uint32_t Height = 0;
+};
+
+enum class TargetUpscaling : std::uint8_t
+{
+    Native = 0,
+    UltraQuality = 1,
+    Quality = 2,
+    Balanced = 3,
+    Performance = 4,
+};
+
+struct UpscalingPreset
+{
+    TargetUpscaling Upscaling = TargetUpscaling::Native;
+    std::string_view Id;
+    std::string_view DisplayName;
+    float RenderScale = 1.0f;
+};
+
+enum class UnsupportedFeatureFixKind : std::uint8_t
+{
+    None = 0,
+    DisablePathTracing = 1,
+    SwitchShadowsToCascades = 2,
+    SwitchSsrToScreenSpace = 3,
+    SwitchAoToGtao = 4,
+    ClampProjectMsaa = 5,
+};
+
+enum class BudgetScope : std::uint8_t
+{
+    WholeScene = 0,
+    GameView = 1,
+};
+
+struct LiveGpuPassTimings
+{
+    bool HasValidTimings = false;
+    bool FilteredToGameView = false;
+    float TotalGpuMs = 0.0f;
+    float GeometryMs = 0.0f;
+    float ShadowsLightingMs = 0.0f;
+    float DrawPassesMs = 0.0f;
+    float PostReflectionsMs = 0.0f;
 };
 
 enum class BudgetSeverity : std::uint8_t
@@ -75,8 +146,10 @@ struct PlatformProfile
     float PhysicsBodyPerHundredMs = 0.0f;
     float EntityPerThousandMs = 0.0f;
     float VramOverrunPenaltyMsPerGiB = 0.0f;
+    float RelativeGpuThroughput = 1.0f;
     bool SupportsRayQuery = false;
     bool SupportsPathTracing = false;
+    bool SupportsDdgi = true;
     int MaxMsaaSamples = 4;
 };
 
@@ -85,6 +158,7 @@ struct HeavyMeshEntry
     std::string Name;
     std::uint64_t Triangles = 0;
     bool HasLod = false;
+    ECS::EntityHandle Entity{};
 };
 
 /// Snapshot of scene complexity and live engine counters fed into the estimator.
@@ -119,12 +193,24 @@ struct PerformanceBudgetSample
     float HostFrameMs = 0.0f;
     float HostRenderCpuMs = 0.0f;
     float HostPhysicsMs = 0.0f;
+    LiveGpuPassTimings LiveGpu;
+
+    BudgetScope Scope = BudgetScope::WholeScene;
+    bool HasActiveGameCamera = false;
+    std::string GameCameraName;
+    float GameCameraRenderScale = 0.0f;
+    bool GameCameraStereo = false;
 
     bool UsesPathTracing = false;
     bool UsesRayTracedShadows = false;
     bool UsesRayTracedReflections = false;
     bool UsesRayTracedAO = false;
     int ProjectMsaaSamples = 1;
+    ECS::EntityHandle PathTracingEntity{};
+    ECS::EntityHandle RayTracedShadowsEntity{};
+    ECS::EntityHandle RayTracedReflectionsEntity{};
+    ECS::EntityHandle RayTracedAoEntity{};
+    ECS::EntityHandle DdgiEntity{};
 };
 
 struct UnsupportedFeatureWarning
@@ -132,6 +218,9 @@ struct UnsupportedFeatureWarning
     std::string FeatureName;
     std::string Reason;
     std::string FixHint;
+    ECS::EntityHandle Entity{};
+    UnsupportedFeatureFixKind FixKind = UnsupportedFeatureFixKind::None;
+    int TargetMaxMsaaSamples = 0;
 };
 
 struct CostCategoryBreakdown
@@ -151,12 +240,22 @@ struct PerformanceBudgetReport
     TargetResolution EffectiveResolution = TargetResolution::P1080;
     std::uint32_t ResolutionWidth = 1920;
     std::uint32_t ResolutionHeight = 1080;
+    TargetUpscaling Upscaling = TargetUpscaling::Native;
+    std::uint32_t InternalWidth = 1920;
+    std::uint32_t InternalHeight = 1080;
+    float RenderScale = 1.0f;
     int TargetFps = kDefaultTargetFps;
     float BudgetMs = 1000.0f / static_cast<float>(kDefaultTargetFps);
     float EstimatedFrameMs = 0.0f;
     float OverBudgetMs = 0.0f;
     float LikelihoodPercent = 0.0f;
     bool IsOverBudget = false;
+    bool UsedLiveGpuTimings = false;
+    bool UsedGameViewGpuTimings = false;
+    float HostLiveGpuMs = 0.0f;
+    BudgetScope Scope = BudgetScope::WholeScene;
+    bool UsedGameCamera = false;
+    std::string GameCameraName;
     BudgetSeverity OverallSeverity = BudgetSeverity::Good;
     std::vector<CostCategoryBreakdown> Categories;
     std::vector<HeavyMeshEntry> TopHeavyMeshes;
@@ -173,13 +272,20 @@ TargetResolution DefaultResolutionForPlatform(TargetPlatform platform);
 TargetResolution ResolveEffectiveResolution(TargetPlatform platform, TargetResolution requested);
 std::string_view ResolutionId(TargetResolution resolution);
 TargetResolution ParseResolutionId(std::string_view id);
+const UpscalingPreset* FindUpscalingPreset(TargetUpscaling upscaling);
+std::string_view UpscalingId(TargetUpscaling upscaling);
+TargetUpscaling ParseUpscalingId(std::string_view id);
+std::string_view BudgetScopeId(BudgetScope scope);
+BudgetScope ParseBudgetScopeId(std::string_view id);
 int ClampTargetFps(int fps);
 
 PerformanceBudgetReport EvaluatePerformanceBudget(
     TargetPlatform platform,
     int targetFps,
     const PerformanceBudgetSample& sample,
-    TargetResolution resolution = TargetResolution::Native);
+    TargetResolution resolution = TargetResolution::Native,
+    TargetUpscaling upscaling = TargetUpscaling::Native,
+    BudgetScope scope = BudgetScope::WholeScene);
 
 std::string BuildPerformanceFixPrompt(const PerformanceBudgetReport& report,
                                       const PerformanceBudgetSample& sample);

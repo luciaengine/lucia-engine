@@ -566,6 +566,8 @@ public:
         m_PerformanceBudgetToolbarVisible = visible;
         Save();
     }
+    bool GetPerformanceBudgetWarning() const { return m_PerformanceBudgetWarning; }
+    void SetPerformanceBudgetWarning(bool warning) { m_PerformanceBudgetWarning = warning; }
     // When false, the Scene View shows no look on an HDR display and the Neutral look on SDR
     // (ApplySceneViewPostProcessSwitches); the other post settings follow the world.
     bool GetPostFxTonemapEnabled() const { return m_PostFxTonemapEnabled; }
@@ -1396,6 +1398,7 @@ private:
     bool m_PostProcessingEnabled = true;
     bool m_RenderStagesEnabled = false;
     bool m_PerformanceBudgetToolbarVisible = false;
+    bool m_PerformanceBudgetWarning = false;
     // Per-effect toggles under the Post Processing master switch.
     bool m_PostFxBloomEnabled = true;
     bool m_PostFxTonemapEnabled = true;

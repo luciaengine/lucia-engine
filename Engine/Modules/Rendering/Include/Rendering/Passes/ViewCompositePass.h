@@ -10,6 +10,7 @@
 namespace GameEngine::Rendering
 {
 class IDevice;
+struct PipelineFormatKey;
 }
 
 namespace GameEngine::Rendering::Passes
@@ -49,6 +50,10 @@ struct ViewCompositeParamsRG
 /// that leaves nothing of the destination to write) or the shader package does not load.
 RenderGraph::RGPass AddViewCompositePassRG(RenderGraph::RGFrame& frame, const ViewCompositeParamsRG& params,
                                            const char* passName = "ViewComposite");
+
+/// Interns and requests the view-composite graphics pipeline(s) ahead of record.
+void RequestViewCompositePipelines(IDevice& device, const PipelineFormatKey& formats, ViewCompositeBlend blend,
+                                   bool includeReplace = false);
 
 /// Releases the per-device sampler. Safe to call more than once and with a null device.
 void CleanupViewCompositePassForDevice(IDevice* device);

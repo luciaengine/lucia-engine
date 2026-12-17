@@ -10,7 +10,7 @@ namespace GameEngine::Editor
 class PerformanceBudgetSampler
 {
 public:
-    static PerformanceBudgetSample CaptureLiveSample();
+    static PerformanceBudgetSample CaptureLiveSample(BudgetScope scope = BudgetScope::WholeScene);
 };
 
 } // namespace GameEngine::Editor

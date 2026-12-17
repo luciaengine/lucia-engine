@@ -157,6 +157,57 @@ Mathematics::Vector2 PixelPerfectSampleWindowOrigin(float fracX, float fracY)
     return {1.0f + fracX, 1.0f - fracY};
 }
 
+static GraphicsPipelineId InternPixelPerfectUpscalePipeline(IDevice& device,
+                                                            DescriptorSetLayoutDesc* outSet0)
+{
+    const auto& shaders = GetUpscaleShaderBytes(device);
+    if (!shaders.vs || shaders.vs->empty() || !shaders.fs || shaders.fs->empty())
+        return {};
+
+    // Layout + push-constant block derived from the shaderpkg's reflection
+    // meta. Interned per device; the per-frame cost is the variant-cache hit.
+    GraphicsPipelineDesc pipelineDesc{};
+    pipelineDesc.Kind = GraphicsPipelineKind::VertexFragment;
+    pipelineDesc.VertexShader = shaders.vs;
+    pipelineDesc.PixelShader = shaders.fs;
+    pipelineDesc.Topology = PrimitiveTopology::TriangleList;
+    pipelineDesc.Rasterization.cullMode = CullModeFlagBits::None;
+    pipelineDesc.Rasterization.frontFace = FrontFace::CounterClockwise;
+    pipelineDesc.DepthStencil.depthTestEnable = false;
+    pipelineDesc.DepthStencil.depthWriteEnable = false;
+    DynamicStateInfo dynamicState{};
+    dynamicState.states.push_back(DynamicState::Viewport);
+    dynamicState.states.push_back(DynamicState::Scissor);
+    pipelineDesc.DynamicState = std::move(dynamicState);
+    pipelineDesc.DebugName = "PixelPerfectUpscale.Pipeline";
+    std::string metaError;
+    if (!MaterialHelper::ApplyShaderMetaToGraphicsDesc(
+            device, shaders.meta, pipelineDesc, MaterialBuilder::MergeMode::Auto, {true, 128},
+            [outSet0](uint32_t setIndex, DescriptorSetLayoutDesc& setLayout)
+            {
+                if (setIndex == 0 && outSet0)
+                    *outSet0 = setLayout;
+            },
+            &metaError))
+    {
+        static bool s_WarnedMeta = false;
+        if (!s_WarnedMeta)
+        {
+            s_WarnedMeta = true;
+            Logger::Log::Warning("PixelPerfectUpscale: shader meta rejected ({})", metaError);
+        }
+        return {};
+    }
+    return device.InternGraphicsPipeline(std::move(pipelineDesc));
+}
+
+void RequestPixelPerfectUpscalePipeline(IDevice& device, const PipelineFormatKey& formatKey)
+{
+    const GraphicsPipelineId pipelineId = InternPixelPerfectUpscalePipeline(device, nullptr);
+    if (pipelineId.IsValid())
+        device.RequestGraphicsPipeline(pipelineId, formatKey);
+}
+
 void CleanupPixelPerfectUpscalePassForDevice(IDevice* device)
 {
     if (!device)
@@ -273,47 +324,8 @@ RenderGraph::RGPass AddPixelPerfectUpscalePassRG(RenderGraph::RGFrame& frame,
     // invariant is carved around. The transport that CAN break it is the terminal
     // encode, which samples linear, and it asserts the extent rule on itself.
     const auto& shaders = GetUpscaleShaderBytes(*device);
-    if (!shaders.vs || shaders.vs->empty() || !shaders.fs || shaders.fs->empty())
-        return {};
-
-    // Layout + push-constant block derived from the shaderpkg's reflection
-    // meta. Interned per device; the per-frame cost is the variant-cache hit.
-    GraphicsPipelineDesc pipelineDesc{};
-    pipelineDesc.Kind = GraphicsPipelineKind::VertexFragment;
-    pipelineDesc.VertexShader = shaders.vs;
-    pipelineDesc.PixelShader = shaders.fs;
-    pipelineDesc.Topology = PrimitiveTopology::TriangleList;
-    pipelineDesc.Rasterization.cullMode = CullModeFlagBits::None;
-    pipelineDesc.Rasterization.frontFace = FrontFace::CounterClockwise;
-    pipelineDesc.DepthStencil.depthTestEnable = false;
-    pipelineDesc.DepthStencil.depthWriteEnable = false;
-    DynamicStateInfo dynamicState{};
-    dynamicState.states.push_back(DynamicState::Viewport);
-    dynamicState.states.push_back(DynamicState::Scissor);
-    pipelineDesc.DynamicState = std::move(dynamicState);
-    pipelineDesc.DebugName = "PixelPerfectUpscale.Pipeline";
     DescriptorSetLayoutDesc set0{};
-    {
-        std::string metaError;
-        if (!MaterialHelper::ApplyShaderMetaToGraphicsDesc(
-                *device, shaders.meta, pipelineDesc, MaterialBuilder::MergeMode::Auto, {true, 128},
-                [&set0](uint32_t setIndex, DescriptorSetLayoutDesc& setLayout)
-                {
-                    if (setIndex == 0)
-                        set0 = setLayout;
-                },
-                &metaError))
-        {
-            static bool s_WarnedMeta = false;
-            if (!s_WarnedMeta)
-            {
-                s_WarnedMeta = true;
-                Logger::Log::Warning("PixelPerfectUpscale: shader meta rejected ({})", metaError);
-            }
-            return {};
-        }
-    }
-    const GraphicsPipelineId pipelineId = device->InternGraphicsPipeline(std::move(pipelineDesc));
+    const GraphicsPipelineId pipelineId = InternPixelPerfectUpscalePipeline(*device, &set0);
     if (!pipelineId.IsValid())
         return {};
 

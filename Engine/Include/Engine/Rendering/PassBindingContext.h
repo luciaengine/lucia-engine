@@ -11,6 +11,7 @@
 #pragma once
 
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Core/Device.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
@@ -99,6 +100,8 @@ struct PassBindingContext
     // Dirty state mutated by PrepareMaterialForDraw. Used to skip redundant
     // pipeline + descriptor-set binds when consecutive draws share state.
     ::GameEngine::Rendering::PipelineHandle      CurrentPipeline{};
+    ::GameEngine::Rendering::DynamicRasterState  CurrentRasterState{};
+    bool                                         HasCurrentRasterState = false;
 
     // Last descriptor-set handle bound at each set index. The binder skips
     // BindDescriptorSet when the resolved handle for a set matches the

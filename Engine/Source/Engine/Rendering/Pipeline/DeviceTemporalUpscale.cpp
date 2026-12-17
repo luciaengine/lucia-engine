@@ -10,6 +10,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Materials/MaterialHelper.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <string>
 
@@ -97,6 +98,7 @@ void DeviceTemporalUpscale::SetEngineConventions(TemporalUpscalerFrame& frame, f
 void DeviceTemporalUpscale::Forget(uint32_t viewId)
 {
     m_Upscalers.Erase(viewId);
+    m_DenoisedUpscalers.Erase(viewId);
 }
 
 bool DeviceTemporalUpscale::EnsureLoaded(IDevice* device)
@@ -120,6 +122,52 @@ bool DeviceTemporalUpscale::EnsureLoaded(IDevice* device)
     if (!m_LinearSampler.IsValid())
         m_LinearSampler = device->CreateSampler(SamplerDesc::MaterialLinearClamp("TemporalUpscale.LinearClamp"));
     return m_LinearSampler.IsValid() && m_PreparePipelineId.IsValid() && m_RestorePipelineId.IsValid() && m_Sampler.IsValid();
+}
+
+bool DeviceTemporalUpscale::EnsurePrepareDepthLoaded(IDevice* device)
+{
+    if (!device)
+        return false;
+    if (!m_PrepareDepthPipelineId.IsValid())
+        m_PrepareDepthPipelineId = MaterialHelper::InternComputePackage(
+            *device, "Shaders/temporal_upscale_prepare_depth.shaderpkg", "TemporalUpscalePrepareDepth",
+            m_PrepareDepthMeta, m_PrepareDepthSet0Layout);
+    return m_PrepareDepthPipelineId.IsValid();
+}
+
+bool DeviceTemporalUpscale::EnsureUnpackGbufferLoaded(IDevice* device)
+{
+    if (!device)
+        return false;
+    if (!m_UnpackGbufferPipelineId.IsValid())
+        m_UnpackGbufferPipelineId = MaterialHelper::InternComputePackage(
+            *device, "Shaders/temporal_denoised_gbuffer_unpack.shaderpkg", "TemporalDenoisedGbufferUnpack",
+            m_UnpackGbufferMeta, m_UnpackGbufferSet0Layout);
+    return m_UnpackGbufferPipelineId.IsValid() && m_UnpackGbufferMeta != nullptr;
+}
+
+void DeviceTemporalUpscale::RequestPipelinesAhead(IDevice& device, uint32_t viewId, bool includePreparedDepth,
+                                                  bool includeDenoisedUnpack)
+{
+    if (!EnsureLoaded(&device))
+        return;
+    if (m_PreparePipelineId.IsValid())
+        device.RequestComputePipeline(m_PreparePipelineId);
+    if (m_RestorePipelineId.IsValid())
+        device.RequestComputePipeline(m_RestorePipelineId);
+
+    const auto* existing = m_Upscalers.Find(viewId);
+    const bool needsPreparedDepth =
+        includePreparedDepth ||
+        (existing != nullptr && *existing && (*existing)->Upscaler && (*existing)->Upscaler->RequiresPreparedDepth());
+    if (needsPreparedDepth && EnsurePrepareDepthLoaded(&device))
+        device.RequestComputePipeline(m_PrepareDepthPipelineId);
+
+    const bool needsDenoisedUnpack =
+        includeDenoisedUnpack ||
+        ::GameEngine::Rendering::Passes::GetDenoisedUpscaleMode() != ::GameEngine::Rendering::Passes::DenoisedUpscaleMode::Off;
+    if (needsDenoisedUnpack && EnsureUnpackGbufferLoaded(&device))
+        device.RequestComputePipeline(m_UnpackGbufferPipelineId);
 }
 
 std::shared_ptr<DeviceTemporalUpscale::ViewUpscaler> DeviceTemporalUpscale::AcquireUpscaler(IDevice& device, uint32_t viewId,
@@ -153,12 +201,226 @@ std::shared_ptr<DeviceTemporalUpscale::ViewUpscaler> DeviceTemporalUpscale::Acqu
     return entry;
 }
 
+std::shared_ptr<DeviceTemporalUpscale::ViewDenoisedUpscaler> DeviceTemporalUpscale::AcquireDenoisedUpscaler(
+    IDevice& device, uint32_t viewId, const TemporalDenoisedUpscalerDesc& desc, bool& outCreated)
+{
+    outCreated = false;
+    if (const auto* existing = m_DenoisedUpscalers.Find(viewId); existing != nullptr && (*existing)->Desc == desc)
+    {
+        if (!(*existing)->Failed)
+            return *existing;
+        m_RefusedDenoisedDesc = desc;
+        m_HasRefusedDenoisedDesc = true;
+        return nullptr;
+    }
+    if (m_HasRefusedDenoisedDesc && m_RefusedDenoisedDesc == desc)
+        return nullptr;
+    auto upscaler = device.CreateTemporalDenoisedUpscaler(desc);
+    if (!upscaler)
+    {
+        m_RefusedDenoisedDesc = desc;
+        m_HasRefusedDenoisedDesc = true;
+        m_DenoisedUpscalers.Erase(viewId);
+        return nullptr;
+    }
+    auto entry = std::make_shared<ViewDenoisedUpscaler>();
+    entry->Desc = desc;
+    entry->Upscaler = std::move(upscaler);
+    m_DenoisedUpscalers.GetOrInsert(viewId) = entry;
+    outCreated = true;
+    return entry;
+}
+
+bool DeviceTemporalUpscale::TryDeclareDenoised(ViewDeclare& d, const Inputs& inputs)
+{
+    const auto mode = ::GameEngine::Rendering::Passes::GetDenoisedUpscaleMode();
+    if (mode == ::GameEngine::Rendering::Passes::DenoisedUpscaleMode::Off)
+        return false;
+    if (!inputs.AlbedoMetallic.IsValid() || !inputs.NormalRoughness.IsValid())
+        return false;
+
+    IDevice* device = d.Services.GetDevice();
+    if (!EnsureUnpackGbufferLoaded(device))
+        return false;
+
+    TemporalDenoisedUpscalerDesc desc{};
+    desc.InputWidth = inputs.RenderWidth;
+    desc.InputHeight = inputs.RenderHeight;
+    desc.OutputWidth = inputs.OutputWidth;
+    desc.OutputHeight = inputs.OutputHeight;
+    desc.DepthFormat = static_cast<TextureFormat>(d.Frame.Graph().ResourceDesc(inputs.Depth.Id).Format);
+    desc.DiffuseAlbedoFormat = TextureFormat::R16G16B16A16_FLOAT;
+    desc.SpecularAlbedoFormat = TextureFormat::R16G16B16A16_FLOAT;
+    desc.NormalFormat = TextureFormat::R16G16B16A16_FLOAT;
+    desc.RoughnessFormat = TextureFormat::R16_FLOAT;
+    if (inputs.ReactiveMask.IsValid())
+        desc.ReactiveMaskFormat = static_cast<TextureFormat>(d.Frame.Graph().ResourceDesc(inputs.ReactiveMask.Id).Format);
+
+    bool created = false;
+    const auto upscaler = AcquireDenoisedUpscaler(*device, static_cast<uint32_t>(d.View.id), desc, created);
+    if (!upscaler)
+        return false;
+
+    const float referencePreExposure = ReadReferencePreExposure(d);
+    const RenderGraph::RGTexture color = d.Frame.CreateTexture(
+        "TemporalDenoised.Color",
+        StorageTextureDesc(inputs.RenderWidth, inputs.RenderHeight, desc.ColorFormat, "TemporalDenoised.Color"));
+    const RenderGraph::RGTexture motion = d.Frame.CreateTexture(
+        "TemporalDenoised.Motion",
+        StorageTextureDesc(inputs.RenderWidth, inputs.RenderHeight, desc.MotionFormat, "TemporalDenoised.Motion"));
+    const RenderGraph::RGTexture exposure = d.Frame.CreateTexture(
+        "TemporalDenoised.Exposure",
+        StorageTextureDesc(1, 1, TextureFormat::R16_FLOAT, "TemporalDenoised.Exposure"));
+    const RenderGraph::RGTexture diffuseAlbedo = d.Frame.CreateTexture(
+        "TemporalDenoised.DiffuseAlbedo",
+        StorageTextureDesc(inputs.RenderWidth, inputs.RenderHeight, desc.DiffuseAlbedoFormat,
+                           "TemporalDenoised.DiffuseAlbedo"));
+    const RenderGraph::RGTexture specularAlbedo = d.Frame.CreateTexture(
+        "TemporalDenoised.SpecularAlbedo",
+        StorageTextureDesc(inputs.RenderWidth, inputs.RenderHeight, desc.SpecularAlbedoFormat,
+                           "TemporalDenoised.SpecularAlbedo"));
+    const RenderGraph::RGTexture normal = d.Frame.CreateTexture(
+        "TemporalDenoised.Normal",
+        StorageTextureDesc(inputs.RenderWidth, inputs.RenderHeight, desc.NormalFormat, "TemporalDenoised.Normal"));
+    const RenderGraph::RGTexture roughness = d.Frame.CreateTexture(
+        "TemporalDenoised.Roughness",
+        StorageTextureDesc(inputs.RenderWidth, inputs.RenderHeight, desc.RoughnessFormat, "TemporalDenoised.Roughness"));
+    TextureDesc upscaledDesc =
+        StorageTextureDesc(inputs.OutputWidth, inputs.OutputHeight, desc.OutputFormat, "TemporalDenoised.Output");
+    upscaledDesc.usage |= static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const RenderGraph::RGTexture upscaled = d.Frame.CreateTexture("TemporalDenoised.Output", upscaledDesc);
+    if (!color.IsValid() || !motion.IsValid() || !exposure.IsValid() || !diffuseAlbedo.IsValid() ||
+        !specularAlbedo.IsValid() || !normal.IsValid() || !roughness.IsValid() || !upscaled.IsValid())
+    {
+        return false;
+    }
+
+    auto* status = d.Frame.AllocatePassData<FrameStatus>();
+    if (!DeclarePrepare(d, inputs, {color, motion, exposure, {}}, referencePreExposure, status))
+        return false;
+
+    const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
+    const RenderGraph::RGTexture normalRoughness = inputs.NormalRoughness;
+    const uint32_t width = inputs.RenderWidth;
+    const uint32_t height = inputs.RenderHeight;
+    d.Frame.AddComputePass(
+        d.PassName("TemporalDenoisedUnpack").c_str(), Rendering::PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.UsePipeline(m_UnpackGbufferPipelineId);
+            p.Read(albedoMetallic, RenderGraph::RGTextureRead::Sampled);
+            p.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
+            p.Write(diffuseAlbedo, RenderGraph::RGTextureWrite::Storage);
+            p.Write(specularAlbedo, RenderGraph::RGTextureWrite::Storage);
+            p.Write(normal, RenderGraph::RGTextureWrite::Storage);
+            p.Write(roughness, RenderGraph::RGTextureWrite::Storage);
+        },
+        [this, albedoMetallic, normalRoughness, diffuseAlbedo, specularAlbedo, normal, roughness, width,
+         height](RenderGraph::RGContext& ctx)
+        {
+            IDevice* dev = ctx.GetDevice();
+            if (dev == nullptr || ctx.Cmd == nullptr || !m_UnpackGbufferMeta)
+                return;
+            DescriptorSetDesc setDesc{};
+            setDesc.layout = m_UnpackGbufferSet0Layout;
+            setDesc.transient = true;
+            setDesc.debugName = "TemporalDenoisedUnpack.Set0";
+            const DescriptorSetHandle set = dev->CreateDescriptorSet(setDesc);
+            if (!set.IsValid())
+                return;
+            dev->UpdateStorageImageBinding(set, 0, ctx.GetTexture(diffuseAlbedo));
+            dev->UpdateStorageImageBinding(set, 1, ctx.GetTexture(specularAlbedo));
+            dev->UpdateStorageImageBinding(set, 2, ctx.GetTexture(normal));
+            dev->UpdateStorageImageBinding(set, 3, ctx.GetTexture(roughness));
+            NamedDescriptorWriter writer(dev, set, *m_UnpackGbufferMeta, 0);
+            writer.AddCombinedImageSampler("uAlbedoMetallic", ctx.GetTexture(albedoMetallic), m_Sampler);
+            writer.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_Sampler);
+            writer.Flush();
+            const PipelineHandle pipeline = ctx.GetOrCreatePipelineVariant(m_UnpackGbufferPipelineId);
+            if (!pipeline.IsValid())
+                return;
+            struct PushConstants
+            {
+                uint32_t Width;
+                uint32_t Height;
+                uint32_t Pad0;
+                uint32_t Pad1;
+            } pc{width, height, 0u, 0u};
+            ctx.Cmd->SetPipeline(pipeline);
+            ctx.Cmd->BindDescriptorSet(0, set, pipeline);
+            ctx.Cmd->SetPushConstants(pc);
+            ctx.Cmd->Dispatch(GroupCount(width), GroupCount(height), 1);
+        });
+
+    TemporalDenoisedUpscalerFrame frame{};
+    frame.WorldToView = inputs.ViewMatrix;
+    frame.ViewToClip = inputs.ProjMatrix;
+    frame.JitterX = inputs.JitterX;
+    frame.JitterY = -inputs.JitterY;
+    frame.MotionScaleX = -static_cast<float>(inputs.RenderWidth);
+    frame.MotionScaleY = -static_cast<float>(inputs.RenderHeight);
+    frame.PreExposure = referencePreExposure;
+    frame.Reset = created || !inputs.HistoryValid;
+    frame.DepthReversed = true;
+
+    const RenderGraph::RGTexture depth = inputs.Depth;
+    const RenderGraph::RGTexture reactiveMask = inputs.ReactiveMask;
+    d.Frame.AddComputePass(
+        d.PassName("TemporalDenoisedUpscale").c_str(), Rendering::PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.Read(color, RenderGraph::RGTextureRead::Sampled);
+            p.Read(depth, RenderGraph::RGTextureRead::Sampled);
+            p.Read(motion, RenderGraph::RGTextureRead::Sampled);
+            p.Read(diffuseAlbedo, RenderGraph::RGTextureRead::Sampled);
+            p.Read(specularAlbedo, RenderGraph::RGTextureRead::Sampled);
+            p.Read(normal, RenderGraph::RGTextureRead::Sampled);
+            p.Read(roughness, RenderGraph::RGTextureRead::Sampled);
+            p.Read(exposure, RenderGraph::RGTextureRead::Sampled);
+            if (reactiveMask.IsValid())
+                p.Read(reactiveMask, RenderGraph::RGTextureRead::Sampled);
+            p.Write(upscaled, RenderGraph::RGTextureWrite::Storage);
+            p.OnSubmitted([upscaler, status] { upscaler->HasSubmittedHistory = status->Encoded; });
+        },
+        [upscaler, status, frame, color, depth, motion, diffuseAlbedo, specularAlbedo, normal, roughness,
+         reactiveMask, exposure, upscaled](RenderGraph::RGContext& ctx)
+        {
+            if (ctx.Cmd == nullptr || !status->Prepared || upscaler->Failed)
+            {
+                upscaler->Failed = true;
+                return;
+            }
+            TemporalDenoisedUpscalerFrame encoded = frame;
+            encoded.Reset |= !upscaler->HasSubmittedHistory;
+            upscaler->HasSubmittedHistory = false;
+            encoded.Color = ctx.GetTexture(color);
+            encoded.Depth = ctx.GetTexture(depth);
+            encoded.Motion = ctx.GetTexture(motion);
+            encoded.DiffuseAlbedo = ctx.GetTexture(diffuseAlbedo);
+            encoded.SpecularAlbedo = ctx.GetTexture(specularAlbedo);
+            encoded.Normal = ctx.GetTexture(normal);
+            encoded.Roughness = ctx.GetTexture(roughness);
+            if (reactiveMask.IsValid())
+                encoded.ReactiveMask = ctx.GetTexture(reactiveMask);
+            encoded.Exposure = ctx.GetTexture(exposure);
+            encoded.Output = ctx.GetTexture(upscaled);
+            status->Encoded = upscaler->Upscaler->Encode(*ctx.Cmd, encoded);
+            upscaler->Failed = !status->Encoded;
+        });
+
+    DeclareRestore(d, inputs, upscaled, referencePreExposure, status);
+    return true;
+}
+
 bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
 {
     IDevice* device = d.Services.GetDevice();
     if (device == nullptr || !inputs.Color.IsValid() || !inputs.Depth.IsValid() || !inputs.Motion.IsValid() ||
         !inputs.Output.IsValid() || !inputs.Exposure.IsValid() || !EnsureLoaded(device))
         return false;
+
+    if (TryDeclareDenoised(d, inputs))
+        return true;
 
     TemporalUpscalerDesc desc{};
     desc.InputWidth = inputs.RenderWidth;
@@ -177,11 +439,7 @@ bool DeviceTemporalUpscale::Declare(ViewDeclare& d, const Inputs& inputs)
     RenderGraph::RGTexture preparedDepth{};
     if (upscaler->Upscaler->RequiresPreparedDepth())
     {
-        if (!m_PrepareDepthPipelineId.IsValid())
-            m_PrepareDepthPipelineId = MaterialHelper::InternComputePackage(*device,
-                "Shaders/temporal_upscale_prepare_depth.shaderpkg", "TemporalUpscalePrepareDepth",
-                m_PrepareDepthMeta, m_PrepareDepthSet0Layout);
-        if (!m_PrepareDepthPipelineId.IsValid())
+        if (!EnsurePrepareDepthLoaded(device))
             return false;
         preparedDepth = d.Frame.CreateTexture("TemporalUpscale.Depth", StorageTextureDesc(
             inputs.RenderWidth, inputs.RenderHeight, TextureFormat::R32_FLOAT, "TemporalUpscale.Depth"));

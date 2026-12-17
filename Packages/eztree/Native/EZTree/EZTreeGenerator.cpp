@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <span>
+#include <vector>
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
@@ -232,6 +234,108 @@ void AddCylinder(MeshBuilder& out,
     }
 }
 
+struct BranchLodSpan
+{
+    uint32 indexOffset = 0;
+    uint32 level = 0;
+    uint32 sectionCount = 0;
+    uint32 segmentCount = 0;
+};
+
+void AppendIndexLod(Mesh& mesh, Vector<uint32>&& indices, float coverage)
+{
+    const size_t prevCount = mesh.ExtraLODs.empty() ? mesh.Indices.size() : mesh.ExtraLODs.back().size();
+    if (indices.empty() || indices.size() >= prevCount)
+        return;
+    mesh.ExtraLODs.push_back(std::move(indices));
+    mesh.ExtraLODCoverage.push_back(coverage);
+    mesh.AuthoredLODs = true;
+}
+
+void AppendBranchTubeLod(Vector<uint32>& out, const BranchLodSpan& span, uint32 sectionStep, uint32 segmentStep)
+{
+    const uint32 stride = span.segmentCount + 1u;
+    for (uint32 i = 0; i < span.sectionCount; i += sectionStep)
+    {
+        const uint32 nextI = std::min(i + sectionStep, span.sectionCount);
+        for (uint32 j = 0; j < span.segmentCount; j += segmentStep)
+        {
+            const uint32 nextJ = std::min(j + segmentStep, span.segmentCount);
+            const uint32 v1 = span.indexOffset + i * stride + j;
+            const uint32 v2 = span.indexOffset + i * stride + nextJ;
+            const uint32 v3 = span.indexOffset + nextI * stride + j;
+            const uint32 v4 = span.indexOffset + nextI * stride + nextJ;
+            out.push_back(v1);
+            out.push_back(v3);
+            out.push_back(v2);
+            out.push_back(v2);
+            out.push_back(v3);
+            out.push_back(v4);
+        }
+    }
+}
+
+void BuildBranchLods(Mesh& branchesMesh, std::span<const BranchLodSpan> spans, uint32 maxBranchLevel)
+{
+    if (spans.empty() || branchesMesh.Indices.empty())
+        return;
+
+    constexpr float kLod1Coverage = 0.45f;
+    constexpr float kLod2Coverage = 0.24f;
+
+    Vector<uint32> lod1;
+    lod1.reserve(branchesMesh.Indices.size() / 2u);
+    for (const BranchLodSpan& span : spans)
+    {
+        if (span.level == maxBranchLevel && maxBranchLevel >= 2u)
+            continue;
+        AppendBranchTubeLod(lod1, span, 2u, span.segmentCount >= 6u ? 2u : 1u);
+    }
+    AppendIndexLod(branchesMesh, std::move(lod1), kLod1Coverage);
+
+    Vector<uint32> lod2;
+    lod2.reserve(branchesMesh.Indices.size() / 4u);
+    for (const BranchLodSpan& span : spans)
+    {
+        if (span.level > 1u)
+            continue;
+        const uint32 sectionStep = (span.level == 0u && span.sectionCount >= 6u) ? 3u : 2u;
+        AppendBranchTubeLod(lod2, span, sectionStep, span.segmentCount >= 6u ? 2u : 1u);
+    }
+    AppendIndexLod(branchesMesh, std::move(lod2), kLod2Coverage);
+}
+
+void BuildLeafLods(Mesh& leavesMesh, uint32 leafCount, bool crossedCards)
+{
+    const uint32 indicesPerCard = 6u;
+    const uint32 indicesPerLeaf = crossedCards ? 2u * indicesPerCard : indicesPerCard;
+    if (leafCount < 4u || leavesMesh.Indices.size() != static_cast<size_t>(leafCount) * indicesPerLeaf)
+        return;
+
+    constexpr float kLod1Coverage = 0.45f;
+    constexpr float kLod2Coverage = 0.24f;
+
+    Vector<uint32> lod1;
+    lod1.reserve(leavesMesh.Indices.size() * (crossedCards ? 1u : 2u) / (crossedCards ? 2u : 3u));
+    for (uint32 leaf = 0; leaf < leafCount; ++leaf)
+    {
+        if (!crossedCards && (leaf % 3u) == 2u)
+            continue;
+        const auto start = leavesMesh.Indices.begin() + static_cast<std::ptrdiff_t>(leaf * indicesPerLeaf);
+        lod1.insert(lod1.end(), start, start + indicesPerCard);
+    }
+    AppendIndexLod(leavesMesh, std::move(lod1), kLod1Coverage);
+
+    Vector<uint32> lod2;
+    lod2.reserve(static_cast<size_t>(leafCount / 2u) * indicesPerCard);
+    for (uint32 leaf = 0; leaf < leafCount; leaf += 2u)
+    {
+        const auto start = leavesMesh.Indices.begin() + static_cast<std::ptrdiff_t>(leaf * indicesPerLeaf);
+        lod2.insert(lod2.end(), start, start + indicesPerCard);
+    }
+    AppendIndexLod(leavesMesh, std::move(lod2), kLod2Coverage);
+}
+
 } // namespace
 
 Mathematics::Vector3 GetNearestTrellisPoint(const TreeOptions& options, const Mathematics::Vector3& position)
@@ -293,6 +397,7 @@ GeneratedTree Generator::Generate(const TreeOptions& rawOptions)
     MeshBuilder trellis;
     Rng rng(options.seed);
     std::deque<Branch> queue;
+    std::vector<BranchLodSpan> branchSpans;
     uint32 nextBranchId = 1;
 
     queue.push_back(Branch{
@@ -380,6 +485,7 @@ GeneratedTree Generator::Generate(const TreeOptions& rawOptions)
         }
 
         const uint32 indexOffset = static_cast<uint32>(branches.mesh.Vertices.size());
+        branchSpans.push_back({indexOffset, branch.level, branch.sectionCount, branch.segmentCount});
         glm::quat sectionOrientation = branch.orientation;
         glm::vec3 sectionOrigin = branch.origin;
         const float divisor = options.type == TreeType::Deciduous
@@ -603,6 +709,8 @@ GeneratedTree Generator::Generate(const TreeOptions& rawOptions)
     AppendMesh(generated.combined, generated.branches);
     AppendMesh(generated.combined, generated.leaves);
     AppendMesh(generated.combined, generated.trellis);
+    BuildBranchLods(generated.branches, branchSpans, options.branch.levels);
+    BuildLeafLods(generated.leaves, leafIndex, crossedCards);
     ComputeBounds(generated.combined);
     generated.bounds = BoundsFromMesh(generated.combined);
     generated.combined.MaterialIndex = 0;

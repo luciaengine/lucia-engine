@@ -79,6 +79,7 @@ struct ProjectionInput
     float NormalBias = kLocalNormalBias;
     float FilterRadiusUV = kLocalFilterRadiusUV;
     Mathematics::Vector4 FoliageShadowViewer{};
+    bool StaticFoliageShadow = false;
     const VirtualShadowDirectionalGrid* Grid = nullptr;
 };
 
@@ -105,6 +106,7 @@ void AddProjection(ProjectionSet& set, const ProjectionInput& input, const Camer
         address.DirectionalGrid = *input.Grid;
     else
         address.LocalPosition = input.Position;
+    address.StaticFoliageShadow = input.StaticFoliageShadow;
     set.Layout.Projections.push_back(std::move(address));
 
     CameraData lightCamera{};
@@ -245,16 +247,17 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
 
     const auto lights = d.Services.GetWorldLights(d.View.worldId);
     const auto& worldShadow = d.Services.GetWorldShadowSettings(d.View.worldId);
+    const float swayDistance =
+        worldShadow.HasOverride ? worldShadow.FoliageShadowSwayDistance : kVirtualShadowDefaultFoliageSwayDistance;
     Mathematics::Vector4 foliageShadowViewer{};
     std::optional<ShadowCasterChangeSphere> deformationBounds;
-    if (worldShadow.FoliageShadowSwayDistance > 0.0f)
+    if (swayDistance > 0.0f)
     {
         const auto* baseCamera = d.Services.Views().FindCameraData(d.View.cameraId);
         const CameraData& viewerCamera = (baseCamera && baseCamera->renderOriginSector[3] != 0) ? *baseCamera : camera;
         const auto eyeRel = CameraEyeRelativeToOrigin(viewerCamera);
-        foliageShadowViewer = {eyeRel.x, eyeRel.y, eyeRel.z, worldShadow.FoliageShadowSwayDistance};
-        deformationBounds = ShadowCasterChangeSphere{
-            CameraEye(viewerCamera), worldShadow.FoliageShadowSwayDistance + kFoliageShadowBoundsMargin};
+        foliageShadowViewer = {eyeRel.x, eyeRel.y, eyeRel.z, swayDistance};
+        deformationBounds = ShadowCasterChangeSphere{CameraEye(viewerCamera), swayDistance + kFoliageShadowBoundsMargin};
     }
 
     ProjectionSet set;
@@ -267,6 +270,7 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
 
     uint32_t directionalProjectionCount = 0;
     float directionalMaxDistance = 0.0f;
+    Mathematics::Vector4 directionalLevelMaxDistance{};
     if (const auto* sun = SelectPrimaryDirectional(lights); sun && cascades && shadows.ViewNeedsCascades)
     {
         const uint32_t side = VirtualSide(options.DirectionalResolution);
@@ -276,12 +280,25 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
         const float shadowDistance = worldShadow.HasOverride ? worldShadow.MaxShadowDistance : directional.AuthoredShadowDistance;
         const float worldPerTexel = directional.CascadeResolution != 0
             ? 2.0f * cascades->OrthoHalfExtent[0] / static_cast<float>(directional.CascadeResolution) : 0.0f;
+        if (cascades->NumCascades > 0 && cascades->MaxShadowDistance > 0.0f)
+            directionalMaxDistance = cascades->MaxShadowDistance * (1.0f + 1e-4f);
         for (uint32_t level = 0; level < cascades->NumCascades; ++level)
         {
             const auto window = BuildVirtualShadowDirectionalWindow(sun->SortId, level, cascades->NumCascades,
                 side, shadowDistance, lightRotation, CameraEye(camera), sector);
             if (!window)
                 continue;
+            float prevLevelMaxDistance = 0.0f;
+            if (level > 0u)
+            {
+                const float levelWorldPerTexel =
+                    static_cast<float>(window->Grid.PageWorldSize / kVirtualShadowPageTexels);
+                prevLevelMaxDistance = ComputeVirtualShadowDirectionalLevelMaxDistance(
+                    levelWorldPerTexel, camera.proj[0][0], camera.proj[1][1], camera.proj[3][3],
+                    width, height, directionalMaxDistance);
+                if (level - 1u < 4u)
+                    directionalLevelMaxDistance[level - 1u] = prevLevelMaxDistance;
+            }
             lookup.DirectionalRows[level] = static_cast<uint32_t>(set.Rows.size());
             ProjectionInput input{};
             input.Origin = window->Origin;
@@ -293,13 +310,20 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
             input.NormalBias = std::max(cascades->NormalBias, 0.0f);
             input.FilterRadiusUV = std::clamp(kDirectionalFilterTexels * worldPerTexel * directional.Softness /
                 static_cast<float>(window->Grid.PageWorldSize * side), 0.0f, kMaxDirectionalFilterRadiusUV);
-            input.FoliageShadowViewer = foliageShadowViewer;
+            if (swayDistance > 0.0f && level > 0u && prevLevelMaxDistance >= swayDistance)
+            {
+                input.StaticFoliageShadow = true;
+                input.FoliageShadowViewer = {0.0f, 0.0f, 0.0f, -1.0f};
+            }
+            else
+            {
+                input.StaticFoliageShadow = false;
+                input.FoliageShadowViewer = foliageShadowViewer;
+            }
             input.Grid = &window->Grid;
             AddProjection(set, input, camera, inverseViewProjection);
         }
         directionalProjectionCount = static_cast<uint32_t>(set.Rows.size());
-        if (directionalProjectionCount > 0 && cascades->MaxShadowDistance > 0.0f)
-            directionalMaxDistance = cascades->MaxShadowDistance * (1.0f + 1e-4f);
     }
 
     std::vector<const ExtractedLight*> clusteredLights;
@@ -376,7 +400,8 @@ void VirtualShadowPageRequests::DeclareForView(Pipeline::ViewDeclare& d, Virtual
     const uint32_t projectionCount = static_cast<uint32_t>(set.Rows.size());
     const uint32_t dispatchZ = ComputeVirtualShadowMarkDispatchZ(set.Rows, directionalProjectionCount, wordCount);
     std::memcpy(projectionUpload.Ptr, set.Rows.data(), projectionBytes);
-    *params.Ptr = {width, height, projectionCount, wordCount, x, y, directionalProjectionCount, directionalMaxDistance, {}, {}};
+    *params.Ptr = {width, height, projectionCount, wordCount, x, y, directionalProjectionCount,
+                   directionalMaxDistance, {}, {}, directionalLevelMaxDistance};
     for (uint32_t axis = 0; axis < 4; ++axis)
     {
         params.Ptr->CameraInverseW[axis] = inverseViewProjection[axis][3];

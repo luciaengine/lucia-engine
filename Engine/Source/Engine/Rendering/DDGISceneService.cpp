@@ -553,7 +553,8 @@ void DDGISceneService::RebuildFromPlan()
     ReleaseBuffers();
     const bool uploaded =
         UploadBuffer(m_Buffers.PackedScene, packed.Buffer.data(),
-                     packed.Buffer.size() * sizeof(float), "DDGI.Sw.PackedScene") &&
+                     packed.Buffer.size() * sizeof(float), "DDGI.Sw.PackedScene",
+                     Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred) &&
         UploadBuffer(m_Buffers.GeometryU32, geometryU32.data(),
                      geometryU32.size() * sizeof(uint32_t), "DDGI.Sw.GeometryU32") &&
         UploadBuffer(m_Buffers.VertexData, pooled.VertexData.data(),
@@ -638,7 +639,8 @@ bool DDGISceneService::RepackInstancesFromPlan()
     // instance transform can touch, so their handles — and any descriptor
     // already written against them — stay valid.
     if (!UploadBuffer(m_Buffers.PackedScene, packed.Buffer.data(),
-                      packed.Buffer.size() * sizeof(float), "DDGI.Sw.PackedScene"))
+                      packed.Buffer.size() * sizeof(float), "DDGI.Sw.PackedScene",
+                      Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred))
     {
         // Dropping the cache sends the caller down the full-rebuild path,
         // which re-creates every buffer — the only recovery available when the
@@ -755,7 +757,8 @@ void DDGISceneService::ReleaseBuffers()
 }
 
 bool DDGISceneService::UploadBuffer(Rendering::BufferHandle& buffer, const void* data,
-                                    uint64_t bytes, const char* debugName)
+                                    uint64_t bytes, const char* debugName,
+                                    Rendering::BufferMemoryUsage memoryUsage)
 {
     if (buffer.IsValid())
     {
@@ -769,7 +772,9 @@ bool DDGISceneService::UploadBuffer(Rendering::BufferHandle& buffer, const void*
     desc.size        = static_cast<size_t>(bytes);
     desc.usage       = static_cast<uint32_t>(Rendering::BufferUsage::Storage) |
                        static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
-    desc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+    desc.memoryUsage = memoryUsage;
+    if (memoryUsage == Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred)
+        desc.flags = Rendering::BufferCreateFlags::PersistentlyMapped;
     desc.persistent  = true;
     desc.debugName   = debugName;
     buffer           = m_Device->CreateBuffer(desc);

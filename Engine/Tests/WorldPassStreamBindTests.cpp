@@ -11,6 +11,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "../Source/Engine/Rendering/DepthPrepassLineage.h"
+#include "../Source/Engine/Rendering/IndexedDepthDraw.h"
 #include "Engine/Rendering/SkinPaletteAtlas.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
 #include "Rendering/Camera/CameraTypes.h"
@@ -130,12 +131,14 @@ struct FrameRecordLog
     std::vector<RecordedVertexBind> VertexBinds;
     std::vector<BufferHandle> IndexBinds;
     uint32_t DrawCalls = 0u;
+    uint32_t MeshTaskDraws = 0u;
 
     void Clear()
     {
         VertexBinds.clear();
         IndexBinds.clear();
         DrawCalls = 0u;
+        MeshTaskDraws = 0u;
     }
 
     uint32_t CountSlot(uint32_t slot) const
@@ -217,6 +220,11 @@ class RecordingCommandList final : public CommandList
         m_Inner->BindDescriptorSet(set, descriptorSet, pipeline);
     }
 
+    void PushDescriptorSet(uint32_t set, PipelineHandle pipeline, std::span<const DescriptorWrite> writes) override
+    {
+        m_Inner->PushDescriptorSet(set, pipeline, writes);
+    }
+
     void BindDescriptorBuffers(const DescriptorBufferBinding* bindings, uint32_t count) override
     {
         m_Inner->BindDescriptorBuffers(bindings, count);
@@ -241,7 +249,12 @@ class RecordingCommandList final : public CommandList
         m_Inner->DrawIndexed(indexCount, instanceCount);
     }
 
-    void DrawMeshTasks(uint32_t taskCount) override { m_Inner->DrawMeshTasks(taskCount); }
+    void DrawMeshTasks(uint32_t taskCount) override
+    {
+        if (m_Log != nullptr)
+            ++m_Log->MeshTaskDraws;
+        m_Inner->DrawMeshTasks(taskCount);
+    }
 
     void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex,
               uint32_t firstInstance = 0) override
@@ -371,6 +384,22 @@ class RecordingCommandList final : public CommandList
     void SetDepthBounds(float minDepth, float maxDepth) override
     {
         m_Inner->SetDepthBounds(minDepth, maxDepth);
+    }
+
+    void SetCullMode(CullModeFlags cullMode) override { m_Inner->SetCullMode(cullMode); }
+    void SetFrontFace(FrontFace frontFace) override { m_Inner->SetFrontFace(frontFace); }
+    void SetDepthBiasEnable(bool enable) override { m_Inner->SetDepthBiasEnable(enable); }
+    void SetDepthBias(float constantFactor, float clamp, float slopeFactor) override
+    {
+        m_Inner->SetDepthBias(constantFactor, clamp, slopeFactor);
+    }
+    void SetDepthClampEnable(bool enable) override { m_Inner->SetDepthClampEnable(enable); }
+    void SetDepthTestEnable(bool enable) override { m_Inner->SetDepthTestEnable(enable); }
+    void SetDepthWriteEnable(bool enable) override { m_Inner->SetDepthWriteEnable(enable); }
+    void SetDepthCompareOp(CompareOp compareOp) override { m_Inner->SetDepthCompareOp(compareOp); }
+    void SetPrimitiveTopology(PrimitiveTopology topology) override
+    {
+        m_Inner->SetPrimitiveTopology(topology);
     }
 
     void Barrier(const ResourceBarrier& barrier) override { m_Inner->Barrier(barrier); }
@@ -753,7 +782,7 @@ bool RunEntityWorldPassUntilSettled(WorldPassHarness& harness,
         frame.Execute();
         harness.Device.WaitForIdle();
 
-        if (harness.Device.Log.DrawCalls >= expectedDraws)
+        if (harness.Device.Log.DrawCalls + harness.Device.Log.MeshTaskDraws >= expectedDraws)
             return true;
     }
     return false;
@@ -808,7 +837,7 @@ bool RunForwardCommandsUntilSettled(WorldPassHarness& harness, std::span<const D
         frame.Execute();
         harness.Device.WaitForIdle();
 
-        if (harness.Device.Log.DrawCalls >= expectedDraws)
+        if (harness.Device.Log.DrawCalls + harness.Device.Log.MeshTaskDraws >= expectedDraws)
             return true;
     }
     return false;
@@ -851,7 +880,7 @@ bool RunEntityDepthPrepassUntilSettled(WorldPassHarness& harness,
         frame.Execute();
         harness.Device.WaitForIdle();
 
-        if (harness.Device.Log.DrawCalls >= expectedDraws)
+        if (harness.Device.Log.DrawCalls + harness.Device.Log.MeshTaskDraws >= expectedDraws)
             return true;
     }
     return false;
@@ -1214,6 +1243,68 @@ TEST(WorldPassStreamBindTests, LateNonOccludingPrepassDeclaresBeforeReadOnlyWorl
     EXPECT_TRUE(static_cast<bool>(lineage)) << (lineage.Rejection ? lineage.Rejection : "");
 
     harness.Device.DestroyBuffer(lateStorageBuf);
+}
+
+TEST(WorldPassStreamBindTests, IndexedOwnerMeshVertexLayoutAcceptsTangentAndRejectsMismatch)
+{
+    constexpr auto kWithTangent =
+        VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasTangent;
+    GraphicsPipelineDesc withTangentPipeline;
+    BuildVertexLayoutFromFlags(kWithTangent, withTangentPipeline);
+    EXPECT_TRUE(MatchesIndexedOwnerMeshVertexLayout(withTangentPipeline, kWithTangent));
+
+    constexpr auto kWithTangentAndColor = kWithTangent | VertexAttributeFlags::HasColor;
+    GraphicsPipelineDesc fullPipeline;
+    BuildVertexLayoutFromFlags(kWithTangentAndColor, fullPipeline);
+    EXPECT_TRUE(MatchesIndexedOwnerMeshVertexLayout(fullPipeline, kWithTangentAndColor));
+
+    // Joints/UV1 remain excluded from owner-mesh BDA vertex pulling, so matching ignores them
+    // while a broken tangent attribute offset/format must be rejected.
+    const auto tangentAttr = std::find_if(fullPipeline.VertexAttributes.begin(), fullPipeline.VertexAttributes.end(),
+        [](const auto& attribute) { return attribute.location == VertexLocation::Tangent; });
+    ASSERT_NE(tangentAttr, fullPipeline.VertexAttributes.end());
+    tangentAttr->offset = 128u;
+    EXPECT_FALSE(MatchesIndexedOwnerMeshVertexLayout(fullPipeline, kWithTangentAndColor));
+}
+
+TEST(WorldPassStreamBindTests, StaticMeshletDrawSkipsVertexAndIndexBindsWhenSupported)
+{
+    WorldPassHarness harness;
+    if (!harness.Initialize())
+        GTEST_SKIP() << "Vulkan device or staged shaders unavailable";
+
+    // Re-register with an unskinned opaque mesh eligible for static meshlet dispatch.
+    const Mesh unskinnedMesh = MakeAllStreamTriangleMesh(/*skinned=*/false);
+    const MeshGPUHandle unskinnedHandle =
+        harness.Services.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 1}, unskinnedMesh);
+    const MeshGPUEntry* unskinnedEntry = harness.Services.GetMeshGPURegistry().Find(unskinnedHandle);
+    ASSERT_NE(unskinnedEntry, nullptr);
+    MeshGPUEntryBindings unskinnedBindings{};
+    ASSERT_TRUE(harness.Services.GetMeshGPURegistry().TryGetDrawableBindings(*unskinnedEntry, unskinnedBindings));
+
+    Material* material = harness.Services.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(),
+        MakeStandardDocument("MeshletSkipStreams", /*ignoreVertexColor=*/false, 0.4f));
+    ASSERT_NE(material, nullptr);
+
+    const uint32_t instanceIndex = AddMeshInstance(harness.Services, *unskinnedEntry, *material);
+    const WorldSubmissionRecord submission{
+        harness.View, unskinnedHandle, material, instanceIndex, RenderLayerMask::Default(), {}};
+
+    ASSERT_TRUE(RunEntityWorldPassUntilSettled(harness, std::span(&submission, 1u), 1u));
+    if (harness.Device.GetCapabilities().staticMeshletDrawLimit != 0u && harness.Device.Log.MeshTaskDraws > 0u)
+    {
+        EXPECT_TRUE(harness.Device.Log.VertexBinds.empty())
+            << "Static meshlet BDA draw must not bind vertex streams";
+        EXPECT_TRUE(harness.Device.Log.IndexBinds.empty())
+            << "Static meshlet BDA draw must not bind index buffer";
+    }
+    else
+    {
+        EXPECT_GT(harness.Device.Log.DrawCalls, 0u);
+        EXPECT_EQ(harness.Device.Log.CountBinding(VertexBinding::Core, unskinnedBindings.coreVB), 1u);
+        EXPECT_EQ(harness.Device.Log.CountIndexBind(unskinnedBindings.indexBuffer), 1u);
+    }
 }
 
 #endif

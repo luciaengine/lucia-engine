@@ -88,6 +88,7 @@ void GameViewController::DeactivateRenderView()
     m_DeclaredCamera.reset();
     if (m_RenderServices)
     {
+        Engine::Renderer::ReleaseStereoRigViews(*m_RenderServices, m_StereoViews);
         if (m_ViewId != 0)
         {
             m_RenderServices->Views().ReleaseView(m_ViewId);
@@ -123,6 +124,8 @@ void GameViewController::EnsureGameUI()
         /*neverClearTarget=*/false);
     m_GameUiScale.Apply(*m_GameUI->GetUIManager());
     GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceRenderServices(m_RenderServices);
+    m_GameUI->SetWorldSpaceCameraId(m_HadCameraThisFrame ? m_CameraId : 0u);
 }
 
 void GameViewController::RebuildGameUI()
@@ -138,6 +141,8 @@ void GameViewController::HandleGameUiPointerMove(bool over, float x, float y, in
     // Input may precede this window's next composite. Script callbacks must
     // resolve gameplay UI against the receiving host, not the last rendered one.
     GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceRenderServices(m_RenderServices);
+    m_GameUI->SetWorldSpaceCameraId(m_HadCameraThisFrame ? m_CameraId : 0u);
     if (!over)
     {
         // The view stopped delivering the pointer: the pointer left it with no press, or
@@ -169,6 +174,8 @@ void GameViewController::HandleGameUiPointerButton(int button, bool pressed, int
     // Input may precede this window's next composite. Script callbacks must
     // resolve gameplay UI against the receiving host, not the last rendered one.
     GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceRenderServices(m_RenderServices);
+    m_GameUI->SetWorldSpaceCameraId(m_HadCameraThisFrame ? m_CameraId : 0u);
     m_GameUI->OnMouseButton(button, pressed, mods);
 }
 
@@ -222,11 +229,15 @@ std::optional<Engine::Renderer::Camera> GameViewController::PrepareView(
     if (!activeCam)
     {
         m_DeclaredCamera.reset();
+        Engine::Renderer::ReleaseStereoRigViews(*rs, m_StereoViews);
         rs->Views().SetViewActiveRenderPipeline(m_ViewId, false);
         return std::nullopt;
     }
 
     Engine::Renderer::ApplyActiveCameraAspect(*rs, m_ViewId, m_CameraId, *activeCam, w, h);
+    Engine::Renderer::ApplyStereoRigViews(
+        *rs, world ? world->GetWorldId() : 0ull, m_CameraId, *activeCam, w, h,
+        m_StereoViews, Rendering::ViewPurpose::Game);
     m_PixelPerfectStateRG = rs->Views().GetViewPixelPerfect(m_ViewId);
     m_PanelWRG = w;
     m_PanelHRG = h;
@@ -365,6 +376,9 @@ bool GameViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame
 
     // Publishes CameraData + aspect/letterbox state onto the view registry.
     Engine::Renderer::ApplyActiveCameraAspect(*rs, m_ViewId, m_CameraId, *activeCam, w, h);
+    Engine::Renderer::ApplyStereoRigViews(
+        *rs, world ? world->GetWorldId() : 0ull, m_CameraId, *activeCam, w, h,
+        m_StereoViews, Rendering::ViewPurpose::Game);
     // ApplyActiveCameraAspect publishes the full pixel-perfect state
     // (including the snapped sub-pixel remainder); re-read it so the 8e-5
     // upscale declare gets FracX/FracY, not the frac=0 estimate.
@@ -456,6 +470,8 @@ bool GameViewController::DeclareGameUICompositeRG(Rendering::RenderGraph::RGFram
     // Re-assert every composite: a tear-off/redock can construct a second
     // Game View after the first host was cleared, leaving GetHost() null.
     GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceRenderServices(m_RenderServices);
+    m_GameUI->SetWorldSpaceCameraId(m_HadCameraThisFrame ? m_CameraId : 0u);
     const auto& outDesc = frame.Graph().ResourceDesc(target.Id);
     // Input is delivered at the viewport event, independently of this composite.
     // Remember the layout extent for subsequent normalized pointer coordinates.

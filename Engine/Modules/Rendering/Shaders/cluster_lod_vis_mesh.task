@@ -1,0 +1,93 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/cluster_lod_hzb.glsl"
+
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;
+    vec4 viewportAndError;
+    uvec4 candidateAndHzb; // x=candidateCount, y=phase, z=hzbEnabled, w=hzbMipCount
+    vec4 extraParams;
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer CullStateBlock
+{
+    ClusterLODCullStateGPU state;
+};
+
+layout(set = 0, binding = 6, std430) readonly buffer VisibleInBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+layout(set = 0, binding = 7) uniform sampler2D uHzb;
+
+struct ClusterTaskPayload
+{
+    uint clusterSlots[32];
+};
+
+taskPayloadSharedEXT ClusterTaskPayload outPayload;
+shared uint sSurvivingCount;
+
+void main()
+{
+    if (gl_LocalInvocationID.x == 0u)
+        sSurvivingCount = 0u;
+    barrier();
+
+    uint hwIdx = gl_WorkGroupID.x * 32u + gl_LocalInvocationID.x;
+    uint hwCount = min(state.hwCount, state.visibleCapacity);
+    if (hwIdx < hwCount)
+    {
+        uint outSlot = state.visibleCapacity - 1u - hwIdx;
+        ClusterLODVisibleClusterGPU entry = visible[outSlot];
+        ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
+        ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+
+        vec3 worldCenter = (inst.modelMatrix * vec4(cluster.boundSphere.xyz, 1.0)).xyz;
+        float worldRadius = cluster.boundSphere.w * max(abs(inst.boundsScaleFlags.x), 1.0e-5);
+
+        bool keep = true;
+        for (int i = 0; i < 6; ++i)
+        {
+            if (dot(uView.frustumPlanes[i].xyz, worldCenter) + uView.frustumPlanes[i].w < -worldRadius)
+            {
+                keep = false;
+                break;
+            }
+        }
+        if (keep && uView.candidateAndHzb.z != 0u)
+        {
+            keep = GE_ClusterPassesHzb(worldCenter, worldRadius, uView.viewProj, uView.cameraPosAndNear.xyz,
+                                       max(uView.cameraPosAndNear.w, 0.01), uView.candidateAndHzb.w, uHzb);
+        }
+        if (keep)
+        {
+            uint dst = atomicAdd(sSurvivingCount, 1u);
+            if (dst < 32u)
+                outPayload.clusterSlots[dst] = outSlot;
+        }
+    }
+
+    barrier();
+    if (gl_LocalInvocationID.x == 0u)
+        EmitMeshTasksEXT(min(sSurvivingCount, 32u), 1u, 1u);
+}

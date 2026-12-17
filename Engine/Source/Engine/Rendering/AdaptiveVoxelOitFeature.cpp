@@ -56,11 +56,13 @@ bool AdaptiveVoxelOitFeature::EnsureResources(IDevice& device)
         "Shaders/avboit_bounds.shaderpkg",
         "Shaders/avboit_accumulate.shaderpkg",
         "Shaders/avboit_resolve.shaderpkg",
+        "Shaders/avboit_capture.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "AVBOIT_Bounds",
         "AVBOIT_Accumulate",
         "AVBOIT_Resolve",
+        "AVBOIT_Capture",
     };
 
     bool ok = true;
@@ -115,6 +117,129 @@ bool AdaptiveVoxelOitFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
+void AdaptiveVoxelOitFeature::RequestPipelinesAhead(IDevice& device)
+{
+    if (!EnsureResources(device))
+        return;
+    for (const ComputeProgram& prog : m_Programs)
+    {
+        if (prog.Pipeline.IsValid())
+            device.RequestComputePipeline(prog.Pipeline);
+    }
+}
+
+RenderGraph::RGBuffer AdaptiveVoxelOitFeature::DeclareLayerCapturePasses(
+    RenderGraph::RGFrame& frame,
+    IDevice& device,
+    std::span<const AvboitLayerInput> layers,
+    RenderGraph::RGTexture opaqueDepth,
+    uint32_t width,
+    uint32_t height,
+    float nearPlane,
+    float farPlane,
+    float minOpacity,
+    uint32_t* outFragmentCount)
+{
+    if (outFragmentCount)
+        *outFragmentCount = 0u;
+    if (layers.empty() || width == 0u || height == 0u || !opaqueDepth.IsValid())
+        return {};
+    if (!EnsureResources(device))
+        return {};
+
+    const uint32_t pixelsPerLayer = width * height;
+    const uint32_t totalFragments = pixelsPerLayer * static_cast<uint32_t>(layers.size());
+    const uint64_t fragBytes = static_cast<uint64_t>(totalFragments) * sizeof(AvboitFragment);
+
+    BufferDesc fragDesc{};
+    fragDesc.size = fragBytes;
+    fragDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    fragDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    fragDesc.debugName = "AVBOIT.CapturedFragments";
+    const RenderGraph::RGBuffer capturedBuf = frame.CreateBuffer("AVBOIT.CapturedFragments", fragDesc);
+    if (!capturedBuf.IsValid())
+        return {};
+
+    const float safeNear = std::max(1e-4f, nearPlane);
+    const float safeFar = std::max(safeNear + 1.0f, farPlane);
+    const float safeMinOpacity = std::max(1e-6f, minOpacity);
+    const uint32_t groupsX = (width + 7u) / 8u;
+    const uint32_t groupsY = (height + 7u) / 8u;
+
+    for (size_t i = 0; i < layers.size(); ++i)
+    {
+        const AvboitLayerInput& layer = layers[i];
+        if (!layer.Color.IsValid())
+            continue;
+        const bool hasLayerDepth = layer.Depth.IsValid();
+        const RenderGraph::RGTexture layerColor = layer.Color;
+        const RenderGraph::RGTexture layerDepth = hasLayerDepth ? layer.Depth : opaqueDepth;
+        const uint32_t layerOffset = static_cast<uint32_t>(i) * pixelsPerLayer;
+        const float fallbackDepthFactor = std::clamp(layer.FallbackDepthFactor, 0.01f, 0.9999f);
+
+        frame.AddComputePass(
+            "AVBOIT.Capture", PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.UsePipeline(m_Programs[Capture].Pipeline);
+                builder.Read(layerColor, RenderGraph::RGTextureRead::Sampled);
+                builder.Read(layerDepth, RenderGraph::RGTextureRead::Sampled);
+                builder.Read(opaqueDepth, RenderGraph::RGTextureRead::Sampled);
+                builder.Write(capturedBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [this, layerColor, layerDepth, opaqueDepth, capturedBuf, fragBytes, width, height, layerOffset, hasLayerDepth,
+             safeNear, safeFar, safeMinOpacity, fallbackDepthFactor, groupsX, groupsY](RenderGraph::RGContext& ctx)
+            {
+                IDevice* dev = ctx.GetDevice();
+                CommandList* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const ComputeProgram& prog = m_Programs[Capture];
+                DescriptorSetDesc dsDesc{};
+                dsDesc.layout = prog.Set0Layout;
+                dsDesc.transient = true;
+                dsDesc.debugName = "AVBOIT.Capture.Set0";
+                const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+                if (!ds.IsValid())
+                    return;
+
+                NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+                wd.AddCombinedImageSampler("uLayerColor", ctx.GetTexture(layerColor), m_PointSampler);
+                wd.AddCombinedImageSampler("uLayerDepth", ctx.GetTexture(layerDepth), m_PointSampler);
+                wd.AddCombinedImageSampler("uOpaqueDepth", ctx.GetTexture(opaqueDepth), m_PointSampler);
+                wd.AddStorageBuffer("uFragments", ctx.GetBuffer(capturedBuf), 0u, fragBytes);
+                wd.Flush();
+
+                const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+                if (!pipe.IsValid())
+                    return;
+                cl->SetPipeline(pipe);
+                if (prog.Meta && !prog.Meta->PushConstants.empty())
+                {
+                    NamedPushConstantWriter pc(*prog.Meta, prog.Meta->PushConstants[0].Name);
+                    if (pc.IsValid())
+                    {
+                        pc.Add("width", width);
+                        pc.Add("height", height);
+                        pc.Add("layerOffset", layerOffset);
+                        pc.Add("hasLayerDepth", hasLayerDepth ? 1u : 0u);
+                        pc.Add("nearPlane", safeNear);
+                        pc.Add("farPlane", safeFar);
+                        pc.Add("minOpacity", safeMinOpacity);
+                        pc.Add("fallbackDepthFactor", fallbackDepthFactor);
+                        pc.Flush(cl);
+                    }
+                }
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch(groupsX, groupsY, 1u);
+            });
+    }
+
+    if (outFragmentCount)
+        *outFragmentCount = totalFragments;
+    return capturedBuf;
+}
+
 RenderGraph::RGTexture AdaptiveVoxelOitFeature::DeclarePasses(
     RenderGraph::RGFrame& frame,
     IDevice& device,
@@ -162,8 +287,8 @@ RenderGraph::RGTexture AdaptiveVoxelOitFeature::DeclarePasses(
     outDesc.arrayLayers = 1u;
     outDesc.sampleCount = 1u;
     outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
-    outDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
-                                          TextureUsage::TransferSrc);
+    outDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::UnorderedAccess |
+                                          TextureUsage::ShaderResource | TextureUsage::TransferSrc);
     outDesc.debugName = "AVBOIT.Output";
     const RenderGraph::RGTexture output =
         explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("AVBOIT.Output", outDesc);

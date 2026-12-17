@@ -187,11 +187,17 @@ void IBLGenNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     IDevice* device = ahead.Services.GetDevice();
     if (!device)
         return;
-    const auto* feature = ahead.Services.GetFeature<ImageBasedLightingFeature>();
-    if (!feature || !feature->IsInitialized() || feature->IsBrdfLutBaked())
+    auto* feature = ahead.Services.GetFeature<ImageBasedLightingFeature>();
+    if (!feature || !feature->IsInitialized())
         return;
-    if (EnsureBrdfPipeline(*device))
+    if (!feature->IsBrdfLutBaked() && EnsureBrdfPipeline(*device))
         device->RequestComputePipeline(m_BrdfPipelineId);
+    if (Engine::Renderer::IEnvironmentSource* source = feature->GetEnvironmentSource();
+        source && source->HasActiveContent())
+    {
+        source->RequestBakePipelinesAhead(*device, *feature);
+    }
+    feature->RequestLocalProbeBakePipelinesAhead(*device);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

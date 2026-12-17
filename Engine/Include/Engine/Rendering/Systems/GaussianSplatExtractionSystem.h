@@ -7,13 +7,14 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace GameEngine::Engine::Renderer
 {
 class RenderServices;
 
-// Extracts GaussianSplatRenderer components each frame, loads cached .ply/.sog clouds,
-// transforms them into world submissions, and feeds GaussianSplattingNode via RenderServices.
+// Extracts GaussianSplatRenderer components each frame, loads cached .ply/.sog clouds +
+// SplatLodChain levels, transforms them into world submissions, and feeds GaussianSplattingNode.
 class GaussianSplatExtractionSystem : public ECS::ISystem
 {
   public:
@@ -26,10 +27,15 @@ class GaussianSplatExtractionSystem : public ECS::ISystem
         const std::string& assetPath, std::string* outError = nullptr);
 
   private:
-    std::shared_ptr<const GaussianSplatting::SplatCloud> GetOrLoadCached(const std::string& assetPath);
+    struct CachedLodCloud
+    {
+        std::vector<std::shared_ptr<const GaussianSplatting::SplatCloud>> Levels;
+    };
+
+    const CachedLodCloud* GetOrLoadCached(const std::string& assetPath);
 
     RenderServices* m_RenderServices = nullptr;
-    FlatMap<std::string, std::shared_ptr<const GaussianSplatting::SplatCloud>> m_CloudCache;
+    FlatMap<std::string, CachedLodCloud> m_CloudCache;
 };
 
 } // namespace GameEngine::Engine::Renderer

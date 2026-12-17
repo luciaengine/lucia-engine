@@ -21,6 +21,7 @@ namespace GameEngine::Engine::Renderer
 /// Input G-buffer + scene color + optional hash-grid & history for ReSTIR Specular GI.
 struct RestirSpecularGIInputs
 {
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGTexture AlbedoMetallic{};
@@ -29,8 +30,11 @@ struct RestirSpecularGIInputs
     Rendering::RenderGraph::RGBuffer HashGridBuffer{};
     uint64_t HashGridBytes = 0u;
     Rendering::RenderGraph::RGBuffer PrevReservoirs{};
+    Rendering::RenderGraph::RGTexture PrevDepth{};
     Rendering::RenderGraph::RGTexture PrevWorldPosDepth{};
     Rendering::RenderGraph::RGTexture PrevNormalRoughness{};
+    Rendering::TlasSlotHandle TlasSlot{};
+    Rendering::RenderGraph::RGAccelerationStructure TlasRG{};
     uint32_t Width = 0u;
     uint32_t Height = 0u;
 };
@@ -50,6 +54,7 @@ class RestirSpecularGIFeature : public IRenderFeature
     ~RestirSpecularGIFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, bool enableSpatial, bool enableRayQuery = false);
 
     /// Declares ReSTIRSpec.Trace -> optional ReSTIRSpec.Reuse -> ReSTIRSpec.Resolve.
     RestirSpecularGIOutputs DeclarePasses(
@@ -61,6 +66,7 @@ class RestirSpecularGIFeature : public IRenderFeature
         Rendering::RenderGraph::RGBuffer explicitReservoirsOut = {});
 
     bool IsReady() const { return m_ShadersReady; }
+    bool UsedRayQueryPath() const { return m_UsedRayQueryPath; }
 
   private:
     enum Program : size_t
@@ -68,7 +74,8 @@ class RestirSpecularGIFeature : public IRenderFeature
         Trace = 0,
         Reuse = 1,
         Resolve = 2,
-        ProgramCount = 3,
+        TraceRT = 3,
+        ProgramCount = 4,
     };
 
     struct ComputeProgram
@@ -84,6 +91,8 @@ class RestirSpecularGIFeature : public IRenderFeature
     Rendering::IDevice* m_Device = nullptr;
     bool m_LoadAttempted = false;
     bool m_ShadersReady = false;
+    bool m_RtShadersReady = false;
+    bool m_UsedRayQueryPath = false;
     std::array<ComputeProgram, ProgramCount> m_Programs{};
     Rendering::SamplerHandle m_PointSampler{};
 };

@@ -63,6 +63,8 @@ class SkyEnvironmentSource final : public IEnvironmentSource
     /// in the cubes' units. Else the cubes as they are.
     EnvironmentSkyLightScale SkyLightScale() const override;
     void ScheduleBake(const EnvironmentBakeContext& ctx) override;
+    void RequestBakePipelinesAhead(GameEngine::Rendering::IDevice& device,
+                                   const ImageBasedLightingFeature& feature) override;
 
     // Digest of the sky state that the LUT the capture samples holds now (SkyRenderer::LightingSkyViewLut;
     // 0 before its first compute). The LUT can lag the live settings by a frame, so a digest-driven

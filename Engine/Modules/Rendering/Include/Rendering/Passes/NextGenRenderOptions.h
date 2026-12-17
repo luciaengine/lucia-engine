@@ -69,4 +69,74 @@ enum class DenoiserMode : uint8_t
 DenoiserMode GetDenoiserMode();
 void SetDenoiserMode(DenoiserMode mode);
 
+/// Process-wide MetalFX denoised temporal upscaling mode (overridable via GE_DENOISED_UPSCALE_MODE=auto|force).
+enum class DenoisedUpscaleMode : uint8_t
+{
+    Off = 0,
+    Auto = 1,
+    Force = 2,
+};
+
+DenoisedUpscaleMode GetDenoisedUpscaleMode();
+void SetDenoisedUpscaleMode(DenoisedUpscaleMode mode);
+
+/// Process-wide optical frame interpolation mode (overridable via GE_FRAME_GEN_MODE=metalfx).
+enum class FrameGenerationMode : uint8_t
+{
+    Off = 0,
+    MetalFX = 1,
+};
+
+FrameGenerationMode GetFrameGenerationMode();
+void SetFrameGenerationMode(FrameGenerationMode mode);
+
+/// Process-wide ClusterLOD visibility-buffer execution mode (overridable via GE_CLUSTER_LOD_MODE=compute|mesh).
+enum class ClusterLodMode : uint8_t
+{
+    Off = 0,
+    Compute = 1,
+    MeshShader = 2,
+};
+
+ClusterLodMode GetClusterLodMode();
+void SetClusterLodMode(ClusterLodMode mode);
+
+/// Process-wide viewport debug heatmap overlay (overridable via GE_NEXTGEN_DEBUG_VIEW=vrs|restir|gi|reactive|clusterlod).
+enum class NextGenDebugView : uint8_t
+{
+    Off = 0,
+    VrsRate = 1,
+    RestirConfidence = 2,
+    GiCacheCells = 3,
+    ReactiveMask = 4,
+    ClusterLodId = 5,
+};
+
+NextGenDebugView GetNextGenDebugView();
+void SetNextGenDebugView(NextGenDebugView view);
+
+/// Process-wide unified froxel volumetric lighting mode (overridable via GE_VOLUMETRIC_FROXEL_MODE=unified).
+enum class VolumetricFroxelLightingMode : uint8_t
+{
+    Off = 0,
+    Unified = 1,
+};
+
+VolumetricFroxelLightingMode GetVolumetricFroxelLightingMode();
+void SetVolumetricFroxelLightingMode(VolumetricFroxelLightingMode mode);
+
+/// Process-wide Virtual Shadow Maps override (overridable via GE_VSM_MODE=auto|on|off).
+enum class VirtualShadowsMode : uint8_t
+{
+    Auto = 0,
+    On = 1,
+    Off = 2,
+};
+
+VirtualShadowsMode GetVirtualShadowsMode();
+void SetVirtualShadowsMode(VirtualShadowsMode mode);
+
+/// True when any active next-gen pass requires the reconstructed world G-buffer slices.
+bool IsAnyNextGenGBufferConsumerActive();
+
 } // namespace GameEngine::Rendering::Passes

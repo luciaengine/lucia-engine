@@ -5,12 +5,13 @@
 // Culling envelope: with W = length(windStrength.xyz), each term below is bounded
 // by its largest weight, with no assumption about the directions it adds along:
 // trunk .32 W, branch .35 W, flutter .34 x 1.45 W along windDir + .45 lateralDir,
-// lift .12 x .34 W. The sum is 1.204 W. Wind volumes can make the wind stronger
-// than W; the tree extraction adds that bound to each instance's culling sphere.
-// @deformationEnvelope 1.21 scaledBy=windStrength
+// vertical rain/lift dip .065 W. The sum is 1.228 W. Wind volumes can make the wind
+// stronger than W; the tree extraction adds that bound to each instance's culling sphere.
+// @deformationEnvelope 1.24 scaledBy=windStrength
 
 #include "Includes/weather_wind_resolve.glsl"
 #include "Includes/foliage_shadow_sway.glsl"
+#include "Includes/foliage_rain_impact.glsl"
 
 float EZTreeWindSeed(uint index)
 {
@@ -53,6 +54,24 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
                                dot(basis[1], basis[1]),
                                dot(basis[2], basis[2]));
         wind = Mat.uParams1.xyz * sqrt(basisLenSq);
+    }
+    else if (GE_WEATHER_LIGHT.uWeatherWindCount.x < 1.5 &&
+             GE_WEATHER_LIGHT.uWeatherWind[5].w >= 0.5 &&
+             GE_WEATHER_LIGHT.uWeatherWind[6].y > 0.5 &&
+             GE_WEATHER_LIGHT.uWeatherWind[4].w >= 1.0)
+    {
+        // Single global override wind volume at full weight: resolved world velocity, frequency,
+        // and gust scale come directly from volume 0 without transforming authored wind to world
+        // space or evaluating spatial shape bounds in GE_ResolveWeatherWind.
+        vec3 worldVelocity = GE_WEATHER_LIGHT.uWeatherWind[4].xyz;
+        vec3 invBasisLen = vec3(inversesqrt(dot(basis[0], basis[0])),
+                                inversesqrt(dot(basis[1], basis[1])),
+                                inversesqrt(dot(basis[2], basis[2])));
+        wind = vec3(dot(worldVelocity, basis[0]),
+                    dot(worldVelocity, basis[1]),
+                    dot(worldVelocity, basis[2])) * invBasisLen * strengthScale;
+        frequency = max(GE_WEATHER_LIGHT.uWeatherWind[5].y, 0.0);
+        spatialScale = max(GE_WEATHER_LIGHT.uWeatherWind[5].z, 0.001);
     }
     else
     {
@@ -112,14 +131,25 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     float secondaryWave = sin(time * 1.91 + position.x * 0.19 - position.z * 0.23 + treeSeed * 12.566);
     float ripple = sin(time * 5.2 + position.y * 0.61 + leafSeed * 18.849);
 
+    float rainImpact = 0.0;
+#ifdef HAS_UV1
+    float rain = clamp(GE_WEATHER_LIGHT.uClimate.x, 0.0, 1.0);
+    if (rain > 0.001)
+    {
+        vec3 treeOriginWS = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
+        rainImpact = GE_FoliageRainImpact(treeOriginWS + position, leafSeed, inst.deformationTimeSeconds, rain);
+    }
+#endif
+
     float trunkSway = (mainWave * 0.72 + secondaryWave * 0.28) * trunkWeight * 0.32;
     float branchSway = (secondaryWave * 0.55 + slowGust * 0.45) * branchWeight * 0.35;
-    float leafFlutter = ripple * edgeFlutter * branchWeight * 0.34;
+    float rippleWithRain = clamp(ripple + rainImpact * 0.85, -1.0, 1.0);
+    float leafFlutter = rippleWithRain * edgeFlutter * branchWeight * 0.34;
 
     vec3 displacement = wind * trunkSway;
     displacement += lateralDir * windMagnitude * branchSway;
     displacement += (windDir + lateralDir * 0.45) * windMagnitude * leafFlutter;
-    displacement.y += windMagnitude * leafFlutter * 0.12;
+    displacement.y += windMagnitude * clamp(leafFlutter * 0.12 + rainImpact * edgeFlutter * branchWeight * 0.06, -0.065, 0.065);
 
     return position + displacement;
 }

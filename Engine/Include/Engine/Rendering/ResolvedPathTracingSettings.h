@@ -20,10 +20,13 @@ struct ResolvedPathTracingSettings {
     float32 RadianceClamp             = 32.0f;
     bool    AdaptiveResolution        = true;
     float32 InteractiveResolutionScale = 0.65f;
+    float32 InternalResolutionScale    = 1.0f;
+    bool    TemporalUpscale            = true;
     bool    RadianceCache              = true;
     bool    RestirGi                   = true;
     bool    CheckerboardTracing        = false;
     bool    HybridGBufferPrimary       = true;
+    bool    WavefrontSorting           = true;
 };
 
 } // namespace Renderer

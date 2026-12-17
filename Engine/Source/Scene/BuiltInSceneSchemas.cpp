@@ -59,12 +59,14 @@
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
+#include "PhysicsECS/Components/ClothSurface.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
 #include "PhysicsECS/Components/PhysicsColliderOwner.h"
 #include "PhysicsECS/Components/PhysicsWorldSettingsComponent.h"
 #include "PhysicsECS/Components/PlaneColliderShape.h"
 #include "PhysicsECS/Components/SphereColliderShape.h"
+#include "PhysicsECS/Components/WheeledVehicle.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 
@@ -369,6 +371,42 @@ class PlaneColliderShapeSchema final : public ISceneComponentSchema
 {
   public:
     std::string_view GetComponentName() const override { return "PlaneColliderShape"; }
+
+    void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const override;
+
+    bool ApplyProperty(ECS::World& world,
+                       ECS::EntityHandle entity,
+                       const SceneReadContext& ctx,
+                       std::string_view property,
+                       std::string_view value,
+                       std::string* outError) const override;
+
+    bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
+    bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
+};
+
+class WheeledVehicleSchema final : public ISceneComponentSchema
+{
+  public:
+    std::string_view GetComponentName() const override { return "WheeledVehicle"; }
+
+    void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const override;
+
+    bool ApplyProperty(ECS::World& world,
+                       ECS::EntityHandle entity,
+                       const SceneReadContext& ctx,
+                       std::string_view property,
+                       std::string_view value,
+                       std::string* outError) const override;
+
+    bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
+    bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
+};
+
+class ClothSurfaceSchema final : public ISceneComponentSchema
+{
+  public:
+    std::string_view GetComponentName() const override { return "ClothSurface"; }
 
     void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const override;
 
@@ -1960,6 +1998,208 @@ bool PlaneColliderShapeSchema::AddDefault(ECS::World& world, ECS::EntityHandle e
 bool PlaneColliderShapeSchema::Remove(ECS::World& world, ECS::EntityHandle entity) const
 {
     world.RemoveComponentImmediate<Components::PlaneColliderShape>(entity);
+    return true;
+}
+
+namespace
+{
+template <typename TComponent>
+struct SchemaFieldSpec
+{
+    std::string_view sceneKey;
+    std::string_view lowerKey;
+    enum class Kind : uint8_t { Bool, UInt32, Float32 } kind;
+    bool TComponent::* boolMember = nullptr;
+    uint32 TComponent::* uintMember = nullptr;
+    float32 TComponent::* floatMember = nullptr;
+};
+
+template <typename TComponent, size_t N>
+void SerializeFieldTable(std::string_view prefix,
+                         const TComponent& comp,
+                         const std::array<SchemaFieldSpec<TComponent>, N>& fields,
+                         std::vector<std::string>& outLines)
+{
+    for (const auto& f : fields)
+    {
+        std::string line(prefix);
+        line.push_back('.');
+        line.append(f.sceneKey);
+        line.append(" = ");
+        if (f.kind == SchemaFieldSpec<TComponent>::Kind::Bool)
+            line.append((comp.*(f.boolMember)) ? "true" : "false");
+        else if (f.kind == SchemaFieldSpec<TComponent>::Kind::UInt32)
+            line.append(std::to_string(comp.*(f.uintMember)));
+        else
+            line.append(FormatFloat(comp.*(f.floatMember)));
+        outLines.push_back(std::move(line));
+    }
+}
+
+template <typename TComponent, size_t N>
+bool ApplyFieldTable(TComponent& comp,
+                     const std::array<SchemaFieldSpec<TComponent>, N>& fields,
+                     std::string_view property,
+                     std::string_view value,
+                     bool& matched,
+                     std::string* outError)
+{
+    matched = false;
+    for (const auto& f : fields)
+    {
+        if (property != f.lowerKey)
+            continue;
+        matched = true;
+        if (f.kind == SchemaFieldSpec<TComponent>::Kind::Bool)
+            return ParseBool(value, comp.*(f.boolMember), outError);
+        if (f.kind == SchemaFieldSpec<TComponent>::Kind::UInt32)
+        {
+            uint32_t v = 0;
+            if (!ParseInteger(value, v, outError))
+                return false;
+            comp.*(f.uintMember) = v;
+            return true;
+        }
+        return ParseFloat(value, comp.*(f.floatMember), outError);
+    }
+    return true;
+}
+
+using VehicleField = SchemaFieldSpec<Components::WheeledVehicle>;
+constexpr std::array<VehicleField, 19> kWheeledVehicleFields = {{
+    {"enabled", "enabled", VehicleField::Kind::Bool, &Components::WheeledVehicle::enabled, nullptr, nullptr},
+    {"tracked", "tracked", VehicleField::Kind::Bool, &Components::WheeledVehicle::tracked, nullptr, nullptr},
+    {"wheelCount", "wheelcount", VehicleField::Kind::UInt32, nullptr, &Components::WheeledVehicle::wheelCount, nullptr},
+    {"chassisHalfWidth", "chassishalfwidth", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::chassisHalfWidth},
+    {"chassisHalfLength", "chassishalflength", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::chassisHalfLength},
+    {"wheelRadius", "wheelradius", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::wheelRadius},
+    {"wheelWidth", "wheelwidth", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::wheelWidth},
+    {"suspensionMinLength", "suspensionminlength", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::suspensionMinLength},
+    {"suspensionMaxLength", "suspensionmaxlength", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::suspensionMaxLength},
+    {"suspensionFrequency", "suspensionfrequency", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::suspensionFrequency},
+    {"suspensionDamping", "suspensiondamping", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::suspensionDamping},
+    {"maxSteerAngleRadians", "maxsteerangleradians", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::maxSteerAngleRadians},
+    {"maxTorque", "maxtorque", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::maxTorque},
+    {"minRpm", "minrpm", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::minRpm},
+    {"maxRpm", "maxrpm", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::maxRpm},
+    {"throttle", "throttle", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::throttle},
+    {"steer", "steer", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::steer},
+    {"brake", "brake", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::brake},
+    {"handBrake", "handbrake", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::handBrake},
+}};
+
+using ClothField = SchemaFieldSpec<Components::ClothSurface>;
+constexpr std::array<ClothField, 16> kClothSurfaceFields = {{
+    {"enabled", "enabled", ClothField::Kind::Bool, &Components::ClothSurface::enabled, nullptr, nullptr},
+    {"cols", "cols", ClothField::Kind::UInt32, nullptr, &Components::ClothSurface::cols, nullptr},
+    {"rows", "rows", ClothField::Kind::UInt32, nullptr, &Components::ClothSurface::rows, nullptr},
+    {"width", "width", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::width},
+    {"height", "height", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::height},
+    {"structuralCompliance", "structuralcompliance", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::structuralCompliance},
+    {"shearCompliance", "shearcompliance", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::shearCompliance},
+    {"bendCompliance", "bendcompliance", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::bendCompliance},
+    {"damping", "damping", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::damping},
+    {"aerodynamicDrag", "aerodynamicdrag", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::aerodynamicDrag},
+    {"substeps", "substeps", ClothField::Kind::UInt32, nullptr, &Components::ClothSurface::substeps, nullptr},
+    {"pinTopRow", "pintoprow", ClothField::Kind::Bool, &Components::ClothSurface::pinTopRow, nullptr, nullptr},
+    {"pinTopCorners", "pintopcorners", ClothField::Kind::Bool, &Components::ClothSurface::pinTopCorners, nullptr, nullptr},
+    {"windX", "windx", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::windX},
+    {"windY", "windy", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::windY},
+    {"windZ", "windz", ClothField::Kind::Float32, nullptr, nullptr, &Components::ClothSurface::windZ},
+}};
+} // namespace
+
+void WheeledVehicleSchema::Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const
+{
+    const auto* c = world.GetComponent<Components::WheeledVehicle>(entity);
+    if (!c)
+        return;
+    SerializeFieldTable("WheeledVehicle", *c, kWheeledVehicleFields, outLines);
+}
+
+bool WheeledVehicleSchema::ApplyProperty(ECS::World& world,
+                                         ECS::EntityHandle entity,
+                                         const SceneReadContext& ctx,
+                                         std::string_view property,
+                                         std::string_view value,
+                                         std::string* outError) const
+{
+    Components::WheeledVehicle c{};
+    CopyStoredComponent(c, world.GetComponent<Components::WheeledVehicle>(entity));
+    c.initialized = false;
+    c.handle = {};
+    c.worldGeneration = 0u;
+
+    bool matched = false;
+    if (!ApplyFieldTable(c, kWheeledVehicleFields, property, value, matched, outError))
+        return false;
+    if (!matched)
+        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool WheeledVehicleSchema::AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const
+{
+    (void)outError;
+    if (world.GetComponent<Components::WheeledVehicle>(entity))
+        return true;
+    Components::WheeledVehicle c{};
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool WheeledVehicleSchema::Remove(ECS::World& world, ECS::EntityHandle entity) const
+{
+    world.RemoveComponentImmediate<Components::WheeledVehicle>(entity);
+    return true;
+}
+
+void ClothSurfaceSchema::Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const
+{
+    const auto* c = world.GetComponent<Components::ClothSurface>(entity);
+    if (!c)
+        return;
+    SerializeFieldTable("ClothSurface", *c, kClothSurfaceFields, outLines);
+}
+
+bool ClothSurfaceSchema::ApplyProperty(ECS::World& world,
+                                       ECS::EntityHandle entity,
+                                       const SceneReadContext& ctx,
+                                       std::string_view property,
+                                       std::string_view value,
+                                       std::string* outError) const
+{
+    Components::ClothSurface c{};
+    CopyStoredComponent(c, world.GetComponent<Components::ClothSurface>(entity));
+    c.vertexCount = 0u;
+    c.initialized = false;
+    c.clothRuntimeId = 0u;
+
+    bool matched = false;
+    if (!ApplyFieldTable(c, kClothSurfaceFields, property, value, matched, outError))
+        return false;
+    if (!matched)
+        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool ClothSurfaceSchema::AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const
+{
+    (void)outError;
+    if (world.GetComponent<Components::ClothSurface>(entity))
+        return true;
+    Components::ClothSurface c{};
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool ClothSurfaceSchema::Remove(ECS::World& world, ECS::EntityHandle entity) const
+{
+    world.RemoveComponentImmediate<Components::ClothSurface>(entity);
     return true;
 }
 
@@ -8779,6 +9019,8 @@ void RegisterBuiltInSceneSchemas()
     SceneSchemaRegistry::Register(std::make_unique<SphereColliderShapeSchema>());
     SceneSchemaRegistry::Register(std::make_unique<CapsuleColliderShapeSchema>());
     SceneSchemaRegistry::Register(std::make_unique<PlaneColliderShapeSchema>());
+    SceneSchemaRegistry::Register(std::make_unique<WheeledVehicleSchema>());
+    SceneSchemaRegistry::Register(std::make_unique<ClothSurfaceSchema>());
     SceneSchemaRegistry::Register(std::make_unique<AnimatorSchema>());
     SceneSchemaRegistry::Register(std::make_unique<GameLogicGraphRefSchema>());
     SceneSchemaRegistry::Register(std::make_unique<ValueCurveSchema>());

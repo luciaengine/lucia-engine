@@ -18,6 +18,16 @@ struct ShaderMeta;
 namespace GameEngine::Engine::Renderer
 {
 
+/// Atomic stats counters written by cluster_lod_vis_hzb_p2.comp.
+struct alignas(16) ClusterLODOcclusionStatsGPU
+{
+    uint32_t Tested = 0u;
+    uint32_t Culled = 0u;
+    uint32_t Recovered = 0u;
+    uint32_t Pad0 = 0u;
+};
+static_assert(sizeof(ClusterLODOcclusionStatsGPU) == 16u, "ClusterLODOcclusionStatsGPU must match std430");
+
 /// End-to-end dual-path (SW micro-cluster + HW macro-cluster) ClusterLOD VisBuffer inputs.
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -39,13 +49,20 @@ struct ClusterLODVisPipelineInputs
     uint64_t IndicesBytes = 0u;
     Rendering::RenderGraph::RGBuffer MaterialsBuffer{};
     uint64_t MaterialsBytes = 0u;
+    /// Optional upstream GPU cull state carrying `gpuCandidateCount` from DAG traversal.
+    Rendering::RenderGraph::RGBuffer CullStateBuffer{};
     Rendering::RenderGraph::RGTexture VirtualShadowMask{};
+    Rendering::RenderGraph::RGTexture Phase1HzbTexture{};
+    Rendering::RenderGraph::RGTexture HzbTexture{};
     Rendering::DescriptorSetHandle BindlessSet{};
     uint32_t CandidateCount = 0u;
     uint32_t VisibleCapacity = 4096u;
     uint32_t MaterialCount = 1u;
     uint32_t Width = 0u;
     uint32_t Height = 0u;
+    uint32_t HzbMipCount = 0u;
+    bool EnableTwoPassHzbOcclusion = false;
+    bool PreferMeshShaders = true;
     ClusterLODVisShadeParamsGPU Params{};
 };
 #ifdef _MSC_VER
@@ -56,9 +73,20 @@ struct ClusterLODVisPipelineInputs
 struct ClusterLODVisPipelineOutputs
 {
     Rendering::RenderGraph::RGTexture ShadedColor{};
+    Rendering::RenderGraph::RGTexture Depth{};
+    Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGBuffer VisBuffer{};
     Rendering::RenderGraph::RGBuffer CullStateBuffer{};
     Rendering::RenderGraph::RGBuffer VisibleBuffer{};
+    Rendering::RenderGraph::RGBuffer OcclusionStatsBuffer{};
+    bool UsedMeshShaderHwPath = false;
+};
+
+/// Reverse-Z depth-tested composite outputs merging ClusterLOD over SceneColor + SceneDepth.
+struct ClusterLODVisCompositeOutputs
+{
+    Rendering::RenderGraph::RGTexture CompositeColor{};
+    Rendering::RenderGraph::RGTexture CompositeDepth{};
 };
 
 /// Unified GPU ClusterLOD Cull -> SW + HW VisBuffer Raster -> Tile Classify -> Deferred PBR Shade feature.
@@ -69,12 +97,23 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
     ~ClusterLODVisPipelineFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device);
 
     ClusterLODVisPipelineOutputs DeclarePasses(
         Rendering::RenderGraph::RGFrame& frame,
         Rendering::IDevice& device,
         const ClusterLODVisPipelineInputs& inputs,
         const ClusterLODVisShadeSettings& shadeSettings = {});
+
+    ClusterLODVisCompositeOutputs DeclareCompositePass(
+        Rendering::RenderGraph::RGFrame& frame,
+        Rendering::IDevice& device,
+        Rendering::RenderGraph::RGTexture sceneColor,
+        Rendering::RenderGraph::RGTexture sceneDepth,
+        Rendering::RenderGraph::RGTexture clodColor,
+        Rendering::RenderGraph::RGTexture clodDepth,
+        uint32_t width,
+        uint32_t height);
 
     bool IsReady() const { return m_ShadersReady; }
 
@@ -84,7 +123,10 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
         Cull = 0,
         RasterSw = 1,
         RasterHw = 2,
-        ProgramCount = 3,
+        MergeHw = 3,
+        HzbP2 = 4,
+        Composite = 5,
+        ProgramCount = 6,
     };
 
     struct ComputeProgram
@@ -100,7 +142,10 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
     Rendering::IDevice* m_Device = nullptr;
     bool m_LoadAttempted = false;
     bool m_ShadersReady = false;
+    bool m_MeshPipelineReady = false;
     std::array<ComputeProgram, ProgramCount> m_Programs{};
+    Rendering::GraphicsPipelineId m_MeshPipeline{};
+    Rendering::DescriptorSetLayoutDesc m_MeshSet0Layout{};
     Rendering::SamplerHandle m_PointSampler{};
     ClusterLODVisMaterialShadeFeature m_MaterialShade;
 };

@@ -12,11 +12,12 @@ constexpr uint64_t kMinOverflowBlockBytes = 64 * 1024;
 
 uint64_t AlignUp(uint64_t v, uint64_t a) { return (v + (a - 1)) & ~(a - 1); }
 
-BufferDesc UploadDesc(uint64_t size)
+BufferDesc UploadDesc(uint64_t size, bool enableBda)
 {
     BufferDesc d;
     d.size = size;
-    d.usage = RGUploadRing::kBufferUsage;
+    d.usage = RGUploadRing::kBufferUsage |
+              (enableBda ? static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress) : 0u);
     d.memoryUsage = BufferMemoryUsage::Upload;
     d.flags = BufferCreateFlags::PersistentlyMapped;
     d.debugName = "RenderGraph.UploadRing";
@@ -26,10 +27,12 @@ BufferDesc UploadDesc(uint64_t size)
 
 void RGUploadRing::CreateBlock(Block& b, uint64_t capacity)
 {
+    const bool enableBda = m_Device && m_Device->GetCapabilities().supportsBufferDeviceAddress;
     b.Capacity = capacity;
     b.Offset = 0;
-    b.Buffer = m_Device->CreateBuffer(UploadDesc(capacity));
+    b.Buffer = m_Device->CreateBuffer(UploadDesc(capacity, enableBda));
     b.Mapped = m_Device->MapBuffer(b.Buffer);
+    b.DeviceAddress = (enableBda && b.Buffer.IsValid()) ? m_Device->GetBufferDeviceAddress(b.Buffer) : 0;
 }
 
 RGUploadRing::RGUploadRing(IDevice* device, uint32_t slotCount, uint64_t initialSlotCapacityBytes)
@@ -110,7 +113,8 @@ RGUploadRing::Alloc RGUploadRing::Allocate(uint64_t size, uint64_t align)
         // The block stays mapped for its lifetime, so the allocation is what
         // declares the bytes the caller is about to write.
         m_Device->FlushMappedRange(b.Buffer, static_cast<size_t>(off), static_cast<size_t>(size));
-        return Alloc{b.Buffer, off, static_cast<uint8_t*>(b.Mapped) + off};
+        const uint64_t deviceAddress = b.DeviceAddress ? (b.DeviceAddress + off) : 0;
+        return Alloc{b.Buffer, off, static_cast<uint8_t*>(b.Mapped) + off, deviceAddress};
     };
 
     Alloc a = tryBlock(s);

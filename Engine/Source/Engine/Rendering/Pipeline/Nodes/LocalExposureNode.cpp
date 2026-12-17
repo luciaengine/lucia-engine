@@ -63,6 +63,25 @@ void LocalExposureNode::Declare(RenderPipelineInstance& instance, const Pipeline
         LoadShaders(device);
 }
 
+void LocalExposureNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device)
+        return;
+    const PostProcessSettings settings =
+        ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
+    if (!settings.IsLocalExposureActive())
+        return;
+    LoadShaders(device);
+    if (!m_ShadersReady)
+        return;
+    for (const ComputeProgram& prog : m_Programs)
+    {
+        if (prog.Pipeline.IsValid())
+            device->RequestComputePipeline(prog.Pipeline);
+    }
+}
+
 void LocalExposureNode::LoadShaders(IDevice* device)
 {
     if (m_LoadAttempted || !device)

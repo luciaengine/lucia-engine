@@ -9,6 +9,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Core/Time.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Platform/Environment.h"
 
 namespace GameEngine::TerrainGrass
@@ -218,6 +219,17 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     // deformation clock, the same value every caller of this application frame gets.
     const float32 windTimeSeconds =
         rs.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
+    float32 rainIntensity = 0.0f;
+    if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
+    {
+        rainIntensity = Math::Clamp01(ww->Climate.x);
+    }
+    else
+    {
+        const Engine::Renderer::PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
+        if (pp.RainSettingsActive != 0)
+            rainIntensity = Math::Clamp01(pp.LensRainIntensity);
+    }
     const RenderGraph::RGPass windPass = d.Frame.AddPass(
         d.PassName("Wind").c_str(), Rendering::PassPhase::kEarlySetup,
         [&](RenderGraph::RGPassBuilder& p)
@@ -228,9 +240,10 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
             p.Write(bladeWindRG, RenderGraph::RGBufferWrite::Storage);
         },
         [grassPtr = &grass, rsPtr = &rs, terrainFeature, viewId, frameIndex,
-         windTimeSeconds](RenderGraph::RGContext& ctx)
+         windTimeSeconds, rainIntensity](RenderGraph::RGContext& ctx)
         {
-            grassPtr->DispatchBladeWindForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex, windTimeSeconds);
+            grassPtr->DispatchBladeWindForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex,
+                                               windTimeSeconds, rainIntensity);
         });
     if (uploadPass != RenderGraph::kInvalidId)
         d.Frame.AddOrderingEdge(RenderGraph::RGPass{uploadPass}, windPass);

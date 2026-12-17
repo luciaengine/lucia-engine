@@ -1,5 +1,7 @@
 #include "Components/Rendering/PostProcessEffects/AmbientOcclusionEffect.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
+#include "Rendering/Core/AccelerationStructure.h"
+#include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/RayTracing/RTAOSettings.h"
@@ -226,6 +228,145 @@ TEST(RayTracingFeaturesTests, RtaoAndRtReflectionsPipelinesCompileOnRayQueryDevi
 
     const Rendering::ValidationStats val = device->GetValidationStats();
     EXPECT_EQ(val.ErrorCount, 0u);
+    device->Shutdown();
+}
+
+TEST(RayTracingFeaturesTests, StaticBlasCompactionReducesMemoryOnRayQueryDevice)
+{
+    Rendering::DeviceDesc desc{};
+    desc.preferredAPI = Rendering::GraphicsAPI::Vulkan;
+    desc.enableSwapchain = false;
+    desc.enableDebugLayer = true;
+    desc.applicationName = "RayTracingFeaturesTests.Compaction";
+
+    std::unique_ptr<Rendering::IDevice> device = Rendering::DeviceFactory::CreateDevice(desc);
+    if (!device || !device->Initialize(desc) || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query Vulkan device available";
+
+    auto* backend = device->GetAccelerationStructureBackend();
+    if (!backend)
+        GTEST_SKIP() << "Acceleration structure backend unavailable after Initialize";
+
+    constexpr uint32_t kGrid = 12u; // 12x12 quads = 288 triangles
+    std::vector<Mathematics::Vector3> verts;
+    verts.reserve((kGrid + 1u) * (kGrid + 1u));
+    for (uint32_t z = 0u; z <= kGrid; ++z)
+    {
+        for (uint32_t x = 0u; x <= kGrid; ++x)
+        {
+            verts.emplace_back(static_cast<float>(x) * 0.5f,
+                               std::sin(static_cast<float>(x + z) * 0.4f) * 0.25f,
+                               static_cast<float>(z) * 0.5f);
+        }
+    }
+    std::vector<uint16_t> indices;
+    indices.reserve(kGrid * kGrid * 6u);
+    for (uint32_t z = 0u; z < kGrid; ++z)
+    {
+        for (uint32_t x = 0u; x < kGrid; ++x)
+        {
+            const uint16_t i0 = static_cast<uint16_t>(z * (kGrid + 1u) + x);
+            const uint16_t i1 = static_cast<uint16_t>(i0 + 1u);
+            const uint16_t i2 = static_cast<uint16_t>(i0 + (kGrid + 1u));
+            const uint16_t i3 = static_cast<uint16_t>(i2 + 1u);
+            indices.push_back(i0);
+            indices.push_back(i1);
+            indices.push_back(i2);
+            indices.push_back(i1);
+            indices.push_back(i3);
+            indices.push_back(i2);
+        }
+    }
+
+    const uint32_t buildInput = static_cast<uint32_t>(Rendering::BufferUsage::AccelerationStructureBuildInput |
+                                                      Rendering::BufferUsage::ShaderDeviceAddress |
+                                                      Rendering::BufferUsage::Storage);
+    const Rendering::BufferHandle vbUp =
+        device->CreateUploadBuffer(verts.size() * sizeof(Mathematics::Vector3), "Compaction.VBUp");
+    const Rendering::BufferHandle ibUp =
+        device->CreateUploadBuffer(indices.size() * sizeof(uint16_t), "Compaction.IBUp");
+    Rendering::BufferDesc vbDesc{};
+    vbDesc.size = verts.size() * sizeof(Mathematics::Vector3);
+    vbDesc.usage = buildInput | static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
+    vbDesc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+    vbDesc.debugName = "Compaction.VB";
+    Rendering::BufferDesc ibDesc{};
+    ibDesc.size = indices.size() * sizeof(uint16_t);
+    ibDesc.usage = buildInput | static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
+    ibDesc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+    ibDesc.debugName = "Compaction.IB";
+    const Rendering::BufferHandle vbDev = device->CreateBuffer(vbDesc);
+    const Rendering::BufferHandle ibDev = device->CreateBuffer(ibDesc);
+    ASSERT_TRUE(vbUp.IsValid() && ibUp.IsValid() && vbDev.IsValid() && ibDev.IsValid());
+    device->UpdateBuffer(vbUp, 0u, vbDesc.size, verts.data());
+    device->UpdateBuffer(ibUp, 0u, ibDesc.size, indices.data());
+
+    {
+        auto cl = device->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->CopyBuffer(vbUp, vbDev, vbDesc.size, 0u, 0u);
+        cl->CopyBuffer(ibUp, ibDev, ibDesc.size, 0u, 0u);
+        cl->End();
+        std::vector<Rendering::CommandList*> lists{cl.get()};
+        device->ExecuteCommandLists(lists);
+        device->WaitForIdle();
+    }
+    device->DestroyBuffer(vbUp);
+    device->DestroyBuffer(ibUp);
+
+    Rendering::BlasTriangleGeometry geom{};
+    geom.VertexAddress = device->GetBufferDeviceAddress(vbDev);
+    geom.VertexStrideBytes = sizeof(Mathematics::Vector3);
+    geom.MaxVertex = static_cast<uint32_t>(verts.size() - 1u);
+    geom.IndexAddress = device->GetBufferDeviceAddress(ibDev);
+    geom.IndexCount = static_cast<uint32_t>(indices.size());
+    geom.IndexKind = Rendering::IndexType::Uint16;
+    geom.AllowUpdate = false;
+    geom.AllowCompaction = true;
+
+    const Rendering::AccelerationStructureHandle blas = backend->CreateBlas(geom);
+    ASSERT_TRUE(blas.IsValid());
+    ASSERT_TRUE(backend->ReserveBlasScratch(blas));
+    const uint64_t initialBytes = backend->GetTotalBlasMemoryBytes();
+    EXPECT_GT(initialBytes, 0u);
+
+    {
+        auto cl = device->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+        cl->Begin();
+        backend->RecordPreBuildBarrier(*cl);
+        backend->RecordBlasBuild(*cl, blas, geom);
+        cl->End();
+        std::vector<Rendering::CommandList*> lists{cl.get()};
+        device->ExecuteCommandLists(lists);
+        device->WaitForIdle();
+    }
+
+    std::vector<Rendering::BlasCompactionOp> ops;
+    backend->PreparePendingCompactions(ops);
+    ASSERT_FALSE(ops.empty());
+
+    {
+        auto cl = device->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+        cl->Begin();
+        backend->RecordBlasCompactions(*cl, ops);
+        cl->End();
+        std::vector<Rendering::CommandList*> lists{cl.get()};
+        device->ExecuteCommandLists(lists);
+        device->WaitForIdle();
+    }
+    for (int f = 0; f < 4; ++f)
+        backend->CollectGarbage();
+
+    EXPECT_GE(backend->GetCompactedBlasCount(), 1u);
+    EXPECT_LE(backend->GetTotalBlasMemoryBytes(), initialBytes);
+    EXPECT_NE(backend->GetBlasDeviceAddress(blas), 0u);
+    EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u);
+
+    backend->DestroyBlas(blas);
+    for (int f = 0; f < 4; ++f)
+        backend->CollectGarbage();
+    device->DestroyBuffer(vbDev);
+    device->DestroyBuffer(ibDev);
     device->Shutdown();
 }
 

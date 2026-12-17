@@ -55,6 +55,8 @@ class RenderTargetTextures final
     bool IsAlive(RenderTargetTextureHandle handle) const;
     /// True when the target is a cube of six layers.
     bool IsCube(RenderTargetTextureHandle handle) const;
+    Rendering::TextureFormat Format(RenderTargetTextureHandle handle) const;
+    bool HasMipmaps(RenderTargetTextureHandle handle) const;
     /// A new size makes a new texture at the next Import, and its content starts undefined.
     void Resize(RenderTargetTextureHandle handle, uint32 width, uint32 height);
 

@@ -22,11 +22,13 @@ namespace GameEngine::Engine::Renderer
 struct SpatiotemporalDenoiserInputs
 {
     Rendering::RenderGraph::RGTexture NoisyInput{};
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGTexture MotionVectors{};
     Rendering::RenderGraph::RGTexture PrevColor{};
     Rendering::RenderGraph::RGTexture PrevMoments{};
+    Rendering::RenderGraph::RGTexture PrevDepth{};
     Rendering::RenderGraph::RGTexture PrevWorldPosDepth{};
     Rendering::RenderGraph::RGTexture PrevNormalRoughness{};
     uint32_t Width = 0u;
@@ -49,6 +51,7 @@ class SpatiotemporalDenoiserFeature : public IRenderFeature
     ~SpatiotemporalDenoiserFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, uint32_t atrousIterations);
 
     /// Declares SVGF.Temporal -> N x SVGF.Atrous passes (N = AtrousIterations).
     SpatiotemporalDenoiserOutputs DeclarePasses(

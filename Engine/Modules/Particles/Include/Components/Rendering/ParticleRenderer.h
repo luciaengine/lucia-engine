@@ -164,6 +164,15 @@ struct ParticleRenderer
     // @ge-range 0
     float32 TrailTextureScaleV = 1.0f;
 
+    // @ge-tooltip Feed active particle density and blackbody temperature into ParticleMediaNode
+    bool EmitParticipatingMedia = false;
+    // @ge-tooltip Density multiplier applied to particle alpha when stamping into ParticleMediaNode
+    // @ge-range 0 10
+    float32 MediaDensityScale = 1.0f;
+    // @ge-tooltip Blackbody emission temperature in Kelvin (0 = cold smoke, 1200-4500 = fire/sparks)
+    // @ge-range 0 12000
+    float32 MediaTemperatureKelvin = 1800.0f;
+
     bool operator==(const ParticleRenderer&) const = default;
 };
 

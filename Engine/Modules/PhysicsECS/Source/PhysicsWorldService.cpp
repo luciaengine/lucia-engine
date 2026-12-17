@@ -1,5 +1,6 @@
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/PhysicsEntityEventCallbacks.h"
+#include "PhysicsECS/Systems/PhysicsAdvancedSyncSystem.h"
 
 #include "Logger/Logger.h"
 #include "Core/Engine.h"
@@ -41,6 +42,7 @@ void PhysicsWorldService::Initialize(const Physics::PhysicsWorldSettings& settin
 void PhysicsWorldService::Shutdown()
 {
     PhysicsEntityEventCallbacks::ClearAll();
+    PhysicsAdvancedSyncSystem::ClearRuntimeState();
     s_World.reset();
     ContactSurfaceTable::UnsubscribeFromAssetChanges();
     ContactSurfaceTable::Reset();

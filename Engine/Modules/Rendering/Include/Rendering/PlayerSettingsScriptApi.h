@@ -66,6 +66,7 @@ enum class PlayerSettingUnit : std::uint8_t
     FramesPerSecond = 2,
     Pixels = 3,
     ScreenCoordinates = 4,
+    Megabytes = 5,
 };
 
 /// The quality values a player can change. Each field has a matching row in GetRows that gives its
@@ -89,6 +90,10 @@ struct PlayerQualitySettings
     bool DrawWorldAtFullDensity = false;
     /// Screen-space error budget in pixels before a mesh switches to a coarser level of detail.
     float LodErrorBudgetPx = 10.0f;
+    /// GPU cache budget in megabytes for streamed virtual material pages.
+    std::uint32_t VirtualMaterialPoolBudgetMB = 64u;
+    /// Mip-level bias for streamed virtual materials. Higher values stream coarser pages.
+    float VirtualMaterialMipBias = 0.0f;
 };
 
 /// The display values a player can change. Presets do not change display values.

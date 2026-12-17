@@ -1,0 +1,72 @@
+#version 450
+
+// Deterministic 4-bit stable radix scatter using scanned global bucket offsets and shared prefix ranks.
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+struct ProjectedSplatGPU
+{
+    vec2 centerPx;
+    vec2 conicAB;
+    vec4 colorOpacity;
+    float conicC;
+    float radiusPx;
+    float reverseZDepth;
+    float pad;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer ProjectedSplats { ProjectedSplatGPU projected[]; };
+layout(std430, set = 0, binding = 1) readonly buffer InIndices { uint inIndices[]; };
+layout(std430, set = 0, binding = 2) readonly buffer GlobalOffsets { uint globalOffsets[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer OutIndices { uint outIndices[]; };
+
+layout(push_constant) uniform SplatRadixPC
+{
+    uint shiftBits;
+    uint splatCount;
+    uint numGroups;
+    uint pad;
+} pc;
+
+shared uint sScan[128];
+
+uint QuantizedSortKey(uint splatIdx)
+{
+    if (splatIdx >= pc.splatCount)
+        return 65535u;
+    ProjectedSplatGPU s = projected[splatIdx];
+    if (s.radiusPx <= 0.0)
+        return 65535u;
+    return uint(clamp(s.reverseZDepth, 0.0, 1.0) * 65534.0 + 0.5);
+}
+
+void main()
+{
+    uint lid = gl_LocalInvocationIndex;
+    uint gid = gl_GlobalInvocationID.x;
+    bool valid = gid < pc.splatCount;
+    uint splatIdx = valid ? inIndices[gid] : 0u;
+    uint myDigit = valid ? ((QuantizedSortKey(splatIdx) >> pc.shiftBits) & 15u) : 16u;
+
+    for (uint d = 0u; d < 16u; ++d)
+    {
+        uint match = (valid && myDigit == d) ? 1u : 0u;
+        sScan[lid] = match;
+        barrier();
+
+        for (uint offset = 1u; offset < 128u; offset <<= 1u)
+        {
+            uint addend = (lid >= offset) ? sScan[lid - offset] : 0u;
+            barrier();
+            sScan[lid] += addend;
+            barrier();
+        }
+
+        if (match != 0u)
+        {
+            uint dst = globalOffsets[d * pc.numGroups + gl_WorkGroupID.x] + (sScan[lid] - 1u);
+            outIndices[dst] = splatIdx;
+        }
+        barrier();
+    }
+}

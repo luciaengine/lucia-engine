@@ -481,6 +481,27 @@ bool SkyEnvironmentSource::EnsurePipelines(IDevice& device,
     return m_PipelinesReady;
 }
 
+void SkyEnvironmentSource::RequestBakePipelinesAhead(IDevice& device,
+                                                     const ImageBasedLightingFeature& feature)
+{
+    if (!HasActiveSky() || !EnsurePipelines(device, feature))
+        return;
+    if (m_CapturePipelineId.IsValid())
+    {
+        PipelineFormatKey captureFormat{};
+        captureFormat.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+        captureFormat.ColorCount = 1u;
+        captureFormat.RasterizationSamples = 1u;
+        device.RequestGraphicsPipeline(m_CapturePipelineId, captureFormat);
+    }
+    if (feature.GetEnvCaptureMipCount() > 1u && m_MipDownsamplePipelineId.IsValid())
+        device.RequestComputePipeline(m_MipDownsamplePipelineId);
+    if (m_DiffusePipelineId.IsValid())
+        device.RequestComputePipeline(m_DiffusePipelineId);
+    if (feature.GetPrefilterMipCount() > 0u && m_SpecularPipelineId.IsValid())
+        device.RequestComputePipeline(m_SpecularPipelineId);
+}
+
 SkyEnvironmentSource::CaptureFaceUploads SkyEnvironmentSource::AllocCaptureFaceUploads(
     RenderGraph::RGFrame& frame, uint32_t face, const Mathematics::Vector3& eyeUp) const
 {

@@ -341,3 +341,63 @@ TEST(GroundFogSimulationTest, GpuMarchAndFilterProduceAttenuatedFogPreservingDep
     device->DestroyBuffer(gridA);
     device->Shutdown();
 }
+
+TEST(GroundFogSimulationTest, GroundFogFeatureDeclaresPingPongStepMarchAndFilter)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kWidth = 8u;
+    constexpr uint32 kHeight = 8u;
+    constexpr uint64_t kWorldId = 11u;
+
+    std::vector<float> depthPixels(kWidth * kHeight, 0.25f);
+    for (uint32 y = 0u; y < kHeight; ++y)
+    {
+        for (uint32 x = 0u; x < kWidth / 2u; ++x)
+            depthPixels[y * kWidth + x] = 0.50f;
+    }
+    const TextureHandle depthTex = CreateAndUploadDepthTexture(*device, kWidth, kHeight, depthPixels);
+    ASSERT_TRUE(depthTex.IsValid());
+
+    GroundFogFeature feature;
+    GroundFogWorldConfig cfg{};
+    cfg.gridRes = 32u;
+    cfg.cellSize = 0.5f;
+    cfg.baseHeight = 1.5f;
+    cfg.maxHeight = 4.0f;
+    cfg.extinction = 0.35f;
+    cfg.maxDist = 32.0f;
+    feature.SetWorldConfig(kWorldId, cfg);
+    feature.SetWorldForces(kWorldId, {MakeGroundFogWake({0.0f, 0.0f}, 2.0f, {1.0f, 0.0f}, 0.5f)});
+    EXPECT_TRUE(feature.HasWorldData(kWorldId));
+
+    RG::RGResourcePool persistent(device.get());
+    RG::RGTransientPool transient(device.get());
+    RG::RGUploadRing ring(device.get(), 2u, 64u * 1024u);
+    RG::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    RG::RGTexture filteredFogRG{};
+    for (uint32 step = 0u; step < 2u; ++step)
+    {
+        frame.BeginFrame(step);
+        const RG::RGTexture depthRG = frame.ImportExternalTexture(
+            "FogFeat.Depth", depthTex, ResourceState::ShaderResource, TextureFormat::R32_FLOAT);
+        ASSERT_TRUE(feature.DeclareFrame(frame, *device, kWorldId, 0u, {0.0f, 8.0f, 0.0f},
+                                         MakePlanarOrthoInverseViewProj(6.0f), {0.0f, 1.0f, 0.0f},
+                                         depthRG, kWidth, kHeight, 0.016f, &filteredFogRG));
+        frame.Execute();
+        device->WaitForIdle();
+    }
+    EXPECT_EQ(feature.GetDispatchedFrameCount(), 2u);
+    ASSERT_TRUE(filteredFogRG.IsValid());
+
+    const auto filtered = ReadbackRgba16fTexture(*device, frame, filteredFogRG, kWidth, kHeight);
+    EXPECT_GT(filtered[3u * kWidth + 3u].w, 0.98f); // above fog foreground
+    EXPECT_LT(filtered[3u * kWidth + 6u].w, 0.75f); // attenuated in fog
+
+    feature.Shutdown();
+    device->DestroyTexture(depthTex);
+    device->Shutdown();
+}

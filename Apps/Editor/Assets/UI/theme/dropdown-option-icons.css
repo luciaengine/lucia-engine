@@ -99,3 +99,23 @@
 .dropdown-icon--platform-steam-machine {
 	background-image: url("editor:Icons/SettingsSteamMachine.svg");
 }
+
+.dropdown-icon--platform-ios {
+	background-image: url("editor:Icons/SettingsIOS.svg");
+}
+
+.dropdown-icon--platform-android {
+	background-image: url("editor:Icons/SettingsAndroid.svg");
+}
+
+.dropdown-icon--platform-web {
+	background-image: url("editor:Icons/SettingsWeb.svg");
+}
+
+.dropdown-icon--platform-mac {
+	background-image: url("editor:Icons/SettingsMac.svg");
+}
+
+.dropdown-icon--platform-desktop {
+	background-image: url("editor:Icons/desktop.svg");
+}

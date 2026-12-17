@@ -2140,3 +2140,193 @@ TEST(MaskVertexAlphaDepth, DepthPrepassOrdersOpaqueEntitiesAndContributorsBefore
     rs.Shutdown();
     device->Shutdown();
 }
+
+TEST(MaskVertexAlphaDepth, DepthPrepassOrdersAlphaMaskBatchesFrontToBack)
+{
+    const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
+    ASSERT_TRUE(std::filesystem::exists(shaderDir)) << "staged shader tree not found: " << shaderDir.string();
+
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "Vulkan device unavailable";
+
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+    ASSERT_NE(rs.GetGPUScene(), nullptr);
+
+    const std::filesystem::path cacheRoot =
+        std::filesystem::temp_directory_path() / ("ge_depth_mask_f2b_" + GUID::Generate().ToString());
+    struct TempGuard
+    {
+        std::filesystem::path Path;
+        ~TempGuard()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(Path, ec);
+        }
+    } guard{cacheRoot};
+
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = shaderDir;
+    context.CacheRoot = cacheRoot / "Shaders";
+    context.IncludeDirs = {shaderDir};
+    rs.Materials().SetMaterialBuildContext(context);
+
+    // Register farMat FIRST so it receives a lower GpuSceneMaterialIndex than nearMat;
+    // unsorted (colorClassId, meshIndex, materialIndex) order puts farMat before nearMat.
+    Material* farMat = rs.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), StandardDocument("OrderF2BFarMask", MaterialAlphaMode::Mask));
+    Material* nearMat = rs.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), StandardDocument("OrderF2BNearMask", MaterialAlphaMode::Mask));
+    Material* opaqueMat = rs.Materials().RegisterMaterialFromDocument(
+        GUID::Generate(), StandardDocument("OrderF2BOpaque", MaterialAlphaMode::Opaque));
+    ASSERT_NE(farMat, nullptr);
+    ASSERT_NE(nearMat, nullptr);
+    ASSERT_NE(opaqueMat, nullptr);
+    ASSERT_LT(farMat->GetGpuSceneMaterialIndex(), nearMat->GetGpuSceneMaterialIndex());
+
+    const Mesh farCard = MakeCardMesh();
+    const Mesh nearCard = MakeCardMesh();
+    const Mesh floorMesh = MakeFloorMesh();
+    const MeshGPUHandle farHandle = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, farCard);
+    const MeshGPUHandle nearHandle = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, nearCard);
+    const MeshGPUHandle opaqueHandle = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, floorMesh);
+    const MeshGPUEntry* farEntry = rs.GetMeshGPURegistry().Find(farHandle);
+    const MeshGPUEntry* nearEntry = rs.GetMeshGPURegistry().Find(nearHandle);
+    const MeshGPUEntry* opaqueEntry = rs.GetMeshGPURegistry().Find(opaqueHandle);
+    ASSERT_NE(farEntry, nullptr);
+    ASSERT_NE(nearEntry, nullptr);
+    ASSERT_NE(opaqueEntry, nullptr);
+
+    const CameraId cameraId = rs.Views().AllocateCamera("DepthMaskF2B.Camera");
+    CameraData camera{};
+    camera.view = Mathematics::MakeLookAtLH(Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 0.0f, 1.0f),
+                                          Vector3(0.0f, -1.0f, 0.0f));
+    camera.proj = Matrix4x4::PerspectiveReverseZ(1.5707963f, 1.0f, 1.0f, 200.0f);
+    camera.viewProj = camera.proj * camera.view;
+    rs.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {1.0f, 200.0f});
+    const ViewId viewId = rs.Views().AllocateView("DepthMaskF2B.View", cameraId);
+    rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+    rs.Views().SetViewWorldId(viewId, kWorldId);
+
+    const auto addPositionedInstance = [&](const MeshGPUEntry& entry, const Material& mat, const Mesh& mesh, float z) {
+        GPUInstance instance{};
+        instance.transform = Matrix4x4::Identity();
+        instance.transform[3][2] = z;
+        instance.prevTransform = instance.transform;
+        instance.normalMatrixCol0 = Vector3(1.0f, 0.0f, 0.0f);
+        instance.normalMatrixCol1 = Vector4(0.0f, 1.0f, 0.0f, 0.0f);
+        instance.normalMatrixCol2 = Vector4(0.0f, 0.0f, 1.0f, 0.0f);
+        instance.renderLayerMask = 1u;
+        instance.meshIndex = entry.gpuMeshIndex;
+        instance.materialIndex = mat.GetGpuSceneMaterialIndex();
+        instance.flags = DepthClassInstanceFlagBits(
+                             rs.Materials().GetMaterialDepthClass(mat.GetGpuSceneMaterialIndex())) |
+                         (PackWorldKey16(kWorldId) << 16);
+        instance.lodBias = 0.0f;
+        instance.boundingCenter = Vector3((mesh.MinBounds[0] + mesh.MaxBounds[0]) * 0.5f,
+                                          (mesh.MinBounds[1] + mesh.MaxBounds[1]) * 0.5f, z);
+        instance.boundingRadius = 1.5f;
+        return rs.GetGPUScene()->AddInstance(instance);
+    };
+
+    const uint32_t farInst = addPositionedInstance(*farEntry, *farMat, farCard, 40.0f);
+    const uint32_t opaqueInst = addPositionedInstance(*opaqueEntry, *opaqueMat, floorMesh, 20.0f);
+    const uint32_t nearInst = addPositionedInstance(*nearEntry, *nearMat, nearCard, 5.0f);
+    const std::array<WorldSubmissionRecord, 3> submissions{{
+        {viewId, farHandle, farMat, farInst, RenderLayerMask::All(), {}},
+        {viewId, opaqueHandle, opaqueMat, opaqueInst, RenderLayerMask::All(), {}},
+        {viewId, nearHandle, nearMat, nearInst, RenderLayerMask::All(), {}},
+    }};
+
+    FramePools pools(device.get());
+    RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+    std::vector<PreparedDepthDrawSummary> observedDraws;
+    for (int frameIndex = 0; frameIndex < kMaxFrames; ++frameIndex)
+    {
+        frame.BeginFrame(static_cast<uint64_t>(frameIndex));
+        rs.BeginWorldDrawFrame();
+        rs.GetPerFrameWritePool().BeginFrame(static_cast<uint32_t>(frameIndex));
+        rs.SubmitWorldSubmissions(std::span<const WorldSubmissionRecord>(submissions));
+        rs.BuildWorldBatchKeys();
+        rs.Materials().FinalizeFrameBuffers();
+        if (rs.GetGPUScene()->IsDirty())
+            rs.GetGPUScene()->FlushGPUBuffers();
+
+        auto camUpload = frame.AllocUpload<CameraData>();
+        ASSERT_TRUE(camUpload.Valid());
+        *camUpload.Ptr = rs.Views().ResolveJitteredCameraData(viewId, frame.FrameIndex(), kTargetSize, kTargetSize);
+        const auto declareInputs = rs.MakeFeatureDeclareContext(frame, viewId, 1u, kTargetSize, nullptr, {});
+
+        rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
+        rs.ScheduleWorldBucketerDispatches(frame);
+
+        DepthOnlyPassParamsRG params{};
+        params.ViewId = viewId;
+        params.PassType = DepthPassType::Prepass;
+        params.ViewportWidth = kTargetSize;
+        params.ViewportHeight = kTargetSize;
+        params.RasterizationSamples = 1u;
+        params.Resources = rs.BuildShadowPassResources(
+            declareInputs.Seam, frame, viewId, camUpload.Buffer, camUpload.Offset);
+        auto* prepared = AllocatePreparedDepthOnlyPass(frame, std::move(params));
+        const auto target = frame.ImportPersistentTexture(
+            "DepthMaskF2B.Target",
+            TargetDesc(Rendering::TextureFormat::D32_FLOAT,
+                       static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
+        frame.AddPass("DepthMaskF2B.Prepass", PassPhase::kWorldRender,
+            [prepared, &rs, &declareInputs, target](RenderGraph::RGPassBuilder& builder)
+            {
+                if (declareInputs.DrawStreamOrdering.IsValid())
+                    builder.Read(declareInputs.DrawStreamOrdering, RenderGraph::RGBufferRead::Indirect);
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Store = RenderGraph::RGStoreOp::Store;
+                ops.Clear.Depth = 0.0f;
+                builder.AttachDepth(target, ops, RenderGraph::RGDepthAccess::ReadWrite);
+                builder.PreventCulling();
+                builder.Prepare([prepared, &rs](RenderGraph::RGPrepareContext& prep)
+                {
+                    return PrepareDepthOnlyPass(prep, *prepared, rs.MakeDepthDrawServices());
+                });
+            },
+            [prepared](RenderGraph::RGContext& ctx) { RecordPreparedDepthOnlyPass(ctx, *prepared); });
+        frame.MarkOutput(target);
+        frame.Execute();
+        device->WaitForIdle();
+
+        observedDraws = SummarizePreparedDepthDraws(*prepared);
+        const uint32_t farMatIdx = farMat->GetGpuSceneMaterialIndex();
+        const uint32_t nearMatIdx = nearMat->GetGpuSceneMaterialIndex();
+        const uint32_t opaqueMatIdx = opaqueMat->GetGpuSceneMaterialIndex();
+        const bool hasFar = std::any_of(observedDraws.begin(), observedDraws.end(), [&](const auto& d) {
+            return d.Entity && d.MaterialIndex == farMatIdx;
+        });
+        const bool hasNear = std::any_of(observedDraws.begin(), observedDraws.end(), [&](const auto& d) {
+            return d.Entity && d.MaterialIndex == nearMatIdx;
+        });
+        const bool hasOpaque = std::any_of(observedDraws.begin(), observedDraws.end(), [&](const auto& d) {
+            return d.Entity && d.MaterialIndex == opaqueMatIdx;
+        });
+        if (hasFar && hasNear && hasOpaque)
+            break;
+    }
+
+    ASSERT_GE(observedDraws.size(), 3u);
+    const uint32_t farMatIdx = farMat->GetGpuSceneMaterialIndex();
+    const uint32_t nearMatIdx = nearMat->GetGpuSceneMaterialIndex();
+    const auto farIt = std::find_if(observedDraws.begin(), observedDraws.end(), [&](const auto& d) {
+        return d.Entity && d.AlphaMode == MaterialAlphaMode::Mask && d.MaterialIndex == farMatIdx;
+    });
+    const auto nearIt = std::find_if(observedDraws.begin(), observedDraws.end(), [&](const auto& d) {
+        return d.Entity && d.AlphaMode == MaterialAlphaMode::Mask && d.MaterialIndex == nearMatIdx;
+    });
+    ASSERT_NE(farIt, observedDraws.end());
+    ASSERT_NE(nearIt, observedDraws.end());
+    EXPECT_EQ(observedDraws[0].AlphaMode, MaterialAlphaMode::Opaque);
+    EXPECT_LT(nearIt - observedDraws.begin(), farIt - observedDraws.begin())
+        << "near Mask batch must be emitted before far Mask batch in DepthPrepass";
+
+    rs.Shutdown();
+    device->Shutdown();
+}

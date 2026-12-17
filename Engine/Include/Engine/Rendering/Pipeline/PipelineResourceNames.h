@@ -88,6 +88,12 @@ inline constexpr const char* DepthResolvedPostOcean = "View.DepthResolvedPostOce
 // becomes the republished View.Resolve). Absent when scale == 1.
 inline constexpr const char* OutputColor = "View.OutputColor";
 inline constexpr const char* OutputDepth = "View.OutputDepth";
+inline constexpr const char* WorldPosDepth = "View.WorldPosDepth";
+inline constexpr const char* WorldNormalRoughness = "View.WorldNormalRoughness";
+inline constexpr const char* AlbedoMetallic = "View.AlbedoMetallic";
+inline constexpr const char* ReactiveMask = "View.ReactiveMask";
+inline constexpr const char* AvboitTransparentLayer = "View.AvboitTransparentLayer";
+inline constexpr const char* VirtualShadowMask = "View.VirtualShadowMask";
 } // namespace View
 
 // Well-known declared-resource / node-published names.

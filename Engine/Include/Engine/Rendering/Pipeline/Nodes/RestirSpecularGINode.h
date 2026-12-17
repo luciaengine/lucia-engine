@@ -15,11 +15,13 @@ class RestirSpecularGINode final : public IRenderPipelineNode
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     std::string m_Id;
+    std::string m_DepthKey;
     std::string m_WorldPosKey = "View.WorldPosDepth";
-    std::string m_NormalRoughnessKey = "View.NormalRoughness";
+    std::string m_NormalRoughnessKey = "View.WorldNormalRoughness";
     std::string m_AlbedoMetallicKey = "View.AlbedoMetallic";
     std::string m_SceneColorKey = "HDRSceneColor";
     std::string m_MotionKey = "View.MotionVectors";

@@ -35,6 +35,7 @@ struct WaterRipplePoolSnapshot
     float WaterY = 0.0f;
     float NormalStrength = 2.0f;
     float InteractionHeightBand = 1.0f;
+    bool RenderStandaloneSurface = true;
 };
 
 struct WaterRippleImpulse
@@ -60,6 +61,7 @@ struct WaterRippleGpuBinding
     float InteractionHeightBand = 1.0f;
     uint64_t Revision = 0u;
     bool UploadedThisFrame = false;
+    bool RenderStandaloneSurface = true;
 };
 
 /// Per-world shallow-water pool ripple feature: manages WaterRippleSimulation instances keyed by
@@ -78,7 +80,11 @@ public:
 
     bool InjectSplash(uint64_t worldId, float worldX, float worldY, float worldZ,
                       float radiusMeters, float strength);
+    bool InjectPoolSplash(uint64_t worldId, uint64_t poolEntityBits, float worldX, float worldZ,
+                          float radiusMeters, float strength);
+    bool ClearPoolRipples(uint64_t worldId, uint64_t poolEntityBits);
     float SampleHeightWorld(uint64_t worldId, uint64_t poolEntityBits, float worldX, float worldZ) const;
+    float SampleAnyHeightWorld(uint64_t worldId, float worldX, float worldY, float worldZ) const;
     uint64_t GetRevision(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPool(uint64_t worldId, uint64_t poolEntityBits) const;
     bool HasPoolsInWorld(uint64_t worldId) const;
@@ -87,6 +93,9 @@ public:
                          uint64_t poolEntityBits, WaterRippleGpuBinding& outBinding);
     bool DeclareAllUploadsRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                              std::vector<WaterRippleGpuBinding>& outBindings);
+    bool DeclareActivePoolsForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
+                                      const Mathematics::Vector3& focusPosWS, uint32_t maxPools,
+                                      std::vector<WaterRippleGpuBinding>& outBindings);
     bool DeclareActivePoolForWorldRG(Rendering::RenderGraph::RGFrame& frame, uint64_t worldId,
                                      const Mathematics::Vector3& focusPosWS, WaterRippleGpuBinding& outBinding);
 
@@ -110,6 +119,7 @@ private:
         float WaterY = 0.0f;
         float NormalStrength = 2.0f;
         float InteractionHeightBand = 1.0f;
+        bool RenderStandaloneSurface = true;
         uint64_t ConfigDigest = 0u;
         uint64_t Revision = 0u;
         uint64_t UploadedRevision = 0u;

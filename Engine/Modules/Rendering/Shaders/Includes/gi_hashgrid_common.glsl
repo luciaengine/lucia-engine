@@ -3,6 +3,7 @@
 
 const float kGiPi = 3.14159265359;
 const float kGiRadianceScale = 1024.0;
+const float kGiLodHysteresisBand = 0.15;
 const uint kGiMaxProbes = 16u;
 
 struct HashGridCellGPU
@@ -19,6 +20,14 @@ struct HashGridCellGPU
     uint accumCount;
     uint lastUsedFrame;
     float confidence;
+    float shortMeanR;
+    float shortMeanG;
+    float shortMeanB;
+    float variance;
+    float inconsistency;
+    float vbbr;
+    float pad0;
+    float pad1;
 };
 
 struct ScreenProbeGPU
@@ -40,6 +49,32 @@ uint GE_GiHashMix32(uint v)
     return v;
 }
 
+void GE_GiComputeLodBand(
+    vec3 worldPos,
+    vec3 cameraPos,
+    float baseCellSize,
+    out uint lodPrimary,
+    out uint lodSecondary,
+    out float blendToSecondary)
+{
+    float safeBase = max(baseCellSize, 1e-4);
+    float dist = length(worldPos - cameraPos);
+    float ratio = max(dist / (safeBase * 32.0), 1.0);
+    float fLod = clamp(log2(ratio), 0.0, 7.0);
+    lodPrimary = uint(floor(fLod));
+    float frac = fLod - float(lodPrimary);
+    if (lodPrimary < 7u && frac > (1.0 - kGiLodHysteresisBand))
+    {
+        lodSecondary = lodPrimary + 1u;
+        blendToSecondary = clamp((frac - (1.0 - kGiLodHysteresisBand)) / kGiLodHysteresisBand, 0.0, 1.0);
+    }
+    else
+    {
+        lodSecondary = lodPrimary;
+        blendToSecondary = 0.0;
+    }
+}
+
 uint GE_GiComputeLod(vec3 worldPos, vec3 cameraPos, float baseCellSize)
 {
     float safeBase = max(baseCellSize, 1e-4);
@@ -49,13 +84,14 @@ uint GE_GiComputeLod(vec3 worldPos, vec3 cameraPos, float baseCellSize)
     return uint(clamp(rawLod, 0, 7));
 }
 
-// Matches Lucia::Engine::Rendering::ComputeHashGridKey bit-for-bit.
-uvec2 GE_GiComputeKey(vec3 worldPos, vec3 worldNormal, vec3 cameraPos, float baseCellSize)
+uvec2 GE_GiComputeKeyForLod(vec3 worldPos, vec3 worldNormal, uint lod, float baseCellSize)
 {
     float safeBase = max(baseCellSize, 1e-4);
-    uint lod = GE_GiComputeLod(worldPos, cameraPos, safeBase);
     float cellSize = safeBase * float(1u << lod);
-    ivec3 cellCoord = ivec3(floor(worldPos / cellSize));
+    float nLenSq = dot(worldNormal, worldNormal);
+    vec3 biasNormal = (nLenSq > 1e-6) ? (worldNormal * inversesqrt(nLenSq)) : vec3(0.0);
+    vec3 biasedPos = worldPos + biasNormal * (0.05 * cellSize);
+    ivec3 cellCoord = ivec3(floor(biasedPos / cellSize));
 
     float ax = abs(worldNormal.x);
     float ay = abs(worldNormal.y);
@@ -91,6 +127,13 @@ uvec2 GE_GiComputeKey(vec3 worldPos, vec3 worldNormal, vec3 cameraPos, float bas
     hHi = GE_GiHashMix32(hHi ^ (meta * 0x45d9f3bu));
 
     return uvec2(hLo, hHi);
+}
+
+// Matches Lucia::Engine::Rendering::ComputeHashGridKey bit-for-bit.
+uvec2 GE_GiComputeKey(vec3 worldPos, vec3 worldNormal, vec3 cameraPos, float baseCellSize)
+{
+    uint lod = GE_GiComputeLod(worldPos, cameraPos, baseCellSize);
+    return GE_GiComputeKeyForLod(worldPos, worldNormal, lod, baseCellSize);
 }
 
 vec4 GE_GiEvalShBasis(vec3 dir)

@@ -187,6 +187,52 @@ MTL::DepthStencilState* SelectDepthStencilState(MetalDevice& device, const Metal
     return pipeline.depthStencilState;
 }
 
+void ResetDynamicRasterFromPipeline(MetalDynamicRasterState& state, const MetalPipeline* pipeline)
+{
+    state.Overridden = false;
+    state.NeedsApply = false;
+    if (pipeline == nullptr)
+    {
+        state.CullMode = MTL::CullModeNone;
+        state.Winding = MTL::WindingCounterClockwise;
+        state.DepthClipMode = MTL::DepthClipModeClip;
+        state.DepthBiasEnable = false;
+        state.DepthBiasConstant = 0.0f;
+        state.DepthBiasSlope = 0.0f;
+        state.DepthBiasClamp = 0.0f;
+        state.DepthTestEnable = false;
+        state.DepthWriteEnable = false;
+        state.DepthCompare = MTL::CompareFunctionAlways;
+        return;
+    }
+    state.CullMode = pipeline->cullMode;
+    state.Winding = pipeline->winding;
+    state.DepthClipMode = pipeline->depthClipMode;
+    state.DepthBiasEnable = pipeline->depthBiasEnable;
+    state.DepthBiasConstant = pipeline->depthBiasConstant;
+    state.DepthBiasSlope = pipeline->depthBiasSlope;
+    state.DepthBiasClamp = pipeline->depthBiasClamp;
+    state.DepthTestEnable = pipeline->depthTestEnable;
+    state.DepthWriteEnable = pipeline->depthWriteEnable;
+    state.DepthCompare = pipeline->depthCompare;
+}
+
+MTL::DepthStencilState* SelectDynamicDepthStencilState(MetalDevice& device, const MetalDynamicRasterState& state,
+                                                       const MetalPipeline& pipeline,
+                                                       const MetalPassTargets& targets)
+{
+    if (!targets.HasDepth)
+        return nullptr;
+    if (!state.Overridden)
+        return SelectDepthStencilState(device, pipeline, targets);
+    static const bool kForceAlways = Platform::EnvironmentSwitchEnabled("GE_METAL_FORCE_DEPTH_ALWAYS", false);
+    if (kForceAlways)
+        return device.GetDebugAlwaysDepthState();
+    return device.GetDepthStencilState(state.DepthTestEnable,
+                                       targets.DepthReadOnly ? false : state.DepthWriteEnable,
+                                       state.DepthCompare);
+}
+
 MTL::Size ComputeThreadsPerThreadgroup(const MetalPipeline& pipeline)
 {
     if (pipeline.localSizeX == 0)

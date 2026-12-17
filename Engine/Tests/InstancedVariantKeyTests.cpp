@@ -1,6 +1,11 @@
 // Unit tests for PipelineVariantCache::InstancedVariantKey and SharedDepthPipelineKey equality, ordering, and hashing.
 
+#include "Engine/Rendering/MaterialBinder.h"
+#include "Engine/Rendering/PassBindingContext.h"
 #include "Engine/Rendering/PipelineVariantCache.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Core/CommandList.h"
+#include "TestDeviceHelper.h"
 #include "Types/FlatMap.h"
 #include "Types/Types.h"
 
@@ -23,6 +28,11 @@ struct PipelineVariantCacheTestAccess
 {
     using SharedDepthKey = PipelineVariantCache::SharedDepthPipelineKey;
     using SharedDepthKeyHash = PipelineVariantCache::SharedDepthPipelineKeyHash;
+    static SharedDepthKey CanonicalizeSharedDepthKey(SharedDepthKey key, bool dynamicRasterState,
+                                                     bool dynamicDepthClamp) noexcept
+    {
+        return PipelineVariantCache::CanonicalizeSharedDepthKey(key, dynamicRasterState, dynamicDepthClamp);
+    }
 };
 } // namespace GameEngine::Engine::Renderer
 
@@ -359,6 +369,258 @@ TEST(SharedDepthPipelineKeyTest, IdenticalKeysCompareEqualAndHashIdentically)
 
     EXPECT_EQ(implicitDefaults, explicitDefaults);
     EXPECT_EQ(hasher(implicitDefaults), hasher(explicitDefaults));
+}
+
+TEST(InstancedVariantKeyCanonicalizationTest, DynamicStateOffLeavesKeyUntouched)
+{
+    MaterialAddressPair addresses;
+    const Key base = MakeBaseKey(addresses.First());
+    for (const KeyFieldMutation& mutation : MakeSingleFieldMutations(base, addresses.Second()))
+    {
+        SCOPED_TRACE(mutation.FieldName);
+        const Key canonical = PipelineVariantCache::CanonicalizeVariantKey(mutation.Variant, false, false, false);
+        EXPECT_EQ(canonical, mutation.Variant);
+    }
+}
+
+TEST(InstancedVariantKeyCanonicalizationTest, CollapsesRasterAndDepthDimensionsWhenDynamic)
+{
+    MaterialAddressPair addresses;
+    const Key base = MakeBaseKey(addresses.First());
+
+    Key varied = base;
+    varied.CullMode = CullModeFlagBits::None;
+    varied.Winding = FrontFace::Clockwise;
+    varied.DepthBiasEnable = true;
+    varied.DepthClampEnable = true;
+    varied.Topology = PrimitiveTopology::TriangleStrip;
+    varied.DepthTest = ColorDepthTest::EqualToPrepass;
+
+    const Key withoutDepthClamp = PipelineVariantCache::CanonicalizeVariantKey(varied, true, false, false);
+    EXPECT_EQ(withoutDepthClamp.CullMode, CullModeFlagBits::Back);
+    EXPECT_EQ(withoutDepthClamp.Winding, FrontFace::CounterClockwise);
+    EXPECT_FALSE(withoutDepthClamp.DepthBiasEnable);
+    EXPECT_TRUE(withoutDepthClamp.DepthClampEnable);
+    EXPECT_EQ(withoutDepthClamp.Topology, PrimitiveTopology::TriangleList);
+    EXPECT_EQ(withoutDepthClamp.DepthTest, ColorDepthTest::Material);
+
+    const Key withDepthClamp = PipelineVariantCache::CanonicalizeVariantKey(varied, true, true, false);
+    EXPECT_FALSE(withDepthClamp.DepthClampEnable);
+    EXPECT_EQ(withDepthClamp, base);
+
+    const Key keepDepthTest = PipelineVariantCache::CanonicalizeVariantKey(varied, true, true, true);
+    EXPECT_EQ(keepDepthTest.DepthTest, ColorDepthTest::EqualToPrepass);
+
+    Key lineKey = base;
+    lineKey.Topology = PrimitiveTopology::LineList;
+    EXPECT_EQ(PipelineVariantCache::CanonicalizeVariantKey(lineKey, true, true, false).Topology,
+              PrimitiveTopology::LineList);
+}
+
+TEST(SharedDepthPipelineKeyTest, CanonicalizeCollapsesDynamicFields)
+{
+    SharedDepthKey varied = MakeBaseSharedDepthKey();
+    varied.CullMode = CullModeFlagBits::None;
+    varied.Winding = FrontFace::Clockwise;
+    varied.DepthBiasEnable = true;
+    varied.DepthClampEnable = true;
+    varied.Topology = PrimitiveTopology::TriangleStrip;
+
+    using Access = GameEngine::Engine::Renderer::PipelineVariantCacheTestAccess;
+    EXPECT_EQ(Access::CanonicalizeSharedDepthKey(varied, false, false), varied);
+
+    const SharedDepthKey noClamp = Access::CanonicalizeSharedDepthKey(varied, true, false);
+    EXPECT_EQ(noClamp.CullMode, CullModeFlagBits::Back);
+    EXPECT_EQ(noClamp.Winding, FrontFace::CounterClockwise);
+    EXPECT_FALSE(noClamp.DepthBiasEnable);
+    EXPECT_TRUE(noClamp.DepthClampEnable);
+    EXPECT_EQ(noClamp.Topology, PrimitiveTopology::TriangleList);
+
+    const SharedDepthKey full = Access::CanonicalizeSharedDepthKey(varied, true, true);
+    EXPECT_EQ(full, MakeBaseSharedDepthKey());
+}
+
+class DynamicRasterRecordingCommandList final : public GameEngine::Rendering::CommandList
+{
+  public:
+    uint32_t PipelineBinds = 0;
+    uint32_t CullModeCalls = 0;
+    uint32_t FrontFaceCalls = 0;
+    uint32_t DepthBiasEnableCalls = 0;
+    uint32_t DepthBiasCalls = 0;
+    uint32_t DepthClampCalls = 0;
+    uint32_t DepthTestCalls = 0;
+    uint32_t DepthWriteCalls = 0;
+    uint32_t DepthCompareCalls = 0;
+    uint32_t TopologyCalls = 0;
+    GameEngine::Rendering::CullModeFlags LastCullMode = GameEngine::Rendering::CullModeFlagBits::Back;
+    FrontFace LastFrontFace = FrontFace::CounterClockwise;
+    bool LastDepthBiasEnable = false;
+    bool LastDepthClampEnable = false;
+    PrimitiveTopology LastTopology = PrimitiveTopology::TriangleList;
+
+    void Begin() override {}
+    void End() override {}
+    void SetPipeline(GameEngine::Rendering::PipelineHandle) override { ++PipelineBinds; }
+    void SetVertexBuffer(GameEngine::Rendering::BufferHandle, uint32_t) override {}
+    void SetIndexBuffer(GameEngine::Rendering::BufferHandle, GameEngine::Rendering::IndexType) override {}
+    void SetConstants(uint32_t, size_t, const void*) override {}
+    void SetConstants(uint32_t, uint32_t, size_t, const void*) override {}
+    bool SetPushConstantsByName(const char*, const void*, size_t, uint32_t) override { return false; }
+    bool SetPushConstantsById(uint32_t, const void*, size_t, uint32_t) override { return false; }
+    void BindDescriptorSet(uint32_t, GameEngine::Rendering::DescriptorSetHandle,
+                           GameEngine::Rendering::PipelineHandle) override {}
+    void Draw(uint32_t, uint32_t) override {}
+    void Draw(uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    void DrawIndexed(uint32_t, uint32_t) override {}
+    void DrawIndexed(uint32_t, uint32_t, uint32_t, int32_t, uint32_t) override {}
+    void DrawMeshTasks(uint32_t) override {}
+    void DrawMeshTasksIndirect(GameEngine::Rendering::BufferHandle, size_t) override {}
+    void DrawIndirect(GameEngine::Rendering::BufferHandle, uint32_t, uint32_t) override {}
+    void DrawIndexedIndirect(GameEngine::Rendering::BufferHandle, uint32_t, uint32_t) override {}
+    void DrawIndexedIndirectCount(GameEngine::Rendering::BufferHandle, GameEngine::Rendering::BufferHandle,
+                                  uint32_t, uint32_t, size_t, size_t) override {}
+    void Dispatch(uint32_t, uint32_t, uint32_t) override {}
+    void DispatchIndirect(GameEngine::Rendering::BufferHandle, size_t) override {}
+    void CopyBuffer(GameEngine::Rendering::BufferHandle, GameEngine::Rendering::BufferHandle,
+                    size_t, size_t, size_t) override {}
+    void CopyTexture(GameEngine::Rendering::TextureHandle, GameEngine::Rendering::TextureHandle) override {}
+    void CopyTextureLayer(GameEngine::Rendering::TextureHandle, uint32_t,
+                          GameEngine::Rendering::TextureHandle, uint32_t) override {}
+    void FillBuffer(GameEngine::Rendering::BufferHandle, size_t, size_t, uint32_t) override {}
+    void CopyTextureToBuffer(GameEngine::Rendering::TextureHandle, GameEngine::Rendering::BufferHandle,
+                             uint32_t, uint32_t, uint32_t, uint32_t, size_t, size_t) override {}
+    void CopyTextureSubresourceToBuffer(GameEngine::Rendering::TextureHandle, uint32_t, uint32_t,
+                                        GameEngine::Rendering::BufferHandle, uint32_t, uint32_t,
+                                        uint32_t, uint32_t, size_t, size_t, uint32_t, size_t) override {}
+    void ClearColorImageSubresource(GameEngine::Rendering::TextureHandle, uint32_t, uint32_t,
+                                    const GameEngine::ColorLinear&) override {}
+    void CopyBufferToTextureSubresource(GameEngine::Rendering::BufferHandle, GameEngine::Rendering::TextureHandle,
+                                        uint32_t, uint32_t, uint32_t, uint32_t, size_t, size_t, uint32_t,
+                                        size_t, uint32_t, uint32_t,
+                                        GameEngine::Rendering::ResourceState) override {}
+    void BlitImageMip(GameEngine::Rendering::TextureHandle, uint32_t, uint32_t, uint32_t) override {}
+    void BeginRenderPass(const GameEngine::Rendering::RenderPassDesc&) override {}
+    void EndRenderPass() override {}
+    void SetViewport(float, float, float, float) override {}
+    void SetScissor(uint32_t, uint32_t, uint32_t, uint32_t) override {}
+    void SetDepthBounds(float, float) override {}
+    void Barrier(const GameEngine::Rendering::ResourceBarrier&) override {}
+    void BarrierBatch(const std::vector<GameEngine::Rendering::ResourceBarrier>&) override {}
+    void BeginEvent(const char*) override {}
+    void EndEvent() override {}
+    void SetMarker(const char*) override {}
+    void GetTextureSize(GameEngine::Rendering::TextureHandle, uint32_t&, uint32_t&) override {}
+
+    void SetCullMode(GameEngine::Rendering::CullModeFlags cullMode) override
+    {
+        ++CullModeCalls;
+        LastCullMode = cullMode;
+    }
+    void SetFrontFace(FrontFace frontFace) override
+    {
+        ++FrontFaceCalls;
+        LastFrontFace = frontFace;
+    }
+    void SetDepthBiasEnable(bool enable) override
+    {
+        ++DepthBiasEnableCalls;
+        LastDepthBiasEnable = enable;
+    }
+    void SetDepthBias(float, float, float) override { ++DepthBiasCalls; }
+    void SetDepthClampEnable(bool enable) override
+    {
+        ++DepthClampCalls;
+        LastDepthClampEnable = enable;
+    }
+    void SetDepthTestEnable(bool) override { ++DepthTestCalls; }
+    void SetDepthWriteEnable(bool) override { ++DepthWriteCalls; }
+    void SetDepthCompareOp(GameEngine::Rendering::CompareOp) override { ++DepthCompareCalls; }
+    void SetPrimitiveTopology(PrimitiveTopology topology) override
+    {
+        ++TopologyCalls;
+        LastTopology = topology;
+    }
+};
+
+TEST(MaterialBinderDynamicRasterTest, EmitsAndDeduplicatesStateAcrossDrawsSharingPipeline)
+{
+    GameEngine::Rendering::DeviceDesc desc{};
+#if defined(__APPLE__)
+    desc.preferredAPI = GameEngine::Rendering::GraphicsAPI::Metal;
+    auto device = GameEngine::Rendering::DeviceFactory::CreateDevice(desc);
+    if (!device || !device->Initialize(desc))
+        device = CreateVulkanDeviceFast();
+#else
+    auto device = CreateVulkanDeviceFast();
+#endif
+    if (!device || !device->GetCapabilities().supportsDynamicRasterState)
+        GTEST_SKIP() << "Device with supportsDynamicRasterState unavailable";
+
+    GameEngine::Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    DynamicRasterRecordingCommandList cmd;
+
+    GameEngine::Engine::Renderer::PassBindingContext pass{};
+    pass.Cmd = &cmd;
+
+    const GameEngine::Rendering::PipelineHandle sharedPipeline(1u, 1u);
+    GameEngine::Engine::Renderer::PreparedDrawBindings drawA{};
+    drawA.Pipeline = sharedPipeline;
+    drawA.RasterState = GameEngine::Engine::Renderer::MakeDynamicRasterState(
+        device->GetCapabilities(), CullModeFlagBits::None, FrontFace::Clockwise, PrimitiveTopology::TriangleStrip,
+        true, -0.001f, -1.0f, true, true, true);
+
+    GameEngine::Engine::Renderer::PreparedDrawBindings drawB = drawA;
+
+    GameEngine::Engine::Renderer::PreparedDrawBindings drawC{};
+    drawC.Pipeline = sharedPipeline;
+    drawC.RasterState = GameEngine::Engine::Renderer::MakeDynamicRasterState(
+        device->GetCapabilities(), CullModeFlagBits::Back, FrontFace::CounterClockwise,
+        PrimitiveTopology::TriangleList, false, 0.0f, 0.0f, false, false, true);
+
+    auto& binder = services.Materials().Binder();
+    EXPECT_EQ(binder.BindPreparedForDraw(pass, drawA), sharedPipeline);
+    EXPECT_EQ(cmd.PipelineBinds, 1u);
+    EXPECT_EQ(cmd.CullModeCalls, 1u);
+    EXPECT_EQ(cmd.LastCullMode, CullModeFlagBits::None);
+    EXPECT_EQ(cmd.FrontFaceCalls, 1u);
+    EXPECT_EQ(cmd.LastFrontFace, FrontFace::Clockwise);
+    EXPECT_EQ(cmd.DepthBiasEnableCalls, 1u);
+    EXPECT_TRUE(cmd.LastDepthBiasEnable);
+    EXPECT_EQ(cmd.DepthBiasCalls, 1u);
+    EXPECT_EQ(cmd.DepthTestCalls, 1u);
+    EXPECT_EQ(cmd.DepthWriteCalls, 1u);
+    EXPECT_EQ(cmd.DepthCompareCalls, 1u);
+    EXPECT_EQ(cmd.TopologyCalls, 1u);
+    EXPECT_EQ(cmd.LastTopology, PrimitiveTopology::TriangleStrip);
+
+    // Identical state on the same pipeline must not re-emit dynamic state calls.
+    EXPECT_EQ(binder.BindPreparedForDraw(pass, drawB), sharedPipeline);
+    EXPECT_EQ(cmd.PipelineBinds, 1u);
+    EXPECT_EQ(cmd.CullModeCalls, 1u);
+    EXPECT_EQ(cmd.FrontFaceCalls, 1u);
+    EXPECT_EQ(cmd.TopologyCalls, 1u);
+
+    // Changed state on the same pipeline must emit the updated rasterizer state without rebinding the pipeline.
+    EXPECT_EQ(binder.BindPreparedForDraw(pass, drawC), sharedPipeline);
+    EXPECT_EQ(cmd.PipelineBinds, 1u);
+    EXPECT_EQ(cmd.CullModeCalls, 2u);
+    EXPECT_EQ(cmd.LastCullMode, CullModeFlagBits::Back);
+    EXPECT_EQ(cmd.FrontFaceCalls, 2u);
+    EXPECT_EQ(cmd.LastFrontFace, FrontFace::CounterClockwise);
+    EXPECT_EQ(cmd.DepthBiasEnableCalls, 2u);
+    EXPECT_FALSE(cmd.LastDepthBiasEnable);
+    EXPECT_EQ(cmd.TopologyCalls, 2u);
+    EXPECT_EQ(cmd.LastTopology, PrimitiveTopology::TriangleList);
+    if (device->GetCapabilities().supportsDynamicDepthClamp)
+    {
+        EXPECT_EQ(cmd.DepthClampCalls, 2u);
+        EXPECT_FALSE(cmd.LastDepthClampEnable);
+    }
+
+    services.Shutdown();
+    device->Shutdown();
 }
 
 } // namespace

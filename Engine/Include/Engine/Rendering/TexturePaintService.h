@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
@@ -7,6 +8,7 @@
 #include "Types/Types.h"
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -176,6 +178,81 @@ private:
     Rendering::ComputePipelineId m_BrushPipe{};
     Rendering::ComputePipelineId m_DilatePipe{};
     bool m_Initialized = false;
+};
+
+struct TexturePaintSessionStatus
+{
+    bool active = false;
+    uint32 width = 0u;
+    uint32 height = 0u;
+    uint32 tileSize = 64u;
+    uint32 undoCount = 0u;
+    uint32 redoCount = 0u;
+    uint32 strokesApplied = 0u;
+    uint32 seamDilationPasses = 0u;
+};
+
+/// RenderServices feature owning an active interactive GPU texture-paint canvas,
+/// stroke execution through RenderGraph, seam dilation, and tiled undo/redo history.
+class TexturePaintFeature final : public IRenderFeature
+{
+public:
+    TexturePaintFeature() = default;
+    ~TexturePaintFeature() override;
+
+    void OnDeviceRebuilt(Rendering::IDevice* device) override;
+
+    bool BeginSession(
+        Rendering::IDevice& device,
+        uint32 width,
+        uint32 height,
+        uint32 tileSize = 64u,
+        uint32 maxHistory = 32u,
+        Mathematics::Vector4 clearColor = {0.0f, 0.0f, 0.0f, 1.0f});
+
+    bool SetMeshProjectionBuffers(
+        std::span<const Mathematics::Vector4> worldPosMask,
+        std::span<const Mathematics::Vector4> worldNormals);
+
+    bool ApplyStroke(
+        Rendering::IDevice& device,
+        const TexturePaintBrushStroke& stroke,
+        TexturePaintTileRect tile = {},
+        uint32 seamDilationIterations = 0u);
+
+    bool Undo();
+    bool Redo();
+    void EndSession();
+
+    TexturePaintSessionStatus GetStatus() const;
+    std::span<const Mathematics::Vector4> GetCanvasTexels() const;
+    Mathematics::Vector4 SampleTexel(uint32 x, uint32 y) const;
+
+private:
+    bool EnsureGpuResources(Rendering::IDevice& device);
+
+    Rendering::IDevice* m_Device = nullptr;
+    TexturePaintPass m_Pass{};
+    std::unique_ptr<Rendering::RenderGraph::RGResourcePool> m_PersistentPool;
+    std::unique_ptr<Rendering::RenderGraph::RGTransientPool> m_TransientPool;
+    std::unique_ptr<Rendering::RenderGraph::RGUploadRing> m_UploadRing;
+
+    bool m_Active = false;
+    uint32 m_Width = 0u;
+    uint32 m_Height = 0u;
+    uint32 m_TileSize = 64u;
+    uint32 m_ActivePingPong = 0u;
+    uint32 m_StrokesApplied = 0u;
+    uint32 m_SeamDilationPasses = 0u;
+    uint64 m_SessionGeneration = 0u;
+    uint64 m_FrameIndex = 0u;
+    bool m_CanvasDirty = true;
+    bool m_GeomDirty = true;
+
+    std::vector<Mathematics::Vector4> m_CpuCanvas;
+    std::vector<Mathematics::Vector4> m_WorldPosMask;
+    std::vector<Mathematics::Vector4> m_WorldNormals;
+    TexturePaintTileUndoStack m_UndoStack{};
 };
 
 } // namespace GameEngine::Engine::Renderer

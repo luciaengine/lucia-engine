@@ -18,7 +18,10 @@
 
 #include "Rendering/Core/Device.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <type_traits>
 #include <vector>
 
 namespace GameEngine::Rendering::RenderGraph
@@ -41,6 +44,7 @@ class RGUploadRing
         BufferHandle Buffer{};
         uint64_t Offset = 0;
         void* Ptr = nullptr;
+        uint64_t DeviceAddress = 0;
         bool Valid() const { return Ptr != nullptr; }
     };
 
@@ -71,6 +75,22 @@ class RGUploadRing
     // frames-in-flight guarantee that makes the slot itself reusable.
     Alloc Allocate(uint64_t size, uint64_t align = 256);
 
+    // Sub-allocates and populates a small GPU-visible struct and returns its
+    // 64-bit buffer device address for push-constant root pointers (0 when BDA
+    // is unsupported or allocation fails).
+    template <typename T>
+    uint64_t AllocateRootArgs(const T& value, uint64_t align = 16)
+    {
+        static_assert(std::is_trivially_copyable_v<T>, "Root args must be trivially copyable");
+        const uint64_t effectiveAlign = std::max<uint64_t>(align, alignof(T));
+        const Alloc a = Allocate(sizeof(T), effectiveAlign);
+        if (!a.Valid() || a.DeviceAddress == 0)
+            return 0;
+        std::memcpy(a.Ptr, &value, sizeof(T));
+        m_Device->FlushMappedRange(a.Buffer, static_cast<size_t>(a.Offset), sizeof(T));
+        return a.DeviceAddress;
+    }
+
     uint32_t CurrentSlot() const { return m_CurSlot; }
     uint64_t SlotCapacity() const { return m_Slots.empty() ? 0 : m_Slots[m_CurSlot].Capacity; }
     uint64_t BytesUsedThisFrame() const { return m_FrameBytes; }
@@ -86,6 +106,7 @@ class RGUploadRing
         uint64_t Capacity = 0;
         uint64_t Offset = 0;
         void* Mapped = nullptr; // persistently-mapped base pointer
+        uint64_t DeviceAddress = 0;
     };
     struct Slot : Block
     {

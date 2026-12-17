@@ -239,7 +239,8 @@ bool BuildsRequestedPipelinesOffThread(const Engine::Renderer::RenderServices& r
 } // namespace
 
 bool RenderPipelineNodeRegistry::Register(const std::string& type, RenderPipelineNodeFactory factory, bool perView,
-                                          RenderPipelineNodeResourceFields resourceFields, bool feedsDepthPrepass)
+                                          RenderPipelineNodeResourceFields resourceFields, bool feedsDepthPrepass,
+                                          bool overridesRequestPipelinesAhead)
 {
     if (type.empty() || !factory)
         return false;
@@ -255,6 +256,7 @@ bool RenderPipelineNodeRegistry::Register(const std::string& type, RenderPipelin
         existing->perView = perView;
         existing->ResourceFields = std::move(resourceFields);
         existing->FeedsDepthPrepass = feedsDepthPrepass;
+        existing->OverridesRequestPipelinesAhead = overridesRequestPipelinesAhead;
         existing->Module = active;
         Logger::Log::Info("[RenderPipeline] Node type '{}' re-registered by module '{}' generation {} "
                           "(reload) — factory replaced in place",
@@ -267,6 +269,7 @@ bool RenderPipelineNodeRegistry::Register(const std::string& type, RenderPipelin
     info.perView = perView;
     info.ResourceFields = std::move(resourceFields);
     info.FeedsDepthPrepass = feedsDepthPrepass;
+    info.OverridesRequestPipelinesAhead = overridesRequestPipelinesAhead;
     info.Module = active;
     m_Types.InsertOrAssign(type, std::move(info));
     return true;
@@ -3781,7 +3784,7 @@ PipelineBufferBindingRG ViewDeclare::ResolveBuffer(std::string_view ref) const
 {
     if (!m_Instance)
         return {};
-    if (auto b = m_Instance->TableBuffer(View.id, ref); b.IsValid())
+    if (auto b = m_Instance->TableBuffer(View.id, ref); b.Buffer.IsValid() || b.Graph.IsValid())
         return b;
     return m_Instance->MaterializeBuffer(Frame, View.id, ref, RenderWidth, RenderHeight);
 }

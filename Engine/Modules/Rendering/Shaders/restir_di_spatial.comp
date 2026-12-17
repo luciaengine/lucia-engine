@@ -1,5 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 
+#include "Includes/world_pos_depth.glsl"
 #include "Includes/restir_di_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -24,6 +26,11 @@ layout(std430, set = 0, binding = 5) buffer OutReservoirBuffer
     RestirReservoir reservoirs[];
 } uOutReservoirs;
 
+layout(set = 0, binding = 6, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
+
 layout(push_constant) uniform RestirSpatialPC
 {
     uint width;
@@ -43,7 +50,10 @@ void main()
         return;
 
     const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
-    const vec4 curWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 curWD = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 curNR = texelFetch(uNormalRoughness, pixel, 0);
     const vec4 curAM = texelFetch(uAlbedoMetallic, pixel, 0);
     const uint lightCount = uLights.header.x;
@@ -57,8 +67,12 @@ void main()
 
     const vec3 curPos = curWD.xyz;
     const vec3 curN = curNR.xyz / nLen;
+    const float curRough = clamp(curNR.w, 0.04, 1.0);
+    const vec3 toCam = uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - curPos;
+    const vec3 curViewDir = (dot(toCam, toCam) > 1e-6) ? normalize(toCam) : curN;
     const vec3 curAlbedo = curAM.rgb;
     const float curMetallic = curAM.a;
+    const bool enableSpec = (pc._pad0 & 1u) != 0u;
 
     uint rng = GE_RestirSeed(uvec2(pixel), pc.frameIndex, 0x9E3779B9u);
     const RestirReservoir center = uInReservoirs.reservoirs[pixelIdx];
@@ -91,7 +105,9 @@ void main()
         if (nPix.x < 0 || nPix.y < 0 || nPix.x >= int(pc.width) || nPix.y >= int(pc.height))
             continue;
 
-        const vec4 nWD = texelFetch(uWorldPosDepth, nPix, 0);
+        const vec4 nWD = GE_FetchWorldPosDepth(
+            uWorldPosDepth, nPix, uvec2(pc.width, pc.height),
+            uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         const vec4 nNR = texelFetch(uNormalRoughness, nPix, 0);
         if (!GE_RestirSurfaceCompatible(curPos, curN, curWD.w, nWD, nNR))
             continue;
@@ -109,7 +125,8 @@ void main()
         if (nr.lightIndex != kRestirInvalidLight && nr.lightIndex < lightCount)
         {
             const RestirLight nLight = uLights.lights[nr.lightIndex];
-            const float pHat = GE_RestirTargetPdf(GE_RestirEvalLight(nLight, curPos, curN, curAlbedo, curMetallic));
+            const float pHat = GE_RestirTargetPdf(
+                GE_RestirEvalLightPbr(nLight, curPos, curN, curViewDir, curAlbedo, curMetallic, curRough, enableSpec));
             const float wNeighbor = pHat * nr.unbiasedWeightW * float(nr.sampleCountM);
             GE_RestirUpdate(comb, nr.lightIndex,
                             vec3(nr.samplePosX, nr.samplePosY, nr.samplePosZ),
@@ -131,14 +148,20 @@ void main()
     for (uint j = 0u; j < acceptedCount; ++j)
     {
         const ivec2 cPix = acceptedCoords[j];
-        const vec4 cWD = texelFetch(uWorldPosDepth, cPix, 0);
+        const vec4 cWD = GE_FetchWorldPosDepth(
+            uWorldPosDepth, cPix, uvec2(pc.width, pc.height),
+            uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         const vec4 cNR = texelFetch(uNormalRoughness, cPix, 0);
         const vec4 cAM = texelFetch(uAlbedoMetallic, cPix, 0);
         const float cNLen = length(cNR.xyz);
         if (cWD.w <= 0.0 || cNLen < 0.1)
             continue;
+        const vec3 cN = cNR.xyz / cNLen;
+        const float cRough = clamp(cNR.w, 0.04, 1.0);
+        const vec3 cToCam = uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - cWD.xyz;
+        const vec3 cViewDir = (dot(cToCam, cToCam) > 1e-6) ? normalize(cToCam) : cN;
         const float pHatJ = GE_RestirTargetPdf(
-            GE_RestirEvalLight(winLight, cWD.xyz, cNR.xyz / cNLen, cAM.rgb, cAM.a));
+            GE_RestirEvalLightPbr(winLight, cWD.xyz, cN, cViewDir, cAM.rgb, cAM.a, cRough, enableSpec));
         if (pHatJ > 0.0)
             zDenom += acceptedM[j];
     }

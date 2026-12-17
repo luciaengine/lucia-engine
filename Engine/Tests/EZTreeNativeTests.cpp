@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "AssetDatabase/AssetStore_TextJsonl.h"
+#include "Assets/MeshLODGeometry.h"
 #include "Assets/TextureCook.h"
 #include "Core/Application.h" // ApplicationPaths::GetExecutableDirectory
 #include "Components/Transform.h"
@@ -1349,6 +1350,29 @@ TEST(EZTreeNativeTests, CommittedExampleSpeciesRecipesDiscoverAndLoad)
     EXPECT_TRUE(foundOak);
 }
 
+TEST(EZTreeNativeTests, BuildClusterLODConfigMapsAndClampsRecipeThinning)
+{
+    EZTree::SpeciesRecipeMetadata defaultMeta{};
+    const MeshClusterLODConfig defaultCfg = EZTree::BuildClusterLODConfig(defaultMeta);
+    EXPECT_TRUE(defaultCfg.PreserveThinPieceArea);
+    EXPECT_FLOAT_EQ(defaultCfg.ThinPieceAreaScale, 1.15f);
+
+    EZTree::SpeciesRecipeMetadata disabledMeta{};
+    disabledMeta.clusterLodThinning = false;
+    disabledMeta.clusterLodThinningAreaScale = 2.5f;
+    const MeshClusterLODConfig disabledCfg = EZTree::BuildClusterLODConfig(disabledMeta);
+    EXPECT_FALSE(disabledCfg.PreserveThinPieceArea);
+    EXPECT_FLOAT_EQ(disabledCfg.ThinPieceAreaScale, 2.5f);
+
+    EZTree::SpeciesRecipeMetadata lowMeta{};
+    lowMeta.clusterLodThinningAreaScale = 0.05f;
+    EXPECT_FLOAT_EQ(EZTree::BuildClusterLODConfig(lowMeta).ThinPieceAreaScale, 0.25f);
+
+    EZTree::SpeciesRecipeMetadata highMeta{};
+    highMeta.clusterLodThinningAreaScale = 10.0f;
+    EXPECT_FLOAT_EQ(EZTree::BuildClusterLODConfig(highMeta).ThinPieceAreaScale, 4.0f);
+}
+
 TEST(EZTreeShaderContract, WindModifierFastPathsZeroWeatherVolumes)
 {
     const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
@@ -1381,4 +1405,57 @@ TEST(EZTreeShaderContract, LeavesFastPathSkipsStochasticCoverageWhenBaked)
     EXPECT_LT(bakedOpacityPos, elsePos);
     EXPECT_LT(elsePos, stochasticPos);
     EXPECT_NE(leaves.find("boundShape ? GE_EZTreeLeafAlpha(albedo) : leafAlpha"), std::string::npos);
+}
+
+TEST(EZTreeShaderContract, WindModifierFastPathsSingleGlobalOverrideVolume)
+{
+    const std::filesystem::path repoRoot{GE_RENDERER_REPO_ROOT};
+    const std::string wind =
+        ReadShaderSourceFile(repoRoot / "Packages/eztree/Assets/Shaders/VertexModifiers/ez_tree_wind.glsl");
+    ASSERT_FALSE(wind.empty());
+    const size_t globalFastPos = wind.find("GE_WEATHER_LIGHT.uWeatherWindCount.x < 1.5");
+    const size_t resolvePos = wind.find("GE_ResolveWeatherWind");
+    ASSERT_NE(globalFastPos, std::string::npos);
+    ASSERT_NE(resolvePos, std::string::npos);
+    EXPECT_LT(globalFastPos, resolvePos);
+    EXPECT_NE(wind.find("GE_WEATHER_LIGHT.uWeatherWind[5].w >= 0.5"), std::string::npos);
+}
+
+TEST(EZTreeNativeTests, GeneratedBranchesAndLeavesProvideValidIndexOnlyMidRangeLods)
+{
+    EZTree::TreeOptions doubleOptions = EZTree::MakeDefaultOptions();
+    std::string error;
+    ASSERT_TRUE(EZTree::LoadPreset("oak_small", doubleOptions, &error)) << error;
+    doubleOptions.leaves.billboard = EZTree::BillboardMode::Double;
+
+    EZTree::Generator generator;
+    const EZTree::GeneratedTree tree = generator.Generate(doubleOptions);
+    for (const Mesh* part : {&tree.branches, &tree.leaves})
+    {
+        EXPECT_TRUE(part->AuthoredLODs);
+        EXPECT_TRUE(part->ExtraLODVertices.empty());
+        ASSERT_EQ(part->LODCount(), 3u);
+        ASSERT_EQ(part->ExtraLODCoverage.size(), 2u);
+        EXPECT_GT(part->ExtraLODCoverage[0], part->ExtraLODCoverage[1]);
+        EXPECT_GT(part->ExtraLODCoverage[1], 0.0f);
+        EXPECT_GT(part->LODIndices(0).size(), part->LODIndices(1).size());
+        EXPECT_GT(part->LODIndices(1).size(), part->LODIndices(2).size());
+        EXPECT_GT(part->LODIndices(2).size(), 0u);
+        const MeshLODGeometry geometry = ResolveMeshLODGeometry(*part);
+        EXPECT_EQ(geometry.Issue, MeshLODGeometryIssue::None);
+        EXPECT_EQ(geometry.LevelCount, 3u);
+    }
+    EXPECT_EQ(tree.leaves.LODIndices(1).size(), tree.leaves.LODIndices(0).size() / 2u);
+
+    EZTree::TreeOptions singleOptions = doubleOptions;
+    singleOptions.leaves.billboard = EZTree::BillboardMode::Single;
+    const EZTree::GeneratedTree singleTree = generator.Generate(singleOptions);
+    EXPECT_TRUE(singleTree.leaves.AuthoredLODs);
+    ASSERT_EQ(singleTree.leaves.LODCount(), 3u);
+    EXPECT_GT(singleTree.leaves.LODIndices(0).size(), singleTree.leaves.LODIndices(1).size());
+    EXPECT_GT(singleTree.leaves.LODIndices(1).size(), singleTree.leaves.LODIndices(2).size());
+    EXPECT_GT(singleTree.leaves.LODIndices(2).size(), 0u);
+    const MeshLODGeometry singleGeometry = ResolveMeshLODGeometry(singleTree.leaves);
+    EXPECT_EQ(singleGeometry.Issue, MeshLODGeometryIssue::None);
+    EXPECT_EQ(singleGeometry.LevelCount, 3u);
 }

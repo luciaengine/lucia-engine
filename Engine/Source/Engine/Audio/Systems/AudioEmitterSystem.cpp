@@ -1,5 +1,6 @@
 #include "ECSModules/Audio/Systems/AudioEmitterSystem.h"
 
+#include "Audio/AcousticScene.h"
 #include "Audio/AudioSystem.h"
 #include "AssetCore/GUID.h"
 #include "Components/Audio/AudioEmitter.h"
@@ -8,6 +9,8 @@
 #include "ECS/Entity.h"
 #include "ECS/SwapGenerationGuard.h"
 #include "ECS/World.h"
+#include "Engine/Audio/AcousticWorldService.h"
+#include "Engine/Audio/PhysicsAudioBridge.h"
 #include "Types/FlatMap.h"
 
 #include <cmath>
@@ -32,6 +35,7 @@ struct RuntimeEmitter
     // The component's volume and pitch as last handed to the voice.
     float32 volumeHanded = 1.0f;
     float32 pitchHanded = 1.0f;
+    float32 lowPassCutoffHanded = 20000.0f;
     // Set by a teardown loop and read by the one EraseIf pass that follows that loop.
     bool erasePending = false;
 };
@@ -261,8 +265,30 @@ void AudioEmitterSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 
                const bool spatialize = emitter.spatialized && (wt != nullptr);
 
+               float32 effectiveVolume = emitter.volume;
+               float32 targetLowPassHz = 20000.0f;
+               if (spatialize)
+               {
+                   if (const AcousticScene* acousticScene = AcousticWorldService::FindAcousticScene(world);
+                       acousticScene && acousticScene->TriangleCount() > 0u)
+                   {
+                       const Mathematics::WorldPosition wp = wt->GetPosition();
+                       const Mathematics::WorldPosition lp = m_Audio->GetListenerPosition(0u);
+                       const Mathematics::Vector3 srcPos{static_cast<float32>(wp.X),
+                                                         static_cast<float32>(wp.Y),
+                                                         static_cast<float32>(wp.Z)};
+                       const Mathematics::Vector3 lstPos{static_cast<float32>(lp.X),
+                                                         static_cast<float32>(lp.Y),
+                                                         static_cast<float32>(lp.Z)};
+                       const AcousticEmitterAttenuation atten =
+                           PhysicsAudioBridge::ComputeAcousticAttenuation(*acousticScene, srcPos, lstPos);
+                       effectiveVolume = emitter.volume * atten.DirectGain;
+                       targetLowPassHz = atten.LowPassCutoffHz;
+                   }
+               }
+
                Audio::PlayOptions opts{};
-               opts.volume = emitter.volume;
+               opts.volume = effectiveVolume;
                opts.pitch = emitter.pitch;
                opts.loop = emitter.loop;
                opts.spatialized = spatialize;
@@ -288,25 +314,30 @@ void AudioEmitterSystem::Update(ECS::World& world, float32 /*deltaTime*/)
                        rt.started = true;
                        rt.busUsedAtStart = emitter.bus;
                        rt.falloffApplied = opts.falloff;
-                       rt.volumeHanded = emitter.volume;
+                       rt.volumeHanded = effectiveVolume;
                        rt.pitchHanded = emitter.pitch;
+                       m_Audio->SetLowPassCutoffHz(rt.voice, targetLowPassHz);
+                       rt.lowPassCutoffHanded = targetLowPassHz;
                    }
                }
 
-               // Volume, pitch and a spatialized voice's distance falloff follow the
-               // component for the life of the voice: a changed value is handed to it
-               // once, whatever the voice makes of it.
+               // Volume, pitch, occlusion LPF, and falloff follow the component/scene for the life of the voice.
                if (rt.voice.IsValid())
                {
-                   if (!SameValue(emitter.volume, rt.volumeHanded))
+                   if (!SameValue(effectiveVolume, rt.volumeHanded))
                    {
-                       m_Audio->SetVolume(rt.voice, emitter.volume);
-                       rt.volumeHanded = emitter.volume;
+                       m_Audio->SetVolume(rt.voice, effectiveVolume);
+                       rt.volumeHanded = effectiveVolume;
                    }
                    if (!SameValue(emitter.pitch, rt.pitchHanded))
                    {
                        m_Audio->SetPitch(rt.voice, emitter.pitch);
                        rt.pitchHanded = emitter.pitch;
+                   }
+                   if (std::fabs(targetLowPassHz - rt.lowPassCutoffHanded) > 25.0f)
+                   {
+                       m_Audio->SetLowPassCutoffHz(rt.voice, targetLowPassHz);
+                       rt.lowPassCutoffHanded = targetLowPassHz;
                    }
                    if (spatialize && opts.falloff != rt.falloffApplied)
                    {

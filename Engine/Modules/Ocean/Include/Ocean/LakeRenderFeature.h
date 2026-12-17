@@ -3,8 +3,11 @@
 #include "Components/Rendering/Lake.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Engine/Rendering/SceneColorGrab.h"
+#include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
+#include "Mathematics/WorldPosition.h"
+#include "Ocean/LakeSimulationMath.h"
 #include "Ocean/OceanPlanarReflection.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Handle.h"
@@ -35,6 +38,8 @@ struct LakeSnapshot
     Mathematics::Vector3 Center{0.0f, 0.0f, 0.0f};
     float YawRadians = 0.0f;
     Mathematics::Vector2 ScaledHalfExtents{40.0f, 30.0f};
+    Mathematics::Vector2 LocalBoundsCenterXZ{0.0f, 0.0f};
+    std::vector<Mathematics::Vector2> SplinePolygonLocalXZ;
     Components::LakeSurface Surface{};
 };
 
@@ -64,8 +69,26 @@ struct alignas(16) LakeParamsGPU
     Mathematics::Vector4 SkyZenith{0.16f, 0.29f, 0.48f, 1.0f};
     Mathematics::Vector4 WhirlpoolPose{0.0f, 0.0f, 2.5f, 1.8f};
     Mathematics::Vector4 WhirlpoolCtrl{0.0f, 1.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 RippleBoundsXZ{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 RippleParams{0.0f, 1.0f, 2.0f, 0.0f};
+    Mathematics::Vector4 PolygonInfo{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 PolygonPts[kMaxLakeSplinePolygonPoints / 2u]{};
 };
-static_assert(sizeof(LakeParamsGPU) == 15u * 16u, "LakeParamsGPU must match std140 LakeParams block");
+static_assert(sizeof(LakeParamsGPU) == 34u * 16u, "LakeParamsGPU must match std140 LakeParams block");
+
+struct alignas(16) LakeUnderwaterParamsGPU
+{
+    Mathematics::Matrix4x4 InvViewProj{};
+    Mathematics::Vector4 CameraPos{0.0f, 0.0f, 0.0f, 0.0f};          // xyz = camPosRel, w = timeSeconds
+    Mathematics::Vector4 SurfaceMeta{0.0f, 1.0f, 0.0f, 0.035f};      // x = waterRelY, y = clarity, z = depth, w = meniscusWidth
+    Mathematics::Vector4 AbsorptionRefr{0.298f, 0.058f, 0.044f, 1.0f};
+    Mathematics::Vector4 DeepTint{0.004f, 0.035f, 0.042f, 1.0f};     // rgb = deep scatter, w = windSpeed
+    Mathematics::Vector4 ShallowTint{0.020f, 0.110f, 0.120f, 1.0f};  // rgb = shallow inscatter, w = causticsStrength
+    Mathematics::Vector4 SunDir{0.45f, 0.65f, 0.60f, 0.436f};        // xyz = sun dir, w = windRad
+    Mathematics::Vector4 SunColor{1.0f, 0.96f, 0.90f, 1.0f};
+};
+static_assert(sizeof(LakeUnderwaterParamsGPU) == 11u * 16u,
+              "LakeUnderwaterParamsGPU must match std140 LakeUnderwaterParams block");
 
 /// Independent Sierra Water alpine lake render feature.
 /// Renders bounded alpine lakes alongside (or completely without) OceanSurface, with
@@ -81,6 +104,8 @@ public:
     void ClearWorld(uint64_t worldId);
     bool HasLakesInWorld(uint64_t worldId) const;
     bool IsPlanarReflectionView(::GameEngine::Rendering::ViewId viewId) const;
+    bool SampleSurface(uint64_t worldId, const Mathematics::WorldPosition& point,
+                       LakeSurfaceSample& outSample) const;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
 
@@ -108,6 +133,7 @@ private:
     };
 
     bool EnsureRenderPipeline(Rendering::IDevice& device);
+    bool EnsureUnderwaterPipeline(Rendering::IDevice& device);
     void EnsureAtlasMipData();
     bool DeclareSharedTexturesRG(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
                                  Rendering::RenderGraph::RGTexture& outAtlas,
@@ -116,9 +142,11 @@ private:
     Engine::Renderer::RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;
     FlatMap<uint64_t, WorldLakes> m_Worlds;
+    FlatMap<::GameEngine::Rendering::ViewId, float> m_ViewPlanarY;
 
     OceanPlanarReflection m_PlanarReflection{"Lake"};
     Engine::Renderer::SceneColorGrab m_SceneGrab{"LakeSceneGrab"};
+    Engine::Renderer::SceneColorGrab m_UnderwaterGrab{"LakeUnderwaterGrab"};
 
     std::vector<std::vector<uint8_t>> m_AtlasMips;
     Rendering::TextureHandle m_LastAtlasHandle{};
@@ -131,6 +159,11 @@ private:
     Rendering::DescriptorSetDesc m_LakeSet0Desc{};
     bool m_PipelineAttempted = false;
     bool m_PipelineReady = false;
+
+    Rendering::GraphicsPipelineId m_UnderwaterPipelineId{};
+    Rendering::DescriptorSetDesc m_UnderwaterSet0Desc{};
+    bool m_UnderwaterPipelineAttempted = false;
+    bool m_UnderwaterPipelineReady = false;
 };
 
 } // namespace GameEngine::Ocean

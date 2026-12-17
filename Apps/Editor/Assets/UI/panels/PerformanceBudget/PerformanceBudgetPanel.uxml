@@ -7,15 +7,23 @@
   <UIElement id="PerfBudgetSummaryCard" class="perf-budget-summary-card">
     <Label id="PerfBudgetPlatformSummary" class="perf-budget-platform-summary" />
     <UIElement class="perf-budget-resolution-row">
+      <Label class="perf-budget-resolution-label" text="Source" />
+      <Dropdown id="PerfBudgetScopeDropdown" class="perf-budget-resolution-dropdown" />
+    </UIElement>
+    <UIElement class="perf-budget-resolution-row">
       <Label class="perf-budget-resolution-label" text="Resolution" />
       <Dropdown id="PerfBudgetResolutionDropdown" class="perf-budget-resolution-dropdown" />
+    </UIElement>
+    <UIElement class="perf-budget-resolution-row">
+      <Label class="perf-budget-resolution-label" text="Upscaling" />
+      <Dropdown id="PerfBudgetUpscalingDropdown" class="perf-budget-resolution-dropdown" />
     </UIElement>
     <Label id="PerfBudgetTimingSummary" class="perf-budget-timing-summary" />
     <UIElement class="perf-budget-summary-likelihood-row">
       <ProgressBar id="PerfBudgetPanelLikelihoodBar" class="perf-budget-panel-likelihood-bar" />
       <Label id="PerfBudgetPanelLikelihoodValue" class="perf-budget-panel-likelihood-value" text="--%" />
     </UIElement>
-    <Label class="perf-budget-disclaimer" text="Estimate based on scene complexity and live engine metrics." />
+    <Label id="PerfBudgetDisclaimer" class="perf-budget-disclaimer" text="Estimate based on scene complexity and live engine metrics." />
   </UIElement>
 
   <ScrollView id="PerfBudgetScroll" class="perf-budget-scroll" />

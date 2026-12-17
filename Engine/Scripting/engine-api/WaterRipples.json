@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "name": "WaterRipples",
+  "hash": "0xe5b1552b291feee8",
+  "constants": [],
+  "enums": [],
+  "events": [],
+  "functions": [
+    {
+      "id": "WaterRipples.HasPools",
+      "name": "HasPools",
+      "cpp": "GameEngine::Ocean::Script::HasPools",
+      "header": "Ocean/WaterRipplesScriptApi.h",
+      "line": 29,
+      "doc": "Returns true when `world` has at least one active simulated WaterRipplePool.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    },
+    {
+      "id": "WaterRipples.InjectSplash",
+      "name": "InjectSplash",
+      "cpp": "GameEngine::Ocean::Script::InjectSplash",
+      "header": "Ocean/WaterRipplesScriptApi.h",
+      "line": 20,
+      "doc": "Injects a circular splash impulse at `position` into any active WaterRipplePool whose horizontal bounds and vertical interaction height band cover the point. Returns true if a pool was perturbed.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "position",
+          "kind": "WorldPosition"
+        },
+        {
+          "name": "radiusMeters",
+          "kind": "Float"
+        },
+        {
+          "name": "strength",
+          "kind": "Float"
+        }
+      ]
+    },
+    {
+      "id": "WaterRipples.SampleHeight",
+      "name": "SampleHeight",
+      "cpp": "GameEngine::Ocean::Script::SampleHeight",
+      "header": "Ocean/WaterRipplesScriptApi.h",
+      "line": 25,
+      "doc": "Samples the combined shallow-water ripple height displacement in meters at `position` across any matching WaterRipplePool in `world`. Returns 0 outside active pools.",
+      "thread": "engine",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Float"
+      },
+      "params": [
+        {
+          "name": "position",
+          "kind": "WorldPosition"
+        }
+      ]
+    }
+  ],
+  "handles": [],
+  "records": []
+}

@@ -91,6 +91,16 @@ bool RenderTargetTextures::IsCube(RenderTargetTextureHandle handle) const
     return IsAlive(handle) && Resolve(handle).Desc.Cube;
 }
 
+Rendering::TextureFormat RenderTargetTextures::Format(RenderTargetTextureHandle handle) const
+{
+    return IsAlive(handle) ? Resolve(handle).Desc.Format : Rendering::TextureFormat::Unknown;
+}
+
+bool RenderTargetTextures::HasMipmaps(RenderTargetTextureHandle handle) const
+{
+    return IsAlive(handle) && Resolve(handle).Desc.Mipmaps;
+}
+
 void RenderTargetTextures::Resize(RenderTargetTextureHandle handle, uint32 width, uint32 height)
 {
     assert(width > 0 && height > 0 && "RenderTargetTextures::Resize: the size must be non-zero");

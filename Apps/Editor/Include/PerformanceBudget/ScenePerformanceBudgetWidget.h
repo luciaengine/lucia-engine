@@ -43,6 +43,7 @@ private:
     UIElement::WeakRef<ProgressBar> m_LikelihoodBar;
     UIElement::WeakRef<Label> m_LikelihoodLabel;
     UIElement::WeakRef<Button> m_WarningButton;
+    UIElement::WeakRef<Button> m_OpenPanelButton;
 
     EventSubscription m_StateSubscription;
     UIManagerRef m_RefreshManager;

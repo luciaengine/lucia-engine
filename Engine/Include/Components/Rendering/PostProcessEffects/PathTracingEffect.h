@@ -21,6 +21,8 @@ struct PathTracingEffect {
     static constexpr float32 kRadianceClampMax = 256.0f;
     static constexpr float32 kInteractiveScaleMin = 0.5f;
     static constexpr float32 kInteractiveScaleMax = 1.0f;
+    static constexpr float32 kInternalScaleMin = 0.5f;
+    static constexpr float32 kInternalScaleMax = 1.0f;
 
     bool    Enabled                    {false};
     static constexpr bool KeepsOwnEnabledField = true;
@@ -34,10 +36,13 @@ struct PathTracingEffect {
     float32 RadianceClamp              {32.0f};
     bool    AdaptiveResolution         {true};
     float32 InteractiveResolutionScale {0.65f};
+    float32 InternalResolutionScale    {1.0f};
+    bool    TemporalUpscale            {true};
     bool    RadianceCache              {true};
     bool    RestirGi                   {true};
     bool    CheckerboardTracing        {false};
     bool    HybridGBufferPrimary       {true};
+    bool    WavefrontSorting           {true};
 };
 
 } // namespace Components

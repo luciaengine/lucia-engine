@@ -3,6 +3,7 @@
 
 #include "ECSModules/Audio/Systems/AudioEmitterSystem.h"
 #include "ECSModules/Audio/Systems/AudioListenerSystem.h"
+#include "ECSModules/Audio/Systems/PhysicsAudioSystem.h"
 
 namespace GameEngine { namespace Engine::Audio {
 using namespace ::GameEngine::Audio;
@@ -13,10 +14,13 @@ void AddAudioSystemsToSchedule(ECS::SystemScheduleBuilder& schedule, Audio::Audi
 
     constexpr const char* kListener = "AudioListener";
     constexpr const char* kEmitter = "AudioEmitter";
+    constexpr const char* kPhysicsAudio = "PhysicsAudio";
 
     // Listener first so doppler and relative motion can be computed consistently.
     schedule.Add<AudioListenerSystem>(kListener, SystemPhase::Late, 0, {}, audioSystem);
     schedule.Add<AudioEmitterSystem>(kEmitter, SystemPhase::Late, 1, {kListener}, audioSystem);
+    schedule.Add<PhysicsAudioSystem>(kPhysicsAudio, SystemPhase::Late, 2,
+                                     {kListener, OptionalDependency("PhysicsWriteback")}, audioSystem);
 }
 
 } } // namespace GameEngine::Engine::Audio

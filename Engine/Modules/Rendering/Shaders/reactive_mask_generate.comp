@@ -1,0 +1,57 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uCurrentColor;
+layout(set = 0, binding = 1) uniform sampler2D uOpaqueColor;
+layout(set = 0, binding = 2) uniform sampler2D uMotionVectors;
+layout(set = 0, binding = 3) uniform sampler2D uDepth;
+layout(set = 0, binding = 4, r8) uniform writeonly image2D oReactiveMask;
+
+layout(push_constant) uniform ReactiveMaskPC
+{
+    uvec2 screenSize;
+    float motionScale;
+    float transWeight;
+    float emissiveThreshold;
+    float emissiveScale;
+    uint hasOpaque;
+    uint hasMotion;
+} pc;
+
+void main()
+{
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= int(pc.screenSize.x) || px.y >= int(pc.screenSize.y))
+        return;
+
+    const vec3 cur = max(texelFetch(uCurrentColor, px, 0).rgb, vec3(0.0));
+    const float curLuma = dot(cur, vec3(0.2126, 0.7152, 0.0722));
+
+    float transSignal = 0.0;
+    if (pc.hasOpaque != 0u)
+    {
+        const vec3 opq = max(texelFetch(uOpaqueColor, px, 0).rgb, vec3(0.0));
+        const float opqLuma = dot(opq, vec3(0.2126, 0.7152, 0.0722));
+        transSignal = clamp(length(cur - opq) / (1.0 + opqLuma) * pc.transWeight, 0.0, 0.95);
+    }
+
+    const float emissiveSignal = clamp((curLuma - pc.emissiveThreshold) * pc.emissiveScale, 0.0, 0.85);
+
+    float motionSignal = 0.0;
+    if (pc.hasMotion != 0u)
+    {
+        const vec2 mv = texelFetch(uMotionVectors, px, 0).xy;
+        if (abs(mv.x) < 10.0 && abs(mv.y) < 10.0)
+        {
+            const float pxSpeed = length(mv * vec2(pc.screenSize));
+            motionSignal = clamp((pxSpeed - 1.5) * pc.motionScale, 0.0, 0.75);
+        }
+    }
+
+    const float depthSample = texelFetch(uDepth, px, 0).r;
+    const float reactive = (depthSample >= 0.0)
+        ? clamp(max(max(transSignal, emissiveSignal), motionSignal), 0.0, 1.0)
+        : 0.0;
+    imageStore(oReactiveMask, px, vec4(reactive, 0.0, 0.0, 0.0));
+}

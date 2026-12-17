@@ -85,36 +85,44 @@ void main()
 {
     uint swCount = min(state.swCount, state.visibleCapacity);
     uint item = gl_WorkGroupID.x;
-    if (item >= swCount)
-        return;
-
-    ClusterLODVisibleClusterGPU entry = visible[item];
-    ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
-    ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
+    bool validItem = (item < swCount);
 
     vec2 viewport = max(uView.viewportAndError.xy, vec2(1.0));
     uint width = uint(viewport.x);
     uint height = uint(viewport.y);
     uint pixelCount = width * height;
 
-    uint vertOffset = cluster.geomRange.x;
-    uint vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
-    for (uint v = gl_LocalInvocationIndex; v < vertCount; v += 128u)
+    ClusterLODVisibleClusterGPU entry;
+    ClusterLODInstanceGPU inst;
+    ClusterLODClusterGPU cluster;
+    uint vertCount = 0u;
+    if (validItem)
     {
-        vec3 posObj = vertices[vertOffset + v].posU.xyz;
-        vec3 posWS = (inst.modelMatrix * vec4(posObj, 1.0)).xyz;
-        vec4 clip = uView.viewProj * vec4(posWS, 1.0);
-        if (clip.w <= 1.0e-5)
+        entry = visible[item];
+        inst = instances[entry.instanceIndex];
+        cluster = clusters[entry.clusterIndex];
+
+        uint vertOffset = cluster.geomRange.x;
+        vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
+        for (uint v = gl_LocalInvocationIndex; v < vertCount; v += 128u)
         {
-            sScreen[v] = vec4(0.0, 0.0, 0.0, -1.0);
-        }
-        else
-        {
-            vec3 ndc = clip.xyz / clip.w;
-            sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
+            vec3 posObj = vertices[vertOffset + v].posU.xyz;
+            vec3 posWS = (inst.modelMatrix * vec4(posObj, 1.0)).xyz;
+            vec4 clip = uView.viewProj * vec4(posWS, 1.0);
+            if (clip.w <= 1.0e-5)
+            {
+                sScreen[v] = vec4(0.0, 0.0, 0.0, -1.0);
+            }
+            else
+            {
+                vec3 ndc = clip.xyz / clip.w;
+                sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
+            }
         }
     }
     barrier();
+    if (!validItem)
+        return;
 
     uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
     uint lane = gl_LocalInvocationIndex;

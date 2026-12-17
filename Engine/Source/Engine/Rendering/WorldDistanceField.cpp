@@ -454,4 +454,187 @@ bool WorldDistanceFieldPass::DeclareSunFarShadow(RenderGraph::RGFrame& frame,
     return pass.IsValid();
 }
 
+namespace
+{
+RenderGraph::RGTexture CreateFallbackNormalTex(RenderGraph::RGFrame& frame, uint32_t viewId)
+{
+    const auto upload = frame.AllocUpload(sizeof(Mathematics::Vector4), 16u);
+    if (!upload.Valid())
+        return {};
+    const Mathematics::Vector4 upNormal{0.0f, 1.0f, 0.0f, 0.0f};
+    std::memcpy(upload.Ptr, &upNormal, sizeof(upNormal));
+
+    TextureDesc td{};
+    td.width = 1u;
+    td.height = 1u;
+    td.mipLevels = 1u;
+    td.arrayLayers = 1u;
+    td.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    td.debugName = "WorldDF.FallbackNormal";
+    const RenderGraph::RGTexture tex =
+        frame.CreateTexture(("WorldDF.FallbackNormal." + std::to_string(viewId)).c_str(), td);
+    if (!tex.IsValid())
+        return {};
+
+    frame.AddPass(
+        "WorldDF.FallbackNormalUpload", PassPhase::kEarlySetup,
+        [tex](RenderGraph::RGPassBuilder& p) { p.Write(tex, RenderGraph::RGTextureWrite::CopyDst); },
+        [upload, tex](RenderGraph::RGContext& ctx)
+        {
+            if (ctx.Cmd)
+                ctx.Cmd->CopyBufferToTextureSubresource(upload.Buffer, ctx.GetTexture(tex), 0u, 0u, 1u, 1u,
+                                                       upload.Offset, sizeof(Mathematics::Vector4), 1u, 0u, 0u, 0u,
+                                                       ResourceState::CopyDest);
+        });
+    return tex;
+}
+} // namespace
+
+WorldDistanceFieldFeature::~WorldDistanceFieldFeature()
+{
+    Shutdown();
+}
+
+void WorldDistanceFieldFeature::Shutdown()
+{
+    m_Pass.Shutdown();
+    m_Device = nullptr;
+}
+
+void WorldDistanceFieldFeature::OnDeviceRebuilt(IDevice* device)
+{
+    m_Pass.Shutdown();
+    m_Device = device;
+}
+
+void WorldDistanceFieldFeature::SetWorldPrimitives(const uint64_t worldId,
+                                                 std::vector<WdfPrimitiveGPU> primitives,
+                                                 const WorldDistanceFieldConfig& config)
+{
+    WorldEntry entry{};
+    entry.config = config;
+    entry.config.resolution = std::clamp(config.resolution, 8u, 128u);
+    entry.config.cascadeCount = std::clamp(config.cascadeCount, 1u, kWdfMaxCascades);
+    entry.primitives = std::move(primitives);
+    m_Worlds.InsertOrAssign(worldId, std::move(entry));
+}
+
+void WorldDistanceFieldFeature::ClearWorld(const uint64_t worldId)
+{
+    m_Worlds.Erase(worldId);
+}
+
+bool WorldDistanceFieldFeature::HasWorldData(const uint64_t worldId) const
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    return entry && !entry->primitives.empty();
+}
+
+bool WorldDistanceFieldFeature::DeclareFrame(RenderGraph::RGFrame& frame,
+                                           IDevice& device,
+                                           const uint64_t worldId,
+                                           const uint32_t viewId,
+                                           const Mathematics::Vector3& focusPos,
+                                           const Mathematics::Matrix4x4& invViewProj,
+                                           const Mathematics::Vector3& sunDir,
+                                           RenderGraph::RGTexture depthTex,
+                                           RenderGraph::RGTexture normalTex,
+                                           const uint32_t width,
+                                           const uint32_t height,
+                                           RenderGraph::RGTexture* outDfao,
+                                           RenderGraph::RGTexture* outFarShadow)
+{
+    const WorldEntry* entry = m_Worlds.Find(worldId);
+    if (!entry || entry->primitives.empty() || !depthTex.IsValid() || width == 0u || height == 0u)
+        return false;
+
+    if (m_Device != &device)
+        OnDeviceRebuilt(&device);
+    if (!m_Pass.IsInitialized() && !m_Pass.Initialize(device))
+        return false;
+
+    const WorldDistanceFieldConfig& cfg = entry->config;
+    const std::vector<WdfCascadeGPU> cascades =
+        ComputeWdfCascades(focusPos, cfg.baseVoxelSize, cfg.resolution, cfg.cascadeCount);
+    if (cascades.empty())
+        return false;
+
+    const size_t casBytes = cascades.size() * sizeof(WdfCascadeGPU);
+    const size_t res = static_cast<size_t>(cfg.resolution);
+    const size_t dfBytes = cascades.size() * res * res * res * sizeof(float);
+
+    BufferDesc casDesc{casBytes,
+                       static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst),
+                       BufferMemoryUsage::DeviceLocal};
+    BufferDesc dfDesc{dfBytes, static_cast<uint32>(BufferUsage::Storage), BufferMemoryUsage::DeviceLocal};
+
+    const std::string casName = "WorldDF.Cascades." + std::to_string(worldId);
+    const std::string dfName = "WorldDF.Buffer." + std::to_string(worldId);
+    const RenderGraph::RGBuffer casRG = frame.CreateBuffer(casName.c_str(), casDesc);
+    const RenderGraph::RGBuffer dfRG = frame.CreateBuffer(dfName.c_str(), dfDesc);
+    if (!casRG.IsValid() || !dfRG.IsValid())
+        return false;
+
+    RenderGraph::RGTexture effectiveNormal = normalTex;
+    if (!effectiveNormal.IsValid())
+        effectiveNormal = CreateFallbackNormalTex(frame, viewId);
+    if (!effectiveNormal.IsValid())
+        return false;
+
+    if (!m_Pass.DeclareUpdate(frame, cascades, entry->primitives, cfg.resolution, cfg.maxDistance, casRG, dfRG))
+        return false;
+
+    TextureDesc outDesc{};
+    outDesc.width = width;
+    outDesc.height = height;
+    outDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    outDesc.usage =
+        static_cast<uint32>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource | TextureUsage::TransferSrc);
+
+    const std::string dfaoName = "WorldDF.DFAO." + std::to_string(viewId);
+    const RenderGraph::RGTexture dfaoRG = frame.CreateTexture(dfaoName.c_str(), outDesc);
+    if (!dfaoRG.IsValid())
+        return false;
+    frame.RequireTransferUsage(dfaoRG, TextureUsage::TransferSrc);
+
+    WdfTraceParamsGPU traceParams{};
+    traceParams.invViewProj = invViewProj;
+    traceParams.originAndMaxDist = Mathematics::Vector4(focusPos.x, focusPos.y, focusPos.z, cfg.traceMaxDistance);
+    traceParams.params = Mathematics::Vector4(static_cast<float>(cfg.resolution),
+                                              static_cast<float>(cascades.size()),
+                                              cfg.maxDistance,
+                                              cfg.coneBias);
+    if (!m_Pass.DeclareDFAO(frame, casRG, dfRG, depthTex, effectiveNormal, traceParams, width, height, dfaoRG))
+        return false;
+    frame.MarkOutput(dfaoRG);
+    if (outDfao)
+        *outDfao = dfaoRG;
+
+    if (cfg.traceSunShadow)
+    {
+        const std::string sunName = "WorldDF.SunShadow." + std::to_string(viewId);
+        const RenderGraph::RGTexture sunRG = frame.CreateTexture(sunName.c_str(), outDesc);
+        if (sunRG.IsValid())
+        {
+            WdfSunShadowParamsGPU sunParams{};
+            sunParams.invViewProj = invViewProj;
+            sunParams.sunDirAndTanAngle = Mathematics::Vector4(sunDir.x, sunDir.y, sunDir.z, cfg.sunTanAngle);
+            sunParams.params = Mathematics::Vector4(static_cast<float>(cfg.resolution),
+                                                    static_cast<float>(cascades.size()),
+                                                    cfg.maxDistance,
+                                                    cfg.traceMaxDistance);
+            if (m_Pass.DeclareSunFarShadow(frame, casRG, dfRG, depthTex, effectiveNormal, sunParams, width, height, sunRG))
+            {
+                frame.MarkOutput(sunRG);
+                if (outFarShadow)
+                    *outFarShadow = sunRG;
+            }
+        }
+    }
+
+    ++m_DispatchedFrameCount;
+    return true;
+}
+
 } // namespace GameEngine::Engine::Renderer

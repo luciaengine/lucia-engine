@@ -26,6 +26,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
@@ -1628,7 +1629,7 @@ void TerrainGrassRenderFeature::DispatchBladeWindForView(Rendering::RenderGraph:
                                                          Engine::Renderer::RenderServices& rs,
                                                          TerrainECS::TerrainRenderFeature& terrainFeature,
                                                          Rendering::ViewId viewId, uint32 frameIndex,
-                                                         float32 timeSeconds)
+                                                         float32 timeSeconds, float32 rainIntensity)
 {
     Rendering::CommandList* cmd = ctx.Cmd;
     Rendering::IDevice* device = ctx.GetDevice();
@@ -1656,6 +1657,7 @@ void TerrainGrassRenderFeature::DispatchBladeWindForView(Rendering::RenderGraph:
 
     GrassWindParamsGPU params{};
     params.TimeSeconds = timeSeconds;
+    params.RainIntensity = Math::Clamp01(rainIntensity);
     m_Device->UpdateBuffer(buffers->WindParamsUBO, 0, sizeof(params), &params);
 
     Rendering::DescriptorSetDesc dsDesc{};

@@ -15,12 +15,14 @@ class SpatiotemporalDenoiserNode final : public IRenderPipelineNode
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void DeclareForView(ViewDeclare& d) override;
+    void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     std::string m_Id;
     std::string m_InputKey = "NoisyRadiance";
+    std::string m_DepthKey;
     std::string m_WorldPosKey = "View.WorldPosDepth";
-    std::string m_NormalRoughnessKey = "View.NormalRoughness";
+    std::string m_NormalRoughnessKey = "View.WorldNormalRoughness";
     std::string m_MotionKey = "View.MotionVectors";
     std::string m_OutputKey = "DenoisedRadiance";
     uint32_t m_AtrousIterations = 3u;

@@ -19,6 +19,10 @@ namespace MarkupECS
 {
 struct MarkupWorldNotes;
 }
+namespace Networking
+{
+class LoopbackPieCluster;
+}
 namespace ECS
 {
 class World;
@@ -198,6 +202,7 @@ class PlayModeManager
     std::unique_ptr<MarkupECS::MarkupWorldNotes> m_EnteredMarkupNotes;
     std::vector<PendingChange> m_PendingChanges;
     ManagedPlayModeCallbacks m_ManagedPlayMode;
+    std::unique_ptr<Networking::LoopbackPieCluster> m_NetworkPieCluster;
 
     std::function<void(PlayModeState)> m_OnStateChanged;
 };

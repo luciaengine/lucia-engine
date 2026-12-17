@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -13,6 +16,10 @@ layout(set = 0, binding = 7) uniform sampler2D uPrevNormalRoughness;
 
 layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D oAccumColor;
 layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D oAccumMoments;
+layout(set = 0, binding = 10, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
 
 layout(push_constant) uniform SvgfTemporalPC
 {
@@ -67,7 +74,10 @@ void main()
         return;
 
     const vec3 noisy = max(texelFetch(uNoisyIn, pixel, 0).rgb, vec3(0.0));
-    const vec4 curWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 curWD = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, pc.screenSize,
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 curNR = texelFetch(uNormalRoughness, pixel, 0);
     const float curNLen = length(curNR.xyz);
 
@@ -116,10 +126,13 @@ void main()
             float wSum = 0.0;
             const ivec2 maxPx = ivec2(pc.screenSize) - ivec2(1);
 
+            const bool usePrevDepth = (uWorldPosUnproj.unproj.prevCameraPosAndFlags.w > 0.5);
             for (int i = 0; i < 4; ++i)
             {
                 const ivec2 q = clamp(basePx + offsets[i], ivec2(0), maxPx);
-                const vec4 prevWD = texelFetch(uPrevWorldPosDepth, q, 0);
+                const vec4 prevWD = GE_FetchWorldPosDepth(
+                    uPrevWorldPosDepth, q, pc.screenSize,
+                    uWorldPosUnproj.unproj.prevInvViewProj, uWorldPosUnproj.unproj.prevCameraPosAndFlags.xyz, usePrevDepth);
                 const vec4 prevNR = texelFetch(uPrevNormalRoughness, q, 0);
                 if (GE_SvgfTapValid(curPos, curN, curZ, prevWD, prevNR))
                 {
@@ -162,7 +175,9 @@ void main()
             for (int dx = -1; dx <= 1; ++dx)
             {
                 const ivec2 q = clamp(pixel + ivec2(dx, dy), ivec2(0), maxPx);
-                const vec4 qWD = texelFetch(uWorldPosDepth, q, 0);
+                const vec4 qWD = GE_FetchWorldPosDepth(
+                    uWorldPosDepth, q, pc.screenSize,
+                    uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
                 const vec4 qNR = texelFetch(uNormalRoughness, q, 0);
                 if (qWD.w > 0.0 && length(qNR.xyz) > 0.1)
                 {

@@ -1,4 +1,5 @@
 #include "TestCameraEye.h"
+#include "HeldPipelineBuilds.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
@@ -687,6 +688,21 @@ TEST_F(OceanSprayPreparationTest, DifferentPoolsAndCapacityDoNotReuseParticleHis
 TEST_F(OceanSprayPreparationTest, ADroplet300KilometersOutMovesAndDrawsAsAtTheOrigin)
 {
     CheckFarFromOrigin();
+}
+TEST_F(OceanSprayPreparationTest, RequestPipelinesAheadPrewarmsSprayPipelinesWithoutBlocking)
+{
+    Testing::HeldPipelineBuilds held(*m_Device, Testing::HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+    PipelineFormatKey drawFormats{};
+    drawFormats.ColorCount = 1u;
+    drawFormats.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+    drawFormats.RasterizationSamples = 1u;
+    m_Ocean->GetSprayGPU().RequestPipelinesAhead(*m_Device, &drawFormats);
+    const size_t scheduled = held.RunAll();
+    const std::set<std::string> warm = Testing::HeldPipelineBuilds::WarmComputePipelineNames(*m_Device);
+    EXPECT_GE(scheduled, 3u);
+    EXPECT_TRUE(warm.contains("Ocean.Spray.Sim"));
+    EXPECT_TRUE(warm.contains("Ocean.Spray.Cull"));
+    EXPECT_EQ(held.TakeBlockingCount(), 0u);
 }
 #if defined(__APPLE__)
 class MetalOceanSprayPreparationTest : public OceanSprayPreparationTest

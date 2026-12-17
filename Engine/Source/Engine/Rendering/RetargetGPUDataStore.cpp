@@ -298,7 +298,7 @@ bool RetargetGPUDataStore::UploadClipData(const std::vector<uint32_t>& words)
     description.size = std::max<size_t>(words.size() * sizeof(uint32_t), 16u);
     description.usage = static_cast<uint32_t>(GameEngine::Rendering::BufferUsage::Storage |
         GameEngine::Rendering::BufferUsage::TransferDst);
-    description.memoryUsage = GameEngine::Rendering::BufferMemoryUsage::Upload;
+    description.memoryUsage = GameEngine::Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
     description.flags = GameEngine::Rendering::BufferCreateFlags::PersistentlyMapped;
     description.persistent = true;
     description.debugName = "RetargetClipBuf";

@@ -49,6 +49,7 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     ~VirtualShadowRenderFeature() override;
 
     void Initialize(Rendering::IDevice* device);
+    void RequestPipelinesAhead();
     bool Configure(const VirtualShadowOptions& options);
     bool IsEnabled() const;
     const VirtualShadowOptions& GetOptions() const { return m_Options; }
@@ -73,6 +74,8 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     /// Returns an invalid texture when the pass cannot run this frame.
     Rendering::RenderGraph::RGTexture DeclareSunMask(Rendering::RenderGraph::RGFrame& frame,
                                                      const VirtualShadowSunMaskRequest& request);
+    Rendering::RenderGraph::RGTexture GetViewSunMask(const Rendering::RenderGraph::RGFrame& frame,
+                                                     Rendering::ViewId view) const;
 
     /// Returns the compute software rasterizer (initializes lazily if device is set).
     VirtualShadowSoftwareRasterizer* EnsureSoftwareRasterizer();

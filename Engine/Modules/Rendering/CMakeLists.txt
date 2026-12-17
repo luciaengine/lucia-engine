@@ -517,6 +517,7 @@ if(GLSLC_EXECUTABLE)
         list(REMOVE_DUPLICATES COMPUTE_SHADERS)
         # Avoid duplicate output rules for shaders compiled via dedicated custom commands.
         list(REMOVE_ITEM FRAGMENT_SHADERS mesh_triangle.frag)
+        list(REMOVE_ITEM FRAGMENT_SHADERS cluster_lod_vis_mesh.frag)
         list(REMOVE_ITEM VERTEX_SHADERS ui_sdf.vert)
         list(REMOVE_ITEM FRAGMENT_SHADERS ui_sdf.frag)
         list(REMOVE_ITEM VERTEX_SHADERS ui_opaque.vert)
@@ -531,14 +532,21 @@ if(GLSLC_EXECUTABLE)
         list(REMOVE_ITEM COMPUTE_SHADERS rt_shadow_mask.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS restir_di_initial_rt.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS restir_di_resolve_rt.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS gi_screen_probes_trace_rt.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS restir_specular_trace_rt.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS cluster_lod_vis_shade_bindless.comp)
         # ddgi_trace_hw.comp and ddgi_classify.comp use GL_EXT_ray_query too —
         # same reason, same treatment. The other DDGI kernels (blend/upload/
         # clear) are plain compute and stay in the generic COMPUTE_SHADERS glob.
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_trace_hw.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS ddgi_classify.comp)
-        # path_trace.comp uses GL_EXT_ray_query + GL_EXT_buffer_reference (needs vulkan1.3/spv1.6).
+        # path_trace*.comp use GL_EXT_ray_query + GL_EXT_buffer_reference (need vulkan1.3/spv1.6).
         list(REMOVE_ITEM COMPUTE_SHADERS path_trace.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_raygen.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_diffuse.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_glossy.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_delta.comp)
+        list(REMOVE_ITEM COMPUTE_SHADERS path_trace_wf_resolve.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS rtao_trace.comp)
         list(REMOVE_ITEM COMPUTE_SHADERS rt_reflections_trace.comp)
 
@@ -753,7 +761,7 @@ if(GLSLC_EXECUTABLE)
             COMMENT "Compiling compute shader (vulkan1.3): rt_shadow_mask.comp")
     endif()
 
-    foreach(_rt_restir_shader IN ITEMS restir_di_initial_rt.comp restir_di_resolve_rt.comp cluster_lod_vis_shade_bindless.comp)
+    foreach(_rt_restir_shader IN ITEMS restir_di_initial_rt.comp restir_di_resolve_rt.comp gi_screen_probes_trace_rt.comp restir_specular_trace_rt.comp cluster_lod_vis_shade_bindless.comp)
         set(_rt_restir_src "")
         foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
             if(EXISTS "${_shader_dir}/${_rt_restir_shader}")
@@ -813,19 +821,26 @@ if(GLSLC_EXECUTABLE)
             COMMENT "Compiling compute shader (vulkan1.3): ddgi_classify.comp")
     endif()
 
-    set(PATH_TRACE_COMP_SRC "")
-    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
-        if(EXISTS "${_shader_dir}/path_trace.comp")
-            set(PATH_TRACE_COMP_SRC "${_shader_dir}/path_trace.comp")
-            break()
+    foreach(_pt_rq_shader IN ITEMS
+            path_trace.comp
+            path_trace_wf_raygen.comp
+            path_trace_wf_diffuse.comp
+            path_trace_wf_glossy.comp
+            path_trace_wf_delta.comp
+            path_trace_wf_resolve.comp)
+        set(_PT_RQ_SRC "")
+        foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+            if(EXISTS "${_shader_dir}/${_pt_rq_shader}")
+                set(_PT_RQ_SRC "${_shader_dir}/${_pt_rq_shader}")
+                break()
+            endif()
+        endforeach()
+        if(_PT_RQ_SRC)
+            ge_compile_shader(VULKAN13
+                OUTPUT ${SHADER_OUTPUT_DIR}/${_pt_rq_shader}.spv SOURCE ${_PT_RQ_SRC}
+                COMMENT "Compiling compute shader (vulkan1.3): ${_pt_rq_shader}")
         endif()
     endforeach()
-    if(PATH_TRACE_COMP_SRC)
-        set(PATH_TRACE_COMP_SPV ${SHADER_OUTPUT_DIR}/path_trace.comp.spv)
-        ge_compile_shader(VULKAN13
-            OUTPUT ${PATH_TRACE_COMP_SPV} SOURCE ${PATH_TRACE_COMP_SRC}
-            COMMENT "Compiling compute shader (vulkan1.3): path_trace.comp")
-    endif()
 
     if(EXISTS "${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp")
         ge_compile_shader(VULKAN13
@@ -887,9 +902,15 @@ if(GLSLC_EXECUTABLE)
                 DEFINES ${defines}
                 COMMENT "Compiling indexed mesh replay forward shader: ${stem}")
         endforeach()
+        foreach(stage task mesh frag)
+            ge_compile_shader(VULKAN13
+                OUTPUT "${SHADER_OUTPUT_DIR}/cluster_lod_vis_mesh.${stage}.spv"
+                SOURCE "${SHADER_SOURCE_DIR}/cluster_lod_vis_mesh.${stage}"
+                DEPENDS "${SHADER_SOURCE_DIR}/Includes/cluster_lod_vis_common.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/cluster_lod_hzb.glsl"
+                COMMENT "Compiling ClusterLOD hardware mesh shader: ${stage}")
+        endforeach()
     endif()
-
-    message(STATUS "✅ Configured automatic GLSL to SPIR-V compilation")
 
 else()
     message(STATUS "ℹ️ Using pre-compiled SPIR-V shaders (glslc not available)")
@@ -1078,7 +1099,9 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalAccelerationStructures.cpp
     Source/Metal/MetalRasterizationRateMap.cpp
     Source/Metal/MetalSpatialUpscaler.cpp
+    Source/Metal/MetalDenoisedUpscaler.cpp
     Source/Metal/MetalTemporalUpscaler.cpp
+    Source/Metal/MetalFrameInterpolator.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountResources.cpp
     Source/Metal/MetalIndirectCommandArena.cpp
     Source/Metal/MetalIndirectCount/MetalIndirectCountEncoder.cpp
@@ -1589,6 +1612,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(decal_projector fullscreen_noinput.vert decal_projector.frag)
     _ge_add_shaderpkg_graphics(water_ripple_pool water_ripple_pool.vert water_ripple_pool.frag)
     _ge_add_shaderpkg_graphics(lake_surface lake_surface.vert lake_surface.frag)
+    _ge_add_shaderpkg_graphics(lake_underwater fullscreen_noinput.vert lake_underwater.frag)
     _ge_add_shaderpkg_graphics(lens_flare lens_flare.vert lens_flare.frag)
     _ge_add_shaderpkg_graphics(tilemap tilemap.vert tilemap.frag)
     _ge_add_shaderpkg_graphics(sprite2d sprite2d.vert sprite2d.frag)
@@ -1626,6 +1650,26 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_lod_build_indirect cluster_lod_build_indirect.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_hw cluster_lod_raster_hw.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_merge_hw cluster_lod_vis_merge_hw.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_composite cluster_lod_vis_composite.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_vis_hzb_p2 cluster_lod_vis_hzb_p2.comp)
+    if(NOT EMSCRIPTEN)
+        add_custom_command(
+            OUTPUT "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.shaderpkg"
+            COMMAND "${_GE_SHADERREFLECT_CMD}"
+                --ms "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.mesh.spv"
+                --fs "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.frag.spv"
+                --out "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.shaderpkg"
+            DEPENDS "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.mesh.spv"
+                    "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.frag.spv"
+                    "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.task.spv"
+                    ${_GE_SHADERREFLECT_TOOL_DEP}
+            COMMENT "Packaging ClusterLOD hardware mesh shaderpkg"
+            VERBATIM
+        )
+        set_property(GLOBAL APPEND PROPERTY GE_SHADERPKG_OUTPUTS
+            "${CMAKE_BINARY_DIR}/Shaders/cluster_lod_vis_mesh.shaderpkg")
+    endif()
     _ge_add_shaderpkg_compute(cluster_lod_vis_resolve cluster_lod_vis_resolve.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_classify cluster_lod_vis_classify.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_shade cluster_lod_vis_shade.comp)
@@ -1754,13 +1798,25 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_depth_minmax_t8 cluster_depth_minmax_t8.comp)
     _ge_add_shaderpkg_compute(shadow_minmax_reduce shadow_minmax_reduce.comp)
     _ge_add_shaderpkg_compute(vrs_generate vrs_generate.comp)
+    _ge_add_shaderpkg_compute(vrr_unwarp vrr_unwarp.comp)
     _ge_add_shaderpkg_compute(local_exposure_grid local_exposure_grid.comp)
     _ge_add_shaderpkg_compute(local_exposure_blur local_exposure_blur.comp)
     _ge_add_shaderpkg_compute(local_exposure_apply local_exposure_apply.comp)
     _ge_add_shaderpkg_compute(ssss_blur ssss_blur.comp)
     _ge_add_shaderpkg_compute(avboit_bounds avboit_bounds.comp)
+    _ge_add_shaderpkg_compute(avboit_capture avboit_capture.comp)
     _ge_add_shaderpkg_compute(avboit_accumulate avboit_accumulate.comp)
     _ge_add_shaderpkg_compute(avboit_resolve avboit_resolve.comp)
+    _ge_add_shaderpkg_compute(world_pos_reconstruct world_pos_reconstruct.comp)
+    _ge_add_shaderpkg_compute(nextgen_lighting_composite nextgen_lighting_composite.comp)
+    _ge_add_shaderpkg_compute(nextgen_debug_overlay nextgen_debug_overlay.comp)
+    _ge_add_shaderpkg_compute(reactive_mask_generate reactive_mask_generate.comp)
+    _ge_add_shaderpkg_compute(visbuffer_decal visbuffer_decal.comp)
+    _ge_add_shaderpkg_compute(hair_simulate hair_simulate.comp)
+    _ge_add_shaderpkg_compute(hair_shade hair_shade.comp)
+    _ge_add_shaderpkg_compute(froxel_inject_lights froxel_inject_lights.comp)
+    _ge_add_shaderpkg_compute(froxel_scatter froxel_scatter.comp)
+    _ge_add_shaderpkg_compute(froxel_apply froxel_apply.comp)
     _ge_add_shaderpkg_compute(restir_di_initial restir_di_initial.comp)
     _ge_add_shaderpkg_compute(restir_di_initial_rt restir_di_initial_rt.comp)
     _ge_add_shaderpkg_compute(restir_di_spatial restir_di_spatial.comp)
@@ -1770,10 +1826,12 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(gi_hashgrid_inject gi_hashgrid_inject.comp)
     _ge_add_shaderpkg_compute(gi_hashgrid_resolve gi_hashgrid_resolve.comp)
     _ge_add_shaderpkg_compute(gi_screen_probes_trace gi_screen_probes_trace.comp)
+    _ge_add_shaderpkg_compute(gi_screen_probes_trace_rt gi_screen_probes_trace_rt.comp)
     _ge_add_shaderpkg_compute(gi_screen_probes_interpolate gi_screen_probes_interpolate.comp)
     _ge_add_shaderpkg_compute(svgf_temporal svgf_temporal.comp)
     _ge_add_shaderpkg_compute(svgf_atrous svgf_atrous.comp)
     _ge_add_shaderpkg_compute(restir_specular_trace restir_specular_trace.comp)
+    _ge_add_shaderpkg_compute(restir_specular_trace_rt restir_specular_trace_rt.comp)
     _ge_add_shaderpkg_compute(restir_specular_reuse restir_specular_reuse.comp)
     _ge_add_shaderpkg_compute(restir_specular_resolve restir_specular_resolve.comp)
     _ge_add_shaderpkg_compute(tsr_resolve tsr_resolve.comp)
@@ -1795,6 +1853,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(heat_distortion fullscreen_noinput.vert heat_distortion.frag)
     _ge_add_shaderpkg_graphics(camera_rain fullscreen_noinput.vert camera_rain.frag)
     _ge_add_shaderpkg_graphics(rain_streaks rain_streaks.vert rain_streaks.frag)
+    _ge_add_shaderpkg_graphics(weather_particles weather_particles.vert weather_particles.frag)
     _ge_add_shaderpkg_graphics(lightning_bolt lightning_bolt.vert lightning_bolt.frag)
     _ge_add_shaderpkg_graphics(depth_pixelation fullscreen_noinput.vert depth_pixelation.frag)
     _ge_add_shaderpkg_compute(sssr_classify sssr_classify.comp)
@@ -1936,12 +1995,19 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(virtual_material_feedback virtual_material_feedback.comp)
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(path_trace path_trace.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen path_trace_wf_raygen.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_prep path_trace_wf_prep.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_diffuse path_trace_wf_diffuse.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_glossy path_trace_wf_glossy.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_delta path_trace_wf_delta.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_resolve path_trace_wf_resolve.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)
+    _ge_add_shaderpkg_compute(temporal_denoised_gbuffer_unpack temporal_denoised_gbuffer_unpack.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_restore temporal_upscale_restore.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale_tile taa_resolve_upscale_tile.comp)
     _ge_add_shaderpkg_graphics(taa_motion_vectors taa_motion_vectors.vert taa_motion_vectors.frag)
@@ -3670,7 +3736,9 @@ if(RENDERING_BUILD_TESTS)
             Tests/MetalShippedLibraryTests.cpp
             Tests/MetalShippedPipelineTests.cpp
             Tests/MetalSpatialUpscalerTests.cpp
+            Tests/MetalTemporalDenoisedUpscalerTests.cpp
             Tests/MetalTemporalUpscalerTests.cpp
+            Tests/MetalFrameInterpolatorTests.cpp
             Tests/MetalVrsTests.cpp
             Tests/MetalInvariantPositionTests.cpp
             Tests/MetalObjectLifetimeTests.cpp

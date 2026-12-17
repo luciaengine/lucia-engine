@@ -7,6 +7,7 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowSunMask.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/ReverseZ.h"
@@ -39,6 +40,8 @@ struct VirtualShadowRenderFeature::PreparedPage
     uint32_t TableIndex = 0;
     PreparedDepthOnlyPass* Prepared = nullptr;
     DepthProducerState Producer;
+    uint32_t ViewportX = 0;
+    uint32_t ViewportY = 0;
     bool Render = false;
     bool Recorded = false;
 };
@@ -179,11 +182,30 @@ bool VirtualShadowRenderFeature::EnsureMinMaxPipeline()
         }
         m_MinMax->Pipeline = m_Device->InternComputePipeline(std::move(desc));
     }
-    if (!m_MinMax->Pipeline.IsValid() || !m_Device->GetOrCreateComputePipeline(m_MinMax->Pipeline).IsValid())
+    if (!m_MinMax->Pipeline.IsValid())
         return false;
     if (!m_MinMax->Sampler.IsValid())
         m_MinMax->Sampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("VirtualShadowDepthMinMax"));
     return m_MinMax->Sampler.IsValid();
+}
+
+void VirtualShadowRenderFeature::RequestPipelinesAhead()
+{
+    if (!m_Device || !IsEnabled())
+        return;
+    if (EnsureMinMaxPipeline() && m_MinMax && m_MinMax->Pipeline.IsValid())
+        m_Device->RequestComputePipeline(m_MinMax->Pipeline);
+    constexpr uint32_t kMaskUsage =
+        static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess) |
+        static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource);
+    if (m_Device->IsTextureFormatSupported(Rendering::TextureFormat::R32_UINT, kMaskUsage))
+    {
+        if (!m_SunMask)
+            m_SunMask = std::make_unique<VirtualShadowSunMask>(m_Device);
+        m_SunMask->RequestPipelineAhead();
+    }
+    if (m_SoftwareRaster && m_SoftwareRaster->IsInitialized())
+        m_SoftwareRaster->RequestPipelinesAhead();
 }
 
 void VirtualShadowRenderFeature::ResetMinMax(bool destroyDeviceResources)
@@ -257,9 +279,38 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
         services.ScheduleLateShadowSlices(frame, context.View, Mathematics::Vector3Int{sector[0], sector[1], sector[2]},
                                           slices);
 
+    const size_t dirtyCount = pageOrdering.IsValid()
+        ? static_cast<size_t>(std::ranges::count_if(candidates, [](const PageCandidate& candidate) {
+              return candidate.Work->NeedsRender;
+          }))
+        : 0u;
+    constexpr uint32_t kBatchColumns = 8u;
+    uint32_t batchCols = 1u;
+    RenderGraph::RGTexture scratch{};
+    if (dirtyCount >= 2u)
+    {
+        batchCols = std::min(static_cast<uint32_t>(dirtyCount), kBatchColumns);
+        const uint32_t batchRows = (static_cast<uint32_t>(dirtyCount) + batchCols - 1u) / batchCols;
+        Rendering::TextureDesc scratchDesc{};
+        scratchDesc.width = batchCols * kVirtualShadowPageTexels;
+        scratchDesc.height = batchRows * kVirtualShadowPageTexels;
+        scratchDesc.arrayLayers = 1u;
+        scratchDesc.depth = 1u;
+        scratchDesc.mipLevels = 1u;
+        scratchDesc.sampleCount = 1u;
+        scratchDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::D32_FLOAT);
+        scratchDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil |
+                                                  Rendering::TextureUsage::TransferSrc);
+        const std::string scratchName = "VirtualShadowDepthScratch.View" + std::to_string(context.View);
+        scratchDesc.debugName = scratchName.c_str();
+        scratch = frame.CreateTexture(scratchName.c_str(), scratchDesc);
+    }
+    const bool batched = dirtyCount >= 2u && scratch.IsValid();
+
     auto* pages = frame.AllocatePassData<std::vector<PreparedPage>>();
     pages->reserve(candidates.size());
     uint32_t slice = 0;
+    uint32_t dirtySlot = 0;
     // A cached page does not draw: PreparePageTable gives it the producer of the first cached page of its family.
     // So only rendered pages and that first cached page need a prepared pass.
     std::array<bool, kVirtualShadowLightFamilies> cachedFamilyPrepared{};
@@ -275,7 +326,7 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
             auto& familyPrepared = cachedFamilyPrepared[static_cast<size_t>(work.Page.Family)];
             if (familyPrepared)
             {
-                pages->push_back({work, candidate.Bit, nullptr, {}, false, false});
+                pages->push_back({work, candidate.Bit, nullptr, {}, 0u, 0u, false, false});
                 continue;
             }
             familyPrepared = true;
@@ -284,6 +335,15 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
         if (!camera.Valid())
             return {};
         *camera.Ptr = candidate.Camera;
+
+        uint32_t viewportX = 0u;
+        uint32_t viewportY = 0u;
+        if (batched && work.NeedsRender)
+        {
+            viewportX = (dirtySlot % batchCols) * kVirtualShadowPageTexels;
+            viewportY = (dirtySlot / batchCols) * kVirtualShadowPageTexels;
+            ++dirtySlot;
+        }
 
         DepthOnlyPassParamsRG parameters{};
         parameters.ViewId = context.View;
@@ -298,11 +358,13 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
         parameters.DepthBiasEnable = true;
         parameters.DepthClampEnable = work.Page.Family == VirtualShadowLight::Directional;
         parameters.RasterizationSamples = 1;
+        parameters.ViewportX = viewportX;
+        parameters.ViewportY = viewportY;
         parameters.ViewportWidth = parameters.ViewportHeight = kVirtualShadowPageTexels;
         parameters.Resources = services.BuildShadowPassResources(context.Seam, frame, context.View,
                                                                   camera.Buffer, camera.Offset);
         auto* prepared = AllocatePreparedDepthOnlyPass(frame, std::move(parameters));
-        pages->push_back({work, candidate.Bit, prepared, {}, work.NeedsRender, false});
+        pages->push_back({work, candidate.Bit, prepared, {}, viewportX, viewportY, work.NeedsRender, false});
     }
 
     Rendering::BufferDesc descriptor{};
@@ -352,16 +414,21 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
 
     std::vector<uint32_t> dirtyTiles;
     dirtyTiles.reserve(pages->size());
+    auto* dirtyPages = frame.AllocatePassData<std::vector<PreparedPage*>>();
+    dirtyPages->reserve(pages->size());
     for (auto& page : *pages)
     {
         if (!page.Render)
             continue;
         dirtyTiles.push_back(page.Work.Tile);
-        auto* packet = &page;
-        const std::string passName = "VirtualShadowDepth.View" + std::to_string(view) +
-                                     ".Tile" + std::to_string(page.Work.Tile);
-        frame.AddPass(passName.c_str(), Rendering::PassPhase::kEarlySetup,
-            [this, packet, plan, view, pageOrdering, skin, ready](RenderGraph::RGPassBuilder& builder)
+        dirtyPages->push_back(&page);
+    }
+
+    if (batched && dirtyPages->size() >= 2u)
+    {
+        const std::string batchName = "VirtualShadowDepth.View" + std::to_string(view) + ".Batch";
+        frame.AddPass(batchName.c_str(), Rendering::PassPhase::kEarlySetup,
+            [scratch, pageOrdering, skin](RenderGraph::RGPassBuilder& builder)
             {
                 builder.Read(pageOrdering, RenderGraph::RGBufferRead::Indirect);
                 if (skin.IsValid())
@@ -371,20 +438,91 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                 operations.Load = RenderGraph::RGLoadOp::Clear;
                 operations.Store = RenderGraph::RGStoreOp::Store;
                 operations.Clear.Depth = Rendering::ReverseZ::kClearFar;
-                builder.AttachDepth(plan.Atlas, operations, RenderGraph::RGDepthAccess::ReadWrite,
-                    RenderGraph::RGRange{.BaseLayer = packet->Work.Tile, .LayerCount = 1});
-                builder.OnSubmitted([this, packet, plan, view, ready]
+                builder.AttachDepth(scratch, operations, RenderGraph::RGDepthAccess::ReadWrite);
+            },
+            [dirtyPages, ready](RenderGraph::RGContext& recording)
+            {
+                if (!*ready || !recording.Cmd)
+                    return;
+                for (PreparedPage* packet : *dirtyPages)
                 {
-                    CertifyPage(view, plan, packet->Work, packet->Producer, packet->Recorded && *ready);
+                    if (!packet->Producer.Complete)
+                        continue;
+                    RecordPreparedDepthOnlyPass(recording, *packet->Prepared);
+                    packet->Recorded = true;
+                }
+            });
+
+        auto* copied = frame.AllocatePassData<bool>(false);
+        const std::string copyName = "VirtualShadowDepth.View" + std::to_string(view) + ".CopyToAtlas";
+        frame.AddPass(copyName.c_str(), Rendering::PassPhase::kEarlySetup,
+            [this, scratch, plan, dirtyPages, view, ready, copied](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.Read(scratch, RenderGraph::RGTextureRead::CopySrc);
+                for (const PreparedPage* packet : *dirtyPages)
+                {
+                    builder.Write(plan.Atlas, RenderGraph::RGTextureWrite::CopyDst,
+                        RenderGraph::RGRange{.BaseLayer = packet->Work.Tile, .LayerCount = 1});
+                }
+                builder.OnSubmitted([this, dirtyPages, plan, view, ready, copied]
+                {
+                    for (const PreparedPage* packet : *dirtyPages)
+                        CertifyPage(view, plan, packet->Work, packet->Producer,
+                                    packet->Recorded && *copied && *ready);
                 });
             },
-            [packet, ready](RenderGraph::RGContext& recording)
+            [scratch, plan, dirtyPages, ready, copied](RenderGraph::RGContext& recording)
             {
-                if (!*ready || !recording.Cmd || !packet->Producer.Complete)
+                if (!*ready || !recording.Cmd)
                     return;
-                RecordPreparedDepthOnlyPass(recording, *packet->Prepared);
-                packet->Recorded = true;
+                const auto src = recording.GetTexture(scratch);
+                const auto dst = recording.GetTexture(plan.Atlas);
+                if (!src.IsValid() || !dst.IsValid())
+                    return;
+                std::vector<Rendering::TextureRegionCopy> regions;
+                regions.reserve(dirtyPages->size());
+                for (const PreparedPage* packet : *dirtyPages)
+                {
+                    if (!packet->Recorded)
+                        continue;
+                    regions.push_back({0u, packet->ViewportX, packet->ViewportY, packet->Work.Tile, 0u, 0u,
+                                       kVirtualShadowPageTexels, kVirtualShadowPageTexels});
+                }
+                *copied = !regions.empty() && recording.Cmd->CopyTextureRegions(src, dst, regions);
             });
+    }
+    else
+    {
+        for (PreparedPage* packet : *dirtyPages)
+        {
+            const std::string passName = "VirtualShadowDepth.View" + std::to_string(view) +
+                                         ".Tile" + std::to_string(packet->Work.Tile);
+            frame.AddPass(passName.c_str(), Rendering::PassPhase::kEarlySetup,
+                [this, packet, plan, view, pageOrdering, skin, ready](RenderGraph::RGPassBuilder& builder)
+                {
+                    builder.Read(pageOrdering, RenderGraph::RGBufferRead::Indirect);
+                    if (skin.IsValid())
+                        builder.Read(skin);
+                    builder.RecordInSecondary();
+                    RenderGraph::RGAttachmentOps operations{};
+                    operations.Load = RenderGraph::RGLoadOp::Clear;
+                    operations.Store = RenderGraph::RGStoreOp::Store;
+                    operations.Clear.Depth = Rendering::ReverseZ::kClearFar;
+                    builder.AttachDepth(plan.Atlas, operations, RenderGraph::RGDepthAccess::ReadWrite,
+                        RenderGraph::RGRange{.BaseLayer = packet->Work.Tile, .LayerCount = 1});
+                    builder.OnSubmitted([this, packet, plan, view, ready]
+                    {
+                        CertifyPage(view, plan, packet->Work, packet->Producer, packet->Recorded && *ready);
+                    });
+                },
+                [packet, ready](RenderGraph::RGContext& recording)
+                {
+                    if (!*ready || !recording.Cmd || !packet->Producer.Complete)
+                        return;
+                    RecordPreparedDepthOnlyPass(recording, *packet->Prepared);
+                    packet->Recorded = true;
+                });
+        }
     }
     if (!dirtyTiles.empty() && plan.MinMaxAtlas.IsValid() && EnsureMinMaxPipeline())
     {

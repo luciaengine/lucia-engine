@@ -363,7 +363,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PreservedFieldNotice.cpp
 	Source/Inspectors/InspectorComponent/InspectorComponentSection.cpp
 	Source/Inspectors/MeshRendererInspector.cpp
-	Source/Inspectors/GaussianSplatRendererInspector.cpp
+	Source/Inspectors/ThreeppFeatureInspectors.cpp
 	Source/Inspectors/ShadowCastingRow.cpp
 	Source/Inspectors/RenderLayers/RenderLayerField.cpp
 	Source/Inspectors/Navigation/NavigationAgentInspector.cpp
@@ -427,7 +427,9 @@ set(EDITOR_SOURCES
 	Source/Inspectors/AmbientLightInspector.cpp
 	Source/Inspectors/SkyboxInspector.cpp
 	Source/Inspectors/OceanWaveSpectrumInspector.cpp
+	Source/Inspectors/WaterRippleInspector.cpp
 	Source/Inspectors/OceanDepthCacheSourceInspector.cpp
+	Source/Inspectors/LakeSurfaceInspector.cpp
 	Source/Ocean/OceanDepthCacheSave.cpp
 	Source/Inspectors/Particles/ParticleInspector.cpp
 	Source/Inspectors/Particles/Controls/ParticlePreviewControls.cpp
@@ -469,6 +471,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/ShadowSettingsEffectInspector.cpp
 	Source/Inspectors/AtmosphericCloudLayerInspector.cpp
 	Source/Inspectors/VolumetricCloudsInspector.cpp
+	Source/Inspectors/ContactShadowReceiverInspector.cpp
 	Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp
 	Source/Inspectors/AudioInspector.cpp
 	Source/Inspectors/ShipRules/SetShipRuleCommand.cpp
@@ -621,6 +624,7 @@ set(EDITOR_SOURCES
 	Source/SceneView/Gizmos/NavigationSurfaceGizmo.cpp
 	Source/SceneView/Gizmos/ParticleEmitterGizmo.cpp
 	Source/SceneView/Gizmos/PlanarBoundsGizmos.cpp
+	Source/SceneView/Gizmos/ProceduralWorldGizmos.cpp
 	Source/SceneView/WindVolumeGizmo.cpp
 	Source/SceneView/LocalVolumeGizmo.cpp
 	Source/SceneView/ComponentGizmoRegistry.cpp
@@ -943,7 +947,7 @@ set(EDITOR_HEADERS
     Source/Inspectors/TransformInspector.h
     Source/Inspectors/EntityHeader/InspectorEntityNameField.h
 	Include/Inspectors/MeshRendererInspector.h
-	Include/Inspectors/GaussianSplatRendererInspector.h
+	Include/Inspectors/ThreeppFeatureInspectors.h
 	Include/Inspectors/Navigation/NavigationAgentInspector.h
 	Include/Inspectors/Navigation/NavigationSurfaceInspector.h
 	Include/Inspectors/SkinnedMeshRendererInspector.h
@@ -985,6 +989,7 @@ set(EDITOR_HEADERS
 	Include/Sky/SkySun/SkySunPathSwitch.h
 	Include/Sky/SkyEnvironment/SkyEnvironmentEdit.h
 	Include/Inspectors/OceanWaveSpectrumInspector.h
+	Include/Inspectors/WaterRippleInspector.h
 	Include/Inspectors/Particles/ParticleInspector.h
 	Include/Inspectors/Particles/Controls/ParticlePreviewControls.h
 	Include/Inspectors/Particles/ParticleStack/ParticleStackEditor.h

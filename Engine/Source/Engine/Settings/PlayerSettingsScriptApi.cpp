@@ -61,7 +61,9 @@ static_assert(static_cast<std::uint8_t>(PlayerSettingUnit::FramesPerSecond) ==
 static_assert(static_cast<std::uint8_t>(PlayerSettingUnit::Pixels) == static_cast<std::uint8_t>(NativeUnit::Pixels));
 static_assert(static_cast<std::uint8_t>(PlayerSettingUnit::ScreenCoordinates) ==
               static_cast<std::uint8_t>(NativeUnit::ScreenCoordinates));
-static_assert(static_cast<std::uint8_t>(NativeUnit::ScreenCoordinates) == 4u,
+static_assert(static_cast<std::uint8_t>(PlayerSettingUnit::Megabytes) ==
+              static_cast<std::uint8_t>(NativeUnit::Megabytes));
+static_assert(static_cast<std::uint8_t>(NativeUnit::Megabytes) == 5u,
               "PlayerSettingUnit last value differs; update PlayerSettingsScriptApi.h.");
 
 // No default case: a new enumerator on a native enum fails the build until PlayerSettingsScriptApi.h adds it.
@@ -157,6 +159,8 @@ constexpr PlayerSettingUnit FromNativeUnit(NativeUnit unit)
         return PlayerSettingUnit::Pixels;
     case NativeUnit::ScreenCoordinates:
         return PlayerSettingUnit::ScreenCoordinates;
+    case NativeUnit::Megabytes:
+        return PlayerSettingUnit::Megabytes;
     }
     return static_cast<PlayerSettingUnit>(unit);
 }
@@ -176,10 +180,12 @@ static_assert(PlayerQualitySettings{}.RenderScale == NativeQuality{}.RenderScale
 static_assert(PlayerQualitySettings{}.DynamicResolutionTargetFps == NativeQuality{}.DynamicResolutionTargetFps);
 static_assert(PlayerQualitySettings{}.DrawWorldAtFullDensity == NativeQuality{}.DrawWorldAtFullDensity);
 static_assert(PlayerQualitySettings{}.LodErrorBudgetPx == NativeQuality{}.LodErrorBudgetPx);
+static_assert(PlayerQualitySettings{}.VirtualMaterialPoolBudgetMB == NativeQuality{}.VirtualMaterialPoolBudgetMB);
+static_assert(PlayerQualitySettings{}.VirtualMaterialMipBias == NativeQuality{}.VirtualMaterialMipBias);
 static_assert(PlayerDisplaySettings{}.WindowWidth == NativeDisplay{}.WindowWidth);
 static_assert(PlayerDisplaySettings{}.WindowHeight == NativeDisplay{}.WindowHeight);
 
-static_assert(sizeof(NativeQuality) == 28,
+static_assert(sizeof(NativeQuality) == 36,
               "Settings::PlayerQualitySettings size differs; update PlayerSettingsScriptApi.h and converters.");
 static_assert(sizeof(PlayerQualitySettings) == sizeof(NativeQuality),
               "Script PlayerQualitySettings size differs from Settings::PlayerQualitySettings.");
@@ -199,6 +205,8 @@ NativeQuality ToNativeQuality(const PlayerQualitySettings& quality)
     result.DynamicResolutionTargetFps = quality.DynamicResolutionTargetFps;
     result.DrawWorldAtFullDensity = quality.DrawWorldAtFullDensity;
     result.LodErrorBudgetPx = quality.LodErrorBudgetPx;
+    result.VirtualMaterialPoolBudgetMB = quality.VirtualMaterialPoolBudgetMB;
+    result.VirtualMaterialMipBias = quality.VirtualMaterialMipBias;
     return result;
 }
 
@@ -213,6 +221,8 @@ PlayerQualitySettings FromNativeQuality(const NativeQuality& quality)
     result.DynamicResolutionTargetFps = quality.DynamicResolutionTargetFps;
     result.DrawWorldAtFullDensity = quality.DrawWorldAtFullDensity;
     result.LodErrorBudgetPx = quality.LodErrorBudgetPx;
+    result.VirtualMaterialPoolBudgetMB = quality.VirtualMaterialPoolBudgetMB;
+    result.VirtualMaterialMipBias = quality.VirtualMaterialMipBias;
     return result;
 }
 

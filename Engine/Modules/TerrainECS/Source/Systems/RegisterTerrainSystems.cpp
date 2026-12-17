@@ -46,11 +46,8 @@ void RegisterTerrainPipelineNodes(Engine::Renderer::Pipeline::RenderPipelineNode
     // heightmap/splat/normal texture uploads CBT + grass consume — the renderer-agnostic
     // upload seam that outlived the deleted CDLOD render node. It feeds the depth prepass:
     // CBT's update and the grass placement sample what it uploads, and both draw prepass heads.
-    registry.Register(
-        "TerrainUpload",
-        []() -> std::unique_ptr<Engine::Renderer::Pipeline::IRenderPipelineNode>
-        { return std::make_unique<TerrainUploadNode>(); },
-        /*perView*/ true, /*resourceFields*/ {}, /*feedsDepthPrepass*/ true);
+    registry.RegisterNode<TerrainUploadNode>(
+        "TerrainUpload", /*perView*/ true, /*resourceFields*/ {}, /*feedsDepthPrepass*/ true);
 }
 
 } // namespace GameEngine::TerrainECS

@@ -130,6 +130,10 @@ bool ViewFinalizeEligible(::GameEngine::Rendering::IDevice* device);
 /// deband, so declining hands that frame no filters at all on a hardware-sRGB
 /// swapchain. Decline for frames a finalize would make WRONG, never for frames
 /// it would merely cost.
+/// Requests the per-view finalize graphics pipeline ahead of record when eligible.
+void RequestViewFinalizePipelineAhead(::GameEngine::Rendering::IDevice* device,
+                                      ::GameEngine::Rendering::TextureFormat viewColorFormat);
+
 ViewFinalizeResult DeclareViewFinalize(::GameEngine::Rendering::RenderGraph::RGFrame& frame,
                                        ::GameEngine::Rendering::RenderGraph::RGTexture viewColor,
                                        ::GameEngine::Rendering::RenderGraph::RGTexture presentTarget,

@@ -65,13 +65,15 @@ void main()
     }
     else
     {
-        float remaining = (1.0 - impact.phase) / rate;
-        vec3 velocity = vec3(weather.x * 0.18, -fallDistance * rate, weather.z * 0.18);
+        float fallSpeed = max(fallDistance * 0.55, 8.5) * mix(0.85, 1.25, GE_RainHash(id + 73.1));
+        vec3 velocity = vec3(weather.x * 0.75, -fallSpeed, weather.z * 0.75);
+        float travelTime = fallDistance / max(fallSpeed, 0.001);
+        float remaining = (1.0 - impact.phase) * travelTime;
         tip = landing - velocity * remaining;
-        tail = tip - velocity * min(exposure, impact.phase / rate);
+        tail = tip - velocity * min(exposure, impact.phase * travelTime);
         if (GE_RainSheltered(tip))
             return;
-        visibility = smoothstep(0.0, max(exposure * rate, 0.001), impact.phase);
+        visibility = smoothstep(0.0, max(exposure / max(travelTime, 0.001), 0.001), impact.phase);
     }
     // The impact cells are world space; the streak is drawn relative to the render origin.
     vec3 origin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);

@@ -36,7 +36,9 @@
 #include "Picking/EditorPickProviders.h"
 #include "Platform/Shell.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "Types/FlatSet.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
 #include "UI/UIManager.h"
@@ -785,29 +787,122 @@ public:
                 }
 
                 {
-                    auto recipeDir = []() -> std::filesystem::path
+                    auto collectRecipeSearchDirs = []() -> std::vector<std::filesystem::path>
                     {
+                        std::vector<std::filesystem::path> dirs;
                         std::error_code ec;
-                        auto firstExisting = [&ec](const std::filesystem::path& candidate) -> std::filesystem::path
+                        auto appendIfDir = [&dirs, &ec](const std::filesystem::path& candidate)
                         {
                             if (!candidate.empty() && std::filesystem::is_directory(candidate, ec))
-                                return candidate;
-                            return {};
+                                dirs.push_back(candidate);
                         };
+
                         auto& engine = EngineCore::GetInstance();
                         if (engine.IsInitialized())
                         {
                             const std::filesystem::path projectRoot = engine.GetResolvedAssetRoot();
-                            if (auto d = firstExisting(projectRoot / "Foliage"); !d.empty())
-                                return d;
-                            if (auto d = firstExisting(projectRoot / "Examples" / "Foliage"); !d.empty())
-                                return d;
+                            appendIfDir(projectRoot / "Foliage");
+                            appendIfDir(projectRoot / "Examples" / "Foliage");
                         }
                         const std::filesystem::path installAssets = ApplicationPaths::GetInstallAssetsRoot();
-                        if (auto d = firstExisting(installAssets / "Examples" / "Foliage"); !d.empty())
-                            return d;
-                        return firstExisting(installAssets);
+                        appendIfDir(installAssets / "Examples" / "Foliage");
+                        return dirs;
                     };
+
+                    auto recipeDir = [&collectRecipeSearchDirs]() -> std::filesystem::path
+                    {
+                        const auto dirs = collectRecipeSearchDirs();
+                        if (!dirs.empty())
+                            return dirs.front();
+                        std::error_code ec;
+                        const std::filesystem::path installAssets = ApplicationPaths::GetInstallAssetsRoot();
+                        if (!installAssets.empty() && std::filesystem::is_directory(installAssets, ec))
+                            return installAssets;
+                        return {};
+                    };
+
+                    auto applySpeciesFile = [ctx](const std::filesystem::path& path, bool releaseTransient) -> bool
+                    {
+                        auto* live = ctx.World ? ctx.World->GetComponentForWrite<Components::EZTree>(ctx.Entity) : nullptr;
+                        if (!live || path.empty())
+                        {
+                            if (releaseTransient && !path.empty())
+                                Platform::ReleaseTransientFiles({path});
+                            return false;
+                        }
+
+                        EZTree::TreeOptions loadedOptions{};
+                        EZTree::SpeciesRecipeMetadata meta{};
+                        std::string error;
+                        const bool ok = EZTree::LoadSpeciesRecipeFile(path, loadedOptions, &meta, &error);
+                        if (releaseTransient)
+                            Platform::ReleaseTransientFiles({path});
+                        if (!ok)
+                        {
+                            Logger::Log::Error("EZTree: failed to load species recipe '{}': {}",
+                                               path.string(), error);
+                            return false;
+                        }
+
+                        const std::string label = meta.displayName.empty() ? path.stem().string() : meta.displayName;
+                        ApplyInspectorCommit(ctx, *live, "Load Species " + label, [&loadedOptions](Components::EZTree& t)
+                        {
+                            t.Options = loadedOptions;
+                            (void)ApplyDefaultTreeAssets(t);
+                        });
+                        if (ctx.RequestInspectorRefresh)
+                            ctx.RequestInspectorRefresh();
+                        return true;
+                    };
+
+                    std::vector<EZTree::SpeciesRecipeInfo> discoveredRecipes;
+                    FlatSet<std::string> seenRecipePaths;
+                    std::error_code recipeEc;
+                    for (const std::filesystem::path& dir : collectRecipeSearchDirs())
+                    {
+                        for (auto& info : EZTree::ListSpeciesRecipes(dir))
+                        {
+                            std::filesystem::path canonical = std::filesystem::weakly_canonical(info.path, recipeEc);
+                            if (recipeEc || canonical.empty())
+                                canonical = info.path.lexically_normal();
+                            if (seenRecipePaths.Insert(canonical.generic_string()))
+                            {
+                                info.path = canonical;
+                                discoveredRecipes.push_back(std::move(info));
+                            }
+                        }
+                    }
+                    std::sort(discoveredRecipes.begin(), discoveredRecipes.end(),
+                              [](const EZTree::SpeciesRecipeInfo& a, const EZTree::SpeciesRecipeInfo& b)
+                              {
+                                  const std::string& la = a.displayName.empty() ? a.name : a.displayName;
+                                  const std::string& lb = b.displayName.empty() ? b.name : b.displayName;
+                                  return la < lb;
+                              });
+
+                    if (!discoveredRecipes.empty())
+                    {
+                        std::vector<Dropdown::Option> speciesOptions;
+                        speciesOptions.reserve(discoveredRecipes.size());
+                        for (const auto& info : discoveredRecipes)
+                        {
+                            const std::string& display = info.displayName.empty() ? info.name : info.displayName;
+                            speciesOptions.push_back(Dropdown::Option{info.path.string(), display});
+                        }
+                        if (auto* quickPick = InspectorUI::AddDropdownRow(
+                                ctx.Parent, "Species Recipe", speciesOptions, -1,
+                                "Quick-pick a discovered .species recipe from Foliage/ or Examples/Foliage/ in one undo step."))
+                        {
+                            quickPick->SetNoSelectionText("Choose recipe...");
+                            quickPick->SetOnValueChanged([quickPick, applySpeciesFile](const std::string& pathStr)
+                            {
+                                if (pathStr.empty())
+                                    return;
+                                (void)applySpeciesFile(std::filesystem::path(pathStr), false);
+                                quickPick->SetSelectedIndexWithoutNotify(-1);
+                            });
+                        }
+                    }
 
                     auto row = std::make_unique<UIElement>();
                     row->AddClass("inspector-row");
@@ -817,35 +912,11 @@ public:
                     loadSpecies->AddClass("secondary");
                     loadSpecies->SetText("Load Recipe...");
                     loadSpecies->SetTooltip("Load a procedural .species recipe file and apply it in one undo step.");
-                    loadSpecies->RegisterEventHandler(kEventButtonClick, [ctx, recipeDir](UIEvent&) {
-                        auto* live = ctx.World ? ctx.World->GetComponentForWrite<Components::EZTree>(ctx.Entity) : nullptr;
-                        if (!live)
-                            return;
+                    loadSpecies->RegisterEventHandler(kEventButtonClick, [recipeDir, applySpeciesFile](UIEvent&) {
                         const std::filesystem::path picked =
                             Platform::SelectFile(recipeDir(), "Tree Species Recipe", "*.species");
-                        if (picked.empty())
-                            return;
-
-                        EZTree::TreeOptions loadedOptions{};
-                        EZTree::SpeciesRecipeMetadata meta{};
-                        std::string error;
-                        const bool ok = EZTree::LoadSpeciesRecipeFile(picked, loadedOptions, &meta, &error);
-                        Platform::ReleaseTransientFiles({picked});
-                        if (!ok)
-                        {
-                            Logger::Log::Error("EZTree: failed to load species recipe '{}': {}",
-                                               picked.string(), error);
-                            return;
-                        }
-
-                        const std::string label = meta.displayName.empty() ? picked.stem().string() : meta.displayName;
-                        ApplyInspectorCommit(ctx, *live, "Load Species " + label, [&loadedOptions](Components::EZTree& t)
-                        {
-                            t.Options = loadedOptions;
-                            (void)ApplyDefaultTreeAssets(t);
-                        });
-                        if (ctx.RequestInspectorRefresh)
-                            ctx.RequestInspectorRefresh();
+                        if (!picked.empty())
+                            (void)applySpeciesFile(picked, true);
                     });
                     row->AddChild(std::move(loadSpecies));
 

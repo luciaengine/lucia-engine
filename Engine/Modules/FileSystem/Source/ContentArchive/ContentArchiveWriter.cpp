@@ -172,7 +172,7 @@ bool CopyParts(PartTable& parts, std::ofstream& out, std::string& reason)
     return true;
 }
 
-std::string Refusal(const std::filesystem::path& file, const std::string& reason)
+std::string WriterRefusal(const std::filesystem::path& file, const std::string& reason)
 {
     return "cannot write the content archive '" + PathToUtf8(file) + "': " + reason;
 }
@@ -225,7 +225,7 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
     {
         if (!IsContainedRelativePath(pending.Path))
         {
-            error = Refusal(file, "the path '" + pending.Path +
+            error = WriterRefusal(file, "the path '" + pending.Path +
                                       "' is not a relative path inside the archive, or a part of it is a Windows "
                                       "device name (such as CON or nul.txt) or ends in a dot or a space; rename it");
             return false;
@@ -237,7 +237,7 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
                                           [](const auto& a, const auto& b) { return a.first == b.first; });
     if (clash != sorted.end())
     {
-        error = Refusal(file, "the paths '" + clash->second->Path + "' and '" + (clash + 1)->second->Path +
+        error = WriterRefusal(file, "the paths '" + clash->second->Path + "' and '" + (clash + 1)->second->Path +
                                   "' differ only in letter case; rename one of them");
         return false;
     }
@@ -255,13 +255,13 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
             fileParts.push_back({nullptr, &pending->Source, run.Offset, run.Bytes});
         if (!std::in_range<std::uint32_t>(pending->Path.size()))
         {
-            error = Refusal(file, "the path that starts '" + pending->Path.substr(0, 64) +
+            error = WriterRefusal(file, "the path that starts '" + pending->Path.substr(0, 64) +
                                       "' is longer than 4 GiB; give the file a shorter path");
             return false;
         }
         if (fileParts.size() > ContentArchiveFormat::kMaxFileParts)
         {
-            error = Refusal(file, "the file '" + pending->Path + "' has more than " +
+            error = WriterRefusal(file, "the file '" + pending->Path + "' has more than " +
                                       std::to_string(ContentArchiveFormat::kMaxFileParts) +
                                       " parts; split it into smaller files");
             return false;
@@ -271,7 +271,7 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
         {
             if (part.Size > ContentArchiveFormat::kMaxFileBytes - bytes)
             {
-                error = Refusal(file, "the file '" + pending->Path + "' holds more than " +
+                error = WriterRefusal(file, "the file '" + pending->Path + "' holds more than " +
                                           std::to_string(ContentArchiveFormat::kMaxFileBytes) +
                                           " bytes; split it into smaller files");
                 return false;
@@ -288,7 +288,7 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
             std::uint32_t number = 0;
             if (!parts.Number(part, number))
             {
-                error = Refusal(file, UnreadableSource(pending->Path, part));
+                error = WriterRefusal(file, UnreadableSource(pending->Path, part));
                 return false;
             }
             records.Write<std::uint32_t>(number);
@@ -296,13 +296,13 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
     }
     if (!std::in_range<std::uint32_t>(sorted.size()) || !std::in_range<std::uint32_t>(parts.Parts().size()))
     {
-        error = Refusal(file, "it holds more than 4,294,967,295 files or parts; split it into several archives");
+        error = WriterRefusal(file, "it holds more than 4,294,967,295 files or parts; split it into several archives");
         return false;
     }
     if (std::uint64_t{parts.Parts().size()} * ContentArchiveFormat::kPartRecordBytes + fileRecords.size() >
         ContentArchiveFormat::kMaxIndexBytes)
     {
-        error = Refusal(file, "its index would hold more than the " +
+        error = WriterRefusal(file, "its index would hold more than the " +
                                   std::to_string(ContentArchiveFormat::kMaxIndexBytes) +
                                   " bytes an index may hold; split it into several archives");
         return false;
@@ -354,13 +354,13 @@ bool ContentArchiveWriter::Write(const std::filesystem::path& file, std::string&
             out.close();
             std::error_code ignored;
             std::filesystem::remove(systemTemp, ignored);
-            error = Refusal(file, reason);
+            error = WriterRefusal(file, reason);
             return false;
         }
     }
     if (!PublishFile(temp, file))
     {
-        error = Refusal(file, "the finished file could not replace the target; close any program that holds it");
+        error = WriterRefusal(file, "the finished file could not replace the target; close any program that holds it");
         return false;
     }
     return true;

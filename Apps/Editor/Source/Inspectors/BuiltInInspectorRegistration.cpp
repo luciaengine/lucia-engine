@@ -8,6 +8,7 @@
 #include "Inspectors/AnimatorInspector.h"
 #include "Inspectors/AtmosphericCloudLayerInspector.h"
 #include "Inspectors/VolumetricCloudsInspector.h"
+#include "Inspectors/ContactShadowReceiverInspector.h"
 #include "Inspectors/AudioEmitterInspector.h"
 #include "Inspectors/AudioInspector.h"
 #include "Inspectors/PostProcessEffects/BloomEffectInspector.h"
@@ -38,11 +39,12 @@
 #include "Inspectors/Navigation/NavigationAgentInspector.h"
 #include "Inspectors/Navigation/NavigationSurfaceInspector.h"
 #include "Inspectors/MeshRendererInspector.h"
-#include "Inspectors/GaussianSplatRendererInspector.h"
+#include "Inspectors/ThreeppFeatureInspectors.h"
 #include "Inspectors/ModelInspector.h"
 #include "Inspectors/NativeSourceInspector.h"
 #include "Inspectors/OceanDepthCacheSourceInspector.h"
 #include "Inspectors/OceanWaveSpectrumInspector.h"
+#include "Inspectors/WaterRippleInspector.h"
 #include "Inspectors/Particles/ParticleInspector.h"
 #include "Inspectors/Physics/PhysicsBodyInspector.h"
 #include "Inspectors/CharacterControllerInspector.h"
@@ -89,7 +91,7 @@ void RegisterBuiltInInspectors()
 {
     RegisterTransformInspector();
     RegisterMeshRendererInspector();
-    RegisterGaussianSplatRendererInspector();
+    RegisterThreeppFeatureInspectors();
     Editor::RegisterFarRepresentationMark();
     RegisterSkinnedMeshRendererInspector();
     RegisterAnimatorInspector();
@@ -104,6 +106,7 @@ void RegisterBuiltInInspectors()
     RegisterSkyboxInspector();
     RegisterOceanDepthCacheSourceInspector();
     RegisterOceanWaveSpectrumInspector();
+    RegisterLakeSurfaceInspector();
     RegisterParticleInspector();
     Editor::RegisterSceneViewEyeTraits();
     RegisterPostProcessVolumeInspector();
@@ -144,6 +147,7 @@ void RegisterBuiltInInspectors()
     RegisterPathTracingEffectInspector();
     RegisterAtmosphericCloudLayerInspector();
     RegisterVolumetricCloudsInspector();
+    RegisterContactShadowReceiverInspector();
     RegisterVolumetricFogEffectInspector();
     RegisterPhysicsBodyInspector();
     RegisterPhysicsAdvancedInspectors();
@@ -156,6 +160,7 @@ void RegisterBuiltInInspectors()
     RegisterSplinePlacementInspector();
     RegisterSplineFenceInspector();
     RegisterSplineFenceSpanPieceInspector();
+    RegisterWaterRippleInspectors();
 
     RegisterMaterialInspector();
     RegisterModelInspector();

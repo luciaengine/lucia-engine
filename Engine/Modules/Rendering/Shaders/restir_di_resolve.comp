@@ -1,5 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 
+#include "Includes/world_pos_depth.glsl"
 #include "Includes/restir_di_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -30,6 +32,11 @@ layout(set = 0, binding = 7, std140) uniform RestirVisibilityBlock
     uvec4 shadowCounts;
 } uVisParams;
 
+layout(set = 0, binding = 8, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
+
 layout(push_constant) uniform RestirResolvePC
 {
     uint width;
@@ -44,7 +51,10 @@ void main()
     if (pixel.x >= int(pc.width) || pixel.y >= int(pc.height))
         return;
 
-    const vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 wd = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
     const vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
     const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
@@ -65,9 +75,16 @@ void main()
             vis *= GE_RestirTraceScreenShadow(
                 uWorldPosDepth, uVisParams.viewProj, wd.xyz, curN,
                 uLights.lights[r.lightIndex].posRange.xyz,
-                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x);
+                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x,
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         }
-        const vec3 contrib = GE_RestirEvalLight(uLights.lights[r.lightIndex], wd.xyz, curN, am.rgb, am.a);
+        const vec3 contrib = GE_RestirEvalLightPbr(
+            uLights.lights[r.lightIndex], wd.xyz, curN,
+            (dot(uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - wd.xyz,
+                 uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - wd.xyz) > 1e-6)
+                ? normalize(uWorldPosUnproj.unproj.cameraPosAndFlags.xyz - wd.xyz)
+                : curN,
+            am.rgb, am.a, clamp(nr.w, 0.04, 1.0), (pc._pad0 & 1u) != 0u);
         radiance = contrib * (r.unbiasedWeightW * vis);
     }
 

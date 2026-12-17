@@ -5,6 +5,7 @@
 
 #ifndef GE_IMPOSTOR_BAKE
 #include "Includes/foliage_sway.glsl"
+#include "Includes/foliage_rain_impact.glsl"
 
 #if defined(HAS_UV6) && defined(HAS_UV7) && !defined(SKINNED) && !defined(GE_USER_PARTICLE_BUFFER)
 #define GE_VERTEX_MODIFIER_FRAME
@@ -24,25 +25,37 @@ vec3 ModifyVertexFrame(vec3 position, InstanceData inst, out mat3 rotation)
 
     GE_FoliageWind wind = GE_SampleFoliageWind(inst);
     vec3 pivot = vec3(aUV6, aUV7.x);
-    float strength = GE_FoliageWindHeight(pivot.y, Props.foliageWindHeight) * wind.strength;
-    if (strength <= 0.0)
+    float heightWeight = GE_FoliageWindHeight(pivot.y, Props.foliageWindHeight);
+    if (heightWeight <= 0.0)
         return position;
+    float rain = clamp(Light.uClimate.x, 0.0, 1.0);
+    if (wind.strength <= 0.0 && rain <= 0.001)
+        return position;
+
     float time = inst.deformationTimeSeconds;
-    vec3 sway = GE_FoliageSway(wind, time, strength, Props.foliageWindMotion.x);
+    float windStrength = heightWeight * wind.strength;
+    vec3 sway = GE_FoliageSway(wind, time, windStrength, Props.foliageWindMotion.x);
     if (Props.foliageWindMotion.y <= 0.0)
         return position + sway;
 
     float localPhase = dot(pivot, vec3(0.73, 1.13, 0.91));
     float flutter = sin(6.2831853 * (time * (2.0 + wind.frequency) + localPhase + wind.phase));
+    vec3 root = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
+    float rainImpact = GE_FoliageRainImpact(root + pivot, localPhase, time, rain);
+    float combinedFlutter = clamp(flutter * wind.strength + rainImpact * 0.75, -1.0, 1.0);
+
     vec3 pivotOffset = position - pivot;
     float radius = aUV7.y;
     float distanceSquared = dot(pivotOffset, pivotOffset);
     // A malformed radius must still keep the vertex within its culling envelope.
     if (distanceSquared > radius * radius)
         radius = sqrt(distanceSquared);
-    float theta = GE_LeafFlutterAngle(flutter * Props.foliageWindMotion.y * strength, radius);
+    float theta = GE_LeafFlutterAngle(combinedFlutter * Props.foliageWindMotion.y * heightWeight, radius);
     vec2 sinCos = vec2(sin(theta), cos(theta));
-    vec3 axis = vec3(-wind.direction.y, 0.0, wind.direction.x);
+    vec2 hingeBase = wind.strength > 0.001
+        ? wind.direction
+        : normalize(vec2(sin(localPhase * 6.2831), cos(localPhase * 6.2831)) + vec2(0.001, 0.0));
+    vec3 axis = vec3(-hingeBase.y, 0.0, hingeBase.x);
     float axisLength = length(axis);
     axis = axisLength > 0.0001 ? axis / axisLength : vec3(1.0, 0.0, 0.0);
     rotation = mat3(GE_RotateFoliageDirection(vec3(1.0, 0.0, 0.0), axis, sinCos),

@@ -130,6 +130,7 @@ PhysicsWorld::PhysicsWorld(const PhysicsWorldSettings& settings, JobSystem::Work
     : m_DefaultCollisionSteps(std::max(1, settings.collisionSteps))
 {
     const auto backend = ResolvePhysicsBackend(settings.backend);
+    m_ActiveBackend = backend;
     m_Backend = CreateBackend(backend);
     if (!m_Backend || !m_Backend->Initialize(settings, pool))
     {

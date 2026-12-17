@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 3,
+  "materialName": "Storm Coastal Puddle",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/puddle_ground.glsl",
+  "properties": {
+    "groundColor": [
+      0.16,
+      0.17,
+      0.14
+    ],
+    "groundRoughness": 0.88,
+    "puddleCoverage": 0.72,
+    "puddleScale": 2.4,
+    "edgeSoftness": 0.04,
+    "wetDarkening": 0.76,
+    "waterRoughness": 0.04,
+    "grainStrength": 0.35,
+    "useMaskTexture": false,
+    "rainIntensity": 1.0,
+    "rainSpeed": 1.35,
+    "rippleStrength": 0.7,
+    "waterNormalScale": 1.0,
+    "waterNormalStrength": 0.45
+  },
+  "textures": {
+    "puddleMask": ""
+  }
+}

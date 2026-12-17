@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 
 namespace GameEngine.Scripting
 {
-    [StructLayout(LayoutKind.Explicit, Size = 32)]
+    [StructLayout(LayoutKind.Explicit, Size = 60)]
     [BuiltInComponent("GameEngine::Components::WaterRipplePool")]
     public partial struct WaterRipplePool : IComponent
     {
@@ -43,6 +43,33 @@ namespace GameEngine.Scripting
 
         [FieldOffset(28)]
         public float InteractionHeightBand;
+
+        [FieldOffset(32)]
+        public float AutoSplashRadius;
+
+        [FieldOffset(36)]
+        public float AutoSplashStrength;
+
+        [FieldOffset(40)]
+        public float AutoSplashMinMove;
+
+        [FieldOffset(44)]
+        public float RainDropRate;
+
+        [FieldOffset(48)]
+        public float RainSplashStrength;
+
+        [FieldOffset(52)]
+        public float RainSplashRadius;
+
+        [FieldOffset(56)]
+        public bool RenderStandaloneSurface;
+
+        [FieldOffset(57)]
+        public bool AutoSplashPhysicsBodies;
+
+        [FieldOffset(58)]
+        public bool ReactToRain;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 12)]

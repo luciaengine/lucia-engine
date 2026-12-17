@@ -1,0 +1,96 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/cluster_lod_hzb.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform CullViewBlock
+{
+    mat4 viewProj;
+    vec4 frustumPlanes[6];
+    vec4 cameraPosAndNear;
+    vec4 viewportAndError;
+    uvec4 candidateAndHzb; // x=candidateCount, y=phase, z=hzbEnabled, w=hzbMipCount
+    vec4 extraParams;      // x=swMaxDiameterPx
+} uView;
+
+layout(set = 0, binding = 1, std430) readonly buffer InstancesBlock
+{
+    ClusterLODInstanceGPU instances[];
+};
+
+layout(set = 0, binding = 2, std430) readonly buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(set = 0, binding = 3) uniform sampler2D uHzbP2;
+
+layout(set = 0, binding = 4, std430) buffer CullStateBlock
+{
+    ClusterLODCullStateGPU state;
+};
+
+layout(set = 0, binding = 5, std430) buffer VisibleOutBlock
+{
+    ClusterLODVisibleClusterGPU visible[];
+};
+
+layout(set = 0, binding = 6, std430) readonly buffer RetryInBlock
+{
+    ClusterLODVisibleClusterGPU retry[];
+};
+
+layout(set = 0, binding = 7, std430) coherent buffer OcclusionStatsBlock
+{
+    uint tested;
+    uint culled;
+    uint recovered;
+    uint pad0;
+} stats;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    uint retryCount = min(state.retryCount, uint(retry.length()));
+    if (idx >= retryCount)
+        return;
+
+    ClusterLODVisibleClusterGPU cand = retry[idx];
+    ClusterLODInstanceGPU inst = instances[cand.instanceIndex];
+    ClusterLODClusterGPU cluster = clusters[cand.clusterIndex];
+
+    vec3 worldCenter = (inst.modelMatrix * vec4(cluster.boundSphere.xyz, 1.0)).xyz;
+    float worldRadius = cluster.boundSphere.w * max(abs(inst.boundsScaleFlags.x), 1.0e-5);
+
+    atomicAdd(stats.tested, 1u);
+
+    if (!GE_ClusterPassesHzb(worldCenter, worldRadius, uView.viewProj, uView.cameraPosAndNear.xyz,
+                             max(uView.cameraPosAndNear.w, 0.01), uView.candidateAndHzb.w, uHzbP2))
+    {
+        atomicAdd(stats.culled, 1u);
+        return;
+    }
+
+    uint claimed = atomicAdd(state.totalClaimed, 1u);
+    if (claimed >= state.visibleCapacity || claimed >= uint(visible.length()))
+    {
+        atomicAdd(state.droppedCount, 1u);
+        return;
+    }
+
+    float nearPlane = max(uView.cameraPosAndNear.w, 0.01);
+    float closestDist = max(length(worldCenter - uView.cameraPosAndNear.xyz) - worldRadius, nearPlane);
+    float projDiameterPx = 2.0 * (worldRadius / closestDist) * uView.viewportAndError.w;
+    bool useSw = (projDiameterPx <= uView.extraParams.x) &&
+                 (cluster.geomRange.y <= GE_CLOD_MAX_CLUSTER_VERTICES) &&
+                 (cluster.geomRange.w <= GE_CLOD_MAX_CLUSTER_TRIANGLES);
+
+    uint outSlot = useSw ? atomicAdd(state.swCount, 1u)
+                         : (state.visibleCapacity - 1u - atomicAdd(state.hwCount, 1u));
+    cand.flags = useSw ? 1u : 0u;
+    visible[outSlot] = cand;
+    atomicAdd(stats.recovered, 1u);
+}

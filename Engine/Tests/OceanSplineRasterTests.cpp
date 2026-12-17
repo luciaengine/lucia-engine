@@ -2,6 +2,7 @@
 
 #include "Ocean/OceanSplineRaster.h"
 #include "Ocean/OceanTypes.h"
+#include "HeldPipelineBuilds.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -295,6 +296,35 @@ TEST_F(OceanSplineRasterTest, ClipHalfCoverageFollowsTheTrueEdgeBetweenTexels) {
 TEST_F(OceanSplineRasterTest, DepthBandSaturationContourFollowsTheTrueEdgeBetweenTexels) { CheckDepthEdge(); }
 TEST_F(OceanSplineRasterTest, FlowKeepsTheDeclaredTrianglesAndTileBins) { CheckFlow(); }
 TEST_F(OceanSplineRasterTest, AlbedoKeepsTheDeclaredTrianglesAndTileBins) { CheckAlbedo(); }
+TEST_F(OceanSplineRasterTest, RequestPipelinesAheadPrewarmsActiveFieldShadersWithoutBlocking)
+{
+    Testing::HeldPipelineBuilds held(*m_Device, Testing::HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+    OceanSplineRaster raster;
+    OceanRibbonStyle depthStyle{};
+    depthStyle.Width = kRibbonHalfWidth;
+    depthStyle.Depth = 2.0f;
+    depthStyle.DepthSaturation = kSaturationDepthMeters;
+    depthStyle.Flags = 1u;
+    OceanRibbonStyle clipStyle{};
+    clipStyle.Width = kRibbonHalfWidth;
+    clipStyle.Feather = 0.1f * kRibbonHalfWidth;
+    clipStyle.Flags = 4u;
+    std::vector<OceanRibbonTriangleGPU> triangles =
+        BuildOceanRibbon({{2, 0, kRibbonCenterZ, 1, 0}, {62, 0, kRibbonCenterZ, 1, 0}}, depthStyle);
+    const std::vector<OceanRibbonTriangleGPU> clipTriangles =
+        BuildOceanRibbon({{2, 0, kRibbonCenterZ, 1, 0}, {62, 0, kRibbonCenterZ, 1, 0}}, clipStyle);
+    triangles.insert(triangles.end(), clipTriangles.begin(), clipTriangles.end());
+    raster.SetTriangles(std::move(triangles));
+    raster.RequestPipelinesAhead(*m_Device);
+    const size_t scheduled = held.RunAll();
+    const std::set<std::string> warm = Testing::HeldPipelineBuilds::WarmComputePipelineNames(*m_Device);
+    EXPECT_GE(scheduled, 2u);
+    EXPECT_TRUE(warm.contains("ocean_spline_raster_depth"));
+    EXPECT_TRUE(warm.contains("ocean_spline_raster_clip"));
+    EXPECT_FALSE(warm.contains("ocean_spline_raster_flow"));
+    EXPECT_FALSE(warm.contains("ocean_spline_raster_albedo"));
+    EXPECT_EQ(held.TakeBlockingCount(), 0u);
+}
 
 #if defined(__APPLE__)
 namespace

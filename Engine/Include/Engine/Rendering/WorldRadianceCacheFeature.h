@@ -21,6 +21,7 @@ namespace GameEngine::Engine::Renderer
 /// Input G-buffer + direct radiance + optional persistent hash grid and previous indirect radiance.
 struct WorldRadianceCacheInputs
 {
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture WorldNormal{};
     Rendering::RenderGraph::RGTexture AlbedoMetallic{};
@@ -29,6 +30,8 @@ struct WorldRadianceCacheInputs
     Rendering::RenderGraph::RGTexture HZB{};
     Rendering::RenderGraph::RGTexture PrevIndirect{};
     Rendering::RenderGraph::RGBuffer HashGridBuffer{};
+    Rendering::TlasSlotHandle TlasSlot{};
+    Rendering::RenderGraph::RGAccelerationStructure TlasRG{};
     uint32_t HzbMipCount = 0u;
     uint32_t Width = 0u;
     uint32_t Height = 0u;
@@ -52,6 +55,7 @@ class WorldRadianceCacheFeature : public IRenderFeature
     ~WorldRadianceCacheFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
+    void RequestPipelinesAhead(Rendering::IDevice& device, bool enableRayQuery = false);
 
     /// Declares optional GI.HashGridClear -> GI.HashGridInject -> GI.HashGridResolve
     /// -> GI.ScreenProbesTrace -> GI.ScreenProbesInterpolate.
@@ -63,6 +67,7 @@ class WorldRadianceCacheFeature : public IRenderFeature
         Rendering::RenderGraph::RGTexture explicitOutput = {});
 
     bool IsReady() const { return m_ShadersReady; }
+    bool UsedRayQueryPath() const { return m_UsedRayQueryPath; }
 
   private:
     enum Program : size_t
@@ -71,7 +76,8 @@ class WorldRadianceCacheFeature : public IRenderFeature
         HashGridResolve = 1,
         ScreenProbesTrace = 2,
         ScreenProbesInterpolate = 3,
-        ProgramCount = 4,
+        ScreenProbesTraceRT = 4,
+        ProgramCount = 5,
     };
 
     struct ComputeProgram
@@ -87,6 +93,8 @@ class WorldRadianceCacheFeature : public IRenderFeature
     Rendering::IDevice* m_Device = nullptr;
     bool m_LoadAttempted = false;
     bool m_ShadersReady = false;
+    bool m_RtShadersReady = false;
+    bool m_UsedRayQueryPath = false;
     std::array<ComputeProgram, ProgramCount> m_Programs{};
     Rendering::SamplerHandle m_PointSampler{};
 };

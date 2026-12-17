@@ -26,6 +26,52 @@ struct MetalPassTargets
     PipelineFormatKey FormatKey{};
 };
 
+/// Tracked encoder-side raster and depth state for dynamic overrides between SetPipeline calls.
+struct MetalDynamicRasterState
+{
+    MTL::CullMode CullMode = MTL::CullModeNone;
+    MTL::Winding Winding = MTL::WindingCounterClockwise;
+    MTL::DepthClipMode DepthClipMode = MTL::DepthClipModeClip;
+    bool DepthBiasEnable = false;
+    float DepthBiasConstant = 0.0f;
+    float DepthBiasSlope = 0.0f;
+    float DepthBiasClamp = 0.0f;
+    bool DepthTestEnable = false;
+    bool DepthWriteEnable = false;
+    MTL::CompareFunction DepthCompare = MTL::CompareFunctionAlways;
+    bool Overridden = false;
+    bool NeedsApply = false;
+};
+
+void ResetDynamicRasterFromPipeline(MetalDynamicRasterState& state, const MetalPipeline* pipeline);
+
+MTL::DepthStencilState* SelectDynamicDepthStencilState(MetalDevice& device, const MetalDynamicRasterState& state,
+                                                       const MetalPipeline& pipeline,
+                                                       const MetalPassTargets& targets);
+
+template <typename RenderEncoderT>
+inline void ApplyDynamicRasterToEncoder(RenderEncoderT* encoder, MetalDevice& device,
+                                        const MetalDynamicRasterState& state, const MetalPipeline& pipeline,
+                                        MTL::TriangleFillMode fillMode, const MetalPassTargets& targets)
+{
+    if (MTL::DepthStencilState* depthState = SelectDynamicDepthStencilState(device, state, pipeline, targets))
+    {
+        encoder->setDepthStencilState(depthState);
+    }
+    encoder->setCullMode(state.CullMode);
+    encoder->setFrontFacingWinding(state.Winding);
+    encoder->setTriangleFillMode(fillMode);
+    encoder->setDepthClipMode(state.DepthClipMode);
+    if (state.DepthBiasEnable)
+    {
+        encoder->setDepthBias(state.DepthBiasConstant, state.DepthBiasSlope, state.DepthBiasClamp);
+    }
+    else
+    {
+        encoder->setDepthBias(0.0f, 0.0f, 0.0f);
+    }
+}
+
 /// Bytes of one draw record: VkDrawIndexedIndirectCommand, which is also
 /// MTLDrawIndexedPrimitivesIndirectArguments.
 inline constexpr uint32_t kMetalDrawRecordBytes = 5 * sizeof(uint32_t);

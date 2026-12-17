@@ -501,6 +501,22 @@ void ImageBasedLightingFeature::ScheduleLocalProbeBakes(const EnvironmentBakeCon
     winner->ScheduleBake(localCtx);
 }
 
+void ImageBasedLightingFeature::RequestLocalProbeBakePipelinesAhead(IDevice& device)
+{
+    for (auto& [worldId, world] : m_LocalProbeWorlds)
+    {
+        (void)worldId;
+        for (auto& capture : world->captures)
+        {
+            if (!capture)
+                continue;
+            auto* source = static_cast<SceneReflectionProbeEnvironmentSource*>(capture->GetEnvironmentSource());
+            if (source && source->HasActiveContent())
+                source->RequestBakePipelinesAhead(device, capture->IsInitialized() ? *capture : *this);
+        }
+    }
+}
+
 ImageBasedLightingFeature::ImageBasedLightingFeature() = default;
 
 ImageBasedLightingFeature::~ImageBasedLightingFeature()

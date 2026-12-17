@@ -9,6 +9,7 @@ namespace GameEngine {
 namespace Rendering {
 
 class IDevice;
+struct PipelineFormatKey;
 
 namespace Passes {
 
@@ -170,6 +171,9 @@ BackbufferEncodeFacts GetBackbufferEncodeFacts();
 RenderGraph::RGPass AddSRGBEncodePassRG(RenderGraph::RGFrame& frame, RenderGraph::RGTexture src, RenderGraph::RGTexture dst,
                                 const FinalizeParams& params,
                                 const char* passName = "FinalSRGBEncode");
+
+// Interns and requests the terminal encode graphics pipeline ahead of record.
+void RequestSRGBEncodePipeline(IDevice& device, const PipelineFormatKey& formats);
 
 } // namespace Passes
 } // namespace Rendering

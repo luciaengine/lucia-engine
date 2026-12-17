@@ -81,6 +81,8 @@ public:
         float blendWeight = 1.0f);
 
     const std::vector<BoneSpringState>& GetStates() const;
+    const std::vector<BoneSpringConfig>& GetConfigs() const { return m_Configs; }
+    const std::vector<BoneSpringCollider>& GetColliders() const { return m_Colliders; }
     uint32_t GetSpringCount() const;
 
 private:

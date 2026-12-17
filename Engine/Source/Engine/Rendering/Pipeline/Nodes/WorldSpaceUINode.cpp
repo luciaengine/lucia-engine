@@ -221,11 +221,18 @@ void WorldSpaceUINode::DeclareForView(ViewDeclare& d)
             panelDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
             panelDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
             panelDesc.debugName = "WorldSpaceUI.PanelRT";
-            panelRG = d.Frame.CreateTexture(d.PassName("WorldSpaceUIPanel").c_str(), panelDesc);
+            const std::string panelName =
+                "WorldSpaceUI.Panel." + std::to_string(q.EntityBits ^ q.OwnerToken);
+            bool needsFreshInit = false;
+            panelRG = d.Frame.ImportPersistentTexture(panelName.c_str(), panelDesc, &needsFreshInit);
             if (!panelRG.IsValid())
                 continue;
-            if (!q.RenderPanelFn(d.Frame, panelRG))
-                continue;
+            if (q.PanelDirty || needsFreshInit)
+            {
+                if (!q.RenderPanelFn(d.Frame, panelRG))
+                    continue;
+                d.Frame.MarkPersistentTextureInitialized(panelRG);
+            }
         }
 
         const auto upload = d.Frame.AllocUpload(sizeof(WorldSpaceUIParamsUBO), 256u);

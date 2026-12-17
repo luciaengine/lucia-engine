@@ -349,4 +349,112 @@ void ApplyActiveCameraAspect(RenderServices& rs,
     rs.Views().SetViewPixelPerfect(viewId, PixelPerfectViewState{});
 }
 
+void ReleaseStereoRigViews(RenderServices& rs, StereoEyeViewsState& state)
+{
+    if (state.LeftView != 0)
+    {
+        rs.Views().ReleaseView(state.LeftView);
+        state.LeftView = 0;
+    }
+    if (state.RightView != 0)
+    {
+        rs.Views().ReleaseView(state.RightView);
+        state.RightView = 0;
+    }
+    if (state.LeftCam != 0)
+    {
+        rs.Views().ReleaseCamera(state.LeftCam);
+        state.LeftCam = 0;
+    }
+    if (state.RightCam != 0)
+    {
+        rs.Views().ReleaseCamera(state.RightCam);
+        state.RightCam = 0;
+    }
+}
+
+void ApplyStereoRigViews(RenderServices& rs,
+                         uint64_t worldId,
+                         Rendering::CameraId primaryCameraId,
+                         const Camera& activeCamera,
+                         uint32_t viewportWidth,
+                         uint32_t viewportHeight,
+                         StereoEyeViewsState& state,
+                         Rendering::ViewPurpose purpose)
+{
+    if (!activeCamera.params.StereoEnabled || primaryCameraId == 0)
+    {
+        ReleaseStereoRigViews(rs, state);
+        return;
+    }
+
+    const uint32_t eyeW = std::max(1u, viewportWidth / 2u);
+    const uint32_t eyeH = std::max(1u, viewportHeight);
+    const Rendering::CameraRanges ranges = activeCamera.ToCameraRanges();
+    const auto* existingData = rs.Views().FindCameraData(primaryCameraId);
+    if (!existingData || std::abs(existingData->proj[0][0]) <= 1.0e-6f)
+    {
+        const float eyeAspect = static_cast<float>(eyeW) / static_cast<float>(eyeH);
+        rs.Views().SetCameraData(primaryCameraId, activeCamera.ToCameraData(eyeAspect), ranges);
+    }
+    const auto* existingStereo = rs.Views().FindCameraStereo(primaryCameraId);
+    if (!existingStereo || !existingStereo->Enabled)
+    {
+        LensDistortionParams lens{};
+        lens.Enabled = activeCamera.params.LensDistortionEnabled;
+        lens.K1 = activeCamera.params.LensK1;
+        lens.K2 = activeCamera.params.LensK2;
+        lens.K3 = activeCamera.params.LensK3;
+        lens.P1 = activeCamera.params.LensP1;
+        lens.P2 = activeCamera.params.LensP2;
+        lens.PrincipalOffsetX = activeCamera.params.LensPrincipalOffsetX;
+        lens.PrincipalOffsetY = activeCamera.params.LensPrincipalOffsetY;
+
+        StereoCameraParams stereo{};
+        stereo.Enabled = activeCamera.params.StereoEnabled;
+        stereo.IpdMeters = activeCamera.params.StereoIpdMeters;
+        stereo.ConvergenceMeters = activeCamera.params.StereoConvergenceMeters;
+        rs.Views().SetCameraOptics(primaryCameraId, lens, stereo);
+    }
+
+    ViewRegistry::CameraExposure exposure{};
+    if (const auto* primaryExp = rs.Views().FindCameraExposure(primaryCameraId))
+        exposure = *primaryExp;
+    else
+        exposure.ManualExposureEV = activeCamera.params.ManualExposureEV;
+
+    auto ensureEye = [&](Rendering::StereoEye eye, const char* camName, const char* viewName,
+                         Rendering::CameraId& camId, Rendering::ViewId& viewId)
+    {
+        if (camId == 0)
+            camId = rs.Views().AllocateCamera(camName);
+        if (viewId == 0)
+            viewId = rs.Views().AllocateView(viewName, camId, purpose, Rendering::ViewParticipation::OnDemand);
+        else
+            rs.Views().SetViewCamera(viewId, camId);
+
+        Rendering::CameraData eyeCam{};
+        if (rs.Views().ComputeStereoEyeCameraData(primaryCameraId, eye, eyeCam))
+            rs.Views().SetCameraData(camId, eyeCam, ranges);
+        rs.Views().SetCameraVolumeLayers(camId, activeCamera.params.VolumeLayers);
+        rs.Views().SetCameraExposure(camId, exposure);
+        rs.Views().SetViewWorldId(viewId, worldId);
+        rs.Views().SetViewRenderLayerMask(viewId, activeCamera.params.VisibleLayers);
+        rs.Views().SetViewRenderScale(viewId, std::nullopt);
+        rs.Views().SetViewLetterbox(viewId, ViewLetterbox{});
+        Rendering::ViewClearConfig clearCfg{};
+        clearCfg.clearColor = true;
+        clearCfg.clearColorValue = ColorLinear(0.02f, 0.02f, 0.02f, 1.0f);
+        clearCfg.clearDepth = true;
+        clearCfg.clearDepthValue = Rendering::ReverseZ::kClearFar;
+        rs.Views().SetViewClearConfig(viewId, clearCfg);
+        rs.Views().SetViewActiveRenderPipeline(viewId, true);
+        (void)eyeW;
+        (void)eyeH;
+    };
+
+    ensureEye(Rendering::StereoEye::Left, "StereoRig.LeftCam", "Stereo Left Eye", state.LeftCam, state.LeftView);
+    ensureEye(Rendering::StereoEye::Right, "StereoRig.RightCam", "Stereo Right Eye", state.RightCam, state.RightView);
+}
+
 } // namespace GameEngine::Engine::Renderer

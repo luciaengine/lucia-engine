@@ -46,6 +46,8 @@ struct VirtualMaterialBundleRegistration
     std::vector<uint8_t> PayloadBytes{};
     /// Preferred zero-copy shared payload bytes when bundle pages live in memory.
     std::shared_ptr<const std::vector<uint8_t>> SharedPayloadBytes{};
+    /// Optional filesystem path when backed by a `.vmat` file (used for live hot-reload).
+    std::filesystem::path SourceFilePath{};
     /// Optional callback for streaming or procedural page payload lookup when payload bytes are empty.
     VirtualMaterialPayloadProviderFn PayloadProvider{};
 };
@@ -137,6 +139,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     /// Configures an optional worker pool for asynchronous background page fetches.
     void SetJobSystem(JobSystem::WorkStealingThreadPool* pool);
+    JobSystem::WorkStealingThreadPool* JobSystem() const;
     void SetAsyncPageFetchEnabled(bool enabled);
     bool IsAsyncPageFetchEnabled() const;
     void WaitForPendingFetches();
@@ -148,6 +151,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
 
     /// Sets the asset root directory for resolving relative `.vmat` bundle paths on materials.
     void SetAssetRoot(const std::filesystem::path& assetRoot);
+    const std::filesystem::path& AssetRoot() const { return m_AssetRoot; }
 
     /// Runtime debug overlay mode and global mip bias carried in the page-table directory header.
     void SetDebugMode(Rendering::ViewId viewId, VirtualMaterialDebugMode mode);
@@ -160,10 +164,17 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     void SetDefaultMipBias(float mipBias);
     float DefaultMipBias() const;
 
+    void SetMipFadeDurationSeconds(Rendering::ViewId viewId, float durationSeconds);
+    float GetMipFadeDurationSeconds(Rendering::ViewId viewId) const;
+    void SetDefaultMipFadeDurationSeconds(float durationSeconds);
+    float DefaultMipFadeDurationSeconds() const;
+    void AdvanceFadeClockForTesting(Rendering::ViewId viewId, double deltaSeconds);
+
     /// Sets project-wide defaults and applies them cleanly across existing views/world pools.
     void ApplyProjectConfiguration(const PageStreaming::VirtualMaterialPoolBudget& defaultBudget,
                                    bool shareWorldPoolByDefault, VirtualMaterialDebugMode debugMode,
-                                   float mipBias, const std::filesystem::path& assetRoot = {});
+                                   float mipBias, const std::filesystem::path& assetRoot = {},
+                                   float mipFadeDurationSeconds = 0.0f);
     const PageStreaming::VirtualMaterialPoolBudget& DefaultBudget() const;
     bool DefaultWorldPoolSharing() const;
 
@@ -189,6 +200,10 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     bool AdmitBundleFromFile(Rendering::ViewId viewId, const std::filesystem::path& filePath,
                              uint64_t conventionalDuplicateBytes = 0, uint32_t* outBundleId = nullptr);
 
+    /// Hot-reloads an already-admitted `.vmat` bundle from `filePath` across all matching pools,
+    /// refreshing its header/page directory and invalidating cached GPU pages. Returns pools reloaded.
+    uint32_t ReloadBundleFromFile(const std::filesystem::path& filePath);
+
     /// Removes `bundleId` from `viewId` and drops its page-table entries on the next sync.
     bool RemoveBundle(Rendering::ViewId viewId, uint32_t bundleId);
 
@@ -212,6 +227,9 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
                                 const RenderServices& services,
                                 Rendering::RenderGraph::RGTexture depthTexture,
                                 uint32_t tileSize = 16u, uint32_t maxEntries = 256u);
+
+    /// Interns and pre-warms the compute tile-feedback pipeline ahead of record.
+    void RequestFeedbackPipelineAhead(Rendering::IDevice* device);
 
     /// Reserves a rotating GPU feedback buffer for a compute pass on `frame` and schedules header clear.
     VirtualMaterialFeedbackWriteInfo BeginFeedbackWrite(Rendering::RenderGraph::RGFrame& frame,
@@ -353,6 +371,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     mutable std::mutex m_Mutex;
     Rendering::IDevice* m_Device = nullptr;
     JobSystem::WorkStealingThreadPool* m_JobPool = nullptr;
+    bool m_JobSystemExplicitlySet = false;
     bool m_AsyncPageFetchEnabled = true;
     uint64_t m_NextPoolGeneration = 1;
     uint64_t m_NextBatchId = 1;
@@ -360,6 +379,7 @@ class VirtualMaterialRenderFeature final : public IRenderFeature
     std::filesystem::path m_AssetRoot{};
     VirtualMaterialDebugMode m_DefaultDebugMode = VirtualMaterialDebugMode::None;
     float m_DefaultMipBias = 0.0f;
+    float m_DefaultMipFadeDurationSeconds = 0.0f;
     bool m_HasDefaultBudget = false;
     PageStreaming::VirtualMaterialPoolBudget m_DefaultBudget{};
     bool m_DefaultWorldPoolSharing = false;

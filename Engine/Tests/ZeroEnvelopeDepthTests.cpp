@@ -735,7 +735,7 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
         const MaterialKeyword passKeywords = WorldEntityColorKeywords(
             MaterialKeyword::Instanced, card.GetVariantKey().materialKeywords, card.GetAlphaMode(),
             ReliefDepthSource::NoPrepass);
-        const PipelineVariantCache::InstancedVariantKey equalKey{
+        PipelineVariantCache::InstancedVariantKey equalKey{
             &card,
             BoundStreamVertexFlags(entry, bindings, card.IgnoresVertexColor()),
             1u,
@@ -749,6 +749,10 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
             false,
             ColorDepthTest::EqualToPrepass,
             CurrentShaderCompileTarget()};
+        equalKey = PipelineVariantCache::CanonicalizeVariantKey(
+            equalKey, device.GetCapabilities().supportsDynamicRasterState,
+            device.GetCapabilities().supportsDynamicDepthClamp,
+            /*keepDepthTestForShader=*/true);
 
         std::optional<FrameReadback> settled;
         std::optional<FrameReadback> previous;

@@ -154,24 +154,68 @@ inline size_t VariantL1Index(size_t keyHash) noexcept
 
 } // namespace
 
+PipelineVariantCache::InstancedVariantKey PipelineVariantCache::CanonicalizeVariantKey(
+    InstancedVariantKey key, bool dynamicRasterState, bool dynamicDepthClamp, bool keepDepthTestForShader) noexcept
+{
+    if (dynamicRasterState)
+    {
+        key.CullMode = Rendering::CullModeFlagBits::Back;
+        key.Winding = Rendering::FrontFace::CounterClockwise;
+        key.DepthBiasEnable = false;
+        if (key.Topology == Rendering::PrimitiveTopology::TriangleStrip)
+            key.Topology = Rendering::PrimitiveTopology::TriangleList;
+        if (!keepDepthTestForShader)
+            key.DepthTest = ColorDepthTest::Material;
+    }
+    if (dynamicDepthClamp)
+        key.DepthClampEnable = false;
+    return key;
+}
+
+PipelineVariantCache::SharedDepthPipelineKey PipelineVariantCache::CanonicalizeSharedDepthKey(
+    SharedDepthPipelineKey key, bool dynamicRasterState, bool dynamicDepthClamp) noexcept
+{
+    if (dynamicRasterState)
+    {
+        key.CullMode = Rendering::CullModeFlagBits::Back;
+        key.Winding = Rendering::FrontFace::CounterClockwise;
+        key.DepthBiasEnable = false;
+        if (key.Topology == Rendering::PrimitiveTopology::TriangleStrip)
+            key.Topology = Rendering::PrimitiveTopology::TriangleList;
+    }
+    if (dynamicDepthClamp)
+        key.DepthClampEnable = false;
+    return key;
+}
+
 PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeColorVariantKey(
     const Material& material, Rendering::VertexAttributeFlags vertexFlags, uint32_t sampleCount,
     Rendering::MaterialKeyword passKeywords, Rendering::PrimitiveTopology topology,
     Rendering::FrontFace frontFace, ColorDepthTest depthTest) const
 {
     const auto target = Rendering::CurrentShaderCompileTarget();
-    return {&material,
-            vertexFlags,
-            sampleCount,
-            Rendering::NarrowColorPassKeywords(material.GetVariantKey().materialKeywords, passKeywords, target),
-            topology,
-            material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
-                                     : m_Materials->DebugCullMode(),
-            frontFace,
-            false,
-            false,
-            depthTest,
-            target};
+    InstancedVariantKey key{&material,
+                            vertexFlags,
+                            sampleCount,
+                            Rendering::NarrowColorPassKeywords(material.GetVariantKey().materialKeywords, passKeywords, target),
+                            topology,
+                            material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+                                                     : m_Materials->DebugCullMode(),
+                            frontFace,
+                            false,
+                            false,
+                            depthTest,
+                            target};
+    if (const Rendering::IDevice* device = m_Materials->GetDevice())
+    {
+        const auto& caps = device->GetCapabilities();
+        const bool hasCoverageDiscard =
+            Rendering::HasKeyword(material.GetVariantKey().materialKeywords, Rendering::MaterialKeyword::AlphaTest) ||
+            Rendering::HasKeyword(key.PassKeywords, Rendering::MaterialKeyword::LodCrossfade);
+        key = CanonicalizeVariantKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp,
+                                     hasCoverageDiscard);
+    }
+    return key;
 }
 
 PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeDepthVariantKey(
@@ -182,8 +226,14 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeDepthVariant
     const Rendering::CullModeFlags depthCullMode = material.IsDoubleSided()
         ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
         : m_Materials->DebugCullMode();
-    return {&material,     vertexFlags, sampleCount,     passKeywords,    topology,
-            depthCullMode, frontFace,   depthBiasEnable, depthClampEnable};
+    InstancedVariantKey key{&material,     vertexFlags, sampleCount,     passKeywords,    topology,
+                            depthCullMode, frontFace,   depthBiasEnable, depthClampEnable};
+    if (const Rendering::IDevice* device = m_Materials->GetDevice())
+    {
+        const auto& caps = device->GetCapabilities();
+        key = CanonicalizeVariantKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp, false);
+    }
+    return key;
 }
 
 bool PipelineVariantCache::WarmColorVariant(const Material& material, Rendering::VertexAttributeFlags vertexFlags,
@@ -843,12 +893,8 @@ PipelineVariantCache::ResolveDepthVariant(
 {
     const auto formatKey = context.BuildCurrentFormatKey();
     auto& cache = m_DepthInstancedVariantCache;
-    const Rendering::CullModeFlags depthCullMode = material.IsDoubleSided()
-        ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
-        : m_Materials->DebugCullMode();
-    InstancedVariantKey key{&material,     vertexFlags,      samples,
-                            passKeywords,  topology,         depthCullMode,
-                            frontFace,     depthBiasEnable,  depthClampEnable};
+    const InstancedVariantKey key = MakeDepthVariantKey(material, vertexFlags, samples, passKeywords, topology,
+                                                        frontFace, depthBiasEnable, depthClampEnable);
 
     const uint32_t materialVersion = material.GetVersion();
     const uint64_t epoch = m_CacheEpoch.load(std::memory_order_acquire);
@@ -1041,9 +1087,8 @@ bool PipelineVariantCache::WarmCascadeVariant(const Material& material, Renderin
                                                Rendering::PrimitiveTopology topology, Rendering::MaterialKeyword passKeywords,
                                                Rendering::FrontFace frontFace)
 {
-    const auto cull = material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
-                                              : m_Materials->DebugCullMode();
-    const InstancedVariantKey key{&material, vertexFlags, 1u, passKeywords, topology, cull, frontFace, true, true};
+    const InstancedVariantKey key =
+        MakeDepthVariantKey(material, vertexFlags, 1u, passKeywords, topology, frontFace, true, true);
     Rendering::GraphicsPipelineId published;
     {
         std::shared_lock lock(m_CacheMutex);
@@ -1800,11 +1845,8 @@ PipelineVariantCache::EnqueueColorVariantCompileForTesting(
     Rendering::PrimitiveTopology topology, Rendering::MaterialKeyword passKeywords,
     uint32_t sampleCount, Rendering::FrontFace frontFace, ColorDepthTest depthTest)
 {
-    InstancedVariantKey key{
-        &material, vertexFlags, sampleCount, passKeywords, topology,
-        material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None} : m_Materials->DebugCullMode(),
-        frontFace};
-    key.DepthTest = depthTest;
+    const InstancedVariantKey key =
+        MakeColorVariantKey(material, vertexFlags, sampleCount, passKeywords, topology, frontFace, depthTest);
     EnqueueVariantCompile(key, /*isDepth=*/false);
     return key;
 }
@@ -1854,10 +1896,8 @@ PipelineVariantCache::EnqueueDepthVariantCompileForTesting(
     uint32_t sampleCount, bool depthBiasEnable, bool depthClampEnable,
     Rendering::FrontFace frontFace)
 {
-    InstancedVariantKey key{
-        &material, vertexFlags, sampleCount, passKeywords, topology,
-        material.IsDoubleSided() ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None} : m_Materials->DebugCullMode(),
-        frontFace, depthBiasEnable, depthClampEnable};
+    const InstancedVariantKey key = MakeDepthVariantKey(
+        material, vertexFlags, sampleCount, passKeywords, topology, frontFace, depthBiasEnable, depthClampEnable);
     EnqueueVariantCompile(key, /*isDepth=*/true);
     return key;
 }
@@ -2135,8 +2175,13 @@ Rendering::GraphicsPipelineId PipelineVariantCache::GetSharedDepthPipelineId(
     bool depthClampEnable,
     Rendering::FrontFace frontFace)
 {
-    const SharedDepthPipelineKey key{vertexFlags,     topology,         cullMode,
-                                     depthBiasEnable, depthClampEnable, frontFace};
+    SharedDepthPipelineKey key{vertexFlags,     topology,         cullMode,
+                               depthBiasEnable, depthClampEnable, frontFace};
+    if (const Rendering::IDevice* device = m_Materials->GetDevice())
+    {
+        const auto& caps = device->GetCapabilities();
+        key = CanonicalizeSharedDepthKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp);
+    }
     const uint64_t epoch = m_CacheEpoch.load(std::memory_order_acquire);
 
     // A2.4-D6: L1-first, then shared_lock find (see the color path). The value is
@@ -2174,8 +2219,8 @@ Rendering::GraphicsPipelineId PipelineVariantCache::GetSharedDepthPipelineId(
     // to what MaterialBuildService-produced variants get. Interning runs on the
     // thread-safe device cache WITHOUT m_CacheMutex.
     const auto pipelineId = InternDepthPipelineId(
-        entry.Variant, vertexFlags, topology, cullMode, depthBiasEnable, depthClampEnable,
-        frontFace, DepthFragmentMode::None, /*patchBindlessTextureSet=*/false,
+        entry.Variant, vertexFlags, key.Topology, key.CullMode, key.DepthBiasEnable, key.DepthClampEnable,
+        key.Winding, DepthFragmentMode::None, /*patchBindlessTextureSet=*/false,
         isSkinned ? "SharedDepth.Skinned" : "SharedDepth");
 
     // Snapshot set-layout ids off the device cache before locking. Copy by value

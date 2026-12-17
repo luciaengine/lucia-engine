@@ -32,6 +32,7 @@ class MetalRasterizationRateMap final : public IRasterizationRateMap
     uint32_t PhysicalHeight() const override { return m_PhysicalHeight; }
     size_t ParameterDataSizeBytes() const override { return m_ParameterBytes; }
     bool CopyParameterData(BufferHandle dstBuffer, size_t offsetBytes = 0) const override;
+    bool BuildScreenToPhysicalLut(std::vector<float>& outMapX, std::vector<float>& outMapY) const override;
 
     MTL::RasterizationRateMap* GetMTLMap() const { return m_Map.get(); }
 

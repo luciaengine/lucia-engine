@@ -335,3 +335,51 @@ Transform.rotation = (0, 0, 0, 1)
 Transform.scale = (1.0, 1.0, 1.0)
 MeshRenderer.meshPrimitive = Sphere
 MeshRenderer.material = [path="Examples/Materials/OpenPBR/iridescent_metal_titanium.material"]
+
+[entity id="exposed_puddle_pool"]
+HierarchyOrder.order = 120
+Name.value = "Exposed Coastal Puddle Pool"
+Transform.position = (-2.2, 1.84, -4.6)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (4.4, 1.0, 4.0)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/storm_puddle_ground.material"]
+MeshRenderer.receiveShadows = true
+WeatherReceiver.Particles = Rain
+WaterRipplePool.HalfExtents = (0.5, 0.5)
+WaterRipplePool.Resolution = 128
+WaterRipplePool.WaveSpeed = 1.8
+WaterRipplePool.Damping = 1.25
+WaterRipplePool.MaxAmplitude = 0.25
+WaterRipplePool.NormalStrength = 3.2
+WaterRipplePool.InteractionHeightBand = 1.2
+WaterRipplePool.RainDropRate = 14.0
+WaterRipplePool.RainSplashStrength = 0.045
+WaterRipplePool.RainSplashRadius = 0.18
+WaterRipplePool.RenderStandaloneSurface = false
+WaterRipplePool.AutoSplashPhysicsBodies = true
+WaterRipplePool.ReactToRain = true
+
+[entity id="sheltered_puddle_pool"]
+HierarchyOrder.order = 121
+Name.value = "Sheltered Pavilion Puddle Pool"
+Transform.position = (3.5, 1.84, 1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (3.6, 1.0, 3.2)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Examples/Materials/Ocean/storm_puddle_ground.material"]
+MeshRenderer.receiveShadows = true
+WeatherReceiver.Particles = Rain
+WaterRipplePool.HalfExtents = (0.5, 0.5)
+WaterRipplePool.Resolution = 128
+WaterRipplePool.WaveSpeed = 1.8
+WaterRipplePool.Damping = 1.25
+WaterRipplePool.MaxAmplitude = 0.25
+WaterRipplePool.NormalStrength = 3.0
+WaterRipplePool.InteractionHeightBand = 1.2
+WaterRipplePool.RainDropRate = 14.0
+WaterRipplePool.RainSplashStrength = 0.045
+WaterRipplePool.RainSplashRadius = 0.18
+WaterRipplePool.RenderStandaloneSurface = false
+WaterRipplePool.AutoSplashPhysicsBodies = true
+WaterRipplePool.ReactToRain = true

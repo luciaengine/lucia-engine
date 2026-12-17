@@ -1,9 +1,12 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRadianceCacheNode.h"
 
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
@@ -23,6 +26,8 @@ bool WorldRadianceCacheNode::Initialize(std::string nodeId, std::string nodeJson
     try
     {
         const nlohmann::json j = nlohmann::json::parse(nodeJson);
+        if (j.contains("depth") && j["depth"].is_string())
+            m_DepthKey = j["depth"].get<std::string>();
         if (j.contains("worldPos") && j["worldPos"].is_string())
             m_WorldPosKey = j["worldPos"].get<std::string>();
         if (j.contains("worldNormal") && j["worldNormal"].is_string())
@@ -55,6 +60,21 @@ bool WorldRadianceCacheNode::Initialize(std::string nodeId, std::string nodeJson
     return true;
 }
 
+void WorldRadianceCacheNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetGiMode() ==
+            ::GameEngine::Rendering::Passes::GiMode::WorldRadianceCache;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    const bool enableRayQuery =
+        ahead.Services.GetRTShadowTlasSlot().IsValid() && device->GetCapabilities().supportsRayQuery;
+    ahead.Services.EnsureFeature<WorldRadianceCacheFeature>().RequestPipelinesAhead(*device, enableRayQuery);
+    ahead.Services.EnsureFeature<WorldPosReconstructFeature>().RequestPipelinesAhead(*device);
+}
+
 void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
 {
     auto resolvePassthrough = [&]()
@@ -84,12 +104,15 @@ void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    RenderGraph::RGTexture depthTex = m_DepthKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthKey);
+    if (!depthTex.IsValid() && m_DepthKey == Names::View::DepthResolved)
+        depthTex = d.ViewDepthResolved;
     const RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
     const RenderGraph::RGTexture worldNormal = d.ResolveTexture(m_WorldNormalKey);
     const RenderGraph::RGTexture albedoMetallic = d.ResolveTexture(m_AlbedoMetallicKey);
     const RenderGraph::RGTexture directLight = d.ResolveTexture(m_DirectLightKey);
     IDevice* device = d.Services.GetDevice();
-    if (!device || !worldPos.IsValid() || !worldNormal.IsValid() || !albedoMetallic.IsValid() ||
+    if (!device || (!depthTex.IsValid() && !worldPos.IsValid()) || !worldNormal.IsValid() || !albedoMetallic.IsValid() ||
         !directLight.IsValid() || d.RenderWidth == 0u || d.RenderHeight == 0u)
     {
         stitchPassthrough();
@@ -97,6 +120,7 @@ void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
     }
 
     WorldRadianceCacheInputs inputs{};
+    inputs.Depth = depthTex;
     inputs.WorldPosDepth = worldPos;
     inputs.WorldNormal = worldNormal;
     inputs.AlbedoMetallic = albedoMetallic;
@@ -117,19 +141,43 @@ void WorldRadianceCacheNode::DeclareForView(ViewDeclare& d)
     settings.FrameIndex = static_cast<uint32_t>(d.Frame.FrameIndex());
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
-        settings.CameraPos = glm::vec3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        const Mathematics::Vector3 camRel = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        settings.CameraPos = glm::vec3(camRel.x, camRel.y, camRel.z);
         settings.ViewProj = cam->viewProjRel.GetGLM();
+        settings.InvViewProj = Mathematics::Inverse(cam->viewProjRel).GetGLM();
+    }
+
+    const TlasSlotHandle tlasSlot = d.Services.GetRTShadowTlasSlot();
+    if (tlasSlot.IsValid() && device->GetCapabilities().supportsRayQuery)
+    {
+        inputs.TlasSlot = tlasSlot;
+        inputs.TlasRG = d.Frame.ImportAccelerationStructure("GI.TLAS", tlasSlot);
+        settings.EnableRayQuery = true;
     }
 
     const RenderGraph::RGTexture explicitOut = d.ResolveTexture(m_OutputKey);
+    const RenderGraph::RGTexture passthrough = resolvePassthrough();
     auto& feature = d.Services.EnsureFeature<WorldRadianceCacheFeature>();
-    const WorldRadianceCacheOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, settings, explicitOut);
+    const WorldRadianceCacheOutputs out = feature.DeclarePasses(
+        d.Frame, *device, inputs, settings, passthrough.IsValid() ? RenderGraph::RGTexture{} : explicitOut);
     if (out.IndirectLight.IsValid())
     {
-        const RenderGraph::RGTexture passthrough = resolvePassthrough();
-        if (passthrough.IsValid() && d.IsPreExposed(passthrough))
-            d.MarkPreExposed(out.IndirectLight);
-        d.PublishTexture(m_OutputKey, out.IndirectLight);
+        RenderGraph::RGTexture published = out.IndirectLight;
+        if (passthrough.IsValid())
+        {
+            auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
+            const RenderGraph::RGTexture maskTex = depthTex.IsValid() ? depthTex : worldPos;
+            const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
+                d.Frame, *device, passthrough, out.IndirectLight, maskTex, d.RenderWidth, d.RenderHeight, 1.0f, 1.0f,
+                explicitOut, depthTex.IsValid());
+            if (composited.IsValid())
+                published = composited;
+            if (d.IsPreExposed(passthrough))
+                d.MarkPreExposed(published);
+        }
+        d.PublishTexture(m_OutputKey, published);
     }
     else
     {

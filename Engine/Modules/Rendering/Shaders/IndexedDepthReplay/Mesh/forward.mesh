@@ -19,6 +19,7 @@ out gl_MeshPerVertexEXT { invariant vec4 gl_Position; } gl_MeshVerticesEXT[];
 layout(location=0) out vec2 vUV0[];
 layout(location=1) out vec3 vNormalWS[];
 layout(location=2) out vec3 vPosWS[];
+layout(location=3) out vec4 vTangentWS[];
 #ifdef HAS_COLOR
 layout(location=4) out vec4 vColor[];
 #endif
@@ -75,6 +76,14 @@ void main()
         vNormalWS[vertexSlot] = normalize(inst.normalMatrix * normal);
         vPosWS[vertexSlot] = full;
         vPosRel[vertexSlot] = relative;
+        vTangentWS[vertexSlot] = vec4(0.0);
+        if (pc_inst.ge_tangentAddress != 0ul)
+        {
+            Floats tangents = Floats(pc_inst.ge_tangentAddress);
+            uint t = vertex * 4u;
+            vec3 tangent = vec3(tangents.data[t], tangents.data[t+1u], tangents.data[t+2u]);
+            vTangentWS[vertexSlot] = vec4(normalize(mat3(inst.modelMatrix) * tangent), tangents.data[t+3u]);
+        }
         vMaterialAndWeathering[vertexSlot] = uvec2(inst.materialIndex, inst.packedWeathering);
         vCustom0[vertexSlot] = inst.custom0;
         vInstanceFlags[vertexSlot] = inst.flags;

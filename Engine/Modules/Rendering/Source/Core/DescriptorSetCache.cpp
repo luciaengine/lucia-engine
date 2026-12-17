@@ -26,7 +26,8 @@ bool SameBinding(const DescriptorBinding& a, const DescriptorBinding& b)
 
 bool SameLayout(const DescriptorSetLayoutDesc& a, const DescriptorSetLayoutDesc& b)
 {
-    return std::equal(a.bindings.begin(), a.bindings.end(), b.bindings.begin(), b.bindings.end(), SameBinding);
+    return a.pushDescriptor == b.pushDescriptor &&
+           std::equal(a.bindings.begin(), a.bindings.end(), b.bindings.begin(), b.bindings.end(), SameBinding);
 }
 
 bool SameWrites(std::span<const DescriptorWrite> a, std::span<const DescriptorWrite> b)

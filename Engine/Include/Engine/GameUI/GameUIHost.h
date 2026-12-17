@@ -237,6 +237,9 @@ class GameUIHost
     bool HasAnyDocuments() const { return !m_Subtrees.empty(); }
 
     void SetWorldSpaceRenderServices(Engine::Renderer::RenderServices* rs) { m_WorldSpaceRenderServices = rs; }
+    void SetWorldSpaceCameraId(uint32_t cameraId) { m_WorldRayCameraId = cameraId; }
+    bool HasWorldSpacePanels() const;
+    bool IsWorldPanelDirty(uint64_t entityId) const;
     bool RouteWorldRayPointer(const Mathematics::Ray3D& worldRay, bool primaryDown, int button = 0);
     bool RouteWorldRayPointer(const Mathematics::WorldRay& worldRay, bool primaryDown, int button = 0);
 
@@ -330,13 +333,17 @@ class GameUIHost
         bool WorldLit = false;
         bool WorldInteractive = false;
         bool WorldPrimaryDown = false;
+        bool WorldPanelDirty = true;
         uint32_t PanelPixelWidth = 512u;
         uint32_t PanelPixelHeight = 512u;
+        uint32_t CachedPixelWidth = 0u;
+        uint32_t CachedPixelHeight = 0u;
         Mathematics::WorldPosition WorldCenter{};
         Mathematics::Vector3 WorldRightDir{1.0f, 0.0f, 0.0f};
         Mathematics::Vector3 WorldUpDir{0.0f, 1.0f, 0.0f};
         UI::WorldUIPanelDesc WorldPanelDesc{};
         std::shared_ptr<UIManager> WorldUI;
+        std::shared_ptr<bool> WorldPanelDirtyState;
         AssetLoadHandle LayoutLoad; // keeps the loaded layout asset alive
         AssetLoadHandle StyleLoad;  // keeps the loaded style asset alive
         uint64_t SeenFrame = 0;     // mark-and-sweep for removal
@@ -359,6 +366,7 @@ class GameUIHost
     // of the session after it, from its first frame. Focus dies with the elements
     // it named.
     void DropFocusInside(const UIElement& subtreeRoot);
+    bool TryUnprojectHudPixelToWorldRay(float px, float py, Mathematics::Ray3D& outRay) const;
 
     // Retains the World query across frames so its structural-version cache skips
     // the per-frame GetAllArchetypes() allocation + archetype rescan + global
@@ -373,6 +381,8 @@ class GameUIHost
     AssetManager* m_AssetManager = nullptr;
     JobSystem::WorkStealingThreadPool* m_JobSystem = nullptr;
     Engine::Renderer::RenderServices* m_WorldSpaceRenderServices = nullptr;
+    uint32_t m_WorldRayCameraId = 0u;
+    int m_LastWorldButton = 0;
     std::filesystem::path m_FontsAssetsDir;
     SubtreeMap m_Subtrees;
     std::unique_ptr<DocQueryCache> m_DocQuery;

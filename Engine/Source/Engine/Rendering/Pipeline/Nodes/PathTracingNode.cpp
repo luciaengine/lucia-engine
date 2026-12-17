@@ -1,9 +1,14 @@
 #include "Engine/Rendering/Pipeline/Nodes/PathTracingNode.h"
 
 #include "Engine/Rendering/PathTracingService.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/RenderServices.h"
+
+#include "CBTTerrainECS/CBTRenderFeature.h"
+#include "Ocean/OceanRenderFeature.h"
+#include "TerrainECS/TerrainRenderFeature.h"
 
 #include <nlohmann/json.hpp>
 
@@ -59,6 +64,12 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
     PathTracingService* ptService = d.Services.GetPathTracingService();
     if (!pt.Enabled || !ptService || !ptService->CanDeclarePass())
     {
+        if (pt.Enabled && ptService && d.Services.GetDevice() &&
+            d.Services.GetDevice()->BuildsPipelineRequestsOffCallingThread() &&
+            d.Services.Views().FindCameraData(d.View.cameraId))
+        {
+            ptService->RequestPipelinesAhead(pt);
+        }
         d.PublishTexture(m_OutputKey, source);
         return;
     }
@@ -76,13 +87,73 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         pt.HybridGBufferPrimary ? d.ViewDepthResolved : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture motionVectors =
         pt.HybridGBufferPrimary ? m_MotionVectors.Declare(d) : RenderGraph::RGTexture{};
+    const RenderGraph::RGTexture normalRoughness =
+        pt.HybridGBufferPrimary ? d.ResolveTexture(Names::View::NormalRoughnessWritten) : RenderGraph::RGTexture{};
+    const PipelineBufferBindingRG heightFogParams = d.ResolveBuffer(Names::Res::HeightFogParams);
+    const RenderGraph::RGTexture skyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
 
+    PathTracingOutdoorDesc outdoorDesc{};
+    if (const auto* terrainFeat = d.Services.GetFeature<TerrainECS::TerrainRenderFeature>())
+    {
+        if (const std::optional<TerrainECS::TerrainInstanceInfo> t = terrainFeat->GetDrawnTerrain())
+        {
+            const uint32_t hIdx = (t->HeightmapBindlessIndex != 0u) ? t->HeightmapBindlessIndex : t->AtlasCoarseBindlessIndex;
+            const uint32_t nIdx = (t->NormalmapBindlessIndex != 0u) ? t->NormalmapBindlessIndex : t->AtlasNormalCoarseBindlessIndex;
+            const uint32_t cIdx = (t->ColorMapBindlessIndex != 0u) ? t->ColorMapBindlessIndex : t->AtlasColorCoarseBindlessIndex;
+            if (hIdx != 0u && t->AuthoredSizeX > 0.0f && t->AuthoredSizeZ > 0.0f)
+            {
+                outdoorDesc.HasTerrain = true;
+                outdoorDesc.TerrainCornerX = t->Corner.Float32X();
+                outdoorDesc.TerrainCornerZ = t->Corner.Float32Z();
+                outdoorDesc.TerrainSizeX = t->AuthoredSizeX;
+                outdoorDesc.TerrainSizeZ = t->AuthoredSizeZ;
+                outdoorDesc.TerrainOriginY = t->WorldOriginY;
+                outdoorDesc.TerrainHeightScale = t->HeightScale;
+                outdoorDesc.TerrainMinY = t->WorldMinY;
+                outdoorDesc.TerrainMaxY = t->WorldMaxY;
+                outdoorDesc.TerrainHeightBindless = hIdx;
+                outdoorDesc.TerrainNormalBindless = nIdx;
+                outdoorDesc.TerrainColorBindless = cIdx;
+                outdoorDesc.TerrainHeightNormalized = true;
+            }
+        }
+    }
+    if (const auto* oceanFeat = d.Services.GetFeature<Ocean::OceanRenderFeature>();
+        oceanFeat && oceanFeat->HasOcean())
+    {
+        const Ocean::OceanParamsGPU op = oceanFeat->GetParams();
+        outdoorDesc.HasWater = true;
+        outdoorDesc.WaterY = op.SeaLevel;
+        outdoorDesc.WaterRoughness = std::clamp(op.Roughness, 0.02f, 0.25f);
+        outdoorDesc.WaterIor = std::clamp(op.IorWater, 1.01f, 2.0f);
+        outdoorDesc.WaterScatter.x = std::clamp(op.SubSurfaceColour.r * 0.45f + 0.03f, 0.02f, 0.98f);
+        outdoorDesc.WaterScatter.y = std::clamp(op.SubSurfaceColour.g * 0.85f + 0.04f, 0.02f, 0.98f);
+        outdoorDesc.WaterScatter.z = std::clamp(op.SubSurfaceColour.b * 0.90f + 0.06f, 0.02f, 0.98f);
+        const float meanDens = (op.DepthFogDensity.x + op.DepthFogDensity.y + op.DepthFogDensity.z) / 3.0f;
+        outdoorDesc.WaterAbsorption = std::max(0.05f, meanDens * 0.35f);
+        outdoorDesc.WaterTime = op.Time;
+        outdoorDesc.WaterWaveAmplitude = std::clamp(0.05f * op.ChoppyScale, 0.01f, 0.25f);
+    }
+    else if (const auto* cbtFeat = d.Services.GetFeature<CBTTerrainECS::CBTRenderFeature>())
+    {
+        const CBTTerrainECS::CBTWaterPlane wp = cbtFeat->GetWaterPlane();
+        if (wp.HasPlane())
+        {
+            outdoorDesc.HasWater = true;
+            outdoorDesc.WaterY = wp.SurfaceY;
+        }
+    }
+
+    RenderGraph::RGTexture reactiveMask{};
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
         d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
-        sceneDepth, motionVectors);
+        sceneDepth, motionVectors, normalRoughness, &reactiveMask,
+        heightFogParams, skyBackdrop, &outdoorDesc);
     if (produced.Id == output.Id)
         d.MarkPreExposed(output);
     d.PublishTexture(m_OutputKey, produced);
+    if (reactiveMask.IsValid())
+        d.PublishTexture("ReactiveMask", reactiveMask);
 }
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

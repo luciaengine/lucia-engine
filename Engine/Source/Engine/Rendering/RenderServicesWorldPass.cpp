@@ -228,13 +228,13 @@ std::span<const DrawCommand> CaptureForwardCommands(RenderGraph::RGFrame& frame,
 struct OrderedOwnerMeshPush
 {
     ComposedPCInstanced Instances{};
-    uint64_t Core = 0, Color = 0, Index = 0, Work = 0, State = 0;
+    uint64_t Core = 0, Tangent = 0, Color = 0, Index = 0, Work = 0, State = 0;
     uint32_t Index16 = 0;
     uint32_t Padding = 0;
 };
-static_assert(sizeof(OrderedOwnerMeshPush) == 72);
-static_assert(offsetof(OrderedOwnerMeshPush, Index16) == 64);
-static_assert(offsetof(OrderedOwnerMeshPush, Padding) == 68);
+static_assert(sizeof(OrderedOwnerMeshPush) == 80);
+static_assert(offsetof(OrderedOwnerMeshPush, Index16) == 72);
+static_assert(offsetof(OrderedOwnerMeshPush, Padding) == 76);
 
 struct StaticMeshletPush
 {
@@ -321,6 +321,7 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
     const Rendering::ShaderMeta* variantMeta = command.PipelineMeta;
     std::span<const Rendering::DescriptorSetLayoutId> pipelineSetLayouts;
     const PipelineVariantCache::VariantServeUnit* served = nullptr;
+    ColorDepthTest effectiveDepthTest = depthTest;
     if (!pipeline.IsValid() && material)
     {
         GE_CPU_PROFILE_SCOPE("World.Prepare.ForwardDraw.ColorVariant");
@@ -333,6 +334,7 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
             contributorKeywords, winding, depthTest, context, command.Specialization);
         if (!variant.Pipeline.IsValid() && depthTest == ColorDepthTest::EqualToPrepass)
         {
+            effectiveDepthTest = ColorDepthTest::Material;
             variant = variants.PrepareColorVariant(
                 *material, effectiveFlags, ContributorTopology(meshEntry),
                 contributorKeywords, winding, ColorDepthTest::Material, context, command.Specialization);
@@ -355,6 +357,15 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
                                                         pipelineSetCount, pipelineSetLayouts);
     if (!bindings.Pipeline.IsValid())
         return std::nullopt;
+    if (served && material && services.GetDevice())
+    {
+        const Rendering::CullModeFlags cullMode = material->IsDoubleSided()
+            ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+            : services.MakeDepthDrawServices().CullMode;
+        bindings.RasterState = MakeDynamicRasterState(
+            services.GetDevice()->GetCapabilities(), cullMode, winding, ContributorTopology(meshEntry),
+            false, 0.0f, 0.0f, false, effectiveDepthTest == ColorDepthTest::EqualToPrepass, true);
+    }
     DrawSubCommand direct{command.IndexCount, command.InstanceCount, command.FirstIndex, command.FirstInstance, command.VertexOffset};
     if (meshEntry)
     {
@@ -470,11 +481,13 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
     if (!MatchesIndexedOwnerMeshVertexLayout(pipeline, flags) || pipeline.ColorBlend.alphaToCoverageEnable ||
         pipeline.ColorBlend.logicOpEnable || command.Bindings.PushConstants.size() != sizeof(ComposedPCInstanced))
         return;
+    const bool tangent = Rendering::HasFlag(flags, Rendering::VertexAttributeFlags::HasTangent);
     const bool color = Rendering::HasFlag(flags, Rendering::VertexAttributeFlags::HasColor);
     const uint64_t coreAddress = device.GetBufferDeviceAddress(prepared.Geometry.coreVB);
     const uint64_t index = device.GetBufferDeviceAddress(prepared.Geometry.indexBuffer);
+    const uint64_t tangents = tangent ? device.GetBufferDeviceAddress(prepared.Geometry.tangentVB) : 0;
     const uint64_t colors = color ? device.GetBufferDeviceAddress(prepared.Geometry.colorVB) : 0;
-    if (!coreAddress || !index || (color && !colors))
+    if (!coreAddress || !index || (tangent && !tangents) || (color && !colors))
         return;
 
     const auto& shader = GetIndexedOwnerMeshShader(color);
@@ -486,6 +499,7 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
     OrderedOwnerMeshPush mesh{};
     std::memcpy(&mesh.Instances, command.Bindings.PushConstants.data(), sizeof(mesh.Instances));
     mesh.Core = coreAddress;
+    mesh.Tangent = tangents;
     mesh.Color = colors;
     mesh.Index = index;
     mesh.Work = replay.MeshWorkAddress;
@@ -494,10 +508,16 @@ void PrepareOrderedOwnerMesh(PreparedForwardDraw& prepared, const IndexedOwnerRe
     DrawBindings bindings = command.Bindings;
     bindings.PushConstants = std::as_bytes(std::span{&mesh, 1u});
     pipeline.DepthStencil.depthCompareOp = CompareOp::Equal;
-    const auto bound = PrepareForwardMeshBindings(material, sourceMeta, std::move(pipeline), shader.Bytes, {},
-                                                  bindings, device, binder, inputs, context);
+    auto bound = PrepareForwardMeshBindings(material, sourceMeta, std::move(pipeline), shader.Bytes, {},
+                                            bindings, device, binder, inputs, context);
     if (bound.Pipeline.IsValid())
     {
+        bound.RasterState = prepared.Bindings.RasterState;
+        bound.RasterState.HasTopology = false;
+        bound.RasterState.HasDepthOverride = true;
+        bound.RasterState.DepthTestEnable = true;
+        bound.RasterState.DepthWriteEnable = false;
+        bound.RasterState.DepthCompareOp = CompareOp::Equal;
         prepared.OwnerReplay = replay;
         prepared.OwnerMeshBindings = bound;
         prepared.OwnerMeshConstants = mesh;
@@ -519,8 +539,7 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
             define == "GE_COMPAT_PROFILE" || define == "ALPHA_TEST")
             return;
     const auto& spec = material.GetCompileSpec();
-    if (!spec.vertexModifierPath.empty() || spec.customVertexShader || !spec.userKeywords.empty() ||
-        (spec.surfaceShaderPath != "Surfaces/standard_pbr.glsl" && spec.surfaceShaderPath != "Surfaces/standard_pbr_extended.glsl"))
+    if (!spec.vertexModifierPath.empty() || spec.customVertexShader || !spec.userKeywords.empty())
         return;
     Rendering::GraphicsPipelineDesc pipeline;
     if (!device.CopyGraphicsPipeline(pipelineId, pipeline) || !MatchesIndexedOwnerMeshVertexLayout(pipeline, flags) ||
@@ -551,6 +570,8 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
     push.Count += command.IndirectCountOffset;
     DrawBindings bindings = command.Bindings;
     bindings.PushConstants = std::as_bytes(std::span{&push, 1u});
+    auto meshRasterState = prepared.Bindings.RasterState;
+    meshRasterState.HasTopology = false;
     if (history && history->Pyramid.IsValid() && pointSampler.IsValid() && pipeline.DescriptorSetLayouts.size() <= 2u)
     {
         static const auto early = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_early.shaderpkg");
@@ -577,13 +598,17 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
             auto lateBindings = PrepareForwardMeshBindings(material, metadata, std::move(latePipeline),
                 late.Bytes, task, extended, device, binder, inputs, context);
             if (lateBindings.Pipeline.IsValid())
+            {
                 lateBindings.Sets[2] = device.GetOrCreateDescriptorSet(depthLayout, std::span(&depth, 1u), "Meshlet.CurrentHZB");
+                lateBindings.RasterState = meshRasterState;
+            }
             if (lateBindings.Pipeline.IsValid() && lateBindings.Sets[2].IsValid())
             {
                 auto selected = recover ? lateBindings : PrepareForwardMeshBindings(material, metadata, pipeline,
                     early.Bytes, task, extended, device, binder, inputs, context);
                 if (selected.Pipeline.IsValid())
                 {
+                    selected.RasterState = meshRasterState;
                     prepared.StaticMeshletBindings = selected;
                     if (!recover) prepared.LateMeshletBindings = lateBindings;
                     prepared.TemporalConstants = temporal;
@@ -594,13 +619,13 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
     }
     prepared.StaticMeshletBindings = PrepareForwardMeshBindings(
         material, metadata, std::move(pipeline), mesh.Bytes, task, bindings, device, binder, inputs, context);
+    if (prepared.StaticMeshletBindings.Pipeline.IsValid())
+        prepared.StaticMeshletBindings.RasterState = meshRasterState;
     prepared.StaticMeshletConstants = push;
 }
 
-void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderServices& services,
-                              PassBindingContext& pass, DrawGeometryBindings& geometryBindings)
+void BindForwardGeometryStreams(const PreparedForwardDraw& prepared, DrawGeometryBindings& geometryBindings)
 {
-    const auto& command = *prepared.Source;
     const auto& mesh = prepared.Geometry;
     if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasPosition))
         geometryBindings.BindVertexBuffer(mesh.coreVB, Rendering::VertexBinding::Core);
@@ -617,7 +642,15 @@ void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderService
     if (Rendering::HasFlag(prepared.DrawVertexFlags, Rendering::VertexAttributeFlags::HasWeights1))
         geometryBindings.BindVertexBuffer(mesh.weights1VB, Rendering::VertexBinding::Weights1);
     geometryBindings.BindIndexBuffer(mesh.indexBuffer, static_cast<Rendering::IndexType>(mesh.indexType));
+}
+
+void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderServices& services,
+                              PassBindingContext& pass, DrawGeometryBindings& geometryBindings)
+{
+    const auto& command = *prepared.Source;
     auto& binder = services.Materials().Binder();
+    // Pure BDA meshlet draws pull vertex and index streams via buffer_reference;
+    // skip all vertex/index buffer binds on the command list.
     if (prepared.StaticMeshletBindings.Pipeline.IsValid())
     {
         const auto constants = prepared.TemporalConstants.CurrentEpoch
@@ -645,6 +678,7 @@ void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderService
             std::as_bytes(std::span{&prepared.OwnerMeshConstants, 1u}));
         pass.Cmd->DrawMeshTasksIndirect(replay.Counts, kMeshArgumentsOffset);
     }
+    BindForwardGeometryStreams(prepared, geometryBindings);
     binder.BindPreparedForDraw(pass, prepared.Bindings, command.Bindings.PushConstants);
     if (!meshReplay && replay.Counts.IsValid())
         pass.Cmd->DrawIndexedIndirectCount(replay.Draws, replay.Counts, replay.DrawLimit,
@@ -1148,9 +1182,9 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
 
     {
         TextureHandle ripplePoolTex = m_Textures->GetDefaultBlackTexture();
-        if (vfr && vfr->WaterRipplePoolTex.IsValid())
+        if (vfr && vfr->WaterRipplePoolTextureCount > 0u && vfr->WaterRipplePoolTextures[0].IsValid())
         {
-            const TextureHandle physical = frame.PhysicalTexture(vfr->WaterRipplePoolTex);
+            const TextureHandle physical = frame.PhysicalTexture(vfr->WaterRipplePoolTextures[0]);
             if (physical.IsValid())
                 ripplePoolTex = physical;
         }
@@ -1881,7 +1915,7 @@ class RenderServices::WorldPassPreparation
                 reinterpret_cast<const std::byte*>(&compatListFirst),
                 sizeof(compatListFirst));
 
-            const auto preparedBindings = m_Services.Materials().Binder().PrepareMaterialForDraw(
+            auto preparedBindings = m_Services.Materials().Binder().PrepareMaterialForDraw(
                 m_Data->Inputs, *material, pipeline,
                 variantEntry ? variantEntry->VariantMeta.get() : nullptr, compatBindings, /*pipelineSetCount=*/0,
                 variantEntry ? std::span<const Rendering::DescriptorSetLayoutId>(variantEntry->SetLayouts)
@@ -1893,6 +1927,14 @@ class RenderServices::WorldPassPreparation
                     key.materialIndex, key.meshIndex, false, false, 0ull,
                     m_InstanceAddress, false, 0u);
                 return;
+            }
+            if (m_Services.m_Device)
+            {
+                const Rendering::CullModeFlags cullMode = material->IsDoubleSided()
+                    ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+                    : m_Services.m_CullMode;
+                preparedBindings.RasterState = MakeDynamicRasterState(
+                    m_Services.m_Device->GetCapabilities(), cullMode, m_Services.m_FrontFace, entry->topology);
             }
 
             DrawCommand command{};
@@ -1991,6 +2033,7 @@ class RenderServices::WorldPassPreparation
                 MaskHeadId(batch.Key.materialIndex, batch.Key.meshIndex));
         const ColorDepthTest requestedDepthTest =
             testsEqualCoverage ? ColorDepthTest::EqualToPrepass : ColorDepthTest::Material;
+        ColorDepthTest effectiveDepthTest = requestedDepthTest;
         auto variant = m_Services.m_MaterialSystem.Variants().PrepareColorVariant(
             *batch.Material, batch.VertexFlags, batch.Mesh->topology, segmentKeywords, winding,
             requestedDepthTest, m_Context);
@@ -1999,6 +2042,7 @@ class RenderServices::WorldPassPreparation
         // A cold fade variant uses the head variant to preserve mesh coverage.
         if (!variant.Pipeline.IsValid() && crossfading)
         {
+            effectiveDepthTest = ColorDepthTest::Material;
             variant = m_Services.m_MaterialSystem.Variants().PrepareColorVariant(
                 *batch.Material, batch.VertexFlags, batch.Mesh->topology, batch.Keywords, winding,
                 ColorDepthTest::Material, m_Context);
@@ -2006,6 +2050,7 @@ class RenderServices::WorldPassPreparation
         else if (!variant.Pipeline.IsValid() && testsEqualCoverage)
         {
             // Keep drawing with the nearer-or-equal variant while EqualToPrepass compiles.
+            effectiveDepthTest = ColorDepthTest::Material;
             variant = m_Services.m_MaterialSystem.Variants().PrepareColorVariant(
                 *batch.Material, batch.VertexFlags, batch.Mesh->topology, segmentKeywords, winding,
                 ColorDepthTest::Material, m_Context);
@@ -2021,7 +2066,7 @@ class RenderServices::WorldPassPreparation
                 m_Services.m_DrawStreamBuilder->GetRangeCount());
             return;
         }
-        const auto preparedBindings = m_Services.Materials().Binder().PrepareMaterialForDraw(
+        auto preparedBindings = m_Services.Materials().Binder().PrepareMaterialForDraw(
             m_Data->Inputs, *batch.Material, pipeline,
             variantEntry ? variantEntry->VariantMeta.get() : nullptr, batch.Bindings, /*pipelineSetCount=*/0,
             variantEntry ? std::span<const Rendering::DescriptorSetLayoutId>(variantEntry->SetLayouts)
@@ -2035,6 +2080,15 @@ class RenderServices::WorldPassPreparation
                 m_Services.m_Device->GetCapabilities().supportsBufferDeviceAddress,
                 m_Services.m_DrawStreamBuilder->GetRangeCount());
             return;
+        }
+        if (m_Services.m_Device)
+        {
+            const Rendering::CullModeFlags cullMode = batch.Material->IsDoubleSided()
+                ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+                : m_Services.m_CullMode;
+            preparedBindings.RasterState = MakeDynamicRasterState(
+                m_Services.m_Device->GetCapabilities(), cullMode, winding, batch.Mesh->topology,
+                false, 0.0f, 0.0f, false, effectiveDepthTest == ColorDepthTest::EqualToPrepass, true);
         }
         DrawCommand command{};
         command.Bindings = batch.Bindings;
@@ -2450,7 +2504,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
         Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::Shadows);
     auto& vfr = ViewFrameRGFor(frame, viewId);
     if (auto* waterRipples = GetFeature<Ocean::WaterRippleFeature>();
-        waterRipples && !vfr.WaterRipplePoolTex.IsValid())
+        waterRipples && !vfr.WaterRipplePoolData.Valid())
     {
         const auto& camData = m_ViewRegistry.ResolveCameraData(viewId);
         const bool hasEye = camData.Eye.X != 0.0 || camData.Eye.Y != 0.0 || camData.Eye.Z != 0.0;
@@ -2458,19 +2512,41 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             hasEye ? static_cast<float>(camData.Eye.X) : camData.cameraPos.x,
             hasEye ? static_cast<float>(camData.Eye.Y) : camData.cameraPos.y,
             hasEye ? static_cast<float>(camData.Eye.Z) : camData.cameraPos.z};
-        Ocean::WaterRippleGpuBinding rippleBinding{};
-        if (waterRipples->DeclareActivePoolForWorldRG(frame, view->worldId, focusPosWS, rippleBinding))
+        std::vector<Ocean::WaterRippleGpuBinding> rippleBindings;
+        if (waterRipples->DeclareActivePoolsForWorldRG(
+                frame, view->worldId, focusPosWS, ViewFrameRG::WaterRipplePoolGPU::kMaxWaterRipplePools, rippleBindings) &&
+            !rippleBindings.empty())
         {
-            vfr.WaterRipplePoolTex = rippleBinding.Texture;
             auto poolUpload = frame.AllocUpload<ViewFrameRG::WaterRipplePoolGPU>();
             if (poolUpload.Valid())
             {
-                poolUpload.Ptr->BoundsXZ = rippleBinding.BoundsXZ;
-                poolUpload.Ptr->WaterParams = {
-                    rippleBinding.WaterParams.x,
-                    rippleBinding.InteractionHeightBand,
-                    rippleBinding.WaterParams.z,
-                    rippleBinding.WaterParams.w};
+                const uint32_t count = static_cast<uint32_t>(std::min<size_t>(
+                    rippleBindings.size(), ViewFrameRG::WaterRipplePoolGPU::kMaxWaterRipplePools));
+                *poolUpload.Ptr = ViewFrameRG::WaterRipplePoolGPU{};
+                poolUpload.Ptr->PoolCount[0] = count;
+                vfr.WaterRipplePoolTextureCount = count;
+                const bool useBindless = !m_Profile.IsCompat();
+                for (uint32_t i = 0u; i < count; ++i)
+                {
+                    const auto& b = rippleBindings[i];
+                    vfr.WaterRipplePoolTextures[i] = b.Texture;
+                    auto& dst = poolUpload.Ptr->Pools[i];
+                    dst.BoundsXZ = b.BoundsXZ;
+                    dst.WaterParams = {
+                        b.WaterParams.x,
+                        b.InteractionHeightBand,
+                        b.WaterParams.z,
+                        b.WaterParams.w};
+                    if (useBindless && b.Handle.IsValid())
+                    {
+                        const uint32_t bindlessIdx = m_Textures->GetBindlessIndex(b.Handle);
+                        if (bindlessIdx != 0u)
+                        {
+                            dst.BindlessIndex = bindlessIdx;
+                            dst.HasBindless = 1u;
+                        }
+                    }
+                }
                 vfr.WaterRipplePoolData = poolUpload;
             }
         }
@@ -2618,7 +2694,9 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
 
     // Recover loads the phase-A colour (additive) — treat it as already
     // initialized so the attach below takes the Load branch, never Clear.
-    const bool colorAlreadyInit = isRecover || m_ViewRegistry.IsViewSkyBackdropScheduled(viewId);
+    const bool vrrActive = targets.RasterizationRateMap != nullptr && m_Device != nullptr &&
+                           m_Device->GetCapabilities().supportsRasterizationRateMap;
+    const bool colorAlreadyInit = !vrrActive && (isRecover || m_ViewRegistry.IsViewSkyBackdropScheduled(viewId));
 
     // MSAA resolve three-way, decided from declared descs (old: TryGetTextureDesc).
     bool canResolveColor = false;
@@ -2663,6 +2741,12 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
     // Viewport snapshot at declaration (old: exec-time GetTextureSize).
     uint32_t viewportW = 0;
     uint32_t viewportH = 0;
+    if (vrrActive)
+    {
+        viewportW = std::max(1u, targets.RasterizationRateMap->ScreenWidth());
+        viewportH = std::max(1u, targets.RasterizationRateMap->ScreenHeight());
+    }
+    else
     {
         const RenderGraph::RGTexture vpTex = targets.Resolve.IsValid() ? targets.Resolve : targets.Color;
         if (vpTex.IsValid())
@@ -2966,8 +3050,11 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             }
             if (vfr.IblBrdfLut.IsValid())
                 p.Read(vfr.IblBrdfLut, RenderGraph::RGTextureRead::Sampled);
-            if (vfr.WaterRipplePoolTex.IsValid())
-                p.Read(vfr.WaterRipplePoolTex, RenderGraph::RGTextureRead::Sampled);
+            for (uint32_t i = 0u; i < vfr.WaterRipplePoolTextureCount; ++i)
+            {
+                if (vfr.WaterRipplePoolTextures[i].IsValid())
+                    p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
+            }
             // ge_gtao samples the AO node's storage-written output: this read is
             // the compute->fragment RAW edge AND the General->ShaderReadOnly
             // transition that matches the descriptor's SHADER_READ_ONLY claim
@@ -3063,8 +3150,13 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             if (targets.Color.IsValid())
             {
                 RenderGraph::RGAttachmentOps col{};
-                if (view->targets.clearColor && !colorAlreadyInit &&
-                    scope != WorldPassDrawScope::TransmissiveOnly)
+                if (vrrActive)
+                {
+                    col.Load = RenderGraph::RGLoadOp::Clear;
+                    col.Clear.Color = ColorLinear{0.0f, 0.0f, 0.0f, 0.0f};
+                }
+                else if (view->targets.clearColor && !colorAlreadyInit &&
+                         scope != WorldPassDrawScope::TransmissiveOnly)
                 {
                     col.Load = RenderGraph::RGLoadOp::Clear;
                     col.Clear.Color = view->targets.clearColorValue;
@@ -3089,11 +3181,11 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             {
                 RenderGraph::RGAttachmentOps dops{};
                 const bool clearDepthNow =
-                    needsClear && view->targets.clearDepth && !suppressDepthClear;
+                    vrrActive || (needsClear && view->targets.clearDepth && !suppressDepthClear);
                 dops.Load = clearDepthNow ? RenderGraph::RGLoadOp::Clear : RenderGraph::RGLoadOp::Load;
                 dops.Store = RenderGraph::RGStoreOp::Store;
                 if (clearDepthNow)
-                    dops.Clear.Depth = view->targets.clearDepthValue;
+                    dops.Clear.Depth = vrrActive ? Rendering::ReverseZ::kClearFar : view->targets.clearDepthValue;
                 // No stencil clear plumbing: D32 depth targets carry no stencil
                 // aspect. The recorder derives the stencil ops from the depth
                 // attach — load DontCare, store None when read-only else DontCare.
@@ -3430,8 +3522,11 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
             }
             if (vfr.IblBrdfLut.IsValid())
                 p.Read(vfr.IblBrdfLut, RenderGraph::RGTextureRead::Sampled);
-            if (vfr.WaterRipplePoolTex.IsValid())
-                p.Read(vfr.WaterRipplePoolTex, RenderGraph::RGTextureRead::Sampled);
+            for (uint32_t i = 0u; i < vfr.WaterRipplePoolTextureCount; ++i)
+            {
+                if (vfr.WaterRipplePoolTextures[i].IsValid())
+                    p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
+            }
             // ge_gtao: same compute->fragment edge + General->ShaderReadOnly
             // transition as the entity world pass (the by-name binding alone
             // forms no edge; VUID-vkCmdDraw-None-09600 otherwise). Gated

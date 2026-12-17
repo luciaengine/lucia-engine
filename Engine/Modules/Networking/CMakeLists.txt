@@ -15,7 +15,9 @@ set(NETWORKING_SOURCES
     Source/SimRecorder.cpp
     Source/PhysicsRollback.cpp
     Source/SteamClient.cpp
+    Source/SteamLobby.cpp
     Source/SteamTransport.cpp
+    Source/NetworkSession.cpp
 )
 
 add_library(Networking OBJECT ${NETWORKING_PUBLIC_HEADERS} ${NETWORKING_SOURCES})

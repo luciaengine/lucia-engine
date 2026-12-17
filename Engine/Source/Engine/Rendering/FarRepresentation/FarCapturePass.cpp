@@ -2,6 +2,7 @@
 
 #include "Assets/FarRepresentationCache.h"
 #include "Engine/Rendering/CameraUtils.h"
+#include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/DrawBindings.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialBinder.h"
@@ -251,10 +252,18 @@ bool RecordFarCaptureDraw(RenderServices& services, PassBindingContext& pass, St
     DrawBindings draw{};
     draw.PushConstants =
         std::span<const std::byte>(reinterpret_cast<const std::byte*>(&pushConstants), sizeof(pushConstants));
-    const PreparedDrawBindings prepared = materials.Binder().PrepareMaterialForDraw(
+    PreparedDrawBindings prepared = materials.Binder().PrepareMaterialForDraw(
         pass, material, pipeline, unit->VariantMeta.get(), draw,
         static_cast<uint32_t>(unit->SetLayouts.size()),
         std::span<const Rendering::DescriptorSetLayoutId>(unit->SetLayouts));
+    if (services.GetDevice())
+    {
+        const Rendering::CullModeFlags cullMode = material.IsDoubleSided()
+            ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+            : services.MakeDepthDrawServices().CullMode;
+        prepared.RasterState = MakeDynamicRasterState(
+            services.GetDevice()->GetCapabilities(), cullMode, winding, Rendering::PrimitiveTopology::TriangleList);
+    }
     const Rendering::PipelineHandle bound =
         materials.Binder().BindPreparedForDraw(pass, prepared, draw.PushConstants);
     if (!bound.IsValid())

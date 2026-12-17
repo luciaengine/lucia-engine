@@ -11,7 +11,7 @@ using System.Runtime.InteropServices;
 
 namespace GameEngine.Scripting
 {
-    [StructLayout(LayoutKind.Explicit, Size = 44)]
+    [StructLayout(LayoutKind.Explicit, Size = 52)]
     [BuiltInComponent("GameEngine::Components::PathTracingEffect")]
     public partial struct PathTracingEffect : IComponent
     {
@@ -57,15 +57,24 @@ namespace GameEngine.Scripting
         public float InteractiveResolutionScale;
 
         [FieldOffset(40)]
+        public float InternalResolutionScale;
+
+        [FieldOffset(44)]
+        public bool TemporalUpscale;
+
+        [FieldOffset(45)]
         public bool RadianceCache;
 
-        [FieldOffset(41)]
+        [FieldOffset(46)]
         public bool RestirGi;
 
-        [FieldOffset(42)]
+        [FieldOffset(47)]
         public bool CheckerboardTracing;
 
-        [FieldOffset(43)]
+        [FieldOffset(48)]
         public bool HybridGBufferPrimary;
+
+        [FieldOffset(49)]
+        public bool WavefrontSorting;
     }
 }

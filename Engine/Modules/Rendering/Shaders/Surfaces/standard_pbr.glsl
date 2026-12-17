@@ -237,11 +237,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #define GE_STANDARD_DEPTH_MASK_TESTED
 #endif
 
-#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_PARALLAX_MARCH) && !defined(GE_STANDARD_UV1_CROSSFADE)
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     // Compute screen-space UV gradients outside the bundle branch so quad derivatives remain valid.
     vec2 vmUv = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
+  #ifdef GE_SURFACE_UV_FOOTPRINT
+    vec2 vmUvDx, vmUvDy;
+    GE_StandardTiledFootprint(sIn.textureST[0], sIn.textureST2[0], sIn.uvFootprint, vmUvDx, vmUvDy);
+  #else
     vec2 vmUvDx = GE_DFDX(vmUv);
     vec2 vmUvDy = GE_DFDY(vmUv);
+  #endif
     bool vmResolved = false;
     GE_VirtualMaterialSample vmSample;
     vmSample.Color = vec4(1.0);
@@ -252,16 +257,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vmSample.FineMip = 0xffu;
     vmSample.CoarseMip = 0xffu;
     vmSample.CollapsedSingleSample = false;
-    if (Mat.VirtualMaterialBundleId != 0u)
-    {
-        vmSample = GE_VirtualMaterialSampleByBundleId(
-            Mat.VirtualMaterialBundleId,
-            vmUv,
-            vmUvDx,
-            vmUvDy,
-            GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(),
-            vmResolved);
-    }
+  #ifdef GE_STANDARD_UV1_CROSSFADE
+    vec2 vmUv1 = GE_TransformUV(sIn.uv1, sIn.textureST[0], sIn.textureST2[0]);
+    vec2 vmUv1Dx = GE_DFDX(vmUv1);
+    vec2 vmUv1Dy = GE_DFDY(vmUv1);
+    bool vmResolved1 = false;
+    GE_VirtualMaterialSample vmSample1 = vmSample;
+  #endif
 #endif
 
 #ifdef GE_PARALLAX_MARCH
@@ -280,10 +282,46 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
   #ifdef GE_PARALLAX_READS_DEPTH
     o.reliefHidden = relief.hidden;
   #endif
+  #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vmUv = GE_TransformUV(reliefUv0, sIn.textureST[0], sIn.textureST2[0]);
+    if (Mat.VirtualMaterialBundleId != 0u)
+    {
+        vmSample = GE_VirtualMaterialSampleByBundleId(
+            Mat.VirtualMaterialBundleId,
+            vmUv,
+            vmUvDx,
+            vmUvDy,
+            GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(),
+            vmResolved);
+    }
+    vec4 albedo = vmResolved
+                      ? vmSample.Color
+                      : GE_StandardSampleAt(albedoMap, sIn.textureST[0], sIn.textureST2[0], reliefUv0, sIn.uvFootprint);
+  #else
     vec4 albedo = GE_StandardSampleAt(albedoMap, sIn.textureST[0], sIn.textureST2[0], reliefUv0, sIn.uvFootprint);
+  #endif
 #else
     // Albedo: texture * UBO tint
-#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_STANDARD_UV1_CROSSFADE)
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    if (Mat.VirtualMaterialBundleId != 0u)
+    {
+        vmSample = GE_VirtualMaterialSampleByBundleId(
+            Mat.VirtualMaterialBundleId,
+            vmUv,
+            vmUvDx,
+            vmUvDy,
+            GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(),
+            vmResolved);
+  #ifdef GE_STANDARD_UV1_CROSSFADE
+        vmSample1 = GE_VirtualMaterialSampleByBundleId(
+            Mat.VirtualMaterialBundleId,
+            vmUv1,
+            vmUv1Dx,
+            vmUv1Dy,
+            GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(),
+            vmResolved1);
+  #endif
+    }
     vec4 albedo = vmResolved
                       ? vmSample.Color
                       : GE_StandardSampleHex(albedoMap, sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
@@ -292,13 +330,20 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
   #ifdef GE_STANDARD_UV1_CROSSFADE
     float uv1Weight = sIn.vertexColor.a;
+    #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vec4 vmAlbedo1 = vmResolved1
+                         ? vmSample1.Color
+                         : GE_StandardSampleHex(albedoMap, sIn.uv1, sIn.textureST[0], sIn.textureST2[0]);
+    albedo = mix(albedo, vmAlbedo1, uv1Weight);
+    #else
     albedo = mix(albedo, GE_StandardSampleHex(albedoMap, sIn.uv1, sIn.textureST[0], sIn.textureST2[0]), uv1Weight);
+    #endif
   #endif
 #endif
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
     // custom0.rgb is the InstanceColor of a MeshRenderer instance: white unless one is set.
     o.baseColor = albedo.rgb * Mat.uBaseColor.rgb * sIn.vertexColor.rgb * sIn.custom0.rgb;
-#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_PARALLAX_MARCH) && !defined(GE_STANDARD_UV1_CROSSFADE)
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     if (Mat.VirtualMaterialBundleId != 0u)
     {
         const uint vmDebugMode = GE_VirtualMaterialGetDirectoryDebugMode();
@@ -315,7 +360,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // the undisplaced UV, exactly where the depth prepass and the cascades read it.
     o.opacity = GE_StandardSampleAt(albedoMap, sIn.textureST[0], sIn.textureST2[0], sIn.uv0, sIn.uvFootprint).a
               * Mat.uBaseColor.a * sIn.vertexColor.a;
-#elif defined(GE_VIRTUAL_MATERIAL_TEXTURES) && (defined(ALPHA_TEST) || defined(GE_MASK_COVERAGE_SEED))
+#elif defined(GE_VIRTUAL_MATERIAL_TEXTURES) && (defined(ALPHA_TEST) || defined(GE_MASK_COVERAGE_SEED)) && !defined(GE_STANDARD_UV1_CROSSFADE)
     // Keep alpha-cutout silhouette identical across shadow, depth prepass, and forward passes by
     // reading alpha from the conventional albedoMap rather than quantized BC7 virtual page alpha.
     o.opacity = GE_StandardSampleHex(albedoMap, sIn.uv0, sIn.textureST[0], sIn.textureST2[0]).a
@@ -349,10 +394,17 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Metallic-roughness (glTF convention: G=roughness, B=metallic)
 #ifdef GE_PARALLAX_MARCH
+  #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vec4 mr = vmResolved
+                  ? vec4(1.0, vmSample.Orm.g, vmSample.Orm.b, 1.0)
+                  : GE_StandardSampleAt(metallicRoughnessMap, sIn.textureST[2], sIn.textureST2[2], reliefUv0,
+                                        sIn.uvFootprint);
+  #else
     vec4 mr = GE_StandardSampleAt(metallicRoughnessMap, sIn.textureST[2], sIn.textureST2[2], reliefUv0,
                                   sIn.uvFootprint);
+  #endif
 #else
-#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_STANDARD_UV1_CROSSFADE)
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     vec4 mr = vmResolved
                   ? vec4(1.0, vmSample.Orm.g, vmSample.Orm.b, 1.0)
                   : (
@@ -360,6 +412,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                       GE_STANDARD_WHITE_METAL_ROUGH != 0u ? vec4(1.0) :
   #endif
                       GE_StandardSampleHex(metallicRoughnessMap, sIn.uv0, sIn.textureST[2], sIn.textureST2[2]));
+  #ifdef GE_STANDARD_UV1_CROSSFADE
+    vec4 vmMr1 = vmResolved1
+                     ? vec4(1.0, vmSample1.Orm.g, vmSample1.Orm.b, 1.0)
+                     : GE_StandardSampleHex(metallicRoughnessMap, sIn.uv1, sIn.textureST[2], sIn.textureST2[2]);
+    mr = mix(mr, vmMr1, uv1Weight);
+  #endif
 #else
     vec4 mr =
   #ifdef GE_STANDARD_WHITE_MAP_SPECIALIZATION
@@ -387,7 +445,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // these maps is driven by its parameters; the adapter consumes o.ao (ambient) and adds
     // o.emissive.
 #ifdef GE_PARALLAX_MARCH
+  #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    o.ao = vmResolved
+               ? vmSample.Orm.r
+               : GE_StandardSampleAt(aoMap, sIn.textureST[4], sIn.textureST2[4], reliefUv0, sIn.uvFootprint).r;
+  #else
     o.ao = GE_StandardSampleAt(aoMap, sIn.textureST[4], sIn.textureST2[4], reliefUv0, sIn.uvFootprint).r;
+  #endif
     vec3 emissiveTex =
         GE_StandardSampleAt(emissiveMap, sIn.textureST[3], sIn.textureST2[3], reliefUv0, sIn.uvFootprint).rgb;
 #else
@@ -401,10 +465,16 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     else
   #endif
     {
-#if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_STANDARD_UV1_CROSSFADE)
+#ifdef GE_VIRTUAL_MATERIAL_TEXTURES
         o.ao = vmResolved
                    ? vmSample.Orm.r
                    : GE_StandardSampleHex(aoMap, sIn.uv0, sIn.textureST[4], sIn.textureST2[4]).r;
+  #ifdef GE_STANDARD_UV1_CROSSFADE
+        float vmAo1 = vmResolved1
+                          ? vmSample1.Orm.r
+                          : GE_StandardSampleHex(aoMap, sIn.uv1, sIn.textureST[4], sIn.textureST2[4]).r;
+        o.ao = mix(o.ao, vmAo1, uv1Weight);
+  #endif
 #else
         o.ao = GE_StandardSampleHex(aoMap, sIn.uv0, sIn.textureST[4], sIn.textureST2[4]).r;
   #ifdef GE_STANDARD_UV1_CROSSFADE
@@ -423,10 +493,18 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Normal mapping (Z reconstructed — see GE_DecodeTangentNormal)
 #ifdef HAS_TANGENT
   #ifdef GE_PARALLAX_MARCH
+    #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vec3 tn = vmResolved
+                  ? GE_DecodeTangentNormal(vmSample.Normal)
+                  : GE_DecodeTangentNormal(
+                        GE_StandardSampleAt(normalMap, sIn.textureST[1], sIn.textureST2[1], reliefUv0,
+                                            sIn.uvFootprint));
+    #else
     vec3 tn = GE_DecodeTangentNormal(
         GE_StandardSampleAt(normalMap, sIn.textureST[1], sIn.textureST2[1], reliefUv0, sIn.uvFootprint));
+    #endif
   #else
-    #if defined(GE_VIRTUAL_MATERIAL_TEXTURES) && !defined(GE_STANDARD_UV1_CROSSFADE)
+    #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
     vec3 tn = vmResolved
                   ? GE_DecodeTangentNormal(vmSample.Normal)
                   : GE_StandardSampleHexNormal(normalMap, sIn.uv0, sIn.textureST[1], sIn.textureST2[1]);
@@ -436,8 +514,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
   #endif
     o.normalWS = normalize(sIn.TBN * tn);
   #ifdef GE_STANDARD_UV1_CROSSFADE
+    #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
+    vec3 uv1Tn = vmResolved1
+                     ? GE_DecodeTangentNormal(vmSample1.Normal)
+                     : GE_StandardSampleHexNormal(normalMap, sIn.uv1, sIn.textureST[1], sIn.textureST2[1]);
+    vec3 uv1Normal = GE_StandardUV1NormalWS(sIn, uv1Tn);
+    #else
     vec3 uv1Normal = GE_StandardUV1NormalWS(
         sIn, GE_StandardSampleHexNormal(normalMap, sIn.uv1, sIn.textureST[1], sIn.textureST2[1]));
+    #endif
     o.normalWS = normalize(mix(o.normalWS, uv1Normal, uv1Weight));
   #endif
 #else

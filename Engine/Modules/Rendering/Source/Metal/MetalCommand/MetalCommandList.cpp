@@ -79,6 +79,7 @@ void MetalCommandList::Begin()
     m_IsRecording = true;
     m_CurrentPipelineHandle = PipelineHandle{};
     m_PrimitiveType = MTL::PrimitiveTypeTriangle;
+    ResetDynamicRasterFromPipeline(m_DynamicRaster, nullptr);
     m_IsMeshPipeline = false;
     m_IndexBuffer = BufferHandle{};
     m_IndexMtlBuffer = nullptr;
@@ -476,7 +477,12 @@ void MetalCommandList::BeginRenderPass(const RenderPassDesc& desc)
     {
         if (MTL::RasterizationRateMap* rateMap =
                 static_cast<const MetalRasterizationRateMap*>(desc.rasterizationRateMap)->GetMTLMap())
+        {
             rpd->setRasterizationRateMap(rateMap);
+            // Metal VRR viewports and scissor rects are expressed in logical screen coordinates.
+            m_PassTargets.Width = std::max(1u, desc.rasterizationRateMap->ScreenWidth());
+            m_PassTargets.Height = std::max(1u, desc.rasterizationRateMap->ScreenHeight());
+        }
     }
 
     // GE_METAL_DUMP_PASSES=1: log the color target count and the depth state (clear, load, store) of each render pass.
@@ -618,29 +624,17 @@ void MetalCommandList::ApplyRenderState()
     // Skip the redundant state binds when this PSO's full state is already
     // applied to the current encoder (same encoder => same pass-scoped depth/
     // format inputs, so the result is identical). Reset per encoder.
-    if (m_AppliedRenderPipeline == m_CurrentPipelineHandle)
+    const bool samePipeline = (m_AppliedRenderPipeline == m_CurrentPipelineHandle);
+    if (samePipeline && !m_DynamicRaster.NeedsApply)
     {
         return;
     }
-    m_RenderEncoder->setRenderPipelineState(pipeline->renderPipeline);
-    if (MTL::DepthStencilState* depthState = SelectDepthStencilState(m_Device, *pipeline, m_PassTargets))
+    if (!samePipeline)
     {
-        m_RenderEncoder->setDepthStencilState(depthState);
+        m_RenderEncoder->setRenderPipelineState(pipeline->renderPipeline);
     }
-    m_RenderEncoder->setCullMode(pipeline->cullMode);
-    m_RenderEncoder->setFrontFacingWinding(pipeline->winding);
-    m_RenderEncoder->setTriangleFillMode(pipeline->fillMode);
-    m_RenderEncoder->setDepthClipMode(pipeline->depthClipMode);
-    // Vulkan bakes depth bias into the pipeline; Metal sets it per-encoder.
-    if (pipeline->depthBiasEnable)
-    {
-        m_RenderEncoder->setDepthBias(pipeline->depthBiasConstant, pipeline->depthBiasSlope,
-                                      pipeline->depthBiasClamp);
-    }
-    else
-    {
-        m_RenderEncoder->setDepthBias(0.0f, 0.0f, 0.0f);
-    }
+    ApplyDynamicRasterToEncoder(m_RenderEncoder, m_Device, m_DynamicRaster, *pipeline, pipeline->fillMode, m_PassTargets);
+    m_DynamicRaster.NeedsApply = false;
     m_AppliedRenderPipeline = m_CurrentPipelineHandle;
     const bool restoreMeshConstants = !m_AppliedMeshPipeline && pipeline->isMeshPipeline;
     const bool restoreObjectConstants = !m_AppliedObjectPipeline && pipeline->HasObjectShader;
@@ -694,6 +688,12 @@ void MetalCommandList::SetPipeline(PipelineHandle pipeline)
     m_CurrentPipelineHandle = pipeline;
     const MetalPipeline* mp = m_Device.GetMetalPipeline(pipeline);
     m_PrimitiveType = mp != nullptr ? mp->primitiveType : MTL::PrimitiveTypeTriangle;
+    const bool hadDynamicOverride = m_DynamicRaster.Overridden;
+    ResetDynamicRasterFromPipeline(m_DynamicRaster, mp);
+    if (hadDynamicOverride)
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
     m_IsMeshPipeline = mp != nullptr && mp->isMeshPipeline;
     m_FragmentSamplesTextures = mp != nullptr && mp->FragmentSamplesTextures;
     m_UsesPaddedCountedDraws = mp != nullptr && mp->UsesPaddedCountedDraws;
@@ -829,6 +829,25 @@ void MetalCommandList::BindMeshDescriptorSet(uint32_t set, const MetalDescriptor
                                        MTL::ResourceUsageRead | MTL::ResourceUsageWrite, MTL::RenderStageMesh);
 }
 
+void MetalCommandList::BindObjectDescriptorSet(uint32_t set, const MetalDescriptorSet& descriptors)
+{
+    const BoundArgumentTable bound = set < kMaxDescriptorSets ? m_EncoderObjectBoundSets[set] : BoundArgumentTable{};
+    if (bound.Buffer != descriptors.argumentBuffer)
+        m_RenderEncoder->setObjectBuffer(descriptors.argumentBuffer, descriptors.argumentOffset, set);
+    else if (bound.Offset != descriptors.argumentOffset)
+        m_RenderEncoder->setObjectBufferOffset(descriptors.argumentOffset, set);
+    if (set < kMaxDescriptorSets)
+        m_EncoderObjectBoundSets[set] = {descriptors.argumentBuffer, descriptors.argumentOffset};
+
+    CollectDescriptorResidents(descriptors, m_EncoderObjectResidents);
+    if (!m_ScratchReadResidents.empty())
+        m_RenderEncoder->useResources(m_ScratchReadResidents.data(), m_ScratchReadResidents.size(),
+                                       MTL::ResourceUsageRead, MTL::RenderStageObject);
+    if (!m_ScratchWriteResidents.empty())
+        m_RenderEncoder->useResources(m_ScratchWriteResidents.data(), m_ScratchWriteResidents.size(),
+                                       MTL::ResourceUsageRead | MTL::ResourceUsageWrite, MTL::RenderStageObject);
+}
+
 void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline)
 {
     // The stamp is read under the lookup's lock, before the rebuild: an update after the lookup leaves an older stamp in
@@ -947,6 +966,8 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
         }
         if (m_AppliedMeshPipeline)
             BindMeshDescriptorSet(set, *ds);
+        if (m_AppliedObjectPipeline)
+            BindObjectDescriptorSet(set, *ds);
     }
     else
     {
@@ -983,6 +1004,7 @@ void MetalCommandList::ResetEncoderBindingState()
 {
     m_EncoderBoundSets.fill({});
     m_EncoderMeshBoundSets.fill({});
+    m_EncoderObjectBoundSets.fill({});
     m_EncoderResidents.clear();
     m_EncoderMeshResidents.clear();
     m_EncoderObjectResidents.clear();
@@ -1306,6 +1328,28 @@ void MetalCommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, Te
         return;
     }
     enc->copyFromTexture(srcTex->texture, srcLayer, 0, dstTex->texture, dstLayer, 0, 1, 1);
+}
+
+bool MetalCommandList::CopyTextureRegions(TextureHandle src, TextureHandle dst,
+                                            std::span<const TextureRegionCopy> regions)
+{
+    if (regions.empty())
+        return false;
+    MTL::BlitCommandEncoder* enc = EnsureBlitEncoder();
+    MetalTexture* srcTex = m_Device.GetMetalTexture(src);
+    MetalTexture* dstTex = m_Device.GetMetalTexture(dst);
+    if (enc == nullptr || srcTex == nullptr || dstTex == nullptr || srcTex->texture == nullptr ||
+        dstTex->texture == nullptr)
+        return false;
+    for (const TextureRegionCopy& region : regions)
+    {
+        if (region.Width == 0 || region.Height == 0)
+            continue;
+        enc->copyFromTexture(srcTex->texture, region.SrcLayer, 0, MTL::Origin(region.SrcX, region.SrcY, 0),
+                             MTL::Size(region.Width, region.Height, 1), dstTex->texture, region.DstLayer, 0,
+                             MTL::Origin(region.DstX, region.DstY, 0));
+    }
+    return true;
 }
 
 void MetalCommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value)
@@ -1640,6 +1684,132 @@ void MetalCommandList::SetScissor(uint32_t x, uint32_t y, uint32_t width, uint32
 void MetalCommandList::SetDepthBounds(float /*minDepth*/, float /*maxDepth*/)
 {
     // Metal has no depth-bounds test; the engine gates usage on capabilities.
+}
+
+void MetalCommandList::SetCullMode(CullModeFlags cullMode)
+{
+    m_DynamicRaster.CullMode = MetalMappings::ToMTLCullMode(cullMode);
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+        m_RenderEncoder->setCullMode(m_DynamicRaster.CullMode);
+    else
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void MetalCommandList::SetFrontFace(FrontFace frontFace)
+{
+    m_DynamicRaster.Winding = MetalMappings::ToMTLWinding(frontFace);
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+        m_RenderEncoder->setFrontFacingWinding(m_DynamicRaster.Winding);
+    else
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void MetalCommandList::SetDepthBiasEnable(bool enable)
+{
+    m_DynamicRaster.DepthBiasEnable = enable;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (enable)
+        {
+            m_RenderEncoder->setDepthBias(m_DynamicRaster.DepthBiasConstant, m_DynamicRaster.DepthBiasSlope,
+                                          m_DynamicRaster.DepthBiasClamp);
+        }
+        else
+        {
+            m_RenderEncoder->setDepthBias(0.0f, 0.0f, 0.0f);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void MetalCommandList::SetDepthBias(float constantFactor, float clamp, float slopeFactor)
+{
+    m_DynamicRaster.DepthBiasConstant = constantFactor;
+    m_DynamicRaster.DepthBiasClamp = clamp;
+    m_DynamicRaster.DepthBiasSlope = slopeFactor;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr && m_DynamicRaster.DepthBiasEnable)
+        m_RenderEncoder->setDepthBias(constantFactor, slopeFactor, clamp);
+    else if (m_RenderEncoder == nullptr)
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void MetalCommandList::SetDepthClampEnable(bool enable)
+{
+    m_DynamicRaster.DepthClipMode = enable ? MTL::DepthClipModeClamp : MTL::DepthClipModeClip;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+        m_RenderEncoder->setDepthClipMode(m_DynamicRaster.DepthClipMode);
+    else
+        m_DynamicRaster.NeedsApply = true;
+}
+
+void MetalCommandList::SetDepthTestEnable(bool enable)
+{
+    m_DynamicRaster.DepthTestEnable = enable;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle))
+        {
+            if (MTL::DepthStencilState* dss =
+                    SelectDynamicDepthStencilState(m_Device, m_DynamicRaster, *pipeline, m_PassTargets))
+                m_RenderEncoder->setDepthStencilState(dss);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void MetalCommandList::SetDepthWriteEnable(bool enable)
+{
+    m_DynamicRaster.DepthWriteEnable = enable;
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle))
+        {
+            if (MTL::DepthStencilState* dss =
+                    SelectDynamicDepthStencilState(m_Device, m_DynamicRaster, *pipeline, m_PassTargets))
+                m_RenderEncoder->setDepthStencilState(dss);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void MetalCommandList::SetDepthCompareOp(CompareOp compareOp)
+{
+    m_DynamicRaster.DepthCompare = MetalMappings::ToMTLCompareFunction(compareOp);
+    m_DynamicRaster.Overridden = true;
+    if (m_RenderEncoder != nullptr)
+    {
+        if (const MetalPipeline* pipeline = m_Device.GetMetalPipeline(m_CurrentPipelineHandle))
+        {
+            if (MTL::DepthStencilState* dss =
+                    SelectDynamicDepthStencilState(m_Device, m_DynamicRaster, *pipeline, m_PassTargets))
+                m_RenderEncoder->setDepthStencilState(dss);
+        }
+    }
+    else
+    {
+        m_DynamicRaster.NeedsApply = true;
+    }
+}
+
+void MetalCommandList::SetPrimitiveTopology(PrimitiveTopology topology)
+{
+    m_PrimitiveType = MetalMappings::ToMTLPrimitiveType(topology);
 }
 
 // ---------------------------------------------------------------------------

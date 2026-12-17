@@ -192,10 +192,30 @@
 	flex-shrink: 0;
 }
 
+.perf-budget-unsupported-header {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	column-gap: 8px;
+}
+
 .perf-budget-unsupported-name {
 	font-size: var(--ui_font_size_list);
 	font-weight: 500;
 	color: var(--ui_color_warning_text);
+	flex-grow: 1;
+}
+
+.perf-budget-fix-btn {
+	min-width: 48px;
+	height: 22px;
+	padding: 0 8px;
+	flex-shrink: 0;
+}
+
+.perf-budget-clickable-row:hover {
+	border-color: var(--ui_color_accent);
 }
 
 .perf-budget-unsupported-reason {

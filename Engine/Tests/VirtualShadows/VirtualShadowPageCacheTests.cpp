@@ -179,7 +179,7 @@ std::vector<int64_t> RenderAll(VirtualShadowPageCache& cache, std::span<const Vi
     return rendered;
 }
 
-TEST(VirtualShadowPageCacheTests, DeformedPagesStayPublishedAndTheFinestLevelRefreshesEveryFrame)
+TEST(VirtualShadowPageCacheTests, DeformedPagesStayPublishedAndRefreshWithinRenderBudget)
 {
     VirtualShadowPageCache cache(64);
     auto pages = SunRow(0, 4, 0);
@@ -187,24 +187,28 @@ TEST(VirtualShadowPageCacheTests, DeformedPagesStayPublishedAndTheFinestLevelRef
     pages.insert(pages.end(), coarse.begin(), coarse.end());
     ASSERT_EQ(RenderAll(cache, cache.Plan(pages, 1, 0)).size(), pages.size());
 
-    std::set<int64_t> coarseRefreshed;
-    for (uint64_t frame = 2; frame <= 3; ++frame)
-    {
-        cache.MarkDeformed();
-        const auto rows = cache.Plan(pages, frame, frame - 1);
-        EXPECT_EQ(std::ranges::count_if(rows, [](const VirtualShadowPageWork& row) { return !row.NeedsRender; }),
-                  static_cast<std::ptrdiff_t>(pages.size() - kVirtualShadowDeformedRefreshBudget));
-        const auto rendered = RenderAll(cache, rows);
-        ASSERT_EQ(rendered.size(), kVirtualShadowDeformedRefreshBudget);
-        EXPECT_EQ(std::vector<int64_t>(rendered.begin(), rendered.begin() + 4), (std::vector<int64_t>{0, 1, 2, 3}));
-        coarseRefreshed.insert(rendered.begin() + 4, rendered.end());
-    }
-    EXPECT_EQ(coarseRefreshed.size(), 2 * (kVirtualShadowDeformedRefreshBudget - 4));
+    cache.MarkDeformed();
+    // Before the finest level reaches kVirtualShadowDeformedMaxAgeFrames, nothing refreshes.
+    EXPECT_TRUE(RenderAll(cache, cache.Plan(pages, 2, 1)).empty());
 
-    uint64_t frame = 4;
-    while (!RenderAll(cache, cache.Plan(pages, frame, frame - 1)).empty() && frame < 8)
-        ++frame;
-    EXPECT_LT(frame, 8u);
+    // Once fine pages cross their wait limit, all four fine pages refresh while coarse level 3 stays deferred.
+    const uint64_t fineFrame = 1 + kVirtualShadowDeformedMaxAgeFrames + 1;
+    const auto fineRows = cache.Plan(pages, fineFrame, fineFrame - 1);
+    const auto fineRendered = RenderAll(cache, fineRows);
+    EXPECT_EQ(fineRendered, (std::vector<int64_t>{0, 1, 2, 3}));
+
+    // Coarse level 3 pages wait until (kVirtualShadowDeformedMaxAgeFrames << 3) and respect the budget.
+    std::set<int64_t> coarseRefreshed;
+    const uint64_t coarseStart = 1 + (kVirtualShadowDeformedMaxAgeFrames << 3);
+    for (uint64_t frame = coarseStart; frame <= coarseStart + 2; ++frame)
+    {
+        const auto rows = cache.Plan(pages, frame, frame - 1);
+        const auto rendered = RenderAll(cache, rows);
+        EXPECT_LE(rendered.size(), kVirtualShadowDeformedRefreshBudget);
+        coarseRefreshed.insert(rendered.begin(), rendered.end());
+    }
+    EXPECT_GE(coarseRefreshed.size(), kVirtualShadowDeformedRefreshBudget);
+    EXPECT_TRUE(std::ranges::all_of(coarseRefreshed, [](int64_t coord) { return coord >= 100; }));
 }
 
 TEST(VirtualShadowPageCacheTests, NoDeformedPageWaitsForeverAndNearPagesRefreshMoreOften)
@@ -244,7 +248,8 @@ TEST(VirtualShadowPageCacheTests, MissingPagesTakeTheRenderBudgetBeforeDeformedP
     cache.MarkDeformed();
     auto demand = SunRow(100, kVirtualShadowPageRenderBudget - 3);
     demand.insert(demand.end(), resident.begin(), resident.end());
-    const auto rows = cache.Plan(demand, 2, 1);
+    const uint64_t readyFrame = 1 + kVirtualShadowDeformedMaxAgeFrames + 2;
+    const auto rows = cache.Plan(demand, readyFrame, readyFrame - 1);
     const auto refreshed = std::ranges::count_if(rows, [](const VirtualShadowPageWork& row)
                                                  { return row.NeedsRender && row.Page.X < 100; });
     EXPECT_EQ(refreshed, 3);
@@ -260,7 +265,8 @@ TEST(VirtualShadowPageCacheTests, ARefreshedPageKeepsItsTileContentAndANewPageDo
     cache.MarkDeformed();
     auto demand = SunRow(100, 2);
     demand.insert(demand.end(), resident.begin(), resident.end());
-    for (const auto& row : cache.Plan(demand, 2, 1))
+    const uint64_t readyFrame = 1 + kVirtualShadowDeformedMaxAgeFrames + 1;
+    for (const auto& row : cache.Plan(demand, readyFrame, readyFrame - 1))
     {
         ASSERT_TRUE(row.NeedsRender);
         EXPECT_EQ(row.Refresh, row.Page.X < 100) << "page " << row.Page.X;
@@ -387,8 +393,12 @@ private:
             const uint64_t age = frame - std::min(frame, m_Tiles[row.Tile].RenderFrame);
             const double limit = static_cast<double>(kVirtualShadowDeformedMaxAgeFrames << std::min(level, 16u)) *
                                  (1.0 + static_cast<double>(rank) / kVirtualShadowDeformedRefreshRowScale);
+            if (static_cast<double>(age) < limit)
+                continue;
             deformed.emplace_back(&row, static_cast<double>(age) / limit);
         }
+        if (deformed.empty())
+            return;
         const auto count = std::min<std::size_t>(
             deformed.size(), std::min(kVirtualShadowDeformedRefreshBudget, kVirtualShadowPageRenderBudget - missing));
         std::ranges::partial_sort(deformed, deformed.begin() + static_cast<std::ptrdiff_t>(count), {},
@@ -632,7 +642,8 @@ TEST(VirtualShadowPageCacheTests, CoarsestPromotionDoesNotStarveFinestDeformedRe
     ASSERT_EQ(RenderAll(cache, cache.Plan(demand, 1, 0)).size(), demand.size());
 
     cache.MarkDeformed();
-    const auto rows = cache.Plan(demand, 2, 1);
+    const uint64_t readyFrame = 1 + kVirtualShadowDeformedMaxAgeFrames + 2;
+    const auto rows = cache.Plan(demand, readyFrame, readyFrame - 1);
     const auto refreshedFine = std::ranges::count_if(rows, [](const VirtualShadowPageWork& row) {
         return row.NeedsRender && row.Refresh && row.Page.Projection == 0;
     });
@@ -661,6 +672,31 @@ TEST(VirtualShadowPageCacheTests, MarkDeformedPagesLeavesPagesOutsidePredicateCl
             EXPECT_TRUE(cache.MarkRendered(rows[0]));
         }
     }
+}
+
+TEST(VirtualShadowPageCacheTests, DeformedPagesWaitUntilTheirAgeReachesLimitBeforeRefreshing)
+{
+    auto demand = SunRow(0, 1, 0);
+    const auto coarse = SunRow(100, 1, 3);
+    demand.insert(demand.end(), coarse.begin(), coarse.end());
+
+    VirtualShadowPageCache cache(static_cast<uint32_t>(demand.size()));
+    ASSERT_EQ(RenderAll(cache, cache.Plan(demand, 1, 0)).size(), demand.size());
+
+    cache.MarkDeformed();
+    EXPECT_TRUE(RenderAll(cache, cache.Plan(demand, 2, 1)).empty());
+
+    const uint64_t fineReadyFrame = 1 + kVirtualShadowDeformedMaxAgeFrames;
+    const auto fineRows = cache.Plan(demand, fineReadyFrame, fineReadyFrame - 1);
+    ASSERT_EQ(fineRows.size(), 2u);
+    EXPECT_TRUE(fineRows[0].NeedsRender);
+    EXPECT_FALSE(fineRows[1].NeedsRender);
+    ASSERT_EQ(RenderAll(cache, fineRows).size(), 1u);
+
+    const uint64_t coarseReadyFrame = 1 + (kVirtualShadowDeformedMaxAgeFrames << 3);
+    const auto coarseRows = cache.Plan(demand, coarseReadyFrame, coarseReadyFrame - 1);
+    ASSERT_EQ(coarseRows.size(), 2u);
+    EXPECT_TRUE(coarseRows[1].NeedsRender);
 }
 
 } // namespace

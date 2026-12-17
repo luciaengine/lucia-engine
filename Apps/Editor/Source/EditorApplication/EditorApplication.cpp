@@ -237,6 +237,8 @@
 #include "EditorChangeNotifications.h"
 #include "DayCycle/DayCycleWindow/DayCycleWindowRegistration.h"
 #include "PerformanceBudget/PerformanceBudgetPanel.h"
+#include "PerformanceBudget/PerformanceBudgetState.h"
+#include "UndoRedo/EntityComponentsEdit.h"
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupEditorSurfaces.h"
 #include "SceneView/BuiltInSceneViewTools.h"
@@ -1803,6 +1805,250 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
     Editor::ScribePanel::Register(m_UndoRedo.get());
     Editor::TerrainPanel::Register(m_UndoRedo.get(), *m_ChangeNotifications);
     Editor::PerformanceBudgetPanel::Register();
+    Editor::PerformanceBudgetHostServices perfBudgetServices;
+    perfBudgetServices.SelectEntity = [this](ECS::EntityHandle entity) {
+        if (!entity.IsValid())
+            return;
+        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->scene)
+            m_Windows[0]->scene->OnEntityPicked(entity);
+        else if (HierarchyPanel* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
+            hierarchy->SelectEntity(entity);
+    };
+    perfBudgetServices.CommitEntityEdit = [this](ECS::EntityHandle entity,
+                                                 const std::string& label,
+                                                 const std::function<bool(ECS::World&)>& edit) -> bool {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (!world || !entity.IsValid() || !edit)
+            return false;
+        return Editor::CommitEntityComponentsEdit(
+            *world,
+            entity,
+            m_UndoRedo.get(),
+            m_ChangeNotifications.get(),
+            label,
+            [world, &edit]() -> bool { return edit(*world); });
+    };
+    perfBudgetServices.ReadLiveGpuPassTimings = [this](Editor::BudgetScope scope, Editor::LiveGpuPassTimings& outTimings) {
+        outTimings = {};
+        Rendering::RenderGraph::RGFrame* frame =
+            (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->RenderGraphStream.Frame.get() : nullptr;
+        if (!frame)
+            return;
+        const Rendering::RenderGraph::RGFrame::RGProfilingSnapshot profiling = frame->LastFrameProfiling();
+
+        Rendering::ViewId gameViewId{0};
+        if (!m_Windows.empty() && m_Windows[0] && m_Windows[0]->gameView)
+            gameViewId = m_Windows[0]->gameView->GetViewId();
+        const std::uint32_t gameViewRawId = static_cast<std::uint32_t>(gameViewId);
+        const std::string hashTag = gameViewRawId != 0 ? std::format("#{}]", gameViewRawId) : std::string();
+        const std::string bracketTag = gameViewRawId != 0 ? std::format("[{}]", gameViewRawId) : std::string();
+
+        const auto isExplicitGameViewPass = [&hashTag, &bracketTag](std::string_view name) -> bool {
+            if (ContainsIgnoreCase(name, "Game View"))
+                return true;
+            if (!hashTag.empty() && (ContainsIgnoreCase(name, hashTag) || ContainsIgnoreCase(name, bracketTag)))
+                return true;
+            return false;
+        };
+
+        if (scope == Editor::BudgetScope::GameView)
+        {
+            bool foundGameViewPass = false;
+            for (const Rendering::RenderGraph::RGFrame::RGPassTiming& pass : profiling.Passes)
+            {
+                if (pass.SpanCounted && pass.GpuSpanMs > 0.0 && isExplicitGameViewPass(pass.Name))
+                {
+                    foundGameViewPass = true;
+                    break;
+                }
+            }
+            if (!foundGameViewPass)
+                return;
+        }
+
+        float geomMs = 0.0f;
+        float shadowLightMs = 0.0f;
+        float drawPassMs = 0.0f;
+        float postReflMs = 0.0f;
+        float totalMs = 0.0f;
+        for (const Rendering::RenderGraph::RGFrame::RGPassTiming& pass : profiling.Passes)
+        {
+            if (!pass.SpanCounted || pass.GpuSpanMs <= 0.0)
+                continue;
+            const std::string_view name(pass.Name);
+            if (scope == Editor::BudgetScope::GameView && !isExplicitGameViewPass(name))
+            {
+                if (ContainsIgnoreCase(name, "Scene View") || ContainsIgnoreCase(name, "EditorUI") ||
+                    ContainsIgnoreCase(name, "UI.") || ContainsIgnoreCase(name, "Gizmo") ||
+                    ContainsIgnoreCase(name, "Grid") || ContainsIgnoreCase(name, "Thumbnail") ||
+                    ContainsIgnoreCase(name, "Preview") || ContainsIgnoreCase(name, "FinalComposite") ||
+                    name.find('[') != std::string_view::npos)
+                {
+                    continue;
+                }
+            }
+            const float spanMs = static_cast<float>(pass.GpuSpanMs);
+            totalMs += spanMs;
+            if (ContainsIgnoreCase(name, "shadow") || ContainsIgnoreCase(name, "light") ||
+                ContainsIgnoreCase(name, "ddgi"))
+            {
+                shadowLightMs += spanMs;
+            }
+            else if (ContainsIgnoreCase(name, "post") || ContainsIgnoreCase(name, "bloom") ||
+                     ContainsIgnoreCase(name, "tonemap") || ContainsIgnoreCase(name, "ssr") ||
+                     ContainsIgnoreCase(name, "ao") || ContainsIgnoreCase(name, "fxaa") ||
+                     ContainsIgnoreCase(name, "taa") || ContainsIgnoreCase(name, "reflection") ||
+                     ContainsIgnoreCase(name, "fog"))
+            {
+                postReflMs += spanMs;
+            }
+            else if (ContainsIgnoreCase(name, "gbuffer") || ContainsIgnoreCase(name, "depth") ||
+                     ContainsIgnoreCase(name, "opaque") || ContainsIgnoreCase(name, "mesh") ||
+                     ContainsIgnoreCase(name, "geometry") || ContainsIgnoreCase(name, "splat"))
+            {
+                geomMs += spanMs;
+            }
+            else
+            {
+                drawPassMs += spanMs;
+            }
+        }
+        if (totalMs > 0.01f)
+        {
+            outTimings.HasValidTimings = true;
+            outTimings.FilteredToGameView = (scope == Editor::BudgetScope::GameView);
+            outTimings.TotalGpuMs = totalMs;
+            outTimings.GeometryMs = geomMs;
+            outTimings.ShadowsLightingMs = shadowLightMs;
+            outTimings.DrawPassesMs = drawPassMs;
+            outTimings.PostReflectionsMs = postReflMs;
+        }
+    };
+    auto perfPlatformMenuHolder = std::make_shared<std::unique_ptr<INativeContextMenu>>();
+    perfBudgetServices.ShowPlatformMenu =
+        [this, perfPlatformMenuHolder](int anchorX,
+                                       int anchorY,
+                                       Editor::TargetPlatform currentPlatform,
+                                       const std::function<void(Editor::TargetPlatform)>& onSelected) -> bool {
+        Platform::Window* window = (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->window.get() : nullptr;
+        if (!window)
+            return false;
+
+        std::unique_ptr<INativeContextMenu> menu = CreateContextMenu();
+        if (!menu)
+            return false;
+
+        enum class SubmenuGroup : std::uint8_t
+        {
+            Root,
+            Ios,
+            Android,
+            AppleSilicon,
+        };
+
+        struct MenuPlatformEntry
+        {
+            uint32_t CommandId;
+            Editor::TargetPlatform Platform;
+            const char* Label;
+            const char* IconPath;
+            SubmenuGroup Group;
+        };
+
+        const std::array<MenuPlatformEntry, 26> entries = {{
+            {1u, Editor::TargetPlatform::None, "No Target", nullptr, SubmenuGroup::Root},
+            {2u, Editor::TargetPlatform::SteamDeck, "Steam Deck", "editor:Icons/SettingsSteamDeck.svg", SubmenuGroup::Root},
+            {3u, Editor::TargetPlatform::SteamMachine, "Steam Machine", "editor:Icons/SettingsSteamMachine.svg", SubmenuGroup::Root},
+            {18u, Editor::TargetPlatform::IOS_iPhone18Pro, "iPhone 18 Pro (A20 Pro)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {12u, Editor::TargetPlatform::IOS_iPhone17Pro, "iPhone 17 Pro (A19 Pro)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {11u, Editor::TargetPlatform::IOS_iPhone16Pro, "iPhone 16 Pro (A18 Pro)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {10u, Editor::TargetPlatform::IOS, "iPhone 15 Pro (A17 Pro)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {9u, Editor::TargetPlatform::IOS_iPhone14, "iPhone 14 (A15 5-Core)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {8u, Editor::TargetPlatform::IOS_iPhone13, "iPhone 13 (A15)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {7u, Editor::TargetPlatform::IOS_iPhone12, "iPhone 12 (A14)", "editor:Icons/SettingsIOS.svg", SubmenuGroup::Ios},
+            {26u, Editor::TargetPlatform::Android_AynOdin3, "AYN Odin 3 (SD 8 Elite)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {23u, Editor::TargetPlatform::Android_GalaxyS25Ultra, "Galaxy S25 Ultra", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {22u, Editor::TargetPlatform::Android_GalaxyS24Ultra, "Galaxy S24 Ultra", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {25u, Editor::TargetPlatform::Android_AynOdin2, "AYN Odin 2 (SD 8 Gen 2)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {24u, Editor::TargetPlatform::Android_AynThor, "AYN Thor (SD 8 Gen 2)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {4u, Editor::TargetPlatform::Android, "Galaxy S23 (Adreno 740)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {21u, Editor::TargetPlatform::Android_Pixel9Pro, "Pixel 9 Pro (Tensor G4)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {20u, Editor::TargetPlatform::Android_Pixel8, "Pixel 8 (Tensor G3)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {19u, Editor::TargetPlatform::Android_GalaxyA55, "Galaxy A55 (Mid-Range)", "editor:Icons/SettingsAndroid.svg", SubmenuGroup::Android},
+            {5u, Editor::TargetPlatform::Web, "Web (WebGPU)", "editor:Icons/SettingsWeb.svg", SubmenuGroup::Root},
+            {17u, Editor::TargetPlatform::AppleSilicon_M5, "Apple M5 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
+            {16u, Editor::TargetPlatform::AppleSilicon_M4, "Apple M4 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
+            {6u, Editor::TargetPlatform::AppleSilicon, "Apple M3 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
+            {15u, Editor::TargetPlatform::AppleSilicon_M2, "Apple M2 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
+            {14u, Editor::TargetPlatform::AppleSilicon_M1, "Apple M1 (Mac)", "editor:Icons/SettingsMac.svg", SubmenuGroup::AppleSilicon},
+            {13u, Editor::TargetPlatform::DesktopMid, "Mid-Range Desktop", "editor:Icons/desktop.svg", SubmenuGroup::Root},
+        }};
+
+        menu->AddItem(0,
+                      entries[0].Label,
+                      entries[0].CommandId,
+                      MenuItemFlag_Radio | (currentPlatform == entries[0].Platform ? MenuItemFlag_Checked : 0u));
+        menu->AddSeparator(0);
+
+        uint32_t iosSubmenuId = 0;
+        uint32_t androidSubmenuId = 0;
+        uint32_t macSubmenuId = 0;
+        for (std::size_t i = 1; i < entries.size(); ++i)
+        {
+            const MenuPlatformEntry& entry = entries[i];
+            uint32_t parentId = 0;
+            if (entry.Group == SubmenuGroup::Ios)
+            {
+                if (iosSubmenuId == 0)
+                {
+                    iosSubmenuId = menu->AddSubMenu(0, "iOS");
+                    menu->SetSubMenuIcon(iosSubmenuId, "editor:Icons/SettingsIOS.svg");
+                }
+                parentId = iosSubmenuId;
+            }
+            else if (entry.Group == SubmenuGroup::Android)
+            {
+                if (androidSubmenuId == 0)
+                {
+                    androidSubmenuId = menu->AddSubMenu(0, "Android");
+                    menu->SetSubMenuIcon(androidSubmenuId, "editor:Icons/SettingsAndroid.svg");
+                }
+                parentId = androidSubmenuId;
+            }
+            else if (entry.Group == SubmenuGroup::AppleSilicon)
+            {
+                if (macSubmenuId == 0)
+                {
+                    macSubmenuId = menu->AddSubMenu(0, "Apple Silicon (Mac)");
+                    menu->SetSubMenuIcon(macSubmenuId, "editor:Icons/SettingsMac.svg");
+                }
+                parentId = macSubmenuId;
+            }
+            const uint32_t flags =
+                MenuItemFlag_Radio | (currentPlatform == entry.Platform ? MenuItemFlag_Checked : 0u);
+            menu->AddItem(parentId, entry.Label, entry.CommandId, flags);
+            if (entry.IconPath)
+                menu->SetItemIcon(entry.CommandId, entry.IconPath);
+        }
+
+        menu->SetCommandHandler([entries, onSelected](uint32_t commandId) {
+            if (!onSelected)
+                return;
+            for (const MenuPlatformEntry& entry : entries)
+            {
+                if (entry.CommandId == commandId)
+                {
+                    onSelected(entry.Platform);
+                    return;
+                }
+            }
+        });
+
+        *perfPlatformMenuHolder = std::move(menu);
+        (*perfPlatformMenuHolder)->Show(window, anchorX, anchorY);
+        return true;
+    };
+    Editor::PerformanceBudgetState::Get().SetHostServices(std::move(perfBudgetServices));
     m_SceneEditor = std::make_unique<GameEngine::Editor::SceneEditorController>();
     m_SceneEditor->RegisterCommands();
     // Manual save reads the same write inhibit the autosave tick does
@@ -8384,6 +8630,7 @@ void EditorApplication::OnShutdown()
         std::filesystem::remove_all(fixtureRoot, ec);
     }
 
+    Editor::PerformanceBudgetState::Get().SetHostServices({});
     // Shut down Polyhaven download threads before tearing down subsystems.
     if (m_DownloadManager)
         m_DownloadManager->Shutdown();

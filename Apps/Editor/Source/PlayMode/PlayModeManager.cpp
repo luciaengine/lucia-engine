@@ -38,6 +38,8 @@
 #include "Scripting/ManagedSystemBridge.h"
 #include "Scripting/PathResolver.h"
 #include "Scripting/ScriptManager.h"
+#include "Networking/NetworkSession.h"
+#include "NetworkingECS/NetworkWorldService.h"
 
 #if defined(__EMSCRIPTEN__)
 #include "Types/PathUtils.h"
@@ -226,7 +228,16 @@ PlayModeManager::PlayModeManager(PlayModeEntryGate::BuildProbe scriptBuildProbe,
     , m_ResolveManagedHooks(std::move(resolveManagedHooks))
 {
 }
-PlayModeManager::~PlayModeManager() = default;
+PlayModeManager::~PlayModeManager()
+{
+    if (m_World)
+        NetworkingECS::NetworkWorldService::UnregisterWorldSession(*m_World);
+    if (m_NetworkPieCluster)
+    {
+        m_NetworkPieCluster->Stop();
+        m_NetworkPieCluster.reset();
+    }
+}
 
 void PlayModeManager::InvalidateManagedPlayModeBindings()
 {
@@ -597,6 +608,27 @@ void PlayModeManager::EnterPlayMode()
     // The game's start hooks, native and managed, can make entities: the panels read the world again.
     NotifyWorldStructure(m_Notifications, m_World, EditorChangeNotifications::StructureChange::PlayBegan);
 
+    if (m_World)
+    {
+        const auto& pieNet = NetworkingECS::NetworkWorldService::GetPieSettings();
+        if (pieNet.Enabled)
+        {
+            m_NetworkPieCluster = std::make_unique<Networking::LoopbackPieCluster>();
+            if (m_NetworkPieCluster->Start(pieNet.ClientCount, pieNet.Conditioner, pieNet.BasePort))
+            {
+                if (ECS::SystemManager* systems = FrameSystemManager())
+                    NetworkingECS::NetworkWorldService::EnsureNetworkingSystemsRegistered(*systems);
+                NetworkingECS::NetworkWorldService::RegisterWorldSession(*m_World, &m_NetworkPieCluster->Host());
+                Logger::Log::Info("PlayMode: started LoopbackPieCluster with {} client(s)", pieNet.ClientCount);
+            }
+            else
+            {
+                Logger::Log::Warning("PlayMode: failed to start LoopbackPieCluster ({} clients)", pieNet.ClientCount);
+                m_NetworkPieCluster.reset();
+            }
+        }
+    }
+
     SetState(PlayModeState::Play);
 }
 
@@ -665,6 +697,14 @@ void PlayModeManager::ExitPlayMode()
     ::GameEngine::GameUI::NotifyGameplayStopped();
 
     // The Play-only systems stop first; the other systems, rendering among them, go on.
+    if (m_World)
+        NetworkingECS::NetworkWorldService::UnregisterWorldSession(*m_World);
+    if (m_NetworkPieCluster)
+    {
+        m_NetworkPieCluster->Stop();
+        m_NetworkPieCluster.reset();
+    }
+
     SetPlayOnlySystemsRun(false);
     if (m_World)
         SetWorldSimulating(*m_World, false);
@@ -853,6 +893,9 @@ void PlayModeManager::Tick(float deltaSeconds)
     // User C++ systems: OnUpdate(world, dt) on each, every play frame.
     if (m_World)
         GameEngine::NativeScripting::TickUserSystems(*m_World, deltaSeconds);
+
+    if (m_NetworkPieCluster && m_NetworkPieCluster->IsRunning())
+        m_NetworkPieCluster->Update(deltaSeconds);
 }
 
 void PlayModeManager::PauseSimulationClock()

@@ -88,8 +88,8 @@ void main()
     {
         vec2 bend = vec2(clamp(vCoord.x / filterRadius, -1.0, 1.0), 0.0) /
                     vec2(textureSize(uSceneColor, 0));
-        vec3 refracted = texture(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0))).rgb;
-        vec3 background = texture(uSceneColor, uv).rgb;
+        vec3 refracted = textureLod(uSceneColor, clamp(uv + bend, vec2(0.0), vec2(1.0)), 0.0).rgb;
+        vec3 background = textureLod(uSceneColor, uv, 0.0).rgb;
         radiance += max(refracted - background, vec3(0.0)) * lens;
     }
     // Additive, premultiplied coverage: dark droplets become transparent and

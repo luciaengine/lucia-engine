@@ -149,3 +149,52 @@ TEST(RGUploadRing, ReprovisionRecreatesSlotBuffersAndStaysWritable)
     std::memset(after.Ptr, 0xEE, 64); // writable through the fresh map — no UAF
     EXPECT_EQ(ring.BytesUsedThisFrame(), 64u);
 }
+
+TEST(RGUploadRing, AllocateRootArgsPublishesAlignedDeviceAddressAndBytes)
+{
+    RG_REQUIRE_DEVICE(dev);
+    RGUploadRing ring(dev.get(), /*slotCount=*/2, /*cap=*/4096);
+    ring.BeginFrame(0);
+
+    struct SampleRootArgs
+    {
+        uint64_t A = 0;
+        uint64_t B = 0;
+    };
+    const SampleRootArgs first{0x1122334455667788ull, 0xAABBCCDDEEFF0011ull};
+    const SampleRootArgs second{0xFEDCBA9876543210ull, 0x0123456789ABCDEFull};
+
+    const uint64_t addr0 = ring.AllocateRootArgs(first);
+    const uint64_t addr1 = ring.AllocateRootArgs(second);
+    if (!dev->GetCapabilities().supportsBufferDeviceAddress)
+    {
+        EXPECT_EQ(addr0, 0u);
+        EXPECT_EQ(addr1, 0u);
+        return;
+    }
+
+    ASSERT_NE(addr0, 0u);
+    ASSERT_NE(addr1, 0u);
+    EXPECT_EQ(addr0 % 16u, 0u);
+    EXPECT_EQ(addr1 % 16u, 0u);
+    EXPECT_NE(addr0, addr1);
+    EXPECT_EQ(ring.BytesUsedThisFrame(), sizeof(SampleRootArgs) * 2u);
+
+    ring.BeginFrame(1);
+    const auto verifyAlloc = ring.Allocate(sizeof(SampleRootArgs), 16u);
+    ASSERT_TRUE(verifyAlloc.Valid());
+    ASSERT_NE(verifyAlloc.DeviceAddress, 0u);
+
+    // Also verify the written bytes on slot 0 using a rewind at frame 2.
+    ring.BeginFrame(2);
+    const uint64_t reusedAddr = ring.AllocateRootArgs(first);
+    EXPECT_EQ(reusedAddr, addr0);
+    // Read back via AllocateRootArgs's mapped slot base (slot 0 rewound at offset 0).
+    ring.BeginFrame(4);
+    const auto raw = ring.Allocate(sizeof(SampleRootArgs), 16u);
+    ASSERT_TRUE(raw.Valid());
+    SampleRootArgs readBack{};
+    std::memcpy(&readBack, raw.Ptr, sizeof(readBack));
+    EXPECT_EQ(readBack.A, first.A);
+    EXPECT_EQ(readBack.B, first.B);
+}

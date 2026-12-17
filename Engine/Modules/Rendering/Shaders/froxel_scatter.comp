@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform FroxelParamsBlock
+{
+    mat4 uInvViewProj;
+    vec4 uCameraPosAndNear;
+    vec4 uCameraForwardAndFar;
+    vec4 uDensityHeightAniso;
+    vec4 uSunDirAndIntensity;
+    vec4 uSunColorAndAerial;
+    vec4 uScatterAlbedoAndTime;
+    uvec4 uGridAndLightCount;
+};
+
+layout(set = 0, binding = 1) uniform sampler3D uFroxelInject;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image3D oFroxelIntegrated;
+
+void main()
+{
+    const ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+    if (xy.x >= int(uGridAndLightCount.x) || xy.y >= int(uGridAndLightCount.y))
+        return;
+
+    const float nearD = max(uCameraPosAndNear.w, 0.05);
+    const float farD = max(uCameraForwardAndFar.w, nearD + 1.0);
+    const uint slices = uGridAndLightCount.z;
+
+    const vec2 uv = (vec2(xy) + vec2(0.5)) / vec2(uGridAndLightCount.xy);
+    const vec2 ndc = GE_ViewportUVToYUpNdc(uv);
+    const vec4 nearH = uInvViewProj * vec4(ndc, 0.999, 1.0);
+    const vec4 farH = uInvViewProj * vec4(ndc, 0.001, 1.0);
+    const vec3 pNear = nearH.xyz / ((abs(nearH.w) > 1e-6) ? nearH.w : 1.0);
+    const vec3 pFar = farH.xyz / ((abs(farH.w) > 1e-6) ? farH.w : 1.0);
+    const vec3 rayDiff = pFar - pNear;
+    const float rayLen = length(rayDiff);
+    const vec3 camFwd = normalize(uCameraForwardAndFar.xyz + vec3(0.0, 0.0, -1e-6));
+    const vec3 rayDir = (rayLen > 1e-5) ? (rayDiff / rayLen) : camFwd;
+    const float cosView = max(dot(rayDir, camFwd), 0.15);
+
+    vec3 accumScatter = vec3(0.0);
+    float accumTransmittance = 1.0;
+
+    for (uint z = 0u; z < slices; ++z)
+    {
+        const float t0 = float(z) / float(slices);
+        const float t1 = float(z + 1u) / float(slices);
+        const float z0 = nearD * pow(farD / nearD, t0);
+        const float z1 = nearD * pow(farD / nearD, t1);
+        const float stepLen = max((z1 - z0) / cosView, 1e-4);
+
+        const vec4 voxel = texelFetch(uFroxelInject, ivec3(xy, int(z)), 0);
+        const vec3 S = max(voxel.rgb, vec3(0.0));
+        const float sigmaT = max(voxel.a, 0.0);
+        const float sliceT = exp(-sigmaT * stepLen);
+        const vec3 sliceInteg = (sigmaT > 1e-5) ? (S * ((1.0 - sliceT) / sigmaT)) : (S * stepLen);
+
+        accumScatter += accumTransmittance * sliceInteg;
+        accumTransmittance *= sliceT;
+        imageStore(oFroxelIntegrated, ivec3(xy, int(z)), vec4(accumScatter, accumTransmittance));
+    }
+}

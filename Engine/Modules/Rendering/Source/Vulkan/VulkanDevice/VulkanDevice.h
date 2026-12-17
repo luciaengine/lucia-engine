@@ -194,9 +194,20 @@ struct VulkanPipeline
         uint32_t stagesMask = 0;
     };
     std::vector<PushRange> pushRanges; // preserved order
-    // Cached from PipelineDesc so the command list can set the dynamic depth
-    // write enable state per-pipeline (VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE).
+    // Cached from PipelineDesc so the command list can set dynamic raster/depth
+    // states per-pipeline when supported.
+    CullModeFlags cullMode = CullModeFlagBits::Back;
+    FrontFace frontFace = FrontFace::CounterClockwise;
+    bool depthBiasEnable = false;
+    float depthBiasConstantFactor = 0.0f;
+    float depthBiasClamp = 0.0f;
+    float depthBiasSlopeFactor = 0.0f;
+    bool depthClampEnable = false;
+    bool depthTestEnable = false;
     bool depthWriteEnable = true;
+    CompareOp depthCompareOp = CompareOp::GreaterOrEqual;
+    PrimitiveTopology topology = PrimitiveTopology::TriangleList;
+    bool isMeshPipeline = false;
 };
 
 /**
@@ -363,6 +374,17 @@ class VulkanDevice : public IDevice
     PFN_vkCmdBeginRendering GetCmdBeginRendering() const { return m_FpCmdBeginRendering; }
     PFN_vkCmdEndRendering GetCmdEndRendering() const { return m_FpCmdEndRendering; }
     PFN_vkCmdSetDepthWriteEnable GetCmdSetDepthWriteEnable() const { return m_FpCmdSetDepthWriteEnable; }
+    PFN_vkCmdSetCullMode GetCmdSetCullMode() const { return m_FpCmdSetCullMode; }
+    PFN_vkCmdSetFrontFace GetCmdSetFrontFace() const { return m_FpCmdSetFrontFace; }
+    PFN_vkCmdSetDepthBiasEnable GetCmdSetDepthBiasEnable() const { return m_FpCmdSetDepthBiasEnable; }
+    PFN_vkCmdSetDepthTestEnable GetCmdSetDepthTestEnable() const { return m_FpCmdSetDepthTestEnable; }
+    PFN_vkCmdSetDepthCompareOp GetCmdSetDepthCompareOp() const { return m_FpCmdSetDepthCompareOp; }
+    PFN_vkCmdSetPrimitiveTopology GetCmdSetPrimitiveTopology() const { return m_FpCmdSetPrimitiveTopology; }
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    PFN_vkCmdSetDepthClampEnableEXT GetCmdSetDepthClampEnableEXT() const { return m_FpCmdSetDepthClampEnableEXT; }
+#endif
+    bool SupportsDynamicRasterState() const { return m_DynamicRasterStateEnabledAtInit; }
+    bool SupportsDynamicDepthClamp() const { return m_DynamicDepthClampEnabledAtInit; }
     PFN_vkCmdDrawMeshTasksEXT GetCmdDrawMeshTasksEXT() const { return m_FpCmdDrawMeshTasksEXT; }
     PFN_vkCmdDrawMeshTasksIndirectEXT GetCmdDrawMeshTasksIndirectEXT() const { return m_FpCmdDrawMeshTasksIndirectEXT; }
     bool SupportsMeshShadersEXT() const { return m_SupportsMeshShaderEXT; }
@@ -792,6 +814,9 @@ class VulkanDevice : public IDevice
 
     void BindDescriptorSet(VkCommandBuffer commandBuffer, VkPipelineLayout pipelineLayout, VkDescriptorSet descriptorSet);
     void BindComputeDescriptorSet(VkCommandBuffer commandBuffer, VkPipelineLayout pipelineLayout, VkDescriptorSet descriptorSet);
+    void PushDescriptorSet(VkCommandBuffer commandBuffer, VkPipelineBindPoint bindPoint,
+                           VkPipelineLayout pipelineLayout, uint32_t set,
+                           std::span<const DescriptorWrite> writes);
     VkPipelineLayout GetPipelineLayout(PipelineHandle pipeline);
 
     // Improved descriptor set access (use these instead)
@@ -2135,6 +2160,19 @@ class VulkanDevice : public IDevice
     PFN_vkCmdBeginRendering m_FpCmdBeginRendering = nullptr;
     PFN_vkCmdEndRendering m_FpCmdEndRendering = nullptr;
     PFN_vkCmdSetDepthWriteEnable m_FpCmdSetDepthWriteEnable = nullptr;
+    PFN_vkCmdSetCullMode m_FpCmdSetCullMode = nullptr;
+    PFN_vkCmdSetFrontFace m_FpCmdSetFrontFace = nullptr;
+    PFN_vkCmdSetDepthBiasEnable m_FpCmdSetDepthBiasEnable = nullptr;
+    PFN_vkCmdSetDepthTestEnable m_FpCmdSetDepthTestEnable = nullptr;
+    PFN_vkCmdSetDepthCompareOp m_FpCmdSetDepthCompareOp = nullptr;
+    PFN_vkCmdSetPrimitiveTopology m_FpCmdSetPrimitiveTopology = nullptr;
+#ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+    PFN_vkCmdSetDepthClampEnableEXT m_FpCmdSetDepthClampEnableEXT = nullptr;
+#endif
+    PFN_vkCmdPushDescriptorSetKHR m_FpCmdPushDescriptorSetKHR = nullptr;
+    bool m_DynamicRasterStateEnabledAtInit = false;
+    bool m_DynamicDepthClampEnabledAtInit = false;
+    bool m_PushDescriptorEnabledAtInit = false;
 
     // Mesh shader function pointer (EXT)
     PFN_vkCmdDrawMeshTasksEXT m_FpCmdDrawMeshTasksEXT = nullptr;

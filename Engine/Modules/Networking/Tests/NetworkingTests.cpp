@@ -1,9 +1,11 @@
 #include "Networking/DeterministicMath.h"
 #include "Networking/NetConditioner.h"
 #include "Networking/NetTransport.h"
+#include "Networking/NetworkSession.h"
 #include "Networking/PhysicsRollback.h"
 #include "Networking/SimRecorder.h"
 #include "Networking/SteamClient.h"
+#include "Networking/SteamLobby.h"
 #include "Networking/SteamTransport.h"
 #include "PlatformProviders/SteamProvider.h"
 #include "PlatformServices/PlatformServicesTypes.h"
@@ -59,6 +61,17 @@ struct MockSteamState
     std::deque<std::pair<int32_t, std::vector<uint8_t>>> PendingCallbacks;
     std::vector<uint8_t> ActiveCallbackStorage;
 
+    uint64_t NextLobbyId = 9001ull;
+    uint64_t ActiveLobbyId = 0ull;
+    uint64_t LobbyOwnerSteamId = 0ull;
+    uint64_t InvitedLobbyId = 0ull;
+    uint64_t InvitedFriendSteamId = 0ull;
+    uint64_t OverlayInviteLobbyId = 0ull;
+    FlatMap<std::string, std::string> LobbyMetadata;
+    std::vector<uint64_t> LobbyMembers;
+    FlatMap<SteamApiCall, std::pair<int32_t, std::vector<uint8_t>>> ApiCallResults;
+    SteamApiCall NextApiCall = 5000ull;
+
     SteamNetPollGroup NextPollGroup = 10u;
     SteamListenSocket NextListenSocket = 20u;
     SteamNetConnection NextConn = 100u;
@@ -101,12 +114,29 @@ bool Mock_ManualDispatchGetNextCallback(SteamPipe, SteamCallbackMsg* outMsg)
 }
 
 void Mock_ManualDispatchFreeLastCallback(SteamPipe) {}
+bool Mock_ManualDispatchGetAPICallResult(SteamPipe, SteamApiCall apiCall, void* callback,
+                                         int32_t callbackSize, int32_t callbackExpected,
+                                         bool* outFailed)
+{
+    if (outFailed)
+        *outFailed = false;
+    if (!g_MockSteam || !callback)
+        return false;
+    const auto* entry = g_MockSteam->ApiCallResults.Find(apiCall);
+    if (!entry || entry->first != callbackExpected)
+        return false;
+    const size_t n = std::min<size_t>(static_cast<size_t>(callbackSize), entry->second.size());
+    if (n > 0)
+        std::memcpy(callback, entry->second.data(), n);
+    return true;
+}
 
 void* Mock_UserAccessor() { return g_MockSteam; }
 void* Mock_FriendsAccessor() { return g_MockSteam; }
 void* Mock_RemoteStorageAccessor() { return g_MockSteam; }
 void* Mock_UserStatsAccessor() { return g_MockSteam; }
 void* Mock_AppsAccessor() { return g_MockSteam; }
+void* Mock_MatchmakingAccessor() { return g_MockSteam; }
 void* Mock_SocketsAccessor() { return g_MockSteam; }
 
 uint64_t Mock_UserGetSteamID(void*) { return g_MockSteam ? g_MockSteam->SteamId : 0ull; }
@@ -124,6 +154,110 @@ void Mock_FriendsActivateGameOverlayToStore(void*, uint32_t appId, int32_t)
 {
     if (g_MockSteam)
         g_MockSteam->LastStoreAppId = appId;
+}
+void Mock_FriendsActivateGameOverlayInviteDialog(void*, uint64_t lobbyId)
+{
+    if (g_MockSteam)
+        g_MockSteam->OverlayInviteLobbyId = lobbyId;
+}
+
+SteamApiCall Mock_MmCreateLobby(void*, int32_t, int32_t)
+{
+    if (!g_MockSteam)
+        return 0ull;
+    const SteamApiCall call = g_MockSteam->NextApiCall++;
+    const uint64_t lobbyId = g_MockSteam->NextLobbyId++;
+    g_MockSteam->ActiveLobbyId = lobbyId;
+    g_MockSteam->LobbyOwnerSteamId = g_MockSteam->SteamId;
+    g_MockSteam->LobbyMembers = {g_MockSteam->SteamId};
+
+    SteamLobbyCreatedPayload payload{1, lobbyId};
+    std::vector<uint8_t> bytes(sizeof(payload));
+    std::memcpy(bytes.data(), &payload, sizeof(payload));
+    g_MockSteam->ApiCallResults.InsertOrAssign(call, std::make_pair(kSteamCallbackLobbyCreated, bytes));
+
+    SteamApiCallCompletedPayload done{call, kSteamCallbackLobbyCreated, sizeof(payload)};
+    std::vector<uint8_t> doneBytes(sizeof(done));
+    std::memcpy(doneBytes.data(), &done, sizeof(done));
+    g_MockSteam->PendingCallbacks.emplace_back(kSteamCallbackApiCallCompleted, std::move(doneBytes));
+    return call;
+}
+
+SteamApiCall Mock_MmJoinLobby(void*, uint64_t lobbyId)
+{
+    if (!g_MockSteam)
+        return 0ull;
+    const SteamApiCall call = g_MockSteam->NextApiCall++;
+    g_MockSteam->ActiveLobbyId = lobbyId;
+    if (g_MockSteam->LobbyOwnerSteamId == 0ull)
+        g_MockSteam->LobbyOwnerSteamId = g_MockSteam->SteamId;
+    g_MockSteam->LobbyMembers.push_back(g_MockSteam->SteamId);
+
+    SteamLobbyEnterPayload payload{lobbyId, 0u, false, 1u};
+    std::vector<uint8_t> bytes(sizeof(payload));
+    std::memcpy(bytes.data(), &payload, sizeof(payload));
+    g_MockSteam->ApiCallResults.InsertOrAssign(call, std::make_pair(kSteamCallbackLobbyEnter, bytes));
+
+    SteamApiCallCompletedPayload done{call, kSteamCallbackLobbyEnter, sizeof(payload)};
+    std::vector<uint8_t> doneBytes(sizeof(done));
+    std::memcpy(doneBytes.data(), &done, sizeof(done));
+    g_MockSteam->PendingCallbacks.emplace_back(kSteamCallbackApiCallCompleted, std::move(doneBytes));
+    return call;
+}
+
+void Mock_MmLeaveLobby(void*, uint64_t)
+{
+    if (g_MockSteam)
+    {
+        g_MockSteam->ActiveLobbyId = 0ull;
+        g_MockSteam->LobbyMembers.clear();
+    }
+}
+
+bool Mock_MmInviteUserToLobby(void*, uint64_t lobbyId, uint64_t invitee)
+{
+    if (!g_MockSteam)
+        return false;
+    g_MockSteam->InvitedLobbyId = lobbyId;
+    g_MockSteam->InvitedFriendSteamId = invitee;
+    return true;
+}
+
+bool Mock_MmSetLobbyData(void*, uint64_t lobbyId, const char* key, const char* value)
+{
+    if (!g_MockSteam || lobbyId != g_MockSteam->ActiveLobbyId || !key || !value)
+        return false;
+    g_MockSteam->LobbyMetadata.InsertOrAssign(key, value);
+    return true;
+}
+
+const char* Mock_MmGetLobbyData(void*, uint64_t lobbyId, const char* key)
+{
+    if (!g_MockSteam || lobbyId != g_MockSteam->ActiveLobbyId || !key)
+        return "";
+    if (const auto* found = g_MockSteam->LobbyMetadata.Find(key))
+        return found->c_str();
+    return "";
+}
+
+uint64_t Mock_MmGetLobbyOwner(void*, uint64_t lobbyId)
+{
+    return (g_MockSteam && lobbyId == g_MockSteam->ActiveLobbyId) ? g_MockSteam->LobbyOwnerSteamId : 0ull;
+}
+
+int32_t Mock_MmGetNumLobbyMembers(void*, uint64_t lobbyId)
+{
+    return (g_MockSteam && lobbyId == g_MockSteam->ActiveLobbyId)
+               ? static_cast<int32_t>(g_MockSteam->LobbyMembers.size())
+               : 0;
+}
+
+uint64_t Mock_MmGetLobbyMemberByIndex(void*, uint64_t lobbyId, int32_t index)
+{
+    if (!g_MockSteam || lobbyId != g_MockSteam->ActiveLobbyId || index < 0 ||
+        static_cast<size_t>(index) >= g_MockSteam->LobbyMembers.size())
+        return 0ull;
+    return g_MockSteam->LobbyMembers[static_cast<size_t>(index)];
 }
 
 int32_t Mock_RsGetFileCount(void*)
@@ -361,17 +495,29 @@ SteamApiTable MakeMockSteamTable()
     t.ManualDispatchRunFrame = &Mock_ManualDispatchRunFrame;
     t.ManualDispatchGetNextCallback = &Mock_ManualDispatchGetNextCallback;
     t.ManualDispatchFreeLastCallback = &Mock_ManualDispatchFreeLastCallback;
+    t.ManualDispatchGetAPICallResult = &Mock_ManualDispatchGetAPICallResult;
     t.UserAccessor = &Mock_UserAccessor;
     t.FriendsAccessor = &Mock_FriendsAccessor;
     t.RemoteStorageAccessor = &Mock_RemoteStorageAccessor;
     t.UserStatsAccessor = &Mock_UserStatsAccessor;
     t.AppsAccessor = &Mock_AppsAccessor;
+    t.MatchmakingAccessor = &Mock_MatchmakingAccessor;
     t.NetworkingSocketsAccessor = &Mock_SocketsAccessor;
     t.UserGetSteamID = &Mock_UserGetSteamID;
     t.UserLoggedOn = &Mock_UserLoggedOn;
     t.FriendsGetPersonaName = &Mock_FriendsGetPersonaName;
     t.FriendsActivateGameOverlay = &Mock_FriendsActivateGameOverlay;
     t.FriendsActivateGameOverlayToStore = &Mock_FriendsActivateGameOverlayToStore;
+    t.FriendsActivateGameOverlayInviteDialog = &Mock_FriendsActivateGameOverlayInviteDialog;
+    t.MatchmakingCreateLobby = &Mock_MmCreateLobby;
+    t.MatchmakingJoinLobby = &Mock_MmJoinLobby;
+    t.MatchmakingLeaveLobby = &Mock_MmLeaveLobby;
+    t.MatchmakingInviteUserToLobby = &Mock_MmInviteUserToLobby;
+    t.MatchmakingSetLobbyData = &Mock_MmSetLobbyData;
+    t.MatchmakingGetLobbyData = &Mock_MmGetLobbyData;
+    t.MatchmakingGetLobbyOwner = &Mock_MmGetLobbyOwner;
+    t.MatchmakingGetNumLobbyMembers = &Mock_MmGetNumLobbyMembers;
+    t.MatchmakingGetLobbyMemberByIndex = &Mock_MmGetLobbyMemberByIndex;
     t.RemoteStorageGetFileCount = &Mock_RsGetFileCount;
     t.RemoteStorageGetFileNameAndSize = &Mock_RsGetFileNameAndSize;
     t.RemoteStorageGetFileTimestamp = &Mock_RsGetFileTimestamp;
@@ -789,4 +935,156 @@ TEST(SteamIntegrationTest, ClientTransportAndProviderEndToEndWithMockTable)
     }
 
     g_MockSteam = nullptr;
+}
+
+TEST(SteamLobbyTest, CreateMetadataInviteAndResolveP2PAddress)
+{
+    MockSteamState mock{};
+    g_MockSteam = &mock;
+    const SteamApiTable table = MakeMockSteamTable();
+
+    SteamClient client;
+    ASSERT_TRUE(client.InitializeWithTableForTesting(table));
+
+    SteamLobbyManager lobby(client);
+    uint64_t readyLobbyId = 0ull;
+    bool readyIsOwner = false;
+    lobby.SetOnLobbyReady([&](uint64_t id, bool owner)
+    {
+        readyLobbyId = id;
+        readyIsOwner = owner;
+    });
+
+    ASSERT_TRUE(lobby.CreateLobby("Lucia Coop Room", 4u, SteamLobbyVisibility::FriendsOnly, 7u));
+    EXPECT_TRUE(lobby.IsCreatingLobby());
+
+    lobby.Update();
+    EXPECT_FALSE(lobby.IsCreatingLobby());
+    EXPECT_TRUE(lobby.IsInLobby());
+    EXPECT_TRUE(lobby.IsLobbyOwner());
+    EXPECT_EQ(readyLobbyId, lobby.CurrentLobbyId());
+    EXPECT_TRUE(readyIsOwner);
+
+    EXPECT_EQ("Lucia Coop Room", lobby.GetLobbyData(kLobbyMetaName));
+    EXPECT_EQ("7", lobby.GetLobbyData(kLobbyMetaVirtualPort));
+    EXPECT_EQ("steam://76561198000000123:7", lobby.ResolveHostSteamP2PAddress());
+
+    EXPECT_TRUE(lobby.InviteFriend(76561198000000999ull));
+    EXPECT_EQ(lobby.CurrentLobbyId(), mock.InvitedLobbyId);
+    EXPECT_EQ(76561198000000999ull, mock.InvitedFriendSteamId);
+
+    EXPECT_TRUE(lobby.OpenInviteOverlay());
+    EXPECT_EQ(lobby.CurrentLobbyId(), mock.OverlayInviteLobbyId);
+
+    lobby.LeaveLobby();
+    EXPECT_FALSE(lobby.IsInLobby());
+    client.Shutdown();
+    g_MockSteam = nullptr;
+}
+
+TEST(NetworkSessionTest, DeltaSnapshotsInterestCullingAndRpcs)
+{
+    NetworkSession host;
+    NetworkSession client;
+
+    NetworkSessionConfig hostCfg{};
+    hostCfg.Role = NetworkRole::Host;
+    hostCfg.Transport = NetworkTransportKind::Loopback;
+    hostCfg.Port = 28801u;
+    hostCfg.InterestRadius = 50.0f;
+    ASSERT_TRUE(host.StartHost(hostCfg));
+
+    NetworkSessionConfig clientCfg{};
+    clientCfg.Role = NetworkRole::Client;
+    clientCfg.Transport = NetworkTransportKind::Loopback;
+    clientCfg.Port = 28801u;
+    clientCfg.ConnectAddress = "loopback://127.0.0.1:28801";
+    ASSERT_TRUE(client.Connect(clientCfg));
+
+    for (int i = 0; i < 6; ++i)
+    {
+        host.StepNetworkTick();
+        client.StepNetworkTick();
+    }
+
+    ASSERT_EQ(1u, host.PeerCount());
+    const uint32_t peerId = client.LocalPeerId();
+    ASSERT_GE(peerId, 2u);
+    host.SetPeerInterestOrigin(peerId, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+
+    ReplicatedEntityRecord nearEntity{};
+    nearEntity.Position = Mathematics::Vector3(5.0f, 1.0f, 0.0f);
+    nearEntity.CustomState = {10u, 20u, 30u};
+    const uint64_t nearId = host.RegisterReplicatedEntity(nearEntity);
+
+    ReplicatedEntityRecord farEntity{};
+    farEntity.Position = Mathematics::Vector3(500.0f, 0.0f, 0.0f);
+    const uint64_t farId = host.RegisterReplicatedEntity(farEntity);
+
+    for (int i = 0; i < 6; ++i)
+    {
+        host.StepNetworkTick();
+        client.StepNetworkTick();
+    }
+
+    const ReplicatedEntityRecord* clientNear = client.FindEntity(nearId);
+    ASSERT_NE(clientNear, nullptr);
+    EXPECT_FLOAT_EQ(5.0f, clientNear->Position.x);
+    EXPECT_EQ((std::vector<uint8>{10u, 20u, 30u}), clientNear->CustomState);
+    EXPECT_EQ(client.FindEntity(farId), nullptr);
+    EXPECT_GT(host.Stats().SnapshotEntitiesInterestCulled, 0ull);
+
+    const uint64_t deltaCulledBefore = host.Stats().SnapshotEntitiesDeltaCulled;
+    for (int i = 0; i < 4; ++i)
+    {
+        host.StepNetworkTick();
+        client.StepNetworkTick();
+    }
+    EXPECT_GT(host.Stats().SnapshotEntitiesDeltaCulled, deltaCulledBefore);
+
+    const std::vector<uint8> rpcPayload{7u, 8u, 9u};
+    ASSERT_TRUE(client.SendRpc(nearId, 0x12345678u, rpcPayload, 1u));
+    host.StepNetworkTick();
+
+    NetRpcEvent received{};
+    ASSERT_TRUE(host.PollRpc(received));
+    EXPECT_EQ(peerId, received.SenderPeerId);
+    EXPECT_EQ(nearId, received.TargetNetId);
+    EXPECT_EQ(0x12345678u, received.MethodHash);
+    EXPECT_EQ(rpcPayload, received.Payload);
+
+    client.Stop();
+    host.Stop();
+}
+
+TEST(NetworkSessionTest, LoopbackPieClusterMultiClientWithConditioner)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(2u, NetConditionerPreset::Broadband, 28900u));
+    ASSERT_TRUE(cluster.IsRunning());
+    EXPECT_EQ(2u, cluster.ClientCount());
+
+    ReplicatedEntityRecord rec{};
+    rec.Position = Mathematics::Vector3(12.0f, 3.0f, -4.0f);
+    rec.AlwaysRelevant = true;
+    const uint64_t id = cluster.Host().RegisterReplicatedEntity(rec);
+
+    // Advance enough simulated time to clear Broadband ~35ms latency + acks.
+    for (int i = 0; i < 20; ++i)
+    {
+        cluster.Update(1.0f / 60.0f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    EXPECT_EQ(2u, cluster.Host().PeerCount());
+    for (uint32_t c = 0; c < cluster.ClientCount(); ++c)
+    {
+        const auto* e = cluster.Client(c).FindEntity(id);
+        ASSERT_NE(e, nullptr) << "client " << c;
+        EXPECT_FLOAT_EQ(12.0f, e->Position.x);
+        EXPECT_FLOAT_EQ(3.0f, e->Position.y);
+    }
+
+    cluster.Stop();
+    EXPECT_FALSE(cluster.IsRunning());
 }

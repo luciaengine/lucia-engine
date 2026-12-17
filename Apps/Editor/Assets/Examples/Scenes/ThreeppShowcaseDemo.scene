@@ -1,0 +1,273 @@
+[scene name="ThreeppShowcaseDemo" version=1]
+; End-to-end showcase scene combining WorldSpace UIDocument, volumetric particle media,
+; XPBD cloth + rotor downwash, wheeled vehicle, granular chute, boids flock, watercraft wake,
+; conveyor transport, OpenPBR material lookdev, and automatic convex hull decomposition.
+
+[entity id="sun"]
+HierarchyOrder.order = 10
+Name.value = "Key Directional Light"
+Light.enabled = true
+Light.type = 0
+Light.color = (1, 0.96, 0.9)
+Light.intensity = 70000
+Light.intensityUnit = Lux
+Light.castsLight = true
+Light.castsShadows = true
+Light.cascadeCount = 4
+Light.shadowResolutionTier = 0
+Transform.position = (0, 20, 0)
+Transform.rotation = (0.3037, 0.3576, -0.1242, 0.8744)
+Transform.scale = (1, 1, 1)
+
+[entity id="sky"]
+HierarchyOrder.order = 20
+Name.value = "Daylight Sky"
+SkyEnvironment.Enabled = true
+SkyEnvironment.Mode = 0
+SkyEnvironment.TimeOfDayHours = 14.5
+SkyEnvironment.Latitude = 37
+SkyEnvironment.DayOfYear = 172
+SkyEnvironment.NorthHeading = 0
+SkyEnvironment.AutoSunMoon = true
+SkyEnvironment.TimeOfDayDrivesSunLight = true
+SkyEnvironment.SunLight = "sun"
+SkyEnvironment.IblIntensity = 1.0
+SkyEnvironment.ShowSun = true
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="camera"]
+HierarchyOrder.order = 30
+Name.value = "Showcase Camera"
+Camera.enabled = true
+Camera.perspective = true
+Camera.fovY = 55
+Camera.nearZ = 0.05
+Camera.farZ = 2000
+Camera.exposureControl = 0
+Camera.autoExposureMinEv = 4
+Camera.autoExposureMaxEv = 18
+Transform.position = (0, 3.2, -10.5)
+Transform.rotation = (0.09, 0, 0, 0.9959)
+Transform.scale = (1, 1, 1)
+
+[entity id="post"]
+HierarchyOrder.order = 40
+Name.value = "Showcase Post Volume"
+PostProcessVolume.enabled = true
+PostProcessVolume.weight = 1
+PostProcessVolume.isGlobal = true
+PostProcessVolume.look = Filmic
+ContrastAdaptiveSharpenEffect.enabled = true
+ContrastAdaptiveSharpenEffect.strength = 0.25
+BloomEffect.enabled = true
+BloomEffect.threshold = 1.2
+BloomEffect.intensity = 0.25
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="ground"]
+HierarchyOrder.order = 50
+Name.value = "Studio Ground"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_ground.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = Off
+MeshRenderer.receiveShadows = true
+MeshRenderer.motionVectors = true
+PhysicsBody.motionType = 0
+PhysicsBody.mass = 0
+PhysicsBody.gravityScale = 0
+BoxColliderShape.halfExtentsX = 25
+BoxColliderShape.halfExtentsY = 0.25
+BoxColliderShape.halfExtentsZ = 25
+Transform.position = (0, -0.25, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (50, 0.5, 50)
+
+[entity id="variant_pedestal"]
+HierarchyOrder.order = 60
+Name.value = "Variant Prop Pedestal"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/studio_pedestal.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+MeshRenderer.motionVectors = true
+Transform.position = (-3.0, 0.4, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.6, 0.8, 1.6)
+
+[entity id="variant_prop"]
+HierarchyOrder.order = 70
+Name.value = "OpenPBR Clearcoat Showcase Sphere"
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/clearcoat_car.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+MeshRenderer.shadowCasting = On
+MeshRenderer.receiveShadows = true
+MeshRenderer.motionVectors = true
+Transform.position = (-3.0, 1.5, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.1, 1.1, 1.1)
+
+[entity id="world_hud"]
+HierarchyOrder.order = 80
+Name.value = "WorldSpace Interactive UI Panel"
+UIDocument.Enabled = true
+UIDocument.Layout = [path="UI/GameHudComplex.uxml"]
+UIDocument.Style = [path="UI/GameHudComplex.css"]
+UIDocument.SortOrder = 0
+UIDocument.RenderMode = Overlay
+UIDocument.RenderSpace = WorldSpace
+UIDocument.PanelWidthMeters = 2.4
+UIDocument.PanelHeightMeters = 1.35
+UIDocument.PixelsPerMeter = 512
+UIDocument.WorldDoubleSided = true
+UIDocument.WorldLit = false
+Transform.position = (0, 2.2, -2.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="media_emitter"]
+HierarchyOrder.order = 90
+Name.value = "Participating Media Particle Emitter"
+ParticleEmitter3D.Emitting = true
+ParticleEmitter3D.Amount = 64
+ParticleEmitter3D.PrewarmSeconds = 0.5
+ParticleEmitter3D.TicksPerSecond = 30
+ParticleRenderer.EmitParticipatingMedia = true
+ParticleRenderer.MediaDensityScale = 2.2
+ParticleRenderer.MediaTemperatureKelvin = 2200
+Transform.position = (2.8, 0.6, 0.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="showcase_vehicle"]
+HierarchyOrder.order = 100
+Name.value = "Wheeled Showcase Vehicle"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/f82_gold.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+PhysicsBody.motionType = 2
+PhysicsBody.mass = 1200
+BoxColliderShape.halfExtentsX = 0.9
+BoxColliderShape.halfExtentsY = 0.45
+BoxColliderShape.halfExtentsZ = 1.6
+WheeledVehicle.enabled = true
+WheeledVehicle.wheelCount = 4
+WheeledVehicle.throttle = 0.25
+Transform.position = (3.5, 1.0, -3.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.8, 0.9, 3.2)
+
+[entity id="wind_cloth"]
+HierarchyOrder.order = 110
+Name.value = "Aerodynamic XPBD Cloth Banner"
+ClothSurface.enabled = true
+ClothSurface.cols = 8
+ClothSurface.rows = 8
+ClothSurface.width = 2.0
+ClothSurface.height = 1.5
+ClothSurface.pinTopCorners = true
+ClothSurface.windX = 1.5
+Transform.position = (0.0, 2.8, 2.0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="rotor_wash"]
+HierarchyOrder.order = 120
+Name.value = "Overhead Rotor Downwash"
+RotorDownwash.InducedVelocityMps = 16.0
+RotorDownwash.RotorRadiusMeters = 3.5
+RotorDownwash.MaxRangeMeters = 18.0
+RotorDownwash.EmitDustMedia = true
+RotorDownwash.Active = true
+Transform.position = (0.0, 6.0, 2.0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="granular_chute"]
+HierarchyOrder.order = 130
+Name.value = "Granular Chute Emitter"
+GranularEmitter.GrainRadius = 0.05
+GranularEmitter.NozzleRadius = 0.3
+GranularEmitter.EmitRate = 120
+GranularEmitter.Speed = 1.4
+GranularEmitter.MaxGrains = 512
+GranularEmitter.FloorY = 0.0
+GranularEmitter.EmitMediaStamps = true
+GranularEmitter.Enabled = true
+Transform.position = (2.2, 2.4, 2.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="boids_alpha"]
+HierarchyOrder.order = 140
+Name.value = "Flock Agent Alpha"
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Examples/Materials/Lookdev/checker_light.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+FlockAgent.GroupId = 1
+FlockAgent.MaxSpeed = 6.0
+Transform.position = (-1.5, 4.2, 3.0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.3, 0.3, 0.3)
+
+[entity id="wake_boat"]
+HierarchyOrder.order = 150
+Name.value = "Watercraft Wake Source"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/anisotropy_brushed.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+VesselWake.Velocity = (0, 0, 2.5)
+VesselWake.BeamMeters = 1.8
+VesselWake.DraftMeters = 0.5
+VesselWake.ImpulseStrength = 0.14
+VesselWake.Active = true
+Transform.position = (-4.5, 0.35, 2.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.2, 0.4, 2.8)
+
+[entity id="conveyor_belt"]
+HierarchyOrder.order = 160
+Name.value = "Industrial Conveyor Belt"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/Lookdev/checker_dark.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+PhysicsBody.motionType = 0
+PhysicsBody.mass = 0
+BoxColliderShape.halfExtentsX = 1.0
+BoxColliderShape.halfExtentsY = 0.25
+BoxColliderShape.halfExtentsZ = 3.0
+ConveyorBelt.DirectionLocal = (0, 0, 1)
+ConveyorBelt.SpeedMps = 2.5
+ConveyorBelt.HalfExtents = (1.0, 0.3, 3.0)
+ConveyorBelt.Active = true
+Transform.position = (5.0, 0.25, 2.0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (2.0, 0.5, 6.0)
+
+[entity id="convex_prop"]
+HierarchyOrder.order = 170
+Name.value = "Convex Decomposed Body"
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Examples/Materials/OpenPBR/anisotropy_brushed.material"]
+MeshRenderer.enabled = true
+MeshRenderer.renderLayers = [0]
+PhysicsBody.motionType = 2
+PhysicsBody.mass = 15
+ConvexMeshCollider.MaxHulls = 8
+ConvexMeshCollider.Concavity = 0.05
+Transform.position = (-1.5, 1.8, -1.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)

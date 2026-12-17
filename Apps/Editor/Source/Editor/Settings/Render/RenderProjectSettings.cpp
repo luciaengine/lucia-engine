@@ -1,9 +1,13 @@
 #include "Editor/Settings/Render/RenderProjectSettings.h"
 
+#include "Assets/FileWatchingService.h"
+#include "Core/Engine.h"
 #include "Editor/Settings/DynamicResolutionProjectSettings.h"
+#include "Editor/Settings/EditorSettingsRegistry.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "Engine/Rendering/LodProjectSettings.h"
+#include "Engine/Rendering/NextGenRenderProjectSettings.h"
 #include "Engine/Rendering/RenderLayerNames.h"
 #include "Inspectors/RenderLayers/RenderLayerField.h"
 #include "Engine/Rendering/AntiAliasing.h"
@@ -11,20 +15,70 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Logger/Logger.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace GameEngine::Editor
 {
 namespace
 {
+
+void ReloadVmatAcrossLiveRenderer(const std::filesystem::path& filePath)
+{
+    auto* rs = EngineCore::GetInstance().GetRenderServices();
+    if (!rs)
+        return;
+    if (auto* vm = rs->GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>())
+        vm->ReloadBundleFromFile(filePath);
+}
+
+std::mutex g_VmatWatchMutex;
+std::optional<FileWatchSubscription> g_VmatWatchSubscription;
+std::filesystem::path g_WatchedVmatAssetsRoot;
+
+void EnsureVmatWatchSubscription(const std::filesystem::path& projectRoot)
+{
+    if (projectRoot.empty())
+        return;
+    std::error_code ec;
+    const std::filesystem::path assetsRoot = projectRoot / "Assets";
+    if (!std::filesystem::exists(assetsRoot, ec) || ec)
+        return;
+
+    std::lock_guard lock(g_VmatWatchMutex);
+    if (g_WatchedVmatAssetsRoot == assetsRoot && g_VmatWatchSubscription &&
+        g_VmatWatchSubscription->IsValid())
+    {
+        return;
+    }
+
+    g_VmatWatchSubscription.reset();
+    g_WatchedVmatAssetsRoot = assetsRoot;
+    FilePattern pattern(assetsRoot, ".*", {".vmat"}, true);
+    g_VmatWatchSubscription.emplace(FileWatchingService::GetInstance().Subscribe(
+        pattern,
+        [](const FileChangeEvent& event)
+        {
+            if (event.Type == FileChangeType::Created || event.Type == FileChangeType::Modified ||
+                event.Type == FileChangeType::Renamed)
+            {
+                ReloadVmatAcrossLiveRenderer(event.Path);
+            }
+        }));
+}
 
 const nlohmann::json& FindRenderingSettings(const SettingsStore& store)
 {
@@ -218,6 +272,7 @@ void ApplyProjectRenderSettings(Engine::Renderer::RenderServices& renderServices
         }
     }
     Rendering::VirtualMaterialProjectSettings::ReadFrom(rendering).ApplyTo(renderServices, assetRoot);
+    Rendering::NextGenRenderProjectSettings::ReadFrom(rendering).ApplyToProcessOptions();
 
     // The render layer names are one table for the process, not per RenderServices, so every window's
     // apply sets the same names.
@@ -310,6 +365,46 @@ bool SaveProjectVirtualMaterialSettings(const std::filesystem::path& workspaceRo
     return true;
 }
 
+Rendering::NextGenRenderProjectSettings GetNextGenRenderSettings(const SettingsStore& store)
+{
+    return Rendering::NextGenRenderProjectSettings::ReadFrom(FindRenderingSettings(store));
+}
+
+void SetNextGenRenderSettings(SettingsStore& store,
+                              const Rendering::NextGenRenderProjectSettings& settings)
+{
+    nlohmann::json rendering = FindRenderingSettings(store);
+    settings.WriteTo(rendering);
+    store.SetJson("rendering", rendering);
+}
+
+Rendering::NextGenRenderProjectSettings LoadProjectNextGenRenderSettings(
+    const std::filesystem::path& workspaceRoot)
+{
+    SettingsStore store = OpenProjectSettings(workspaceRoot);
+    std::string error;
+    (void)store.Load(&error);
+    return GetNextGenRenderSettings(store);
+}
+
+bool SaveProjectNextGenRenderSettings(const std::filesystem::path& workspaceRoot,
+                                      const Rendering::NextGenRenderProjectSettings& settings)
+{
+    if (workspaceRoot.empty())
+        return false;
+
+    SettingsStore store = OpenProjectSettings(workspaceRoot);
+    std::string error;
+    (void)store.Load(&error);
+    SetNextGenRenderSettings(store, settings);
+    if (!store.Save(&error))
+    {
+        Logger::Log::Error("Editor: failed to save next-gen render settings: {}", error);
+        return false;
+    }
+    return true;
+}
+
 void ApplyProjectRenderSettings(Engine::Renderer::RenderServices& renderServices,
                                 const std::filesystem::path& projectRoot)
 {
@@ -342,20 +437,254 @@ void ApplyProjectRenderSettingsToWindows(
     for (Engine::Renderer::RenderServices* renderServices : renderers)
         ApplyProjectRenderSettings(*renderServices, store);
 
+    const Rendering::VirtualMaterialProjectSettings vmSettings = GetVirtualMaterialSettings(store);
     // The editor has no game window: the display values keep their defaults and are not applied.
     Settings::PlayerSettingsHost::SetShippedValues(
         playerSettings,
         Settings::PlayerSettingsHost::QualityFromProjectSettings(
-            GetAntiAliasingSettings(store), mainRenderServices.GetLODErrorBudgetPx(), caps),
+            GetAntiAliasingSettings(store), mainRenderServices.GetLODErrorBudgetPx(), caps, &vmSettings),
         {}, caps);
     Settings::PlayerSettingsHost::SetTargets(
         playerSettings, [windowRenderers = std::move(windowRenderers)]
         { return Settings::PlayerSettingsTargets{windowRenderers()}; });
+    EnsureVmatWatchSubscription(projectRoot);
 }
 
 void StopApplyingPlayerSettingsToWindows(Settings::PlayerSettings& playerSettings)
 {
+    {
+        std::lock_guard lock(g_VmatWatchMutex);
+        g_VmatWatchSubscription.reset();
+        g_WatchedVmatAssetsRoot.clear();
+    }
     Settings::PlayerSettingsHost::SetTargets(playerSettings, {});
+}
+
+void RegisterNextGenRenderSettingsCategory(std::function<void()> onProjectRenderSettingsChanged)
+{
+    using Option = SettingsFieldDescriptor::DropdownField::Option;
+    struct NextGenPageState
+    {
+        std::function<void()> ApplyToAllWindows;
+    };
+    auto state = std::make_shared<NextGenPageState>();
+    state->ApplyToAllWindows = std::move(onProjectRenderSettingsChanged);
+
+    auto load = []()
+    {
+        return LoadProjectNextGenRenderSettings(EngineCore::GetInstance().GetWorkspaceRoot());
+    };
+    auto saveAndApply = [state](const auto& mutate)
+    {
+        Rendering::NextGenRenderProjectSettings settings =
+            LoadProjectNextGenRenderSettings(EngineCore::GetInstance().GetWorkspaceRoot());
+        mutate(settings);
+        if (!SaveProjectNextGenRenderSettings(EngineCore::GetInstance().GetWorkspaceRoot(), settings))
+            return;
+        settings.ApplyToProcessOptions();
+        if (state->ApplyToAllWindows)
+            state->ApplyToAllWindows();
+    };
+
+    auto addDropdown = [&](SettingsCategoryDescriptor& page, const char* label, const char* keywords,
+                           const char* tooltip, const char* section, std::vector<Option> options,
+                           auto getter, auto setter)
+    {
+        SettingsFieldDescriptor row = MakeSettingsFieldRow(label, keywords, tooltip);
+        if (section && section[0] != '\0')
+            row.SectionHeader = section;
+        SettingsFieldDescriptor::DropdownField dropdown;
+        dropdown.OptionsProvider = [opts = std::move(options)]() { return opts; };
+        dropdown.Get = std::move(getter);
+        dropdown.Set = std::move(setter);
+        row.Control = std::move(dropdown);
+        page.Fields.push_back(std::move(row));
+    };
+
+    SettingsCategoryDescriptor page;
+    page.CategoryId = "nextGenRendering";
+    page.Title = "Next-Gen Rendering";
+    page.Group = SettingsCategoryGroup::ProjectSettings;
+    page.SearchKeywords =
+        "restir gi radiance cache svgf denoiser clusterlod avboit oit froxel vrs foveated metalfx debug overlay";
+    page.PrepareFields = [](SettingsCategoryDescriptor& p)
+    {
+        for (SettingsFieldDescriptor& field : p.Fields)
+        {
+            if (auto* dropdown = std::get_if<SettingsFieldDescriptor::DropdownField>(&field.Control))
+                dropdown->DefaultValue = dropdown->Get();
+            else if (auto* slider = std::get_if<SettingsFieldDescriptor::SliderField>(&field.Control))
+                slider->DefaultValue = slider->Get();
+        }
+    };
+
+    addDropdown(
+        page, "Direct Lighting", "nextgen restir direct lighting clustered reservoir",
+        "Selects between clustered forward direct lighting and spatiotemporal ReSTIR direct lighting.",
+        "Lighting & GI", {{"clustered", "Clustered"}, {"restir", "ReSTIR DI"}},
+        [load]() { return std::string(Rendering::NextGenDirectLightingModeToToken(load().DirectLighting)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::DirectLightingMode mode{};
+            if (!Rendering::TryParseNextGenDirectLightingMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.DirectLighting = mode; });
+        });
+
+    addDropdown(
+        page, "Global Illumination", "nextgen gi world radiance cache ddgi global illumination",
+        "Selects between probe-based DDGI and screen-probe + hash-grid World Radiance Cache GI.",
+        nullptr, {{"ddgi", "DDGI"}, {"wrc", "World Radiance Cache"}},
+        [load]() { return std::string(Rendering::NextGenGiModeToToken(load().GlobalIllumination)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::GiMode mode{};
+            if (!Rendering::TryParseNextGenGiMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.GlobalIllumination = mode; });
+        });
+
+    addDropdown(
+        page, "Specular GI", "nextgen specular gi sssr restir reflections ray query",
+        "Selects between screen-space stochastic reflections and ReSTIR Specular GI.",
+        nullptr, {{"sssr", "SSSR"}, {"restir", "ReSTIR Specular GI"}},
+        [load]() { return std::string(Rendering::NextGenSpecularGiModeToToken(load().SpecularGi)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::SpecularGiMode mode{};
+            if (!Rendering::TryParseNextGenSpecularGiMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.SpecularGi = mode; });
+        });
+
+    addDropdown(
+        page, "Spatiotemporal Denoiser", "nextgen svgf denoiser temporal spatial variance",
+        "Enables the SVGF spatiotemporal denoiser over next-gen lighting buffers.",
+        nullptr, {{"off", "Off"}, {"svgf", "SVGF Spatiotemporal"}},
+        [load]() { return std::string(Rendering::NextGenDenoiserModeToToken(load().Denoiser)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::DenoiserMode mode{};
+            if (!Rendering::TryParseNextGenDenoiserMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.Denoiser = mode; });
+        });
+
+    addDropdown(
+        page, "ClusterLOD Pipeline", "nextgen clusterlod visbuffer mesh shader compute culling hzb",
+        "Controls the ClusterLOD visibility-buffer geometry pipeline and execution path.",
+        "Geometry & Volumetrics",
+        {{"off", "Off"}, {"compute", "Compute SW+HW"}, {"mesh", "Hardware Mesh Shaders"}},
+        [load]() { return std::string(Rendering::NextGenClusterLodModeToToken(load().ClusterLod)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::ClusterLodMode mode{};
+            if (!Rendering::TryParseNextGenClusterLodMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.ClusterLod = mode; });
+        });
+
+    addDropdown(
+        page, "Transparency Mode", "nextgen transparency oit avboit sorted voxel",
+        "Selects between depth-sorted forward transparency and Adaptive Voxel OIT.",
+        nullptr, {{"sorted", "Sorted Transparent"}, {"avboit", "Adaptive Voxel OIT"}},
+        [load]() { return std::string(Rendering::NextGenTransparencyModeToToken(load().Transparency)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::TransparencyMode mode{};
+            if (!Rendering::TryParseNextGenTransparencyMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.Transparency = mode; });
+        });
+
+    addDropdown(
+        page, "Froxel Volumetric Lighting", "nextgen volumetric froxel lighting aerial perspective fog",
+        "Enables the unified 3D froxel volumetric lighting and aerial perspective pass.",
+        nullptr, {{"off", "Off"}, {"unified", "Unified Froxel"}},
+        [load]() { return std::string(Rendering::NextGenVolumetricFroxelModeToToken(load().VolumetricFroxel)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::VolumetricFroxelLightingMode mode{};
+            if (!Rendering::TryParseNextGenVolumetricFroxelMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.VolumetricFroxel = mode; });
+        });
+
+    addDropdown(
+        page, "Variable Rate Shading", "nextgen vrs shading rate adaptive foveated",
+        "Configures screen-space shading-rate image generation.",
+        "Shading & Upscaling", {{"off", "Off"}, {"adaptive", "Adaptive"}, {"foveated", "Foveated"}},
+        [load]() { return std::string(Rendering::NextGenVrsModeToToken(load().Vrs)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::VrsMode mode{};
+            if (!Rendering::TryParseNextGenVrsMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.Vrs = mode; });
+        });
+
+    SettingsFieldDescriptor radiusRow = MakeSettingsFieldRow(
+        "VRS Foveation Radius",
+        "nextgen vrs foveation radius shading rate",
+        "Normalized center radius preserved at full 1x1 rate when Foveated VRS is active.");
+    SettingsFieldDescriptor::SliderField radiusSlider;
+    radiusSlider.MinValue = Rendering::NextGenRenderProjectSettings::kMinVrsFoveationRadius;
+    radiusSlider.MaxValue = Rendering::NextGenRenderProjectSettings::kMaxVrsFoveationRadius;
+    radiusSlider.Step = 0.05f;
+    radiusSlider.Get = [load]() { return load().VrsFoveationRadius; };
+    radiusSlider.Set = [saveAndApply](float v)
+    {
+        const float clamped = std::clamp(
+            v, Rendering::NextGenRenderProjectSettings::kMinVrsFoveationRadius,
+            Rendering::NextGenRenderProjectSettings::kMaxVrsFoveationRadius);
+        saveAndApply([clamped](auto& s) { s.VrsFoveationRadius = clamped; });
+    };
+    radiusSlider.Preview = [](float v) { Rendering::Passes::SetVrsFoveationRadius(v); };
+    radiusRow.Control = std::move(radiusSlider);
+    page.Fields.push_back(std::move(radiusRow));
+
+    addDropdown(
+        page, "Denoised Temporal Upscaler", "nextgen metalfx denoised upscaler temporal",
+        "Selects hardware-accelerated denoised temporal upscaling when supported by the device.",
+        nullptr, {{"off", "Off"}, {"auto", "Auto"}, {"force", "Force"}},
+        [load]() { return std::string(Rendering::NextGenDenoisedUpscaleModeToToken(load().DenoisedUpscale)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::DenoisedUpscaleMode mode{};
+            if (!Rendering::TryParseNextGenDenoisedUpscaleMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.DenoisedUpscale = mode; });
+        });
+
+    addDropdown(
+        page, "Frame Generation", "nextgen frame generation interpolation metalfx",
+        "Enables optical-flow frame interpolation between rendered frames when supported.",
+        nullptr, {{"off", "Off"}, {"metalfx", "MetalFX Frame Interpolation"}},
+        [load]() { return std::string(Rendering::NextGenFrameGenerationModeToToken(load().FrameGeneration)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::FrameGenerationMode mode{};
+            if (!Rendering::TryParseNextGenFrameGenerationMode(token, mode))
+                return;
+            saveAndApply([mode](auto& s) { s.FrameGeneration = mode; });
+        });
+
+    addDropdown(
+        page, "Viewport Debug Overlay", "nextgen debug overlay visualizer vrs restir gi reactive clusterlod",
+        "Displays a live fullscreen heatmap diagnostic overlay over the rendered scene.",
+        "Diagnostics",
+        {{"off", "Off"}, {"vrs", "VRS Rate"}, {"restir", "ReSTIR Confidence"},
+         {"gi", "GI Cache Cells"}, {"reactive", "Reactive Mask"}, {"clusterlod", "ClusterLOD IDs"}},
+        [load]() { return std::string(Rendering::NextGenDebugViewToToken(load().DebugView)); },
+        [saveAndApply](const std::string& token)
+        {
+            Rendering::Passes::NextGenDebugView view{};
+            if (!Rendering::TryParseNextGenDebugView(token, view))
+                return;
+            saveAndApply([view](auto& s) { s.DebugView = view; });
+        });
+
+    EditorSettingsRegistry::Get().RegisterCategory(std::move(page));
 }
 
 } // namespace GameEngine::Editor

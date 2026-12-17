@@ -36,11 +36,15 @@ struct VirtualMaterialProjectSettings
     static constexpr uint32_t kDefaultPoolBudgetMB = 64u;
     static constexpr float kMinMipBias = -4.0f;
     static constexpr float kMaxMipBias = 4.0f;
+    static constexpr float kMinMipFadeDurationSeconds = 0.0f;
+    static constexpr float kMaxMipFadeDurationSeconds = 1.0f;
+    static constexpr float kDefaultMipFadeDurationSeconds = 0.15f;
 
     uint32_t PoolBudgetMB = kDefaultPoolBudgetMB;
     PageStreaming::VirtualMaterialEncoding Encoding = PageStreaming::VirtualMaterialEncoding::Bc7Bc5;
     bool SharePoolPerWorld = true;
     float MipBias = 0.0f;
+    float MipFadeDurationSeconds = kDefaultMipFadeDurationSeconds;
     Engine::Renderer::VirtualMaterialDebugMode DebugMode =
         Engine::Renderer::VirtualMaterialDebugMode::None;
 

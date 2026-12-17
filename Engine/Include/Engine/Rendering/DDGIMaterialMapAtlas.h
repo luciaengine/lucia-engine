@@ -2,12 +2,15 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "Engine/Rendering/MaterialRegistryStamp.h"
 #include "Rendering/Core/Handle.h"
+#include "Types/FlatMap.h"
 
 namespace GameEngine::Rendering
 {
@@ -18,6 +21,7 @@ namespace GameEngine::Engine::Renderer
 {
 
 class MaterialSystem;
+class TextureService;
 
 // Owns DDGI's material map atlas: one square array-texture layer per distinct
 // base-colour, emissive or metallic-roughness texture bound by a GPU-scene
@@ -105,11 +109,17 @@ class DDGIMaterialMapAtlas
         std::shared_ptr<std::atomic<bool>> Recorded;
     };
 
-    DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials);
+    DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials,
+                         TextureService* textures = nullptr);
     ~DDGIMaterialMapAtlas();
 
     DDGIMaterialMapAtlas(const DDGIMaterialMapAtlas&) = delete;
     DDGIMaterialMapAtlas& operator=(const DDGIMaterialMapAtlas&) = delete;
+
+    /// Sets the texture service supplying `.vmat` tail texture allocation.
+    void SetTextureService(TextureService* textures);
+    /// Sets the asset root for resolving relative `.vmat` virtual-material bundle paths.
+    void SetAssetRoot(const std::filesystem::path& assetRoot);
 
     // Called every tick. Re-derives the layer assignment from the material
     // registry only when its stamp (MaterialSystem::GetRegistryStamp) moved: a
@@ -167,14 +177,27 @@ class DDGIMaterialMapAtlas
         std::shared_ptr<std::atomic<bool>> Recorded;
     };
 
+    struct CachedVmatTail
+    {
+        Rendering::TextureHandle ColorTex{};
+        Rendering::TextureHandle OrmTex{};
+        uint64_t FileSize = 0;
+        int64_t MtimeTicks = 0;
+    };
+
     void RecreateTexture(uint32_t layerCount);
     void RearmPendingBlits();
+    void ResolveVmatTailTextures(const std::string& bundlePath, Rendering::TextureHandle& outColor,
+                                 Rendering::TextureHandle& outOrm);
     void UploadTable();
     void CollectRetired();
     void ReleaseAll();
 
     Rendering::IDevice* m_Device = nullptr;
     MaterialSystem* m_Materials = nullptr;
+    TextureService* m_Textures = nullptr;
+    std::filesystem::path m_AssetRoot{};
+    FlatMap<std::string, CachedVmatTail> m_VmatTailCache;
 
     Rendering::TextureHandle m_Texture;
     Rendering::SamplerHandle m_Sampler;

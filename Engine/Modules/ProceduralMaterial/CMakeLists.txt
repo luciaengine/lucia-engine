@@ -10,6 +10,7 @@ set(PROCEDURAL_MATERIAL_SOURCES
     Source/MaterialGraphCompiler.cpp
     Source/MaterialGraphEvaluator.cpp
     Source/MaterialGraphExporter.cpp
+    Source/MaterialGraphPresets.cpp
 )
 
 add_library(ProceduralMaterial OBJECT

@@ -171,13 +171,15 @@ void LightningSystem::TriggerStrike(LightningKind kind, const Mathematics::Vecto
     }
     strike.HasContinuingCurrent = (kind == LightningKind::ToGround) && (NextRandom01() < 0.65f);
 
+    Mathematics::Vector3 groundHit = origin + Mathematics::Vector3(0.0f, -200.0f, 0.0f);
     if (kind == LightningKind::ToGround)
     {
-        const Mathematics::Vector3 groundHit(origin.x + (NextRandom01() - 0.5f) * 80.0f,
-                                             groundAltitudeY,
-                                             origin.z + (NextRandom01() - 0.5f) * 80.0f);
+        groundHit = Mathematics::Vector3(origin.x + (NextRandom01() - 0.5f) * 80.0f,
+                                         groundAltitudeY,
+                                         origin.z + (NextRandom01() - 0.5f) * 80.0f);
         BuildBoltSegments(origin, groundHit, strike.Bolt);
     }
+    strike.GroundTargetWS = groundHit;
 
     m_Strikes.push_back(std::move(strike));
 
@@ -236,6 +238,7 @@ void LightningSystem::Update(float dtSeconds, float stormIntensity01, const Math
                 strongestLux = lux;
                 m_FlashState.Kind = strike.Kind;
                 m_FlashState.CloudOriginWS = strike.CloudOriginWS;
+                m_FlashState.GroundTargetWS = strike.GroundTargetWS;
                 m_FlashState.DistanceMeters = strike.DistanceMeters;
             }
         }

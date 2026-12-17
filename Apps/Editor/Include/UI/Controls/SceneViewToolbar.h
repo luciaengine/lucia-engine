@@ -52,6 +52,7 @@ public:
     void UpdateView2DButtonState();
     void UpdatePostProcessButtonState();
     void UpdatePickModeButtonState();
+    void UpdatePerformanceBudgetButtonState();
 
     // Enable drag-to-reorder for the scene view toolbar buttons.
     // rootEl must be the main window root so ghosts appear above all other UI.
@@ -85,7 +86,6 @@ private:
     void UpdateProjectionButtonState();
     void UpdateRotationGizmoButtonState();
     void UpdateRenderStagesButtonState();
-    void UpdatePerformanceBudgetButtonState();
     /// Shows or hides the bottom performance budget toolbar and syncs its top-toolbar toggle.
     void ApplyPerformanceBudgetToolbarVisible(bool visible);
     /// Shows the tool mode buttons in the floating overlay (true) or in the docked

@@ -4,6 +4,7 @@
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettings.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Scripting/ScriptingABI.h"
@@ -73,6 +74,8 @@ void ExpectQualityEqual(const ScriptApi::PlayerQualitySettings& actual,
     EXPECT_FLOAT_EQ(actual.DynamicResolutionTargetFps, expected.DynamicResolutionTargetFps);
     EXPECT_EQ(actual.DrawWorldAtFullDensity, expected.DrawWorldAtFullDensity);
     EXPECT_FLOAT_EQ(actual.LodErrorBudgetPx, expected.LodErrorBudgetPx);
+    EXPECT_EQ(actual.VirtualMaterialPoolBudgetMB, expected.VirtualMaterialPoolBudgetMB);
+    EXPECT_FLOAT_EQ(actual.VirtualMaterialMipBias, expected.VirtualMaterialMipBias);
 }
 
 void ExpectDisplayEqual(const ScriptApi::PlayerDisplaySettings& actual,
@@ -177,6 +180,8 @@ TEST_F(PlayerSettingsScriptApiTest, QualityDisplayAndResetRoundTripEveryFieldThr
     EXPECT_FLOAT_EQ(initialQuality.DynamicResolutionTargetFps, 60.0f);
     EXPECT_FALSE(initialQuality.DrawWorldAtFullDensity);
     EXPECT_FLOAT_EQ(initialQuality.LodErrorBudgetPx, 10.0f);
+    EXPECT_EQ(initialQuality.VirtualMaterialPoolBudgetMB, 64u);
+    EXPECT_FLOAT_EQ(initialQuality.VirtualMaterialMipBias, 0.0f);
 
     ScriptApi::PlayerDisplaySettings initialDisplay{};
     ASSERT_EQ(table.GetDisplay(&initialDisplay), GE_Result_Ok);
@@ -192,6 +197,8 @@ TEST_F(PlayerSettingsScriptApiTest, QualityDisplayAndResetRoundTripEveryFieldThr
     quality.DynamicResolutionTargetFps = 90.0f;
     quality.DrawWorldAtFullDensity = true;
     quality.LodErrorBudgetPx = 22.5f;
+    quality.VirtualMaterialPoolBudgetMB = 128u;
+    quality.VirtualMaterialMipBias = 0.75f;
     ASSERT_EQ(table.SetQuality(&quality), GE_Result_Ok);
 
     ScriptApi::PlayerQualitySettings stored{};
@@ -204,6 +211,8 @@ TEST_F(PlayerSettingsScriptApiTest, QualityDisplayAndResetRoundTripEveryFieldThr
     EXPECT_FLOAT_EQ(stored.DynamicResolutionTargetFps, 90.0f);
     EXPECT_TRUE(stored.DrawWorldAtFullDensity);
     EXPECT_FLOAT_EQ(stored.LodErrorBudgetPx, 22.5f);
+    EXPECT_EQ(stored.VirtualMaterialPoolBudgetMB, 128u);
+    EXPECT_FLOAT_EQ(stored.VirtualMaterialMipBias, 0.75f);
 
     ScriptApi::PlayerDisplaySettings display{1600u, 900u};
     ASSERT_EQ(table.SetDisplay(&display), GE_Result_Ok);
@@ -221,6 +230,9 @@ TEST_F(PlayerSettingsScriptApiTest, QualityDisplayAndResetRoundTripEveryFieldThr
     EXPECT_NEAR(1000.0f / m_Renderer.GetDynamicResolutionConfig().TargetGpuMs, 90.0f, 0.05f);
     EXPECT_TRUE(EngineCore::GetInstance().GetPlayerSettings().GetQuality().DrawWorldAtFullDensity);
     EXPECT_FLOAT_EQ(m_Renderer.GetLODErrorBudgetPx(), 22.5f);
+    const auto* vm = m_Renderer.GetFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
+    ASSERT_NE(vm, nullptr);
+    EXPECT_FLOAT_EQ(vm->DefaultMipBias(), 0.75f);
     EXPECT_EQ(m_WindowWidth, 1600);
     EXPECT_EQ(m_WindowHeight, 900);
     EXPECT_EQ(m_ResizeCount, 1);
@@ -278,6 +290,8 @@ TEST_F(PlayerSettingsScriptApiTest, PresetAndRowFunctionsHandleInRangeAndOutOfRa
     EXPECT_FLOAT_EQ(mediumPreset.DynamicResolutionTargetFps, 60.0f);
     EXPECT_FALSE(mediumPreset.DrawWorldAtFullDensity);
     EXPECT_FLOAT_EQ(mediumPreset.LodErrorBudgetPx, 14.0f);
+    EXPECT_EQ(mediumPreset.VirtualMaterialPoolBudgetMB, 64u);
+    EXPECT_FLOAT_EQ(mediumPreset.VirtualMaterialMipBias, 0.5f);
 
     ScriptApi::PlayerQualitySettings missingPreset{};
     ASSERT_EQ(table.TryGetPresetQuality(-1, &missingPreset, &foundPreset), GE_Result_Ok);
@@ -300,7 +314,7 @@ TEST_F(PlayerSettingsScriptApiTest, PresetAndRowFunctionsHandleInRangeAndOutOfRa
 
     std::int32_t rowCount = 0;
     ASSERT_EQ(table.GetRows(nullptr, 0, &rowCount), GE_Result_Ok);
-    ASSERT_EQ(rowCount, 10);
+    ASSERT_EQ(rowCount, 12);
 
     ScriptApi::PlayerSettingRowInfo shortRows[2] = {};
     std::int32_t shortWritten = 0;

@@ -276,6 +276,7 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
             g.FirstIndex   = entry.firstIndex;  // LOD0 only (documented residual)
             g.IndexCount   = entry.indexCount;
             g.IndexKind    = static_cast<Rendering::IndexType>(entry.indexType);
+            g.AllowCompaction = !g.AllowUpdate;
             if (g.VertexAddress == 0 || g.IndexAddress == 0)
                 return;
             // Geometry sanity tripwire (fail-visible): a torn or corrupt
@@ -569,7 +570,7 @@ Rendering::BufferHandle SceneAccelerationStructureService::PublishMeshGeometry()
         Rendering::BufferDesc desc{};
         desc.size        = static_cast<uint64_t>(newCapacity) * sizeof(MeshGeometryDescGPU);
         desc.usage       = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
-        desc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+        desc.memoryUsage = Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
         desc.flags       = Rendering::BufferCreateFlags::PersistentlyMapped;
         desc.debugName   = "SceneAS.MeshGeometry";
         const Rendering::BufferHandle newBuffer = m_Device->CreateBuffer(desc);
@@ -682,6 +683,17 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
     std::shared_ptr<BuildConfirmToken> blasConfirmToken;
     std::vector<PendingBlasBuild> pendingBuilds = CollectPendingBuilds(blasConfirmToken);
     const std::vector<uint32_t> pendingRefits = CollectPendingDynamicRefits();
+
+    auto compactions = std::make_shared<std::vector<Rendering::BlasCompactionOp>>();
+    m_Backend->PreparePendingCompactions(*compactions);
+    if (!compactions->empty())
+    {
+        for (auto& [meshIdx, blas] : m_BlasByMeshIndex)
+        {
+            if (blas.Ready && blas.Handle.IsValid())
+                blas.Address = m_Backend->GetBlasDeviceAddress(blas.Handle);
+        }
+    }
 
     auto batch = std::make_shared<std::vector<Rendering::BlasBuildRequest>>();
     batch->reserve(pendingBuilds.size() + pendingRefits.size());
@@ -814,7 +826,7 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
         }
     }
 
-    if (!doTlasBuild && batch->empty())
+    if (!doTlasBuild && batch->empty() && compactions->empty())
         return result;
 
     Rendering::IAccelerationStructureBackend* backend = m_Backend;
@@ -831,7 +843,7 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
             if (tlasRG.IsValid())
                 p.Write(tlasRG);
         },
-        [backend, batch, blasConfirmToken, slot, instanceBuffer, instanceCount, doTlasBuild](
+        [backend, batch, compactions, blasConfirmToken, slot, instanceBuffer, instanceCount, doTlasBuild](
             Rendering::RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
@@ -839,6 +851,8 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
             backend->RecordPreBuildBarrier(*ctx.Cmd);
             if (!batch->empty())
                 backend->RecordBlasBuildBatch(*ctx.Cmd, *batch);
+            if (!compactions->empty())
+                backend->RecordBlasCompactions(*ctx.Cmd, *compactions);
             if (doTlasBuild)
                 backend->RecordTlasBuild(*ctx.Cmd, slot, instanceBuffer, 0u, instanceCount);
             if (blasConfirmToken)

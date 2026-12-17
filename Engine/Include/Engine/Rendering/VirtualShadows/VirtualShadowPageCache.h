@@ -59,9 +59,9 @@ struct VirtualShadowPageWork
 /// Most page depth passes that one view records in one frame.
 inline constexpr uint32_t kVirtualShadowPageRenderBudget = 24;
 /// Most deformed pages that one view refreshes in one frame, after the missing pages.
-inline constexpr uint32_t kVirtualShadowDeformedRefreshBudget = 16;
+inline constexpr uint32_t kVirtualShadowDeformedRefreshBudget = 8;
 /// Frames the first deformed page of the finest level may wait. Each coarser level doubles it.
-inline constexpr uint64_t kVirtualShadowDeformedMaxAgeFrames = 2;
+inline constexpr uint64_t kVirtualShadowDeformedMaxAgeFrames = 4;
 /// A deformed page's wait limit grows by its first value every this many pages within its own
 /// level/mip so promoting coarse fallback pages never starves finer levels.
 inline constexpr double kVirtualShadowDeformedRefreshRowScale = 64.0;

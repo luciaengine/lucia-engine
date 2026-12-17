@@ -81,6 +81,7 @@ void GPUAnimationDataStore::Shutdown()
 {
     m_SkelPlanToGPU.Clear();
     m_ClipIdToGPU.Clear();
+    m_CrowdPoseBlendAvailable = false;
     if (!m_Device) return;
     m_InstanceAllocator.Shutdown();
     if (m_SkelHeaderBuf.IsValid()) m_Device->DestroyBuffer(m_SkelHeaderBuf);
@@ -122,6 +123,8 @@ void GPUAnimationDataStore::ReprovisionAfterDeviceRebuild()
 void GPUAnimationDataStore::ResetInstances()
 {
     m_FrameInstances.clear();
+    m_FrameCrowdBlendInstances.clear();
+    m_FrameSkinnedBoundsDispatches.clear();
     m_GPUHandledRuntimeIds.Clear();
     m_InstanceBufferOffset = 0;
     m_AdmittedUploadEndBytes = 0;
@@ -196,7 +199,7 @@ bool GPUAnimationDataStore::UploadClipBuffers(const std::vector<GPUClipHeader>& 
 {
     BufferDesc description{};
     description.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst);
-    description.memoryUsage = BufferMemoryUsage::Upload;
+    description.memoryUsage = BufferMemoryUsage::UploadDeviceLocalPreferred;
     description.flags = BufferCreateFlags::PersistentlyMapped;
     description.persistent = true;
     const size_t headerBytes = headers.size() * sizeof(GPUClipHeader);
@@ -539,6 +542,30 @@ bool GPUAnimationDataStore::TryAddInstance(const GPUAnimInstance& instance)
     if (!TryReserveInstanceCapacity(GetInstanceCount() + 1u))
         return false;
     m_FrameInstances.push_back(instance);
+    return true;
+}
+
+bool GPUAnimationDataStore::TryAddCrowdBlendInstance(const GPUCrowdBlendInstance& instance)
+{
+    if (!m_Device || !m_InstanceFrameActive || m_FrameCrowdBlendInstances.size() >= m_MaxInstanceCount)
+        return false;
+    m_FrameCrowdBlendInstances.push_back(instance);
+    return true;
+}
+
+bool GPUAnimationDataStore::EnqueueSkinnedMeshletBoundsDispatch(
+    GameEngine::Rendering::BufferHandle meshletDescsBuffer,
+    GameEngine::Rendering::BufferHandle outBoundsBuffer,
+    std::span<const SkinnedMeshletWorkItemGPU> workItems)
+{
+    if (!m_Device || !m_InstanceFrameActive || !meshletDescsBuffer.IsValid() ||
+        !outBoundsBuffer.IsValid() || workItems.empty())
+        return false;
+    SkinnedMeshletBoundsDispatch dispatch{};
+    dispatch.meshletDescsBuffer = meshletDescsBuffer;
+    dispatch.outBoundsBuffer = outBoundsBuffer;
+    dispatch.workItems.assign(workItems.begin(), workItems.end());
+    m_FrameSkinnedBoundsDispatches.push_back(std::move(dispatch));
     return true;
 }
 

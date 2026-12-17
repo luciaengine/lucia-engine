@@ -1270,6 +1270,8 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/CrtEffectInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessVolumeInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/VolumetricCloudsInspector.cpp
+	ContactShadowInspectorTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/ContactShadowReceiverInspector.cpp
 	LensFlareColorPickerTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/LensFlareSourceInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/CurvePresetPicker.cpp
@@ -2118,6 +2120,10 @@ ge_stage_test_asset(PerformanceBudgetTests
 ge_stage_test_asset(PerformanceBudgetTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
 	"Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
+)
+ge_stage_test_asset(PerformanceBudgetTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml"
+	"Assets/UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml"
 )
 add_test(NAME PerformanceBudgetTests
 	COMMAND "${CMAKE_COMMAND}"

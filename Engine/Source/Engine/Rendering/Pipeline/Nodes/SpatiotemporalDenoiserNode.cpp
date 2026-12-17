@@ -1,8 +1,11 @@
 #include "Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.h"
 
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SpatiotemporalDenoiserFeature.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
@@ -24,6 +27,8 @@ bool SpatiotemporalDenoiserNode::Initialize(std::string nodeId, std::string node
         const nlohmann::json j = nlohmann::json::parse(nodeJson);
         if (j.contains("input") && j["input"].is_string())
             m_InputKey = j["input"].get<std::string>();
+        if (j.contains("depth") && j["depth"].is_string())
+            m_DepthKey = j["depth"].get<std::string>();
         if (j.contains("worldPos") && j["worldPos"].is_string())
             m_WorldPosKey = j["worldPos"].get<std::string>();
         if (j.contains("normalRoughness") && j["normalRoughness"].is_string())
@@ -46,6 +51,18 @@ bool SpatiotemporalDenoiserNode::Initialize(std::string nodeId, std::string node
     return true;
 }
 
+void SpatiotemporalDenoiserNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    const bool active =
+        m_ForceEnabled ||
+        ::GameEngine::Rendering::Passes::GetDenoiserMode() ==
+            ::GameEngine::Rendering::Passes::DenoiserMode::SpatiotemporalSVGF;
+    if (!device || !active || ahead.RenderWidth == 0u || ahead.RenderHeight == 0u)
+        return;
+    ahead.Services.EnsureFeature<SpatiotemporalDenoiserFeature>().RequestPipelinesAhead(*device, m_AtrousIterations);
+}
+
 void SpatiotemporalDenoiserNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture noisy = d.ResolveTexture(m_InputKey);
@@ -64,11 +81,14 @@ void SpatiotemporalDenoiserNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    RenderGraph::RGTexture depthTex = m_DepthKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthKey);
+    if (!depthTex.IsValid() && m_DepthKey == Names::View::DepthResolved)
+        depthTex = d.ViewDepthResolved;
     const RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
     const RenderGraph::RGTexture normalRoughness = d.ResolveTexture(m_NormalRoughnessKey);
     const RenderGraph::RGTexture output = d.ResolveTexture(m_OutputKey);
     IDevice* device = d.Services.GetDevice();
-    if (!device || !worldPos.IsValid() || !normalRoughness.IsValid() ||
+    if (!device || (!depthTex.IsValid() && !worldPos.IsValid()) || !normalRoughness.IsValid() ||
         d.RenderWidth == 0u || d.RenderHeight == 0u)
     {
         if (d.IsPreExposed(noisy))
@@ -79,6 +99,7 @@ void SpatiotemporalDenoiserNode::DeclareForView(ViewDeclare& d)
 
     SpatiotemporalDenoiserInputs inputs{};
     inputs.NoisyInput = noisy;
+    inputs.Depth = depthTex;
     inputs.WorldPosDepth = worldPos;
     inputs.NormalRoughness = normalRoughness;
     inputs.MotionVectors = m_MotionKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_MotionKey);
@@ -88,6 +109,16 @@ void SpatiotemporalDenoiserNode::DeclareForView(ViewDeclare& d)
     SpatiotemporalDenoiserSettings settings{};
     settings.Enabled = true;
     settings.AtrousIterations = m_AtrousIterations;
+    if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
+    {
+        settings.InvViewProj = Mathematics::Inverse(cam->viewProjRel).GetGLM();
+        settings.PrevInvViewProj = settings.InvViewProj;
+        const Mathematics::Vector3 camRel = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        settings.CameraPos = glm::vec3(camRel.x, camRel.y, camRel.z);
+        settings.PrevCameraPos = settings.CameraPos;
+    }
 
     auto& feature = d.Services.EnsureFeature<SpatiotemporalDenoiserFeature>();
     const SpatiotemporalDenoiserOutputs out = feature.DeclarePasses(d.Frame, *device, inputs, settings, output);

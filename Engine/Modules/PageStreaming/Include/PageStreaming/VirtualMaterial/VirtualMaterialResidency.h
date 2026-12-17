@@ -100,19 +100,22 @@ class VirtualMaterialPageTableRing
                              std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                              std::optional<uint64> versionFrame = std::nullopt) const;
 
-    /// Packs all configured bundles with a leading V2 O(1) LUT + sorted binary-search directory:
-    ///   [0]: kVirtualMaterialDirectoryMagicV2 ('VMTE')
+    /// Packs all configured bundles with a leading V2 O(1) LUT + sorted binary-search directory
+    /// (or V3 when `layerFadeWeights` is non-empty, appending a trailing per-layer fade table):
+    ///   [0]: kVirtualMaterialDirectoryMagicV2 ('VMTE') or kVirtualMaterialDirectoryMagicV3 ('VMTF')
     ///   [1]: BundleCount
     ///   [2]: DebugMode
     ///   [3]: MipBiasBits
     ///   [4]: DirectLutSize (0..kVirtualMaterialDirectLutCap)
-    ///   [5 .. 5 + DirectLutSize - 1]: BaseWord for bundleId == index (or kNoPage)
-    ///   [5 + DirectLutSize .. + BundleCount * 2 - 1]: (BundleId, BaseWord) sorted ascending
+    ///   V3 only: [5]: FadeTableWordOffset, [6]: FadeLayerCount
+    ///   [lutBase .. lutBase + DirectLutSize - 1]: BaseWord for bundleId == index (or kNoPage)
+    ///   [lutBase + DirectLutSize .. + BundleCount * 2 - 1]: (BundleId, BaseWord) sorted ascending
     bool PackFrameTableWordsWithDirectory(std::vector<uint32>& outWords,
                                           std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                                           std::optional<uint64> versionFrame = std::nullopt,
                                           uint32 debugMode = 0u,
-                                          float32 mipBias = 0.0f) const;
+                                          float32 mipBias = 0.0f,
+                                          std::span<const uint8> layerFadeWeights = {}) const;
 
     uint64 LatestPublishedFrame() const { return m_LatestPublishedFrame; }
     uint64 TableVersion() const { return m_TableVersion; }
@@ -151,6 +154,7 @@ class VirtualMaterialPageTableRing
                                                        uint32 pageY);
     static uint32 AppendBundleTableWords(const BundleTable& bundle, std::vector<uint32>& inOutWords);
     bool PackFrameTableWordsInternal(bool includeDirectoryHeader, uint32 debugMode, float32 mipBias,
+                                     std::span<const uint8> layerFadeWeights,
                                      std::vector<uint32>& outWords,
                                      std::vector<VirtualMaterialPackedBundleRange>& outBundles,
                                      std::optional<uint64> versionFrame) const;

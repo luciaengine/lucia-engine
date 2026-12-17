@@ -36,6 +36,26 @@ bool PixelPerfectUpscaleNode::Initialize(std::string nodeId, std::string nodeJso
     return true;
 }
 
+void PixelPerfectUpscaleNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    IDevice* device = ahead.Services.GetDevice();
+    if (!device || ahead.OutputWidth == 0 || ahead.OutputHeight == 0)
+        return;
+    const Engine::Renderer::PixelPerfectViewState pp =
+        ahead.Services.Views().GetViewPixelPerfect(ahead.View.id);
+    if (!pp.Active || pp.Zoom == 0 || pp.PaddedWidth == 0 || pp.PaddedHeight == 0 ||
+        pp.DisplayWidth == 0 || pp.DisplayHeight == 0 ||
+        (pp.DisplayWidth == ahead.RenderWidth && pp.DisplayHeight == ahead.RenderHeight))
+    {
+        return;
+    }
+    std::optional<Rendering::PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputKey);
+    if (!key)
+        key = ahead.SingleColorTargetKey(Names::View::Resolve);
+    if (key)
+        Passes::RequestPixelPerfectUpscalePipeline(*device, *key);
+}
+
 void PixelPerfectUpscaleNode::DeclareForView(ViewDeclare& d)
 {
     const RenderGraph::RGTexture input = d.ResolveTexture(m_InputKey);

@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -6,6 +9,10 @@ layout(set = 0, binding = 0) uniform sampler2D uColorVarIn;
 layout(set = 0, binding = 1) uniform sampler2D uWorldPosDepth;
 layout(set = 0, binding = 2) uniform sampler2D uNormalRoughness;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D oColorVarOut;
+layout(set = 0, binding = 4, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
 
 layout(push_constant) uniform SvgfAtrousPC
 {
@@ -47,7 +54,10 @@ void main()
         return;
 
     const vec4 centerCV = texelFetch(uColorVarIn, pixel, 0);
-    const vec4 centerWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 centerWD = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, pc.screenSize,
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 centerNR = texelFetch(uNormalRoughness, pixel, 0);
     const float centerNLen = length(centerNR.xyz);
     if (centerWD.w <= 0.0 || centerNLen < 0.1)
@@ -82,7 +92,9 @@ void main()
             if (q.x < 0 || q.y < 0 || q.x > maxPx.x || q.y > maxPx.y)
                 continue;
 
-            const vec4 qWD = texelFetch(uWorldPosDepth, q, 0);
+            const vec4 qWD = GE_FetchWorldPosDepth(
+                uWorldPosDepth, q, pc.screenSize,
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
             const vec4 qNR = texelFetch(uNormalRoughness, q, 0);
             const float qNLen = length(qNR.xyz);
             if (qWD.w <= 0.0 || qNLen < 0.1)

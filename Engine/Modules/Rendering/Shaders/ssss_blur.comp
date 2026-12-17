@@ -36,9 +36,15 @@ float LinearizeReverseZ(float rawDepth, float nearP, float farP)
     return nearP / max(rawDepth, 1e-6);
 }
 
-vec3 EvaluateBurley1D(float radiusMeters, vec3 mfp)
+// Exact closed-form integral of (exp(-r/d) + exp(-r/(3d))) / d over [rPrev, rNext].
+// Prevents small-MFP channels (e.g. blue in skin) from undersampling the r=0 peak.
+vec3 IntegrateBurley1D(float rPrev, float rNext, vec3 mfp)
 {
-    return (exp(-vec3(radiusMeters) / mfp) + exp(-vec3(radiusMeters) / (3.0 * mfp))) / mfp;
+    const vec3 invMfp = 1.0 / mfp;
+    const vec3 inv3Mfp = invMfp * (1.0 / 3.0);
+    return max(vec3(0.0),
+               (exp(-vec3(rPrev) * invMfp) - exp(-vec3(rNext) * invMfp)) +
+                   3.0 * (exp(-vec3(rPrev) * inv3Mfp) - exp(-vec3(rNext) * inv3Mfp)));
 }
 
 void main()
@@ -71,10 +77,10 @@ void main()
     const float invN = 1.0 / float(N);
     const ivec2 axisDir = (pc.axis == 0u) ? ivec2(1, 0) : ivec2(0, 1);
 
-    // Center tap (r = 0) covering [-r_edge, +r_edge] around the fragment
+    // Center tap (r = 0) covering [-r0, +r0] around the fragment
     const float u0Half = 0.5 * invN;
-    const float dr0 = 2.0 * radiusWorld * (u0Half * u0Half);
-    const vec3 centerW = EvaluateBurley1D(0.0, mfp) * dr0;
+    const float r0 = radiusWorld * (u0Half * u0Half);
+    const vec3 centerW = 2.0 * IntegrateBurley1D(0.0, r0, mfp);
     vec3 accumRGB = centerColor.rgb * centerW;
     vec3 weightSum = centerW;
 
@@ -85,7 +91,8 @@ void main()
         const float uNext = min(1.0, (float(i) + 0.5) * invN);
         const float offsetFrac = u * u;
         const float offsetPx = offsetFrac * radiusPx;
-        const float dr = max(radiusWorld * (uNext * uNext - uPrev * uPrev), 1e-6);
+        const float rPrev = radiusWorld * (uPrev * uPrev);
+        const float rNext = radiusWorld * (uNext * uNext);
 
         for (int s = -1; s <= 1; s += 2)
         {
@@ -104,9 +111,9 @@ void main()
                 continue;
 
             const float depthW = exp(-dz * dz * pc.depthFalloff);
-            const float rHoriz = offsetFrac * radiusWorld;
-            const float rWorld = sqrt(rHoriz * rHoriz + dz * dz);
-            const vec3 tapW = EvaluateBurley1D(rWorld, mfp) * dr * depthW * sampleMask;
+            const float rStart = sqrt(rPrev * rPrev + dz * dz);
+            const float rEnd = sqrt(rNext * rNext + dz * dz);
+            const vec3 tapW = IntegrateBurley1D(rStart, rEnd, mfp) * depthW * sampleMask;
 
             const vec3 sampleColor = texelFetch(uSceneColor, samplePixel, 0).rgb;
             accumRGB += sampleColor * tapW;

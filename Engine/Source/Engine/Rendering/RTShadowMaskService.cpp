@@ -215,6 +215,9 @@ void RTShadowMaskService::Schedule(Rendering::RenderGraph::RGFrame& frame, uint6
     if (!m_TlasSlot.IsValid())
         return;
 
+    if (m_Device && m_Device->BuildsPipelineRequestsOffCallingThread())
+        RequestPipelinesAhead();
+
     TickDeferredReclaim();
 
     // TLAS exec confirmation (epoch gate): a declared TLAS build becomes the
@@ -477,6 +480,18 @@ bool RTShadowMaskService::CanDeclareMaskPass() const
     return m_Backend && m_TlasSlot.IsValid() && m_TlasContentValid
            && m_Backend->IsTlasBuilt(m_TlasSlot)
            && m_Backend->GetTlasDeviceAddress(m_TlasSlot) != 0 && m_LastInstanceCount > 0;
+}
+
+void RTShadowMaskService::RequestPipelinesAhead()
+{
+    if (!m_Device || !m_Device->GetCapabilities().supportsRayQuery)
+        return;
+    LoadMaskShader();
+    if (m_MaskPipelineId.IsValid())
+        m_Device->RequestComputePipeline(m_MaskPipelineId);
+    LoadDenoiseShader();
+    if (m_DenoisePipelineId.IsValid())
+        m_Device->RequestComputePipeline(m_DenoisePipelineId);
 }
 
 void RTShadowMaskService::LoadMaskShader()
