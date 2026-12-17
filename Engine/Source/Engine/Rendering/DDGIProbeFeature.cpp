@@ -3355,6 +3355,7 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
     // be current when DDGISceneService::Tick runs below.
     if (m_MapAtlas)
     {
+        m_MapAtlas->SetTextureService(&services.Textures());
         if (const auto* vm = services.GetFeature<VirtualMaterialRenderFeature>())
         {
             if (!vm->AssetRoot().empty())

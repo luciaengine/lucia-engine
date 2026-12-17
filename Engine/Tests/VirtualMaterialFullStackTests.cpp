@@ -544,7 +544,7 @@ TEST(VirtualMaterialFullStackTests, DdgiMaterialMapAtlasDecodesVmatTailIntoAtlas
         expectedBlits = 4u;
     }
 
-    DDGIMaterialMapAtlas atlas(device.get(), &services.Materials());
+    DDGIMaterialMapAtlas atlas(device.get(), &services.Materials(), &services.Textures());
     atlas.SetAssetRoot(assetsRoot);
     atlas.Refresh();
 

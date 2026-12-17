@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialCooker.h"
 #include "PageStreaming/VirtualMaterial/VirtualMaterialTypes.h"
@@ -151,37 +152,28 @@ void CropGutterRgba8(std::span<const uint8_t> physicalRgba8, uint32_t logicalW, 
     }
 }
 
-Rendering::TextureHandle UploadVmatTailTexture2D(Rendering::IDevice* device, uint32_t width,
+Rendering::TextureHandle UploadVmatTailTexture2D(TextureService* textures, uint32_t width,
                                                  uint32_t height, Rendering::TextureFormat format,
                                                  std::span<const uint8_t> pixels, const char* debugName)
 {
-    if (!device || width == 0u || height == 0u || pixels.size() < static_cast<size_t>(width) * height * 4u)
+    if (!textures || width == 0u || height == 0u || pixels.size() < static_cast<size_t>(width) * height * 4u)
         return {};
-    Rendering::TextureDesc desc{};
-    desc.width = width;
-    desc.height = height;
-    desc.depth = 1u;
-    desc.mipLevels = 1u;
-    desc.arrayLayers = 1u;
-    desc.sampleCount = 1u;
-    desc.format = static_cast<uint32_t>(format);
-    desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::ShaderResource |
-                                         Rendering::TextureUsage::TransferDst);
-    desc.persistent = true;
-    desc.initialState = Rendering::ResourceState::Undefined;
-    desc.debugName = debugName;
-    const Rendering::TextureHandle tex = device->CreateTexture(desc);
-    if (!tex.IsValid())
-        return {};
-    Rendering::UploadTexture2D(device, tex, pixels.data(), width, height, static_cast<size_t>(width) * 4u,
-                               debugName);
-    return tex;
+    const Rendering::TextureMipUploadEntry mipEntry{
+        pixels.data(),
+        static_cast<size_t>(width) * height * 4u,
+        width,
+        height,
+    };
+    std::string refusal;
+    return textures->CreateTextureFromMips(
+        format, std::span<const Rendering::TextureMipUploadEntry>(&mipEntry, 1u), debugName, refusal);
 }
 
 }  // namespace
 
-DDGIMaterialMapAtlas::DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials)
-    : m_Device(device), m_Materials(materials)
+DDGIMaterialMapAtlas::DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials,
+                                           TextureService* textures)
+    : m_Device(device), m_Materials(materials), m_Textures(textures)
 {
 }
 
@@ -200,6 +192,14 @@ DDGIMaterialMapAtlas::~DDGIMaterialMapAtlas()
     m_Retired.clear();
 }
 
+void DDGIMaterialMapAtlas::SetTextureService(TextureService* textures)
+{
+    if (m_Textures == textures)
+        return;
+    m_Textures = textures;
+    m_HaveSweptStamp = false;
+}
+
 void DDGIMaterialMapAtlas::SetAssetRoot(const std::filesystem::path& assetRoot)
 {
     if (m_AssetRoot == assetRoot)
@@ -214,7 +214,7 @@ void DDGIMaterialMapAtlas::ResolveVmatTailTextures(const std::string& bundlePath
 {
     outColor = {};
     outOrm = {};
-    if (!m_Device || bundlePath.empty())
+    if (!m_Device || !m_Textures || bundlePath.empty())
         return;
 
     std::filesystem::path resolved(bundlePath);
@@ -282,7 +282,7 @@ void DDGIMaterialMapAtlas::ResolveVmatTailTextures(const std::string& bundlePath
     {
         CropGutterRgba8(physicalRgba, logicalW, logicalH, croppedRgba);
         entry.ColorTex = UploadVmatTailTexture2D(
-            m_Device, logicalW, logicalH, Rendering::TextureFormat::RGBA8_SRGB, croppedRgba,
+            m_Textures, logicalW, logicalH, Rendering::TextureFormat::RGBA8_SRGB, croppedRgba,
             "DDGI.VmatTail.Color");
     }
 
@@ -291,7 +291,7 @@ void DDGIMaterialMapAtlas::ResolveVmatTailTextures(const std::string& bundlePath
     {
         CropGutterRgba8(physicalRgba, logicalW, logicalH, croppedRgba);
         entry.OrmTex = UploadVmatTailTexture2D(
-            m_Device, logicalW, logicalH, Rendering::TextureFormat::RGBA8_UNORM, croppedRgba,
+            m_Textures, logicalW, logicalH, Rendering::TextureFormat::RGBA8_UNORM, croppedRgba,
             "DDGI.VmatTail.Orm");
     }
 

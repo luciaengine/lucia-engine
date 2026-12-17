@@ -21,6 +21,7 @@ namespace GameEngine::Engine::Renderer
 {
 
 class MaterialSystem;
+class TextureService;
 
 // Owns DDGI's material map atlas: one square array-texture layer per distinct
 // base-colour, emissive or metallic-roughness texture bound by a GPU-scene
@@ -108,13 +109,16 @@ class DDGIMaterialMapAtlas
         std::shared_ptr<std::atomic<bool>> Recorded;
     };
 
-    DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials);
+    DDGIMaterialMapAtlas(Rendering::IDevice* device, MaterialSystem* materials,
+                         TextureService* textures = nullptr);
     ~DDGIMaterialMapAtlas();
 
     DDGIMaterialMapAtlas(const DDGIMaterialMapAtlas&) = delete;
     DDGIMaterialMapAtlas& operator=(const DDGIMaterialMapAtlas&) = delete;
 
-    /// Sets the asset root used to resolve relative `.vmat` virtual-material bundle paths.
+    /// Sets the texture service supplying `.vmat` tail texture allocation.
+    void SetTextureService(TextureService* textures);
+    /// Sets the asset root for resolving relative `.vmat` virtual-material bundle paths.
     void SetAssetRoot(const std::filesystem::path& assetRoot);
 
     // Called every tick. Re-derives the layer assignment from the material
@@ -191,6 +195,7 @@ class DDGIMaterialMapAtlas
 
     Rendering::IDevice* m_Device = nullptr;
     MaterialSystem* m_Materials = nullptr;
+    TextureService* m_Textures = nullptr;
     std::filesystem::path m_AssetRoot{};
     FlatMap<std::string, CachedVmatTail> m_VmatTailCache;
 

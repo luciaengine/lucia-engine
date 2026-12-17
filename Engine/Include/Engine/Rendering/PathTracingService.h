@@ -198,7 +198,6 @@ class PathTracingService
     void RebuildMaterialFlags(const MaterialSystem* materials);
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
     bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
-    Rendering::BufferHandle EnsureVmFallbackTableBuffer();
     bool AllWavefrontPipelinesReady() const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
@@ -288,7 +287,6 @@ class PathTracingService
     std::vector<uint32_t> m_MaterialFlags;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_HasTransmissiveMaterials = false;
-    Rendering::BufferHandle m_VmFallbackTableBuffer{};
 };
 
 } // namespace GameEngine::Engine::Renderer

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <optional>
 #include <sstream>
 
@@ -916,32 +917,32 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
             uvExpr = "sIn.uv0";
         if (ctx.nodeBody)
         {
-            std::ostringstream code;
-            code << "vec4 " << p << "_color = vec4(1.0);\n"
-                 << "vec3 " << p << "_normal = vec3(0.0, 0.0, 1.0);\n"
-                 << "float " << p << "_roughness = 1.0;\n"
-                 << "float " << p << "_metallic = 0.0;\n"
-                 << "float " << p << "_ao = 1.0;\n"
-                 << "float " << p << "_resolved = 0.0;\n"
-                 << "#ifdef GE_VIRTUAL_MATERIAL_TEXTURES\n"
-                 << "vec2 " << p << "_uv = " << uvExpr << ";\n"
-                 << "vec2 " << p << "_dx = GE_DFDX(" << p << "_uv);\n"
-                 << "vec2 " << p << "_dy = GE_DFDY(" << p << "_uv);\n"
-                 << "if (Mat.VirtualMaterialBundleId != 0u)\n{\n"
-                 << "    bool " << p << "_ok = false;\n"
-                 << "    GE_VirtualMaterialSample " << p << "_s = GE_VirtualMaterialSampleByBundleId(\n"
-                 << "        Mat.VirtualMaterialBundleId, " << p << "_uv, " << p << "_dx, " << p << "_dy,\n"
-                 << "        GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(), " << p << "_ok);\n"
-                 << "    if (" << p << "_ok)\n    {\n"
-                 << "        " << p << "_color = " << p << "_s.Color;\n"
-                 << "        " << p << "_normal = GE_DecodeTangentNormal(" << p << "_s.Normal);\n"
-                 << "        " << p << "_roughness = " << p << "_s.Orm.g;\n"
-                 << "        " << p << "_metallic = " << p << "_s.Orm.b;\n"
-                 << "        " << p << "_ao = " << p << "_s.Orm.r;\n"
-                 << "        " << p << "_resolved = 1.0;\n"
-                 << "    }\n}\n"
-                 << "#endif\n";
-            *ctx.nodeBody += code.str();
+            *ctx.nodeBody += std::format(
+                "vec4 {0}_color = vec4(1.0);\n"
+                "vec3 {0}_normal = vec3(0.0, 0.0, 1.0);\n"
+                "float {0}_roughness = 1.0;\n"
+                "float {0}_metallic = 0.0;\n"
+                "float {0}_ao = 1.0;\n"
+                "float {0}_resolved = 0.0;\n"
+                "#ifdef GE_VIRTUAL_MATERIAL_TEXTURES\n"
+                "vec2 {0}_uv = {1};\n"
+                "vec2 {0}_dx = GE_DFDX({0}_uv);\n"
+                "vec2 {0}_dy = GE_DFDY({0}_uv);\n"
+                "if (Mat.VirtualMaterialBundleId != 0u)\n{{\n"
+                "    bool {0}_ok = false;\n"
+                "    GE_VirtualMaterialSample {0}_s = GE_VirtualMaterialSampleByBundleId(\n"
+                "        Mat.VirtualMaterialBundleId, {0}_uv, {0}_dx, {0}_dy,\n"
+                "        GE_MATERIAL_MIP_BIAS + GE_VirtualMaterialGetDirectoryMipBias(), {0}_ok);\n"
+                "    if ({0}_ok)\n    {{\n"
+                "        {0}_color = {0}_s.Color;\n"
+                "        {0}_normal = GE_DecodeTangentNormal({0}_s.Normal);\n"
+                "        {0}_roughness = {0}_s.Orm.g;\n"
+                "        {0}_metallic = {0}_s.Orm.b;\n"
+                "        {0}_ao = {0}_s.Orm.r;\n"
+                "        {0}_resolved = 1.0;\n"
+                "    }}\n}}\n"
+                "#endif\n",
+                p, uvExpr);
         }
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Color"), p + "_color");
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "Normal"), p + "_normal");

@@ -229,6 +229,7 @@ struct PtDispatchArgs
     Rendering::TlasSlotHandle TlasSlot{};
     VirtualMaterialViewInputs VirtualMaterials{};
     Rendering::BufferHandle VmFallbackTable{};
+    uint64_t VmFallbackTableOffset = 0;
     Rendering::TextureHandle VmFallbackArray{};
     Rendering::SamplerHandle VmFallbackSampler{};
 };
@@ -318,7 +319,8 @@ bool BindPtCommonResources(Rendering::IDevice* dev,
         else
         {
             if (a.VmFallbackTable.IsValid())
-                wd.TryAddStorageBuffer("VirtualMaterialPageTableBuffer", a.VmFallbackTable, 0, 16u);
+                wd.TryAddStorageBuffer("VirtualMaterialPageTableBuffer", a.VmFallbackTable,
+                                       a.VmFallbackTableOffset, 16u);
             if (a.VmFallbackArray.IsValid())
             {
                 wd.TryAddTexture("ge_virtualMaterialColorPoolTex", a.VmFallbackArray);
@@ -383,8 +385,6 @@ PathTracingService::~PathTracingService()
             m_Device->DestroyBuffer(m_EnvCdfBuf);
         if (m_RadianceCacheBuf.IsValid())
             m_Device->DestroyBuffer(m_RadianceCacheBuf);
-        if (m_VmFallbackTableBuffer.IsValid())
-            m_Device->DestroyBuffer(m_VmFallbackTableBuffer);
         if (m_ActiveInstanceBuffer.IsValid() && (!m_GpuScene || m_ActiveInstanceBuffer.id != m_GpuScene->GetInstanceBuffer().id))
             m_Device->DestroyBuffer(m_ActiveInstanceBuffer);
     }
@@ -450,28 +450,6 @@ void PathTracingService::ResetAccumulation()
     m_ResetGeneration.fetch_add(1u, std::memory_order_relaxed);
 }
 
-Rendering::BufferHandle PathTracingService::EnsureVmFallbackTableBuffer()
-{
-    constexpr uint64_t kVmFallbackTableBytes = 16u;
-    if (!m_VmFallbackTableBuffer.IsValid() && m_Device)
-    {
-        Rendering::BufferDesc desc{};
-        desc.size = kVmFallbackTableBytes;
-        desc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
-        desc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
-        desc.flags = Rendering::BufferCreateFlags::PersistentlyMapped;
-        desc.debugName = "PathTracing.VirtualMaterialPageTable.Fallback";
-        m_VmFallbackTableBuffer = m_Device->CreateBuffer(desc);
-        if (void* mapped = m_VmFallbackTableBuffer.IsValid()
-                               ? m_Device->MapBuffer(m_VmFallbackTableBuffer)
-                               : nullptr)
-        {
-            std::memset(mapped, 0, static_cast<size_t>(kVmFallbackTableBytes));
-        }
-    }
-    return m_VmFallbackTableBuffer;
-}
-
 void PathTracingService::OnDeviceRebuilt()
 {
     if (m_SkinnedGeometry)
@@ -496,7 +474,6 @@ void PathTracingService::OnDeviceRebuilt()
     m_HasTransmissiveMaterials = false;
     m_RetiredInstanceBuffers.clear();
     m_ViewBuffers.Clear(); // Old device already freed device resources
-    m_VmFallbackTableBuffer = {};
     m_TracePipeline = {};
     m_DenoisePipeline = {};
     m_EnvCdfPipeline = {};
@@ -1968,7 +1945,16 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         if (!commonArgs.VirtualMaterials.IsValid() && worldId != 0u)
             commonArgs.VirtualMaterials = vm->FindPublishedInputs(frame, 0u);
     }
-    commonArgs.VmFallbackTable = EnsureVmFallbackTableBuffer();
+    if (!commonArgs.VirtualMaterials.IsValid())
+    {
+        const RG::RGUploadRing::Alloc vmFallbackAlloc = frame.AllocUpload(16u, 256u);
+        if (vmFallbackAlloc.Valid())
+        {
+            std::memset(vmFallbackAlloc.Ptr, 0, 16u);
+            commonArgs.VmFallbackTable = vmFallbackAlloc.Buffer;
+            commonArgs.VmFallbackTableOffset = vmFallbackAlloc.Offset;
+        }
+    }
     commonArgs.VmFallbackArray = services.Textures().GetDefaultWhiteArrayTexture();
     commonArgs.VmFallbackSampler = services.Textures().GetSampler(Rendering::SamplerPreset::LinearClamp);
 
