@@ -60,3 +60,25 @@ test('a nested Three.js object follows the replicated world pose and despawns', 
     assert.equal(object.visible, false);
     assert.equal(session.sendCommand('2', 1), false);
 });
+
+test('binding order and moving parents preserve a child world pose', () => {
+    const session = connectLuciaSession('ws://127.0.0.1:8080/lucia-session');
+    const parent = new Group();
+    const child = new Group();
+    parent.add(child);
+    session.bind('2', child);
+    session.bind('1', parent);
+    const childState = { id: '2', position: [7, 0, 0], rotation: [0, 0, 0, 1] };
+    Socket.current.snapshot({ peer: 3, entities: [
+        { id: '1', position: [5, 0, 0], rotation: [0, 0, 0, 1] }, childState,
+    ] });
+    session.update(0);
+    const world = new Vector3();
+    assert.equal(child.getWorldPosition(world).x, 7);
+    Socket.current.snapshot({ peer: 3, entities: [
+        { id: '1', position: [11, 0, 0], rotation: [0, 1, 0, 0] }, childState,
+    ] });
+    session.update(1 / 60);
+    assert.ok(child.getWorldPosition(world).distanceTo(new Vector3(7, 0, 0)) < 1e-8);
+    assert.ok(child.getWorldQuaternion(new Quaternion()).angleTo(new Quaternion()) < 1e-7);
+});
