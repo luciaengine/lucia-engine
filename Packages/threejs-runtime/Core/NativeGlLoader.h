@@ -919,7 +919,7 @@ inline bool LoadNativeGlProcs(GlGetProcAddressFn lookup, NativeGlProcs& outProcs
 
 } // namespace GameEngine::ThreeJsRuntime::GlLoader
 
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && defined(GE_THREEJS_DEFINE_GL_MACROS)
 #define glActiveTexture (::GameEngine::ThreeJsRuntime::GlLoader::ActiveProcs().glActiveTexture)
 #define glAttachShader (::GameEngine::ThreeJsRuntime::GlLoader::ActiveProcs().glAttachShader)
 #define glBeginQuery (::GameEngine::ThreeJsRuntime::GlLoader::ActiveProcs().glBeginQuery)
@@ -1087,4 +1087,4 @@ inline bool LoadNativeGlProcs(GlGetProcAddressFn lookup, NativeGlProcs& outProcs
 #define glVertexAttribIPointer (::GameEngine::ThreeJsRuntime::GlLoader::ActiveProcs().glVertexAttribIPointer)
 #define glVertexAttribPointer (::GameEngine::ThreeJsRuntime::GlLoader::ActiveProcs().glVertexAttribPointer)
 #define glViewport (::GameEngine::ThreeJsRuntime::GlLoader::ActiveProcs().glViewport)
-#endif // !defined(__APPLE__)
+#endif // !defined(__APPLE__) && defined(GE_THREEJS_DEFINE_GL_MACROS)

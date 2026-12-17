@@ -2,6 +2,7 @@
 
 #include "QuickJsRuntime.h"
 
+#include "Assets/ExtendedImageDecoders.h"
 #include "Logger/Logger.h"
 #include "Platform/HttpClient.h"
 
@@ -2642,6 +2643,17 @@ bool BrowserShims::DecodeImageBytes(const uint8_t* bytes, size_t byteCount, Deco
         }
     }
 #endif
+
+    if (byteCount >= 12u && std::memcmp(bytes, "RIFF", 4u) == 0 && std::memcmp(bytes + 8u, "WEBP", 4u) == 0)
+    {
+        const DecodedLdrImage webp = DecodeWebpImage(std::span<const uint8>(bytes, byteCount));
+        if (!webp.Valid || webp.Width == 0u || webp.Height == 0u || webp.Pixels.empty())
+            return false;
+        outImage.Width = static_cast<int>(webp.Width);
+        outImage.Height = static_cast<int>(webp.Height);
+        outImage.Rgba.assign(webp.Pixels.begin(), webp.Pixels.end());
+        return true;
+    }
 
     int w = 0;
     int h = 0;
