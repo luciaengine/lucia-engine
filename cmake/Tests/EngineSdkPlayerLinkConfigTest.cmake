@@ -260,6 +260,8 @@ set(_sdk_mismatch "${WORK}/sdk-mismatch")
 stage_stub_sdk("${_sdk_mismatch}" 1)
 stage_stub_lib("${_sdk_mismatch}" DebugFast current-Release)
 file(WRITE "${_sdk_mismatch}/cmake/GameEngineConfig.cmake" [=[
+get_filename_component(_GE_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(_GE_LIB_DIR "${_GE_SDK_DIR}/lib/Release")
 add_library(GameEngine::Engine INTERFACE IMPORTED)
 file(WRITE "${CMAKE_BINARY_DIR}/GameEngineLinkConfig.txt" "Release")
 ]=])
