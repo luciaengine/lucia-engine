@@ -431,6 +431,10 @@ TEST(RuntimeDependencyStaging, ReleaseOnlyPortsStageThroughTrailingReleaseBin)
     const fs::path sdkRuntime = dirs.Root / "sdk-runtime";
     for (const char* name : {"Engine.dll", "GameEngine.Native.dll"})
         Touch(sdkRuntime / name);
+#if defined(__linux__)
+    // On Linux builds with nethost, libEngine.so and the Player load it at start, so every game ships it.
+    Touch(sdkRuntime / "libnethost.so");
+#endif
     for (const char* name : {"glfw3.dll", "lexbor.dll", "utf8proc.dll", "tinyexpr.dll", "thorvg-1.dll",
                              "meshoptimizer.dll", "ktx.dll", "libpng16d.dll"})
         Touch(tree.DebugBin / name);
