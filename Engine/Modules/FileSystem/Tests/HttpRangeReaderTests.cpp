@@ -292,3 +292,23 @@ TEST(HttpRangeReaderTests, DirectoryBackedRangeTransportServesSubpathsAndRejects
 }
 
 } // namespace
+
+TEST(HttpRangeReaderTests, ColdFullBodyFallbackReadsEntireTailAndChecksLimit)
+{
+    auto transport = std::make_shared<MockHttpRangeTransport>();
+    transport->Force200FullBody = true;
+    transport->Backing.resize(200u);
+    for (size_t i = 0; i < transport->Backing.size(); ++i)
+        transport->Backing[i] = static_cast<uint8>(i);
+
+    ProgressiveHttpRangeReader reader("mock", transport, 0);
+    const auto tail = reader.ReadToEnd(10, 190, 64);
+    ASSERT_EQ(tail.Status, HttpRangeResultStatus::Complete);
+    ASSERT_EQ(tail.Bytes.Size(), 190u);
+    EXPECT_EQ(0, std::memcmp(tail.Bytes.Data(), transport->Backing.data() + 10, 190));
+    EXPECT_EQ(transport->RecordedFetches.size(), 1u);
+    ProgressiveHttpRangeReader whole("mock", transport, 0);
+    EXPECT_EQ(whole.ReadToEnd(0, 200, 64).Bytes.Size(), 200u);
+    ProgressiveHttpRangeReader limited("mock", transport, 0);
+    EXPECT_EQ(limited.ReadToEnd(10, 189, 64).Status, HttpRangeResultStatus::Failed);
+}

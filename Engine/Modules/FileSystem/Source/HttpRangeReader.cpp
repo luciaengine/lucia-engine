@@ -505,6 +505,11 @@ void ProgressiveHttpRangeReader::InsertCacheLocked(uint64 offset, std::span<cons
 
 HttpRangeResponse ProgressiveHttpRangeReader::ReadRange(uint64 offset, uint64 bytes)
 {
+    return ReadRangeInternal(offset, bytes, std::nullopt);
+}
+
+HttpRangeResponse ProgressiveHttpRangeReader::ReadRangeInternal(uint64 offset, uint64 bytes, std::optional<uint64> tailLimit)
+{
     if (bytes == 0)
         return HttpRangeResponse{HttpRangeResultStatus::Complete, 206, KnownTotalSize(), ByteBuffer{}, {}};
 
@@ -545,6 +550,18 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadRange(uint64 offset, uint64 by
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_KnownTotalSize = total;
             InsertCacheLocked(0ull, std::span<const uint8>(fetched.Bytes.Data(), fetched.Bytes.Size()));
+        }
+        if (tailLimit && offset <= total)
+        {
+            if (total - offset > *tailLimit)
+                return HttpRangeResponse{HttpRangeResultStatus::Failed, 200, total, ByteBuffer{},
+                                         "Remote file exceeds the read byte limit"};
+            if (offset == 0)
+            {
+                fetched.TotalSize = total;
+                return fetched;
+            }
+            bytes = total - offset;
         }
         return SliceFromBuffer(std::span<const uint8>(fetched.Bytes.Data(), fetched.Bytes.Size()),
                                0ull, offset, bytes, total, 200);
@@ -590,7 +607,7 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
                                       ? askBytes
                                       : std::min<uint64>(askBytes, AddSaturating(remainingBudget, uint64{1}));
 
-        HttpRangeResponse part = ReadRange(cursor, std::max<uint64>(1ull, probeBytes));
+        HttpRangeResponse part = ReadRangeInternal(cursor, std::max<uint64>(1ull, probeBytes), remainingBudget);
         if (part.Status == HttpRangeResultStatus::OutOfRange)
         {
             const uint64 totalAfter = KnownTotalSize();
@@ -607,6 +624,8 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
             return HttpRangeResponse{HttpRangeResultStatus::Failed, lastHttpStatus, KnownTotalSize(), ByteBuffer{},
                                      "Remote file exceeds the read byte limit"};
         }
+        if (part.HttpStatus == 200 && combined.empty())
+            return part;
         combined.insert(combined.end(), part.Bytes.Data(), part.Bytes.Data() + part.Bytes.Size());
         cursor += part.Bytes.Size();
 
