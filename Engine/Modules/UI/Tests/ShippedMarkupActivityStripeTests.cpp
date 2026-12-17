@@ -112,7 +112,7 @@ TEST(ShippedMarkupActivityStripeTests, AThemeCanUseTheSamePlateForBothRows)
 TEST(ShippedMarkupActivityStripeTests, LogFilterFillUsesTheThemeOverride)
 {
     std::string css;
-    for (const char* sheet : {"theme/tokens.css", "panels/LogPanel.css"})
+    for (const char* sheet : {"theme/tokens.css", "controls/Button.css", "panels/LogPanel/LogPanel.css"})
     {
         const std::string text = ReadShippedCss(sheet);
         ASSERT_FALSE(text.empty()) << "shipped stylesheet not staged next to the test exe: " << sheet;
@@ -120,11 +120,13 @@ TEST(ShippedMarkupActivityStripeTests, LogFilterFillUsesTheThemeOverride)
     }
     css += kGeometryCss;
     css += R"(
-:root { --ui_color_log_error_fill: #123456; }
+:root { --ui_color_bg_selected: #123456; }
 #swatch { background-color: #123456; width: 10px; height: 10px; }
 )";
     constexpr char xml[] = R"(<uielement id="root">
-      <uielement id="filter" class="log-filter-toggle log-filter-level-error checked"/>
+      <Button id="filter" class="small secondary log-filter log-filter-error active" text="Errors">
+        <UIElement class="button-glyph log-row-glyph-error"/>
+      </Button>
       <uielement id="swatch"/>
     </uielement>)";
     IsolatedUIFixture fx;

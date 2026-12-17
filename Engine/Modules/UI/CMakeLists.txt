@@ -636,14 +636,14 @@ if(BUILD_TESTING)
 
     add_custom_command(TARGET UIStyleTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:UIStyleTests>/Assets/UI/controls"
+            "$<TARGET_FILE_DIR:UIStyleTests>/Assets/UI/panels/LogPanel"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/LogToolbarActions.uxml"
-            "$<TARGET_FILE_DIR:UIStyleTests>/Assets/UI/controls/LogToolbarActions.uxml"
-        COMMENT "Staging Log toolbar actions for UIStyleTests"
+            "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/LogPanel/LogPanel.uxml"
+            "$<TARGET_FILE_DIR:UIStyleTests>/Assets/UI/panels/LogPanel/LogPanel.uxml"
+        COMMENT "Staging Log panel markup for UIStyleTests"
         VERBATIM)
     set_property(TARGET UIStyleTests APPEND PROPERTY LINK_DEPENDS
-        "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/LogToolbarActions.uxml")
+        "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/LogPanel/LogPanel.uxml")
 
     # layout.uxml alongside them: ClassBackgroundImageQueryTests reads the panel
     # inventory out of it and requires every panel's icon class to resolve
