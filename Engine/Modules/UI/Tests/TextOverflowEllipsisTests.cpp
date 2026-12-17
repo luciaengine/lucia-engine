@@ -495,10 +495,13 @@ TEST(TextShapeCacheKeyTests, LiveColorLineHeightAndWordBreakFlipsReshapeTheRun)
 namespace
 {
 // Two quads of one glyph: `cut` is `full` moved by `dx` along the line.
-bool IsSameGlyphMoved(const UI::UIPrimitive& full, const UI::UIPrimitive& cut, float dx)
+// Glyph emission rounds each pen origin to a quarter device pixel, so a run emitted at a new
+// origin can move by `dx` plus or minus one phase step while keeping the glyph's quad size.
+bool IsSameGlyphMoved(const UI::UIPrimitive& full, const UI::UIPrimitive& cut, float dx,
+                      float xTolerancePx)
 {
     constexpr float kTolerancePx = 0.05f;
-    return std::abs(full.X + dx - cut.X) < kTolerancePx && std::abs(full.Y - cut.Y) < kTolerancePx &&
+    return std::abs(full.X + dx - cut.X) <= xTolerancePx && std::abs(full.Y - cut.Y) < kTolerancePx &&
            std::abs(full.W - cut.W) < kTolerancePx && std::abs(full.H - cut.H) < kTolerancePx;
 }
 } // namespace
@@ -529,12 +532,16 @@ TEST(TextOverflowEllipsisTests, MiddleCutKeepsTheStartAndTheEndOfTheRun)
     EXPECT_TRUE(mid.Lbl->WasLastRunEllipsized()) << "the tooltip shows the full text";
 
     size_t head = 0;
-    while (head < cut.size() && IsSameGlyphMoved(full[head], cut[head], 0.0f))
+    while (head < cut.size() && IsSameGlyphMoved(full[head], cut[head], 0.0f, 0.05f))
         ++head;
     const float dx = cut.back().X - full.back().X;
+    // Four pen phases per device pixel: each tail glyph sits within one phase step of the
+    // displacement measured on the last glyph.
+    constexpr float kPenPhaseStepPx = 0.25f;
     size_t tail = 0;
     while (tail < cut.size() - head &&
-           IsSameGlyphMoved(full[full.size() - 1 - tail], cut[cut.size() - 1 - tail], dx))
+           IsSameGlyphMoved(full[full.size() - 1 - tail], cut[cut.size() - 1 - tail], dx,
+                            kPenPhaseStepPx + 1e-4f))
         ++tail;
     ASSERT_GE(head, 3u) << "the start of the text stays";
     ASSERT_GE(tail, 3u) << "the end of the text stays";
