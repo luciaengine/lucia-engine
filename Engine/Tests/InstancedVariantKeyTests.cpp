@@ -415,6 +415,14 @@ TEST(InstancedVariantKeyCanonicalizationTest, CollapsesRasterAndDepthDimensionsW
     lineKey.Topology = PrimitiveTopology::LineList;
     EXPECT_EQ(PipelineVariantCache::CanonicalizeVariantKey(lineKey, true, true, false).Topology,
               PrimitiveTopology::LineList);
+
+    Key overridden = base;
+    overridden.CullMode = CullModeFlagBits::Front;
+    overridden.Winding = FrontFace::CounterClockwise;
+    const Key preservedDefaults = PipelineVariantCache::CanonicalizeVariantKey(
+        overridden, true, true, false, CullModeFlagBits::None, FrontFace::Clockwise);
+    EXPECT_EQ(preservedDefaults.CullMode, CullModeFlagBits::None);
+    EXPECT_EQ(preservedDefaults.Winding, FrontFace::Clockwise);
 }
 
 TEST(SharedDepthPipelineKeyTest, CanonicalizeCollapsesDynamicFields)

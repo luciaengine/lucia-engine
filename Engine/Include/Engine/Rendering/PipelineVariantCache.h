@@ -530,9 +530,11 @@ class PipelineVariantCache
     }
 
     /// Collapses raster/depth dimensions that dynamic state handles on capable devices.
-    static InstancedVariantKey CanonicalizeVariantKey(InstancedVariantKey key, bool dynamicRasterState,
-                                                      bool dynamicDepthClamp,
-                                                      bool keepDepthTestForShader = false) noexcept;
+    static InstancedVariantKey CanonicalizeVariantKey(
+        InstancedVariantKey key, bool dynamicRasterState, bool dynamicDepthClamp,
+        bool keepDepthTestForShader = false,
+        Rendering::CullModeFlags defaultCullMode = Rendering::CullModeFlagBits::Back,
+        Rendering::FrontFace defaultWinding = Rendering::FrontFace::CounterClockwise) noexcept;
 
     // Device-rebuilt hook (RenderServices::OnDeviceRebuilt, alongside the device
     // cache's ClearConcreteOnly): the waits describe builds against the
@@ -965,8 +967,9 @@ class PipelineVariantCache
         return std::tie(vertexFlags, topology, cullMode, depthBiasEnable, depthClampEnable, winding);
     }
 
-    static SharedDepthPipelineKey CanonicalizeSharedDepthKey(SharedDepthPipelineKey key, bool dynamicRasterState,
-                                                             bool dynamicDepthClamp) noexcept;
+    static SharedDepthPipelineKey CanonicalizeSharedDepthKey(
+        SharedDepthPipelineKey key, bool dynamicRasterState, bool dynamicDepthClamp,
+        Rendering::FrontFace defaultWinding = Rendering::FrontFace::CounterClockwise) noexcept;
 
     template <typename Field>
     static constexpr std::strong_ordering CompareVariantKeyField(const Field& left, const Field& right) noexcept

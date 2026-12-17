@@ -236,6 +236,7 @@ struct GraphPreviewAtlas::FramePlan
                 return false;
             Rendering::PipelineHandle pipeline{};
             const Engine::Renderer::PipelineVariantCache::VariantServeUnit* served = nullptr;
+            Rendering::FrontFace baseFrontFace = Rendering::FrontFace::CounterClockwise;
             if (Ibl)
             {
                 // The keyword variant must keep the base material's device-aware winding.
@@ -245,9 +246,10 @@ struct GraphPreviewAtlas::FramePlan
                     ++Result->Undrawn;
                     continue;
                 }
+                baseFrontFace = basePipeline.Rasterization.frontFace;
                 const auto variant = materials.Variants().PrepareColorVariant(
                     *material, VertexFlags, Rendering::PrimitiveTopology::TriangleList,
-                    MaterialKeyword::IBL, basePipeline.Rasterization.frontFace, context);
+                    MaterialKeyword::IBL, baseFrontFace, context);
                 pipeline = variant.Pipeline;
                 served = variant.Unit;
             }
@@ -259,13 +261,22 @@ struct GraphPreviewAtlas::FramePlan
                 ++Result->Undrawn;
                 continue;
             }
-            const auto bindings = materials.Binder().PrepareMaterialForDraw(
+            auto bindings = materials.Binder().PrepareMaterialForDraw(
                 pass, *material, pipeline,
                 served ? served->VariantMeta.get() : material->GetShaderMeta().get(), {}, 0,
                 served ? std::span<const Rendering::DescriptorSetLayoutId>(served->SetLayouts)
                        : std::span<const Rendering::DescriptorSetLayoutId>{});
             if (!bindings.Pipeline.IsValid())
                 return false;
+            if (served)
+            {
+                const Rendering::CullModeFlags cullMode = material->IsDoubleSided()
+                    ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+                    : Rendering::CullModeFlags{Rendering::CullModeFlagBits::Back};
+                bindings.RasterState = Engine::Renderer::MakeDynamicRasterState(
+                    context.GetDevice()->GetCapabilities(), cullMode, baseFrontFace,
+                    Rendering::PrimitiveTopology::TriangleList);
+            }
             PreparedCell draw{bindings, cell.Constants, cell.X, cell.Y,
                               material->GetGpuSceneMaterialIndex(), served ? served->MaterialVersion : 0u,
                               served != nullptr};
