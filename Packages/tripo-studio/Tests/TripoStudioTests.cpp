@@ -92,6 +92,9 @@ public:
     }
 
     std::string ModelUrl;
+    std::string NegotiatedProtocolVersion = "2025-06-18";
+    bool RejectInitializeProtocolHeader = false;
+    std::vector<std::string> ProtectedResourceScopes = {"mcp"};
 
 private:
     void Respond(LoopbackServer& server, SocketHandle client)
@@ -106,7 +109,7 @@ private:
             return Reply(client, 200, "application/json",
                          nlohmann::json{{"resource", origin + "/mcp"},
                                         {"authorization_servers", {origin}},
-                                        {"scopes_supported", {"mcp"}}}
+                                        {"scopes_supported", ProtectedResourceScopes}}
                              .dump());
         if (request.Path == "/.well-known/oauth-authorization-server")
             return Reply(client, 200, "application/json",
@@ -152,12 +155,23 @@ private:
         const nlohmann::json message = nlohmann::json::parse(request.Body);
         const std::string method = message.value("method", std::string());
         if (method == "initialize")
+        {
+            if (RejectInitializeProtocolHeader &&
+                (request.Head.find("MCP-Protocol-Version:") != std::string::npos ||
+                 request.Head.find("mcp-protocol-version:") != std::string::npos))
+            {
+                return Reply(client, 400, "application/json",
+                             R"({"error":"MCP-Protocol-Version header is forbidden on initialize"})");
+            }
             return Reply(client, 200, "application/json",
                          nlohmann::json{{"jsonrpc", "2.0"},
                                         {"id", message["id"]},
-                                        {"result", {{"protocolVersion", "2025-06-18"}, {"instructions", "Poll tasks."}}}}
+                                        {"result",
+                                         {{"protocolVersion", NegotiatedProtocolVersion},
+                                          {"instructions", "Poll tasks."}}}}
                              .dump(),
                          "Mcp-Session-Id: session-" + std::to_string(++m_Sessions) + "\r\n");
+        }
         if (request.Head.find("Mcp-Session-Id: session-" + std::to_string(m_Sessions)) == std::string::npos)
             return Reply(client, 400, "application/json", "{}");
         if (m_SessionEnded)
@@ -243,6 +257,7 @@ std::string Decode(std::string value)
 struct FakeSystem
 {
     std::string Stored;
+    int ReadSecretCalls = 0;
     std::string AuthorizationUrl;
     std::thread Browser;
     std::string RedirectCode = "code-1";
@@ -274,7 +289,10 @@ struct FakeSystem
             Stored = value;
             return true;
         };
-        system.ReadSecret = [this](std::string_view) { return Stored; };
+        system.ReadSecret = [this](std::string_view) {
+            ++ReadSecretCalls;
+            return Stored;
+        };
         system.DeleteSecret = [this](std::string_view) { Stored.clear(); };
         return system;
     }
@@ -496,5 +514,94 @@ TEST(TripoStudioImport, AModelThatIsNotOneSelfContainedFileIsNotDownloaded)
     EXPECT_NE(result.Error.find("Export it as glb"), std::string::npos) << result.Error;
     EXPECT_EQ(result.Error.find("Signature"), std::string::npos) << "a refusal never repeats the link";
     EXPECT_FALSE(std::filesystem::exists(root / "Tripo"));
+}
+
+TEST(TripoStudioConnection, AttachDoesNotReadSecretUntilTripoIsUsed)
+{
+    FakeTripo tripo;
+    FakeSystem system;
+    system.Stored = nlohmann::json{{"client_id", "client-1"}, {"refresh_token", "refresh-1"}}.dump();
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+
+    connection.Attach();
+    EXPECT_EQ(system.ReadSecretCalls, 0) << "startup attach must not touch the Keychain eagerly";
+
+    const McpAnswer answer = connection.Call("tools/list", nlohmann::json::object());
+    EXPECT_TRUE(answer.Ok()) << answer.Error;
+    EXPECT_EQ(system.ReadSecretCalls, 1) << "calling Tripo lazily reads the saved credential once";
+    EXPECT_EQ(connection.CurrentStatus().Current, TripoConnection::State::SignedIn);
+}
+
+TEST(TripoStudioMcp, InitializeOmitsProtocolVersionHeaderAndUsesServerNegotiatedVersion)
+{
+    FakeTripo tripo;
+    tripo.NegotiatedProtocolVersion = "2025-03-26";
+    tripo.RejectInitializeProtocolHeader = true;
+    FakeSystem system;
+    TripoConnection connection(system.Make(tripo.McpUrl()));
+    connection.SignIn();
+
+    const McpAnswer answer = connection.Call("tools/list", nlohmann::json::object());
+    ASSERT_TRUE(answer.Ok()) << answer.Error;
+
+    int initializeCount = 0;
+    int followUpCount = 0;
+    for (const ReadRequest& request : tripo.Requests())
+    {
+        if (request.Path != "/mcp")
+            continue;
+        const std::string method = nlohmann::json::parse(request.Body).value("method", std::string());
+        if (method == "initialize")
+        {
+            ++initializeCount;
+            EXPECT_EQ(request.Head.find("MCP-Protocol-Version:"), std::string::npos)
+                << "initialize must not carry MCP-Protocol-Version header:\n" << request.Head;
+        }
+        else
+        {
+            ++followUpCount;
+            EXPECT_NE(request.Head.find("MCP-Protocol-Version: 2025-03-26"), std::string::npos)
+                << method << " must send the server-negotiated protocolVersion:\n" << request.Head;
+        }
+    }
+    EXPECT_EQ(initializeCount, 1);
+    EXPECT_GE(followUpCount, 2);
+}
+
+TEST(TripoStudioMcp, NonSuccessHttpErrorSurfacesServerMessage)
+{
+    FakeTripo tripo;
+    // Trigger 400 from FakeTripo by omitting valid session id on a direct McpHttpSession error or
+    // check HTTP error body formatting via ProtectedResource/Mcp endpoint:
+    McpHttpSession badSession(tripo.McpUrl());
+    // Send tools/list with missing session id is tested via RejectInitializeProtocolHeader in negative form;
+    // here hit an unknown path on the same server? Actually initialize to 404 returns non-2xx JSON if crafted,
+    // or verify TripoStudioMcp RejectInitializeProtocolHeader would surface error on 400:
+    // Use FakeTripo's non-initialized rejection (Request without initialize cannot skip Open, so check invalid client_id? No:
+    // check Discover/Mcp 404 on m_Server.Url("/missing") vs FakeTripo returning 400 on initialize when NegotiatedProtocolVersion="")
+    tripo.NegotiatedProtocolVersion = "2025-06-18";
+    // Direct check against 400 JSON body via Mismatch: FakeTripo rejects missing Mcp-Session-Id with 400;
+    // or test /token invalid_grant error via TripoOAuth / direct call? Keep it pure MCP:
+    // Request on a path that returns HTTP 400 {"error":"bad request detail"} -> verify detail appears in Error!
+    LoopbackServer errorServer([](LoopbackServer&, SocketHandle client) {
+        Reply(client, 400, "application/json", R"({"error":"bad protocol header"})");
+    });
+    McpHttpSession session(errorServer.Url("/mcp"));
+    const McpAnswer err = session.Request("tools/list", nlohmann::json::object(), "tok", nullptr);
+    EXPECT_FALSE(err.Ok());
+    EXPECT_NE(err.Error.find("HTTP 400"), std::string::npos) << err.Error;
+    EXPECT_NE(err.Error.find("bad protocol header"), std::string::npos) << err.Error;
+}
+
+TEST(TripoStudioOAuth, DiscoverDoesNotDuplicateOfflineAccessScope)
+{
+    FakeTripo tripo;
+    tripo.ProtectedResourceScopes = {"asset:read", "offline_access", "task:read"};
+    const OAuthResult<OAuthEndpoints> endpoints = TripoOAuth::Discover(tripo.McpUrl(), nullptr);
+    ASSERT_TRUE(endpoints.Ok()) << endpoints.Error;
+    const size_t first = endpoints.Value.Scope.find("offline_access");
+    ASSERT_NE(first, std::string::npos) << endpoints.Value.Scope;
+    EXPECT_EQ(endpoints.Value.Scope.find("offline_access", first + 1), std::string::npos)
+        << "offline_access duplicated in scope: " << endpoints.Value.Scope;
 }
 } // namespace GameEngine::TripoStudio

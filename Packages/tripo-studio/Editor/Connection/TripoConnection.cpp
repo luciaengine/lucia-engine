@@ -79,9 +79,11 @@ JobSystem::JobChannel* TripoConnection::Channel()
 {
     std::lock_guard lock(m_Mutex);
     if (!m_Channel && !m_Detached)
-        m_Channel = std::make_unique<JobSystem::JobChannel>(
-            EngineCore::GetInstance().GetJobSystem(),
-            JobSystem::JobChannelDesc{.Name = "TripoStudio", .MaxRunning = kMaxRunningJobs});
+    {
+        if (auto* jobs = EngineCore::GetInstance().FindJobSystem())
+            m_Channel = std::make_unique<JobSystem::JobChannel>(
+                *jobs, JobSystem::JobChannelDesc{.Name = "TripoStudio", .MaxRunning = kMaxRunningJobs});
+    }
     return m_Channel.get();
 }
 
@@ -97,31 +99,47 @@ void TripoConnection::Enqueue(std::function<void()> job)
 
 void TripoConnection::Attach()
 {
-    {
-        std::lock_guard lock(m_Mutex);
-        m_Detached = false;
-        if (m_Loaded)
-            return;
-        m_Loaded = true;
-    }
-    Enqueue([this] { RunLoad(); });
+    std::lock_guard lock(m_Mutex);
+    m_Detached = false;
 }
 
-void TripoConnection::RunLoad()
+void TripoConnection::EnsureLoaded()
 {
+    {
+        std::lock_guard lock(m_Mutex);
+        if (m_Loaded || m_LoadStarted.exchange(true))
+            return;
+    }
+    Enqueue([this] { EnsureLoadedSync(); });
+}
+
+void TripoConnection::EnsureLoadedSync()
+{
+    std::lock_guard loadLock(m_LoadMutex);
+    {
+        std::lock_guard lock(m_Mutex);
+        if (m_Loaded)
+            return;
+        m_LoadStarted = true;
+    }
     const nlohmann::json saved = nlohmann::json::parse(m_System.ReadSecret(m_System.CredentialName), nullptr, false);
     const std::string clientId = saved.is_object() ? saved.value("client_id", std::string()) : std::string();
     const std::string refreshToken = saved.is_object() ? saved.value("refresh_token", std::string()) : std::string();
+    std::lock_guard lock(m_Mutex);
+    if (m_Loaded)
+        return;
+    m_Loaded = true;
     if (clientId.empty() || refreshToken.empty())
     {
-        SetStatus(State::SignedOut, {});
+        m_Status.Current = State::SignedOut;
+        m_Status.Message.clear();
+        ++m_Status.Version;
         return;
     }
-    {
-        std::lock_guard lock(m_Mutex);
-        m_Account = {.ClientId = clientId, .RefreshToken = refreshToken};
-    }
-    SetStatus(State::SignedIn, {});
+    m_Account = {.ClientId = clientId, .RefreshToken = refreshToken};
+    m_Status.Current = State::SignedIn;
+    m_Status.Message.clear();
+    ++m_Status.Version;
 }
 
 void TripoConnection::SignIn()
@@ -130,6 +148,8 @@ void TripoConnection::SignIn()
         std::lock_guard lock(m_Mutex);
         if (m_Status.Current == State::SigningIn)
             return;
+        m_Loaded = true;
+        m_LoadStarted = true;
     }
     m_CancelSignIn = false;
     SetStatus(State::SigningIn, {});
@@ -230,6 +250,11 @@ bool TripoConnection::SaveAccount(const Account& account)
 
 void TripoConnection::SignOut()
 {
+    {
+        std::lock_guard lock(m_Mutex);
+        m_Loaded = true;
+        m_LoadStarted = true;
+    }
     CancelSignIn();
     Enqueue([this] { RunSignOut(); });
 }
@@ -292,6 +317,7 @@ std::string TripoConnection::AccessToken(bool renew)
 
 McpAnswer TripoConnection::Call(std::string_view method, const nlohmann::json& params)
 {
+    EnsureLoadedSync();
     if (CurrentStatus().Current != State::SignedIn)
         return {.Error = "The editor is not signed in to Tripo Studio: ask the user to sign in under "
                          "Settings > Tripo Studio."};

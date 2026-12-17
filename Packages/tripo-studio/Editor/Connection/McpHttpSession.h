@@ -55,12 +55,13 @@ private:
     };
 
     Posted Post(const nlohmann::json& message, const std::string& accessToken, const std::string& sessionId,
-                const std::atomic<bool>* cancel);
+                std::string_view protocolVersion, const std::atomic<bool>* cancel);
     McpAnswer Open(const std::string& accessToken, const std::atomic<bool>* cancel);
 
     const std::string m_Url;
     mutable std::mutex m_Mutex;
     std::string m_SessionId;
+    std::string m_ProtocolVersion;
     std::string m_Instructions;
     bool m_Open = false;
     std::atomic<int64_t> m_NextId{1};
