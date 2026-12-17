@@ -77,6 +77,7 @@ struct ThreeJsSessionStatus
     bool PathTracingSupported = false;
     bool PathTracingEnabled = false;
     bool NativePathTracingActive = false;
+    bool SharedSceneActive = false;
     bool PathTracingDenoise = true;
     uint32_t PathTracingSamples = 0;
     bool ClockPaused = false;

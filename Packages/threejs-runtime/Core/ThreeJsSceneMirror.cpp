@@ -16,6 +16,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Logger/Logger.h"
 #include "Rendering/Materials/MaterialDocument.h"
 
 #include <algorithm>
@@ -222,6 +223,8 @@ void ThreeJsSceneMirror::Shutdown()
         DestroyNativePathTracingVolume();
         for (const auto& [mirrorId, tracked] : m_Nodes)
         {
+            if (m_RenderServices && tracked.HasNativeMaterial)
+                m_RenderServices->Materials().Registry().Unregister(tracked.NativeMaterialGuid);
             if (tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
                 m_World->DestroyEntityImmediate(tracked.Entity);
         }
@@ -235,7 +238,7 @@ void ThreeJsSceneMirror::Shutdown()
     m_RootEntity = {};
     m_NativePtVolumeEntity = {};
     m_OwnsRootEntity = false;
-    m_NativePathTracingActive = false;
+    m_SharedScene = false;
     m_NativePtConfig = {};
     m_PendingResetJsOverrides = false;
     if (hadEntities && m_OnStructureChanged)
@@ -520,6 +523,8 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
     {
         if (const auto it = m_Nodes.find(deadId); it != m_Nodes.end())
         {
+            if (m_RenderServices && it->second.HasNativeMaterial)
+                m_RenderServices->Materials().Registry().Unregister(it->second.NativeMaterialGuid);
             m_EntityBitsToMirrorId.erase(it->second.Entity.Bits());
             m_Nodes.erase(it);
         }
@@ -597,6 +602,8 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
         auto it = m_Nodes.find(deadId);
         if (it == m_Nodes.end())
             continue;
+        if (m_RenderServices && it->second.HasNativeMaterial)
+            m_RenderServices->Materials().Registry().Unregister(it->second.NativeMaterialGuid);
         if (it->second.Entity.IsValid() && m_World->IsValid(it->second.Entity))
             m_World->DestroyEntityImmediate(it->second.Entity);
         m_EntityBitsToMirrorId.erase(it->second.Entity.Bits());
@@ -703,16 +710,11 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
                 lb.Box.halfExtents = Mathematics::Vector3(std::max(half.x, 0.05f), std::max(half.y, 0.05f),
                                                           std::max(half.z, 0.05f));
                 lb.DynamicObject = true;
-                lb.CastShadows = m_NativePathTracingActive;
+                lb.CastShadows = false;
                 m_World->AddComponentImmediate(tracked.Entity, lb);
                 std::memcpy(tracked.BoundsMin, desc.BoundsMin, sizeof(tracked.BoundsMin));
                 std::memcpy(tracked.BoundsMax, desc.BoundsMax, sizeof(tracked.BoundsMax));
                 tracked.HasBounds = true;
-            }
-            else if (auto* existingLb = m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity);
-                     existingLb && existingLb->CastShadows != m_NativePathTracingActive)
-            {
-                existingLb->CastShadows = m_NativePathTracingActive;
             }
         }
         else if (tracked.HasBounds)
@@ -722,7 +724,7 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             tracked.HasBounds = false;
         }
 
-        if (desc.IsCamera)
+        if (desc.IsCamera && !m_SharedScene)
         {
             const auto* existingCam = m_World->GetComponent<Components::Camera>(tracked.Entity);
             const bool camDiff = !existingCam || existingCam->Perspective != desc.CameraPerspective ||
@@ -789,7 +791,17 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             tracked.LightDirty = true;
         }
 
-        if (m_NativePathTracingActive)
+        if (tracked.SupportsSharedScene != desc.SupportsSharedScene ||
+            tracked.MeshCastsShadows != desc.MeshCastsShadows ||
+            tracked.MeshReceivesShadows != desc.MeshReceivesShadows)
+        {
+            tracked.SupportsSharedScene = desc.SupportsSharedScene;
+            tracked.MeshCastsShadows = desc.MeshCastsShadows;
+            tracked.MeshReceivesShadows = desc.MeshReceivesShadows;
+            tracked.MeshRendererDirty = true;
+        }
+        tracked.IsDrawable = desc.IsDrawable;
+        if (UsesNativePresentation())
             SyncTrackedNodeNativeRenderables(desc.MirrorId, tracked);
     }
 
@@ -825,17 +837,17 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             m_World->AddComponentImmediate(tracked.Entity, Components::HierarchyOrder{desc.SiblingOrder});
     }
 
-    if (m_NativePathTracingActive)
+    if (IsNativePathTracingActive())
         SyncNativePathTracingVolume();
 
     if (structureChanged && m_OnStructureChanged)
         m_OnStructureChanged();
 }
 
-void ThreeJsSceneMirror::SetNativePathTracingMode(bool active, const NativePathTracingSyncConfig& ptConfig)
+void ThreeJsSceneMirror::SetPresentation(bool sharedScene, const NativePathTracingSyncConfig& ptConfig)
 {
     const bool configChanged =
-        (active != m_NativePathTracingActive) ||
+        (sharedScene != m_SharedScene) ||
         (m_NativePtConfig.PathTracingEnabled != ptConfig.PathTracingEnabled) ||
         (m_NativePtConfig.MaxBounces != ptConfig.MaxBounces) ||
         (m_NativePtConfig.SamplesPerPixel != ptConfig.SamplesPerPixel) ||
@@ -845,26 +857,30 @@ void ThreeJsSceneMirror::SetNativePathTracingMode(bool active, const NativePathT
         (m_NativePtConfig.DenoiseIterations != ptConfig.DenoiseIterations) ||
         (std::abs(m_NativePtConfig.SkyIntensity - ptConfig.SkyIntensity) > 1e-4f);
 
-    m_NativePathTracingActive = active;
+    m_SharedScene = sharedScene;
     m_NativePtConfig = ptConfig;
 
     if (!m_World || !configChanged)
         return;
 
-    if (active)
+    if (IsNativePathTracingActive())
+        SyncNativePathTracingVolume();
+    else
+        DestroyNativePathTracingVolume();
+
+    if (UsesNativePresentation())
     {
         EnsureRootEntity();
-        SyncNativePathTracingVolume();
         for (auto& [mirrorId, tracked] : m_Nodes)
         {
-            if (auto* lb = m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity))
-                lb->CastShadows = true;
+            tracked.MeshRendererDirty = true;
+            if (m_SharedScene && m_World->HasComponent<Components::Camera>(tracked.Entity))
+                m_World->RemoveComponentImmediate<Components::Camera>(tracked.Entity);
             SyncTrackedNodeNativeRenderables(mirrorId, tracked);
         }
     }
     else
     {
-        DestroyNativePathTracingVolume();
         for (auto& [mirrorId, tracked] : m_Nodes)
         {
             (void)mirrorId;
@@ -878,7 +894,7 @@ void ThreeJsSceneMirror::SetNativePathTracingMode(bool active, const NativePathT
 
 void ThreeJsSceneMirror::SyncNativePathTracingVolume()
 {
-    if (!m_World || !m_NativePathTracingActive)
+    if (!m_World || !IsNativePathTracingActive())
         return;
 
     if (!m_NativePtVolumeEntity.IsValid() || !m_World->IsValid(m_NativePtVolumeEntity))
@@ -937,7 +953,21 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
 
     const auto meshIt = (tracked.OutlineGeoId != 0) ? m_RegisteredMeshes.find(tracked.OutlineGeoId)
                                                     : m_RegisteredMeshes.end();
-    if (meshIt != m_RegisteredMeshes.end() && meshIt->second.GpuHandleId != 0)
+    const bool nativeMesh = (!m_SharedScene || tracked.SupportsSharedScene) &&
+                            meshIt != m_RegisteredMeshes.end() && meshIt->second.GpuHandleId != 0;
+    if (m_SharedScene && tracked.IsDrawable && !nativeMesh && !tracked.ReportedUnsupportedDrawable)
+    {
+        Logger::Log::Warning("[ThreeJsScene] Shared Scene skipped '{}'. Use an opaque, untextured MeshStandardMaterial "
+                             "on a static triangle mesh, or turn off Use Shared Scene.", tracked.LastName);
+        tracked.ReportedUnsupportedDrawable = true;
+    }
+    const bool castsShadows = nativeMesh && (IsNativePathTracingActive() || tracked.MeshCastsShadows);
+    if (const auto* bounds = m_World->GetComponent<Components::LocalBounds>(tracked.Entity);
+        bounds && bounds->CastShadows != castsShadows)
+    {
+        m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity)->CastShadows = castsShadows;
+    }
+    if (nativeMesh)
     {
         if (m_RenderServices && (!tracked.HasNativeMaterial || tracked.MaterialDocDirty))
         {
@@ -992,7 +1022,8 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
             mr.meshGpuHandleId = meshIt->second.GpuHandleId;
             mr.materialAssetGuid = Components::MaterialRef{tracked.NativeMaterialGuid};
             mr.RenderLayers = Rendering::RenderLayerMask::Default();
-            mr.shadowCasting = Components::ShadowCasting::On;
+            mr.shadowCasting = castsShadows ? Components::ShadowCasting::On : Components::ShadowCasting::Off;
+            mr.receiveShadows = !m_SharedScene || tracked.MeshReceivesShadows;
             m_World->AddComponentImmediate(tracked.Entity, mr);
             tracked.HasNativeMeshRenderer = true;
             tracked.LastRegisteredMeshGpuId = meshIt->second.GpuHandleId;

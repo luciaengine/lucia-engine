@@ -318,13 +318,37 @@ const char* kWebGLShimScript = R"JS(
         return [rx, ry, rz, 0, ux, uy, uz, 0, zx, zy, zz, 0, lx, ly, lz, 1];
     }
 
+    function restoreSceneMirrorEdits(savedTransforms, savedVis) {
+        for (let i = savedVis.length - 1; i >= 0; --i) {
+            savedVis[i].n.visible = savedVis[i].vis;
+        }
+        for (let i = savedTransforms.length - 1; i >= 0; --i) {
+            const saved = savedTransforms[i];
+            saved.n.position.set(saved.px, saved.py, saved.pz);
+            saved.n.quaternion.set(saved.qx, saved.qy, saved.qz, saved.qw);
+            saved.n.scale.set(saved.sx, saved.sy, saved.sz);
+        }
+    }
+
     let _inSyncMirror = false;
+    let _replayPrimaryScene = null;
+    global.__luciaReplayPrimaryScene = () => {
+        if (_replayPrimaryScene) _replayPrimaryScene();
+    };
     let _reportedStandaloneAppCam = false;
+
+    function hasCustomMaterialHook(material, name) {
+        let baseHook;
+        for (let prototype = Object.getPrototypeOf(material); prototype; prototype = Object.getPrototypeOf(prototype)) {
+            if (Object.hasOwn(prototype, name)) baseHook = prototype[name];
+        }
+        return material[name] !== baseHook;
+    }
 
     function _syncSceneMirrorGraph(scene, camera) {
         const mirrorNodes = [];
         let seenCamera = false;
-        const pushNode = (node, parentId, siblingOrder) => {
+        const pushNode = (node, parentId, siblingOrder, rootVisible = true) => {
             if (!node) return;
             const mid = assignMirrorId(node);
             if (_deletedMirrorIds.has(mid)) return;
@@ -391,7 +415,8 @@ const char* kWebGLShimScript = R"JS(
                 name: deriveMirrorName(node, siblingOrder),
                 localMatrix: localMat,
                 worldMatrix: worldMat,
-                visible: node.visible !== false,
+                visible: rootVisible && node.visible !== false,
+                isDrawable: Boolean(node.isMesh || node.isLine || node.isPoints || node.isSprite),
                 outlineGeoId: (node.geometry && node.geometry.__luciaOutlineGeoId) || 0,
             };
             if (bMin && bMax) {
@@ -402,6 +427,20 @@ const char* kWebGLShimScript = R"JS(
                 const mat = Array.isArray(node.material) ? node.material[0] : node.material;
                 if (mat && typeof mat === 'object') {
                     rec.hasMaterial = true;
+                    // The native mirror uploads one static triangle mesh and scalar PBR properties.
+                    rec.supportsSharedScene = !Array.isArray(node.material) && mat.isMeshStandardMaterial &&
+                        !mat.isMeshPhysicalMaterial && !node.isSkinnedMesh &&
+                        !(node.morphTargetInfluences && node.morphTargetInfluences.length) &&
+                        !mat.transparent && !mat.wireframe && !mat.alphaTest && !mat.alphaHash &&
+                        mat.visible !== false && mat.colorWrite !== false && mat.blending === 1 &&
+                        !mat.vertexColors && !mat.flatShading && !hasCustomMaterialHook(mat, 'onBeforeCompile') &&
+                        !hasCustomMaterialHook(mat, 'onBeforeRender') &&
+                        node.geometry && node.geometry.drawRange.start === 0 &&
+                        node.geometry.drawRange.count === Infinity &&
+                        mat.side !== 1 && mat.depthWrite !== false && mat.depthTest !== false &&
+                        !Object.keys(mat).some(key => mat[key] && mat[key].isTexture);
+                    rec.meshCastsShadows = Boolean(node.castShadow);
+                    rec.meshReceivesShadows = Boolean(node.receiveShadow);
                     let rgb = mat.color ? _readRgb(mat.color, 0.8, 0.8, 0.8) : [0.8, 0.8, 0.8];
                     if (mat.colorNode && typeof mat.colorNode === 'object') {
                         const nodeColorSrc = mat.colorNode._color !== undefined ? mat.colorNode._color : mat.colorNode.value;
@@ -449,13 +488,13 @@ const char* kWebGLShimScript = R"JS(
 
             if (node.children) {
                 for (let i = 0; i < node.children.length; ++i) {
-                    pushNode(node.children[i], mid, i);
+                    pushNode(node.children[i], mid, i, rootVisible);
                 }
             }
         };
         if (scene.children) {
             for (let i = 0; i < scene.children.length; ++i) {
-                pushNode(scene.children[i], 0, i);
+                pushNode(scene.children[i], 0, i, scene.visible !== false);
             }
         }
         if (camera && !seenCamera) {
@@ -860,6 +899,7 @@ const char* kWebGLShimScript = R"JS(
         constructor(params = {}) {
             this.domElement = params.canvas || global.document.createElement('canvas');
             this.autoClear = true;
+            this.shadowMap = { enabled: false, autoUpdate: true, needsUpdate: false };
             this.extensions = { has: () => true };
             this.capabilities = {
                 isWebGL2: true,
@@ -1026,7 +1066,21 @@ const char* kWebGLShimScript = R"JS(
             }
 
             if (isMainScenePass && this._primaryScene === objectOrScene) {
+                _replayPrimaryScene = () => {
+                    const previousTarget = this.getRenderTarget();
+                    this.setRenderTarget(null);
+                    try {
+                        this.render(objectOrScene, camera);
+                    } finally {
+                        this.setRenderTarget(previousTarget);
+                    }
+                };
                 _syncSceneMirrorGraph(objectOrScene, camera);
+            }
+
+            if (__luciaUsesNativePresentation()) {
+                restoreSceneMirrorEdits(savedTransforms, savedVis);
+                return;
             }
 
             let viewMat = camera.matrixWorldInverse ? camera.matrixWorldInverse.elements : _identityMat4;
@@ -1129,15 +1183,7 @@ const char* kWebGLShimScript = R"JS(
                         lights: ptLights,
                     });
 
-                    for (let i = savedVis.length - 1; i >= 0; --i) {
-                        savedVis[i].n.visible = savedVis[i].vis;
-                    }
-                    for (let i = savedTransforms.length - 1; i >= 0; --i) {
-                        const s = savedTransforms[i];
-                        s.n.position.set(s.px, s.py, s.pz);
-                        s.n.quaternion.set(s.qx, s.qy, s.qz, s.qw);
-                        s.n.scale.set(s.sx, s.sy, s.sz);
-                    }
+                    restoreSceneMirrorEdits(savedTransforms, savedVis);
                     return;
                 }
             }
@@ -1223,15 +1269,7 @@ const char* kWebGLShimScript = R"JS(
                 draws: opaque,
             });
 
-            for (let i = savedVis.length - 1; i >= 0; --i) {
-                savedVis[i].n.visible = savedVis[i].vis;
-            }
-            for (let i = savedTransforms.length - 1; i >= 0; --i) {
-                const s = savedTransforms[i];
-                s.n.position.set(s.px, s.py, s.pz);
-                s.n.quaternion.set(s.qx, s.qy, s.qz, s.qw);
-                s.n.scale.set(s.sx, s.sy, s.sz);
-            }
+            restoreSceneMirrorEdits(savedTransforms, savedVis);
         }
     }
 
@@ -1310,6 +1348,8 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsRegisterMirrorGeometry, "__luciaRegisterMirrorGeometry", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaPullMirrorEdits",
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaUsesNativePresentation",
+                      JS_NewCFunction(m_Context, JsUsesNativePresentation, "__luciaUsesNativePresentation", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaSyncSceneMirror",
                       JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 1));
     JS_SetPropertyStr(m_Context, global, "__luciaReportAppCamera",
@@ -1387,6 +1427,10 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     m_AtomPerspective = JS_NewAtom(m_Context, "perspective");
     m_AtomOutlineGeoId = JS_NewAtom(m_Context, "outlineGeoId");
     m_AtomHasMaterial = JS_NewAtom(m_Context, "hasMaterial");
+    m_AtomSupportsSharedScene = JS_NewAtom(m_Context, "supportsSharedScene");
+    m_AtomIsDrawable = JS_NewAtom(m_Context, "isDrawable");
+    m_AtomMeshCastsShadows = JS_NewAtom(m_Context, "meshCastsShadows");
+    m_AtomMeshReceivesShadows = JS_NewAtom(m_Context, "meshReceivesShadows");
     m_AtomBaseColor = JS_NewAtom(m_Context, "baseColor");
     m_AtomRoughness = JS_NewAtom(m_Context, "roughness");
     m_AtomMetallic = JS_NewAtom(m_Context, "metallic");
@@ -1449,6 +1493,7 @@ void NativeWebGLBridge::Shutdown()
             m_AtomFovY,            m_AtomNear,          m_AtomFar,          m_AtomOrthoSize,
             m_AtomPerspective,     m_AtomOutlineGeoId,  m_AtomHasMaterial,   m_AtomBaseColor,
             m_AtomRoughness,       m_AtomMetallic,      m_AtomEmissive,      m_AtomEmissiveIntensity,
+            m_AtomSupportsSharedScene, m_AtomIsDrawable, m_AtomMeshCastsShadows, m_AtomMeshReceivesShadows,
             m_AtomDoubleSided,     m_AtomLightKind,     m_AtomLightColor,    m_AtomLightIntensity,
             m_AtomLightRange,      m_AtomLightInnerAngle, m_AtomLightOuterAngle, m_AtomLightCastShadow,
         };
@@ -2087,6 +2132,12 @@ JSValue NativeWebGLBridge::JsPullMirrorEdits(JSContext* ctx, JSValueConst /*this
     return JS_NewString(ctx, dumped.c_str());
 }
 
+JSValue NativeWebGLBridge::JsUsesNativePresentation(JSContext* ctx, JSValueConst, int, JSValueConst*)
+{
+    const NativeWebGLBridge* self = FromContext(ctx);
+    return JS_NewBool(ctx, self && self->m_SceneMirror && self->m_SceneMirror->UsesNativePresentation());
+}
+
 JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
 {
     NativeWebGLBridge* self = FromContext(ctx);
@@ -2158,6 +2209,10 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         desc.OutlineGeoId = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, obj, self->m_AtomOutlineGeoId, 0)));
 
         desc.HasMaterial = GetBoolAtom(ctx, obj, self->m_AtomHasMaterial, false);
+        desc.SupportsSharedScene = GetBoolAtom(ctx, obj, self->m_AtomSupportsSharedScene, false);
+        desc.IsDrawable = GetBoolAtom(ctx, obj, self->m_AtomIsDrawable, false);
+        desc.MeshCastsShadows = GetBoolAtom(ctx, obj, self->m_AtomMeshCastsShadows, false);
+        desc.MeshReceivesShadows = GetBoolAtom(ctx, obj, self->m_AtomMeshReceivesShadows, false);
         if (desc.HasMaterial)
         {
             JSValue bcVal = JS_GetProperty(ctx, obj, self->m_AtomBaseColor);
