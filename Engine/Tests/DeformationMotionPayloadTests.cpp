@@ -179,7 +179,10 @@ layout(push_constant) uniform SurfacePush
 
 void main()
 {
-    vec3 sectorLocal = Surface.uCorners[gl_VertexIndex].xyz;
+    // A dynamic push-constant array access on RADV returned corner zero for all three vertices.
+    // Keep the loads at constant offsets and select the position by vertex.
+    vec3 sectorLocal = gl_VertexIndex == 0 ? Surface.uCorners[0].xyz :
+                       gl_VertexIndex == 1 ? Surface.uCorners[1].xyz : Surface.uCorners[2].xyz;
     ge_EmitPreviousDeformationEndpoint(sectorLocal, Surface.uSector.xyz, 0u);
     vec3 fullWorld;
     vec3 relWorld;
@@ -471,6 +474,8 @@ ProbeResult RenderProbe(const ProbeProgram& program, const ProbeInputs& inputs)
     rp.colorTargets[0] = dst;
     rp.colorTargetCount = 1;
     rp.clearColor[0] = true;
+    // Uncovered pixels must not look like valid zero-motion samples.
+    rp.clearColorValue[0] = {0.0f, 0.0f, 0.0f, 0.0f};
     rp.colorStoreOp[0] = RenderPassDesc::StoreOp::Store;
     cl->BeginRenderPass(rp);
     cl->SetPipeline(pipe);
@@ -780,6 +785,7 @@ TEST(DeformationMotionPayload, AStaticSurfaceFarFromTheOriginWritesWhatItWritesN
     EXPECT_LE(MaxDeltaDifference(farArm, nearArm), kSameRasterTolerance)
         << "300 km out, the largest delta is " << MaxAbsDelta(farArm, 0) << " on x and "
         << MaxAbsDelta(farArm, 1) << " on y";
+    EXPECT_NEAR(nearArm.MinValidity, 1.0f, kHalfFloatTolerance) << "every texel carries an exact vector";
     EXPECT_NEAR(farArm.MinValidity, 1.0f, kHalfFloatTolerance) << "every texel carries an exact vector";
 }
 
@@ -809,5 +815,6 @@ TEST(DeformationMotionPayload, AnEyeThatCrossesASectorEdgeFarFromTheOriginMeasur
     EXPECT_LE(MaxDeltaDifference(farArm, nearArm), kSameRasterTolerance)
         << "300 km out, the delta at the probe pixel is " << farArm.Motion[0] << " on x against "
         << nearArm.Motion[0] << " near the origin";
+    EXPECT_NEAR(nearArm.MinValidity, 1.0f, kHalfFloatTolerance) << "every texel carries an exact vector";
     EXPECT_NEAR(farArm.MinValidity, 1.0f, kHalfFloatTolerance) << "every texel carries an exact vector";
 }
