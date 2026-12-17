@@ -3,6 +3,7 @@
 
 #include "Includes/gi_hashgrid_common.glsl"
 #include "Includes/restir_specular_common.glsl"
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -99,7 +100,9 @@ bool GE_SpecTraceScreenSpace(vec3 origin, vec3 rayDir, out vec3 outHitPos, out v
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
             break;
 
-        vec4 surfWD = texture(uWorldPosDepth, uv);
+        bool useDepth = (uSpec.params.depthFlags.x > 0.5);
+        vec4 surfWD = GE_SampleWorldPosDepthUV(
+            uWorldPosDepth, uv, uSpec.params.invViewProj, uSpec.params.cameraPosAndBaseCellSize.xyz, useDepth);
         if (surfWD.w > 0.0 && length(surfWD.xyz - marchPos) < thickness && dot(surfWD.xyz - origin, rayDir) > tStart * 0.5)
         {
             vec4 surfNR = texture(uNormalRoughness, uv);
@@ -125,7 +128,10 @@ void main()
         return;
 
     uint pixelIdx = uint(pixel.y) * screenSize.x + uint(pixel.x);
-    vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    bool useDepth = (uSpec.params.depthFlags.x > 0.5);
+    vec4 wd = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, screenSize,
+        uSpec.params.invViewProj, uSpec.params.cameraPosAndBaseCellSize.xyz, useDepth);
     vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
     vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
     float nLen = length(nr.xyz);
@@ -215,7 +221,10 @@ void main()
         if (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0)
         {
             ivec2 prevPx = clamp(ivec2(prevUV * vec2(screenSize)), ivec2(0), ivec2(screenSize) - ivec2(1));
-            vec4 prevWD = texelFetch(uPrevWorldPosDepth, prevPx, 0);
+            bool usePrevDepth = (uSpec.params.prevCameraPosAndFlags.w > 0.5);
+            vec4 prevWD = GE_FetchWorldPosDepth(
+                uPrevWorldPosDepth, prevPx, screenSize,
+                uSpec.params.prevInvViewProj, uSpec.params.prevCameraPosAndFlags.xyz, usePrevDepth);
             vec4 prevNR = texelFetch(uPrevNormalRoughness, prevPx, 0);
             float relZ = abs(prevWD.w - wd.w) / max(wd.w, 1e-3);
             float prevNLen = length(prevNR.xyz);

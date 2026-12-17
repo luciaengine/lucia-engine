@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/gi_hashgrid_common.glsl"
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -15,6 +16,11 @@ layout(std430, set = 0, binding = 5) buffer HashGridBuffer
 {
     HashGridCellGPU cells[];
 };
+
+layout(std140, set = 0, binding = 6) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
 
 layout(push_constant) uniform PushConstants
 {
@@ -34,7 +40,10 @@ void main()
     }
 
     vec2 uv = (vec2(px) + vec2(0.5)) / vec2(pc.screenSize);
-    vec4 worldPosSample = texture(uWorldPosTex, uv);
+    bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    vec4 worldPosSample = GE_FetchWorldPosDepth(
+        uWorldPosTex, ivec2(px), pc.screenSize,
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     vec4 worldNormalSample = texture(uWorldNormalTex, uv);
     float normalLenSq = dot(worldNormalSample.xyz, worldNormalSample.xyz);
     if (worldPosSample.w <= 0.0 || normalLenSq < 1e-4)

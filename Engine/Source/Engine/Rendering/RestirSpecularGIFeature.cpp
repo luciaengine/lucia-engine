@@ -164,7 +164,8 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
     RenderGraph::RGBuffer explicitReservoirsOut)
 {
     if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
-        !inputs.WorldPosDepth.IsValid() || !inputs.NormalRoughness.IsValid() || !inputs.AlbedoMetallic.IsValid())
+        (!inputs.Depth.IsValid() && !inputs.WorldPosDepth.IsValid()) || !inputs.NormalRoughness.IsValid() ||
+        !inputs.AlbedoMetallic.IsValid())
     {
         return {};
     }
@@ -205,7 +206,9 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
     const RenderGraph::RGTexture specularOut =
         explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("ReSTIRSpec.SpecularRadiance", colorDesc);
 
-    const RenderGraph::RGTexture worldPosDepth = inputs.WorldPosDepth;
+    const bool useDepth = inputs.Depth.IsValid();
+    const bool usePrevDepth = inputs.PrevDepth.IsValid();
+    const RenderGraph::RGTexture worldPosDepth = useDepth ? inputs.Depth : inputs.WorldPosDepth;
     const RenderGraph::RGTexture normalRoughness = inputs.NormalRoughness;
     const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
     const RenderGraph::RGTexture sceneColor = inputs.SceneColor;
@@ -213,14 +216,14 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
     const RenderGraph::RGBuffer hashGrid = inputs.HashGridBuffer;
     const uint64_t hashGridBytes = inputs.HashGridBytes;
     const RenderGraph::RGBuffer prevReservoirs = inputs.PrevReservoirs;
-    const RenderGraph::RGTexture prevWorldPosDepth = inputs.PrevWorldPosDepth;
+    const RenderGraph::RGTexture prevWorldPosDepth = usePrevDepth ? inputs.PrevDepth : inputs.PrevWorldPosDepth;
     const RenderGraph::RGTexture prevNormalRoughness = inputs.PrevNormalRoughness;
 
     const bool hasSceneColor = sceneColor.IsValid();
     const bool hasMotion = motionVectors.IsValid();
     const bool hasHashGrid = hashGrid.IsValid() && hashGridBytes >= sizeof(RadianceGridCellGPU) && settings.MaxHashCells > 0u;
     const bool hasHistory = settings.EnableTemporalReuse && prevReservoirs.IsValid() &&
-                            prevWorldPosDepth.IsValid() && prevNormalRoughness.IsValid();
+                            (usePrevDepth || inputs.PrevWorldPosDepth.IsValid()) && prevNormalRoughness.IsValid();
     RenderGraph::RGTexture fallbackZero;
     auto getFallbackZero = [&]() -> RenderGraph::RGTexture
     {
@@ -259,6 +262,10 @@ RestirSpecularGIOutputs RestirSpecularGIFeature::DeclarePasses(
         std::max(0.01f, settings.RoughnessRejectThreshold),
         std::max(1.0f, settings.JacobianClampMax));
     paramsUpload.Ptr->Counts = glm::uvec4(width, height, hasHashGrid ? settings.MaxHashCells : 0u, settings.FrameIndex);
+    paramsUpload.Ptr->InvViewProj = settings.InvViewProj;
+    paramsUpload.Ptr->PrevInvViewProj = settings.PrevInvViewProj;
+    paramsUpload.Ptr->PrevCameraPosAndFlags = glm::vec4(settings.PrevCameraPos, usePrevDepth ? 1.0f : 0.0f);
+    paramsUpload.Ptr->DepthFlags = glm::vec4(useDepth ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     const BufferHandle paramsBuf = paramsUpload.Buffer;
     const uint64_t paramsOffset = paramsUpload.Offset;
 

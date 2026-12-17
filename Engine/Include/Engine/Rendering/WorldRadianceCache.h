@@ -49,9 +49,11 @@ namespace GameEngine::Engine::Renderer
         glm::uvec4 ScreenAndProbeGrid{0u};   // xy=screenSize, zw=probeGridSize
         glm::uvec4 Counts{0u};               // x=tileSize, y=maxHashCells, z=raysPerProbe, w=frameIndex
         glm::vec4 HzbParams{0.0f};           // x=hasHzb, y=maxMip, z=hzbWidth, w=hzbHeight
+        glm::mat4 InvViewProj{1.0f};
+        glm::vec4 DepthFlags{0.0f};          // x>0.5 => R32_FLOAT Depth unprojection
     };
-    static_assert(sizeof(GiScreenProbeTraceParamsGPU) == 160,
-                  "GiScreenProbeTraceParamsGPU must stay 160 bytes for GLSL std140 parity");
+    static_assert(sizeof(GiScreenProbeTraceParamsGPU) == 240,
+                  "GiScreenProbeTraceParamsGPU must stay 240 bytes for GLSL std140 parity");
 
     struct WorldRadianceCacheSettings
     {
@@ -66,6 +68,7 @@ namespace GameEngine::Engine::Renderer
         glm::vec3 SkyRadiance{0.05f, 0.08f, 0.16f};
         glm::vec3 CameraPos{0.0f, 0.0f, 0.0f};
         glm::mat4 ViewProj{1.0f};
+        glm::mat4 InvViewProj{1.0f};
         bool EnableScreenSpaceTrace = false;
         bool EnableHzbTrace = true;
         bool EnableRayQuery = false;
@@ -100,10 +103,13 @@ namespace GameEngine::Engine::Renderer
         const uint32_t lod = static_cast<uint32_t>(std::clamp(rawLod, 0, 7));
 
         const float cellSize = safeBase * static_cast<float>(1u << lod);
+        const float nLenSq = glm::dot(worldNormal, worldNormal);
+        const glm::vec3 biasNormal = (nLenSq > 1e-6f) ? (worldNormal / std::sqrt(nLenSq)) : glm::vec3(0.0f);
+        const glm::vec3 biasedPos = worldPos + biasNormal * (0.05f * cellSize);
         const glm::ivec3 cellCoord(
-            static_cast<int32_t>(std::floor(worldPos.x / cellSize)),
-            static_cast<int32_t>(std::floor(worldPos.y / cellSize)),
-            static_cast<int32_t>(std::floor(worldPos.z / cellSize)));
+            static_cast<int32_t>(std::floor(biasedPos.x / cellSize)),
+            static_cast<int32_t>(std::floor(biasedPos.y / cellSize)),
+            static_cast<int32_t>(std::floor(biasedPos.z / cellSize)));
 
         const float ax = std::abs(worldNormal.x);
         const float ay = std::abs(worldNormal.y);

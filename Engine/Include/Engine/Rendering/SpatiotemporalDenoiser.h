@@ -24,6 +24,10 @@ struct SpatiotemporalDenoiserSettings
     float PhiDepth = 1.0f;                // Edge-stopping weight sensitivity for depth
     float PhiNormal = 128.0f;             // Cosine power edge-stopping weight for normals
     float PhiLuma = 4.0f;                 // Variance-normalized luminance edge-stopping weight
+    glm::mat4 InvViewProj{1.0f};
+    glm::mat4 PrevInvViewProj{1.0f};
+    glm::vec3 CameraPos{0.0f};
+    glm::vec3 PrevCameraPos{0.0f};
 };
 
 /// Evaluates the combined depth, normal, and variance-normalized luminance edge-stopping

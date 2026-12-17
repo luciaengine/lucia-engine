@@ -1,6 +1,8 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/restir_specular_common.glsl"
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -29,7 +31,10 @@ void main()
 
     uint pixelIdx = uint(pixel.y) * screenSize.x + uint(pixel.x);
     RestirSpecularReservoirGPU r = uReservoirs.reservoirs[pixelIdx];
-    vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    bool useDepth = (uSpec.params.depthFlags.x > 0.5);
+    vec4 wd = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, screenSize,
+        uSpec.params.invViewProj, uSpec.params.cameraPosAndBaseCellSize.xyz, useDepth);
     vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
     vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
     float nLen = length(nr.xyz);

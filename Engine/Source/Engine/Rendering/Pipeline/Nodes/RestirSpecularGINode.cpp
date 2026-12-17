@@ -1,10 +1,12 @@
 #include "Engine/Rendering/Pipeline/Nodes/RestirSpecularGINode.h"
 
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RestirSpecularGIFeature.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
@@ -24,6 +26,8 @@ bool RestirSpecularGINode::Initialize(std::string nodeId, std::string nodeJson, 
     try
     {
         const nlohmann::json j = nlohmann::json::parse(nodeJson);
+        if (j.contains("depth") && j["depth"].is_string())
+            m_DepthKey = j["depth"].get<std::string>();
         if (j.contains("worldPos") && j["worldPos"].is_string())
             m_WorldPosKey = j["worldPos"].get<std::string>();
         if (j.contains("normalRoughness") && j["normalRoughness"].is_string())
@@ -92,11 +96,14 @@ void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    RenderGraph::RGTexture depthTex = m_DepthKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthKey);
+    if (!depthTex.IsValid() && m_DepthKey == Names::View::DepthResolved)
+        depthTex = d.ViewDepthResolved;
     const RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
     const RenderGraph::RGTexture normalRoughness = d.ResolveTexture(m_NormalRoughnessKey);
     const RenderGraph::RGTexture albedoMetallic = d.ResolveTexture(m_AlbedoMetallicKey);
     IDevice* device = d.Services.GetDevice();
-    if (!device || !worldPos.IsValid() || !normalRoughness.IsValid() || !albedoMetallic.IsValid() ||
+    if (!device || (!depthTex.IsValid() && !worldPos.IsValid()) || !normalRoughness.IsValid() || !albedoMetallic.IsValid() ||
         d.RenderWidth == 0u || d.RenderHeight == 0u)
     {
         stitchPassthrough();
@@ -104,6 +111,7 @@ void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
     }
 
     RestirSpecularGIInputs inputs{};
+    inputs.Depth = depthTex;
     inputs.WorldPosDepth = worldPos;
     inputs.NormalRoughness = normalRoughness;
     inputs.AlbedoMetallic = albedoMetallic;
@@ -123,7 +131,10 @@ void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
             ? CameraEyeRelativeToOrigin(*cam)
             : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
         settings.CameraPos = glm::vec3(camRel.x, camRel.y, camRel.z);
+        settings.PrevCameraPos = settings.CameraPos;
         settings.ViewProj = cam->viewProjRel.GetGLM();
+        settings.InvViewProj = Mathematics::Inverse(cam->viewProjRel).GetGLM();
+        settings.PrevInvViewProj = settings.InvViewProj;
     }
 
     const TlasSlotHandle tlasSlot = d.Services.GetRTShadowTlasSlot();
@@ -144,9 +155,10 @@ void RestirSpecularGINode::DeclareForView(ViewDeclare& d)
         if (inputs.SceneColor.IsValid())
         {
             auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
+            const RenderGraph::RGTexture maskTex = depthTex.IsValid() ? depthTex : worldPos;
             const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
-                d.Frame, *device, inputs.SceneColor, out.SpecularRadiance, worldPos, d.RenderWidth, d.RenderHeight,
-                1.0f, 1.0f, explicitOut);
+                d.Frame, *device, inputs.SceneColor, out.SpecularRadiance, maskTex, d.RenderWidth, d.RenderHeight,
+                1.0f, 1.0f, explicitOut, depthTex.IsValid());
             if (composited.IsValid())
                 published = composited;
             if (d.IsPreExposed(inputs.SceneColor))

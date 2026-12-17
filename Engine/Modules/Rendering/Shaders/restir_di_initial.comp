@@ -1,5 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 
+#include "Includes/world_pos_depth.glsl"
 #include "Includes/restir_di_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -36,6 +38,11 @@ layout(set = 0, binding = 9, std140) uniform RestirVisibilityBlock
     uvec4 shadowCounts;
 } uVisParams;
 
+layout(set = 0, binding = 10, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
+
 layout(push_constant) uniform RestirInitialPC
 {
     uint width;
@@ -55,7 +62,10 @@ void main()
         return;
 
     const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
-    const vec4 worldDepth = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 worldDepth = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 normRough = texelFetch(uNormalRoughness, pixel, 0);
     const vec4 albedoMet = texelFetch(uAlbedoMetallic, pixel, 0);
 
@@ -97,7 +107,8 @@ void main()
             vis *= GE_RestirTraceScreenShadow(
                 uWorldPosDepth, uVisParams.viewProj, curPos, curN,
                 uLights.lights[cur.lightIndex].posRange.xyz,
-                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x);
+                uVisParams.shadowParams.z, uVisParams.shadowParams.w, uVisParams.shadowCounts.x,
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         }
         if (vis <= 0.001)
             cur.unbiasedWeightW = 0.0;
@@ -105,7 +116,10 @@ void main()
 
     if (pc.hasHistory != 0u)
     {
-        const vec4 prevWD = texelFetch(uPrevWorldPosDepth, pixel, 0);
+        const bool usePrevDepth = (uWorldPosUnproj.unproj.prevCameraPosAndFlags.w > 0.5);
+        const vec4 prevWD = GE_FetchWorldPosDepth(
+            uPrevWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+            uWorldPosUnproj.unproj.prevInvViewProj, uWorldPosUnproj.unproj.prevCameraPosAndFlags.xyz, usePrevDepth);
         const vec4 prevNR = texelFetch(uPrevNormalRoughness, pixel, 0);
         if (GE_RestirSurfaceCompatible(curPos, curN, worldDepth.w, prevWD, prevNR))
         {

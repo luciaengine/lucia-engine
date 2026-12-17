@@ -218,28 +218,29 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
         "RestirDirectLighting",
         /*perView*/ true,
         RenderPipelineNodeResourceFields{
-            .RefKeys = {"passthrough", "worldPos", "normalRoughness", "albedoMetallic", "shadowMask", "output",
-                        {"lightBuffer", RenderGraph::RGResourceKind::Buffer}},
+            .RefKeys = {"passthrough", "depth", "worldPos", "normalRoughness", "albedoMetallic", "shadowMask",
+                        "output", {"lightBuffer", RenderGraph::RGResourceKind::Buffer}},
             .PublishKeys = {{"output", "ReSTIRDirectLight"}}});
 
     (void)registry.RegisterNode<WorldRadianceCacheNode>(
         "WorldRadianceCache",
         /*perView*/ true,
-        RenderPipelineNodeResourceFields{.RefKeys = {"worldPos", "worldNormal", "albedoMetallic", "directLight",
-                                                     "sceneColor", "hzb", "output"},
+        RenderPipelineNodeResourceFields{.RefKeys = {"depth", "worldPos", "worldNormal", "albedoMetallic",
+                                                     "directLight", "sceneColor", "hzb", "output"},
                                          .PublishKeys = {{"output", "IndirectGI"}}});
 
     (void)registry.RegisterNode<SpatiotemporalDenoiserNode>(
         "SpatiotemporalDenoiser",
         /*perView*/ true,
-        RenderPipelineNodeResourceFields{.RefKeys = {"input", "worldPos", "normalRoughness", "motion", "output"},
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "depth", "worldPos", "normalRoughness", "motion",
+                                                     "output"},
                                          .PublishKeys = {{"output", "DenoisedRadiance"}}});
 
     (void)registry.RegisterNode<RestirSpecularGINode>(
         "RestirSpecularGI",
         /*perView*/ true,
-        RenderPipelineNodeResourceFields{.RefKeys = {"worldPos", "normalRoughness", "albedoMetallic", "sceneColor",
-                                                     "motion", "output"},
+        RenderPipelineNodeResourceFields{.RefKeys = {"depth", "worldPos", "normalRoughness", "albedoMetallic",
+                                                     "sceneColor", "motion", "output"},
                                          .PublishKeys = {{"output", "SpecularGI"}}});
 
     (void)registry.RegisterNode<ClusterLODVisPipelineNode>(

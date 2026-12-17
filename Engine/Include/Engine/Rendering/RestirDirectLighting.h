@@ -54,6 +54,10 @@ struct RestirDiSettings
     bool EnableRayQueryVisibility = false;
     float RayQueryNormalBias = 0.02f;
     glm::mat4 ViewProj{1.0f};
+    glm::mat4 InvViewProj{1.0f};
+    glm::mat4 PrevInvViewProj{1.0f};
+    glm::vec3 CameraPosRel{0.0f};
+    glm::vec3 PrevCameraPosRel{0.0f};
     float ShadowRayMaxDistance = 6.0f;
     float ShadowRayThickness = 0.25f;
     uint32_t ShadowRaySteps = 16u;

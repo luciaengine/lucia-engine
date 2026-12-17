@@ -164,7 +164,7 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
     RenderGraph::RGTexture explicitOutput)
 {
     if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
-        !inputs.WorldPosDepth.IsValid() || !inputs.WorldNormal.IsValid() ||
+        (!inputs.Depth.IsValid() && !inputs.WorldPosDepth.IsValid()) || !inputs.WorldNormal.IsValid() ||
         !inputs.AlbedoMetallic.IsValid() || !inputs.DirectLight.IsValid())
     {
         return {};
@@ -215,7 +215,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
     const RenderGraph::RGTexture indirectOut =
         explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("GI.IndirectLight", outDesc);
 
-    const RenderGraph::RGTexture worldPosDepth = inputs.WorldPosDepth;
+    const bool useDepth = inputs.Depth.IsValid();
+    const RenderGraph::RGTexture worldPosDepth = useDepth ? inputs.Depth : inputs.WorldPosDepth;
     const RenderGraph::RGTexture worldNormal = inputs.WorldNormal;
     const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
     const RenderGraph::RGTexture directLight = inputs.DirectLight;
@@ -275,8 +276,28 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
         ? glm::vec4(1.0f, static_cast<float>(hzbMipCount - 1u), static_cast<float>(hzbWidth),
                     static_cast<float>(hzbHeight))
         : glm::vec4(0.0f);
+    traceUpload.Ptr->InvViewProj = settings.InvViewProj;
+    traceUpload.Ptr->DepthFlags = glm::vec4(useDepth ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
     const BufferHandle traceParamsBuf = traceUpload.Buffer;
     const uint64_t traceParamsOffset = traceUpload.Offset;
+
+    struct GiWorldPosUnprojGPU
+    {
+        glm::mat4 InvViewProj{1.0f};
+        glm::mat4 PrevInvViewProj{1.0f};
+        glm::vec4 CameraPosAndFlags{0.0f};
+        glm::vec4 PrevCameraPosAndFlags{0.0f};
+    };
+    static_assert(sizeof(GiWorldPosUnprojGPU) == 160, "GiWorldPosUnprojGPU must stay 160 bytes for GLSL std140 parity");
+    auto unprojUpload = frame.AllocUpload<GiWorldPosUnprojGPU>();
+    if (!unprojUpload.Valid())
+        return {};
+    unprojUpload.Ptr->InvViewProj = settings.InvViewProj;
+    unprojUpload.Ptr->PrevInvViewProj = settings.InvViewProj;
+    unprojUpload.Ptr->CameraPosAndFlags = glm::vec4(cameraPos, useDepth ? 1.0f : 0.0f);
+    unprojUpload.Ptr->PrevCameraPosAndFlags = glm::vec4(cameraPos, useDepth ? 1.0f : 0.0f);
+    const BufferHandle unprojBuf = unprojUpload.Buffer;
+    const uint64_t unprojOffset = unprojUpload.Offset;
 
     // 0. Optional hash-grid clear on first frame / reset
     if (needsClear)
@@ -308,8 +329,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             builder.Write(hashGrid, RenderGraph::RGBufferWrite::Storage);
         },
         [this, worldPosDepth, worldNormal, albedoMetallic, directLight, effectivePrevIndirect, hashGrid,
-         hashGridBytes, cameraPos, baseCellSize, screenSize, maxHashCells, frameIndex, groupsX,
-         groupsY](RenderGraph::RGContext& ctx)
+         hashGridBytes, unprojBuf, unprojOffset, cameraPos, baseCellSize, screenSize, maxHashCells, frameIndex,
+         groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -331,6 +352,7 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uDirectLightTex", ctx.GetTexture(directLight), m_PointSampler);
             wd.AddCombinedImageSampler("uPrevIndirectTex", ctx.GetTexture(effectivePrevIndirect), m_PointSampler);
             wd.AddStorageBuffer("HashGridBuffer", ctx.GetBuffer(hashGrid), 0u, hashGridBytes);
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(GiWorldPosUnprojGPU));
             wd.Flush();
 
             const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
@@ -475,8 +497,8 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             builder.Read(probeBuffer, RenderGraph::RGBufferRead::Storage);
             builder.Write(indirectOut, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, worldPosDepth, worldNormal, albedoMetallic, probeBuffer, probeBytes, indirectOut, screenSize,
-         probeGridSize, tileSize, baseCellSize, groupsX, groupsY](RenderGraph::RGContext& ctx)
+        [this, worldPosDepth, worldNormal, albedoMetallic, probeBuffer, probeBytes, unprojBuf, unprojOffset, indirectOut,
+         screenSize, probeGridSize, tileSize, baseCellSize, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -496,6 +518,7 @@ WorldRadianceCacheOutputs WorldRadianceCacheFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uWorldNormalTex", ctx.GetTexture(worldNormal), m_PointSampler);
             wd.AddCombinedImageSampler("uAlbedoTex", ctx.GetTexture(albedoMetallic), m_PointSampler);
             wd.AddStorageBuffer("ScreenProbeBuffer", ctx.GetBuffer(probeBuffer), 0u, probeBytes);
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(GiWorldPosUnprojGPU));
             wd.Flush();
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oIndirectOut",
                                                             ctx.GetTexture(indirectOut));

@@ -3,6 +3,7 @@
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -31,7 +32,19 @@ struct WorldPosReconstructInputs
     Mathematics::Vector3 CameraPosRel{0.0f, 0.0f, 0.0f};
     uint32_t Width = 0u;
     uint32_t Height = 0u;
+    bool WriteWorldPosDepth = true;
 };
+
+/// Shared 160-byte std140 UBO matching GLSL WorldPosDepthUnprojData in Includes/world_pos_depth.glsl.
+struct WorldPosDepthUnprojGPU
+{
+    Mathematics::Matrix4x4 InvViewProj = Mathematics::Matrix4x4::Identity();
+    Mathematics::Matrix4x4 PrevInvViewProj = Mathematics::Matrix4x4::Identity();
+    Mathematics::Vector4 CameraPosAndFlags{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 PrevCameraPosAndFlags{0.0f, 0.0f, 0.0f, 0.0f};
+};
+static_assert(sizeof(WorldPosDepthUnprojGPU) == 160,
+              "WorldPosDepthUnprojGPU must stay 160 bytes for GLSL std140 parity");
 
 /// Reconstructed single-sample RGBA16F G-buffer textures for next-gen lighting passes.
 struct WorldPosReconstructOutputs
@@ -70,7 +83,8 @@ class WorldPosReconstructFeature final : public IRenderFeature
         uint32_t height,
         float baseWeight = 1.0f,
         float addWeight = 1.0f,
-        Rendering::RenderGraph::RGTexture explicitOutput = {});
+        Rendering::RenderGraph::RGTexture explicitOutput = {},
+        bool isDepthMask = false);
 
     bool IsReady() const { return m_ShadersReady; }
 

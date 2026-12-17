@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -6,6 +9,10 @@ layout(set = 0, binding = 0) uniform sampler2D uDirectIn;
 layout(set = 0, binding = 1) uniform sampler2D uWorldPosDepth;
 layout(set = 0, binding = 2) uniform sampler2D uNormalRoughness;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D uDirectOut;
+layout(set = 0, binding = 4, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
 
 layout(push_constant) uniform RestirDenoisePC
 {
@@ -22,7 +29,10 @@ void main()
         return;
 
     const vec4 centerColor = texelFetch(uDirectIn, pixel, 0);
-    const vec4 cWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 cWD = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 cNR = texelFetch(uNormalRoughness, pixel, 0);
     const float cNLen = length(cNR.xyz);
     if (cWD.w <= 0.0 || cNLen < 0.1)
@@ -47,7 +57,9 @@ void main()
             const float kx = kKernel[abs(dx)];
             const ivec2 nPix = clamp(pixel + ivec2(dx, dy) * stepPx, ivec2(0),
                                      ivec2(int(pc.width) - 1, int(pc.height) - 1));
-            const vec4 nWD = texelFetch(uWorldPosDepth, nPix, 0);
+            const vec4 nWD = GE_FetchWorldPosDepth(
+                uWorldPosDepth, nPix, uvec2(pc.width, pc.height),
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
             const vec4 nNR = texelFetch(uNormalRoughness, nPix, 0);
             const float nNLen = length(nNR.xyz);
             if (nWD.w <= 0.0 || nNLen < 0.1)

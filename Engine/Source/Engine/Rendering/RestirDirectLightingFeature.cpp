@@ -171,7 +171,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     RenderGraph::RGBuffer explicitReservoirsOut)
 {
     if (!settings.Enabled || inputs.Width == 0u || inputs.Height == 0u ||
-        !inputs.WorldPosDepth.IsValid() || !inputs.NormalRoughness.IsValid() ||
+        (!inputs.Depth.IsValid() && !inputs.WorldPosDepth.IsValid()) || !inputs.NormalRoughness.IsValid() ||
         !inputs.AlbedoMetallic.IsValid() || !inputs.LightBuffer.IsValid() || inputs.LightBufferBytes == 0u)
     {
         return {};
@@ -216,18 +216,20 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
         ? frame.CreateTexture("ReSTIR.RawDirect", colorDesc)
         : (explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("ReSTIR.DirectLighting", colorDesc));
 
+    const bool useDepth = inputs.Depth.IsValid();
+    const bool usePrevDepth = inputs.PrevDepth.IsValid();
     const bool hasHistory = settings.EnableTemporalReuse && inputs.PrevReservoirs.IsValid() &&
-                            inputs.PrevWorldPosDepth.IsValid() && inputs.PrevNormalRoughness.IsValid();
+                            (usePrevDepth || inputs.PrevWorldPosDepth.IsValid()) && inputs.PrevNormalRoughness.IsValid();
     const uint32_t candidateCount = std::max(1u, settings.CandidateCount);
     const uint32_t maxTemporalM = std::max(1u, settings.MaxTemporalM);
     const uint32_t frameIndex = settings.FrameIndex;
-    const RenderGraph::RGTexture worldPosDepth = inputs.WorldPosDepth;
+    const RenderGraph::RGTexture worldPosDepth = useDepth ? inputs.Depth : inputs.WorldPosDepth;
     const RenderGraph::RGTexture normalRoughness = inputs.NormalRoughness;
     const RenderGraph::RGTexture albedoMetallic = inputs.AlbedoMetallic;
     const RenderGraph::RGBuffer lightBuffer = inputs.LightBuffer;
     const uint64_t lightBufferBytes = inputs.LightBufferBytes;
     const RenderGraph::RGBuffer prevReservoirs = inputs.PrevReservoirs;
-    const RenderGraph::RGTexture prevWorldPosDepth = inputs.PrevWorldPosDepth;
+    const RenderGraph::RGTexture prevWorldPosDepth = usePrevDepth ? inputs.PrevDepth : inputs.PrevWorldPosDepth;
     const RenderGraph::RGTexture prevNormalRoughness = inputs.PrevNormalRoughness;
     const RenderGraph::RGTexture shadowVisibilityMask = inputs.ShadowVisibilityMask;
     const TlasSlotHandle tlasSlot = inputs.TlasSlot;
@@ -281,6 +283,25 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
     const BufferHandle visParamsBuf = visUpload.Buffer;
     const uint64_t visParamsOffset = visUpload.Offset;
 
+    struct RestirWorldPosUnprojGPU
+    {
+        glm::mat4 InvViewProj{1.0f};
+        glm::mat4 PrevInvViewProj{1.0f};
+        glm::vec4 CameraPosAndFlags{0.0f};
+        glm::vec4 PrevCameraPosAndFlags{0.0f};
+    };
+    static_assert(sizeof(RestirWorldPosUnprojGPU) == 160u,
+                  "RestirWorldPosUnprojGPU must stay 160 bytes for GLSL std140 parity");
+    auto unprojUpload = frame.AllocUpload<RestirWorldPosUnprojGPU>();
+    if (!unprojUpload.Valid())
+        return {};
+    unprojUpload.Ptr->InvViewProj = settings.InvViewProj;
+    unprojUpload.Ptr->PrevInvViewProj = settings.PrevInvViewProj;
+    unprojUpload.Ptr->CameraPosAndFlags = glm::vec4(settings.CameraPosRel, useDepth ? 1.0f : 0.0f);
+    unprojUpload.Ptr->PrevCameraPosAndFlags = glm::vec4(settings.PrevCameraPosRel, usePrevDepth ? 1.0f : 0.0f);
+    const BufferHandle unprojBuf = unprojUpload.Buffer;
+    const uint64_t unprojOffset = unprojUpload.Offset;
+
     // 1. Initial RIS candidates + Temporal Reservoir Resampling + Visibility check
     frame.AddComputePass(
         "ReSTIR.Initial", PassPhase::kDefault,
@@ -301,8 +322,8 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
         },
         [this, initialProg, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes,
          effectivePrevReservoirs, effectivePrevWorldPos, effectivePrevNormalRough, effectiveShadowMask, useRayQuery,
-         tlasSlot, visParamsBuf, visParamsOffset, initialRes, hasHistory, reservoirBytes, width, height,
-         candidateCount, maxTemporalM, frameIndex, groupsX, groupsY](RenderGraph::RGContext& ctx)
+         tlasSlot, visParamsBuf, visParamsOffset, unprojBuf, unprojOffset, initialRes, hasHistory, reservoirBytes,
+         width, height, candidateCount, maxTemporalM, frameIndex, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -329,6 +350,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             wd.AddStorageBuffer("uOutReservoirs", ctx.GetBuffer(initialRes), 0u, reservoirBytes);
             wd.AddCombinedImageSampler("uShadowMask", ctx.GetTexture(effectiveShadowMask), m_PointSampler);
             wd.AddUniformBuffer("uVisParams", visParamsBuf, visParamsOffset, sizeof(RestirVisibilityParamsGPU));
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(RestirWorldPosUnprojGPU));
             if (useRayQuery && !wd.TryAddAccelerationStructure("uTlas", tlasSlot))
                 return;
             wd.Flush();
@@ -375,8 +397,8 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                 builder.Write(finalRes, RenderGraph::RGBufferWrite::Storage);
             },
             [this, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes, initialRes,
-             finalRes, reservoirBytes, width, height, neighborCount, radiusPx, frameIndex, groupsX,
-             groupsY](RenderGraph::RGContext& ctx)
+             finalRes, unprojBuf, unprojOffset, reservoirBytes, width, height, neighborCount, radiusPx, frameIndex,
+             groupsX, groupsY](RenderGraph::RGContext& ctx)
             {
                 IDevice* dev = ctx.GetDevice();
                 CommandList* cl = ctx.Cmd;
@@ -398,6 +420,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                 wd.AddStorageBuffer("uLights", ctx.GetBuffer(lightBuffer), 0u, lightBufferBytes);
                 wd.AddStorageBuffer("uInReservoirs", ctx.GetBuffer(initialRes), 0u, reservoirBytes);
                 wd.AddStorageBuffer("uOutReservoirs", ctx.GetBuffer(finalRes), 0u, reservoirBytes);
+                wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(RestirWorldPosUnprojGPU));
                 wd.Flush();
 
                 const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
@@ -442,7 +465,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             builder.Write(resolvedTex, RenderGraph::RGTextureWrite::Storage);
         },
         [this, resolveProg, worldPosDepth, normalRoughness, albedoMetallic, lightBuffer, lightBufferBytes, finalRes,
-         resolvedTex, effectiveShadowMask, useRayQuery, tlasSlot, visParamsBuf, visParamsOffset,
+         resolvedTex, effectiveShadowMask, useRayQuery, tlasSlot, visParamsBuf, visParamsOffset, unprojBuf, unprojOffset,
          reservoirBytes, width, height, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
@@ -466,6 +489,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
             wd.AddStorageBuffer("uReservoirs", ctx.GetBuffer(finalRes), 0u, reservoirBytes);
             wd.AddCombinedImageSampler("uShadowMask", ctx.GetTexture(effectiveShadowMask), m_PointSampler);
             wd.AddUniformBuffer("uVisParams", visParamsBuf, visParamsOffset, sizeof(RestirVisibilityParamsGPU));
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(RestirWorldPosUnprojGPU));
             if (useRayQuery && !wd.TryAddAccelerationStructure("uTlas", tlasSlot))
                 return;
             wd.Flush();
@@ -499,9 +523,9 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
         const RenderGraph::RGTexture finalOut =
             explicitOutput.IsValid() ? explicitOutput : frame.CreateTexture("ReSTIR.DirectLighting", colorDesc);
 
-        auto addDenoisePass = [this, worldPosDepth, normalRoughness, width, height, groupsX, groupsY](
-            RenderGraph::RGFrame& rgFrame, const char* passName, uint32_t stepSize,
-            RenderGraph::RGTexture inTex, RenderGraph::RGTexture dstTex)
+        auto addDenoisePass = [this, worldPosDepth, normalRoughness, unprojBuf, unprojOffset, width, height, groupsX,
+                               groupsY](RenderGraph::RGFrame& rgFrame, const char* passName, uint32_t stepSize,
+                                        RenderGraph::RGTexture inTex, RenderGraph::RGTexture dstTex)
         {
             rgFrame.AddComputePass(
                 passName, PassPhase::kDefault,
@@ -513,8 +537,8 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                     builder.Read(normalRoughness, RenderGraph::RGTextureRead::Sampled);
                     builder.Write(dstTex, RenderGraph::RGTextureWrite::Storage);
                 },
-                [this, inTex, worldPosDepth, normalRoughness, dstTex, width, height, stepSize, groupsX,
-                 groupsY](RenderGraph::RGContext& ctx)
+                [this, inTex, worldPosDepth, normalRoughness, unprojBuf, unprojOffset, dstTex, width, height, stepSize,
+                 groupsX, groupsY](RenderGraph::RGContext& ctx)
                 {
                     IDevice* dev = ctx.GetDevice();
                     CommandList* cl = ctx.Cmd;
@@ -533,6 +557,7 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePasses(
                     wd.AddCombinedImageSampler("uDirectIn", ctx.GetTexture(inTex), m_PointSampler);
                     wd.AddCombinedImageSampler("uWorldPosDepth", ctx.GetTexture(worldPosDepth), m_PointSampler);
                     wd.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness), m_PointSampler);
+                    wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(RestirWorldPosUnprojGPU));
                     wd.Flush();
                     Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "uDirectOut",
                                                                     ctx.GetTexture(dstTex));

@@ -21,6 +21,7 @@ namespace GameEngine::Engine::Renderer
 /// Input G-buffer + scene color + optional hash-grid & history for ReSTIR Specular GI.
 struct RestirSpecularGIInputs
 {
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGTexture AlbedoMetallic{};
@@ -29,6 +30,7 @@ struct RestirSpecularGIInputs
     Rendering::RenderGraph::RGBuffer HashGridBuffer{};
     uint64_t HashGridBytes = 0u;
     Rendering::RenderGraph::RGBuffer PrevReservoirs{};
+    Rendering::RenderGraph::RGTexture PrevDepth{};
     Rendering::RenderGraph::RGTexture PrevWorldPosDepth{};
     Rendering::RenderGraph::RGTexture PrevNormalRoughness{};
     Rendering::TlasSlotHandle TlasSlot{};

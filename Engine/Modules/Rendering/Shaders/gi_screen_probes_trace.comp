@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/gi_hashgrid_common.glsl"
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -29,6 +30,8 @@ layout(set = 0, binding = 5, std140) uniform GiScreenProbeTraceParamsBlock
     uvec4 screenAndProbeGrid;      // xy = screenSize, zw = probeGridSize
     uvec4 counts;                  // x = tileSize, y = maxHashCells, z = raysPerProbe, w = frameIndex
     vec4 hzbParams;                // x = hasHzb, y = maxMip, z = hzbWidth, w = hzbHeight
+    mat4 invViewProj;
+    vec4 depthFlags;               // x > 0.5 => R32_FLOAT Depth unprojection
 } uTraceParams;
 
 layout(set = 0, binding = 6) uniform sampler2D uHzbTex;
@@ -128,7 +131,9 @@ bool GE_TraceScreenSpace(vec3 origin, vec3 rayDir, out vec3 outRadiance)
                 continue;
             }
 
-            vec4 surfPos = texture(uWorldPosTex, uv);
+            bool useDepth = (uTraceParams.depthFlags.x > 0.5);
+            vec4 surfPos = GE_SampleWorldPosDepthUV(
+                uWorldPosTex, uv, uTraceParams.invViewProj, uTraceParams.cameraPosAndBaseCellSize.xyz, useDepth);
             if (surfPos.w > 0.0 && length(surfPos.xyz - marchPos) < thickness &&
                 dot(surfPos.xyz - origin, rayDir) > tStart * 0.5)
             {
@@ -160,7 +165,9 @@ bool GE_TraceScreenSpace(vec3 origin, vec3 rayDir, out vec3 outRadiance)
             break;
         }
 
-        vec4 surfPos = texture(uWorldPosTex, uv);
+        bool useDepth = (uTraceParams.depthFlags.x > 0.5);
+        vec4 surfPos = GE_SampleWorldPosDepthUV(
+            uWorldPosTex, uv, uTraceParams.invViewProj, uTraceParams.cameraPosAndBaseCellSize.xyz, useDepth);
         if (surfPos.w > 0.0 && length(surfPos.xyz - marchPos) < thickness &&
             dot(surfPos.xyz - origin, rayDir) > tStart * 0.5)
         {
@@ -197,7 +204,10 @@ void main()
     if (inScreen)
     {
         vec2 uv = (vec2(px) + vec2(0.5)) / vec2(screenSize);
-        candPos = texture(uWorldPosTex, uv);
+        bool useDepth = (uTraceParams.depthFlags.x > 0.5);
+        candPos = GE_FetchWorldPosDepth(
+            uWorldPosTex, ivec2(px), screenSize,
+            uTraceParams.invViewProj, uTraceParams.cameraPosAndBaseCellSize.xyz, useDepth);
         candNormal = texture(uWorldNormalTex, uv);
         if (candPos.w > 0.0 && dot(candNormal.xyz, candNormal.xyz) > 1e-4)
         {

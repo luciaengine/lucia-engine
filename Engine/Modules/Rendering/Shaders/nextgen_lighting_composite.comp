@@ -12,6 +12,7 @@ layout(push_constant) uniform NextGenCompositePC
     uvec2 screenSize;
     float baseWeight;
     float addWeight;
+    uint isDepthMask;
 } pc;
 
 void main()
@@ -22,7 +23,8 @@ void main()
 
     const vec4 base = texelFetch(uBaseColor, px, 0);
     const vec4 wd = texelFetch(uWorldPosDepth, px, 0);
-    if (wd.w <= 0.0)
+    const bool isSky = (pc.isDepthMask != 0u) ? (wd.r <= 1e-6) : (wd.w <= 0.0);
+    if (isSky)
     {
         imageStore(oOutColor, px, base);
         return;

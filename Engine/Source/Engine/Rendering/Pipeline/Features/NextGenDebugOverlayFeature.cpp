@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.h"
 
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"
@@ -133,21 +134,35 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
         return {};
 
     const bool hasVrs = inputs.VrsRateImage.IsValid();
-    const bool hasWorldPos = inputs.WorldPosDepth.IsValid();
+    const bool useDepth = inputs.Depth.IsValid();
+    const bool hasWorldPos = useDepth || inputs.WorldPosDepth.IsValid();
+    const bool hasWorldNormal = inputs.WorldNormalRoughness.IsValid();
     const bool hasReactive = inputs.ReactiveMask.IsValid();
     const bool hasRestir = inputs.RestirDirect.IsValid();
     const bool hasClodVis = inputs.ClusterLodVisBuffer.IsValid() && inputs.ClusterLodVisBufferBytes > 0u;
 
-    const RenderGraph::RGTexture fallbackRgba = (!hasWorldPos || !hasReactive || !hasRestir)
+    const RenderGraph::RGTexture fallbackRgba = (!hasWorldPos || !hasWorldNormal || !hasReactive || !hasRestir)
         ? Pipeline::Nodes::Detail::CreateClearedFallbackTexture(frame, "NextGenDbg.FallbackRgba",
                                                                 TextureFormat::R16G16B16A16_FLOAT)
         : RenderGraph::RGTexture{};
     const RenderGraph::RGTexture vrsTex = hasVrs
         ? inputs.VrsRateImage
         : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(frame, "NextGenDbg.FallbackVrs", TextureFormat::R8_UINT);
-    const RenderGraph::RGTexture worldPosTex = hasWorldPos ? inputs.WorldPosDepth : fallbackRgba;
+    const RenderGraph::RGTexture worldPosTex =
+        useDepth ? inputs.Depth : (hasWorldPos ? inputs.WorldPosDepth : fallbackRgba);
+    const RenderGraph::RGTexture worldNormalTex = hasWorldNormal ? inputs.WorldNormalRoughness : fallbackRgba;
     const RenderGraph::RGTexture reactiveTex = hasReactive ? inputs.ReactiveMask : fallbackRgba;
     const RenderGraph::RGTexture restirTex = hasRestir ? inputs.RestirDirect : fallbackRgba;
+
+    auto unprojUpload = frame.AllocUpload<WorldPosDepthUnprojGPU>();
+    if (!unprojUpload.Valid())
+        return {};
+    unprojUpload.Ptr->InvViewProj = inputs.InvViewProj;
+    unprojUpload.Ptr->PrevInvViewProj = inputs.InvViewProj;
+    unprojUpload.Ptr->CameraPosAndFlags = Mathematics::Vector4(inputs.CameraPosRel, useDepth ? 1.0f : 0.0f);
+    unprojUpload.Ptr->PrevCameraPosAndFlags = Mathematics::Vector4(inputs.CameraPosRel, useDepth ? 1.0f : 0.0f);
+    const BufferHandle unprojBuf = unprojUpload.Buffer;
+    const uint64_t unprojOffset = unprojUpload.Offset;
 
     RenderGraph::RGBuffer clodVisBuf = inputs.ClusterLodVisBuffer;
     uint64_t clodVisBytes = inputs.ClusterLodVisBufferBytes;
@@ -164,7 +179,7 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
     }
 
     const uint32_t availMask = (hasVrs ? 1u : 0u) | (hasWorldPos ? 2u : 0u) | (hasReactive ? 4u : 0u) |
-                               (hasClodVis ? 8u : 0u) | (hasRestir ? 16u : 0u);
+                               (hasClodVis ? 8u : 0u) | (hasRestir ? 16u : 0u) | (hasWorldNormal ? 32u : 0u);
     const uint32_t modeVal = static_cast<uint32_t>(inputs.Mode);
     const RenderGraph::RGTexture sceneColor = inputs.SceneColor;
     const uint32_t width = inputs.Width;
@@ -180,13 +195,15 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
             builder.Read(sceneColor, RenderGraph::RGTextureRead::Sampled);
             builder.Read(vrsTex, RenderGraph::RGTextureRead::Sampled);
             builder.Read(worldPosTex, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(worldNormalTex, RenderGraph::RGTextureRead::Sampled);
             builder.Read(reactiveTex, RenderGraph::RGTextureRead::Sampled);
             builder.Read(restirTex, RenderGraph::RGTextureRead::Sampled);
             builder.Read(clodVisBuf, RenderGraph::RGBufferRead::Storage);
             builder.Write(outTex, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, sceneColor, vrsTex, worldPosTex, reactiveTex, restirTex, clodVisBuf, clodVisBytes, outTex, width,
-         height, modeVal, availMask, groupsX, groupsY](RenderGraph::RGContext& ctx)
+        [this, sceneColor, vrsTex, worldPosTex, worldNormalTex, reactiveTex, restirTex, clodVisBuf, clodVisBytes,
+         unprojBuf, unprojOffset, outTex, width, height, modeVal, availMask, groupsX,
+         groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -208,6 +225,8 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
             wd.AddCombinedImageSampler("uReactiveMask", ctx.GetTexture(reactiveTex), m_PointSampler);
             wd.AddCombinedImageSampler("uRestirDirect", ctx.GetTexture(restirTex), m_PointSampler);
             wd.AddStorageBuffer("uClodVis", ctx.GetBuffer(clodVisBuf), 0u, clodVisBytes);
+            wd.AddCombinedImageSampler("uWorldNormalRoughness", ctx.GetTexture(worldNormalTex), m_PointSampler);
+            wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(WorldPosDepthUnprojGPU));
             wd.Flush();
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *m_Meta, "oOutputColor", ctx.GetTexture(outTex));
 

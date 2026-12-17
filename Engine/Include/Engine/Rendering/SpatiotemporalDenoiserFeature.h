@@ -22,11 +22,13 @@ namespace GameEngine::Engine::Renderer
 struct SpatiotemporalDenoiserInputs
 {
     Rendering::RenderGraph::RGTexture NoisyInput{};
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGTexture MotionVectors{};
     Rendering::RenderGraph::RGTexture PrevColor{};
     Rendering::RenderGraph::RGTexture PrevMoments{};
+    Rendering::RenderGraph::RGTexture PrevDepth{};
     Rendering::RenderGraph::RGTexture PrevWorldPosDepth{};
     Rendering::RenderGraph::RGTexture PrevNormalRoughness{};
     uint32_t Width = 0u;

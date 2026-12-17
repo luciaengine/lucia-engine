@@ -21,6 +21,7 @@ namespace GameEngine::Engine::Renderer
 /// Input G-buffer + direct radiance + optional persistent hash grid and previous indirect radiance.
 struct WorldRadianceCacheInputs
 {
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture WorldNormal{};
     Rendering::RenderGraph::RGTexture AlbedoMetallic{};

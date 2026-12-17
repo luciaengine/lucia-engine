@@ -22,12 +22,14 @@ namespace GameEngine::Engine::Renderer
 /// Input G-buffer + LightBuffer + optional previous-frame state for ReSTIR DI.
 struct RestirDiInputs
 {
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
     Rendering::RenderGraph::RGTexture NormalRoughness{};
     Rendering::RenderGraph::RGTexture AlbedoMetallic{};
     Rendering::RenderGraph::RGBuffer LightBuffer{};
     uint64_t LightBufferBytes = 0u;
     Rendering::RenderGraph::RGBuffer PrevReservoirs{};
+    Rendering::RenderGraph::RGTexture PrevDepth{};
     Rendering::RenderGraph::RGTexture PrevWorldPosDepth{};
     Rendering::RenderGraph::RGTexture PrevNormalRoughness{};
     Rendering::RenderGraph::RGTexture ShadowVisibilityMask{};

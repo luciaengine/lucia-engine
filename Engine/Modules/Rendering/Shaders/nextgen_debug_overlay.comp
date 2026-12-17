@@ -1,10 +1,13 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(push_constant) uniform DebugOverlayPC
 {
-    uvec4 extentAndMode; // x = width, y = height, z = mode [1..5], w = availMask (bit0=VRS, bit1=WorldPos, bit2=Reactive, bit3=ClodVis, bit4=RestirDirect)
+    uvec4 extentAndMode; // x = width, y = height, z = mode [1..5], w = availMask (bit0=VRS, bit1=WorldPos/Depth, bit2=Reactive, bit3=ClodVis, bit4=RestirDirect, bit5=WorldNormal)
 } uPC;
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
@@ -17,6 +20,11 @@ layout(std430, set = 0, binding = 5) readonly buffer VisBufferBlock
     uint visData[];
 } uClodVis;
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oOutputColor;
+layout(set = 0, binding = 7) uniform sampler2D uWorldNormalRoughness;
+layout(std140, set = 0, binding = 8) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
 
 vec3 HashColor(uint idx)
 {
@@ -54,6 +62,7 @@ void main()
     const vec4 sceneCol = texelFetch(uSceneColor, px, 0);
     const uint mode = uPC.extentAndMode.z;
     const uint avail = uPC.extentAndMode.w;
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
     vec3 outRgb = sceneCol.rgb;
 
     if (mode == 1u) // VrsRate
@@ -86,24 +95,44 @@ void main()
         const float conf = clamp(log2(1.0 + luma * 4.0) * 0.35, 0.0, 1.0);
         const vec3 heat = PlasmaRamp(conf);
         float blendW = 0.75;
-        if ((avail & 2u) != 0u && texelFetch(uWorldPosDepth, px, 0).w <= 0.0)
-            blendW = 0.25;
+        if ((avail & 2u) != 0u)
+        {
+            const vec4 wdConf = GE_FetchWorldPosDepth(
+                uWorldPosDepth, px, uvec2(width, height),
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
+            if (wdConf.w <= 0.0)
+                blendW = 0.25;
+        }
         outRgb = mix(sceneCol.rgb, heat, blendW);
     }
     else if (mode == 3u) // GiCacheCells
     {
         if ((avail & 2u) != 0u)
         {
-            const vec4 wd = texelFetch(uWorldPosDepth, px, 0);
+            const vec4 wd = GE_FetchWorldPosDepth(
+                uWorldPosDepth, px, uvec2(width, height),
+                uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
             if (wd.w > 0.0)
             {
-                const vec3 cellCoord = wd.xyz / 0.5;
+                const float cellSize = 0.5;
+                vec3 biasNormal = vec3(0.0);
+                if ((avail & 32u) != 0u)
+                {
+                    const vec3 nRaw = texelFetch(uWorldNormalRoughness, px, 0).xyz;
+                    const float nLenSq = dot(nRaw, nRaw);
+                    if (nLenSq > 1e-6)
+                        biasNormal = nRaw * inversesqrt(nLenSq);
+                }
+                const vec3 biasedPos = wd.xyz + biasNormal * (0.05 * cellSize);
+                const vec3 cellCoord = biasedPos / cellSize;
                 const ivec3 cell = ivec3(floor(cellCoord));
                 const uint cellHash = uint(cell.x * 73856093 ^ cell.y * 19349663 ^ cell.z * 83492791);
                 vec3 cellCol = HashColor(cellHash);
                 const vec3 f = fract(cellCoord);
                 const vec3 d = min(f, vec3(1.0) - f);
-                if (min(d.x, min(d.y, d.z)) < 0.045)
+                const vec3 keepAxis = vec3(lessThan(abs(biasNormal), vec3(0.85)));
+                const vec3 maskedD = mix(vec3(1.0), d, keepAxis);
+                if (min(maskedD.x, min(maskedD.y, maskedD.z)) < 0.045)
                     cellCol *= 0.25;
                 outRgb = mix(sceneCol.rgb, cellCol, 0.72);
             }

@@ -166,9 +166,19 @@ WorldPosReconstructOutputs WorldPosReconstructFeature::DeclareReconstructPasses(
         return td;
     };
 
+    const bool writeWorldPos = inputs.WriteWorldPosDepth || explicitWorldPosOut.IsValid();
+    auto makeUnusedWorldPosDesc = [&]()
+    {
+        TextureDesc td = makeOutDesc("WorldPosReconstruct.UnusedWorldPos");
+        td.width = 1u;
+        td.height = 1u;
+        return td;
+    };
     const RenderGraph::RGTexture worldPosOut = explicitWorldPosOut.IsValid()
         ? explicitWorldPosOut
-        : frame.CreateTexture("View.WorldPosDepth", makeOutDesc("View.WorldPosDepth"));
+        : (writeWorldPos
+               ? frame.CreateTexture("View.WorldPosDepth", makeOutDesc("View.WorldPosDepth"))
+               : frame.CreateTexture("WorldPosReconstruct.UnusedWorldPos", makeUnusedWorldPosDesc()));
     const RenderGraph::RGTexture normalOut = explicitNormalOut.IsValid()
         ? explicitNormalOut
         : frame.CreateTexture("View.WorldNormalRoughness", makeOutDesc("View.WorldNormalRoughness"));
@@ -204,7 +214,7 @@ WorldPosReconstructOutputs WorldPosReconstructFeature::DeclareReconstructPasses(
     upload.Ptr->CameraPosRel = Mathematics::Vector4(inputs.CameraPosRel, 1.0f);
     upload.Ptr->ExtentAndFlags[0] = inputs.Width;
     upload.Ptr->ExtentAndFlags[1] = inputs.Height;
-    upload.Ptr->ExtentAndFlags[2] = hasViewNR ? 1u : 0u;
+    upload.Ptr->ExtentAndFlags[2] = (hasViewNR ? 1u : 0u) | (writeWorldPos ? 0u : 2u);
     upload.Ptr->ExtentAndFlags[3] = hasSpecW ? 1u : 0u;
 
     const BufferHandle paramsBuf = upload.Buffer;
@@ -263,7 +273,7 @@ WorldPosReconstructOutputs WorldPosReconstructFeature::DeclareReconstructPasses(
             cl->Dispatch(groupsX, groupsY, 1u);
         });
 
-    return {worldPosOut, normalOut, albedoOut};
+    return {writeWorldPos ? worldPosOut : RenderGraph::RGTexture{}, normalOut, albedoOut};
 }
 
 RenderGraph::RGTexture WorldPosReconstructFeature::DeclareCompositePass(
@@ -276,7 +286,8 @@ RenderGraph::RGTexture WorldPosReconstructFeature::DeclareCompositePass(
     uint32_t height,
     float baseWeight,
     float addWeight,
-    RenderGraph::RGTexture explicitOutput)
+    RenderGraph::RGTexture explicitOutput,
+    bool isDepthMask)
 {
     if (width == 0u || height == 0u || !baseColor.IsValid() || !addedRadiance.IsValid() || !worldPosDepth.IsValid())
         return baseColor;
@@ -311,8 +322,8 @@ RenderGraph::RGTexture WorldPosReconstructFeature::DeclareCompositePass(
             builder.Read(worldPosDepth, RenderGraph::RGTextureRead::Sampled);
             builder.Write(outTex, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, baseColor, addedRadiance, worldPosDepth, outTex, width, height, baseWeight, addWeight, groupsX,
-         groupsY](RenderGraph::RGContext& ctx)
+        [this, baseColor, addedRadiance, worldPosDepth, outTex, width, height, baseWeight, addWeight, isDepthMask,
+         groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -346,6 +357,7 @@ RenderGraph::RGTexture WorldPosReconstructFeature::DeclareCompositePass(
                     pc.Add("screenSize", glm::uvec2(width, height));
                     pc.Add("baseWeight", baseWeight);
                     pc.Add("addWeight", addWeight);
+                    pc.Add("isDepthMask", isDepthMask ? 1u : 0u);
                     pc.Flush(cl);
                 }
             }

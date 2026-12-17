@@ -20,6 +20,7 @@ class SpatiotemporalDenoiserNode final : public IRenderPipelineNode
   private:
     std::string m_Id;
     std::string m_InputKey = "NoisyRadiance";
+    std::string m_DepthKey;
     std::string m_WorldPosKey = "View.WorldPosDepth";
     std::string m_NormalRoughnessKey = "View.WorldNormalRoughness";
     std::string m_MotionKey = "View.MotionVectors";

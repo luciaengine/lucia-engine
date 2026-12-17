@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Vector3.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -21,11 +23,15 @@ struct NextGenDebugOverlayInputs
 {
     Rendering::RenderGraph::RGTexture SceneColor{};
     Rendering::RenderGraph::RGTexture VrsRateImage{};
+    Rendering::RenderGraph::RGTexture Depth{};
     Rendering::RenderGraph::RGTexture WorldPosDepth{};
+    Rendering::RenderGraph::RGTexture WorldNormalRoughness{};
     Rendering::RenderGraph::RGTexture ReactiveMask{};
     Rendering::RenderGraph::RGTexture RestirDirect{};
     Rendering::RenderGraph::RGBuffer ClusterLodVisBuffer{};
     uint64_t ClusterLodVisBufferBytes = 0u;
+    Mathematics::Matrix4x4 InvViewProj = Mathematics::Matrix4x4::Identity();
+    Mathematics::Vector3 CameraPosRel{0.0f, 0.0f, 0.0f};
     uint32_t Width = 0u;
     uint32_t Height = 0u;
     Rendering::Passes::NextGenDebugView Mode = Rendering::Passes::NextGenDebugView::Off;

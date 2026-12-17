@@ -1,6 +1,8 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/restir_specular_common.glsl"
+#include "Includes/world_pos_depth.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -40,7 +42,10 @@ void main()
 
     uint pixelIdx = uint(pixel.y) * screenSize.x + uint(pixel.x);
     RestirSpecularReservoirGPU center = uInReservoirs.reservoirs[pixelIdx];
-    vec4 wd = texelFetch(uWorldPosDepth, pixel, 0);
+    bool useDepth = (uSpec.params.depthFlags.x > 0.5);
+    vec4 wd = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, screenSize,
+        uSpec.params.invViewProj, uSpec.params.cameraPosAndBaseCellSize.xyz, useDepth);
     vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
     vec4 am = texelFetch(uAlbedoMetallic, pixel, 0);
     float nLen = length(nr.xyz);
@@ -80,7 +85,9 @@ void main()
         float dist = radius * sqrt(GE_SpecRand01(rng));
         ivec2 qPx = clamp(pixel + ivec2(round(vec2(cos(angle), sin(angle)) * dist)), ivec2(0), maxPx);
 
-        vec4 qWD = texelFetch(uWorldPosDepth, qPx, 0);
+        vec4 qWD = GE_FetchWorldPosDepth(
+            uWorldPosDepth, qPx, screenSize,
+            uSpec.params.invViewProj, uSpec.params.cameraPosAndBaseCellSize.xyz, useDepth);
         vec4 qNR = texelFetch(uNormalRoughness, qPx, 0);
         float qNLen = length(qNR.xyz);
         if (qWD.w <= 0.0 || qNLen < 0.1)

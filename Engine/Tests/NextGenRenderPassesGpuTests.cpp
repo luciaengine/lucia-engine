@@ -4,9 +4,11 @@
 #include "Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.h"
 #include "Engine/Rendering/Pipeline/Features/VolumetricFroxelLightingFeature.h"
+#include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
 #include "Engine/Rendering/TemporalSuperResolutionFeature.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
+#include "Engine/Rendering/WorldRadianceCache.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/CommandList.h"
@@ -1302,5 +1304,278 @@ TEST(NextGenRenderPassesGpuTests, NextGenDebugOverlayVisualizesAllFiveModesWitho
     }
 
     feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, GiCellHashingAndDebugOverlayStayStableOnAxisAlignedBoundaryPlane)
+{
+    using GameEngine::Engine::Renderer::ComputeRadianceCellKey;
+    using GameEngine::Engine::Renderer::RadianceCellKey;
+
+    const glm::vec3 camPos(0.0f, 2.5f, -5.5f);
+    {
+        const RadianceCellKey kYPos = ComputeRadianceCellKey(glm::vec3(0.25f, 1e-4f, 0.25f), glm::vec3(0.0f, 1.0f, 0.0f), camPos, 0.25f);
+        const RadianceCellKey kYNeg = ComputeRadianceCellKey(glm::vec3(0.25f, -1e-4f, 0.25f), glm::vec3(0.0f, 1.0f, 0.0f), camPos, 0.25f);
+        EXPECT_EQ(kYPos.CellCoord, kYNeg.CellCoord);
+        EXPECT_EQ(kYPos.LoBits, kYNeg.LoBits);
+        EXPECT_EQ(kYPos.HiBits, kYNeg.HiBits);
+
+        const RadianceCellKey kXPos = ComputeRadianceCellKey(glm::vec3(1e-4f, 0.25f, 0.25f), glm::vec3(1.0f, 0.0f, 0.0f), camPos, 0.25f);
+        const RadianceCellKey kXNeg = ComputeRadianceCellKey(glm::vec3(-1e-4f, 0.25f, 0.25f), glm::vec3(1.0f, 0.0f, 0.0f), camPos, 0.25f);
+        EXPECT_EQ(kXPos.CellCoord, kXNeg.CellCoord);
+        EXPECT_EQ(kXPos.LoBits, kXNeg.LoBits);
+
+        const RadianceCellKey kZPos = ComputeRadianceCellKey(glm::vec3(0.25f, 0.25f, 1e-4f), glm::vec3(0.0f, 0.0f, 1.0f), camPos, 0.25f);
+        const RadianceCellKey kZNeg = ComputeRadianceCellKey(glm::vec3(0.25f, 0.25f, -1e-4f), glm::vec3(0.0f, 0.0f, 1.0f), camPos, 0.25f);
+        EXPECT_EQ(kZPos.CellCoord, kZNeg.CellCoord);
+        EXPECT_EQ(kZPos.LoBits, kZNeg.LoBits);
+        EXPECT_EQ(kZPos.HiBits, kZNeg.HiBits);
+
+        const RadianceCellKey kFarYPos = ComputeRadianceCellKey(glm::vec3(0.25f, 64.0f + 1e-4f, 0.25f), glm::vec3(0.0f, 1.0f, 0.0f), camPos, 0.25f);
+        const RadianceCellKey kFarYNeg = ComputeRadianceCellKey(glm::vec3(0.25f, 64.0f - 1e-4f, 0.25f), glm::vec3(0.0f, 1.0f, 0.0f), camPos, 0.25f);
+        EXPECT_EQ(kFarYPos.CellCoord, kFarYNeg.CellCoord);
+        EXPECT_EQ(kFarYPos.LoBits, kFarYNeg.LoBits);
+        EXPECT_EQ(kFarYPos.HiBits, kFarYNeg.HiBits);
+    }
+
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 16u;
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, glm::vec4(0.50f, 0.50f, 0.50f, 1.0f));
+    std::vector<glm::vec4> worldPos(size_t(kSize) * kSize);
+    std::vector<glm::vec4> normalRough(size_t(kSize) * kSize, glm::vec4(0.0f, 1.0f, 0.0f, 0.5f));
+    for (uint32_t y = 0u; y < kSize; ++y)
+    {
+        for (uint32_t x = 0u; x < kSize; ++x)
+        {
+            const float jitterY = ((x + y) & 1u) ? -2e-4f : 2e-4f;
+            worldPos[size_t(y) * kSize + x] = glm::vec4(0.25f, jitterY, 0.25f, 5.0f);
+        }
+    }
+
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.25f, 2.5f, -5.25f),
+        Mathematics::Vector3(0.25f, 0.0f, 0.25f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+    const Mathematics::Matrix4x4 invViewProj = Mathematics::Inverse(proj * view);
+    const glm::mat4 invVpGlm = invViewProj.GetGLM();
+    std::vector<float> depthBuf(size_t(kSize) * kSize, 0.0f);
+    for (uint32_t y = 0u; y < kSize; ++y)
+    {
+        for (uint32_t x = 0u; x < kSize; ++x)
+        {
+            const float targetY = ((x + y) & 1u) ? -1e-4f : 1e-4f;
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(kSize);
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(kSize);
+            const float ndcX = u * 2.0f - 1.0f;
+            const float ndcY = (1.0f - v) * 2.0f - 1.0f;
+            const glm::vec4 base = invVpGlm * glm::vec4(ndcX, ndcY, 0.0f, 1.0f);
+            const glm::vec4 col2 = invVpGlm * glm::vec4(0.0f, 0.0f, 1.0f, 0.0f);
+            const float denom = col2.y - targetY * col2.w;
+            depthBuf[size_t(y) * kSize + x] =
+                (std::abs(denom) > 1e-6f) ? std::clamp((targetY * base.w - base.y) / denom, 0.005f, 0.995f) : 0.05f;
+        }
+    }
+
+    NextGenDebugOverlayFeature feature;
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    // 1. Legacy WorldPosDepth fallback path
+    frame.BeginFrame(1u);
+    NextGenDebugOverlayInputs inFallback{};
+    inFallback.SceneColor = UploadRgba16fTexture(frame, *device, "GiPlaneSceneFallback", kSize, kSize, sceneColor);
+    inFallback.WorldPosDepth = UploadRgba16fTexture(frame, *device, "GiPlanePos", kSize, kSize, worldPos);
+    inFallback.WorldNormalRoughness = UploadRgba16fTexture(frame, *device, "GiPlaneNormFallback", kSize, kSize, normalRough);
+    inFallback.Width = kSize;
+    inFallback.Height = kSize;
+    inFallback.Mode = Passes::NextGenDebugView::GiCacheCells;
+
+    const auto outFallbackRg = feature.DeclarePass(frame, *device, inFallback);
+    ASSERT_TRUE(feature.IsReady());
+    ASSERT_TRUE(outFallbackRg.IsValid());
+    auto ticketFallback = RequestTextureReadbackRG(device.get(), frame, outFallbackRg, "GiPlaneFallbackReadback");
+    ASSERT_NE(ticketFallback, nullptr);
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rbFallback{};
+    ASSERT_TRUE(ticketFallback->TryGet(rbFallback));
+    const auto fallbackPixels = UnpackRgba16fReadback(rbFallback);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(fallbackPixels, "GiCellBoundaryPlaneFallback"));
+    {
+        const glm::vec4 pxEven = fallbackPixels[8u * kSize + 7u];
+        const glm::vec4 pxOdd = fallbackPixels[8u * kSize + 8u];
+        EXPECT_NEAR(pxEven.r, pxOdd.r, 1e-3f) << "Fallback boundary jitter across y=0 must not flip GI cell color";
+        EXPECT_NEAR(pxEven.g, pxOdd.g, 1e-3f) << "Fallback boundary jitter across y=0 must not flip GI cell color";
+        EXPECT_NEAR(pxEven.b, pxOdd.b, 1e-3f) << "Fallback boundary jitter across y=0 must not flip GI cell color";
+        EXPECT_GT(pxEven.r + pxEven.g + pxEven.b, 0.85f)
+            << "Cell interior on y=0 plane must not be darkened by normal-axis border check";
+    }
+
+    // 2. Live R32_FLOAT Depth reconstruction path (no WorldPosDepth input)
+    frame.BeginFrame(2u);
+    NextGenDebugOverlayInputs inDepth{};
+    inDepth.SceneColor = UploadRgba16fTexture(frame, *device, "GiPlaneSceneDepth", kSize, kSize, sceneColor);
+    inDepth.Depth = UploadR32fTexture(frame, *device, "GiPlaneDepth", kSize, kSize, depthBuf);
+    inDepth.WorldNormalRoughness = UploadRgba16fTexture(frame, *device, "GiPlaneNormDepth", kSize, kSize, normalRough);
+    inDepth.InvViewProj = invViewProj;
+    inDepth.CameraPosRel = Mathematics::Vector3(0.25f, 2.5f, -5.25f);
+    inDepth.Width = kSize;
+    inDepth.Height = kSize;
+    inDepth.Mode = Passes::NextGenDebugView::GiCacheCells;
+
+    const auto outDepthRg = feature.DeclarePass(frame, *device, inDepth);
+    ASSERT_TRUE(outDepthRg.IsValid());
+    auto ticketDepth = RequestTextureReadbackRG(device.get(), frame, outDepthRg, "GiPlaneDepthReadback");
+    ASSERT_NE(ticketDepth, nullptr);
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rbDepth{};
+    ASSERT_TRUE(ticketDepth->TryGet(rbDepth));
+    const auto depthPixels = UnpackRgba16fReadback(rbDepth);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(depthPixels, "GiCellBoundaryPlaneDepth"));
+    {
+        const glm::vec4 pxEven = depthPixels[8u * kSize + 7u];
+        const glm::vec4 pxOdd = depthPixels[8u * kSize + 8u];
+        EXPECT_NEAR(pxEven.r, pxOdd.r, 1e-3f) << "R32_FLOAT depth reconstruction jitter across y=0 must not flip GI cell color";
+        EXPECT_NEAR(pxEven.g, pxOdd.g, 1e-3f) << "R32_FLOAT depth reconstruction jitter across y=0 must not flip GI cell color";
+        EXPECT_NEAR(pxEven.b, pxOdd.b, 1e-3f) << "R32_FLOAT depth reconstruction jitter across y=0 must not flip GI cell color";
+        EXPECT_GT(pxEven.r + pxEven.g + pxEven.b, 0.85f)
+            << "Depth-reconstructed cell interior on y=0 plane must not be darkened by normal-axis border check";
+    }
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
+TEST(NextGenRenderPassesGpuTests, DepthOnlyReconstructionMatchesWorldPosPathForWrcAndComposite)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t kSize = 32u;
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 1.5f, -4.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+    const Mathematics::Matrix4x4 invViewProj = Mathematics::Inverse(viewProj);
+
+    std::vector<float> depth(size_t(kSize) * kSize, 0.0f);
+    const glm::vec4 skyColor(0.11f, 0.22f, 0.33f, 1.0f);
+    const glm::vec4 geomColor(0.40f, 0.40f, 0.40f, 1.0f);
+    std::vector<glm::vec4> sceneColor(size_t(kSize) * kSize, skyColor);
+    std::vector<glm::vec4> directLight(size_t(kSize) * kSize, glm::vec4(0.0f));
+    for (uint32_t y = 8u; y < kSize; ++y)
+    {
+        for (uint32_t x = 0u; x < kSize; ++x)
+        {
+            depth[size_t(y) * kSize + x] = 0.04f;
+            sceneColor[size_t(y) * kSize + x] = geomColor;
+            directLight[size_t(y) * kSize + x] = glm::vec4(1.6f, 1.2f, 0.8f, 1.0f);
+        }
+    }
+
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 2 * 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+    WorldPosReconstructFeature reconstructFeature;
+    WorldRadianceCacheFeature wrcFeature;
+
+    frame.BeginFrame(1u);
+    const auto depthRg = UploadR32fTexture(frame, *device, "WrcDepthOnly", kSize, kSize, depth);
+    const auto sceneRg = UploadRgba16fTexture(frame, *device, "WrcSceneOnly", kSize, kSize, sceneColor);
+    const auto directRg = UploadRgba16fTexture(frame, *device, "WrcDirectOnly", kSize, kSize, directLight);
+
+    WorldPosReconstructInputs reconIn{};
+    reconIn.Depth = depthRg;
+    reconIn.SceneColor = sceneRg;
+    reconIn.InvViewProj = invViewProj;
+    reconIn.InvView = Mathematics::Inverse(view);
+    reconIn.CameraPosRel = Mathematics::Vector3(0.0f, 1.5f, -4.0f);
+    reconIn.Width = kSize;
+    reconIn.Height = kSize;
+    reconIn.WriteWorldPosDepth = false;
+
+    const WorldPosReconstructOutputs reconOut = reconstructFeature.DeclareReconstructPasses(frame, *device, reconIn);
+    ASSERT_TRUE(reconstructFeature.IsReady());
+    EXPECT_FALSE(reconOut.WorldPosDepth.IsValid())
+        << "WriteWorldPosDepth = false must skip publishing full-res View.WorldPosDepth";
+    ASSERT_TRUE(reconOut.WorldNormalRoughness.IsValid());
+    ASSERT_TRUE(reconOut.AlbedoMetallic.IsValid());
+
+    WorldRadianceCacheSettings wrcSettings{};
+    wrcSettings.Enabled = true;
+    wrcSettings.MaxHashCells = 4096u;
+    wrcSettings.BaseCellSize = 0.5f;
+    wrcSettings.TileSize = 8u;
+    wrcSettings.RaysPerProbe = 32u;
+    wrcSettings.MaxTraceDistance = 4.0f;
+    wrcSettings.SkyRadiance = glm::vec3(0.15f, 0.25f, 0.40f);
+    wrcSettings.CameraPos = glm::vec3(0.0f, 1.5f, -4.0f);
+    wrcSettings.ViewProj = viewProj.GetGLM();
+    wrcSettings.InvViewProj = invViewProj.GetGLM();
+    wrcSettings.EnableScreenSpaceTrace = true;
+    wrcSettings.ResetCache = true;
+    wrcSettings.FrameIndex = 1u;
+
+    WorldRadianceCacheInputs wrcIn{};
+    wrcIn.Depth = depthRg;
+    wrcIn.WorldNormal = reconOut.WorldNormalRoughness;
+    wrcIn.AlbedoMetallic = reconOut.AlbedoMetallic;
+    wrcIn.DirectLight = directRg;
+    wrcIn.SceneColor = sceneRg;
+    wrcIn.Width = kSize;
+    wrcIn.Height = kSize;
+
+    const WorldRadianceCacheOutputs wrcOut = wrcFeature.DeclarePasses(frame, *device, wrcIn, wrcSettings);
+    ASSERT_TRUE(wrcFeature.IsReady());
+    ASSERT_TRUE(wrcOut.IndirectLight.IsValid());
+
+    const auto compRg = reconstructFeature.DeclareCompositePass(
+        frame, *device, sceneRg, wrcOut.IndirectLight, depthRg, kSize, kSize, 1.0f, 1.0f, {}, true);
+    ASSERT_TRUE(compRg.IsValid());
+
+    auto ticketWrc = RequestTextureReadbackRG(device.get(), frame, wrcOut.IndirectLight, "WrcDepthIndirectReadback");
+    auto ticketComp = RequestTextureReadbackRG(device.get(), frame, compRg, "WrcDepthCompositeReadback");
+    ASSERT_NE(ticketWrc, nullptr);
+    ASSERT_NE(ticketComp, nullptr);
+
+    frame.Execute();
+    OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+    device->WaitForIdle();
+
+    ViewReadbackResult rbWrc{}, rbComp{};
+    ASSERT_TRUE(ticketWrc->TryGet(rbWrc));
+    ASSERT_TRUE(ticketComp->TryGet(rbComp));
+    const auto wrcPixels = UnpackRgba16fReadback(rbWrc);
+    const auto compPixels = UnpackRgba16fReadback(rbComp);
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(wrcPixels, "WrcDepthOnlyIndirect"));
+    ASSERT_NO_FATAL_FAILURE(ExpectAllFinite(compPixels, "WrcDepthOnlyComposite"));
+
+    const glm::vec4 skyPixel = compPixels[2u * kSize + 16u];
+    EXPECT_NEAR(skyPixel.r, skyColor.r, 1e-3f) << "Depth-masked composite must keep sky unmodified";
+    EXPECT_NEAR(skyPixel.g, skyColor.g, 1e-3f);
+    EXPECT_NEAR(skyPixel.b, skyColor.b, 1e-3f);
+
+    const glm::vec4 geomIndirect = wrcPixels[20u * kSize + 16u];
+    EXPECT_GT(std::max({geomIndirect.r, geomIndirect.g, geomIndirect.b}), 0.01f)
+        << "Depth-reconstructed WRC must produce positive finite indirect irradiance";
+
+    wrcFeature.OnDeviceRebuilt(nullptr);
+    reconstructFeature.OnDeviceRebuilt(nullptr);
     device->Shutdown();
 }

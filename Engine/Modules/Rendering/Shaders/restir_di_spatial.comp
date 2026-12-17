@@ -1,5 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : enable
 
+#include "Includes/world_pos_depth.glsl"
 #include "Includes/restir_di_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -24,6 +26,11 @@ layout(std430, set = 0, binding = 5) buffer OutReservoirBuffer
     RestirReservoir reservoirs[];
 } uOutReservoirs;
 
+layout(set = 0, binding = 6, std140) uniform WorldPosUnprojBlock
+{
+    WorldPosDepthUnprojData unproj;
+} uWorldPosUnproj;
+
 layout(push_constant) uniform RestirSpatialPC
 {
     uint width;
@@ -43,7 +50,10 @@ void main()
         return;
 
     const uint pixelIdx = uint(pixel.y) * pc.width + uint(pixel.x);
-    const vec4 curWD = texelFetch(uWorldPosDepth, pixel, 0);
+    const bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    const vec4 curWD = GE_FetchWorldPosDepth(
+        uWorldPosDepth, pixel, uvec2(pc.width, pc.height),
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
     const vec4 curNR = texelFetch(uNormalRoughness, pixel, 0);
     const vec4 curAM = texelFetch(uAlbedoMetallic, pixel, 0);
     const uint lightCount = uLights.header.x;
@@ -91,7 +101,9 @@ void main()
         if (nPix.x < 0 || nPix.y < 0 || nPix.x >= int(pc.width) || nPix.y >= int(pc.height))
             continue;
 
-        const vec4 nWD = texelFetch(uWorldPosDepth, nPix, 0);
+        const vec4 nWD = GE_FetchWorldPosDepth(
+            uWorldPosDepth, nPix, uvec2(pc.width, pc.height),
+            uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         const vec4 nNR = texelFetch(uNormalRoughness, nPix, 0);
         if (!GE_RestirSurfaceCompatible(curPos, curN, curWD.w, nWD, nNR))
             continue;
@@ -131,7 +143,9 @@ void main()
     for (uint j = 0u; j < acceptedCount; ++j)
     {
         const ivec2 cPix = acceptedCoords[j];
-        const vec4 cWD = texelFetch(uWorldPosDepth, cPix, 0);
+        const vec4 cWD = GE_FetchWorldPosDepth(
+            uWorldPosDepth, cPix, uvec2(pc.width, pc.height),
+            uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
         const vec4 cNR = texelFetch(uNormalRoughness, cPix, 0);
         const vec4 cAM = texelFetch(uAlbedoMetallic, cPix, 0);
         const float cNLen = length(cNR.xyz);

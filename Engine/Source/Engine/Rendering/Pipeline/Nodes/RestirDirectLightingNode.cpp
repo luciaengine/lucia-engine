@@ -2,10 +2,13 @@
 
 #include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RestirDirectLightingFeature.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
@@ -27,6 +30,8 @@ bool RestirDirectLightingNode::Initialize(std::string nodeId, std::string nodeJs
         const nlohmann::json j = nlohmann::json::parse(nodeJson);
         if (j.contains("passthrough") && j["passthrough"].is_string())
             m_PassthroughKey = j["passthrough"].get<std::string>();
+        if (j.contains("depth") && j["depth"].is_string())
+            m_DepthKey = j["depth"].get<std::string>();
         if (j.contains("worldPos") && j["worldPos"].is_string())
             m_WorldPosKey = j["worldPos"].get<std::string>();
         if (j.contains("normalRoughness") && j["normalRoughness"].is_string())
@@ -95,12 +100,15 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    RenderGraph::RGTexture depthTex = m_DepthKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthKey);
+    if (!depthTex.IsValid() && m_DepthKey == Names::View::DepthResolved)
+        depthTex = d.ViewDepthResolved;
     const RenderGraph::RGTexture worldPos = d.ResolveTexture(m_WorldPosKey);
     const RenderGraph::RGTexture normalRoughness = d.ResolveTexture(m_NormalRoughnessKey);
     const RenderGraph::RGTexture albedoMetallic = d.ResolveTexture(m_AlbedoMetallicKey);
     const PipelineBufferBindingRG lightBuf = d.ResolveBuffer(m_LightBufferKey);
     IDevice* device = d.Services.GetDevice();
-    if (!device || !worldPos.IsValid() || !normalRoughness.IsValid() || !albedoMetallic.IsValid() ||
+    if (!device || (!depthTex.IsValid() && !worldPos.IsValid()) || !normalRoughness.IsValid() || !albedoMetallic.IsValid() ||
         !lightBuf.Graph.IsValid() || lightBuf.Size == 0u || d.RenderWidth == 0u || d.RenderHeight == 0u)
     {
         stitchPassthrough();
@@ -108,6 +116,7 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
     }
 
     RestirDiInputs inputs{};
+    inputs.Depth = depthTex;
     inputs.WorldPosDepth = worldPos;
     inputs.NormalRoughness = normalRoughness;
     inputs.AlbedoMetallic = albedoMetallic;
@@ -127,7 +136,16 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
     settings.EnableVisibility = inputs.ShadowVisibilityMask.IsValid();
     settings.FrameIndex = static_cast<uint32_t>(d.Frame.FrameIndex());
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
+    {
         settings.ViewProj = cam->viewProjRel.GetGLM();
+        settings.InvViewProj = Mathematics::Inverse(cam->viewProjRel).GetGLM();
+        settings.PrevInvViewProj = settings.InvViewProj;
+        const Mathematics::Vector3 camRel = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        settings.CameraPosRel = glm::vec3(camRel.x, camRel.y, camRel.z);
+        settings.PrevCameraPosRel = settings.CameraPosRel;
+    }
 
     const TlasSlotHandle tlasSlot = d.Services.GetRTShadowTlasSlot();
     if (tlasSlot.IsValid() && device->GetCapabilities().supportsRayQuery)
@@ -166,9 +184,10 @@ void RestirDirectLightingNode::DeclareForView(ViewDeclare& d)
                 addWeight = std::clamp(scale, 1.0e-6f, 1.0e4f);
             }
             auto& compositeFeature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
+            const RenderGraph::RGTexture maskTex = depthTex.IsValid() ? depthTex : worldPos;
             const RenderGraph::RGTexture composited = compositeFeature.DeclareCompositePass(
-                d.Frame, *device, passthrough, out.DirectLighting, worldPos, d.RenderWidth, d.RenderHeight, 1.0f,
-                addWeight, explicitOut);
+                d.Frame, *device, passthrough, out.DirectLighting, maskTex, d.RenderWidth, d.RenderHeight, 1.0f,
+                addWeight, explicitOut, depthTex.IsValid());
             if (composited.IsValid())
                 published = composited;
             if (d.IsPreExposed(passthrough))

@@ -74,6 +74,7 @@ void WorldPosReconstructNode::DeclareForView(ViewDeclare& d)
     inputs.SpecularWeight = d.ResolveTexture(Names::View::SSRSpecularWeightWritten);
     inputs.Width = d.RenderWidth;
     inputs.Height = d.RenderHeight;
+    inputs.WriteWorldPosDepth = !m_WorldPosOutKey.empty();
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
         inputs.InvViewProj = Mathematics::Inverse(cam->viewProjRel);
@@ -83,13 +84,14 @@ void WorldPosReconstructNode::DeclareForView(ViewDeclare& d)
             : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
     }
 
-    const RenderGraph::RGTexture explicitWorldPos = d.ResolveTexture(m_WorldPosOutKey);
+    const RenderGraph::RGTexture explicitWorldPos =
+        m_WorldPosOutKey.empty() ? RenderGraph::RGTexture{} : d.ResolveTexture(m_WorldPosOutKey);
     const RenderGraph::RGTexture explicitNormal = d.ResolveTexture(m_NormalOutKey);
     const RenderGraph::RGTexture explicitAlbedo = d.ResolveTexture(m_AlbedoOutKey);
     auto& feature = d.Services.EnsureFeature<WorldPosReconstructFeature>();
     const WorldPosReconstructOutputs out =
         feature.DeclareReconstructPasses(d.Frame, *device, inputs, explicitWorldPos, explicitNormal, explicitAlbedo);
-    if (out.WorldPosDepth.IsValid())
+    if (!m_WorldPosOutKey.empty() && out.WorldPosDepth.IsValid())
         d.PublishTexture(m_WorldPosOutKey, out.WorldPosDepth);
     if (out.WorldNormalRoughness.IsValid())
         d.PublishTexture(m_NormalOutKey, out.WorldNormalRoughness);

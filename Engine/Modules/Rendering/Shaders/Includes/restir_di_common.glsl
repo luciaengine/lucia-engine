@@ -1,6 +1,8 @@
 #ifndef GE_RESTIR_DI_COMMON_GLSL
 #define GE_RESTIR_DI_COMMON_GLSL
 
+#include "Includes/world_pos_depth.glsl"
+
 const uint kRestirInvalidLight = 0xFFFFFFFFu;
 
 struct RestirLight
@@ -142,7 +144,10 @@ float GE_RestirTraceScreenShadow(
     vec3 lightPos,
     float maxDist,
     float thickness,
-    uint steps)
+    uint steps,
+    mat4 invViewProj,
+    vec3 cameraPos,
+    bool useDepth)
 {
     const vec3 toLight = lightPos - origin;
     const float lightDist = length(toLight);
@@ -172,7 +177,7 @@ float GE_RestirTraceScreenShadow(
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)
             continue;
 
-        const vec4 surfPos = texture(worldPosDepthTex, uv);
+        const vec4 surfPos = GE_SampleWorldPosDepthUV(worldPosDepthTex, uv, invViewProj, cameraPos, useDepth);
         if (surfPos.w > 0.0 && length(surfPos.xyz - marchPos) < safeThick)
         {
             const float proj = dot(surfPos.xyz - origin, dir);

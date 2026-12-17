@@ -3,7 +3,9 @@
 #include "Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
@@ -63,12 +65,23 @@ void NextGenDebugOverlayNode::DeclareForView(ViewDeclare& d)
     NextGenDebugOverlayInputs inputs{};
     inputs.SceneColor = sceneColor;
     inputs.VrsRateImage = d.ResolveTexture(Names::View::VRSRateImage);
+    inputs.Depth = d.ResolveTexture(Names::View::DepthResolved);
+    if (!inputs.Depth.IsValid())
+        inputs.Depth = d.ViewDepthResolved;
     inputs.WorldPosDepth = d.ResolveTexture(Names::View::WorldPosDepth);
+    inputs.WorldNormalRoughness = d.ResolveTexture(Names::View::WorldNormalRoughness);
     inputs.ReactiveMask = d.ResolveTexture(Names::View::ReactiveMask);
     inputs.RestirDirect = d.ResolveTexture("HDRRestirDirect");
     const PipelineBufferBindingRG clodVis = d.ResolveBuffer("ClusterLODVisBuffer");
     inputs.ClusterLodVisBuffer = clodVis.Graph;
     inputs.ClusterLodVisBufferBytes = clodVis.Size;
+    if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
+    {
+        inputs.InvViewProj = Mathematics::Inverse(cam->viewProjRel);
+        inputs.CameraPosRel = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+    }
     inputs.Width = d.RenderWidth;
     inputs.Height = d.RenderHeight;
     inputs.Mode = mode;

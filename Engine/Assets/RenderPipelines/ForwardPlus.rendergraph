@@ -344,7 +344,7 @@
       "id": "WorldPosReconstruct",
       "depth": "View.DepthResolved",
       "sceneColor": "SceneColorOIT",
-      "worldPosOut": "View.WorldPosDepth",
+      "worldPosOut": "",
       "normalOut": "View.WorldNormalRoughness",
       "albedoMetallicOut": "View.AlbedoMetallic",
       "type": "WorldPosReconstruct"
@@ -354,7 +354,6 @@
       "id": "VisBufferDecal",
       "input": "HDRSSSR",
       "depth": "View.DepthResolved",
-      "worldPos": "View.WorldPosDepth",
       "normalRoughness": "View.WorldNormalRoughness",
       "output": "HDRVisDecal",
       "type": "VisBufferDecal"
@@ -363,7 +362,7 @@
       "enabled": true,
       "id": "RestirDirectLighting",
       "passthrough": "HDRVisDecal",
-      "worldPos": "View.WorldPosDepth",
+      "depth": "View.DepthResolved",
       "normalRoughness": "View.WorldNormalRoughness",
       "albedoMetallic": "View.AlbedoMetallic",
       "lightBuffer": "LightBuffer",
@@ -373,7 +372,7 @@
     {
       "enabled": true,
       "id": "WorldRadianceCache",
-      "worldPos": "View.WorldPosDepth",
+      "depth": "View.DepthResolved",
       "worldNormal": "View.WorldNormalRoughness",
       "albedoMetallic": "View.AlbedoMetallic",
       "directLight": "HDRRestirDirect",
@@ -385,7 +384,7 @@
     {
       "enabled": true,
       "id": "RestirSpecularGI",
-      "worldPos": "View.WorldPosDepth",
+      "depth": "View.DepthResolved",
       "normalRoughness": "View.WorldNormalRoughness",
       "albedoMetallic": "View.AlbedoMetallic",
       "sceneColor": "HDRWorldRadiance",
@@ -396,7 +395,7 @@
       "enabled": true,
       "id": "SpatiotemporalDenoiser",
       "input": "HDRSpecularGI",
-      "worldPos": "View.WorldPosDepth",
+      "depth": "View.DepthResolved",
       "normalRoughness": "View.WorldNormalRoughness",
       "output": "HDRDenoised",
       "type": "SpatiotemporalDenoiser"

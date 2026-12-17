@@ -55,7 +55,10 @@ uvec2 GE_GiComputeKey(vec3 worldPos, vec3 worldNormal, vec3 cameraPos, float bas
     float safeBase = max(baseCellSize, 1e-4);
     uint lod = GE_GiComputeLod(worldPos, cameraPos, safeBase);
     float cellSize = safeBase * float(1u << lod);
-    ivec3 cellCoord = ivec3(floor(worldPos / cellSize));
+    float nLenSq = dot(worldNormal, worldNormal);
+    vec3 biasNormal = (nLenSq > 1e-6) ? (worldNormal * inversesqrt(nLenSq)) : vec3(0.0);
+    vec3 biasedPos = worldPos + biasNormal * (0.05 * cellSize);
+    ivec3 cellCoord = ivec3(floor(biasedPos / cellSize));
 
     float ax = abs(worldNormal.x);
     float ay = abs(worldNormal.y);
