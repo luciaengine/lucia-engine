@@ -1,3 +1,4 @@
+// Adapted from Open Engine #101 (MIT, see THIRD_PARTY_NOTICES.md).
 // The fixture of the far form's device suites and the scene pieces that both of their files use: the lit quad's
 // view, the far frame's setup and kept frames, and the crown's shadows.
 #pragma once
@@ -953,7 +954,7 @@ struct FarFrames
     uint32 NarrowedCascades = 0u;
     // After the last frame, when the run reads the cascades: each cascade's light view-projection and the depths of
     // every cascade layer, layer after layer.
-    Mathematics::Matrix4x4 CascadeLightVP[kMaxShadowCascades]{};
+    Mathematics::Matrix4x4 CascadeLightVP[kMaxShadowCascades]; // no {}: GCC 16 refuses FarFrames{} with one
     Vector<float> LastCascades;
     // For each kept frame: the cascades that the cascade cache evaluated and rendered, and a hash of the light
     // view-projections.

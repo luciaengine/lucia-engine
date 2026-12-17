@@ -1,3 +1,4 @@
+// Adapted from Open Engine #101 (MIT, see THIRD_PARTY_NOTICES.md).
 // AudioAsset PCM decode bounds memory by a byte cap, releases spare capacity,
 // and derives decoded duration from actual frames.
 
@@ -391,7 +392,7 @@ TEST(AudioDecodeBound, AutoFallsBackToStreamWhenDecodedPcmExceedsCap)
     constexpr std::size_t kLoweredPcmCapBytes = 18u * 1024u;
     const GameEngine::ScopedMaxDecodedPcmBytesForTesting capScope(kLoweredPcmCapBytes);
 
-    for (const std::uint64_t declaredFrames : {0ull, static_cast<std::uint64_t>(kNonPowerOfTwoFrames)})
+    for (const std::uint64_t declaredFrames : {std::uint64_t{0}, static_cast<std::uint64_t>(kNonPowerOfTwoFrames)})
     {
         SCOPED_TRACE(declaredFrames);
         AudioAsset asset(GUID::Generate(), "over-cap-auto.flac");
