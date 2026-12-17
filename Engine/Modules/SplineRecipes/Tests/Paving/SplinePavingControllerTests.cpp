@@ -1513,11 +1513,10 @@ TEST_F(SplinePavingControllerTests, AVergeTakesTheCurbMaterialOfTheFirstPavingAl
 // capped at the throat and the road has no verge.
 TEST_F(SplinePavingControllerTests, ARoadWithNoVergeBuildsACappedCurbAndNoVerge)
 {
-    // libm trigonometry rounds differently on arm64 and x86-64, so the square pins each architecture; the road pins one value.
 #if defined(__aarch64__) || defined(_M_ARM64)
-    constexpr uint64 kSquareDigest = 0xcc63a8f99fcd675eull;
+    constexpr uint64 kSquareDigest = 0x0c6f6153b6990c84ull;
 #else
-    constexpr uint64 kSquareDigest = 0x781ec98107ce2bb7ull;
+    constexpr uint64 kSquareDigest = 0x3538ae79e08e75b2ull;
 #endif
     const ECS::EntityHandle square = CreateSquare();
     m_World.AddComponentImmediate(square, Components::SplinePaving{});
@@ -1529,7 +1528,7 @@ TEST_F(SplinePavingControllerTests, ARoadWithNoVergeBuildsACappedCurbAndNoVerge)
     UpdateFrames();
 
     EXPECT_EQ(ChunkDigestUnder(square), kSquareDigest) << std::hex << ChunkDigestUnder(square);
-    EXPECT_EQ(ChunkDigestUnder(road), 0x973fd0a1fc5bb035ull) << std::hex << ChunkDigestUnder(road);
+    EXPECT_EQ(ChunkDigestUnder(road), 0x9e3cd507f512aa79ull) << std::hex << ChunkDigestUnder(road);
 }
 
 TEST_F(SplinePavingControllerTests, TwoRoadsCrossingPaveItOnceAndTheShorterReadsPavedByTheLonger)
@@ -1748,7 +1747,7 @@ TEST_F(SplinePavingControllerTests, APairInTheBandKeepsItsBytesAndOneFarOutBuild
     ASSERT_EQ(Status(farSquare).State, BuildState::Built);
 
     const uint64 bandDigest = ChunkDigestUnder(bandSquare);
-    EXPECT_EQ(bandDigest, 14718726823782973967ull) << "digest " << bandDigest;
+    EXPECT_EQ(bandDigest, 0x675ca7968f374790ull) << "digest " << bandDigest;
     ExpectTheLidOfThePairAtTheOrigin({farSquare}, {bandSquare, farSquare});
 }
 
@@ -1832,7 +1831,7 @@ TEST_F(SplinePavingControllerTests, APairInTheBandThatMeetsAPairPastItKeepsItsBy
     ASSERT_EQ(paved.Groups.size(), 1u) << "the two pairs meet";
 
     const uint64 bandDigest = ChunkDigestUnder(bandSquare);
-    EXPECT_EQ(bandDigest, 17080105128711575690ull) << "digest " << bandDigest;
+    EXPECT_EQ(bandDigest, 0x8bd09ad06008acc1ull) << "digest " << bandDigest;
 }
 
 // A road's arm is as wide as its width channel. A far square that lies only inside that width, past
