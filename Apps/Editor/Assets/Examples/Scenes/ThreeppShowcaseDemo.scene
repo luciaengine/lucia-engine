@@ -8,7 +8,6 @@ HierarchyOrder.order = 10
 Name.value = "Key Directional Light"
 Light.enabled = true
 Light.type = 0
-Light.color = (1, 0.96, 0.9)
 Light.intensity = 70000
 Light.intensityUnit = Lux
 Light.castsLight = true
@@ -16,7 +15,6 @@ Light.castsShadows = true
 Light.cascadeCount = 4
 Light.shadowResolutionTier = 0
 Transform.position = (0, 20, 0)
-Transform.rotation = (0.3037, 0.3576, -0.1242, 0.8744)
 Transform.scale = (1, 1, 1)
 
 [entity id="sky"]
