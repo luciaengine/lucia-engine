@@ -45,6 +45,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/TemporalDenoisedUpscaler.h"
+#if defined(RENDERING_HAS_VULKAN)
+#include "VulkanDevice/VulkanDevice.h"
+#endif
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Passes/TemporalAAOptions.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -52936,12 +52939,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceBakesVertexModifierDeformatio
     device->Shutdown();
 }
 
-TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWhenAvailableAndFallsBackToTsr)
+static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failingEncoder)
 {
     namespace fs = std::filesystem;
     using namespace GameEngine::Engine::Renderer;
 
-    auto device = CreateRayQueryDevice();
     if (!device || !device->GetCapabilities().supportsRayQuery)
         GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
     const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
@@ -53234,7 +53236,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
             }
         }
 
-        // Sub-case B: GE_METAL_DISABLE_METALFX=1 forces clean fallback to TSR.
+        // The injected Vulkan encoder ignores Metal environment settings.
+        if (!failingEncoder)
         {
             const GameEngine::TestSupport::ScopedEnvVar disableFx("GE_METAL_DISABLE_METALFX", "1");
             std::vector<std::string> passNames;
@@ -53250,3 +53253,72 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
     }
     device->Shutdown();
 }
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWhenAvailableAndFallsBackToTsr)
+{
+    CheckPathTracingUpscale(CreateRayQueryDevice(), false);
+}
+
+#if defined(RENDERING_HAS_VULKAN)
+namespace
+{
+template <typename Interface, typename Desc, typename Frame>
+class RejectedPathTracingUpscaler final : public Interface
+{
+  public:
+    RejectedPathTracingUpscaler(const Desc& desc, unsigned& calls) : m_Desc(desc), m_Calls(calls) {}
+    const Desc& GetDesc() const override { return m_Desc; }
+    bool Encode(CommandList&, const Frame& frame) override
+    {
+        ++m_Calls;
+        EXPECT_TRUE(frame.Reset);
+        return false;
+    }
+
+  private:
+    Desc m_Desc;
+    unsigned& m_Calls;
+};
+
+class RejectingPathTracingDevice final : public VulkanDevice
+{
+  public:
+    bool Denoised = false;
+    std::shared_ptr<unsigned> Calls = std::make_shared<unsigned>(0);
+    std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override
+    {
+        return std::make_unique<RejectedPathTracingUpscaler<ITemporalUpscaler, TemporalUpscalerDesc,
+                                                           TemporalUpscalerFrame>>(desc, *Calls);
+    }
+
+    std::unique_ptr<ITemporalDenoisedUpscaler> CreateTemporalDenoisedUpscaler(
+        const TemporalDenoisedUpscalerDesc& desc) override
+    {
+        if (!Denoised)
+            return nullptr;
+        return std::make_unique<RejectedPathTracingUpscaler<ITemporalDenoisedUpscaler,
+                                                           TemporalDenoisedUpscalerDesc,
+                                                           TemporalDenoisedUpscalerFrame>>(desc, *Calls);
+    }
+};
+} // namespace
+
+TEST(RenderPipelineDeclareTests, PathTracingFailedEncodeRestoresFullResolutionAndResetsHistory)
+{
+    for (bool denoised : {false, true})
+    {
+        SCOPED_TRACE(denoised);
+        auto device = std::make_unique<RejectingPathTracingDevice>();
+        device->Denoised = denoised;
+        DeviceDesc desc{};
+        desc.enableSwapchain = false;
+        desc.enableDebugLayer = false;
+        desc.enableDynamicRendering = true;
+        if (!device->Initialize(desc) || !device->GetCapabilities().supportsRayQuery)
+            GTEST_SKIP() << "requires Vulkan ray queries";
+        const auto calls = device->Calls;
+        CheckPathTracingUpscale(std::move(device), true);
+        EXPECT_GE(*calls, 3u);
+    }
+}
+#endif
