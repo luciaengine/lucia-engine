@@ -696,20 +696,47 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePassesWithViewHistory(
 
     const bool useDepth = inputs.Depth.IsValid();
     const RenderGraph::RGTexture curDepthSrc = useDepth ? inputs.Depth : inputs.WorldPosDepth;
+    const RenderGraph::RGTexture curNormSrc = inputs.NormalRoughness;
+    const RenderGraph::RGResourceDesc& curDepthDesc = frame.Graph().ResourceDesc(curDepthSrc.Id);
+    const RenderGraph::RGResourceDesc& curNormDesc = frame.Graph().ResourceDesc(curNormSrc.Id);
+
+    const uint32_t resolvedDepthFormat =
+        (curDepthDesc.Format != 0u)
+            ? curDepthDesc.Format
+            : static_cast<uint32_t>(useDepth ? TextureFormat::R32_FLOAT : TextureFormat::R16G16B16A16_FLOAT);
+    const uint32_t resolvedNormFormat =
+        (curNormDesc.Format != 0u) ? curNormDesc.Format : static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    const uint32_t depthSamples = std::max(1u, curDepthDesc.SampleCount);
+    const uint32_t normSamples = std::max(1u, curNormDesc.SampleCount);
+    const bool depthHistIsDepth = IsDepthFormat(static_cast<TextureFormat>(resolvedDepthFormat));
+    const bool normHistIsDepth = IsDepthFormat(static_cast<TextureFormat>(resolvedNormFormat));
+    const bool canCopyHistory =
+        (depthSamples == 1u) && (normSamples == 1u) && (!depthHistIsDepth || !normHistIsDepth);
+
     TextureDesc depthHistDesc{};
-    depthHistDesc.width = width;
-    depthHistDesc.height = height;
+    depthHistDesc.width = (curDepthDesc.Width > 0u) ? curDepthDesc.Width : width;
+    depthHistDesc.height = (curDepthDesc.Height > 0u) ? curDepthDesc.Height : height;
     depthHistDesc.mipLevels = 1u;
     depthHistDesc.arrayLayers = 1u;
     depthHistDesc.sampleCount = 1u;
-    depthHistDesc.format = static_cast<uint32_t>(
-        useDepth ? TextureFormat::R32_FLOAT : TextureFormat::R16G16B16A16_FLOAT);
+    depthHistDesc.format = resolvedDepthFormat;
+    depthHistDesc.sampledInGeneralLayout = curDepthDesc.SampledInGeneralLayout;
     depthHistDesc.usage = static_cast<uint32_t>(
-        TextureUsage::ShaderResource | TextureUsage::TransferDst | TextureUsage::TransferSrc);
+        TextureUsage::ShaderResource | TextureUsage::TransferDst | TextureUsage::TransferSrc |
+        (depthHistIsDepth ? TextureUsage::DepthStencil : TextureUsage::None));
     depthHistDesc.debugName = "ReSTIR.PersistentDepth";
 
-    TextureDesc normHistDesc = depthHistDesc;
-    normHistDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    TextureDesc normHistDesc{};
+    normHistDesc.width = (curNormDesc.Width > 0u) ? curNormDesc.Width : width;
+    normHistDesc.height = (curNormDesc.Height > 0u) ? curNormDesc.Height : height;
+    normHistDesc.mipLevels = 1u;
+    normHistDesc.arrayLayers = 1u;
+    normHistDesc.sampleCount = 1u;
+    normHistDesc.format = resolvedNormFormat;
+    normHistDesc.sampledInGeneralLayout = curNormDesc.SampledInGeneralLayout;
+    normHistDesc.usage = static_cast<uint32_t>(
+        TextureUsage::ShaderResource | TextureUsage::TransferDst | TextureUsage::TransferSrc |
+        (normHistIsDepth ? TextureUsage::DepthStencil : TextureUsage::None));
     normHistDesc.debugName = "ReSTIR.PersistentNorm";
 
     bool writeResZero = false;
@@ -717,12 +744,20 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePassesWithViewHistory(
         frame.ImportPersistentBuffer(writeResName.c_str(), resDesc, &writeResZero);
     if (writeResZero)
         frame.AddBufferZeroInit(writeRes, "ReSTIR.HistZeroInit");
-    const RenderGraph::RGTexture writeDepth = frame.ImportPersistentTexture(writeDepthName.c_str(), depthHistDesc);
-    const RenderGraph::RGTexture writeNorm = frame.ImportPersistentTexture(writeNormName.c_str(), normHistDesc);
+
+    RenderGraph::RGTexture writeDepth{};
+    RenderGraph::RGTexture writeNorm{};
+    if (canCopyHistory)
+    {
+        writeDepth = frame.ImportPersistentTexture(writeDepthName.c_str(), depthHistDesc);
+        writeNorm = frame.ImportPersistentTexture(writeNormName.c_str(), normHistDesc);
+    }
 
     RestirDiInputs localInputs = inputs;
     RestirDiSettings localSettings = settings;
-    if (settings.EnableTemporalReuse && prevHist.HasPrevFrame && prevHist.Width == width && prevHist.Height == height)
+    if (settings.EnableTemporalReuse && canCopyHistory && prevHist.HasPrevFrame && prevHist.Width == width &&
+        prevHist.Height == height && prevHist.DepthFormat == resolvedDepthFormat &&
+        prevHist.NormFormat == resolvedNormFormat)
     {
         bool resZero = false;
         bool depthFresh = false;
@@ -749,37 +784,46 @@ RestirDiOutputs RestirDirectLightingFeature::DeclarePassesWithViewHistory(
     if (!out.DirectLighting.IsValid())
         return out;
 
-    const RenderGraph::RGTexture curNormSrc = inputs.NormalRoughness;
-    frame.AddPass(
-        "ReSTIR.CaptureHistory", PassPhase::kDefault,
-        [&](RenderGraph::RGPassBuilder& builder)
-        {
-            builder.Read(curDepthSrc, RenderGraph::RGTextureRead::CopySrc);
-            builder.Read(curNormSrc, RenderGraph::RGTextureRead::CopySrc);
-            builder.Write(writeDepth, RenderGraph::RGTextureWrite::CopyDst);
-            builder.Write(writeNorm, RenderGraph::RGTextureWrite::CopyDst);
-        },
-        [curDepthSrc, curNormSrc, writeDepth, writeNorm](RenderGraph::RGContext& ctx)
-        {
-            if (!ctx.Cmd)
-                return;
-            ctx.Cmd->CopyTexture(ctx.GetTexture(curDepthSrc), ctx.GetTexture(writeDepth));
-            ctx.Cmd->CopyTexture(ctx.GetTexture(curNormSrc), ctx.GetTexture(writeNorm));
-        });
+    if (canCopyHistory && writeDepth.IsValid() && writeNorm.IsValid())
+    {
+        frame.AddPass(
+            "ReSTIR.CaptureHistory", PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.Read(curDepthSrc, RenderGraph::RGTextureRead::CopySrc);
+                builder.Read(curNormSrc, RenderGraph::RGTextureRead::CopySrc);
+                builder.Write(writeDepth, RenderGraph::RGTextureWrite::CopyDst);
+                builder.Write(writeNorm, RenderGraph::RGTextureWrite::CopyDst);
+            },
+            [curDepthSrc, curNormSrc, writeDepth, writeNorm](RenderGraph::RGContext& ctx)
+            {
+                if (!ctx.Cmd)
+                    return;
+                ctx.Cmd->CopyTexture(ctx.GetTexture(curDepthSrc), ctx.GetTexture(writeDepth));
+                ctx.Cmd->CopyTexture(ctx.GetTexture(curNormSrc), ctx.GetTexture(writeNorm));
+            });
 
-    frame.MarkPersistentTextureInitialized(writeDepth);
-    frame.MarkPersistentTextureInitialized(writeNorm);
-    frame.MarkOutput(writeRes);
-    frame.MarkOutput(writeDepth, RenderGraph::RGImageLayout::ShaderReadOnly);
-    frame.MarkOutput(writeNorm, RenderGraph::RGImageLayout::ShaderReadOnly);
+        frame.MarkPersistentTextureInitialized(writeDepth);
+        frame.MarkPersistentTextureInitialized(writeNorm);
+        frame.MarkOutput(writeRes);
+        frame.MarkOutput(writeDepth, RenderGraph::RGImageLayout::ShaderReadOnly);
+        frame.MarkOutput(writeNorm, RenderGraph::RGImageLayout::ShaderReadOnly);
 
-    ViewHistoryState& nextHist = m_ViewHistories.GetOrInsert(viewId);
-    nextHist.HasPrevFrame = true;
-    nextHist.Width = width;
-    nextHist.Height = height;
-    nextHist.PrevSlot = writeSlot;
-    nextHist.PrevInvViewProj = settings.InvViewProj;
-    nextHist.PrevCameraPosRel = settings.CameraPosRel;
+        ViewHistoryState& nextHist = m_ViewHistories.GetOrInsert(viewId);
+        nextHist.HasPrevFrame = true;
+        nextHist.Width = width;
+        nextHist.Height = height;
+        nextHist.PrevSlot = writeSlot;
+        nextHist.DepthFormat = resolvedDepthFormat;
+        nextHist.NormFormat = resolvedNormFormat;
+        nextHist.PrevInvViewProj = settings.InvViewProj;
+        nextHist.PrevCameraPosRel = settings.CameraPosRel;
+    }
+    else
+    {
+        frame.MarkOutput(writeRes);
+        m_ViewHistories.Erase(viewId);
+    }
 
     return out;
 }

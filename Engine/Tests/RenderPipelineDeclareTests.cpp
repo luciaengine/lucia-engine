@@ -21123,9 +21123,13 @@ TEST(RenderPipelineDeclareTests, OneFrameSubmitsEveryRequestedVariantCompile)
         const MaterialKeyword passKeywords =
             MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
         constexpr uint32_t kSampleCounts[] = {1u, 2u, 4u, 8u};
-        constexpr FrontFace kFrontFaces[] = {FrontFace::CounterClockwise, FrontFace::Clockwise};
-        constexpr PrimitiveTopology kTopologies[] = {PrimitiveTopology::TriangleList, PrimitiveTopology::TriangleStrip};
-        constexpr size_t kDistinctKeys = std::size(kSampleCounts) * std::size(kFrontFaces) * std::size(kTopologies);
+        constexpr VertexAttributeFlags kVertexFlags[] = {
+            VertexAttributeFlags::StandardMesh,
+            VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor,
+            VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasTangent,
+            VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor | VertexAttributeFlags::HasTangent};
+        const MaterialKeyword kPassKeywords[] = {passKeywords, passKeywords | MaterialKeyword::IBL};
+        constexpr size_t kDistinctKeys = std::size(kSampleCounts) * std::size(kVertexFlags) * std::size(kPassKeywords);
         if (requestCount > kDistinctKeys)
         {
             f.Down();
@@ -21136,10 +21140,10 @@ TEST(RenderPipelineDeclareTests, OneFrameSubmitsEveryRequestedVariantCompile)
         std::vector<PipelineVariantCache::InstancedVariantKey> keys;
         for (size_t i = 0; i < requestCount; ++i)
             keys.push_back(variants.EnqueueColorVariantCompileForTesting(
-                *material, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor,
-                kTopologies[i % std::size(kTopologies)], passKeywords,
-                kSampleCounts[(i / std::size(kTopologies)) % std::size(kSampleCounts)],
-                kFrontFaces[i / (std::size(kTopologies) * std::size(kSampleCounts))], ColorDepthTest::Material));
+                *material, kVertexFlags[i % std::size(kVertexFlags)], PrimitiveTopology::TriangleList,
+                kPassKeywords[(i / std::size(kVertexFlags)) % std::size(kPassKeywords)],
+                kSampleCounts[i / (std::size(kVertexFlags) * std::size(kPassKeywords))],
+                FrontFace::CounterClockwise, ColorDepthTest::Material));
         ASSERT_EQ(variants.PendingVariantCompileCount(), requestCount) << "every request is a distinct variant key";
 
         variants.SubmitPendingVariantCompiles();

@@ -155,12 +155,13 @@ inline size_t VariantL1Index(size_t keyHash) noexcept
 } // namespace
 
 PipelineVariantCache::InstancedVariantKey PipelineVariantCache::CanonicalizeVariantKey(
-    InstancedVariantKey key, bool dynamicRasterState, bool dynamicDepthClamp, bool keepDepthTestForShader) noexcept
+    InstancedVariantKey key, bool dynamicRasterState, bool dynamicDepthClamp, bool keepDepthTestForShader,
+    Rendering::CullModeFlags defaultCullMode, Rendering::FrontFace defaultWinding) noexcept
 {
     if (dynamicRasterState)
     {
-        key.CullMode = Rendering::CullModeFlagBits::Back;
-        key.Winding = Rendering::FrontFace::CounterClockwise;
+        key.CullMode = defaultCullMode;
+        key.Winding = defaultWinding;
         key.DepthBiasEnable = false;
         if (key.Topology == Rendering::PrimitiveTopology::TriangleStrip)
             key.Topology = Rendering::PrimitiveTopology::TriangleList;
@@ -173,12 +174,13 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::CanonicalizeVari
 }
 
 PipelineVariantCache::SharedDepthPipelineKey PipelineVariantCache::CanonicalizeSharedDepthKey(
-    SharedDepthPipelineKey key, bool dynamicRasterState, bool dynamicDepthClamp) noexcept
+    SharedDepthPipelineKey key, bool dynamicRasterState, bool dynamicDepthClamp,
+    Rendering::FrontFace defaultWinding) noexcept
 {
     if (dynamicRasterState)
     {
         key.CullMode = Rendering::CullModeFlagBits::Back;
-        key.Winding = Rendering::FrontFace::CounterClockwise;
+        key.Winding = defaultWinding;
         key.DepthBiasEnable = false;
         if (key.Topology == Rendering::PrimitiveTopology::TriangleStrip)
             key.Topology = Rendering::PrimitiveTopology::TriangleList;
@@ -194,6 +196,9 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeColorVariant
     Rendering::FrontFace frontFace, ColorDepthTest depthTest) const
 {
     const auto target = Rendering::CurrentShaderCompileTarget();
+    const Rendering::CullModeFlags defaultCull = material.IsDoubleSided()
+        ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+        : Rendering::CullModeFlags{Rendering::CullModeFlagBits::Back};
     InstancedVariantKey key{&material,
                             vertexFlags,
                             sampleCount,
@@ -213,7 +218,7 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeColorVariant
             Rendering::HasKeyword(material.GetVariantKey().materialKeywords, Rendering::MaterialKeyword::AlphaTest) ||
             Rendering::HasKeyword(key.PassKeywords, Rendering::MaterialKeyword::LodCrossfade);
         key = CanonicalizeVariantKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp,
-                                     hasCoverageDiscard);
+                                     hasCoverageDiscard, defaultCull, m_Materials->DebugFrontFace());
     }
     return key;
 }
@@ -223,6 +228,9 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeDepthVariant
     Rendering::MaterialKeyword passKeywords, Rendering::PrimitiveTopology topology, Rendering::FrontFace frontFace,
     bool depthBiasEnable, bool depthClampEnable) const
 {
+    const Rendering::CullModeFlags defaultCull = material.IsDoubleSided()
+        ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
+        : Rendering::CullModeFlags{Rendering::CullModeFlagBits::Back};
     const Rendering::CullModeFlags depthCullMode = material.IsDoubleSided()
         ? Rendering::CullModeFlags{Rendering::CullModeFlagBits::None}
         : m_Materials->DebugCullMode();
@@ -231,7 +239,8 @@ PipelineVariantCache::InstancedVariantKey PipelineVariantCache::MakeDepthVariant
     if (const Rendering::IDevice* device = m_Materials->GetDevice())
     {
         const auto& caps = device->GetCapabilities();
-        key = CanonicalizeVariantKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp, false);
+        key = CanonicalizeVariantKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp, false,
+                                     defaultCull, m_Materials->DebugFrontFace());
     }
     return key;
 }
@@ -2180,7 +2189,8 @@ Rendering::GraphicsPipelineId PipelineVariantCache::GetSharedDepthPipelineId(
     if (const Rendering::IDevice* device = m_Materials->GetDevice())
     {
         const auto& caps = device->GetCapabilities();
-        key = CanonicalizeSharedDepthKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp);
+        key = CanonicalizeSharedDepthKey(key, caps.supportsDynamicRasterState, caps.supportsDynamicDepthClamp,
+                                         m_Materials->DebugFrontFace());
     }
     const uint64_t epoch = m_CacheEpoch.load(std::memory_order_acquire);
 

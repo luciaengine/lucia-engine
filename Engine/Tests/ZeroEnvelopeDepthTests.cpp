@@ -752,7 +752,7 @@ class ZeroEnvelopeDepth : public ::testing::TestWithParam<GraphicsAPI>
         equalKey = PipelineVariantCache::CanonicalizeVariantKey(
             equalKey, device.GetCapabilities().supportsDynamicRasterState,
             device.GetCapabilities().supportsDynamicDepthClamp,
-            /*keepDepthTestForShader=*/true);
+            /*keepDepthTestForShader=*/true, equalKey.CullMode, equalKey.Winding);
 
         std::optional<FrameReadback> settled;
         std::optional<FrameReadback> previous;
