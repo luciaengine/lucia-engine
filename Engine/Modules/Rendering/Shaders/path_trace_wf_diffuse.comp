@@ -147,7 +147,9 @@ void main()
             st.CacheStart.rgb = sampleDiff + sampleSpec;
         }
 
-        if (hs.EmissivePeak > 0.0)
+        bool skipBounce1RestirEmissive =
+            (bounce == 1u) && ((stateFlags & kWfStatePrimaryRestir) != 0u) && !sampleTookPrimarySpec && !prevWasDelta;
+        if (hs.EmissivePeak > 0.0 && !skipBounce1RestirEmissive)
         {
             vec3 emAdd = vec3(0.0);
             if (prevWasDelta || uTraceCfg.w == 0u || uScalarParams.w <= 1e-6 || prevBsdfPdf <= 0.0)

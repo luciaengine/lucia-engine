@@ -1510,9 +1510,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.HasWater, sizeof(effectiveOutdoor.HasWater));
     sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterY, sizeof(effectiveOutdoor.WaterY));
 
+    Mathematics::Matrix4x4 unjitteredProj = cam.proj;
+    unjitteredProj[2][0] = 0.0f;
+    unjitteredProj[2][1] = 0.0f;
+
     uint64_t cameraHash = 14695981039346656037ull;
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
-    cameraHash = FnvMix(cameraHash, cam.proj.Data(), sizeof(float) * 16u);
+    cameraHash = FnvMix(cameraHash, unjitteredProj.Data(), sizeof(float) * 16u);
 
     const bool instancesChanged = (m_BuiltInstanceHash != vb->LastInstanceHash);
     const bool hardReset = !settings.Accumulate || buffersResized || !vb->HasPrevCamera ||

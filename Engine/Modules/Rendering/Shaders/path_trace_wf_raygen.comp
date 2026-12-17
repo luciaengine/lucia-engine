@@ -207,48 +207,55 @@ void main()
                     hasPrimaryOpaque = true;
                     uint lCount = uDims.w;
                     vec3 ambientAccum = vec3(0.0);
+                    uint nonAmbientCount = 0u;
                     for (uint li = 0u; li < lCount; ++li)
                     {
                         if (uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0)) == 3u)
                             ambientAccum += ge_ptLights[li].ColorAndFalloff.rgb;
+                        else
+                            nonAmbientCount++;
                     }
                     if (dot(ambientAccum, vec3(1.0)) > 0.0)
                         sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
                     EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
-                    primaryUseRestir = (lCount > 0u || uTraceCfg.w > 0u);
+                    primaryUseRestir = (nonAmbientCount + uTraceCfg.w) >= 3u;
                     if (primaryUseRestir)
                     {
-                        uint emCount = uTraceCfg.w;
-                        uint totalCands = lCount + (emCount > 0u ? 1u : 0u);
-                        uint rSamples = min(totalCands, 8u);
-                        for (uint ri = 0u; ri < rSamples; ++ri)
+                        float pAnalytic = (nonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
+                        const uint candCount = 8u;
+                        for (uint ri = 0u; ri < candCount; ++ri)
                         {
                             uint cKey = kInvalidLightKey;
+                            vec2 cUv = vec2(0.5);
                             float srcPdf = 1.0;
-                            if (lCount > 0u && (emCount == 0u || (ri < lCount && (ri & 1u) == 0u)))
+                            if (Rand01(seed) < pAnalytic && lCount > 0u)
                             {
-                                uint li = (totalCands <= 8u) ? ri : min(lCount - 1u, uint(floor(Rand01(seed) * float(lCount))));
-                                cKey = li;
-                                srcPdf = float(min(totalCands, 8u)) / float(max(totalCands, 1u));
+                                uint li = min(uint(Rand01(seed) * float(lCount)), lCount - 1u);
+                                uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
+                                cUv = vec2(Rand01(seed), Rand01(seed));
+                                if (ltype != 3u)
+                                {
+                                    cKey = li;
+                                    srcPdf = pAnalytic / float(lCount);
+                                }
                             }
-                            else if (emCount > 0u)
+                            else if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
                             {
-                                uint ti = SelectEmissiveTriIndex(Rand01(seed), emCount);
+                                uint ti = SelectEmissiveTriIndex(Rand01(seed), uTraceCfg.w);
                                 cKey = kEmissiveLightBit | ti;
+                                cUv = vec2(Rand01(seed), Rand01(seed));
                                 GE_PTEmissiveTri tri = ge_ptEmissiveTris[ti];
                                 float triA = max(tri.V0AndArea.w, 1e-6);
                                 float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
-                                float emShare = 1.0 / float(max(totalCands, 1u));
-                                srcPdf = emShare * (triA * lumE / max(uScalarParams.w, 1e-6));
+                                srcPdf = (1.0 - pAnalytic) * (triA * lumE / uScalarParams.w);
                             }
-                            if (cKey == kInvalidLightKey)
+                            if (cKey == kInvalidLightKey || srcPdf <= 1e-6)
                                 continue;
-                            vec2 cUv = vec2(Rand01(seed), Rand01(seed));
                             vec3 lDir, lDf, lSp;
                             float lDist;
                             float tPdf = EvaluateLightSample(cKey, cUv, primaryHs.HitPos, primaryHs.Surf, primaryHs.V, lDir, lDist, lDf, lSp);
-                            float wi = tPdf / max(1e-6, srcPdf);
+                            float wi = tPdf / srcPdf;
                             rWSum += wi;
                             rM += 1.0;
                             if (wi > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wi)
@@ -326,6 +333,10 @@ void main()
                         s_WgNormR[lid] = vec4(primaryHs.Surf.N, primaryHs.Surf.Roughness);
                         s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
                     }
+                    else
+                    {
+                        EvalExactNee(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+                    }
                 }
             }
         }
@@ -397,7 +408,7 @@ void main()
                 if (chkPdf > 0.0 && !occluded)
                 {
                     sampleDiff += throughput * selDiff * curW;
-                    sampleSpec += throughput * selSpec * curW;
+                    sampleSpec += throughput * selSpec * curW * PtRestirEmissiveSpecMis(primaryHs, rSelKey, selDir, selDist);
                 }
                 else
                 {
@@ -405,6 +416,7 @@ void main()
                     storedM = min(storedM, 4.0);
                 }
             }
+            stateFlags |= kWfStatePrimaryRestir;
             if (s + 1u == spp)
             {
                 outRes.Info = vec4(uintBitsToFloat(rSelKey), rWSum, storedM, curW);

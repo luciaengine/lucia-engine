@@ -123,6 +123,90 @@ float FilteredVariance3x3(ivec2 p, ivec2 dims, uint lobe)
     return sumV / max(1e-5, sumW);
 }
 
+vec3 SuppressIsolatedFireflies(
+    ivec2 p,
+    ivec2 dims,
+    vec3 cColor,
+    vec3 cN,
+    float cDepth,
+    vec3 cAlbedo,
+    uint lobe,
+    float cRough,
+    bool isSpecular)
+{
+    float cLum = Luminance(cColor);
+    if (cLum <= 1e-4)
+        return cColor;
+
+    bool smoothSpec = isSpecular && (cRough < 0.08);
+    float sumLum = 0.0;
+    float max1 = 0.0;
+    float max2 = 0.0;
+    uint validCnt = 0u;
+
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
+                continue;
+            ivec2 q = p + ivec2(dx, dy);
+            if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
+                continue;
+            uint qIdx = uint(q.y * dims.x + q.x);
+            vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
+            if (qg0.w <= 0.0 || dot(cN, qg0.xyz) <= 0.85)
+                continue;
+            float depthTol = smoothSpec ? max(0.10 * cDepth, 0.06) : max(0.08 * cDepth, 0.05);
+            if (abs(cDepth - qg0.w) > depthTol)
+                continue;
+            if (!smoothSpec)
+            {
+                vec4 qgAl = ge_dnGuide[qIdx * 3u + 1u + lobe];
+                if (length(cAlbedo - qgAl.xyz) >= 0.35)
+                    continue;
+            }
+            float qLum = Luminance(ge_dnIn[qIdx * 2u + lobe].rgb);
+            sumLum += qLum;
+            if (qLum > max1)
+            {
+                max2 = max1;
+                max1 = qLum;
+            }
+            else if (qLum > max2)
+            {
+                max2 = qLum;
+            }
+            validCnt++;
+        }
+    }
+
+    if (!smoothSpec && validCnt >= 4u)
+    {
+        float avgLum = sumLum / float(validCnt);
+        float maxAllowed = max(3.0 * avgLum + 0.35, 1.8 * max1 + 0.25);
+        if (cLum > maxAllowed)
+            return cColor * (maxAllowed / cLum);
+    }
+    else if (smoothSpec && validCnt >= 5u)
+    {
+        float avgLum = sumLum / float(validCnt);
+        float maxAllowed = max(3.5 * max2 + 0.5, 4.0 * avgLum + 0.5);
+        if (cLum > maxAllowed)
+            return cColor * (maxAllowed / cLum);
+    }
+    return cColor;
+}
+
+float ComputeReactiveMaskValue(bool isGlassPx, float specRough, float gradMax)
+{
+    bool isMoving = (uFlags.w != 0u);
+    float glassR = isGlassPx ? (isMoving ? 0.80 : 0.15) : 0.0;
+    float specR = (isMoving && specRough < 0.20) ? 0.50 : 0.0;
+    float gradR = smoothstep(0.25, 0.85, gradMax) * 0.65;
+    return clamp(max(glassR, max(specR, gradR)), 0.0, 1.0);
+}
+
 vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
                 vec3 cAlbedo, float cRough, bool isSpecular)
 {
@@ -159,34 +243,8 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
     if (max(cAlbedo.r, max(cAlbedo.g, cAlbedo.b)) <= 1e-4)
         return vec4(filtered, outVar);
 
-    if (uFlags.x != 0u && (!isSpecular || cRough >= 0.12) && histLen < 6.0)
-    {
-        const ivec2 cardOffsets[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
-        float sumCardLum = 0.0;
-        uint validCard = 0u;
-        for (int ci = 0; ci < 4; ++ci)
-        {
-            ivec2 qp = p + cardOffsets[ci];
-            if (qp.x < 0 || qp.y < 0 || qp.x >= dims.x || qp.y >= dims.y)
-                continue;
-            uint qIdx = uint(qp.y * dims.x + qp.x);
-            vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
-            vec4 qgAl = ge_dnGuide[qIdx * 3u + 1u + lobe];
-            if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.9 && length(cAlbedo - qgAl.xyz) < 0.35)
-            {
-                sumCardLum += Luminance(ge_dnIn[qIdx * 2u + lobe].rgb);
-                validCard++;
-            }
-        }
-        if (validCard >= 3u)
-        {
-            float cLumCard = Luminance(cColor);
-            float avgCardLum = sumCardLum / float(validCard);
-            float maxAllowed = 3.0 * avgCardLum + 0.5;
-            if (cLumCard > maxAllowed && cLumCard > 1e-4)
-                cColor *= (maxAllowed / cLumCard);
-        }
-    }
+    if (uFlags.x != 0u)
+        cColor = SuppressIsolatedFireflies(p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular);
 
     float cLum = Luminance(cColor);
     float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
@@ -409,8 +467,7 @@ void main()
         vec4 cCg2 = ge_dnGuide[cIdx * 3u + 2u];
         bool isGlassC = (cCg1.w < -0.5);
         float gradMaxC = max(ge_dnMoments[cIdx * 2u + 0u].w, ge_dnMoments[cIdx * 2u + 1u].w);
-        float specRC = (cCg2.w < 0.20 && uFlags.w != 0u) ? 0.55 : 0.0;
-        float reactiveC = clamp(max(isGlassC ? 0.90 : 0.0, max(specRC, gradMaxC * 0.75)), 0.0, 1.0);
+        float reactiveC = ComputeReactiveMaskValue(isGlassC, cCg2.w, gradMaxC);
         imageStore(uReactiveMask, pOut, vec4(reactiveC, 0.0, 0.0, 0.0));
         return;
     }
@@ -485,8 +542,7 @@ void main()
             imageStore(uOutputHdr, p, vec4(hdr, 1.0));
             bool isGlassPx = (cDiffRough < -0.5);
             float gradMax = max(ge_dnMoments[pxIdx * 2u + 0u].w, ge_dnMoments[pxIdx * 2u + 1u].w);
-            float specR = (cSpecRough < 0.20 && uFlags.w != 0u) ? 0.55 : 0.0;
-            float reactive = clamp(max(isGlassPx ? 0.90 : 0.0, max(specR, gradMax * 0.75)), 0.0, 1.0);
+            float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
             imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
         }
     }

@@ -340,22 +340,12 @@ void main()
 
             if (traceThisPixel)
             {
-                outDiffGrad = clamp(abs(curDiffLum - prevDiffM.x) / max(max(curDiffLum, prevDiffM.x), 0.08), 0.0, 1.0);
-                outSpecGrad = clamp(abs(curSpecLum - prevSpecM.x) / max(max(curSpecLum, prevSpecM.x), 0.08), 0.0, 1.0);
-
-                outDiffCount = max(1.0, prevDiffA.a + 1.0);
-                float alphaD = mix(1.0 / outDiffCount, max(1.0 / outDiffCount, 0.35), smoothstep(0.45, 1.0, outDiffGrad));
-                outDiffMean = mix(prevDiffA.rgb, frameDiff, alphaD);
-                float mAlphaD = max(alphaD, 0.05);
-                outDiffM1 = mix(prevDiffM.x, curDiffLum, mAlphaD);
-                outDiffM2 = mix(prevDiffM.y, curDiffLum * curDiffLum, mAlphaD);
-
-                outSpecCount = max(1.0, prevSpecA.a + 1.0);
-                float alphaS = mix(1.0 / outSpecCount, max(1.0 / outSpecCount, 0.35), smoothstep(0.45, 1.0, outSpecGrad));
-                outSpecMean = mix(prevSpecA.rgb, frameSpec, alphaS);
-                float mAlphaS = max(alphaS, 0.05);
-                outSpecM1 = mix(prevSpecM.x, curSpecLum, mAlphaS);
-                outSpecM2 = mix(prevSpecM.y, curSpecLum * curSpecLum, mAlphaS);
+                outDiffGrad = 0.0;
+                outSpecGrad = 0.0;
+                PtAccumulateStaticLobe(frameDiff, curDiffLum, prevDiffA, prevDiffM, false,
+                                       outDiffMean, outDiffCount, outDiffM1, outDiffM2);
+                PtAccumulateStaticLobe(frameSpec, curSpecLum, prevSpecA, prevSpecM, true,
+                                       outSpecMean, outSpecCount, outSpecM1, outSpecM2);
             }
             else
             {
@@ -578,56 +568,20 @@ void main()
                 }
                 cbHadHistory = (totalDiffW > 1e-4);
 
+                bool hasBoxStats = false;
+                float boxMeanDLum = 0.0;
+                float boxMeanSLum = 0.0;
                 if ((uFlags.w & 3u) != 0u)
                 {
-                    ivec2 lp = ivec2(gl_LocalInvocationID.xy);
-                    vec3 sumD = vec3(0.0), sumD2 = vec3(0.0);
-                    vec3 sumS = vec3(0.0), sumS2 = vec3(0.0);
-                    float boxCnt = 0.0;
-                    for (int dy = -1; dy <= 1; ++dy)
-                    {
-                        for (int dx = -1; dx <= 1; ++dx)
-                        {
-                            ivec2 np = lp + ivec2(dx, dy);
-                            if (np.x < 0 || np.y < 0 || np.x >= 8 || np.y >= 4)
-                                continue;
-                            uint nLid = uint(np.y) * 8u + uint(np.x);
-                            vec4 nPosD = s_WgPosD[nLid];
-                            if (nPosD.w <= 0.0 || s_WgDiffOut[nLid].w < 0.0)
-                                continue;
-                            if (dot(gNormal, s_WgNormR[nLid].xyz) < 0.80 || abs(gDepth - nPosD.w) > max(0.12 * gDepth, 0.12))
-                                continue;
-                            vec3 cD = s_WgDiffOut[nLid].rgb;
-                            vec3 cS = s_WgSpecOut[nLid].rgb;
-                            sumD += cD;
-                            sumD2 += cD * cD;
-                            sumS += cS;
-                            sumS2 += cS * cS;
-                            boxCnt += 1.0;
-                        }
-                    }
-                    if (boxCnt >= 3.0)
-                    {
-                        if (totalDiffW > 1e-4)
-                        {
-                            vec3 meanD = sumD / boxCnt;
-                            vec3 stdD = sqrt(max(vec3(0.0), (sumD2 / boxCnt) - meanD * meanD));
-                            histDiffRgb = clamp(histDiffRgb, max(vec3(0.0), meanD - 2.5 * stdD), meanD + 2.5 * stdD + vec3(0.02));
-                        }
-                        if (totalSpecW > 1e-4)
-                        {
-                            vec3 meanS = sumS / boxCnt;
-                            vec3 stdS = sqrt(max(vec3(0.0), (sumS2 / boxCnt) - meanS * meanS));
-                            histSpecRgb = clamp(histSpecRgb, max(vec3(0.0), meanS - 2.5 * stdS), meanS + 2.5 * stdS + vec3(0.02));
-                        }
-                    }
+                    PtBoxClampMotionHistory(gNormal, gDepth, totalDiffW, totalSpecW, histDiffRgb, histSpecRgb,
+                                            hasBoxStats, boxMeanDLum, boxMeanSLum);
                 }
 
                 vec3 curV = normalize(uCameraPos.xyz - gHitPos);
                 vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
                 float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
-                float baseMaxSpecHist = mix(3.0, 18.0, smoothstep(0.06, 0.35, gSpecRough));
-                float antiLagSpecHist = max(2.0, 6.0 / (1.0 + viewAngleDelta * 45.0 * (1.0 - gSpecRough)));
+                float baseMaxSpecHist = mix(8.0, 24.0, smoothstep(0.05, 0.35, gSpecRough));
+                float antiLagSpecHist = max(3.0, 10.0 / (1.0 + viewAngleDelta * 35.0 * (1.0 - gSpecRough)));
                 float maxSpecHist = mix(baseMaxSpecHist, min(baseMaxSpecHist, antiLagSpecHist),
                                         smoothstep(0.002, 0.04, viewAngleDelta));
 
@@ -635,46 +589,16 @@ void main()
                 {
                     if (totalDiffW > 1e-4)
                     {
-                        outDiffGrad = clamp(abs(curDiffLum - histDiffMom.x) / max(max(curDiffLum, histDiffMom.x), 0.08), 0.0, 1.0);
-                        outDiffCount = clamp(histDiffCount + 1.0, 1.0, 24.0);
-                        float alphaD = mix(1.0 / outDiffCount, max(1.0 / outDiffCount, 0.45), smoothstep(0.35, 1.0, outDiffGrad));
-                        if (histDiffCount >= 3.0)
-                        {
-                            float hLumD = max(histDiffMom.x, 0.05);
-                            float hStdD = sqrt(max(0.0, histDiffMom.y - histDiffMom.x * histDiffMom.x));
-                            float capD = hLumD + max(4.0 * hStdD, 1.5 * hLumD + 0.5);
-                            if (curDiffLum > capD && curDiffLum > 1e-4)
-                            {
-                                frameDiff *= (capD / curDiffLum);
-                                curDiffLum = capD;
-                            }
-                        }
-                        outDiffMean = mix(histDiffRgb, frameDiff, alphaD);
-                        float mAlphaD = max(alphaD, 0.10);
-                        outDiffM1 = mix(histDiffMom.x, curDiffLum, mAlphaD);
-                        outDiffM2 = mix(histDiffMom.y, curDiffLum * curDiffLum, mAlphaD);
+                        PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom,
+                                               32.0, false, hasBoxStats, boxMeanDLum,
+                                               outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
                     }
 
                     if (totalSpecW > 1e-4)
                     {
-                        outSpecGrad = clamp(abs(curSpecLum - histSpecMom.x) / max(max(curSpecLum, histSpecMom.x), 0.08), 0.0, 1.0);
-                        outSpecCount = clamp(histSpecCount + 1.0, 1.0, maxSpecHist);
-                        float alphaS = mix(1.0 / outSpecCount, max(1.0 / outSpecCount, 0.45), smoothstep(0.35, 1.0, outSpecGrad));
-                        if (histSpecCount >= 3.0)
-                        {
-                            float hLumS = max(histSpecMom.x, 0.05);
-                            float hStdS = sqrt(max(0.0, histSpecMom.y - histSpecMom.x * histSpecMom.x));
-                            float capS = hLumS + max(4.0 * hStdS, 1.5 * hLumS + 0.5);
-                            if (curSpecLum > capS && curSpecLum > 1e-4)
-                            {
-                                frameSpec *= (capS / curSpecLum);
-                                curSpecLum = capS;
-                            }
-                        }
-                        outSpecMean = mix(histSpecRgb, frameSpec, alphaS);
-                        float mAlphaS = max(alphaS, 0.12);
-                        outSpecM1 = mix(histSpecMom.x, curSpecLum, mAlphaS);
-                        outSpecM2 = mix(histSpecMom.y, curSpecLum * curSpecLum, mAlphaS);
+                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom,
+                                               maxSpecHist, true, hasBoxStats, boxMeanSLum,
+                                               outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
                 }
                 else

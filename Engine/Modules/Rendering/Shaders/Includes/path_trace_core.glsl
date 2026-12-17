@@ -1878,11 +1878,12 @@ bool SampleNextBounceCoordWithDiffPdf(
     out float outPureDiffPdf)
 {
     outPureDiffPdf = 0.0;
-    if (hs.TransWeight > 0.01 && Rand01(seed) < hs.TransWeight)
+    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 4u) : Rand01(seed);
+    if (hs.TransWeight > 0.01 && uTrans < hs.TransWeight)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
-        float u1g = Rand01(seed);
-        float u2g = Rand01(seed);
+        float u1g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
+        float u2g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 3u) : Rand01(seed);
         vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, u1g, u2g);
         if (dot(hs.V, H) < 0.0)
             H = -H;
@@ -1891,7 +1892,8 @@ bool SampleNextBounceCoordWithDiffPdf(
         r0 *= r0;
         float Fr = r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
         vec3 refrDir = refract(rd, H, eta);
-        if (length(refrDir) < 1e-4 || Rand01(seed) < Fr)
+        float uFr = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 5u) : Rand01(seed);
+        if (length(refrDir) < 1e-4 || uFr < Fr)
         {
             rd = normalize(reflect(-hs.V, H));
             ro = hs.HitPos + hs.GeomN * 0.003;
@@ -2012,7 +2014,7 @@ bool SampleNextBounceCoordWithDiffPdf(
             prevWasDelta = false;
             prevLobeRoughness = 1.0;
             if (bounce == 0u)
-                sampleTookPrimarySpec = false;
+                sampleTookPrimarySpec = (hs.TransWeight > 0.05);
             nextQueueKind = 2u;
             return true;
         }
@@ -2035,7 +2037,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     prevWasDelta = false;
     prevLobeRoughness = 1.0;
     if (bounce == 0u)
-        sampleTookPrimarySpec = false;
+        sampleTookPrimarySpec = (hs.TransWeight > 0.05);
     throughput *= coatAtten * kD * hs.Surf.Albedo * aoBounce * (nDotL / kPi) / max(1e-4, hs.DiffProb * pdfDiff);
     rd = nextDir;
     ro = hs.HitPos + hs.GeomN * 0.003;
@@ -2212,6 +2214,161 @@ bool PtSampleDiffuseBounce(GE_HitSurface hs, inout uint seed, inout vec3 ro, ino
     ro = hs.HitPos + hs.GeomN * 0.003;
     nextQueueKind = 0u;
     return true;
+}
+
+float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float selDist)
+{
+    if ((rSelKey & kEmissiveLightBit) == 0u)
+        return 1.0;
+    if (hs.Surf.Roughness < 0.08)
+        return 0.0;
+    uint triIdx = rSelKey & ~kEmissiveLightBit;
+    if (triIdx >= uTraceCfg.w || uScalarParams.w <= 1e-6)
+        return 1.0;
+    GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
+    float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
+    float absCosL = max(1e-4, abs(dot(normalize(cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz)), -selDir)));
+    float distSq = max((selDist + 0.006) * (selDist + 0.006), 1e-4);
+    float pdfNee = (lumE / uScalarParams.w) * (distSq / absCosL);
+    vec3 H = normalize(hs.V + selDir);
+    float nDotH = max(0.0, dot(hs.Surf.N, H));
+    float vDotH = max(1e-4, dot(hs.V, H));
+    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
+    float pdfCoat = (hs.CoatProb > 0.0)
+        ? (DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH))
+        : 0.0;
+    float pdfSpecCoat = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec;
+    return pdfNee / max(1e-6, pdfNee + pdfSpecCoat);
+}
+
+void PtAccumulateStaticLobe(
+    vec3 frameVal,
+    float curLum,
+    vec4 prevA,
+    vec4 prevM,
+    bool isSpec,
+    out vec3 outMean,
+    out float outCount,
+    out float outM1,
+    out float outM2)
+{
+    if (prevA.a >= 4.0)
+    {
+        float prevStd = sqrt(max(0.0, prevM.y - prevM.x * prevM.x));
+        float cap = prevM.x + (isSpec ? max(10.0 * prevStd, 5.0 * prevM.x + 3.0)
+                                      : max(6.0 * prevStd, 3.5 * prevM.x + 1.5));
+        if (curLum > cap && curLum > 1e-4)
+        {
+            frameVal *= (cap / curLum);
+            curLum = cap;
+        }
+    }
+    outCount = max(1.0, prevA.a + 1.0);
+    float alpha = 1.0 / outCount;
+    outMean = mix(prevA.rgb, frameVal, alpha);
+    float mAlpha = max(alpha, 0.05);
+    outM1 = mix(prevM.x, curLum, mAlpha);
+    outM2 = mix(prevM.y, curLum * curLum, mAlpha);
+}
+
+void PtBoxClampMotionHistory(
+    vec3 gNormal,
+    float gDepth,
+    float totalDiffW,
+    float totalSpecW,
+    inout vec3 histDiffRgb,
+    inout vec3 histSpecRgb,
+    out bool outHasBox,
+    out float outBoxDiffLum,
+    out float outBoxSpecLum)
+{
+    outHasBox = false;
+    outBoxDiffLum = 0.0;
+    outBoxSpecLum = 0.0;
+    ivec2 lp = ivec2(gl_LocalInvocationID.xy);
+    vec3 sumD = vec3(0.0), sumD2 = vec3(0.0);
+    vec3 sumS = vec3(0.0), sumS2 = vec3(0.0);
+    float boxCnt = 0.0;
+    for (int dy = -1; dy <= 1; ++dy)
+    {
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            ivec2 np = lp + ivec2(dx, dy);
+            if (np.x < 0 || np.y < 0 || np.x >= 8 || np.y >= 4)
+                continue;
+            uint nLid = uint(np.y) * 8u + uint(np.x);
+            vec4 nPosD = s_WgPosD[nLid];
+            if (nPosD.w <= 0.0 || s_WgDiffOut[nLid].w <= 0.0)
+                continue;
+            if (dot(gNormal, s_WgNormR[nLid].xyz) < 0.85 || abs(gDepth - nPosD.w) > max(0.10 * gDepth, 0.10))
+                continue;
+            vec3 cD = s_WgDiffOut[nLid].rgb;
+            vec3 cS = s_WgSpecOut[nLid].rgb;
+            sumD += cD;
+            sumD2 += cD * cD;
+            sumS += cS;
+            sumS2 += cS * cS;
+            boxCnt += 1.0;
+        }
+    }
+    if (boxCnt >= 3.0)
+    {
+        vec3 meanD = sumD / boxCnt;
+        vec3 meanS = sumS / boxCnt;
+        outHasBox = true;
+        outBoxDiffLum = Luminance(meanD);
+        outBoxSpecLum = Luminance(meanS);
+        if (totalDiffW > 1e-4)
+        {
+            vec3 stdD = sqrt(max(vec3(0.0), (sumD2 / boxCnt) - meanD * meanD));
+            histDiffRgb = clamp(histDiffRgb, max(vec3(0.0), meanD - 3.5 * stdD), meanD + 3.5 * stdD + vec3(0.05));
+        }
+        if (totalSpecW > 1e-4)
+        {
+            vec3 stdS = sqrt(max(vec3(0.0), (sumS2 / boxCnt) - meanS * meanS));
+            histSpecRgb = clamp(histSpecRgb, max(vec3(0.0), meanS - 3.5 * stdS), meanS + 3.5 * stdS + vec3(0.05));
+        }
+    }
+}
+
+void PtAccumulateMotionLobe(
+    vec3 frameVal,
+    float curLum,
+    vec3 histRgb,
+    float histCount,
+    vec2 histMom,
+    float maxHist,
+    bool isSpec,
+    bool hasBox,
+    float boxLum,
+    out vec3 outMean,
+    out float outCount,
+    out float outM1,
+    out float outM2,
+    out float outGrad)
+{
+    if (histCount >= 3.0)
+    {
+        float hLum = max(histMom.x, 0.05);
+        float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
+        float cap = hLum + max(4.0 * hStd, 1.5 * hLum + 0.5);
+        if (curLum > cap && curLum > 1e-4)
+        {
+            frameVal *= (cap / curLum);
+            curLum = cap;
+        }
+    }
+    float gradRefLum = hasBox ? boxLum : curLum;
+    outGrad = clamp(abs(gradRefLum - histMom.x) / max(max(gradRefLum, histMom.x), 0.08), 0.0, 1.0);
+    outCount = clamp(histCount + 1.0, 1.0, maxHist);
+    float minAlpha = isSpec ? 0.08 : 0.05;
+    float maxAlpha = isSpec ? 0.28 : 0.22;
+    float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
+    outMean = mix(histRgb, frameVal, alpha);
+    float mAlpha = max(alpha, isSpec ? 0.12 : 0.10);
+    outM1 = mix(histMom.x, curLum, mAlpha);
+    outM2 = mix(histMom.y, curLum * curLum, mAlpha);
 }
 
 #endif // GE_PATH_TRACE_CORE_GLSL
