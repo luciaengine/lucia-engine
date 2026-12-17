@@ -1,0 +1,58 @@
+---
+title: Connect a standalone Three.js game to Lucia
+description: Use one authoritative Lucia session for native and browser clients.
+---
+
+Run gameplay on the Lucia host. The browser gateway joins the host's UDP session as one native peer per WebSocket connection. It sends full transform snapshots to the browser and forwards reliable commands to the host. A native client joins the same session through Lucia's regular UDP transport.
+
+## Connect the scene
+
+Import the client from `lucia:session` in the JavaScript entry for a [standalone export](standalone-three-js.mdx). Bind each object to the ID that the host gives it. Use a string for the ID to keep all 64 bits. Call `update` with elapsed seconds each frame.
+
+```js title="Bind an authored cube to the host's network entity"
+import { connectLuciaSession } from 'lucia:session';
+
+export function startGame({ scene, renderer, camera, entities }) {
+    const session = connectLuciaSession();
+    session.bind('1', entities.get('cube'));
+
+    let previous;
+    renderer.setAnimationLoop(time => {
+        session.update(previous === undefined ? 0 : (time - previous) / 1000);
+        previous = time;
+        renderer.render(scene, camera);
+    });
+}
+```
+
+The client opens `/lucia-session` on the page's origin. Pass a WebSocket URL to `connectLuciaSession` when the gateway has its own address. The browser maps position and rotation from Lucia's world to Three.js and interpolates toward the most recent snapshot. An object appears when the host replicates its ID and is hidden when that ID leaves the session. Use a scene root or a parent with uniform scale for linked rotation.
+
+`session.peerId` is zero until the host assigns a peer. Call `session.sendCommand(targetId, methodHash, bytes)` when the session is connected. Each command accepts up to 256 bytes. `session.state` reports `connecting`, `connected`, or `disconnected`. The game host decides which commands a peer can use and validates their payloads. Call `session.close()` when leaving the game.
+
+## Run the cube and sphere example
+
+Build Lucia in DebugFast with `BUILD_TOOLS=ON` and `BUILD_TESTING=ON`. Build the `BrowserSessionPeer`, `SharedBrowserSessionDemo`, and `SceneSubsetCook` targets. Install the Web Library dependencies and the gateway dependency with `npm ci` in `Apps/WebLibrary/ts` and `Tools/BrowserSessionGateway`.
+
+Export `Tests/Assets/ThreeJsNetworkProject` with `Assets/Scenes/SharedSession.scene` using the CLI or the editor Build menu. From separate terminals, start the demo host, the gateway serving the export, and the native client. The example uses paths for the macOS ARM64 preset.
+
+```bash title="Start the host"
+build/macos-arm64-ninja/bin/DebugFast/Tests/SharedBrowserSessionDemo host 29510
+```
+
+```bash title="Serve the exported game and connect it to the host"
+node Tools/BrowserSessionGateway/gateway.mjs \
+  --peer "$PWD/build/macos-arm64-ninja/bin/DebugFast/Tools/BrowserSessionPeer" \
+  --native udp://127.0.0.1:29510 --site ./three-js-site --port 8080
+```
+
+```bash title="Join the same session from the native test client"
+build/macos-arm64-ninja/bin/DebugFast/Tests/SharedBrowserSessionDemo client udp://127.0.0.1:29510
+```
+
+Open `http://127.0.0.1:8080/` and choose **Move sphere**. The host routes the sphere around the wall. The native client sends the cube's jump command as soon as it sees the sphere move. Both peers receive the same simulated poses.
+
+## Host the gateway
+
+The gateway defaults to a loopback listener for local testing. Use `--cert FILE --key FILE` for TLS, set `--host` to the listener address, and set `--origin` to the browser game's exact HTTPS origin. Keep the native server on a private interface and apply game authentication before accepting public clients. The origin check limits which sites can open browser connections.
+
+The gateway carries replicated IDs, archetypes, positions, rotations, and outbound commands. It uses the native UDP session's existing packet limits and interest management. The demo exercises two entities. Browser-side prediction, chat, and state beyond transforms require game code.
