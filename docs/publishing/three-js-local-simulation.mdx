@@ -1,0 +1,37 @@
+---
+title: Run physics and navigation in a standalone Three.js export
+description: Export Lucia rigid bodies and a navigation mesh that run locally in the browser.
+---
+
+The [Standalone Three.js exporter](standalone-three-js.mdx) builds a static website. When the scene uses local simulation, the export bundles Jolt physics and Recast Navigation WebAssembly with the game. It bakes the navigation mesh during the build. The browser steps gravity, collisions, and agents on a fixed timestep. A static file host is enough to run the game.
+
+## Author the scene
+
+- Add a `PhysicsBody`, a `PhysicsCollider`, and exactly one `BoxColliderShape` or `SphereColliderShape` to each rigid body. Use scene-root entities with positive scale and the default static or dynamic collision layers. A static box works as a floor. A dynamic box above it falls and rests on contact.
+- Optionally add one `PhysicsWorldSettingsComponent` to set gravity and the fixed step. The export uses the scene's body transforms, collider dimensions, contact material, and initial velocities.
+- Add one enabled, fitted **Mesh** Navigation Surface. The bake reads static box and sphere colliders and supported Cube and Sphere meshes. A mesh's **Navigation Source** policy controls its inclusion. Collider geometry is a separate source. The build generates the browser mesh from these sources and skips the editor's saved navigation cache.
+- Add a scene-root `NavigationAgent` with its transform at ground level. Set its radius to at most the surface's bake radius. The agent's starting point must be on that surface. Use children of the agent's exported object to offset its visuals above the ground.
+
+This subset supports static and dynamic rigid bodies, one static navigation mesh, and destination-driven agents. Kinematic bodies, triggers, compound shapes, joints, grid navigation, and runtime navigation rebakes require another runtime. The exporter reports unsupported authored settings during the build.
+
+## Run the simulation
+
+The export steps the simulation before each `renderer.setAnimationLoop` callback. When the game sets no animation loop, the exporter steps and renders the scene itself. Pass `null` to pause the loop. Use `simulation.setDestination(id, [x, y, z])` to order an exported agent by its authored ID. The destination uses Three.js world coordinates. The method returns `false` when the ID is unknown or the target has no complete path.
+
+```js title="Move an exported agent while the scene simulates"
+export function startGame({ scene, renderer, camera, simulation }) {
+    simulation.setDestination('walker', [4, 0, -1.5]);
+
+    renderer.setAnimationLoop(() => {
+        renderer.render(scene, camera);
+    });
+}
+```
+
+The `entities` map holds the same Three.js objects the simulation moves. Read a body's transform or attach a visual to its exported object through that map.
+
+## Try the cube and sphere
+
+Open the `Tests/Assets/StandaloneThreeSimulationProject` project and export `Scenes/LocalSimulation.scene` with the **Standalone Three.js** build target. Install the pinned Web Library dependencies as described in the [export guide](standalone-three-js.mdx) for a source build of the editor.
+
+Serve the output folder with any static file host. Open it in a browser and select **Start simulation**. The cube falls onto the floor while the sphere follows a path around the wall.

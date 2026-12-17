@@ -3,7 +3,7 @@ title: Export a standalone Three.js game
 description: Bundle a portable mixed Lucia and Three.js game for a static web host.
 ---
 
-Use the standalone exporter when your game runs browser JavaScript and uses Lucia for authoring the scene. The result contains HTML, JavaScript and the Three.js license. It does not load the Lucia Player or WebAssembly.
+Use the standalone exporter when your game runs browser JavaScript and uses Lucia for authoring the scene. The result contains HTML, JavaScript and the Three.js license. It runs independently of the Lucia Player. Exports with local simulation also include the Jolt and Recast WebAssembly code and its license notices.
 
 ## Prepare the scene
 
@@ -56,6 +56,8 @@ The exporter includes the entire selected flat scene and the JavaScript entry's 
 
 Use module imports for assets referenced by JavaScript. PNG, JPEG, WebP and GLB imports can be embedded in the bundle. Assets fetched only at runtime, dynamic import paths that cannot be resolved during bundling, and other runtime URLs are the game's responsibility.
 
-An export refuses unsupported authored components and native source in Assets or Packages. Lucia C# systems, physics, navigation, native render effects, and prefab or subscene composition need a separate browser implementation or the [Lucia Web export](game-publishing.mdx). The exporter cannot infer or translate this behavior. It also cannot validate every path that arbitrary browser JavaScript might execute.
+An export refuses unsupported authored components and native source in Assets or Packages. Lucia C# systems, native render effects, and prefab or subscene composition need a separate browser implementation or the [Lucia Web export](game-publishing.mdx). The exporter cannot infer or translate this behavior. It also cannot validate every path that arbitrary browser JavaScript might execute.
 
 Use the [browser session gateway](three-js-multiplayer.mdx) to connect a standalone game to the same authoritative session as native Lucia clients.
+
+Use [local physics and navigation](three-js-local-simulation.mdx) to run supported Lucia rigid bodies and navigation agents in the browser without a Lucia server.
