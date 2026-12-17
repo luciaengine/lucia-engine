@@ -64,7 +64,9 @@ class PreparedCopyTest : public ::testing::TestWithParam<GraphicsAPI>
     void SetUp() override
     {
         m_PreviousResolver = Utils::GetShaderPathResolver();
-        Utils::SetShaderPathResolver(nullptr);
+        // Resolve stock packages from the staged build tree, not from the directory ctest happens
+        // to choose as the working directory. The subject here is cold pipeline preparation.
+        Tests::InstallTestShaderResolver();
     }
     void TearDown() override { Utils::SetShaderPathResolver(m_PreviousResolver); }
 

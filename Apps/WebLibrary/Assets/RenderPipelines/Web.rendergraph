@@ -212,7 +212,7 @@
         "uSkyBackdrop": "heightFogSkyColorActive"
       },
       "inputs": {
-        "uSceneColor": "HDRSSSR",
+        "uSceneColor": "HDRSubsurface",
         "uDepth": "View.DepthResolved",
         "uSkyBackdrop": "SkyBackdrop"
       },
@@ -479,6 +479,25 @@
       "viewParams": "ViewParams",
       "exposure": "ExposureHistory",
       "type": "LightningBolt"
+    },
+    {
+      "enabled": true,
+      "id": "GaussianSplatting",
+      "nearZ": 0.1,
+      "output": "VolumetricClouds",
+      "type": "GaussianSplatting"
+    },
+    {
+      "enabled": true,
+      "id": "ParticleMedia",
+      "output": "VolumetricClouds",
+      "type": "ParticleMedia"
+    },
+    {
+      "enabled": true,
+      "id": "WorldSpaceUI",
+      "output": "VolumetricClouds",
+      "type": "WorldSpaceUI"
     },
     {
       "bufferUsages": {
@@ -882,6 +901,15 @@
         "heatDistortionActive": 0.0
       },
       "type": "FullscreenShader"
+    },
+    {
+      "enabled": true,
+      "id": "ReactiveMask",
+      "currentColor": "HDRHeatDistortion",
+      "opaqueColor": "SceneColor",
+      "depth": "View.DepthResolved",
+      "output": "View.ReactiveMask",
+      "type": "ReactiveMask"
     },
     {
       "enabled": true,
@@ -1723,9 +1751,32 @@
     },
     {
       "enabled": true,
+      "id": "MotionBlur",
+      "input": "HDRPhysicalDoF",
+      "depth": "View.DepthResolved",
+      "output": "HDRMotionBlur",
+      "type": "MotionBlur"
+    },
+    {
+      "enabled": true,
+      "id": "LocalExposure",
+      "input": "HDRMotionBlur",
+      "exposureBuffer": "ExposureHistory",
+      "output": "HDRLocalExposure",
+      "type": "LocalExposure"
+    },
+    {
+      "enabled": true,
+      "id": "NextGenDebugOverlay",
+      "input": "HDRLocalExposure",
+      "output": "HDRLocalExposure",
+      "type": "NextGenDebugOverlay"
+    },
+    {
+      "enabled": true,
       "id": "Tonemap",
       "inputs": {
-        "uHDRColor": "HDRPhysicalDoF"
+        "uHDRColor": "HDRLocalExposure"
       },
       "buffers": {
         "uExposure": "ExposureHistory"
@@ -2207,10 +2258,24 @@
       "type": "FullscreenShader"
     },
     {
+      "enabled": true,
+      "id": "LensDistortion",
+      "input": "LDRAfterCameraRain",
+      "output": "LDRAfterLensDistortion",
+      "type": "LensDistortion"
+    },
+    {
+      "enabled": true,
+      "id": "FrameInterpolation",
+      "input": "LDRAfterLensDistortion",
+      "output": "LDRAfterFrameInterpolation",
+      "type": "FrameInterpolation"
+    },
+    {
       "id": "DepthPixelation",
       "type": "DepthPixelation",
       "enabled": true,
-      "source": "LDRAfterCameraRain",
+      "source": "LDRAfterFrameInterpolation",
       "output": "LDRPixelated",
       "shaderPkg": "Shaders/depth_pixelation.shaderpkg",
       "pushConstants": {
@@ -3007,6 +3072,40 @@
         "UnorderedAccess"
       ]
     },
+    "HDRMotionBlur": {
+      "preExposed": true,
+      "extent": {
+        "basis": "output"
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRLocalExposure": {
+      "preExposed": true,
+      "extent": {
+        "basis": "output"
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
     "LDRBeforeCRT": {
       "extent": {
         "basis": "output"
@@ -3151,6 +3250,36 @@
         "ShaderResource"
       ]
     },
+    "LDRAfterLensDistortion": {
+      "extent": {
+        "basis": "output"
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "LDRAfterFrameInterpolation": {
+      "extent": {
+        "basis": "output"
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
     "LDRFinal": {
       "extent": {
         "basis": "output"
@@ -3213,6 +3342,20 @@
       ]
     },
     "HDRSSSR": {
+      "preExposed": true,
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource",
+        "UnorderedAccess"
+      ]
+    },
+    "HDRSubsurface": {
       "preExposed": true,
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",
