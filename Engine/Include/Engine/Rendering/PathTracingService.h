@@ -186,7 +186,8 @@ class PathTracingService
         uint32_t UpscalerOutW = 0;
         uint32_t UpscalerOutH = 0;
         bool UpscalerProbed = false;
-        bool UpscalerHasHistory = false;
+        // Captured with the encoder so resized views cannot inherit an old submission.
+        std::shared_ptr<std::atomic_bool> UpscalerHasHistory;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };
@@ -325,6 +326,10 @@ class PathTracingService
     uint64_t m_LastEnvCdfDigest = 0;
     uint64_t m_LastEnvCdfCubeKey = 0;
     bool m_EnvCdfValid = false;
+    Rendering::ComputePipelineId m_RestorePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_RestoreMeta;
+    Rendering::DescriptorSetLayoutDesc m_RestoreSet0Layout{};
+    Rendering::SamplerHandle m_LinearSampler{};
     Rendering::SamplerHandle m_PointSampler{};
 
     std::unique_ptr<DDGISkinnedGeometry> m_SkinnedGeometry;

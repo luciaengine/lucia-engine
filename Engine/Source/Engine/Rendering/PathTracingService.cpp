@@ -539,6 +539,8 @@ PathTracingService::~PathTracingService()
             if (r.Buffer.IsValid())
                 m_Device->DestroyBuffer(r.Buffer);
         }
+        if (m_LinearSampler.IsValid())
+            m_Device->DestroySampler(m_LinearSampler);
         if (m_PointSampler.IsValid())
             m_Device->DestroySampler(m_PointSampler);
         if (m_NetworkWeights.IsValid())
@@ -592,7 +594,7 @@ void PathTracingService::ReleaseViewBuffers()
             vb.MetalFXDenoised.reset();
             vb.DeviceUpscaler.reset();
             vb.UpscalerProbed = false;
-            vb.UpscalerHasHistory = false;
+            vb.UpscalerHasHistory.reset();
         }
     }
     m_ViewBuffers.Clear();
@@ -693,6 +695,10 @@ void PathTracingService::OnDeviceRebuilt()
     m_LastEnvCdfDigest = 0;
     m_LastEnvCdfCubeKey = 0;
     m_EnvCdfValid = false;
+    m_RestorePipeline = {};
+    m_RestoreMeta.reset();
+    m_RestoreSet0Layout = {};
+    m_LinearSampler = {};
     m_PointSampler = {};
     m_LoadAttempted = false;
     m_WarnedBindingMismatch = false;
@@ -1019,6 +1025,10 @@ void PathTracingService::LoadShaders()
     loadCompute("Shaders/pt_guide_pack.shaderpkg", "PathTracing.GuidePack", m_GuidePackPipeline,
                 m_GuidePackMeta, m_GuidePackSet0Layout);
 
+    loadCompute("Shaders/temporal_upscale_restore.shaderpkg", "PathTracing.SpatialFallback", m_RestorePipeline,
+                m_RestoreMeta, m_RestoreSet0Layout);
+    if (!m_LinearSampler.IsValid())
+        m_LinearSampler = m_Device->CreateSampler(Rendering::SamplerDesc::MaterialLinearClamp("PathTracing.LinearClamp"));
     if (!m_PointSampler.IsValid())
         m_PointSampler = m_Device->CreateSampler(Rendering::SamplerDesc::PointClamp("PathTracing.PointClamp"));
 }
@@ -1795,6 +1805,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
         m_Device->RequestComputePipeline(m_EnvCdfPipeline);
     if (settings.TemporalUpscale && m_GuidePackPipeline.IsValid())
         m_Device->RequestComputePipeline(m_GuidePackPipeline);
+    if (settings.TemporalUpscale && m_RestorePipeline.IsValid())
+        m_Device->RequestComputePipeline(m_RestorePipeline);
     if (settings.RadianceCache && m_CacheDecayPipeline.IsValid())
         m_Device->RequestComputePipeline(m_CacheDecayPipeline);
     if (settings.WavefrontSorting)
@@ -2282,8 +2294,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t outHdrUsage = frame.Graph().ResourceDesc(outputHdr.Id).Usage;
     const bool outHasRt = (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget)) != 0u;
     const bool outCanCopy = (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::TransferDst)) != 0u;
-    if (runDenoise && useSubRes && settings.TemporalUpscale && m_GuidePackPipeline.IsValid() &&
-        m_GuidePackMeta != nullptr && (outHasRt || outCanCopy))
+    const bool canUseDevice = runDenoise && useSubRes && settings.TemporalUpscale &&
+                              m_GuidePackPipeline.IsValid() && m_GuidePackMeta && (outHasRt || outCanCopy) &&
+                              m_RestorePipeline.IsValid() && m_RestoreMeta && m_LinearSampler.IsValid();
+    if (canUseDevice)
     {
         if (!vb->UpscalerProbed || vb->UpscalerInW != traceW || vb->UpscalerInH != traceH ||
             vb->UpscalerOutW != width || vb->UpscalerOutH != height)
@@ -2295,7 +2309,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             vb->UpscalerOutW = width;
             vb->UpscalerOutH = height;
             vb->UpscalerProbed = true;
-            vb->UpscalerHasHistory = false;
+            vb->UpscalerHasHistory = std::make_shared<std::atomic_bool>(false);
 
             Rendering::TemporalDenoisedUpscalerDesc dDesc{};
             dDesc.InputWidth = traceW;
@@ -2323,13 +2337,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             }
         }
     }
-    const bool useMetalFXDenoised =
-        runDenoise && useSubRes && settings.TemporalUpscale && (outHasRt || outCanCopy) &&
-        vb->MetalFXDenoised != nullptr && m_GuidePackPipeline.IsValid() && m_GuidePackMeta != nullptr;
-    const bool useDeviceTemporal =
-        runDenoise && useSubRes && settings.TemporalUpscale && (outHasRt || outCanCopy) &&
-        !useMetalFXDenoised && vb->DeviceUpscaler != nullptr && m_GuidePackPipeline.IsValid() &&
-        m_GuidePackMeta != nullptr;
+    const bool useMetalFXDenoised = canUseDevice && vb->MetalFXDenoised != nullptr;
+    const bool useDeviceTemporal = canUseDevice && !useMetalFXDenoised && vb->DeviceUpscaler != nullptr;
+    if (!useMetalFXDenoised && !useDeviceTemporal && vb->UpscalerHasHistory)
+        vb->UpscalerHasHistory->store(false);
     const bool useTsrUpscale =
         runDenoise && useSubRes && settings.TemporalUpscale &&
         (useMetalFXDenoised || useDeviceTemporal || (sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device)));
@@ -3178,6 +3189,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     const uint32_t gpGy = (traceH + 7u) / 8u;
                     char gpPassName[kRenderViewNameCapacity];
                     FormatViewName(gpPassName, "PathTracing.GuidePack.View", viewId, "");
+                    auto* guidesReady = frame.AllocatePassData<bool>();
+                    *guidesReady = false;
                     frame.AddComputePass(
                         gpPassName, Rendering::PassPhase::kPostProcess,
                         [&](RG::RGPassBuilder& p) {
@@ -3193,7 +3206,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             p.Write(ptRoughnessRG, RG::RGTextureWrite::Storage);
                             p.Write(ptSpecHitDistRG, RG::RGTextureWrite::Storage);
                         },
-                        [this, gpUb, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
+                        [this, guidesReady, gpUb, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
                          hasMotionVectors, motionVectors, fallbackBlack, ptDepthRG, ptMotionRG, ptDiffAlbedoRG,
                          ptSpecAlbedoRG, ptNormalRG, ptRoughnessRG, ptSpecHitDistRG, gpGx, gpGy](RG::RGContext& ctx) {
                             auto* dev = ctx.GetDevice();
@@ -3246,6 +3259,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             cl->SetPipeline(pipe);
                             cl->BindDescriptorSet(0, ds, pipe);
                             cl->Dispatch(gpGx, gpGy, 1u);
+                            *guidesReady = true;
                         });
 
                     const RG::RGTexture upscaleTargetRG =
@@ -3257,8 +3271,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     if (!upscaleTargetRG.IsValid())
                         return outputHdr;
 
-                    const bool resetHistory = hardReset || buffersResized || !vb->UpscalerHasHistory;
-                    vb->UpscalerHasHistory = true;
+                    const bool resetHistory = hardReset || buffersResized;
+                    const auto history = vb->UpscalerHasHistory;
 
                     char fxPassName[kRenderViewNameCapacity];
                     FormatViewName(fxPassName,
@@ -3273,6 +3287,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     frame.AddComputePass(
                         fxPassName, Rendering::PassPhase::kPostProcess,
                         [&](RG::RGPassBuilder& p) {
+                            p.UsePipeline(m_RestorePipeline);
+                            if (exposure.Graph.IsValid())
+                                p.Read(exposure.Graph, RG::RGBufferRead::Storage);
                             p.Read(tsrColorInputRG, RG::RGTextureRead::Sampled);
                             p.Read(ptDepthRG, RG::RGTextureRead::Sampled);
                             p.Read(ptMotionRG, RG::RGTextureRead::Sampled);
@@ -3287,12 +3304,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             }
                             p.Write(upscaleTargetRG, RG::RGTextureWrite::Storage);
                         },
-                        [useMetalFXDenoised, denoisedUpscaler, temporalUpscaler, tsrColorInputRG, ptDepthRG, ptMotionRG,
+                        [this, history, guidesReady, exposure, width, height, useMetalFXDenoised, denoisedUpscaler, temporalUpscaler, tsrColorInputRG, ptDepthRG, ptMotionRG,
                          reactiveOutRG, ptDiffAlbedoRG, ptSpecAlbedoRG, ptNormalRG, ptRoughnessRG, ptSpecHitDistRG,
                          upscaleTargetRG, viewMat, projMat, resetHistory](RG::RGContext& ctx) {
+                            const bool hadHistory = history->exchange(false);
                             if (!ctx.Cmd)
                                 return;
-                            if (useMetalFXDenoised && denoisedUpscaler)
+                            bool encoded = false;
+                            if (*guidesReady && useMetalFXDenoised && denoisedUpscaler)
                             {
                                 Rendering::TemporalDenoisedUpscalerFrame uf{};
                                 uf.Color = ctx.GetTexture(tsrColorInputRG);
@@ -3310,11 +3329,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                 uf.MotionScaleX = 1.0f;
                                 uf.MotionScaleY = 1.0f;
                                 uf.PreExposure = 1.0f;
-                                uf.Reset = resetHistory;
+                                uf.Reset = resetHistory || !hadHistory;
                                 uf.DepthReversed = true;
-                                denoisedUpscaler->Encode(*ctx.Cmd, uf);
+                                encoded = denoisedUpscaler->Encode(*ctx.Cmd, uf);
                             }
-                            else if (temporalUpscaler)
+                            else if (*guidesReady && temporalUpscaler)
                             {
                                 Rendering::TemporalUpscalerFrame uf{};
                                 uf.Color = ctx.GetTexture(tsrColorInputRG);
@@ -3325,9 +3344,41 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                 uf.MotionScaleX = 1.0f;
                                 uf.MotionScaleY = 1.0f;
                                 uf.PreExposure = 1.0f;
-                                uf.Reset = resetHistory;
-                                temporalUpscaler->Encode(*ctx.Cmd, uf);
+                                uf.Reset = resetHistory || !hadHistory;
+                                encoded = temporalUpscaler->Encode(*ctx.Cmd, uf);
                             }
+                            if (encoded)
+                            {
+                                history->store(true);
+                                return;
+                            }
+
+                            // Reuse the temporal restore shader's spatial branch at the display extent.
+                            auto* device = ctx.GetDevice();
+                            const auto pipeline = ctx.GetOrCreatePipelineVariant(m_RestorePipeline);
+                            Rendering::DescriptorSetDesc desc{};
+                            desc.layout = m_RestoreSet0Layout;
+                            desc.transient = true;
+                            desc.debugName = "PathTracing.SpatialFallback.Set0";
+                            const auto set = device->CreateDescriptorSet(desc);
+                            if (!pipeline.IsValid() || !set.IsValid())
+                                return;
+                            device->UpdateStorageImageBinding(set, 0, ctx.GetTexture(upscaleTargetRG));
+                            Rendering::NamedDescriptorWriter writer(device, set, *m_RestoreMeta, 0);
+                            writer.AddCombinedImageSampler("uUpscaled", ctx.GetTexture(tsrColorInputRG), m_LinearSampler);
+                            writer.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
+                            writer.Flush();
+                            struct RestoreConstants
+                            {
+                                Mathematics::Vector2 Extent;
+                                float ReferencePreExposure = 1.0f;
+                                uint32_t SpatialFallback = 1;
+                            };
+                            const RestoreConstants push{{static_cast<float>(width), static_cast<float>(height)}};
+                            ctx.Cmd->SetPipeline(pipeline);
+                            ctx.Cmd->BindDescriptorSet(0, set, pipeline);
+                            ctx.Cmd->SetPushConstants(push);
+                            ctx.Cmd->Dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1u);
                         });
 
                     if (!outHasRt)

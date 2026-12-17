@@ -45,6 +45,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/TemporalDenoisedUpscaler.h"
+#if defined(RENDERING_HAS_VULKAN)
+#include "VulkanDevice/VulkanDevice.h"
+#endif
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Passes/TemporalAAOptions.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -25872,10 +25875,13 @@ Terrain::TerrainGPUParams FlatGrassCentredInSector(const Mathematics::Vector3Int
     return params;
 }
 
-// The mean width floor of the sized blades, as their Flags carry it.
-float64 MeanGrassWidthFloor(const FlatGrassPlacement& placed)
+// Different world cells hash to different sites, widths and headings. Check each blade against its own
+// projected width instead of treating two random populations as if they were the same geometry.
+float64 CheckGrassWidthFloors(const FlatGrassPlacement& placed, const CameraData& camera)
 {
+    const float64 focalPixels = 0.5 * kGrassViewportHeight * camera.proj[1][1];
     float64 sum = 0.0;
+    float64 maxError = 0.0;
     uint32 sized = 0;
     for (size_t offset = 0; offset + kGrassInstanceBytes <= placed.Instances.size(); offset += kGrassInstanceBytes)
     {
@@ -25883,9 +25889,25 @@ float64 MeanGrassWidthFloor(const FlatGrassPlacement& placed)
         std::memcpy(&blade, placed.Instances.data() + offset, sizeof(blade));
         if (blade.BladeHeight <= 0.0f)
             continue;
-        sum += TerrainGrass::GrassMinWidthScaleFromFlags(blade.Flags);
+        // Subtract the double eye before rotating. The projected derivative is evaluated at mid-height.
+        const Mathematics::WorldPosition midpoint{blade.WorldX, blade.RootY + 0.5 * blade.BladeHeight, blade.WorldZ};
+        const auto relative = midpoint - camera.Eye;
+        const auto pos = camera.view.Transform({relative.x, relative.y, relative.z, 0.0f});
+        const auto dir = camera.view.Transform({std::cos(blade.Yaw), 0.0f, std::sin(blade.Yaw), 0.0f});
+        const float64 z = std::max(0.001, static_cast<float64>(pos.z));
+        const float64 pixels = focalPixels * blade.BladeWidth *
+            std::hypot(dir.x - pos.x * dir.z / z, dir.y - pos.y * dir.z / z) / z;
+        const float64 expected = pixels > 0.0
+            ? std::min<float64>(TerrainGrass::kGrassMaxWidthExpansion, TerrainGrass::kGrassMinPixelWidth / pixels)
+            : TerrainGrass::kGrassMaxWidthExpansion;
+        const float64 actual = TerrainGrass::GrassMinWidthScaleFromFlags(blade.Flags);
+        maxError = std::max(maxError, std::abs(actual - expected));
+        sum += actual;
         ++sized;
     }
+    EXPECT_GT(sized, 0u);
+    // Allow fp32 projection and the 16-bit floor encoding, even for nearly edge-on blades.
+    EXPECT_LE(maxError, 0.002) << "largest individual blade width floor error";
     return sized == 0u ? 0.0 : sum / sized;
 }
 
@@ -25916,6 +25938,7 @@ TEST(RenderPipelineDeclareTests, GrassThreeHundredKilometersOutPlacesWhatItPlace
 {
     const Mathematics::Vector3Int sectors[2] = {Mathematics::Vector3Int{0, 0, 0}, kFarGrassSector};
     FlatGrassPlacement placed[2];
+    CameraData cameras[2];
     for (uint32 arm = 0; arm < 2u; ++arm)
     {
         TerrainFixture f;
@@ -25924,14 +25947,15 @@ TEST(RenderPipelineDeclareTests, GrassThreeHundredKilometersOutPlacesWhatItPlace
         const Mathematics::WorldPosition origin =
             Mathematics::WorldPosition::FromSector(sectors[arm], Mathematics::Vector3{});
         const Mathematics::WorldPosition eye{origin.X + 7.99, origin.Y + 1.7, origin.Z + 3.3};
-        f.SetCamera(GrassCameraAt(eye, kGrassViewForward));
+        cameras[arm] = GrassCameraAt(eye, kGrassViewForward);
+        f.SetCamera(cameras[arm]);
         placed[arm] = PlaceFlatGrassForCamera(f, FlatGrassCentredInSector(sectors[arm]), kGrassViewportHeight);
         ASSERT_TRUE(placed[arm].Failure.empty()) << placed[arm].Failure;
     }
     const FlatGrassPlacement& atOrigin = placed[0];
     const FlatGrassPlacement& far = placed[1];
-    const float64 floorAtOrigin = MeanGrassWidthFloor(atOrigin);
-    const float64 floorFar = MeanGrassWidthFloor(far);
+    const float64 floorAtOrigin = CheckGrassWidthFloors(atOrigin, cameras[0]);
+    const float64 floorFar = CheckGrassWidthFloors(far, cameras[1]);
     RecordProperty("MeanWidthFloorAtOrigin", std::to_string(floorAtOrigin));
     RecordProperty("MeanWidthFloorFar", std::to_string(floorFar));
     ASSERT_GT(atOrigin.CellsCounted, 0u) << "control: the view counts no cell at the origin";
@@ -25943,9 +25967,7 @@ TEST(RenderPipelineDeclareTests, GrassThreeHundredKilometersOutPlacesWhatItPlace
     EXPECT_EQ(far.PlacedSlots, atOrigin.PlacedSlots);
     EXPECT_EQ(far.AcceptedBlades, atOrigin.AcceptedBlades);
     EXPECT_EQ(far.FittedRangeScale, atOrigin.FittedRangeScale);
-    // The blades stand at other places of their cells, from other lattice cells, so the mean differs a little.
-    constexpr float64 kFloorTolerance = 0.02;
-    EXPECT_NEAR(floorFar, floorAtOrigin, kFloorTolerance * floorAtOrigin);
+    EXPECT_GT(floorFar, 0.0) << "no blade in the far sector takes a width floor";
 }
 
 // Near the origin the place block holds the world values that the kernels read, bit for bit: the 32-bit eye, the
@@ -41136,9 +41158,15 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
     if (!LoadShaderPkg("Shaders/vrs_generate.shaderpkg", device->PreferredShaderSource(), pkg, &pkgError))
         GTEST_SKIP() << "vrs_generate shader package not staged: " << pkgError;
 
-    constexpr uint32_t kWidth = 64u;
-    constexpr uint32_t kHeight = 64u;
-    constexpr uint32_t kTile = 16u;
+    // Keep four tiles per axis at the attachment granularity selected by the device.
+    const auto& caps = device->GetCapabilities();
+    const uint32_t tileWidth = caps.vrsTileWidth ? caps.vrsTileWidth : 16u;
+    const uint32_t tileHeight = caps.vrsTileHeight ? caps.vrsTileHeight : 16u;
+    const uint32_t kWidth = 4u * tileWidth;
+    const uint32_t kHeight = 4u * tileHeight;
+    // The generator samples at most 16 points per axis.
+    const uint32_t strideX = (tileWidth + 15u) / 16u;
+    const uint32_t strideY = (tileHeight + 15u) / 16u;
     std::vector<uint8_t> rgba(static_cast<size_t>(kWidth) * kHeight * 4u, 0u);
     auto setPixel = [&](uint32_t x, uint32_t y, uint8_t v)
     {
@@ -41153,8 +41181,8 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
     {
         for (uint32_t x = 0u; x < kWidth; ++x)
         {
-            const uint32_t tx = x / kTile;
-            const uint32_t ty = y / kTile;
+            const uint32_t tx = x / tileWidth;
+            const uint32_t ty = y / tileHeight;
             uint8_t val = 128u;
             if (ty == 0u)
             {
@@ -41166,17 +41194,17 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
                 else if (tx == 1u)
                 {
                     // Horizontal stripes (varies vertically, constant horizontally) -> 2x1
-                    val = (y & 1u) ? 230u : 26u;
+                    val = ((y / strideY) & 1u) ? 230u : 26u;
                 }
                 else if (tx == 2u)
                 {
                     // Vertical stripes (varies horizontally, constant vertically) -> 1x2
-                    val = (x & 1u) ? 230u : 26u;
+                    val = ((x / strideX) & 1u) ? 230u : 26u;
                 }
                 else
                 {
                     // Checkerboard (high contrast on both axes) -> 1x1
-                    val = ((x + y) & 1u) ? 230u : 26u;
+                    val = ((x / strideX + y / strideY) & 1u) ? 230u : 26u;
                 }
             }
             setPixel(x, y, val);
@@ -41212,8 +41240,8 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
         VariableRateShadingSettings settings{};
         settings.Enabled = true;
         settings.VarianceThreshold = 0.12f;
-        settings.TileWidth = kTile;
-        settings.TileHeight = kTile;
+        settings.TileWidth = tileWidth;
+        settings.TileHeight = tileHeight;
 
         FramePools pools(device);
         RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
@@ -47082,10 +47110,10 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineMeshShaderPathProducesVisB
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device));
     {
-        constexpr uint32_t kWidth = 64u;
-        constexpr uint32_t kHeight = 64u;
-        constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
-        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+        static constexpr uint32_t kWidth = 64u;
+        static constexpr uint32_t kHeight = 64u;
+        static constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
+        static constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
 
         ClusterLODCullViewGPU view{};
         view.viewProj[0] = 1.0f;
@@ -47307,7 +47335,7 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineTwoPassHzbCullsAndRecovers
         constexpr uint32_t kWidth = 64u;
         constexpr uint32_t kHeight = 64u;
         constexpr uint32_t kHzbDim = 16u;
-        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+        static constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
 
         ClusterLODCullViewGPU view{};
         view.viewProj[0] = 1.0f;
@@ -52931,12 +52959,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceBakesVertexModifierDeformatio
     device->Shutdown();
 }
 
-TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWhenAvailableAndFallsBackToTsr)
+static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failingEncoder)
 {
     namespace fs = std::filesystem;
     using namespace GameEngine::Engine::Renderer;
 
-    auto device = CreateRayQueryDevice();
     if (!device || !device->GetCapabilities().supportsRayQuery)
         GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
     const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
@@ -53229,7 +53256,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
             }
         }
 
-        // Sub-case B: GE_METAL_DISABLE_METALFX=1 forces clean fallback to TSR.
+        // The injected Vulkan encoder ignores Metal environment settings.
+        if (!failingEncoder)
         {
             const GameEngine::TestSupport::ScopedEnvVar disableFx("GE_METAL_DISABLE_METALFX", "1");
             std::vector<std::string> passNames;
@@ -53245,3 +53273,72 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
     }
     device->Shutdown();
 }
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWhenAvailableAndFallsBackToTsr)
+{
+    CheckPathTracingUpscale(CreateRayQueryDevice(), false);
+}
+
+#if defined(RENDERING_HAS_VULKAN)
+namespace
+{
+template <typename Interface, typename Desc, typename Frame>
+class RejectedPathTracingUpscaler final : public Interface
+{
+  public:
+    RejectedPathTracingUpscaler(const Desc& desc, unsigned& calls) : m_Desc(desc), m_Calls(calls) {}
+    const Desc& GetDesc() const override { return m_Desc; }
+    bool Encode(CommandList&, const Frame& frame) override
+    {
+        ++m_Calls;
+        EXPECT_TRUE(frame.Reset);
+        return false;
+    }
+
+  private:
+    Desc m_Desc;
+    unsigned& m_Calls;
+};
+
+class RejectingPathTracingDevice final : public VulkanDevice
+{
+  public:
+    bool Denoised = false;
+    std::shared_ptr<unsigned> Calls = std::make_shared<unsigned>(0);
+    std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override
+    {
+        return std::make_unique<RejectedPathTracingUpscaler<ITemporalUpscaler, TemporalUpscalerDesc,
+                                                           TemporalUpscalerFrame>>(desc, *Calls);
+    }
+
+    std::unique_ptr<ITemporalDenoisedUpscaler> CreateTemporalDenoisedUpscaler(
+        const TemporalDenoisedUpscalerDesc& desc) override
+    {
+        if (!Denoised)
+            return nullptr;
+        return std::make_unique<RejectedPathTracingUpscaler<ITemporalDenoisedUpscaler,
+                                                           TemporalDenoisedUpscalerDesc,
+                                                           TemporalDenoisedUpscalerFrame>>(desc, *Calls);
+    }
+};
+} // namespace
+
+TEST(RenderPipelineDeclareTests, PathTracingFailedEncodeRestoresFullResolutionAndResetsHistory)
+{
+    for (bool denoised : {false, true})
+    {
+        SCOPED_TRACE(denoised);
+        auto device = std::make_unique<RejectingPathTracingDevice>();
+        device->Denoised = denoised;
+        DeviceDesc desc{};
+        desc.enableSwapchain = false;
+        desc.enableDebugLayer = false;
+        desc.enableDynamicRendering = true;
+        if (!device->Initialize(desc) || !device->GetCapabilities().supportsRayQuery)
+            GTEST_SKIP() << "requires Vulkan ray queries";
+        const auto calls = device->Calls;
+        CheckPathTracingUpscale(std::move(device), true);
+        EXPECT_GE(*calls, 3u);
+    }
+}
+#endif

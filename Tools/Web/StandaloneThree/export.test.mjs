@@ -11,6 +11,8 @@ const fixtures = fileURLToPath(new URL('../../../Tests/Assets/StandaloneThreePro
 const scene = 'Assets/Scenes/Mixed.scene';
 const simulationFixtures = fileURLToPath(new URL('../../../Tests/Assets/StandaloneThreeSimulationProject', import.meta.url));
 const simulationScene = 'Assets/Scenes/LocalSimulation.scene';
+const networkFixtures = fileURLToPath(new URL('../../../Tests/Assets/ThreeJsNetworkProject', import.meta.url));
+const networkScene = 'Assets/Scenes/SharedSession.scene';
 const tool = process.env.LUCIA_SCENE_SUBSET_COOK;
 
 async function withProject(testBody, { fixture = fixtures, sceneFile = scene } = {}) {
@@ -19,8 +21,8 @@ async function withProject(testBody, { fixture = fixtures, sceneFile = scene } =
     const output = join(scratch, 'export');
     try {
         await cp(fixture, project, { recursive: true });
-        const runExport = () => execFileSync(process.execPath, [
-            cli, '--project', project, '--scene', sceneFile, '--output', output, '--scene-tool', tool,
+        const runExport = (...options) => execFileSync(process.execPath, [
+            cli, '--project', project, '--scene', sceneFile, '--output', output, '--scene-tool', tool, ...options,
         ], { stdio: 'pipe', encoding: 'utf8' });
         await testBody({ project, output, runExport, scenePath: join(project, sceneFile) });
     } finally {
@@ -143,4 +145,25 @@ test('refuses an agent that references an entity without a NavigationSurface', a
         assert.throws(runExport, /\[walker\] needs the exported NavigationSurface/);
         await assert.rejects(access(output), { code: 'ENOENT' });
     }, { fixture: simulationFixtures, sceneFile: simulationScene });
+});
+
+test('exports server-simulated actors without a browser physics or navigation runtime', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        await writeFile(join(project, 'Assets', 'Host.cs'), 'class HostOnlyScript {}');
+        runExport('--server-simulation');
+        assert.deepEqual((await readdir(output)).sort(), ['THREE-LICENSE.txt', 'game.js', 'index.html']);
+        const module = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(module, /Lucia Cube/);
+        assert.match(module, /Sphere Agent/);
+        assert.match(module, /lucia-session/);
+        assert.doesNotMatch(module, /JoltInterface|dtCrowd|HostOnlyScript/);
+    }, { fixture: networkFixtures, sceneFile: networkScene });
+});
+
+test('server simulation still rejects an unsupported rendering component', async () => {
+    await withProject(async ({ scenePath, runExport, output }) => {
+        await writeFile(scenePath, await readFile(scenePath, 'utf8') + 'TextRenderer.text = "Unsupported"\n');
+        assert.throws(() => runExport('--server-simulation'), /Unsupported component TextRenderer/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+    }, { fixture: networkFixtures, sceneFile: networkScene });
 });

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { projectFile, projectScene, rejectNativeScripts } from './project.mjs';
+import { projectFile, projectScene, validateProjectContents } from './project.mjs';
 
 const run = promisify(execFile);
 const localPackage = new URL('./node_modules/three/package.json', import.meta.url);
@@ -48,10 +48,10 @@ async function exportGame(args) {
     const { values } = parseArgs({
         args, options: {
             project: { type: 'string' }, scene: { type: 'string' }, output: { type: 'string' },
-            'scene-tool': { type: 'string' },
+            'scene-tool': { type: 'string' }, 'server-simulation': { type: 'boolean' },
         },
     });
-    const usage = 'Usage: node Tools/Web/StandaloneThree/export.mjs --project DIR --scene Assets/Scene.scene --scene-tool BIN --output NEW_DIR';
+    const usage = 'Usage: node Tools/Web/StandaloneThree/export.mjs --project DIR --scene Assets/Scene.scene --scene-tool BIN --output NEW_DIR [--server-simulation]';
     if (!values.project || !values.scene || !values.output || !values['scene-tool']) throw new Error(usage);
     const project = await realpath(values.project);
     const assetRoot = await realpath(join(project, 'Assets'));
@@ -63,16 +63,17 @@ async function exportGame(args) {
     if (!outputRelative || (outputRelative !== '..' && !outputRelative.startsWith('..' + sep) &&
                             !isAbsolute(outputRelative))) throw new Error('Output must be outside Assets');
 
-    await rejectNativeScripts(assetRoot);
-    // Native source in a project package is also gameplay, even without an authored script component.
+    const serverSimulation = values['server-simulation'] ?? false;
+    await validateProjectContents(assetRoot, serverSimulation);
+    // Standalone games must carry their gameplay in JavaScript.
     try {
-        await rejectNativeScripts(join(project, 'Packages'));
+        await validateProjectContents(join(project, 'Packages'), serverSimulation);
     } catch (error) {
         if (error.code !== 'ENOENT') throw error;
     }
     const scenePath = await projectFile(project, values.scene);
     const catalog = await projectCatalog(resolve(values['scene-tool']), scenePath);
-    const { entry, scene } = await projectScene(catalog, project, assetRoot, values.scene);
+    const { entry, scene } = await projectScene(catalog, project, assetRoot, values.scene, serverSimulation);
     if (scene.simulation?.navigation) {
         const { bakeNavigation } = await import('./bake-navigation.mjs');
         await bakeNavigation(scene, require);

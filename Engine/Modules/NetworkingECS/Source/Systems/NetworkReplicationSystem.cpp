@@ -77,7 +77,7 @@ void NetworkReplicationSystem::StepHost(ECS::World& world, Networking::NetworkSe
                 state->Dirty = false;
             }
 
-            if (!id.RegisteredInSession || id.NetId == 0ull)
+            if (!id.RegisteredInSession || id.NetId == 0ull || !session.FindEntity(id.NetId))
             {
                 const uint64 assigned = session.RegisterReplicatedEntity(rec);
                 id.NetId = assigned;

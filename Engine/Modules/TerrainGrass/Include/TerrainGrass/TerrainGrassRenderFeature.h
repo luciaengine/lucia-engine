@@ -88,7 +88,7 @@ public:
     // Main thread.
     void RequestBladePipelines(Engine::Renderer::RenderServices& rs,
                                TerrainECS::TerrainRenderFeature& terrainFeature,
-                               const Rendering::PipelineFormatKey& worldColorFormats);
+                               Rendering::ViewId viewId, const Rendering::PipelineFormatKey& worldColorFormats);
 
     // One sub-mesh of the shared blade VB/IB, one per LOD. The placement compute picks a LOD per
     // cell; each LOD is drawn by its own indirect record over the range that record selects in the

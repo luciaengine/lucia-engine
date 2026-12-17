@@ -85,6 +85,11 @@ public:
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_WaterMaterials = std::move(materials);
     }
+    bool HasWaterMaterials() const
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        return !m_WaterMaterials.empty();
+    }
     // Uploads the water-body material table for the surface draw: a 16-byte
     // count lane, then the materials, their footprints taken from the anchor
     // frame into `viewFrame`. Returns an invalid allocation on failure.

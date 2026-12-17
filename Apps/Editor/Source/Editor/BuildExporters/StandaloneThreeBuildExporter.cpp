@@ -3,6 +3,8 @@
 #include "AssetCore/GUID.h"
 #include "Editor/EditorPaths.h"
 #include "Editor/Registries/BuildExporterRegistry.h"
+#include "Editor/Settings/BuildSettingsStore.h"
+#include "Editor/Settings/SettingsStore.h"
 #include "Engine/Build/BuildPipeline.h"
 #include "Engine/Build/BuildPlatforms.h"
 #include "Engine/Build/OutputPromotion.h"
@@ -77,6 +79,17 @@ bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipel
 #if !defined(_WIN32)
     launch.Environment.push_back({"PATH", PathWithPackageManagerFolders()});
 #endif
+    auto projectSettings = OpenProjectSettings(settings.projectRoot);
+    std::string settingsError;
+    if (!projectSettings.Load(&settingsError))
+        return fail(settingsError);
+    bool serverSimulation = false;
+    if (projectSettings.TryGetBool(BuildPlatformPrefKey(settings.platformName, "serverSimulation"), serverSimulation) &&
+        serverSimulation)
+    {
+        launch.Arguments.push_back("--server-simulation");
+    }
+
     std::string lastLine;
     const auto result = pipeline.RunProcess(launch, [&lastLine](const std::string& line) {
         if (!line.empty())

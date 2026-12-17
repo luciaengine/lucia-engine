@@ -266,3 +266,30 @@ TEST(NetworkingECSTest, PhysicsRollbackBridgeReconcilesBothBackends)
         authPhysics.DestroyShape(authShape);
     }
 }
+
+TEST(NetworkingECSTest, RestartHostRestoresExistingReplicatedEntity)
+{
+    ECS::World world;
+    ECS::SystemManager systems;
+    systems.SetRunPlayOnlySystems(true);
+    NetworkSession session;
+    NetworkSessionConfig config{};
+    config.Role = NetworkRole::Host;
+    config.Transport = NetworkTransportKind::Loopback;
+    config.Port = 28927u;
+    ASSERT_TRUE(session.StartHost(config));
+    NetworkWorldService::RegisterWorldSession(world, &session);
+    NetworkWorldService::EnsureNetworkingSystemsRegistered(systems);
+    const auto entity = world.CreateEntity();
+    world.AddComponentImmediate<Components::Transform>(entity, Components::Transform{});
+    world.AddComponentImmediate<NetIdentity>(entity, NetIdentity{});
+    world.AddComponentImmediate<ReplicatedTransform>(entity, ReplicatedTransform{});
+    systems.Update(world, 1.0f / 60.0f);
+    const uint64 id = world.GetComponent<NetIdentity>(entity)->NetId;
+    EXPECT_NE(session.FindEntity(id), nullptr);
+    session.Stop();
+    EXPECT_TRUE(session.StartHost(config));
+    systems.Update(world, 1.0f / 60.0f);
+    EXPECT_NE(session.FindEntity(id), nullptr);
+    NetworkWorldService::UnregisterWorldSession(world);
+}

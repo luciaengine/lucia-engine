@@ -171,7 +171,9 @@ class NetworkSession
         uint32 PeerId = 0;
         Mathematics::Vector3 InterestOrigin{};
         bool HasInterestOrigin = false;
-        uint32 LastAckedSnapshotTick = 0;
+        uint32 LastAckedSequence = 0;
+        uint32 NextSequence = 1;
+        uint32 PendingReliableSequence = 0;
         uint32 LatestReceivedInputTick = 0;
         FlatSet<uint64> KnownNetIds;
         FlatMap<uint64, ReplicatedEntityRecord> BaselineEntities;
@@ -200,7 +202,7 @@ class NetworkSession
     uint32 m_NextPeerId = 2u;
     uint64 m_NextNetId = 1ull;
     uint32 m_Tick = 0u;
-    uint32 m_LatestServerSnapshotTick = 0u;
+    uint32 m_LatestSnapshotSequence = 0u;
     float64 m_TickAccumulatorSeconds = 0.0;
     uint64 m_SnapshotPacketsSent = 0ull;
     uint64 m_EntitiesDeltaCulled = 0ull;

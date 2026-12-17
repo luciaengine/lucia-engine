@@ -3,6 +3,7 @@
 #include "Engine/Rendering/DrawBindings.h"
 #include "Engine/Rendering/DrawCommand.h"
 #include "Engine/Rendering/DrawCommandProducer.h"
+#include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Ocean/OceanSurfaceMaterial.h"
 #include "Rendering/Core/SpecializationConstants.h"
 
@@ -115,6 +116,7 @@ private:
 
     OceanRenderFeature& m_Feature;
     Engine::Renderer::RenderServices& m_RenderServices;
+    Engine::Renderer::ForwardShaderSpecialization m_ForwardSpecialization;
     // The surface registrations, one per subset of kOceanSurfacePassKeywords, indexed by
     // OceanSurfacePassKeywordSetIndex.
     static constexpr size_t kMaterialCount = kOceanSurfacePassKeywordSetCount;
@@ -147,6 +149,7 @@ private:
         std::vector<::GameEngine::Rendering::RenderGraph::RGTexture> SampledRG;
         // The surface pipeline of the last draw, invalid when that pass had the reflection slices.
         ::GameEngine::Rendering::GraphicsPipelineId SurfacePipeline{};
+        void SetDrawSpecialization(bool localFFT, bool dynamicWaves, bool waterMaterials);
         std::array<uint32_t, 3> DrawSpecState{0xffffffffu, 0xffffffffu, 0xffffffffu};
         ::GameEngine::Rendering::SpecializationConstants DrawSpecialization{};
     };
