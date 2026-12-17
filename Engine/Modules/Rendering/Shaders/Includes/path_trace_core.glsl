@@ -187,8 +187,11 @@ struct GE_PTGiReservoir
 
 struct GE_PTRadCacheEntry
 {
-    uvec4 KeyAndRgb;    // x = tag (0 = empty), yzw = fixed-point RGB * 1024
-    uvec4 CountAndMeta; // x = sampleCount, y = lastFrame, z = 0, w = 0
+    uvec4 KeyAndFrameRgb;  // x = tag (0 = empty), yzw = per-frame atomic RGB * 1024
+    uvec4 FrameCountMeta;  // x = per-frame atomic count, y = lastFrame, z = totalSamples, w = guideTotalSamples
+    vec4  MeanAndShortR;   // rgb = MSME long-term radiance, w = MSME shortMean.r
+    vec4  ShortGBAndStats; // x = shortMean.g, y = shortMean.b, z = variance, w = packed half2x16(inconsistency, vbbr)
+    uint  GuideBins[16];   // 4x4 hemi-octahedral directional luminance bins (fixed-point * 64)
 };
 
 layout(std430, set = 0, binding = 23) readonly buffer PTPrevGiReservoirBuffer
@@ -381,6 +384,80 @@ float PtBlueNoise1D(ivec2 p, uint frameIdx, uint sampleDim)
     return fract(phi + shift);
 }
 
+uint PtDominantFace(vec3 n)
+{
+    vec3 an = abs(n);
+    return (an.x >= an.y && an.x >= an.z) ? ((n.x >= 0.0) ? 0u : 1u)
+         : (an.y >= an.z)                 ? ((n.y >= 0.0) ? 2u : 3u)
+                                          : ((n.z >= 0.0) ? 4u : 5u);
+}
+
+void PtFaceBasis(uint nFace, out vec3 faceN, out vec3 faceT, out vec3 faceB)
+{
+    if (nFace == 0u)
+    {
+        faceN = vec3(1.0, 0.0, 0.0);
+        faceT = vec3(0.0, 1.0, 0.0);
+        faceB = vec3(0.0, 0.0, 1.0);
+    }
+    else if (nFace == 1u)
+    {
+        faceN = vec3(-1.0, 0.0, 0.0);
+        faceT = vec3(0.0, 0.0, 1.0);
+        faceB = vec3(0.0, 1.0, 0.0);
+    }
+    else if (nFace == 2u)
+    {
+        faceN = vec3(0.0, 1.0, 0.0);
+        faceT = vec3(0.0, 0.0, 1.0);
+        faceB = vec3(1.0, 0.0, 0.0);
+    }
+    else if (nFace == 3u)
+    {
+        faceN = vec3(0.0, -1.0, 0.0);
+        faceT = vec3(1.0, 0.0, 0.0);
+        faceB = vec3(0.0, 0.0, 1.0);
+    }
+    else if (nFace == 4u)
+    {
+        faceN = vec3(0.0, 0.0, 1.0);
+        faceT = vec3(1.0, 0.0, 0.0);
+        faceB = vec3(0.0, 1.0, 0.0);
+    }
+    else
+    {
+        faceN = vec3(0.0, 0.0, -1.0);
+        faceT = vec3(0.0, 1.0, 0.0);
+        faceB = vec3(1.0, 0.0, 0.0);
+    }
+}
+
+vec2 PtHemiOctEncode(vec3 localDir)
+{
+    float s = max(abs(localDir.x) + abs(localDir.y) + max(localDir.z, 0.0), 1e-6);
+    vec2 p = localDir.xy / s;
+    vec2 o = vec2(p.x + p.y, p.x - p.y);
+    return clamp(o * 0.5 + 0.5, vec2(0.0), vec2(0.999999));
+}
+
+vec3 PtHemiOctDecode(vec2 uv, out float invJacobian)
+{
+    vec2 o = uv * 2.0 - 1.0;
+    vec2 p = vec2(o.x + o.y, o.x - o.y) * 0.5;
+    float z = max(0.0, 1.0 - abs(p.x) - abs(p.y));
+    vec3 q = vec3(p.x, p.y, z);
+    float qLenSq = max(dot(q, q), 1e-6);
+    invJacobian = 0.5 * qLenSq * sqrt(qLenSq);
+    return q * inversesqrt(qLenSq);
+}
+
+float PtHemiOctInvJacobian(vec3 localDir)
+{
+    float s = max(abs(localDir.x) + abs(localDir.y) + max(localDir.z, 0.0), 1e-6);
+    float qLen = 1.0 / s;
+    return 0.5 * qLen * qLen * qLen;
+}
+
 uint PtRadCacheHash(ivec3 cell, uint nFace, int level)
 {
     uint h = 2166136261u;
@@ -395,38 +472,83 @@ uint PtRadCacheHash(ivec3 cell, uint nFace, int level)
     return h | 1u;
 }
 
-void PtRadCacheLocate(vec3 posWS, vec3 geomN, out uint outSlotStart, out uint outTag)
+void PtRadCacheComputeLevelBand(vec3 posWS, out int level0, out int level1, out float blend)
 {
     float distCam = length(posWS - uCameraPos.xyz);
-    int level = clamp(int(floor(log2(max(distCam * 0.25, 1.0)))), 0, 6);
-    float cellSize = 0.25 * float(1 << level);
-    ivec3 cell = ivec3(floor(posWS / cellSize));
-    vec3 an = abs(geomN);
-    uint nFace = (an.x >= an.y && an.x >= an.z) ? ((geomN.x >= 0.0) ? 0u : 1u)
-               : (an.y >= an.z)                 ? ((geomN.y >= 0.0) ? 2u : 3u)
-                                                : ((geomN.z >= 0.0) ? 4u : 5u);
+    float fLevel = clamp(log2(max(distCam * 0.25, 1.0)), 0.0, 6.0);
+    level0 = int(floor(fLevel));
+    float frac = fLevel - float(level0);
+    if (level0 < 6 && frac > 0.85)
+    {
+        level1 = level0 + 1;
+        blend = clamp((frac - 0.85) / 0.15, 0.0, 1.0);
+    }
+    else
+    {
+        level1 = level0;
+        blend = 0.0;
+    }
+}
+
+void PtRadCacheLocateLevel(
+    vec3 posWS,
+    vec3 geomN,
+    int level,
+    out uint outSlotStart,
+    out uint outTag,
+    out uint outNFace)
+{
+    float cellSize = 0.25 * float(1 << clamp(level, 0, 6));
+    float nLenSq = dot(geomN, geomN);
+    vec3 safeN = (nLenSq > 1e-6) ? (geomN * inversesqrt(nLenSq)) : vec3(0.0, 1.0, 0.0);
+    vec3 biasedPos = posWS + safeN * (0.04 * cellSize);
+    uint nFace = PtDominantFace(safeN);
+    vec3 squish = vec3(1.0);
+    if (nFace < 2u)
+        squish.x = 2.0;
+    else if (nFace < 4u)
+        squish.y = 2.0;
+    else
+        squish.z = 2.0;
+    ivec3 cell = ivec3(floor((biasedPos * squish) / cellSize));
     uint h = PtRadCacheHash(cell, nFace, level);
     outSlotStart = h & kRadCacheMask;
     outTag = h;
+    outNFace = nFace;
 }
 
-bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
+void PtRadCacheLocate(vec3 posWS, vec3 geomN, out uint outSlotStart, out uint outTag)
+{
+    int level0, level1;
+    float blend;
+    PtRadCacheComputeLevelBand(posWS, level0, level1, blend);
+    uint nFace = 0u;
+    PtRadCacheLocateLevel(posWS, geomN, level0, outSlotStart, outTag, nFace);
+}
+
+bool PtRadCacheQueryLevel(vec3 posWS, vec3 geomN, int level, out vec3 outRad, out uint outCount)
 {
     outRad = vec3(0.0);
     outCount = 0u;
-    uint slot0, tag;
-    PtRadCacheLocate(posWS, geomN, slot0, tag);
+    uint slot0, tag, nFace;
+    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
     for (uint probe = 0u; probe < 2u; ++probe)
     {
         uint slot = (slot0 + probe) & kRadCacheMask;
-        uvec4 kr = ge_ptRadCache[slot].KeyAndRgb;
+        uvec4 kr = ge_ptRadCache[slot].KeyAndFrameRgb;
         if (kr.x == tag)
         {
-            uint cnt = ge_ptRadCache[slot].CountAndMeta.x;
-            if (cnt > 0u)
+            uvec4 km = ge_ptRadCache[slot].FrameCountMeta;
+            if (km.z > 0u)
             {
-                outRad = vec3(kr.yzw) / (1024.0 * float(cnt));
-                outCount = cnt;
+                outRad = ge_ptRadCache[slot].MeanAndShortR.rgb;
+                outCount = km.z;
+                return true;
+            }
+            if (km.x > 0u)
+            {
+                outRad = vec3(kr.yzw) / (1024.0 * float(km.x));
+                outCount = km.x;
                 return true;
             }
             return false;
@@ -437,31 +559,157 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
     return false;
 }
 
+bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
+{
+    outRad = vec3(0.0);
+    outCount = 0u;
+    int level0, level1;
+    float blend;
+    PtRadCacheComputeLevelBand(posWS, level0, level1, blend);
+
+    vec3 rad0 = vec3(0.0);
+    uint cnt0 = 0u;
+    bool hit0 = PtRadCacheQueryLevel(posWS, geomN, level0, rad0, cnt0);
+    if (blend > 0.0 && level1 != level0)
+    {
+        vec3 rad1 = vec3(0.0);
+        uint cnt1 = 0u;
+        bool hit1 = PtRadCacheQueryLevel(posWS, geomN, level1, rad1, cnt1);
+        if (hit0 && hit1)
+        {
+            outRad = mix(rad0, rad1, blend);
+            outCount = max(cnt0, cnt1);
+            return true;
+        }
+        if (hit1)
+        {
+            outRad = rad1;
+            outCount = cnt1;
+            return true;
+        }
+    }
+    if (hit0)
+    {
+        outRad = rad0;
+        outCount = cnt0;
+        return true;
+    }
+    if (level0 < 6 && (level1 == level0 || blend <= 0.0))
+    {
+        if (PtRadCacheQueryLevel(posWS, geomN, level0 + 1, outRad, outCount))
+            return true;
+    }
+    return false;
+}
+
+void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
+{
+    uint slot0, tag, nFace;
+    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
+    for (uint probe = 0u; probe < 2u; ++probe)
+    {
+        uint slot = (slot0 + probe) & kRadCacheMask;
+        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
+        if (existing == 0u || existing == tag)
+        {
+            if (ge_ptRadCache[slot].FrameCountMeta.x < 256u)
+            {
+                vec3 q = clampedRad * 1024.0;
+                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
+                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
+                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
+                atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
+            }
+            ge_ptRadCache[slot].FrameCountMeta.y = uTraceCfg.z;
+            return;
+        }
+    }
+}
+
 void PtRadCacheInsert(vec3 posWS, vec3 geomN, vec3 radLout)
 {
     if (any(isnan(radLout)) || any(isinf(radLout)))
         return;
     vec3 clamped = clamp(radLout, vec3(0.0), vec3(min(64.0, max(1.0, uScalarParams.y))));
-    uint slot0, tag;
-    PtRadCacheLocate(posWS, geomN, slot0, tag);
+    int level0, level1;
+    float blend;
+    PtRadCacheComputeLevelBand(posWS, level0, level1, blend);
+    PtRadCacheInsertLevel(posWS, geomN, level0, clamped);
+    if (level1 != level0)
+        PtRadCacheInsertLevel(posWS, geomN, level1, clamped);
+}
+
+void PtRadCacheSplatGuideLevel(vec3 posWS, vec3 geomN, int level, vec3 dirWS, vec3 clampedRad, float samplePdf)
+{
+    uint slot0, tag, nFace;
+    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
+    vec3 faceN, faceT, faceB;
+    PtFaceBasis(nFace, faceN, faceT, faceB);
+    vec3 localDir = vec3(dot(dirWS, faceT), dot(dirWS, faceB), dot(dirWS, faceN));
+    if (localDir.z <= 1e-4)
+        return;
+
+    vec2 uv = PtHemiOctEncode(localDir);
+    int cx = clamp(int(floor(uv.x * 4.0)), 0, 3);
+    int cy = clamp(int(floor(uv.y * 4.0)), 0, 3);
+    uint bin = uint(cy) * 4u + uint(cx);
+
+    float lum = Luminance(clampedRad);
+    float w = clamp((lum * localDir.z) / max(samplePdf, 0.08), 0.0, 64.0);
+    uint q = uint(w * 64.0 + 0.5);
+    if (q == 0u)
+        return;
+
     for (uint probe = 0u; probe < 2u; ++probe)
     {
         uint slot = (slot0 + probe) & kRadCacheMask;
-        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndRgb.x, 0u, tag);
+        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
         if (existing == 0u || existing == tag)
         {
-            if (ge_ptRadCache[slot].CountAndMeta.x < 128u)
+            if (ge_ptRadCache[slot].FrameCountMeta.w < 4096u)
             {
-                vec3 q = clamped * 1024.0;
-                atomicAdd(ge_ptRadCache[slot].KeyAndRgb.y, uint(q.r + 0.5));
-                atomicAdd(ge_ptRadCache[slot].KeyAndRgb.z, uint(q.g + 0.5));
-                atomicAdd(ge_ptRadCache[slot].KeyAndRgb.w, uint(q.b + 0.5));
-                atomicAdd(ge_ptRadCache[slot].CountAndMeta.x, 1u);
+                atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
+                atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
             }
-            ge_ptRadCache[slot].CountAndMeta.y = uTraceCfg.z;
+            ge_ptRadCache[slot].FrameCountMeta.y = uTraceCfg.z;
             return;
         }
     }
+}
+
+void PtRadCacheSplatGuide(vec3 posWS, vec3 geomN, vec3 dirWS, vec3 radLin, float samplePdf)
+{
+    if ((uFlags.z & 4u) == 0u || any(isnan(radLin)) || any(isinf(radLin)))
+        return;
+    vec3 clamped = clamp(radLin, vec3(0.0), vec3(min(64.0, max(1.0, uScalarParams.y))));
+    if (Luminance(clamped) <= 1e-5)
+        return;
+    int level0, level1;
+    float blend;
+    PtRadCacheComputeLevelBand(posWS, level0, level1, blend);
+    PtRadCacheSplatGuideLevel(posWS, geomN, level0, dirWS, clamped, samplePdf);
+    if (level1 != level0)
+        PtRadCacheSplatGuideLevel(posWS, geomN, level1, dirWS, clamped, samplePdf);
+}
+
+bool PtFindRadCacheSlotForLevel(vec3 posWS, vec3 geomN, int level, out uint outSlot, out uint outNFace)
+{
+    uint slot0, tag, nFace;
+    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
+    for (uint probe = 0u; probe < 2u; ++probe)
+    {
+        uint slot = (slot0 + probe) & kRadCacheMask;
+        uint existing = ge_ptRadCache[slot].KeyAndFrameRgb.x;
+        if (existing == tag)
+        {
+            outSlot = slot;
+            outNFace = nFace;
+            return true;
+        }
+        if (existing == 0u)
+            return false;
+    }
+    return false;
 }
 
 bool ComputePrevUv(vec2 curFullUv, vec3 prevHitPosWS, out vec2 outPrevUv)
@@ -1424,11 +1672,212 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
     }
 }
 
-bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout uint seed, inout vec3 ro, inout vec3 rd,
-                           inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
-                           inout float prevLobeRoughness, inout bool sampleTookPrimarySpec,
-                           inout vec3 sampleDiff, inout vec3 sampleSpec, inout uint nextQueueKind)
+bool PtSampleGuidedDiffuse(
+    vec3 posWS,
+    vec3 geomN,
+    vec3 surfN,
+    float uMix,
+    vec2 u2,
+    out vec3 outDir,
+    out float outMixPdf)
 {
+    if ((uFlags.z & 4u) != 0u)
+    {
+        int level0, level1;
+        float bandBlend;
+        PtRadCacheComputeLevelBand(posWS, level0, level1, bandBlend);
+        uint slot = 0u;
+        uint nFace = 0u;
+        bool hasSlot = PtFindRadCacheSlotForLevel(posWS, geomN, level0, slot, nFace);
+        if (!hasSlot || ge_ptRadCache[slot].FrameCountMeta.w < 8u)
+        {
+            if (level0 < 6)
+            {
+                uint fallbackSlot = 0u;
+                uint fallbackFace = 0u;
+                if (PtFindRadCacheSlotForLevel(posWS, geomN, level0 + 1, fallbackSlot, fallbackFace) &&
+                    ge_ptRadCache[fallbackSlot].FrameCountMeta.w >= 8u)
+                {
+                    slot = fallbackSlot;
+                    nFace = fallbackFace;
+                    hasSlot = true;
+                }
+            }
+        }
+
+        if (hasSlot)
+        {
+            uint guideCount = ge_ptRadCache[slot].FrameCountMeta.w;
+            vec3 faceN, faceT, faceB;
+            PtFaceBasis(nFace, faceN, faceT, faceB);
+            if (guideCount >= 8u && dot(surfN, faceN) > 0.65)
+            {
+                vec4 r0 = vec4(
+                    float(ge_ptRadCache[slot].GuideBins[0]),
+                    float(ge_ptRadCache[slot].GuideBins[1]),
+                    float(ge_ptRadCache[slot].GuideBins[2]),
+                    float(ge_ptRadCache[slot].GuideBins[3]));
+                vec4 r1 = vec4(
+                    float(ge_ptRadCache[slot].GuideBins[4]),
+                    float(ge_ptRadCache[slot].GuideBins[5]),
+                    float(ge_ptRadCache[slot].GuideBins[6]),
+                    float(ge_ptRadCache[slot].GuideBins[7]));
+                vec4 r2 = vec4(
+                    float(ge_ptRadCache[slot].GuideBins[8]),
+                    float(ge_ptRadCache[slot].GuideBins[9]),
+                    float(ge_ptRadCache[slot].GuideBins[10]),
+                    float(ge_ptRadCache[slot].GuideBins[11]));
+                vec4 r3 = vec4(
+                    float(ge_ptRadCache[slot].GuideBins[12]),
+                    float(ge_ptRadCache[slot].GuideBins[13]),
+                    float(ge_ptRadCache[slot].GuideBins[14]),
+                    float(ge_ptRadCache[slot].GuideBins[15]));
+
+                float rawSum = dot(r0 + r1 + r2 + r3, vec4(1.0));
+                if (rawSum > 1.0)
+                {
+                    float eps = max(rawSum * 0.002, 1.0);
+                    r0 += vec4(eps);
+                    r1 += vec4(eps);
+                    r2 += vec4(eps);
+                    r3 += vec4(eps);
+                    float s0 = dot(r0, vec4(1.0));
+                    float s1 = dot(r1, vec4(1.0));
+                    float s2 = dot(r2, vec4(1.0));
+                    float s3 = dot(r3, vec4(1.0));
+                    float totalSum = s0 + s1 + s2 + s3;
+                    float pGuide = clamp(float(guideCount - 8u) / 56.0, 0.0, 1.0) * 0.50;
+
+                    if (uMix < pGuide)
+                    {
+                        float target = clamp(u2.x, 0.0, 0.999999) * totalSum;
+                        int cy = 0;
+                        vec4 row = r0;
+                        float rowSum = s0;
+                        float rowLocalU = 0.0;
+                        if (target < s0)
+                        {
+                            cy = 0;
+                            row = r0;
+                            rowSum = s0;
+                            rowLocalU = target / max(s0, 1e-6);
+                        }
+                        else if (target < s0 + s1)
+                        {
+                            cy = 1;
+                            row = r1;
+                            rowSum = s1;
+                            rowLocalU = (target - s0) / max(s1, 1e-6);
+                        }
+                        else if (target < s0 + s1 + s2)
+                        {
+                            cy = 2;
+                            row = r2;
+                            rowSum = s2;
+                            rowLocalU = (target - s0 - s1) / max(s2, 1e-6);
+                        }
+                        else
+                        {
+                            cy = 3;
+                            row = r3;
+                            rowSum = s3;
+                            rowLocalU = (target - s0 - s1 - s2) / max(s3, 1e-6);
+                        }
+
+                        float colTarget = clamp(rowLocalU, 0.0, 0.999999) * rowSum;
+                        int cx = 0;
+                        float binW = row.x;
+                        float cellU = 0.0;
+                        if (colTarget < row.x)
+                        {
+                            cx = 0;
+                            binW = row.x;
+                            cellU = colTarget / max(row.x, 1e-6);
+                        }
+                        else if (colTarget < row.x + row.y)
+                        {
+                            cx = 1;
+                            binW = row.y;
+                            cellU = (colTarget - row.x) / max(row.y, 1e-6);
+                        }
+                        else if (colTarget < row.x + row.y + row.z)
+                        {
+                            cx = 2;
+                            binW = row.z;
+                            cellU = (colTarget - row.x - row.y) / max(row.z, 1e-6);
+                        }
+                        else
+                        {
+                            cx = 3;
+                            binW = row.w;
+                            cellU = (colTarget - row.x - row.y - row.z) / max(row.w, 1e-6);
+                        }
+
+                        vec2 cellUv = (vec2(float(cx), float(cy)) +
+                                       vec2(clamp(cellU, 0.0, 0.9999), clamp(u2.y, 0.0, 0.9999))) * 0.25;
+                        float invJac = 1.0;
+                        vec3 localDir = PtHemiOctDecode(cellUv, invJac);
+                        outDir = normalize(faceT * localDir.x + faceB * localDir.y + faceN * localDir.z);
+                        float nDotOut = dot(surfN, outDir);
+                        if (nDotOut <= 1e-4)
+                            return false;
+                        float pdfCos = nDotOut / kPi;
+                        float pdfGuide = (binW / totalSum) * 16.0 * invJac;
+                        outMixPdf = max(1e-4, (1.0 - pGuide) * pdfCos + pGuide * pdfGuide);
+                        return true;
+                    }
+
+                    outDir = SampleCosineHemisphere(surfN, u2.x, u2.y);
+                    float pdfCos = max(1e-4, dot(surfN, outDir)) / kPi;
+                    if (pGuide > 0.0)
+                    {
+                        vec3 localDir = vec3(dot(outDir, faceT), dot(outDir, faceB), dot(outDir, faceN));
+                        float pdfGuide = 0.0;
+                        if (localDir.z > 1e-4)
+                        {
+                            vec2 uv = PtHemiOctEncode(localDir);
+                            int cx = clamp(int(floor(uv.x * 4.0)), 0, 3);
+                            int cy = clamp(int(floor(uv.y * 4.0)), 0, 3);
+                            vec4 selRow = (cy == 0) ? r0 : ((cy == 1) ? r1 : ((cy == 2) ? r2 : r3));
+                            float binW = (cx == 0) ? selRow.x
+                                       : ((cx == 1) ? selRow.y : ((cx == 2) ? selRow.z : selRow.w));
+                            pdfGuide = (binW / totalSum) * 16.0 * PtHemiOctInvJacobian(localDir);
+                        }
+                        outMixPdf = max(1e-4, (1.0 - pGuide) * pdfCos + pGuide * pdfGuide);
+                    }
+                    else
+                    {
+                        outMixPdf = pdfCos;
+                    }
+                    return true;
+                }
+            }
+        }
+    }
+
+    outDir = SampleCosineHemisphere(surfN, u2.x, u2.y);
+    outMixPdf = max(1e-4, dot(surfN, outDir)) / kPi;
+    return true;
+}
+
+bool SampleNextBounceCoordWithDiffPdf(
+    GE_HitSurface hs,
+    uint bounce,
+    ivec2 bnCoord,
+    inout uint seed,
+    inout vec3 ro,
+    inout vec3 rd,
+    inout vec3 throughput,
+    inout float prevBsdfPdf,
+    inout bool prevWasDelta,
+    inout float prevLobeRoughness,
+    inout bool sampleTookPrimarySpec,
+    inout vec3 sampleDiff,
+    inout vec3 sampleSpec,
+    inout uint nextQueueKind,
+    out float outPureDiffPdf)
+{
+    outPureDiffPdf = 0.0;
     if (hs.TransWeight > 0.01 && Rand01(seed) < hs.TransWeight)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
@@ -1569,7 +2018,10 @@ bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout u
         }
     }
 
-    vec3 nextDir = SampleCosineHemisphere(hs.Surf.N, u1, u2);
+    vec3 nextDir = vec3(0.0);
+    float mixPdf = 0.0;
+    if (!PtSampleGuidedDiffuse(hs.HitPos, hs.GeomN, hs.Surf.N, Rand01(seed), vec2(u1, u2), nextDir, mixPdf))
+        return false;
     float nDotL = max(1e-4, dot(hs.Surf.N, nextDir));
     vec3 H = normalize(hs.V + nextDir);
     float nDotH = max(0.0, dot(hs.Surf.N, H));
@@ -1577,17 +2029,40 @@ bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout u
     float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = hs.CoatProb > 0.0 ? DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH) : 0.0;
-    float pdfDiff = nDotL / kPi;
+    float pdfDiff = mixPdf;
+    outPureDiffPdf = mixPdf;
     prevBsdfPdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
     prevWasDelta = false;
     prevLobeRoughness = 1.0;
     if (bounce == 0u)
         sampleTookPrimarySpec = false;
-    throughput *= coatAtten * kD * hs.Surf.Albedo * aoBounce / max(1e-4, hs.DiffProb);
+    throughput *= coatAtten * kD * hs.Surf.Albedo * aoBounce * (nDotL / kPi) / max(1e-4, hs.DiffProb * pdfDiff);
     rd = nextDir;
     ro = hs.HitPos + hs.GeomN * 0.003;
     nextQueueKind = 0u;
     return true;
+}
+
+bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout uint seed, inout vec3 ro, inout vec3 rd,
+                           inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
+                           inout float prevLobeRoughness, inout bool sampleTookPrimarySpec,
+                           inout vec3 sampleDiff, inout vec3 sampleSpec, inout uint nextQueueKind)
+{
+    float unusedPureDiffPdf = 0.0;
+    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, seed, ro, rd, throughput, prevBsdfPdf,
+                                            prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
+                                            sampleDiff, sampleSpec, nextQueueKind, unusedPureDiffPdf);
+}
+
+bool SampleNextBounceWithDiffPdf(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
+                                 inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
+                                 inout float prevLobeRoughness, inout bool sampleTookPrimarySpec,
+                                 inout vec3 sampleDiff, inout vec3 sampleSpec, out float outPureDiffPdf)
+{
+    uint unusedQueue = 0u;
+    return SampleNextBounceCoordWithDiffPdf(hs, bounce, ivec2(gl_GlobalInvocationID.xy), seed, ro, rd,
+                                            throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
+                                            sampleTookPrimarySpec, sampleDiff, sampleSpec, unusedQueue, outPureDiffPdf);
 }
 
 bool SampleNextBounce(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
@@ -1724,12 +2199,15 @@ bool PtSampleDiffuseBounce(GE_HitSurface hs, inout uint seed, inout vec3 ro, ino
         ? mix(vec3(1.0), hs.Surf.CoatColor * (vec3(1.0) - hs.FcV), hs.Surf.CoatDarkening * hs.Surf.ClearCoat)
         : vec3(1.0);
     vec3 kD = (vec3(1.0) - hs.Fv) * (1.0 - hs.Surf.Metalness);
-    vec3 nextDir = SampleCosineHemisphere(hs.Surf.N, u.x, u.y);
+    vec3 nextDir = vec3(0.0);
+    float mixPdf = 0.0;
+    if (!PtSampleGuidedDiffuse(hs.HitPos, hs.GeomN, hs.Surf.N, Rand01(seed), u, nextDir, mixPdf))
+        return false;
     float nDotL = max(1e-4, dot(hs.Surf.N, nextDir));
-    prevBsdfPdf = nDotL / kPi;
+    prevBsdfPdf = mixPdf;
     prevWasDelta = false;
     prevLobeRoughness = 1.0;
-    throughput *= coatAtten * kD * hs.Surf.Albedo / max(1e-4, hs.DiffProb);
+    throughput *= coatAtten * kD * hs.Surf.Albedo * (nDotL / kPi) / max(1e-4, hs.DiffProb * mixPdf);
     rd = nextDir;
     ro = hs.HitPos + hs.GeomN * 0.003;
     nextQueueKind = 0u;

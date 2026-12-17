@@ -75,6 +75,7 @@ void main()
     vec3 sampleDiff = vec3(0.0);
     vec3 sampleSpec = vec3(0.0);
     float prevBsdfPdf = 0.0;
+    float b0PureDiffPdf = 0.0;
     bool prevWasDelta = false;
     float prevLobeRoughness = 0.0;
     bool sampleTookPrimarySpec = false;
@@ -415,9 +416,9 @@ void main()
         b0StartDiff = sampleDiff;
 
         uint tmpQ = 0u;
-        needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceCoord(
+        needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceCoordWithDiffPdf(
             primaryHs, 0u, p, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
-            sampleTookPrimarySpec, sampleDiff, sampleSpec, tmpQ);
+            sampleTookPrimarySpec, sampleDiff, sampleSpec, tmpQ, b0PureDiffPdf);
 
         if (sampleTookPrimarySpec)
             stateFlags |= kWfStatePrimarySpSpec;
@@ -451,9 +452,9 @@ void main()
     ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, 0.0);
     ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, 0.0);
     ge_wfState[pxIdx].PrevHitAndFlags = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
-    ge_wfState[pxIdx].B0StartDiff = vec4(b0StartDiff, 0.0);
+    ge_wfState[pxIdx].B0StartDiff = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
     ge_wfState[pxIdx].B0AfterTp = vec4(throughput, 0.0);
-    ge_wfState[pxIdx].B1Pos = vec4(0.0);
+    ge_wfState[pxIdx].B1Pos = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
     ge_wfState[pxIdx].B1Norm = vec4(0.0, 1.0, 0.0, 0.0);
     ge_wfState[pxIdx].CachePos = vec4(0.0);
     ge_wfState[pxIdx].CacheNorm = vec4(0.0);

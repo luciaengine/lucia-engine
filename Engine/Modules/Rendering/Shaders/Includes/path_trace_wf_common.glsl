@@ -16,6 +16,7 @@ const uint kWfStateHasB1Cache     = 1u << 5;
 const uint kWfStateTermByCache    = 1u << 6;
 const uint kWfStatePrimarySpSpec  = 1u << 7;
 const uint kWfStateSampleUsedGi   = 1u << 8;
+const uint kWfStateB1Sky          = 1u << 9;
 
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;

@@ -441,9 +441,11 @@ void main()
             }
             vec3 b0StartDiff = sampleDiff;
 
-            needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounce(
+            float b0PureDiffPdf = 0.0;
+            needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceWithDiffPdf(
                 primaryHs, 0u, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
-                sampleDiff, sampleSpec);
+                sampleDiff, sampleSpec, b0PureDiffPdf);
+            vec3 b0Dir = rd;
 
             vec3 b0AfterTp = throughput;
             bool b1FirstHitValid = false;
@@ -622,6 +624,13 @@ void main()
                     PtRadCacheInsert(b2CachePos, b2CacheNorm, (endSum - b2CacheStartSum) / max(b2CacheTp, vec3(1e-4)));
             }
 
+            if (useRadianceCache && needNextBounce && !sampleTookPrimarySpec &&
+                primaryHs.TransWeight <= 0.01 && primaryHs.EmissivePeak <= 0.05 && b0PureDiffPdf > 1e-5)
+            {
+                vec3 b0Lin = max(vec3(0.0), sampleDiff - b0StartDiff) / max(b0AfterTp, vec3(1e-4));
+                PtRadCacheSplatGuide(primaryHs.HitPos, primaryHs.GeomN, b0Dir, b0Lin, b0PureDiffPdf);
+            }
+
             if (useRestirGi && s == 0u && !sampleTookPrimarySpec && b1FirstHitValid &&
                 primaryHs.TransWeight <= 0.01 && primaryHs.EmissivePeak <= 0.05)
             {
@@ -633,9 +642,10 @@ void main()
                     float cos0 = max(1e-4, dot(primaryHs.Surf.N, giDir0));
                     vec3 giLi0 = clamp((sampleDiff - b0StartDiff) / max(b0AfterTp, vec3(1e-4)),
                                        vec3(0.0), vec3(max(1.0, uScalarParams.y)));
-                    float giPdf0 = cos0 / kPi;
+                    float cosPdf0 = cos0 / kPi;
+                    float giPdf0 = (b0PureDiffPdf > 1e-5) ? b0PureDiffPdf : cosPdf0;
                     s0HasGiCandidate = true;
-                    s0AfterTp = b0AfterTp;
+                    s0AfterTp = b0AfterTp * (giPdf0 / max(1e-4, cosPdf0));
                     s0DiffDelta = sampleDiff - b0StartDiff;
                     s0GiPos = b1FirstPos;
                     s0GiNorm = b1FirstNorm;

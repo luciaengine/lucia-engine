@@ -57,6 +57,12 @@ void main()
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
             st.SampleDiff.w = 100.0;
+        if (bounce == 1u)
+        {
+            stateFlags |= kWfStateB1Sky;
+            st.B1Pos.xyz = rd;
+            st.PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
+        }
         vec3 skyRad = EvalBounceSky(rd, prevLobeRoughness);
         float wMisEnv = 1.0;
         if (!prevWasDelta && (uFlags.z & 2u) != 0u && prevBsdfPdf > 0.0)

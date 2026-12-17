@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -10,7 +11,7 @@
 namespace GameEngine::Engine::Renderer
 {
     // Persistent world-space radiance cache cell matching std430 layout in gi_hashgrid_common.glsl.
-    // All members are 4-byte aligned scalars so C++ and GLSL layouts are identical (48 bytes).
+    // All members are 4-byte aligned scalars so C++ and GLSL layouts are identical (80 bytes).
     struct RadianceGridCellGPU
     {
         uint32_t KeyHashLo = 0;
@@ -25,8 +26,16 @@ namespace GameEngine::Engine::Renderer
         uint32_t AccumCount = 0;
         uint32_t LastUsedFrame = 0;
         float Confidence = 0.0f;
+        float ShortMeanR = 0.0f;
+        float ShortMeanG = 0.0f;
+        float ShortMeanB = 0.0f;
+        float Variance = 0.0f;
+        float Inconsistency = 0.0f;
+        float Vbbr = 0.0f;
+        float Pad0 = 0.0f;
+        float Pad1 = 0.0f;
     };
-    static_assert(sizeof(RadianceGridCellGPU) == 48, "RadianceGridCellGPU must stay 48 bytes for GLSL std430 parity");
+    static_assert(sizeof(RadianceGridCellGPU) == 80, "RadianceGridCellGPU must stay 80 bytes for GLSL std430 parity");
 
     // Per-tile screen-space probe storing representative surface geometry and L1 SH irradiance (80 bytes).
     struct ScreenProbeGPU
@@ -87,6 +96,44 @@ namespace GameEngine::Engine::Renderer
         uint32_t LoBits = 0;
         uint32_t HiBits = 0;
     };
+
+    inline constexpr float kGiLodHysteresisBand = 0.15f;
+
+    struct RadianceLodBand
+    {
+        uint32_t PrimaryLod = 0u;
+        uint32_t SecondaryLod = 0u;
+        float BlendToSecondary = 0.0f;
+    };
+
+    // Computes primary LOD and optional upper-cascade hysteresis overlap band (top 15% of each LOD ring).
+    inline RadianceLodBand ComputeRadianceLodBand(
+        const glm::vec3& worldPos,
+        const glm::vec3& cameraPos,
+        float baseCellSize)
+    {
+        const float safeBase = std::max(baseCellSize, 1e-4f);
+        const glm::vec3 delta = worldPos - cameraPos;
+        const float dist = std::sqrt(glm::dot(delta, delta));
+        const float ratio = std::max(dist / (safeBase * 32.0f), 1.0f);
+        const float fLod = std::clamp(std::log2(ratio), 0.0f, 7.0f);
+        const uint32_t primary = static_cast<uint32_t>(std::floor(fLod));
+        const float frac = fLod - static_cast<float>(primary);
+
+        RadianceLodBand band{};
+        band.PrimaryLod = primary;
+        if (primary < 7u && frac > (1.0f - kGiLodHysteresisBand))
+        {
+            band.SecondaryLod = primary + 1u;
+            band.BlendToSecondary = Math::Clamp01((frac - (1.0f - kGiLodHysteresisBand)) / kGiLodHysteresisBand);
+        }
+        else
+        {
+            band.SecondaryLod = primary;
+            band.BlendToSecondary = 0.0f;
+        }
+        return band;
+    }
 
     // Quantizes world position and normal into a distance-adaptive world radiance cell key.
     inline RadianceCellKey ComputeRadianceCellKey(

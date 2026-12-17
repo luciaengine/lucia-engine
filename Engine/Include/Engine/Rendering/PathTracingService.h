@@ -80,7 +80,7 @@ class PathTracingService
   public:
     static constexpr uint32_t kMaxDenoisePasses = 5u;
     static constexpr uint32_t kRadianceCacheEntries = 65536u;
-    static constexpr size_t kRadianceCacheEntryBytes = 32u; // GE_PTRadCacheEntry (2 uvec4s)
+    static constexpr size_t kRadianceCacheEntryBytes = 128u; // GE_PTRadCacheEntry (4 vec4/uvec4 + 16 guiding bins)
 
     PathTracingService(SceneAccelerationStructureService* sceneAS,
                        Rendering::GPUScene* gpuScene,

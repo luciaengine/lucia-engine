@@ -31,38 +31,16 @@ layout(push_constant) uniform PushConstants
     uint frameIndex;
 } pc;
 
-void main()
+vec3 GE_GiOutgoingRadianceClamp(vec3 directRadiance, vec3 prevIndirect, vec4 albedoMetallic)
 {
-    uvec2 px = gl_GlobalInvocationID.xy;
-    if (px.x >= pc.screenSize.x || px.y >= pc.screenSize.y || pc.maxHashCells == 0u)
-    {
-        return;
-    }
-
-    vec2 uv = (vec2(px) + vec2(0.5)) / vec2(pc.screenSize);
-    bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
-    vec4 worldPosSample = GE_FetchWorldPosDepth(
-        uWorldPosTex, ivec2(px), pc.screenSize,
-        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
-    vec4 worldNormalSample = texture(uWorldNormalTex, uv);
-    float normalLenSq = dot(worldNormalSample.xyz, worldNormalSample.xyz);
-    if (worldPosSample.w <= 0.0 || normalLenSq < 1e-4)
-    {
-        return;
-    }
-
-    vec3 worldPos = worldPosSample.xyz;
-    vec3 worldNormal = normalize(worldNormalSample.xyz);
-    vec4 albedoMetallic = texture(uAlbedoTex, uv);
-    vec3 directRadiance = max(texture(uDirectLightTex, uv).rgb, vec3(0.0));
-    vec3 prevIndirect = max(texture(uPrevIndirectTex, uv).rgb, vec3(0.0));
-
-    // Diffuse multi-bounce feedback: outgoing radiance = direct + prevIndirect * albedo * (1 - metallic).
     float diffuseWeight = clamp(1.0 - albedoMetallic.a, 0.0, 1.0);
     vec3 outgoingRadiance = directRadiance + prevIndirect * max(albedoMetallic.rgb, vec3(0.0)) * diffuseWeight;
-    outgoingRadiance = clamp(outgoingRadiance, vec3(0.0), vec3(65536.0));
+    return clamp(outgoingRadiance, vec3(0.0), vec3(65536.0));
+}
 
-    uvec2 key = GE_GiComputeKey(worldPos, worldNormal, pc.cameraPos, pc.baseCellSize);
+void GE_GiInjectCellForLod(uint lod, vec3 worldPos, vec3 worldNormal, vec3 outgoingRadiance)
+{
+    uvec2 key = GE_GiComputeKeyForLod(worldPos, worldNormal, lod, pc.baseCellSize);
     uint baseSlot = key.x % pc.maxHashCells;
     uint foundSlot = 0xFFFFFFFFu;
 
@@ -103,4 +81,43 @@ void main()
     atomicAdd(cells[foundSlot].accumB, quantized.b);
     atomicAdd(cells[foundSlot].accumCount, 1u);
     atomicMax(cells[foundSlot].lastUsedFrame, pc.frameIndex);
+}
+
+void main()
+{
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= pc.screenSize.x || px.y >= pc.screenSize.y || pc.maxHashCells == 0u)
+    {
+        return;
+    }
+
+    vec2 uv = (vec2(px) + vec2(0.5)) / vec2(pc.screenSize);
+    bool useDepth = (uWorldPosUnproj.unproj.cameraPosAndFlags.w > 0.5);
+    vec4 worldPosSample = GE_FetchWorldPosDepth(
+        uWorldPosTex, ivec2(px), pc.screenSize,
+        uWorldPosUnproj.unproj.invViewProj, uWorldPosUnproj.unproj.cameraPosAndFlags.xyz, useDepth);
+    vec4 worldNormalSample = texture(uWorldNormalTex, uv);
+    float normalLenSq = dot(worldNormalSample.xyz, worldNormalSample.xyz);
+    if (worldPosSample.w <= 0.0 || normalLenSq < 1e-4)
+    {
+        return;
+    }
+
+    vec3 worldPos = worldPosSample.xyz;
+    vec3 worldNormal = normalize(worldNormalSample.xyz);
+    vec4 albedoMetallic = texture(uAlbedoTex, uv);
+    vec3 directRadiance = max(texture(uDirectLightTex, uv).rgb, vec3(0.0));
+    vec3 prevIndirect = max(texture(uPrevIndirectTex, uv).rgb, vec3(0.0));
+    vec3 outgoingRadiance = GE_GiOutgoingRadianceClamp(directRadiance, prevIndirect, albedoMetallic);
+
+    uint lodPrimary = 0u;
+    uint lodSecondary = 0u;
+    float blendToSecondary = 0.0;
+    GE_GiComputeLodBand(worldPos, pc.cameraPos, pc.baseCellSize, lodPrimary, lodSecondary, blendToSecondary);
+
+    GE_GiInjectCellForLod(lodPrimary, worldPos, worldNormal, outgoingRadiance);
+    if (lodSecondary != lodPrimary)
+    {
+        GE_GiInjectCellForLod(lodSecondary, worldPos, worldNormal, outgoingRadiance);
+    }
 }

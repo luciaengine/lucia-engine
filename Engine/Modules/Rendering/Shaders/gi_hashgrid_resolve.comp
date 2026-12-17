@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/gi_hashgrid_common.glsl"
+#include "Includes/gi_msme_common.glsl"
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -40,13 +41,23 @@ void main()
             float(cells[idx].accumG),
             float(cells[idx].accumB)) / (float(accumCount) * kGiRadianceScale);
 
-        float alpha = (cells[idx].sampleCount == 0u) ? 1.0 : clamp(pc.temporalAlpha, 0.01, 1.0);
-        vec3 prevRad = vec3(cells[idx].radianceR, cells[idx].radianceG, cells[idx].radianceB);
-        vec3 resolved = mix(prevRad, frameMean, alpha);
+        vec3 mean = vec3(cells[idx].radianceR, cells[idx].radianceG, cells[idx].radianceB);
+        vec3 shortMean = vec3(cells[idx].shortMeanR, cells[idx].shortMeanG, cells[idx].shortMeanB);
+        float variance = cells[idx].variance;
+        float inconsistency = cells[idx].inconsistency;
+        float vbbr = cells[idx].vbbr;
+        GE_MsmeUpdate(
+            frameMean, pc.temporalAlpha, cells[idx].sampleCount, mean, shortMean, variance, inconsistency, vbbr);
 
-        cells[idx].radianceR = resolved.r;
-        cells[idx].radianceG = resolved.g;
-        cells[idx].radianceB = resolved.b;
+        cells[idx].radianceR = mean.r;
+        cells[idx].radianceG = mean.g;
+        cells[idx].radianceB = mean.b;
+        cells[idx].shortMeanR = shortMean.r;
+        cells[idx].shortMeanG = shortMean.g;
+        cells[idx].shortMeanB = shortMean.b;
+        cells[idx].variance = variance;
+        cells[idx].inconsistency = inconsistency;
+        cells[idx].vbbr = vbbr;
         cells[idx].sampleCount = min(cells[idx].sampleCount + accumCount, 1000000u);
         cells[idx].confidence = min(1.0, float(cells[idx].sampleCount) / 16.0);
 
@@ -71,5 +82,13 @@ void main()
         cells[idx].accumCount = 0u;
         cells[idx].lastUsedFrame = 0u;
         cells[idx].confidence = 0.0;
+        cells[idx].shortMeanR = 0.0;
+        cells[idx].shortMeanG = 0.0;
+        cells[idx].shortMeanB = 0.0;
+        cells[idx].variance = 0.0;
+        cells[idx].inconsistency = 0.0;
+        cells[idx].vbbr = 0.0;
+        cells[idx].pad0 = 0.0;
+        cells[idx].pad1 = 0.0;
     }
 }

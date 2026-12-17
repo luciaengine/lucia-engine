@@ -47,7 +47,7 @@ layout(push_constant) uniform RestirSpecTracePC
     uint _pad1;
 } pc;
 
-bool GE_SpecLookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance)
+bool GE_SpecLookupHashGridLod(vec3 queryPos, vec3 queryNormal, uint lod, out vec3 outRadiance)
 {
     uint maxCells = uSpec.params.counts.z;
     if (pc.hasHashGrid == 0u || maxCells == 0u)
@@ -56,8 +56,7 @@ bool GE_SpecLookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance
         return false;
     }
 
-    uvec2 key = GE_GiComputeKey(
-        queryPos, queryNormal, uSpec.params.cameraPosAndBaseCellSize.xyz, uSpec.params.cameraPosAndBaseCellSize.w);
+    uvec2 key = GE_GiComputeKeyForLod(queryPos, queryNormal, lod, uSpec.params.cameraPosAndBaseCellSize.w);
     uint baseSlot = key.x % maxCells;
     for (uint probe = 0u; probe < kGiMaxProbes; ++probe)
     {
@@ -73,6 +72,53 @@ bool GE_SpecLookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance
                 uHashGrid.cells[slot].radianceB);
             return true;
         }
+    }
+
+    outRadiance = vec3(0.0);
+    return false;
+}
+
+bool GE_SpecLookupHashGrid(vec3 queryPos, vec3 queryNormal, out vec3 outRadiance)
+{
+    uint maxCells = uSpec.params.counts.z;
+    if (pc.hasHashGrid == 0u || maxCells == 0u)
+    {
+        outRadiance = vec3(0.0);
+        return false;
+    }
+
+    uint lod0 = 0u;
+    uint lod1 = 0u;
+    float blend = 0.0;
+    GE_GiComputeLodBand(
+        queryPos, uSpec.params.cameraPosAndBaseCellSize.xyz, uSpec.params.cameraPosAndBaseCellSize.w, lod0, lod1, blend);
+
+    vec3 rad0 = vec3(0.0);
+    bool hit0 = GE_SpecLookupHashGridLod(queryPos, queryNormal, lod0, rad0);
+    if (blend > 0.0 && lod1 != lod0)
+    {
+        vec3 rad1 = vec3(0.0);
+        bool hit1 = GE_SpecLookupHashGridLod(queryPos, queryNormal, lod1, rad1);
+        if (hit0 && hit1)
+        {
+            outRadiance = mix(rad0, rad1, blend);
+            return true;
+        }
+        if (hit1)
+        {
+            outRadiance = rad1;
+            return true;
+        }
+    }
+    if (hit0)
+    {
+        outRadiance = rad0;
+        return true;
+    }
+    if (lod0 < 7u && (lod1 == lod0 || blend <= 0.0))
+    {
+        if (GE_SpecLookupHashGridLod(queryPos, queryNormal, lod0 + 1u, outRadiance))
+            return true;
     }
 
     outRadiance = vec3(0.0);
