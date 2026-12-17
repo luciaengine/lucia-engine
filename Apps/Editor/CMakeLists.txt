@@ -2400,7 +2400,7 @@ if(NOT GE_MOBILE)
     if(APPLE)
         set(_ge_three_export_dest "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/StandaloneThree")
     endif()
-    set(_ge_three_export_files export.mjs browser.mjs project.mjs)
+    set(_ge_three_export_files export.mjs browser.mjs project.mjs session.mjs)
     list(TRANSFORM _ge_three_export_files PREPEND "${_ge_three_export_source}/")
     file(GLOB _ge_three_dependency_manifests CONFIGURE_DEPENDS
         "${_ge_three_export_modules}/three/package.json"

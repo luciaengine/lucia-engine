@@ -88,6 +88,9 @@ async function exportGame(args) {
                     path: path === 'three' ? join(packageDir, 'node_modules/three/build/three.module.js') : require.resolve(path),
                 }));
                 context.onResolve({ filter: /^lucia:game$/ }, () => ({ path: entry }));
+                context.onResolve({ filter: /^lucia:session$/ }, () => ({
+                    path: fileURLToPath(new URL('./session.mjs', import.meta.url)),
+                }));
                 context.onResolve({ filter: /^lucia:scene$/ }, () => ({ path: 'scene', namespace: 'lucia' }));
                 context.onLoad({ filter: /^scene$/, namespace: 'lucia' }, () => ({
                     contents: JSON.stringify(scene), loader: 'json',
