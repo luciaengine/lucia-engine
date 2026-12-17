@@ -1,3 +1,4 @@
+// Adapted from Open Engine #101 (MIT, see THIRD_PARTY_NOTICES.md).
 // Far forms behind each other and side by side on a real device: whether rows of far trees close as their meshes do
 // (designs/rendering/far-representation.md, 4c). A pixel is open when no row keeps it: its depth is the clear value.
 
@@ -718,12 +719,12 @@ TEST_F(FarRepresentationGpu, ABlockOfFarTreesFromAboveIsAsClosedAsItsMeshes)
     PrepareBenchForestTree(tree);
     if (HasFatalFailure())
         return;
-    constexpr int kBlockLow = -4;
-    constexpr int kBlockHigh = 5;
+    static constexpr int kBlockLow = -4;
+    static constexpr int kBlockHigh = 5;
     constexpr int kInnerLow = -2;
     constexpr int kInnerHigh = 3;
     const Vector<FarFrameRoot> roots =
-        PlantedBlock(kBlockLow, kBlockHigh, [kBlockLow, kBlockHigh](int) { return std::pair{kBlockLow, kBlockHigh}; });
+        PlantedBlock(kBlockLow, kBlockHigh, [](int) { return std::pair{kBlockLow, kBlockHigh}; });
     const Mathematics::Vector3 direction = Mathematics::Vector3(0.0f, 1.0f, -1.0f).Normalize();
     for (const float factor : {1.15f, 2.0f})
         for (const bool taa : {false, true})
