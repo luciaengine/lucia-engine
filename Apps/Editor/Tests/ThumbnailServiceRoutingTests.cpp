@@ -951,19 +951,19 @@ TEST(ThumbnailServiceRouting, FallbackIconsFollowAssetTypeExtensionMap)
     ServiceFixture fixture("fallback-ext-map");
     const std::filesystem::path assets = fixture.Root / "Assets";
 
-    // Models follow AssetType::Model (.fbx, .blend) and exclude unmapped extensions (.dae, .3ds).
+    // Models follow AssetType::Model (.fbx, .blend, .dae) and exclude unmapped extensions (.3ds).
     EXPECT_EQ(fixture.Service.GetOrRequest(assets / "prop.fbx", 64, nullptr), "Icons/3d.svg");
     EXPECT_EQ(fixture.Service.GetOrRequest(assets / "prop.blend", 64, nullptr), "Icons/3d.svg");
-    EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "prop.dae", 64, nullptr).empty());
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "prop.dae", 64, nullptr), "Icons/3d.svg");
     EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "prop.3ds", 64, nullptr).empty());
 
     // Video follows AssetType::Video.
     EXPECT_EQ(fixture.Service.GetOrRequest(assets / "clip.mp4", 64, nullptr), "Icons/videocam.svg");
     EXPECT_EQ(fixture.Service.GetOrRequest(assets / "clip.webm", 64, nullptr), "Icons/videocam.svg");
 
-    // Large image previews (>128 px) follow AssetType::Texture (.dds, .exr) and exclude unmapped formats (.gif, .webp).
+    // Large image previews (>128 px) follow AssetType::Texture (.dds, .exr, .webp) and exclude unmapped formats (.gif).
     EXPECT_EQ(fixture.Service.GetOrRequest(assets / "albedo.dds", 512, nullptr), "albedo.dds");
     EXPECT_EQ(fixture.Service.GetOrRequest(assets / "sky.exr", 512, nullptr), "sky.exr");
     EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "anim.gif", 512, nullptr).empty());
-    EXPECT_TRUE(fixture.Service.GetOrRequest(assets / "photo.webp", 512, nullptr).empty());
+    EXPECT_EQ(fixture.Service.GetOrRequest(assets / "photo.webp", 512, nullptr), "photo.webp");
 }

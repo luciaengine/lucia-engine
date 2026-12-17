@@ -98,11 +98,8 @@ public:
     // decided by timestamp at request time, not by the name.
     static std::string MakeCacheFileName(const std::filesystem::path& assetPath);
 
-    // True when the asset registry routes this extension here and the handler
-    // can make RGBA8 pixels from it: an image file that Image::Decode8
-    // (stb_image) reads, or a texture container that TextureAsset loads
-    // (.dds, .ktx, .ktx2). Vector sources (.svg) and .exr are excluded: those
-    // keep ThumbnailService's raw-source fallback.
+    // The handler accepts raster files, native EXR and WebP, and texture containers.
+    // Vector sources use ThumbnailService's raw-source fallback.
     static bool IsDecodableSourceExtension(const std::filesystem::path& assetPath);
 
     // Number of full source decodes begun since process start. A cache hit, a
