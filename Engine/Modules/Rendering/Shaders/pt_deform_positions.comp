@@ -1,0 +1,93 @@
+#version 450
+
+// Path tracing vertex-modifier deformation bake: evaluates analytic vertex
+// displacement modifiers (foliage_wind.glsl, height_displacement.glsl) into an
+// object-space 32-byte [pos.xyz | normal.xyz | uv.xy] buffer matching
+// ddgi_skin_positions.comp so refittable per-instance BLASes and trace-hit
+// attribute fetches see wind sway and vertex displacement identically to raster.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform PTDeformParams
+{
+    uvec4 uParams;      // x=vertexCount, y=coreStrideFloats, z=mode (1=foliage_wind, 2=height_displacement), w=vertexOffset
+    uvec4 uAttrOffsets; // x=normalOffsetFloats, y=uv0OffsetFloats, z=0, w=0
+    vec4 uDeform0;      // wind: xy=windDirLocal, z=windStrength, w=windPhase | height: x=scale, y=bias, z=freq, w=0
+    vec4 uDeform1;      // wind: x=windFreq, y=timeSec, z=baseY, w=heightY
+    vec4 uDeform2;      // wind: x=swayMeters, yzw=0
+} DeformParams;
+
+layout(std430, set = 0, binding = 1) readonly buffer CoreVertices
+{
+    float ge_coreVerts[];
+};
+
+#if defined(GE_COMPAT_PROFILE)
+#define GE_WRITEONLY
+#else
+#define GE_WRITEONLY writeonly
+#endif
+layout(std430, set = 0, binding = 2) GE_WRITEONLY buffer DeformedPositions
+{
+    float ge_deformedVerts[];
+};
+
+void main()
+{
+    uint v = gl_GlobalInvocationID.x;
+    if (v >= DeformParams.uParams.x)
+        return;
+
+    uint strideFloats = DeformParams.uParams.y;
+    uint poolV = DeformParams.uParams.w + v;
+    vec3 pos = vec3(ge_coreVerts[poolV * strideFloats + 0u],
+                    ge_coreVerts[poolV * strideFloats + 1u],
+                    ge_coreVerts[poolV * strideFloats + 2u]);
+
+    uint normalOffsetFloats = DeformParams.uAttrOffsets.x;
+    vec3 nrm = vec3(0.0, 1.0, 0.0);
+    if (normalOffsetFloats != 0xFFFFFFFFu)
+    {
+        nrm = vec3(ge_coreVerts[poolV * strideFloats + normalOffsetFloats + 0u],
+                   ge_coreVerts[poolV * strideFloats + normalOffsetFloats + 1u],
+                   ge_coreVerts[poolV * strideFloats + normalOffsetFloats + 2u]);
+    }
+
+    uint mode = DeformParams.uParams.z;
+    if (mode == 1u)
+    {
+        // foliage_wind.glsl sway
+        float h = clamp((pos.y - DeformParams.uDeform1.z) / max(DeformParams.uDeform1.w, 0.001), 0.0, 1.0);
+        float strength = h * DeformParams.uDeform0.z;
+        float gust = sin(6.2831853 * (DeformParams.uDeform1.y * DeformParams.uDeform1.x + DeformParams.uDeform0.w));
+        vec2 offset = DeformParams.uDeform0.xy * (gust * max(DeformParams.uDeform2.x, 0.0) * strength);
+        pos += vec3(offset.x, 0.0, offset.y);
+    }
+    else if (mode == 2u)
+    {
+        // height_displacement.glsl
+        float wave = sin(pos.x * DeformParams.uDeform0.z) * cos(pos.z * DeformParams.uDeform0.z);
+        float disp = wave * DeformParams.uDeform0.x + DeformParams.uDeform0.y;
+        float nLen = length(nrm);
+        vec3 dir = nLen > 1e-6 ? (nrm / nLen) : vec3(0.0, 1.0, 0.0);
+        pos += dir * disp;
+    }
+
+    uint uvOffsetFloats = DeformParams.uAttrOffsets.y;
+    vec2 uv = vec2(0.0);
+    if (uvOffsetFloats != 0xFFFFFFFFu)
+    {
+        uv = vec2(ge_coreVerts[poolV * strideFloats + uvOffsetFloats + 0u],
+                  ge_coreVerts[poolV * strideFloats + uvOffsetFloats + 1u]);
+    }
+
+    uint outBase = v * 8u;
+    ge_deformedVerts[outBase + 0u] = pos.x;
+    ge_deformedVerts[outBase + 1u] = pos.y;
+    ge_deformedVerts[outBase + 2u] = pos.z;
+    ge_deformedVerts[outBase + 3u] = nrm.x;
+    ge_deformedVerts[outBase + 4u] = nrm.y;
+    ge_deformedVerts[outBase + 5u] = nrm.z;
+    ge_deformedVerts[outBase + 6u] = uv.x;
+    ge_deformedVerts[outBase + 7u] = uv.y;
+}

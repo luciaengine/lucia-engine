@@ -155,7 +155,18 @@ SceneAccelerationStructureService::MeshGeometryDescGPU MakeGeometryDescGPU(
     desc.NormalOffsetBytes = normalOffsetBytes;
     return desc;
 }
+
 }  // namespace
+
+bool SceneAccelerationStructureService::SameBlasTopology(const BlasSourceKey& a, const BlasSourceKey& b)
+{
+    return a.BucketKey == b.BucketKey &&
+           a.IndexPoolIndex == b.IndexPoolIndex &&
+           a.IndexOffsetBytes == b.IndexOffsetBytes &&
+           a.FirstIndex == b.FirstIndex &&
+           a.IndexCount == b.IndexCount &&
+           a.IndexKind == b.IndexKind;
+}
 
 uint32_t SceneAccelerationStructureService::BlasIndexOf(uint32_t gpuMeshIndex) const
 {
@@ -206,13 +217,44 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
             {
                 if (existing->second.Source == source)
                     return;
-                // In-place content swap under the same handle/row (no
-                // row-freeing notification fires for this — see the header
-                // doc): drop the stale BLAS; the fall-through below rebuilds
-                // from the current entry. Every consumer's TLAS gate must
-                // close until the rebuilt content confirms, never reference
-                // stale triangles — consumers see this via IsBlasReady
-                // flipping back to false for this meshIndex.
+                if (SameBlasTopology(existing->second.Source, source) && existing->second.Ready)
+                {
+                    if (existing->second.Geometry.AllowUpdate)
+                    {
+                        const uint32_t coreStrideBytes = m_MeshRegistry->GetEntryCoreStrideBytes(entry);
+                        Rendering::MeshGPUEntryBindings bindings{};
+                        const uint64_t localVertexCount =
+                            coreStrideBytes > 0 ? (entry.coreSubAlloc.Size / coreStrideBytes) : 0u;
+                        const uint64_t vertexAddr =
+                            (coreStrideBytes > 0 && m_MeshRegistry->TryGetDrawableBindings(entry, bindings))
+                                ? m_Device->GetBufferDeviceAddress(bindings.coreVB)
+                                : 0u;
+                        if (vertexAddr != 0u && localVertexCount > 0u &&
+                            existing->second.Geometry.VertexStrideBytes == coreStrideBytes &&
+                            (existing->second.Geometry.MaxVertex - existing->second.Geometry.FirstVertex + 1u) ==
+                                static_cast<uint32_t>(localVertexCount))
+                        {
+                            existing->second.Geometry.VertexAddress = vertexAddr;
+                            existing->second.Geometry.FirstVertex = entry.vertexOffset;
+                            existing->second.Geometry.MaxVertex =
+                                entry.vertexOffset + static_cast<uint32_t>(localVertexCount) - 1u;
+                            existing->second.Source = source;
+                            existing->second.NeedsUpdate = true;
+                            m_MeshGeometryPublished.erase(entry.gpuMeshIndex);
+                            m_BlasUpdatedInPlaceThisFrame = true;
+                            return;
+                        }
+                    }
+                    else if (const uint32_t coreStrideBytes = m_MeshRegistry->GetEntryCoreStrideBytes(entry);
+                             coreStrideBytes > 0u)
+                    {
+                        RegisterDynamicBlasSource(
+                            entry.gpuMeshIndex,
+                            static_cast<uint32_t>(entry.coreSubAlloc.Size / coreStrideBytes),
+                            entry.indexCount);
+                    }
+                }
+                // Drop stale BLAS and rebuild cleanly when topology or update mode changed.
                 m_Backend->DestroyBlas(existing->second.Handle);
                 m_BlasByMeshIndex.erase(existing);
                 ++m_RebuiltStaleBlas;
@@ -276,6 +318,7 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
             g.FirstIndex   = entry.firstIndex;  // LOD0 only (documented residual)
             g.IndexCount   = entry.indexCount;
             g.IndexKind    = static_cast<Rendering::IndexType>(entry.indexType);
+            g.AllowUpdate  = (m_DynamicBlasSources.Find(entry.gpuMeshIndex) != nullptr);
             g.AllowCompaction = !g.AllowUpdate;
             if (g.VertexAddress == 0 || g.IndexAddress == 0)
                 return;
@@ -356,6 +399,7 @@ bool SceneAccelerationStructureService::ConfirmExecutedBuilds()
 void SceneAccelerationStructureService::BeginFrame()
 {
     m_BlasBecameReadyThisFrame = false;
+    m_BlasUpdatedInPlaceThisFrame = false;
     if (!m_Backend || !m_MeshRegistry)
         return;
 
@@ -394,9 +438,10 @@ SceneAccelerationStructureService::CollectPendingBuilds(std::shared_ptr<BuildCon
 {
     outToken.reset();
     std::vector<PendingBlasBuild> out;
+    std::vector<uint32_t> needsConfirm;
     for (auto& [meshIndex, blas] : m_BlasByMeshIndex)
     {
-        if (blas.Ready || blas.ClaimedFrame == m_ClaimFrame)
+        if ((blas.Ready && !blas.NeedsUpdate) || blas.ClaimedFrame == m_ClaimFrame)
             continue;
         if (!m_Backend->ReserveBlasScratch(blas.Handle))
         {
@@ -406,15 +451,17 @@ SceneAccelerationStructureService::CollectPendingBuilds(std::shared_ptr<BuildCon
             continue;
         }
         blas.ClaimedFrame = m_ClaimFrame;
-        out.push_back(PendingBlasBuild{meshIndex, blas.Handle, blas.Geometry});
+        const bool preferUpdate = blas.Ready && blas.NeedsUpdate && blas.Geometry.AllowUpdate;
+        if (!blas.Ready)
+            needsConfirm.push_back(meshIndex);
+        blas.NeedsUpdate = false;
+        out.push_back(PendingBlasBuild{meshIndex, blas.Handle, blas.Geometry, preferUpdate});
     }
-    if (out.empty())
+    if (needsConfirm.empty())
         return out;
 
     auto token = std::make_shared<BuildConfirmToken>();
-    token->m_MeshIndexes.reserve(out.size());
-    for (const PendingBlasBuild& b : out)
-        token->m_MeshIndexes.push_back(b.MeshIndex);
+    token->m_MeshIndexes = std::move(needsConfirm);
     m_PendingConfirmTokens.push_back(token);
     outToken = std::move(token);
     return out;

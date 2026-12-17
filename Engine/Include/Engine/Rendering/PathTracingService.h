@@ -30,6 +30,8 @@ namespace GameEngine::Rendering
 {
 class GPUScene;
 class IDevice;
+class ITemporalDenoisedUpscaler;
+class ITemporalUpscaler;
 class MeshGPURegistry;
 struct CameraData;
 struct GPUInstance;
@@ -40,6 +42,13 @@ namespace GameEngine::Engine::Renderer
 class DDGISkinnedGeometry;
 class MaterialSystem;
 class RenderServices;
+struct WeatherWindGPU;
+
+struct PathTracingDeformInputs
+{
+    float DeformationTimeSeconds = 0.0f;
+    const WeatherWindGPU* WeatherWind = nullptr;
+};
 
 // Outdoor terrain + water configuration passed into PathTracingService per view.
 struct PathTracingOutdoorDesc
@@ -94,7 +103,8 @@ class PathTracingService
                   uint64_t sceneEpoch,
                   const MaterialSystem* materials = nullptr,
                   Rendering::BufferHandle skinPaletteBuffer = {},
-                  uint64_t skinPaletteBytes = 0);
+                  uint64_t skinPaletteBytes = 0,
+                  const PathTracingDeformInputs* deformInputs = nullptr);
     void TickInactive();
     void OnDeviceRebuilt();
     void ResetAccumulation();
@@ -169,6 +179,14 @@ class PathTracingService
         bool HasTsrHistory = false;
         uint32_t TsrOutWidth = 0;
         uint32_t TsrOutHeight = 0;
+        std::shared_ptr<Rendering::ITemporalDenoisedUpscaler> MetalFXDenoised;
+        std::shared_ptr<Rendering::ITemporalUpscaler> DeviceUpscaler;
+        uint32_t UpscalerInW = 0;
+        uint32_t UpscalerInH = 0;
+        uint32_t UpscalerOutW = 0;
+        uint32_t UpscalerOutH = 0;
+        bool UpscalerProbed = false;
+        bool UpscalerHasHistory = false;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };
@@ -188,6 +206,30 @@ class PathTracingService
         uint32_t SubmeshIndex = 0;
         std::weak_ptr<const Mesh> Geometry{};
     };
+
+    struct DeformEntry
+    {
+        Rendering::BufferHandle DeformedPositions[2]{};
+        uint64_t DeformedPositionsAddress[2]{};
+        uint32_t ActiveSlot = 0;
+        bool HasPrevPose = false;
+        Rendering::AccelerationStructureHandle Blas{};
+        uint64_t BlasAddress = 0;
+        Rendering::BlasTriangleGeometry Geometry{};
+        uint64_t IndexAddress = 0;
+        uint32_t VertexCount = 0;
+        uint32_t CoreStrideBytes = 0;
+        uint32_t FirstIndex = 0;
+        uint32_t IndexCount = 0;
+        uint32_t IndexKind = 0;
+        bool HasUv0 = false;
+        bool HasNormal = false;
+        bool Ready = false;
+        std::shared_ptr<std::atomic<bool>> PendingConfirm;
+        uint64_t LastSeenTick = 0;
+    };
+
+    void RetireDeformEntry(DeformEntry& entry);
 
     static Mathematics::Matrix4x4 WorldFromView(const Rendering::CameraData& camera);
     void LoadShaders();
@@ -252,6 +294,15 @@ class PathTracingService
     Rendering::ComputePipelineId m_WfResolvePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfResolveMeta;
     Rendering::DescriptorSetLayoutDesc m_WfResolveSet0Layout{};
+    Rendering::ComputePipelineId m_DeformPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_DeformMeta;
+    Rendering::DescriptorSetLayoutDesc m_DeformSet0Layout{};
+    Rendering::ComputePipelineId m_GuidePackPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_GuidePackMeta;
+    Rendering::DescriptorSetLayoutDesc m_GuidePackSet0Layout{};
+    FlatMap<uint64_t, DeformEntry> m_DeformEntries;
+    uint64_t m_DynamicDeformEpoch = 0;
+    bool m_WarnedDeformCap = false;
     std::vector<Rendering::GPUInstance> m_ExtraInstances;
     Rendering::BufferHandle m_ActiveInstanceBuffer{};
     size_t m_ActiveInstanceBytes = 0;
@@ -276,6 +327,9 @@ class PathTracingService
     Rendering::BufferHandle m_TickSkinnedGeomRowsBuffer{};
     uint64_t m_TickSkinnedGeomRowsOffset = 0;
     uint64_t m_TickSkinnedGeomRowsBytes = 0;
+    Rendering::BufferHandle m_TickSkinnedPrevAddrBuffer{};
+    uint64_t m_TickSkinnedPrevAddrOffset = 0;
+    uint64_t m_TickSkinnedPrevAddrBytes = 0;
 
     DDGIEmitterMaterials m_EmitterMaterials;
     FlatMap<uint32_t, CachedMeshSource> m_MeshSources;

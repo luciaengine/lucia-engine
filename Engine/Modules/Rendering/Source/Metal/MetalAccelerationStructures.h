@@ -54,6 +54,7 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
     void RecordBlasBuild(CommandList& cmd,
                          AccelerationStructureHandle blas,
                          const BlasTriangleGeometry& geometry) override;
+    void RecordBlasBuildBatch(CommandList& cmd, std::span<const BlasBuildRequest> builds) override;
 
     // NOT an address: the BLAS pool index + 1 (0 stays the invalid sentinel).
     // The engine writes this into TlasInstanceData::BlasAddress; RecordTlasBuild
@@ -100,6 +101,9 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
         uint64_t StorageBytes          = 0;
         uint64_t ScratchOffset         = 0;  // region assigned for this frame
         uint64_t BuildSize             = 0;  // buildScratchBufferSize
+        uint64_t RefitSize             = 0;  // refitScratchBufferSize
+        bool AllowUpdate               = false;
+        bool BuiltOnce                 = false;
         bool Live                      = false;
     };
 
@@ -147,6 +151,8 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
     MTL::AccelerationStructure* NewStructure(uint64_t bytes, const char* label) const;
     void ReleaseStructure(MTL::AccelerationStructure* as) const;
     void RecordBuild(CommandList& cmd, MTL::AccelerationStructure* as, MTL::AccelerationStructureDescriptor* descriptor,
+                     MTL::Buffer* scratch, uint64_t scratchOffset, uint64_t scratchBytes) const;
+    void RecordRefit(CommandList& cmd, MTL::AccelerationStructure* as, MTL::AccelerationStructureDescriptor* descriptor,
                      MTL::Buffer* scratch, uint64_t scratchOffset, uint64_t scratchBytes) const;
     // Writes the Metal 4 instance records and returns how many it wrote.
     uint32_t WriteIndirectInstances(const TlasInstanceData* source, uint32_t count,

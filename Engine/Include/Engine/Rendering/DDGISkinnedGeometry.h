@@ -64,16 +64,6 @@ class DDGISkinnedGeometry
     // the per-instance BLAS to reference. Only entries whose BLAS content has
     // an exec-confirmed build are returned — a never-built BLAS must not
     // reach the TLAS.
-    struct SkinnedTlasRow
-    {
-        uint32_t InstanceIndex = 0;
-        uint64_t BlasAddress = 0;
-    };
-
-    // GPU geometry row for one skinned instance's posed buffer — the same
-    // 40-byte layout as ddgi_hit_shade.glsl's GE_MeshGeometryDesc, published
-    // per INSTANCE (not per mesh) so a hit's face normal and UVs come from
-    // the posed surface the ray actually intersected.
     struct SkinnedGeomRowGPU
     {
         uint64_t VertexAddress = 0;
@@ -83,9 +73,17 @@ class DDGISkinnedGeometry
         uint32_t FirstIndex = 0;
         uint32_t IndexKind = 0;
         uint32_t UV0OffsetBytes = 0xFFFFFFFFu;
-        uint32_t Pad = 0;
+        uint32_t NormalOffsetBytes = 0xFFFFFFFFu;
     };
     static_assert(sizeof(SkinnedGeomRowGPU) == 40, "must match GE_MeshGeometryDesc (std430)");
+
+    struct SkinnedTlasRow
+    {
+        uint32_t InstanceIndex = 0;
+        uint64_t BlasAddress = 0;
+        SkinnedGeomRowGPU GeomRow{};
+        uint64_t PrevVertexAddress = 0;
+    };
 
     struct TickResult
     {
@@ -105,6 +103,9 @@ class DDGISkinnedGeometry
         Rendering::BufferHandle GeomRowsBuffer{};
         uint64_t GeomRowsOffset = 0;
         uint64_t GeomRowsBytes = 0;
+        Rendering::BufferHandle PrevVertexAddrBuffer{};
+        uint64_t PrevVertexAddrOffset = 0;
+        uint64_t PrevVertexAddrBytes = 0;
     };
 
     // Per accepted hardware-lane tick, BEFORE the TLAS instance list is
@@ -160,17 +161,21 @@ class DDGISkinnedGeometry
   private:
     struct Entry
     {
-        Rendering::BufferHandle SkinnedPositions{};
-        uint64_t SkinnedPositionsAddress = 0;
+        Rendering::BufferHandle SkinnedPositions[2]{};
+        uint64_t SkinnedPositionsAddress[2]{};
+        uint32_t ActiveSlot = 0;
+        bool HasPrevPose = false;
         Rendering::AccelerationStructureHandle Blas{};
         uint64_t BlasAddress = 0;
         Rendering::BlasTriangleGeometry Geometry{};
         uint32_t VertexCount = 0;
+        uint32_t CoreStrideBytes = 0;
         uint64_t UploadSequence = 0;
         // This tick's imported RG handle of SkinnedPositions (valid only for
         // the frame Tick() ran in — RG resource ids are per-frame).
         Rendering::RenderGraph::RGBuffer PosedRG{};
         bool HasUv0 = false;
+        bool HasNormal = false;
         bool Ready = false;  // at least one exec-confirmed build
         std::shared_ptr<std::atomic<bool>> PendingConfirm;
         uint64_t LastSeenTick = 0;

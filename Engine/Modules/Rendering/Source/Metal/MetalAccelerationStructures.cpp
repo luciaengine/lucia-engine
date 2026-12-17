@@ -185,8 +185,13 @@ MTL::AccelerationStructureDescriptor* MetalAccelerationStructures::MakeBlasDescr
     // binding-0 contract), so the pool is read in place at full stride.
     // Opaque-only, matching the Vulkan lane: today's casters are vertex-only
     // with no alpha test, so no intersection function is needed.
+    const MTL::AccelerationStructureUsage usage =
+        geometry.AllowUpdate
+            ? (MTL::AccelerationStructureUsageRefit | MTL::AccelerationStructureUsagePreferFastBuild)
+            : MTL::AccelerationStructureUsageNone;
     // Metal's default build already prefers fast intersection; PreferFastBuild
-    // would be the opposite trade, so no usage flags is the fast-trace choice.
+    // would be the opposite trade, so static structures keep UsageNone while
+    // dynamic/skinned/morphed structures enable UsageRefit | PreferFastBuild.
     if (m_Device.UsesMetal4())
     {
         MTL4::AccelerationStructureTriangleGeometryDescriptor* tris =
@@ -202,7 +207,7 @@ MTL::AccelerationStructureDescriptor* MetalAccelerationStructures::MakeBlasDescr
         MTL4::PrimitiveAccelerationStructureDescriptor* descriptor =
             MTL4::PrimitiveAccelerationStructureDescriptor::alloc()->init()->autorelease();
         descriptor->setGeometryDescriptors(NS::Array::array(geometries, 1));
-        descriptor->setUsage(MTL::AccelerationStructureUsageNone);
+        descriptor->setUsage(usage);
         return descriptor;
     }
 
@@ -221,7 +226,7 @@ MTL::AccelerationStructureDescriptor* MetalAccelerationStructures::MakeBlasDescr
     MTL::PrimitiveAccelerationStructureDescriptor* descriptor =
         MTL::PrimitiveAccelerationStructureDescriptor::descriptor();
     descriptor->setGeometryDescriptors(NS::Array::array(geometries, 1));
-    descriptor->setUsage(MTL::AccelerationStructureUsageNone);
+    descriptor->setUsage(usage);
     return descriptor;
 }
 
@@ -315,6 +320,31 @@ void MetalAccelerationStructures::RecordBuild(CommandList& cmd, MTL::Acceleratio
     }
 }
 
+void MetalAccelerationStructures::RecordRefit(CommandList& cmd, MTL::AccelerationStructure* as,
+                                              MTL::AccelerationStructureDescriptor* descriptor, MTL::Buffer* scratch,
+                                              uint64_t scratchOffset, uint64_t scratchBytes) const
+{
+    if (m_Device.UsesMetal4())
+    {
+        MTL4::ComputeCommandEncoder* encoder = static_cast<Metal4CommandList&>(cmd).EnsureComputeEncoder();
+        if (encoder != nullptr)
+        {
+            encoder->refitAccelerationStructure(
+                as, static_cast<MTL4::AccelerationStructureDescriptor*>(descriptor), as,
+                MTL4::BufferRange::Make(scratch->gpuAddress() + scratchOffset, scratchBytes),
+                MTL::AccelerationStructureRefitOptionVertexData);
+        }
+        return;
+    }
+    MTL::AccelerationStructureCommandEncoder* encoder =
+        static_cast<MetalCommandList&>(cmd).EnsureAccelerationStructureEncoder();
+    if (encoder != nullptr)
+    {
+        encoder->refitAccelerationStructure(as, descriptor, as, scratch, scratchOffset,
+                                            MTL::AccelerationStructureRefitOptionVertexData);
+    }
+}
+
 bool MetalAccelerationStructures::EnsureScratchCapacity(uint64_t bytes)
 {
     if (bytes <= m_ScratchCapacity)
@@ -372,6 +402,9 @@ AccelerationStructureHandle MetalAccelerationStructures::CreateBlas(const BlasTr
     slot.As           = as;
     slot.StorageBytes = sizes.accelerationStructureSize;
     slot.BuildSize    = sizes.buildScratchBufferSize;
+    slot.RefitSize    = sizes.refitScratchBufferSize;
+    slot.AllowUpdate  = geometry.AllowUpdate;
+    slot.BuiltOnce    = false;
     slot.Live         = true;
     m_Blas.push_back(slot);
     ++m_LiveBlasCount;
@@ -391,13 +424,14 @@ bool MetalAccelerationStructures::ReserveBlasScratch(AccelerationStructureHandle
     {
         return false;
     }
+    const uint64_t scratchNeeded = std::max(slot.BuildSize, slot.RefitSize);
     const uint64_t alignedCursor = (m_ScratchCursor + kScratchAlignment - 1) & ~(kScratchAlignment - 1);
-    if (!EnsureScratchCapacity(alignedCursor + slot.BuildSize))
+    if (!EnsureScratchCapacity(alignedCursor + scratchNeeded))
     {
         return false;
     }
     slot.ScratchOffset = alignedCursor;
-    m_ScratchCursor    = alignedCursor + slot.BuildSize;
+    m_ScratchCursor    = alignedCursor + scratchNeeded;
     return true;
 }
 
@@ -424,7 +458,7 @@ void MetalAccelerationStructures::RecordBlasBuild(CommandList& cmd,
     {
         return;
     }
-    const BlasSlot& slot = m_Blas[blas.id - 1];
+    BlasSlot& slot = m_Blas[blas.id - 1];
     if (!slot.Live || slot.As == nullptr)
     {
         return;
@@ -440,6 +474,47 @@ void MetalAccelerationStructures::RecordBlasBuild(CommandList& cmd,
         return;
     }
     RecordBuild(cmd, slot.As, descriptor, scratch, slot.ScratchOffset, slot.BuildSize);
+    slot.BuiltOnce = true;
+}
+
+void MetalAccelerationStructures::RecordBlasBuildBatch(CommandList& cmd, std::span<const BlasBuildRequest> builds)
+{
+    if (builds.empty())
+    {
+        return;
+    }
+    MTL::Buffer* scratch = ResolveBuffer(m_Device, m_Scratch);
+    if (scratch == nullptr)
+    {
+        return;
+    }
+    for (const BlasBuildRequest& req : builds)
+    {
+        if (!req.Handle.IsValid() || req.Handle.id > m_Blas.size())
+        {
+            continue;
+        }
+        BlasSlot& slot = m_Blas[req.Handle.id - 1];
+        if (!slot.Live || slot.As == nullptr)
+        {
+            continue;
+        }
+        MTL::AccelerationStructureDescriptor* descriptor = MakeBlasDescriptor(req.Geometry);
+        if (descriptor == nullptr)
+        {
+            continue;
+        }
+        if (req.PreferUpdate && slot.AllowUpdate && slot.BuiltOnce)
+        {
+            const uint64_t refitScratch = slot.RefitSize > 0 ? slot.RefitSize : slot.BuildSize;
+            RecordRefit(cmd, slot.As, descriptor, scratch, slot.ScratchOffset, refitScratch);
+        }
+        else
+        {
+            RecordBuild(cmd, slot.As, descriptor, scratch, slot.ScratchOffset, slot.BuildSize);
+            slot.BuiltOnce = true;
+        }
+    }
 }
 
 uint64_t MetalAccelerationStructures::GetBlasDeviceAddress(AccelerationStructureHandle blas) const
