@@ -41,7 +41,8 @@ TEST(ImageCodecsAndMaterialsTests, ExrEncodeDecodeRoundtripsNoneRleZipHalfAndFlo
             const std::vector<uint8> encoded = EncodeExrImage(w, h, hdr, comp, halfFloat);
             ASSERT_FALSE(encoded.empty());
 
-            const DecodedHdrImage decoded = DecodeExrImage(encoded);
+            EXPECT_FALSE(DecodeExrImage(encoded, w * h - 1).Valid);
+            const DecodedHdrImage decoded = DecodeExrImage(encoded, w * h);
             ASSERT_TRUE(decoded.Valid) << decoded.Error;
             EXPECT_EQ(decoded.Width, w);
             EXPECT_EQ(decoded.Height, h);
@@ -86,7 +87,8 @@ TEST(ImageCodecsAndMaterialsTests, WebpLosslessRoundtripsRgbaWithAlphaAndRejects
     const std::vector<uint8> webpBytes = EncodeWebpLosslessImage(w, h, rgba);
     ASSERT_GT(webpBytes.size(), 24u);
 
-    const DecodedLdrImage decoded = DecodeWebpImage(webpBytes);
+    EXPECT_FALSE(DecodeWebpImage(webpBytes, w * h - 1).Valid);
+    const DecodedLdrImage decoded = DecodeWebpImage(webpBytes, w * h);
     ASSERT_TRUE(decoded.Valid) << decoded.Error;
     EXPECT_EQ(decoded.Width, w);
     EXPECT_EQ(decoded.Height, h);
