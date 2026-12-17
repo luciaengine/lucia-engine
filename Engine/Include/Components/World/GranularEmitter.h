@@ -11,6 +11,8 @@ namespace GameEngine::Components
 /// Real-time XPBD/DEM granular particle chute emitter coupled with world Box/Plane colliders.
 struct GranularEmitter
 {
+    static constexpr bool KeepsOwnEnabledField = true;
+
     // @ge-tooltip Particle radius in meters
     // @ge-range 0.01 0.5
     float32 GrainRadius = 0.05f;

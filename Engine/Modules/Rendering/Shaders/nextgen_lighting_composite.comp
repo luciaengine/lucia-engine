@@ -13,6 +13,7 @@ layout(push_constant) uniform NextGenCompositePC
     float baseWeight;
     float addWeight;
     uint isDepthMask;
+    uint _pad0;
 } pc;
 
 void main()

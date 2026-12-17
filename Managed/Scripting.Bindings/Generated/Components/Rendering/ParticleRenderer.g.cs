@@ -57,7 +57,7 @@ namespace GameEngine.Scripting
     /// <summary>
     /// How an emitter's particles draw: material, texture sheet, lighting, orientation, meshes, trails and distance thinning. Optional: an emitter without one draws white unlit sprites facing the camera.
     /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 256)]
+    [StructLayout(LayoutKind.Explicit, Size = 268)]
     [BuiltInComponent("GameEngine::Components::ParticleRenderer")]
     public partial struct ParticleRenderer : IComponent
     {
@@ -207,5 +207,14 @@ namespace GameEngine.Scripting
 
         [FieldOffset(252)]
         public float TrailTextureScaleV;
+
+        [FieldOffset(256)]
+        public bool EmitParticipatingMedia;
+
+        [FieldOffset(260)]
+        public float MediaDensityScale;
+
+        [FieldOffset(264)]
+        public float MediaTemperatureKelvin;
     }
 }

@@ -80,6 +80,20 @@ foreach(_kind IN ITEMS current stale)
             "${OUT_DIR}/${_kind}-$<CONFIG>/$<TARGET_LINKER_FILE_NAME:${_target}>"
         VERBATIM)
 endforeach()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/NativeShim.cpp"
+        "extern \"C\" __attribute__((visibility(\"default\"))) int GeNativeShimProbe() { return 0; }\n")
+    add_library(NativeShim SHARED "${CMAKE_CURRENT_BINARY_DIR}/NativeShim.cpp")
+    set_target_properties(NativeShim PROPERTIES
+        OUTPUT_NAME "GameEngine.Native"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native")
+    add_custom_command(TARGET NativeShim POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${OUT_DIR}/native"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:NativeShim>"
+            "${OUT_DIR}/native/$<TARGET_FILE_NAME:NativeShim>"
+        VERBATIM)
+endif()
 ]=])
 
 execute_process(
@@ -162,6 +176,10 @@ function(stage_stub_lib sdk_dir config_name stub_subdir)
         message(FATAL_ERROR "EngineSdkPlayerLinkConfigTest: no stub library in '${_stub_out}/${stub_subdir}'")
     endif()
     file(COPY ${_files} DESTINATION "${sdk_dir}/lib/${config_name}")
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${_stub_out}/native/libGameEngine.Native.so")
+        file(COPY_FILE "${_stub_out}/native/libGameEngine.Native.so"
+                       "${sdk_dir}/lib/${config_name}/libGameEngine.Native.so")
+    endif()
 endfunction()
 
 function(run_link_test case_name sdk_dir config_arg out_rc out_text)

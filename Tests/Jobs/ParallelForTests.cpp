@@ -1194,6 +1194,7 @@ TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
     };
     for (size_t call = 0; call < kWarmupCalls; ++call)
         callEveryPath();
+    JobSystem::Detail::ProvisionTaskSlabs(64);
 
     uint64_t allocations = 0;
     {

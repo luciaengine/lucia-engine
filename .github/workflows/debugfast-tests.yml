@@ -153,7 +153,7 @@ jobs:
             PBRForwardEndToEndTests ForestPlacementTests UITests RayTracingFeaturesTests
             ThreeppGpuPixelTests RetainedTransformStreamTests CBTTerrainTests TerrainRegionBakeTests
             TerrainAtlasTests PackagedAssetManifestTests PackagedTextureExportTests ShipRulesExportTests
-            MaterialVariantCookIntegrationTests
+            MaterialVariantCookIntegrationTests FogForwardParityTests
             # A sound card.
             AudioOutputEnvironment.DeviceEnvironmentKeepsDeviceConfig
             AudioOutputEnvironment.UnrecognizedValueWarnsOnceAndKeepsDeviceConfig
