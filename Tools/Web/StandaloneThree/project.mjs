@@ -1,7 +1,10 @@
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { simulationFields, simulationDefaults, projectSimulation } from './simulation-project.mjs';
+import { flag, number, tuple } from './scene-values.mjs';
 
 const fields = {
+    ...simulationFields,
     name: ['value'],
     transform: ['position', 'rotation', 'scale'],
     hierarchyorder: ['order'],
@@ -32,6 +35,7 @@ const inactiveFields = {
     ]),
 };
 const defaultOnly = {
+    ...simulationDefaults,
     camera: {
         visiblelayers: 'all', postprocessprofileid: 0, msaasamples: 0, antialiasing: 0, renderscale: 0,
         aspectpreset: 0, pixelperfect: false, worlddrawingpaused: false, exposurecontrol: 0,
@@ -78,21 +82,6 @@ export async function rejectNativeScripts(path) {
             throw new Error('Cannot export native or linked project content: ' + entry);
         }
     }
-}
-
-function number(value, min = -Infinity, max = Infinity) {
-    if (!Number.isFinite(value) || value < min || value > max) throw new Error('Invalid numeric property');
-    return value;
-}
-
-function tuple(value, length, min, max) {
-    if (!Array.isArray(value) || value.length !== length) throw new Error('Expected ' + length + ' components');
-    return value.map(part => number(part, min, max));
-}
-
-function flag(value) {
-    if (typeof value !== 'boolean') throw new Error('Expected a boolean property');
-    return value;
 }
 
 async function projectMaterial(project, assetRoot, reference) {
@@ -204,6 +193,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile) {
         }
     }
     if (!entry || !cameraId) throw new Error(sceneFile + ' needs one Three.js entry and one enabled perspective camera');
-    return { entry, scene: { entities, cameraId, hostId, exposure } };
+    const simulation = projectSimulation(catalog, entities, sceneFile);
+    return { entry, scene: { entities, cameraId, hostId, exposure, simulation } };
 }
 
