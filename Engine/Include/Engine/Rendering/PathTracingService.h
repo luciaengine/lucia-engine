@@ -30,6 +30,8 @@ namespace GameEngine::Rendering
 {
 class GPUScene;
 class IDevice;
+class ITemporalDenoisedUpscaler;
+class ITemporalUpscaler;
 class MeshGPURegistry;
 struct CameraData;
 struct GPUInstance;
@@ -177,6 +179,14 @@ class PathTracingService
         bool HasTsrHistory = false;
         uint32_t TsrOutWidth = 0;
         uint32_t TsrOutHeight = 0;
+        std::shared_ptr<Rendering::ITemporalDenoisedUpscaler> MetalFXDenoised;
+        std::shared_ptr<Rendering::ITemporalUpscaler> DeviceUpscaler;
+        uint32_t UpscalerInW = 0;
+        uint32_t UpscalerInH = 0;
+        uint32_t UpscalerOutW = 0;
+        uint32_t UpscalerOutH = 0;
+        bool UpscalerProbed = false;
+        bool UpscalerHasHistory = false;
         uint32_t AccumulatedSamples = 0;
         uint32_t FrameIndex = 0;
     };
@@ -287,6 +297,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_DeformPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_DeformMeta;
     Rendering::DescriptorSetLayoutDesc m_DeformSet0Layout{};
+    Rendering::ComputePipelineId m_GuidePackPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_GuidePackMeta;
+    Rendering::DescriptorSetLayoutDesc m_GuidePackSet0Layout{};
     FlatMap<uint64_t, DeformEntry> m_DeformEntries;
     uint64_t m_DynamicDeformEpoch = 0;
     bool m_WarnedDeformCap = false;
