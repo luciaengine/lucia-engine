@@ -1,0 +1,127 @@
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { projectFile, projectScene, rejectNativeScripts } from './project.mjs';
+
+const run = promisify(execFile);
+const packageDir = fileURLToPath(new URL('../../../Apps/WebLibrary/ts/', import.meta.url));
+const require = createRequire(join(packageDir, 'package.json'));
+const template = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Three.js game</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; background: #171c24; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  output { position: absolute; inset: 1rem auto auto 1rem; color: white; font: 1rem sans-serif; }
+</style>
+<body data-game-state="loading">
+<canvas aria-label="Game"></canvas>
+<output hidden></output>
+<script type="module" src="./game.js"></script>
+</body>
+</html>
+`;
+
+async function projectCatalog(tool, scene) {
+    const scratch = await mkdtemp(join(await realpath(tmpdir()), 'lucia-three-catalog-'));
+    try {
+        const catalog = join(scratch, 'catalog');
+        await run(tool, ['--scene', scene, '--output', catalog, '--properties']);
+        return JSON.parse(await readFile(join(catalog, 'catalog.json'), 'utf8'));
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
+
+async function exportGame(args) {
+    const { values } = parseArgs({
+        args, options: {
+            project: { type: 'string' }, scene: { type: 'string' }, output: { type: 'string' },
+            'scene-tool': { type: 'string' },
+        },
+    });
+    const usage = 'Usage: node Tools/Web/StandaloneThree/export.mjs --project DIR --scene Assets/Scene.scene --scene-tool BIN --output NEW_DIR';
+    if (!values.project || !values.scene || !values.output || !values['scene-tool']) throw new Error(usage);
+    const project = await realpath(values.project);
+    const assetRoot = await realpath(join(project, 'Assets'));
+    if (assetRoot !== join(project, 'Assets')) throw new Error('The Assets directory must be inside the project');
+    const requestedOutput = resolve(values.output);
+    const output = join(await realpath(dirname(requestedOutput)), basename(requestedOutput));
+    if (!(await stat(dirname(output))).isDirectory()) throw new Error('Output parent is missing');
+    const outputRelative = relative(assetRoot, output);
+    if (!outputRelative || (outputRelative !== '..' && !outputRelative.startsWith('..' + sep) &&
+                            !isAbsolute(outputRelative))) throw new Error('Output must be outside Assets');
+
+    await rejectNativeScripts(assetRoot);
+    // Native source in a project package is also gameplay, even without an authored script component.
+    try {
+        await rejectNativeScripts(join(project, 'Packages'));
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+    }
+    const scenePath = await projectFile(project, values.scene);
+    const catalog = await projectCatalog(resolve(values['scene-tool']), scenePath);
+    const { entry, scene } = await projectScene(catalog, project, assetRoot, values.scene);
+    const { build } = require('esbuild');
+    const threeLicense = await readFile(join(packageDir, 'node_modules/three/LICENSE'), 'utf8');
+    const bundled = await build({
+        entryPoints: [fileURLToPath(new URL('./browser.mjs', import.meta.url))],
+        nodePaths: [join(packageDir, 'node_modules')],
+        platform: 'browser', format: 'esm', bundle: true, write: false, metafile: true, sourcemap: false,
+        minify: true, logOverride: { 'import-is-undefined': 'error' },
+        loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.jpeg': 'dataurl', '.webp': 'dataurl', '.glb': 'dataurl' },
+        plugins: [{
+            name: 'lucia-standalone-inputs',
+            setup(context) {
+                context.onResolve({ filter: /^three(?:\/.*)?$/ }, ({ path }) => ({
+                    path: path === 'three' ? join(packageDir, 'node_modules/three/build/three.module.js') : require.resolve(path),
+                }));
+                context.onResolve({ filter: /^lucia:game$/ }, () => ({ path: entry }));
+                context.onResolve({ filter: /^lucia:scene$/ }, () => ({ path: 'scene', namespace: 'lucia' }));
+                context.onLoad({ filter: /^scene$/, namespace: 'lucia' }, () => ({
+                    contents: JSON.stringify(scene), loader: 'json',
+                }));
+                context.onResolve({ filter: /^@(?:lucia|openengine)\/web(?:\/|$)|^https?:/ },
+                                  ({ path }) => ({ errors: [{ text: 'Not a standalone browser dependency: ' + path }] }));
+            },
+        }],
+    });
+    if (Object.values(bundled.metafile.outputs).some(file => file.imports.some(dependency => dependency.external))) {
+        throw new Error('The browser bundle contains external imports');
+    }
+
+    // Write everything in a private sibling directory first. Claiming the destination with mkdir
+    // provides exclusive ownership and prevents overwriting an existing export.
+    const stage = await mkdtemp(join(dirname(output), '.' + basename(output) + '-'));
+    let claimed = false;
+    try {
+        await writeFile(join(stage, 'index.html'), template);
+        await writeFile(join(stage, 'game.js'), bundled.outputFiles[0].contents);
+        await writeFile(join(stage, 'THREE-LICENSE.txt'), threeLicense);
+        await mkdir(output);
+        claimed = true;
+        for (const name of ['game.js', 'THREE-LICENSE.txt', 'index.html']) {
+            await rename(join(stage, name), join(output, name));
+        }
+    } catch (error) {
+        if (claimed) await rm(output, { recursive: true, force: true });
+        throw error;
+    } finally {
+        await rm(stage, { recursive: true, force: true });
+    }
+    console.log('Standalone Three.js export written to ' + output);
+}
+
+try {
+    await exportGame(process.argv.slice(2));
+} catch (error) {
+    console.error(error.stderr?.trim() || error.message);
+    process.exitCode = 1;
+}

@@ -58,3 +58,9 @@ Limits and integration obligations:
 Run `test_cli.py --tool /absolute/path/to/SceneSubsetCook` for nine headless
 CLI tests. SceneIO's `PreparedProjection_*` tests cover closure, references,
 captured inputs, raw values, worker lifetime and staged publication.
+
+Pass `--properties` with catalog output to include parsed authored values on every
+entity. Empty components are included. Tuple and array values are JSON arrays,
+and references retain a named kind such as `{ "entity": "id" }`. Light and camera
+defaults remain owned by the consumer's projection. Unread entity lines and
+nonfinite structured values are refused when exporting this catalog.

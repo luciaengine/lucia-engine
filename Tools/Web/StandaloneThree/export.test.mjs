@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { access, cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const cli = fileURLToPath(new URL('./export.mjs', import.meta.url));
+const fixtures = fileURLToPath(new URL('./Fixtures', import.meta.url));
+const scene = 'Assets/Scenes/Mixed.scene';
+const tool = process.env.LUCIA_SCENE_SUBSET_COOK;
+
+async function withProject(testBody) {
+    const scratch = await mkdtemp(join(tmpdir(), 'lucia-standalone-test-'));
+    const project = join(scratch, 'project');
+    const output = join(scratch, 'export');
+    try {
+        await cp(fixtures, project, { recursive: true });
+        const runExport = () => execFileSync(process.execPath, [
+            cli, '--project', project, '--scene', scene, '--output', output, '--scene-tool', tool,
+        ], { stdio: 'pipe', encoding: 'utf8' });
+        await testBody({ project, output, runExport });
+    } finally {
+        await rm(scratch, { recursive: true, force: true });
+    }
+}
+
+async function appendScene(project, line) {
+    const path = join(project, scene);
+    await writeFile(path, await readFile(path, 'utf8') + line);
+}
+
+test('exports all authored objects and bundles transitive game modules', async () => {
+    await withProject(async ({ output, runExport }) => {
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), ['THREE-LICENSE.txt', 'game.js', 'index.html']);
+        const module = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(module, /Lucia Cube/);
+        assert.match(module, /Three\.js Coral Sphere/);
+        assert.doesNotMatch(module, /from ["']\.\/palette\.mjs["']/);
+    });
+});
+
+test('refuses unsupported native behavior without publishing an output', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        await appendScene(project, 'PhysicsBody.motionType = 2\n');
+        assert.throws(runExport, /\[game\] Unsupported component PhysicsBody/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+    });
+});
+
+test('refuses native script files and headers even without a script component', async () => {
+    for (const filename of ['Tick.cs', 'Tick.h']) {
+        await withProject(async ({ project, output, runExport }) => {
+            await writeFile(join(project, 'Assets', filename), 'class Tick {}');
+            assert.throws(runExport, /Cannot export native or linked project content/);
+            await assert.rejects(access(output), { code: 'ENOENT' });
+        });
+    }
+});
+
+test('refuses a module without the portable game entry point', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        await writeFile(join(project, 'Assets', 'Scripts', 'game.mjs'), 'export const start = () => {};');
+        assert.throws(runExport, /No matching export.*startGame/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+    });
+});
+
+test('does not replace an existing build', async () => {
+    await withProject(async ({ output, runExport }) => {
+        await mkdir(output);
+        await writeFile(join(output, 'keep.txt'), 'existing');
+        assert.throws(runExport, /EEXIST/);
+        assert.deepEqual(await readdir(output), ['keep.txt']);
+    });
+});
+
+test('exports editor camera fields and bare component defaults', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        const path = join(project, scene);
+        const source = (await readFile(path, 'utf8')).replace('Camera.fovY = 44',
+            'Camera.fovY = 44\nCamera.exposure = 0.0046949857\n' +
+            'Camera.autoExposureCompensationCurve = -4.25,-2.5,0,0,1,1;0.5,0,0,0,1,1');
+        await writeFile(path, source + '\n[entity id="default_light"]\nLight\n');
+        runExport();
+        const module = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(module, /default_light/);
+        assert.match(module, /exposure:1(?:[.,}])/);
+    });
+});
+
+test('refuses a side-effect-only module rather than generating a broken page', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        await writeFile(join(project, 'Assets', 'Scripts', 'game.mjs'), 'console.log("not a portable entry");');
+        assert.throws(runExport, /startGame/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+    });
+});
+
+test('refuses an unread entity line and a nonfinite property', async () => {
+    for (const [line, reason] of [['no valid property syntax', /unread property/], ['Transform.scale = (NaN, 1, 1)', /nonfinite|Invalid numeric property/]]) {
+        await withProject(async ({ project, output, runExport }) => {
+            await appendScene(project, line + '\n');
+            assert.throws(runExport, reason);
+            await assert.rejects(access(output), { code: 'ENOENT' });
+        });
+    }
+});
