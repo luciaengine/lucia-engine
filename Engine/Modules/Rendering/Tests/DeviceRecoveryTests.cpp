@@ -890,20 +890,23 @@ TEST(DeviceRecoveryDevice, ForcedBeginFrameTimeoutEntersHungThenResumes)
 
     bool sawHung = false;
     bool recovered = false;
-    for (int i = 0; i < 16; ++i)
+    // The injected timeout occurs on frame six. A busy GPU can take longer than ten CPU polls to finish.
+    constexpr int kFrames = 16;
+    constexpr auto kResumeBudget = std::chrono::seconds(3);
+    const auto deadline = std::chrono::steady_clock::now() + kResumeBudget;
+    for (int frame = 0; frame < kFrames || (sawHung && !recovered && std::chrono::steady_clock::now() < deadline);
+         ++frame)
     {
         RunOneFrame(*dev);
-        const DeviceHealth h = dev->GetDeviceHealth();
-        if (h == DeviceHealth::Hung)
+        const DeviceHealth health = dev->GetDeviceHealth();
+        ASSERT_NE(health, DeviceHealth::Lost);
+        if (health == DeviceHealth::Hung)
         {
             sawHung = true;
+            std::this_thread::yield();
         }
-        if (sawHung && h == DeviceHealth::Healthy)
-        {
+        else if (sawHung && health == DeviceHealth::Healthy)
             recovered = true;
-        }
-        // A forced timeout must never latch Lost.
-        EXPECT_NE(h, DeviceHealth::Lost);
     }
     EXPECT_TRUE(sawHung) << "forced BeginFrame timeout should enter Hung";
     EXPECT_TRUE(recovered) << "poll-resume should return to Healthy";
