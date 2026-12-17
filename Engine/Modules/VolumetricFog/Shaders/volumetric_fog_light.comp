@@ -315,15 +315,14 @@ float FogSampleShadow(vec3 positionRel, vec3 lightDir)
         refDepth < 0.0 || refDepth > 1.0)
         return 1.0;
 
-    vec2 texel = 1.0 / vec2(textureSize(ge_shadowMapArray, 0).xy);
+    vec2 texel = 0.5 / vec2(textureSize(ge_shadowMapArray, 0).xy);
     float layer = float(cascadeIdx);
-    float visibility = 0.0;
-    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2(-1.0, -1.0), layer, refDepth));
-    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2( 1.0, -1.0), layer, refDepth));
-    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2(-1.0,  1.0), layer, refDepth));
-    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2( 1.0,  1.0), layer, refDepth));
-    visibility += texture(ge_shadowMapArray, vec4(shadowUV, layer, refDepth));
-    return visibility * 0.2;
+    float visibility = texture(ge_shadowMapArray, vec4(shadowUV, layer, refDepth)) * 0.40;
+    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2(-1.0, -1.0), layer, refDepth)) * 0.15;
+    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2( 1.0, -1.0), layer, refDepth)) * 0.15;
+    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2(-1.0,  1.0), layer, refDepth)) * 0.15;
+    visibility += texture(ge_shadowMapArray, vec4(shadowUV + texel * vec2( 1.0,  1.0), layer, refDepth)) * 0.15;
+    return visibility;
 }
 
 void main()
@@ -351,7 +350,7 @@ void main()
     float froxelFootprint = max(xyFootprint, zFootprint);
 
     vec3 sunDir = normalize(fog.uSunDirection.xyz);
-    float phase = FogHenyeyGreenstein(dot(viewRay, sunDir), fog.uEmissionAnisotropy.w);
+    float phase = FogDualLobePhase(dot(viewRay, sunDir), fog.uEmissionAnisotropy.w);
     float nearDistance = FogSliceDistance(prevSlice01);
     float farDistance = FogSliceDistance(nextSlice01);
     vec3 shadowStep = viewRay * ((farDistance - nearDistance) / float(kFogShadowSamples));

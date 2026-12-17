@@ -1647,6 +1647,7 @@ class RenderServices
         m_WorldMaterialCollectionValues.InsertOrAssign(worldId, values);
     }
     void SetWorldWeatherWind(uint64 worldId, const WeatherWindGPU& wind) { m_WorldWeatherWind.InsertOrAssign(worldId, wind); }
+    const WeatherWindGPU* FindWorldWeatherWind(uint64 worldId) const { return m_WorldWeatherWind.Find(worldId); }
     void PackViewMaterialGlobals(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
 
     // Sort a world's submitted lights strongest-first (view-independent

@@ -14,6 +14,11 @@
 #include <cstdint>
 #include <span>
 
+namespace GameEngine::Engine
+{
+struct RainShelterField;
+} // namespace GameEngine::Engine
+
 namespace GameEngine::Engine::Renderer
 {
 
@@ -175,6 +180,24 @@ struct WeatherContactWorldConfig
     Mathematics::Vector3 windVel{0.0f, 0.0f, 0.0f};
 };
 
+struct WeatherContactFrameBuffers
+{
+    Rendering::RenderGraph::RGBuffer field{};
+    Rendering::RenderGraph::RGBuffer splashes{};
+    Rendering::RenderGraph::RGBuffer drips{};
+    uint32 maxSplashes = 0u;
+    uint32 maxDrips = 0u;
+    bool hasSplashes = false;
+    bool hasDrips = false;
+};
+
+/// Extract deterministic overhang/canopy-lip drip emitters around `focusPos` from `shelters`.
+std::vector<WeatherDripEmitterGPU> ExtractOverhangDripEmitters(
+    const RainShelterField& shelters,
+    const Mathematics::Vector3& focusPos,
+    uint32 maxEmitters = 128u,
+    float minDropHeight = 0.35f);
+
 /// Per-world weather surface contact field, rain splash, and overhang drip simulation feature.
 class WeatherContactFeature final : public IRenderFeature
 {
@@ -198,7 +221,8 @@ public:
                       Rendering::RenderGraph::RGTexture depthTex,
                       Rendering::RenderGraph::RGTexture normalTex,
                       float rainIntensity,
-                      float deltaTime);
+                      float deltaTime,
+                      WeatherContactFrameBuffers* outBuffers = nullptr);
 
     uint64_t GetDispatchedFrameCount() const { return m_DispatchedFrameCount; }
     void Shutdown();

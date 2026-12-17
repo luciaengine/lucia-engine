@@ -74,7 +74,7 @@ public:
     // animation clock, into the slot's wind records. Runs every frame, also when placement is elided.
     void DispatchBladeWindForView(Rendering::RenderGraph::RGContext& ctx, Engine::Renderer::RenderServices& rs,
                                   TerrainECS::TerrainRenderFeature& terrainFeature, Rendering::ViewId viewId,
-                                  uint32 frameIndex, float32 timeSeconds);
+                                  uint32 frameIndex, float32 timeSeconds, float32 rainIntensity = 0.0f);
     // True while the wind records of this (view, frame slot) hold what their allocation held.
     bool BladeWindNeedsZero(Rendering::ViewId viewId, uint32 frameIndex) const;
     // Fills the wind records of this (view, frame slot) with zero: a blade with a zero record has no wind.

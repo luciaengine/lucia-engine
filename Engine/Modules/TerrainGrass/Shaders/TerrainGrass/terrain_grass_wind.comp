@@ -156,12 +156,13 @@ layout(std430, set = 0, binding = 3) GE_WRITEONLY buffer TerrainGrassBladeWind
 #define GRASS_WIND_VOLUMES_BINDING 4
 #include "TerrainGrass/grass_wind_volumes.glsl"
 #include "TerrainGrass/grass_wind.glsl"
+#include "Includes/foliage_rain_impact.glsl"
 
 // The view's animation clock for this frame (ViewTemporalHistory::ResolveDeformationClock).
 layout(std140, set = 0, binding = 5) uniform GrassWindParamsBuffer
 {
     float TimeSeconds;
-    float _Pad0;
+    float RainIntensity;
     float _Pad1;
     float _Pad2;
 } WindParams;
@@ -204,6 +205,16 @@ void main()
     if (blade.BladeHeight <= 0.0 && blade.BladeWidth <= 0.0)
         return;
     TerrainParamsEntry tp = terrains[blade.TerrainIndex];
-    bladeWinds[slot] = GrassResolveBladeWind(tp, vec2(blade.WorldX, blade.WorldZ), GrassBladeDrawnRootY(blade, tp),
-                                             WindParams.TimeSeconds);
+    float rootY = GrassBladeDrawnRootY(blade, tp);
+    GrassBladeWind resolvedWind = GrassResolveBladeWind(tp, vec2(blade.WorldX, blade.WorldZ),
+                                                        GrassBladeDrawnRootY(blade, tp), WindParams.TimeSeconds);
+    if (WindParams.RainIntensity > 0.001)
+    {
+        float impact = GE_FoliageRainImpact(vec3(blade.WorldX, rootY, blade.WorldZ),
+                                             fract(blade.Yaw * 0.15915494),
+                                             WindParams.TimeSeconds, WindParams.RainIntensity);
+        vec2 strikeDir = vec2(cos(blade.Yaw), sin(blade.Yaw));
+        resolvedWind.Lean += strikeDir * (-impact * 0.28 * WindParams.RainIntensity);
+    }
+    bladeWinds[slot] = resolvedWind;
 }

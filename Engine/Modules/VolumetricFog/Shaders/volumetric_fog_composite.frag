@@ -21,6 +21,7 @@ layout(set = 0, binding = 3) uniform samplerCube uFogIrradianceCube;
 
 #define GE_VOLUMETRIC_FOG_IRRADIANCE uFogIrradianceCube
 #include "Includes/volumetric_fog_far.glsl"
+#include "Includes/volumetric_god_rays.glsl"
 
 float FogSceneDistance(vec2 uv, ivec2 depthSize)
 {
@@ -71,6 +72,8 @@ void main()
     // (beyond maxDistance, e.g. when the camera is zoomed out) stays fogged.
     if (fog.uHeightParams.w > 0.5 && distanceToCamera > fog.uVolumeParams.x)
         fogSample = FogExtendBeyondGrid(fogSample, uv, distanceToCamera);
+
+    fogSample.rgb += FogComputeGodRays(uv, distanceToCamera, depthSize, uDepth);
 
     outColor = vec4(fogSample.rgb * GE_PreExposure(), fogSample.a);
 }

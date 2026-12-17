@@ -98,6 +98,7 @@ struct InstanceData
 struct WeatherLightLanes
 {
     vec4 uWeatherWindCount;
+    vec4 uClimate;
     vec4 uWeatherWind[7];
 };
 WeatherLightLanes Light;
@@ -141,6 +142,7 @@ void main()
     uint spatialIndex = shapeIndex / 384u;
 
     Light.uWeatherWindCount = vec4(0.0);
+    Light.uClimate = vec4(0.0);
     for (int i = 0; i < 7; ++i)
         Light.uWeatherWind[i] = vec4(0.0);
     Mat.uParams1 = vec4(windDir * magnitude, 1.0);
@@ -189,6 +191,7 @@ struct InstanceData
 struct WeatherLightLanes
 {
     vec4 uWeatherWindCount;
+    vec4 uClimate;
     vec4 uWeatherWind[7];
 };
 WeatherLightLanes Light;
@@ -223,6 +226,7 @@ void main()
     const float speeds[3] = float[3](3.0, 10.0, 25.0);
     vec3 velocity = vec3(cos(azimuth), 0.0, sin(azimuth)) * speeds[windIndex / 8u];
     Light.uWeatherWindCount = vec4(1.0, 0.0, 0.0, 0.0);
+    Light.uClimate = vec4(0.0);
     Light.uWeatherWind[0] = vec4(0.0, 0.0, 0.0, 1.0);
     Light.uWeatherWind[1] = vec4(1.0, 0.0, 0.0, 1.0);
     Light.uWeatherWind[2] = vec4(0.0, 1.0, 0.0, 1.0);
@@ -369,16 +373,26 @@ SampledBound RunSampler(const SamplerKernel& kernel)
     return out;
 }
 
-SampledBound SampleEzTreeWind(const std::string& modifierText)
+SampledBound SampleEzTreeWind(const std::string& modifierText, bool withRain = false)
 {
+    std::string prologue = kEzTreeWindPrologue;
+    std::string sampler = kEzTreeWindSampler;
+    if (withRain)
+    {
+        const std::string needle = "Light.uClimate = vec4(0.0);";
+        const size_t pos = sampler.find(needle);
+        if (pos != std::string::npos)
+            sampler.replace(pos, needle.size(), "Light.uClimate = vec4(1.0, 1.0, 0.0, 1.0);");
+    }
     return RunSampler({"ez_tree_wind_sampled_bound", kRepoRoot / "Packages" / "eztree" / "Assets" / "Shaders",
-                       std::string(kEzTreeWindPrologue) + modifierText + kEzTreeWindSampler, kTimeSamples / 64u,
+                       prologue + modifierText + sampler, kTimeSamples / 64u,
                        kWindSamples, kShapeSamples});
 }
 
 // leafPivots compiles the UV6 and UV7 path (sway, or authored pivots with flutter);
 // without it the modifier compiles the sway-only path.
-SampledBound SampleFoliageWind(const std::string& modifierText, bool leafPivots, float cutoff = 0.0f)
+SampledBound SampleFoliageWind(const std::string& modifierText, bool leafPivots, float cutoff = 0.0f,
+                               bool withRain = false, float windSpeedOverride = -1.0f)
 {
     std::string defines = leafPivots ? kFoliageLeafPivotDefines : "";
     defines += R"(
@@ -386,9 +400,28 @@ SampledBound SampleFoliageWind(const std::string& modifierText, bool leafPivots,
 struct TestCamera { vec4 uFoliageShadowViewer; ivec4 uRenderOriginSector; };
 const TestCamera Cam = TestCamera(vec4(12.0, 0.0, 0.0, )" + std::to_string(cutoff) + R"(), ivec4(0));
 )";
+    std::string sampler = kFoliageWindSampler;
+    if (withRain)
+    {
+        const std::string needle = "Light.uClimate = vec4(0.0);";
+        const size_t pos = sampler.find(needle);
+        if (pos != std::string::npos)
+            sampler.replace(pos, needle.size(), "Light.uClimate = vec4(1.0, 1.0, 0.0, 1.0);");
+    }
+    if (windSpeedOverride >= 0.0f)
+    {
+        const std::string needle = "const float speeds[3] = float[3](3.0, 10.0, 25.0);";
+        const size_t pos = sampler.find(needle);
+        if (pos != std::string::npos)
+        {
+            const std::string s = std::to_string(windSpeedOverride);
+            sampler.replace(pos, needle.size(),
+                            "const float speeds[3] = float[3](" + s + ", " + s + ", " + s + ");");
+        }
+    }
     return RunSampler({leafPivots ? "foliage_wind_pivots_sampled_bound" : "foliage_wind_sway_sampled_bound",
                        kRepoRoot / "Engine" / "Modules" / "Rendering" / "Shaders",
-                       std::string(kFoliageWindPrologue) + defines + "#line 1\n" + modifierText + kFoliageWindSampler,
+                       std::string(kFoliageWindPrologue) + defines + "#line 1\n" + modifierText + sampler,
                        kFoliageTimeSamples / 64u, kFoliageWindSamples, kFoliageShapeSamples});
 }
 
@@ -489,4 +522,43 @@ TEST(VertexModifierEnvelopeSampled, DistantFoliageShadowUsesRestPoseAcrossWindAn
         ASSERT_EQ(boundary.Samples, sampled.Samples);
         EXPECT_GT(boundary.MaxRatio, 0.0f);
     }
+}
+
+TEST(VertexModifierEnvelopeSampled, EzTreeWindWithRainStaysInsideItsDeclaredEnvelope)
+{
+    const std::string modifierText = ReadText(kRepoRoot / kEzTreeWind);
+    ASSERT_FALSE(modifierText.empty());
+    const DeformationEnvelopeDeclaration declared = ReadDeclaration(modifierText, kEzTreeWind);
+    ASSERT_TRUE(declared.Usable()) << declared.Refusal;
+
+    const SampledBound sampled = SampleEzTreeWind(modifierText, true);
+    if (!sampled.SkipReason.empty())
+        GTEST_SKIP() << sampled.SkipReason;
+    ASSERT_EQ(sampled.Samples, kTimeSamples * kWindSamples * kShapeSamples);
+    EXPECT_GT(sampled.MaxRatio, 0.5f * declared.Meters);
+    EXPECT_LE(sampled.MaxRatio, declared.Meters);
+}
+
+TEST(VertexModifierEnvelopeSampled, FoliageWindWithRainProducesCalmDeflectionWithinEnvelope)
+{
+    const std::string modifierText = ReadText(kRepoRoot / kFoliageWind);
+    ASSERT_FALSE(modifierText.empty());
+    const DeformationEnvelopeDeclaration declared = ReadDeclaration(modifierText, kFoliageWind);
+    ASSERT_TRUE(declared.Usable()) << declared.Refusal;
+
+    const SampledBound rainyWindy = SampleFoliageWind(modifierText, true, 0.0f, true);
+    if (!rainyWindy.SkipReason.empty())
+        GTEST_SKIP() << rainyWindy.SkipReason;
+    ASSERT_EQ(rainyWindy.Samples, kFoliageTimeSamples * kFoliageWindSamples * kFoliageShapeSamples);
+    EXPECT_GT(rainyWindy.MaxRatio, 0.5f * declared.Meters);
+    EXPECT_LE(rainyWindy.MaxRatio, declared.Meters);
+
+    const SampledBound calmDry = SampleFoliageWind(modifierText, true, 0.0f, false, 0.0f);
+    ASSERT_EQ(calmDry.Samples, rainyWindy.Samples);
+    EXPECT_FLOAT_EQ(calmDry.MaxRatio, 0.0f);
+
+    const SampledBound calmRainy = SampleFoliageWind(modifierText, true, 0.0f, true, 0.0f);
+    ASSERT_EQ(calmRainy.Samples, rainyWindy.Samples);
+    EXPECT_GT(calmRainy.MaxRatio, 0.05f);
+    EXPECT_LE(calmRainy.MaxRatio, declared.Meters);
 }

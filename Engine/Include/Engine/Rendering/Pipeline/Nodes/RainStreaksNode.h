@@ -26,11 +26,13 @@ class RainStreaksNode final : public IRenderPipelineNode
     const char* GetTypeName() const override { return "RainStreaks"; }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
+    void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
     void DeclareForView(ViewDeclare& d) override;
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
     bool EnsurePipeline(Rendering::IDevice& device);
+    bool EnsureParticlePipeline(Rendering::IDevice& device);
 
     std::string m_Id;
     std::string m_InputRef = Names::Res::SceneColor;
@@ -45,6 +47,13 @@ class RainStreaksNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_Set0Desc{};
     bool m_PipelineAttempted = false;
     bool m_PipelineReady = false;
+
+    Rendering::GraphicsPipelineId m_ParticlePipelineId{};
+    Rendering::DescriptorSetLayoutDesc m_ParticleSet0Layout{};
+    Rendering::DescriptorSetDesc m_ParticleSet0Desc{};
+    bool m_ParticlePipelineAttempted = false;
+    bool m_ParticlePipelineReady = false;
+    float m_DeltaTimeSeconds = 1.0f / 60.0f;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

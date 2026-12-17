@@ -13,6 +13,7 @@
 #include "Includes/water_weather.glsl"
 #include "Includes/rain_runoff.glsl"
 #include "Includes/surface_rain_beads.glsl"
+#include "Includes/surface_rain_ripples.glsl"
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
@@ -94,16 +95,30 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 slope = waterSlope * moisture * 3.0 + ripple;
     bool top = abs(n.y) > 0.65;
     vec2 beadUV = top ? p.xz : worldSurface;
+    vec2 relBeadUV = top ? sIn.positionRelWS.xz : relSurface;
     float beadWetness = mix(weather.w, damp, Light.uClimate.w) * smoothstep(-0.2, 0.0, n.y + 0.1);
-    vec3 beads = GE_SurfaceRainBeads(beadUV, vec2(28.0), 19.0, Props.rainIntensity * beadWetness, dropSize);
-    film = max(film, beads.z);
-    slope += beads.xy;
+    vec2 downDir2D = top ? vec2(0.25, -0.96) : vec2(0.0, -1.0);
+    GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
+        beadUV, relBeadUV, downDir2D, side, Props.rainIntensity * beadWetness, dropSize);
+    o.baseColor *= 1.0 - beads.contactShadow * 0.28;
+    o.baseColor *= 1.0 + beads.internalCaustic * 0.34;
+    film = max(film, beads.coverage);
+    slope += beads.normalSlope;
+    float puddleMask = smoothstep(0.15, 0.7, damp) * smoothstep(0.5, 0.85, n.y);
+    vec2 impactRipples = GE_SurfaceRainRipples(
+        p.xz, sIn.positionRelWS.xz, waterTime, Props.rainIntensity * weather.w * puddleMask,
+        1.0 / max(Props.waterRippleSize * dropSize, 0.06));
+    if (puddleMask > 0.001 && Props.rainIntensity * weather.w > 0.001)
+    {
+        slope += impactRipples * Props.waterRippleStrength * 2.2 * puddleMask;
+        film = max(film, clamp(length(impactRipples) * 0.5 * puddleMask, 0.0, 0.65));
+    }
     vec3 waterNormal = normalize(n + (top ? vec3(slope.x, 0, slope.y) : tangent * slope.x + vec3(0, slope.y, 0)));
     // Water reflects the sky and local lights as a separate dielectric layer;
     // the rough wall underneath retains its own normal and material response.
     o.clearCoat = film;
     o.clearCoatIor = 1.333;
-    o.clearCoatRoughness = 0.06;
+    o.clearCoatRoughness = mix(0.06, 0.015, beads.coverage);
     o.coatNormalWS = waterNormal;
     o.coatDarkening = 0.15;
 #ifdef GE_CLEARCOAT_ENABLED

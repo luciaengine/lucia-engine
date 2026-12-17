@@ -1,8 +1,10 @@
 #include "Engine/Rendering/WeatherContactField.h"
 
+#include "Engine/Weather/RainShelter.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
@@ -81,6 +83,128 @@ WeatherContactStampGPU MakeWeatherFoamStamp(const Mathematics::Vector2& posXZ, c
     st.strengthAndTag = Mathematics::Vector4(rippleImpulse, 0.0f, foamAmount,
                                              StampTypeBits(WeatherContactStampType::FoamSplash));
     return st;
+}
+
+std::vector<WeatherDripEmitterGPU> ExtractOverhangDripEmitters(
+    const RainShelterField& shelters,
+    const Mathematics::Vector3& focusPos,
+    const uint32 maxEmitters,
+    const float minDropHeight)
+{
+    std::vector<WeatherDripEmitterGPU> result;
+    if (maxEmitters == 0u)
+        return result;
+
+    const auto& map = shelters.Map;
+    if (map.Footprint.z <= map.Footprint.x || map.Footprint.w <= map.Footprint.y || map.Elevation.y <= 0.0f)
+        return result;
+
+    auto cellHeight = [&](const uint32 x, const uint32 z, float& outY) -> bool
+    {
+        const uint32 cell = z * kRainMapSize + x;
+        const uint32 packed = map.Heights[cell / 2u];
+        const uint32 code = (packed >> (16u * (cell % 2u))) & 65535u;
+        if (code == 0u)
+            return false;
+        outY = map.Elevation.x + static_cast<float>(code - 1u) * map.Elevation.y;
+        return true;
+    };
+
+    auto cellCenter = [&](const float* edges, const float maxEdge, const uint32 idx) -> float
+    {
+        const float lo = edges[idx];
+        const float hi = (idx + 1u < kRainMapSize) ? edges[idx + 1u] : maxEdge;
+        return 0.5f * (lo + hi);
+    };
+
+    struct Candidate
+    {
+        float distSq = 0.0f;
+        WeatherDripEmitterGPU emitter{};
+    };
+    std::vector<Candidate> candidates;
+    candidates.reserve(256u);
+
+    const float threshold = std::max(minDropHeight, 0.05f);
+    for (uint32 z = 0u; z < kRainMapSize; ++z)
+    {
+        for (uint32 x = 0u; x < kRainMapSize; ++x)
+        {
+            float topY = 0.0f;
+            if (!cellHeight(x, z, topY))
+                continue;
+
+            const float cx = cellCenter(map.Columns.data(), map.Footprint.z, x);
+            const float cz = cellCenter(map.Rows.data(), map.Footprint.w, z);
+            const float xLo = map.Columns[x];
+            const float xHi = (x + 1u < kRainMapSize) ? map.Columns[x + 1u] : map.Footprint.z;
+            const float zLo = map.Rows[z];
+            const float zHi = (z + 1u < kRainMapSize) ? map.Rows[z + 1u] : map.Footprint.w;
+
+            float lipDirX = 0.0f;
+            float lipDirZ = 0.0f;
+            bool isOverhang = false;
+            const int dx[4] = {-1, 1, 0, 0};
+            const int dz[4] = {0, 0, -1, 1};
+            for (int n = 0; n < 4; ++n)
+            {
+                const int nx = static_cast<int>(x) + dx[n];
+                const int nz = static_cast<int>(z) + dz[n];
+                float neighborY = 0.0f;
+                const bool hasNeighbor = (nx >= 0 && nx < static_cast<int>(kRainMapSize) &&
+                                          nz >= 0 && nz < static_cast<int>(kRainMapSize)) &&
+                                         cellHeight(static_cast<uint32>(nx), static_cast<uint32>(nz), neighborY);
+                if (!hasNeighbor || (topY - neighborY) >= threshold)
+                {
+                    isOverhang = true;
+                    lipDirX += static_cast<float>(dx[n]);
+                    lipDirZ += static_cast<float>(dz[n]);
+                }
+            }
+            if (!isOverhang)
+                continue;
+
+            const float len = std::sqrt(lipDirX * lipDirX + lipDirZ * lipDirZ);
+            if (len > 1e-4f)
+            {
+                lipDirX /= len;
+                lipDirZ /= len;
+            }
+            const float halfW = 0.42f * (xHi - xLo);
+            const float halfD = 0.42f * (zHi - zLo);
+            const float px = cx + lipDirX * halfW;
+            const float pz = cz + lipDirZ * halfD;
+            const float py = topY - 0.02f;
+
+            const uint64 h0 = Hashing::HashCombine(Hashing::SplitMix64(x), Hashing::SplitMix64(z));
+            const uint64 h1 = Hashing::SplitMix64(h0);
+            const float u0 = static_cast<float>(h0 & 0xFFFFu) / 65535.0f;
+            const float u1 = static_cast<float>(h1 & 0xFFFFu) / 65535.0f;
+
+            const float ex = px - focusPos.x;
+            const float ey = py - focusPos.y;
+            const float ez = pz - focusPos.z;
+            Candidate c{};
+            c.distSq = ex * ex + ey * ey + ez * ez;
+            c.emitter.posAndRadius = Mathematics::Vector4(px, py, pz, std::min(halfW, halfD));
+            c.emitter.rateAndPhase = Mathematics::Vector4(0.25f + 0.45f * u0, u1, 0.0f, 0.0f);
+            candidates.push_back(c);
+        }
+    }
+
+    if (candidates.size() > maxEmitters)
+    {
+        std::nth_element(candidates.begin(), candidates.begin() + maxEmitters, candidates.end(),
+                         [](const Candidate& a, const Candidate& b) { return a.distSq < b.distSq; });
+        candidates.resize(maxEmitters);
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b) { return a.distSq < b.distSq; });
+
+    result.reserve(candidates.size());
+    for (const Candidate& c : candidates)
+        result.push_back(c.emitter);
+    return result;
 }
 
 WeatherContactFieldPass::~WeatherContactFieldPass()
@@ -551,8 +675,11 @@ bool WeatherContactFeature::DeclareFrame(RenderGraph::RGFrame& frame,
                                          RenderGraph::RGTexture depthTex,
                                          RenderGraph::RGTexture normalTex,
                                          const float rainIntensity,
-                                         const float deltaTime)
+                                         const float deltaTime,
+                                         WeatherContactFrameBuffers* outBuffers)
 {
+    if (outBuffers)
+        *outBuffers = {};
     const WorldEntry* entry = m_Worlds.Find(worldId);
     if (!entry || !entry->configured)
         return false;
@@ -632,6 +759,14 @@ bool WeatherContactFeature::DeclareFrame(RenderGraph::RGFrame& frame,
     if (!m_Pass.DeclareFieldStep(frame, prevRG, nextRG, entry->stamps, fieldParams))
         return false;
     frame.MarkOutput(nextRG);
+    if (outBuffers)
+    {
+        outBuffers->field = nextRG;
+        outBuffers->splashes = splashRG;
+        outBuffers->drips = dripRG;
+        outBuffers->maxSplashes = cfg.maxSplashes;
+        outBuffers->maxDrips = cfg.maxDrips;
+    }
 
     if (depthTex.IsValid() && rainIntensity > 0.0f)
     {
@@ -649,6 +784,8 @@ bool WeatherContactFeature::DeclareFrame(RenderGraph::RGFrame& frame,
             {
                 frame.MarkOutput(splashRG);
                 frame.MarkOutput(cntRG);
+                if (outBuffers)
+                    outBuffers->hasSplashes = true;
             }
         }
     }
@@ -665,6 +802,8 @@ bool WeatherContactFeature::DeclareFrame(RenderGraph::RGFrame& frame,
         {
             frame.MarkOutput(dripRG);
             frame.MarkOutput(cntRG);
+            if (outBuffers)
+                outBuffers->hasDrips = true;
         }
     }
 
