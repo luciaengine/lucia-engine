@@ -35,9 +35,9 @@ if (sprite && (sprite->PendingPlaybackEvents & finished) != 0)
 ::::tab[C#]
 
 ```csharp title="Poll from GameSystem.OnUpdate"
-var events = SpriteAnimationApi.PollEvents(World, characterId);
+var events = SpriteAnimationApi.PollEvents(World, character);
 if ((events.Flags & SpriteAnimationEvent.Finished) != 0)
-    FinishAttack(characterId);
+    FinishAttack(character);
 ```
 
 ::::

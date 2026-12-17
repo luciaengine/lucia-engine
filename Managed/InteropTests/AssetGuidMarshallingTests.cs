@@ -15,11 +15,11 @@ namespace GameEngine.ManagedInteropTests
         {
             Assert.Multiple(() =>
             {
-                Assert.DoesNotThrow(() => AnimatorApi.PlayState(default, 1, s_AssetGuid));
-                Assert.DoesNotThrow(() => AnimatorApi.CrossFadeSeconds(default, 1, s_AssetGuid, 0.1f));
-                Assert.DoesNotThrow(() => AnimatorApi.PlayGraph(default, 1, s_AssetGuid));
+                Assert.DoesNotThrow(() => AnimatorApi.PlayState(default, Entity.None, s_AssetGuid));
+                Assert.DoesNotThrow(() => AnimatorApi.CrossFadeSeconds(default, Entity.None, s_AssetGuid, 0.1f));
+                Assert.DoesNotThrow(() => AnimatorApi.PlayGraph(default, Entity.None, s_AssetGuid));
                 Assert.DoesNotThrow(() => TimelineApi.EvaluateAsset(s_AssetGuid, 0, 0.1f));
-                Assert.DoesNotThrow(() => TimelineApi.Play(default, 1, s_AssetGuid));
+                Assert.DoesNotThrow(() => TimelineApi.Play(default, Entity.None, s_AssetGuid));
             });
         }
     }
