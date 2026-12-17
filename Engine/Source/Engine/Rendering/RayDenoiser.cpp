@@ -200,10 +200,12 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
     for (const Layer& layer : kLayers)
     {
         const Tensor a = tensors[layer.First];
-        const Tensor b = layer.Second ? tensors[layer.Second] : a;
+        // Every upsample concatenates a skip, including tensor zero (the packed input).
+        const bool hasSkip = layer.Mode == Upsample;
+        const Tensor b = hasSkip ? tensors[layer.Second] : a;
         params.Level = layer.Level;
         params.FirstChannels = a.Channels;
-        params.SecondChannels = layer.Second ? b.Channels : 0;
+        params.SecondChannels = hasSkip ? b.Channels : 0;
         params.OutputChannels = layer.Channels;
         params.Weights = (kDataOffset + layer.WeightOffset) / 2;
         params.Bias = (kDataOffset + layer.BiasOffset) / 2;
