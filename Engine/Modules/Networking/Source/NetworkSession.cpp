@@ -27,6 +27,7 @@ constexpr uint8 kMsgTickHash = 7u;
 constexpr uint8 kMsgDesyncReport = 8u;
 constexpr uint8 kMsgPeerInterest = 9u;
 
+constexpr uint8 kMsgSnapshotPart = 10u;
 constexpr uint8 kDgramSnapshotDelta = 20u;
 constexpr uint8 kDgramClientInputAck = 21u;
 
@@ -949,6 +950,12 @@ void NetworkSession::HandleReliableMessage(ConnectionId conn, uint8 /*channel*/,
 
     switch (msgType)
     {
+    case kMsgSnapshotPart:
+    case kDgramSnapshotDelta:
+        if (!IsHost() && conn == m_ServerConnection)
+            HandleDatagram(conn, data);
+        break;
+
     case kMsgClientHello:
         if (IsHost())
         {
@@ -1097,7 +1104,7 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
     if (!ReadU8(data, cursor, dgramType))
         return;
 
-    if (dgramType == kDgramSnapshotDelta && !IsHost() && conn == m_ServerConnection)
+    if ((dgramType == kDgramSnapshotDelta || dgramType == kMsgSnapshotPart) && !IsHost() && conn == m_ServerConnection)
     {
         uint32 sequence = 0u;
         uint32 entityCount = 0u;
@@ -1143,7 +1150,8 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
             if (rec == &scratch && netId != 0ull)
                 m_Entities.InsertOrAssign(netId, scratch);
         }
-        m_LatestSnapshotSequence = sequence;
+        if (dgramType == kDgramSnapshotDelta)
+            m_LatestSnapshotSequence = sequence;
     }
     else if (dgramType == kDgramClientInputAck && IsHost())
     {
@@ -1160,6 +1168,8 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
             if (ackSequence > peer->LastAckedSequence && peer->SentHistory.Contains(ackSequence))
             {
                 peer->LastAckedSequence = ackSequence;
+                if (peer->PendingReliableSequence == ackSequence)
+                    peer->PendingReliableSequence = 0;
                 if (const auto* ackedSnapshot = peer->SentHistory.Find(ackSequence))
                     peer->BaselineEntities = *ackedSnapshot;
 
@@ -1231,6 +1241,10 @@ void NetworkSession::BroadcastHostSnapshots()
     {
         (void)peerId;
 
+        // Bound the reliable backlog to one snapshot. Input packets repeat the last completed ACK.
+        if (peer.PendingReliableSequence != 0u)
+            continue;
+
         struct PackedDelta
         {
             uint64 NetId = 0ull;
@@ -1275,37 +1289,69 @@ void NetworkSession::BroadcastHostSnapshots()
             continue;
 
         const uint32 sequence = peer.NextSequence++;
-        std::vector<uint8> dgram;
-        WriteU8(dgram, kDgramSnapshotDelta);
-        WriteU32(dgram, sequence);
-        WriteU32(dgram, static_cast<uint32>(deltas.size()));
+        constexpr size_t kHeaderBytes = 1 + 2 * sizeof(uint32);
+        std::vector<uint8> payload;
+        payload.reserve(kNetDefaultDatagramBytes);
+        uint32 count = 0;
+        bool split = false;
+        bool sent = true;
+        auto sendPart = [&](bool last) {
+            std::vector<uint8> packet;
+            packet.reserve(kHeaderBytes + payload.size());
+            WriteU8(packet, last ? kDgramSnapshotDelta : kMsgSnapshotPart);
+            WriteU32(packet, sequence);
+            WriteU32(packet, count);
+            packet.insert(packet.end(), payload.begin(), payload.end());
+            // Ordered control delivery keeps oversized snapshots together with spawn/despawn.
+            const bool ok = split ? m_Transport->Send(peer.Connection, kChannelControl, packet)
+                                  : m_Transport->SendDatagram(peer.Connection, packet);
+            if (ok)
+                ++m_SnapshotPacketsSent;
+            return ok;
+        };
+
+        std::vector<uint8> encoded;
         for (const PackedDelta& item : deltas)
         {
+            encoded.clear();
             const ReplicatedEntityRecord& e = *item.Entity;
-            WriteU64(dgram, item.NetId);
-            WriteU8(dgram, item.DirtyMask);
+            WriteU64(encoded, item.NetId);
+            WriteU8(encoded, item.DirtyMask);
             if ((item.DirtyMask & kDirtyPosition) != 0u)
-                WriteVec3(dgram, e.Position);
+                WriteVec3(encoded, e.Position);
             if ((item.DirtyMask & kDirtyRotation) != 0u)
-                WriteQuat(dgram, e.Rotation);
+                WriteQuat(encoded, e.Rotation);
             if ((item.DirtyMask & kDirtyLinearVel) != 0u)
-                WriteVec3(dgram, e.LinearVelocity);
+                WriteVec3(encoded, e.LinearVelocity);
             if ((item.DirtyMask & kDirtyAngularVel) != 0u)
-                WriteVec3(dgram, e.AngularVelocity);
+                WriteVec3(encoded, e.AngularVelocity);
             if ((item.DirtyMask & kDirtyCustomState) != 0u)
             {
-                WriteU32(dgram, e.StateVersion);
+                WriteU32(encoded, e.StateVersion);
                 const uint16 len = static_cast<uint16>(
                     std::min<size_t>(e.CustomState.size(), kMaxReplicatedCustomBytes));
-                WriteU16(dgram, len);
+                WriteU16(encoded, len);
                 if (len > 0u)
-                    dgram.insert(dgram.end(), e.CustomState.begin(), e.CustomState.begin() + len);
+                    encoded.insert(encoded.end(), e.CustomState.begin(), e.CustomState.begin() + len);
             }
+            if (kHeaderBytes + payload.size() + encoded.size() > kNetDefaultDatagramBytes)
+            {
+                split = true;
+                if (!sendPart(false))
+                {
+                    sent = false;
+                    break;
+                }
+                payload.clear();
+                count = 0;
+            }
+            payload.insert(payload.end(), encoded.begin(), encoded.end());
+            ++count;
         }
-
-        if (!m_Transport->SendDatagram(peer.Connection, dgram))
+        if (!sent || !sendPart(true))
             continue;
-        ++m_SnapshotPacketsSent;
+        if (split)
+            peer.PendingReliableSequence = sequence;
 
         if (peer.SentHistory.Size() >= kMaxSentSnapshots)
         {

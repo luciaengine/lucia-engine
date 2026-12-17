@@ -1090,6 +1090,38 @@ TEST(NetworkSessionTest, LoopbackPieClusterMultiClientWithConditioner)
     EXPECT_FALSE(cluster.IsRunning());
 }
 
+TEST(NetworkSessionTest, LargeSnapshotReplicatesEveryChangedEntity)
+{
+    for (uint32 count : {20u, 100u, 1000u})
+    {
+        SCOPED_TRACE(count);
+        LoopbackPieCluster cluster;
+        ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28925u));
+        ReplicatedEntityRecord record{};
+        record.AlwaysRelevant = true;
+        std::vector<uint64> ids;
+        for (uint32 i = 0; i < count; ++i)
+            ids.push_back(cluster.Host().RegisterReplicatedEntity(record));
+        cluster.StepAllTicks(4);
+        EXPECT_GT(cluster.Host().Stats().SnapshotPacketsSent, 1u);
+        for (uint64 id : ids)
+        {
+            record.Position.x = static_cast<float32>(id);
+            record.CustomState.assign(kMaxReplicatedCustomBytes, static_cast<uint8>(id));
+            cluster.Host().UpdateEntityState(id, record);
+        }
+        cluster.StepAllTicks(5);
+        for (uint64 id : ids)
+        {
+            const auto* received = cluster.Client(0).FindEntity(id);
+            ASSERT_NE(received, nullptr);
+            ASSERT_EQ(received->Position.x, static_cast<float32>(id));
+            ASSERT_EQ(received->CustomState.size(), kMaxReplicatedCustomBytes);
+            ASSERT_EQ(received->CustomState.back(), static_cast<uint8>(id));
+        }
+    }
+}
+
 TEST(NetworkSessionTest, MultipleSnapshotsWithinOneTickStayDistinct)
 {
     LoopbackPieCluster cluster;

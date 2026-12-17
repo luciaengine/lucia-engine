@@ -172,6 +172,7 @@ class NetworkSession
         bool HasInterestOrigin = false;
         uint32 LastAckedSequence = 0;
         uint32 NextSequence = 1;
+        uint32 PendingReliableSequence = 0;
         uint32 LatestReceivedInputTick = 0;
         FlatSet<uint64> KnownNetIds;
         FlatMap<uint64, ReplicatedEntityRecord> BaselineEntities;
