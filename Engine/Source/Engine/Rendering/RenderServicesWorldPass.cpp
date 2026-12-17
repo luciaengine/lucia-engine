@@ -2522,7 +2522,7 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             {
                 const uint32_t count = static_cast<uint32_t>(std::min<size_t>(
                     rippleBindings.size(), ViewFrameRG::WaterRipplePoolGPU::kMaxWaterRipplePools));
-                *poolUpload.Ptr = {};
+                *poolUpload.Ptr = ViewFrameRG::WaterRipplePoolGPU{};
                 poolUpload.Ptr->PoolCount[0] = count;
                 vfr.WaterRipplePoolTextureCount = count;
                 const bool useBindless = !m_Profile.IsCompat();

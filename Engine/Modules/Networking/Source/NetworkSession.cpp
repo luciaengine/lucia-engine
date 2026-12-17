@@ -588,7 +588,7 @@ uint64 NetworkSession::RegisterReplicatedEntity(const ReplicatedEntityRecord& in
     if (rec.NetId == 0ull)
         rec.NetId = m_NextNetId++;
     else
-        m_NextNetId = std::max(m_NextNetId, rec.NetId + 1ull);
+        m_NextNetId = std::max(m_NextNetId, rec.NetId + uint64{1});
     if (rec.OwnerPeerId == 0u)
         rec.OwnerPeerId = m_LocalPeerId != 0u ? m_LocalPeerId : 1u;
 
