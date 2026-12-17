@@ -675,7 +675,12 @@ struct PrefixToken
 
 std::string Spelling(const fs::path& resolved, const std::vector<PrefixToken>& tokens)
 {
-    std::string text = resolved.generic_string();
+#if defined(_WIN32)
+    const std::string text = resolved.generic_string();
+#else
+    // libstdc++ generic_string() collapses doubled separators in the resolver's spelling.
+    const std::string& text = resolved.native();
+#endif
     for (const PrefixToken& token : tokens)
     {
         if (!token.Prefix.empty() && text.starts_with(token.Prefix))
@@ -904,6 +909,17 @@ std::uint64_t CacheLookupRequests(const std::string& reference, const fs::path& 
     return requests;
 }
 
+// The requests of constructing the returned path from the cache's absolute answer text. The
+// standard libraries differ in how many allocations that path construction makes.
+std::uint64_t ReturnedPathRequests(const fs::path& answer)
+{
+    const GameEngine::Memory::AllocationCountScope count(GameEngine::Memory::CountWindow::ThisThread);
+    const fs::path returned(answer.native());
+    const std::uint64_t requests = count.Count();
+    EXPECT_EQ(returned, answer);
+    return requests;
+}
+
 // A resolve whose answer the cache holds asks for memory only for the cache's lookup and the
 // path it returns.
 void ExpectHeldReferenceRequests()
@@ -939,11 +955,11 @@ void ExpectHeldReferenceRequests()
     }
     const std::uint64_t lookup = CacheLookupRequests(reference, fs::path{}, ctx);
     const std::uint64_t lookupWithDirectory = CacheLookupRequests(reference, materialDir, ctx);
-    constexpr std::uint64_t kReturnedPath = 1;
-    EXPECT_EQ(known, lookup + kReturnedPath) << "a held reference";
-    EXPECT_EQ(again, lookup + kReturnedPath) << "the same reference again";
-    EXPECT_EQ(withDirectory, lookupWithDirectory + kReturnedPath) << "a held reference from a material directory";
-    EXPECT_EQ(surface, lookup + kReturnedPath) << "an authored surface";
+    const std::uint64_t returnedPath = ReturnedPathRequests(answer);
+    EXPECT_EQ(known, lookup + returnedPath) << "a held reference";
+    EXPECT_EQ(again, lookup + returnedPath) << "the same reference again";
+    EXPECT_EQ(withDirectory, lookupWithDirectory + returnedPath) << "a held reference from a material directory";
+    EXPECT_EQ(surface, lookup + returnedPath) << "an authored surface";
     ::testing::Test::RecordProperty("RequestsHeld", std::to_string(known));
     ::testing::Test::RecordProperty("RequestsAgain", std::to_string(again));
     ::testing::Test::RecordProperty("RequestsWithDirectory", std::to_string(withDirectory));
