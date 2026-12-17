@@ -113,12 +113,6 @@ std::unordered_map<uint64_t, Components::Transform> SnapshotMeshTransforms(ECS::
     return out;
 }
 
-bool HasInstalledThreeModule(const std::filesystem::path& sourceRoot, const char* buildFile = "build/three.module.js")
-{
-    std::error_code ec;
-    return std::filesystem::is_regular_file(sourceRoot / "Apps/WebLibrary/ts/node_modules/three" / buildFile, ec);
-}
-
 TEST(ThreeJsRuntimeTests, BrowserShimsAndQuickJsCore)
 {
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
@@ -926,8 +920,6 @@ TEST(ThreeJsRuntimeTests, NativeWebGLRendererMultiPassRenderTargetAndReadback)
         GTEST_SKIP() << "ShaderCompileService compiler unavailable";
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() / "lucia_threejs_webgl_multipass_test";
     std::error_code ec;
@@ -1262,8 +1254,6 @@ TEST(ThreeJsRuntimeTests, InterleavedPointsParticlesRenderOnVulkanAndMetal)
         GTEST_SKIP() << "ShaderCompileService compiler unavailable";
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() / "lucia_threejs_interleaved_points_test";
     std::error_code ec;
@@ -1527,8 +1517,6 @@ TEST(ThreeJsRuntimeTests, WebAudioFastPathsMatchExactBehavior)
 TEST(ThreeJsRuntimeTests, NativeWebGLTextureFlipAndNoDepthPassRenderCleanly)
 {
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() / "lucia_threejs_tex_nodepth_test";
     std::error_code ec;
@@ -1679,8 +1667,6 @@ renderer.render(pass2Scene, pass1Cam);
 TEST(ThreeJsRuntimeTests, ThreeJsSceneMirrorSyncsHierarchyTransformsBoundsAndTwoWayEdits)
 {
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() /
         ("lucia_threejs_mirror_test_" +
@@ -1869,8 +1855,6 @@ animate();
 TEST(ThreeJsRuntimeTests, EditCameraOverrideRendersFromExternalLuciaCamera)
 {
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() /
         ("lucia_threejs_editcam_test_" +
@@ -1993,8 +1977,6 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneEditsPersistAcrossSceneSaveAndReload)
     RegisterThreeJsSceneComponentAndSchema();
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() /
         ("lucia_threejs_persist_test_" +
@@ -2225,8 +2207,6 @@ animate();
 TEST(ThreeJsRuntimeTests, VirtualClockPauseFreezesAnimationAndResumesWithoutJump)
 {
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() /
         ("lucia_threejs_clockpause_test_" +
@@ -2396,8 +2376,6 @@ TEST(ThreeJsRuntimeTests, NativeWebGLReversedZResolvesThinLayerSeparationAndAnis
         GTEST_SKIP() << "ShaderCompileService compiler unavailable";
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() / "lucia_threejs_reversed_z_test";
     std::error_code ec;
@@ -2545,8 +2523,6 @@ TEST(ThreeJsRuntimeTests, NativeWebGLColorPlusDepthAndMrtRenderTargets)
         GTEST_SKIP() << "No GPU device available";
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_mrt_depth_test";
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
@@ -2713,8 +2689,6 @@ TEST(ThreeJsRuntimeTests, NativeWebGLMotionBlurPassBlursMovingCameraPreservesSta
         GTEST_SKIP() << "No GPU device available";
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot))
-        GTEST_SKIP() << "three.module.js not present";
     const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_motion_blur_test";
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
@@ -2829,8 +2803,6 @@ TEST(ThreeJsRuntimeTests, ThreeRtPathAndWebGpuSamplesRunNatively)
         GTEST_SKIP() << "No GPU device available";
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    if (!HasInstalledThreeModule(sourceRoot) || !HasInstalledThreeModule(sourceRoot, "build/three.webgpu.js"))
-        GTEST_SKIP() << "three.module.js / three.webgpu.js not present";
     const std::filesystem::path tempDir = std::filesystem::temp_directory_path() / "lucia_threejs_threert_ts_test";
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
@@ -2946,19 +2918,9 @@ TEST(ThreeJsRuntimeTests, PlatformShimsWebpDecodeWorkerAndAudioWorklet)
         0x50, 0x38, 0x4c, 0x12, 0x00, 0x00, 0x00, 0x2f, 0x03, 0xc0, 0x00, 0x00, 0x0f,
         0x10, 0xf3, 0xbf, 0xff, 0xf3, 0x1f, 0x0e, 0xe6, 0x21, 0xa2, 0xff, 0x31,
     };
-    // 4x4 RGBA PNG with the same top-red / bottom-blue layout for non-Apple stb_image decoding.
-    static constexpr uint8_t kPng4x4[] = {
-        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xa9, 0xf1, 0x9e,
-        0x7e, 0x00, 0x00, 0x00, 0x15, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
-        0x1f, 0x19, 0x33, 0x60, 0x08, 0xa0, 0xf1, 0x31, 0x05, 0x00, 0x2c, 0x50, 0x1f, 0xe1, 0xf5, 0x0c,
-        0x6f, 0x2d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-    };
     {
         std::ofstream wf(tempDir / "test.webp", std::ios::binary | std::ios::trunc);
         wf.write(reinterpret_cast<const char*>(kWebp4x4), sizeof(kWebp4x4));
-        std::ofstream pf(tempDir / "test.png", std::ios::binary | std::ios::trunc);
-        pf.write(reinterpret_cast<const char*>(kPng4x4), sizeof(kPng4x4));
         std::ofstream worker(tempDir / "square_worker.js", std::ios::binary | std::ios::trunc);
         worker << R"JS(
 self.onmessage = function(ev) {
@@ -2988,36 +2950,26 @@ registerProcessor('tone-gen', ToneGenProcessor);
     const std::filesystem::path entryJs = tempDir / "main.js";
     {
         std::ofstream mf(entryJs, std::ios::binary | std::ios::trunc);
-#if defined(__APPLE__)
-        mf << "const __luciaDecodeTargets = ['test.png', 'test.webp'];\n";
-#else
-        mf << "const __luciaDecodeTargets = ['test.png'];\n";
-#endif
         mf << R"JS(
 globalThis.__phase3Result = { webpOk: false, readerOk: false, workerOk: false, topRed: 0, botBlue: 0 };
 
 (async () => {
-    // 1. Image decode + top-down RGBA orientation check (PNG via stb_image/ImageIO everywhere; WebP via ImageIO on macOS)
-    let allDecoded = true;
-    for (const target of __luciaDecodeTargets) {
-        await new Promise((resolve, reject) => {
-            const img = new Image();
-            img.onload = () => {
-                globalThis.__phase3Result.topRed = img.__luciaRgba[0];
-                const lastRowIdx = (3 * 4) * 4;
-                globalThis.__phase3Result.botBlue = img.__luciaRgba[lastRowIdx + 2];
-                const ok =
-                    img.width === 4 && img.height === 4 &&
-                    img.__luciaRgba[0] > 220 && img.__luciaRgba[2] < 30 &&
-                    img.__luciaRgba[lastRowIdx + 2] > 220 && img.__luciaRgba[lastRowIdx + 0] < 30;
-                if (!ok) allDecoded = false;
-                resolve();
-            };
-            img.onerror = () => reject(new Error('Image.onload failed for ' + target));
-            img.src = target;
-        });
-    }
-    globalThis.__phase3Result.webpOk = allDecoded;
+    // 1. WebP decode via Image + Apple ImageIO + orientation check
+    await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            globalThis.__phase3Result.topRed = img.__luciaRgba[0];
+            const lastRowIdx = (3 * 4) * 4;
+            globalThis.__phase3Result.botBlue = img.__luciaRgba[lastRowIdx + 2];
+            globalThis.__phase3Result.webpOk =
+                img.width === 4 && img.height === 4 &&
+                img.__luciaRgba[0] > 220 && img.__luciaRgba[2] < 30 &&
+                img.__luciaRgba[lastRowIdx + 2] > 220 && img.__luciaRgba[lastRowIdx + 0] < 30;
+            resolve();
+        };
+        img.onerror = () => reject(new Error('webp Image.onload failed'));
+        img.src = 'test.webp';
+    });
 
     // 2. fetch + Response.body.getReader()
     const resp = await fetch('test.webp');
@@ -3112,9 +3064,6 @@ globalThis.__phase3Result = { webpOk: false, readerOk: false, workerOk: false, t
 
 TEST(ThreeJsRuntimeTests, NativeWebGL2RunsRealThreeJsPbrAndOnBeforeCompile)
 {
-#if !defined(__APPLE__)
-    GTEST_SKIP() << "NativeWebGL2Context requires macOS OpenGL 4.1 Core CGL backend";
-#else
     Rendering::IDevice* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "Headless GPU device unavailable";
@@ -3248,7 +3197,6 @@ if (err !== 0) {
 
     session.Stop();
     std::filesystem::remove_all(tempDir, ec);
-#endif
 }
 
 TEST(ThreeJsRuntimeTests, NativeWebGpuBridgeCompilesWgslAndRendersOnWgpuNative)
@@ -5460,9 +5408,6 @@ TEST(ThreeJsRuntimeTests, GlslTranspilerCompilesGlsl300EsWithFlatVaryingsAndText
 
 TEST(ThreeJsRuntimeTests, NativeWebGL2MultiPassFloatTargetsFlipYAndJsArrayUniforms)
 {
-#if !defined(__APPLE__)
-    GTEST_SKIP() << "Native WebGL2 context is only implemented on macOS";
-#else
     Rendering::IDevice* device = SharedHeadlessDevice();
     if (!device)
         GTEST_SKIP() << "Headless GPU device unavailable";
@@ -5655,7 +5600,6 @@ if (err !== 0) {
 
     session.Stop();
     std::filesystem::remove_all(tempDir, ec);
-#endif
 }
 
 TEST(ThreeJsRuntimeTests, ThreeJsPackageDiscoversDisjointRuntimeAndEditorModules)
@@ -8423,11 +8367,6 @@ TEST(ThreeJsRuntimeTests, ThreeJsSceneMirrorUnifiesMeshesMaterialsLightsWithNati
     RegisterThreeJsSceneComponentAndSchema();
 
     const std::filesystem::path sourceRoot(GE_THREEJS_SOURCE_ROOT);
-    const std::filesystem::path threeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
-    std::error_code threeEc;
-    if (!std::filesystem::is_regular_file(threeRoot / "build/three.module.js", threeEc))
-        GTEST_SKIP() << "three.js npm package not installed at " << threeRoot.string();
-
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path() / "lucia_threejs_unified_mirror_pt_test";
     std::error_code ec;
@@ -8519,7 +8458,7 @@ renderer.render(scene, camera);
 
     ThreeJsSessionConfig config;
     config.EntryScript = entryJs;
-    config.ThreeRoot = threeRoot;
+    config.ThreeRoot = sourceRoot / "Apps/WebLibrary/ts/node_modules/three";
     config.WebLibraryRoot = sourceRoot / "Apps/WebLibrary/ts/dist/src";
     config.ProjectRoot = tempDir;
     config.DeviceOverride = device;

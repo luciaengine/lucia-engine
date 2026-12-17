@@ -100,6 +100,10 @@ jobs:
             linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
             linux-ccache-${{ runner.os }}-
 
+      - name: Install pinned Three.js test dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+
       - name: Configure
         id: configure
         env:
@@ -141,9 +145,7 @@ jobs:
 
       # The hosted runner has no GPU (Vulkan is Mesa lavapipe), no sound card and no window
       # manager, so the suites below cannot pass here; they stay registered and run on a
-      # machine with that hardware (Tools/LinuxTestRunner). The second list holds suites
-      # that also fail on main today; each has an issue (#1087 to #1092), and an entry leaves
-      # the list with the fix that turns it green.
+      # machine with that hardware (Tools/LinuxTestRunner).
       - name: Run ctest
         run: |
           needs_hardware=(
@@ -161,15 +163,7 @@ jobs:
             # A window manager that grants focus.
             PlatformWindowFocusTests
           )
-          known_failing_on_main=(
-            SplineRecipesTests RenderGraphTests SrgbEncodeQuantizerTests ShaderVariantKeyTests
-            WebGpuDeviceSmokeTests UITextLayoutTests UIStyleTests ThreeJsRuntimeTests
-            EditorThumbnailTests EditorThumbnailRoutingTests ForestBenchTests ManagedInteropTests
-            WebExportContent ShipRulesCollection.ProjectLightFunctionsShipWithTheirShaderIncludes
-            UndoHistoryTests SkySunPathRowsTests EditorTests EditorModuleBuildLoadTest
-            NativeScriptManagerTests
-          )
-          exclude="^($(printf '%s\n' "${needs_hardware[@]}" "${known_failing_on_main[@]}" | sed 's/[.]/\\./g' | paste -sd '|' -))\$"
+          exclude="^($(printf '%s\n' "${needs_hardware[@]}" | sed 's/[.]/\\./g' | paste -sd '|' -))\$"
           ctest --test-dir build/linux-x64-local \
             --output-on-failure \
             --output-junit "$RUNNER_TEMP/ctest-report.xml" \
@@ -191,7 +185,7 @@ jobs:
     # Non-blocking until the job is green once: the Windows runner image,
     # the Visual Studio edition on it and a Vulkan device are unverified here.
     continue-on-error: true
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       VCPKG_MAX_CONCURRENCY: '4'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -268,6 +262,10 @@ jobs:
           restore-keys: |
             windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
             windows-ccache-${{ runner.os }}-
+
+      - name: Install pinned Three.js test dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
 
       - name: Configure
         id: configure
