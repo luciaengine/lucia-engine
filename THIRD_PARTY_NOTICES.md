@@ -209,3 +209,12 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## RayEngine
+
+The HDR benchmark and offline network runner in `Tools/Benchmarks/Rendering/path-tracing/` and the path tracer's
+water segment, reflected fog and sky reprojection math adapt ideas and formulas from
+[RayEngine](https://github.com/juggrnaute/rayengine/tree/7476e3333721c4bb4e0851bd291fdf3c0060ca99)
+(Copyright 2026 Tyler Ray and RayEngine contributors). The Lucia versions use render graph
+readbacks, NumPy inference and GLSL. See the [Apache License 2.0](Licenses/RayEngine/LICENSE.txt)
+and [upstream notice](Licenses/RayEngine/NOTICE.txt). No upstream network weights are included.
