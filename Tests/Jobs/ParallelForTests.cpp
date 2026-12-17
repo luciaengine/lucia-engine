@@ -1180,11 +1180,14 @@ TEST(ParallelFor, AChunkedRunRethrowsAChunksThrowOnEveryPath)
 // on its first slab release, so the window counts this thread only.
 TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
 {
+    // Start with the pool's own provisioned slabs regardless of prior suites.
+    const HeldSlabFreelist emptied;
     WorkStealingThreadPool pool(4);
     constexpr size_t kMinBatchSize = 64;
     constexpr size_t kParallelCount = 16 * kMinBatchSize;
-    constexpr size_t kWarmupCalls = 16;
     constexpr size_t kCalls = 1000;
+    // Exercise a full window so the caller crosses queue block boundaries during warmup.
+    constexpr size_t kWarmupCalls = kCalls;
     std::atomic<size_t> covered{0};
     const auto cover = [&covered](size_t begin, size_t end) { covered.fetch_add(end - begin); };
     const auto callEveryPath = [&pool, &cover] {
@@ -1194,7 +1197,7 @@ TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
     };
     for (size_t call = 0; call < kWarmupCalls; ++call)
         callEveryPath();
-    JobSystem::Detail::ProvisionTaskSlabs(64);
+    const auto slabsBefore = JobSystem::Detail::GetTaskSlabStatsForTests();
 
     uint64_t allocations = 0;
     {
@@ -1204,7 +1207,9 @@ TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
         allocations = scope.Count();
     }
     EXPECT_EQ(covered.load(), (kWarmupCalls + kCalls) * (2 * kParallelCount + kMinBatchSize));
-    EXPECT_EQ(allocations, 0u);
+    EXPECT_EQ(allocations, 0u)
+        << "task slab heap allocations across all threads: "
+        << JobSystem::Detail::GetTaskSlabStatsForTests().HeapAllocs - slabsBefore.HeapAllocs;
 }
 
 } // namespace
