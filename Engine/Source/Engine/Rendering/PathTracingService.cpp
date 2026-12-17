@@ -2406,8 +2406,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.PrevDims[1] = prevTraceH;
     ubo.PrevDims[2] = width;
     ubo.PrevDims[3] = height;
+    // The primary segment already integrated water extinction and scattering.
+    const bool applyAirFog = hasHeightFog && !(effectiveOutdoor.HasWater && eye.y < effectiveOutdoor.WaterY);
     ubo.CameraPosRel = Mathematics::Vector4(invViewRelM[3][0], invViewRelM[3][1], invViewRelM[3][2],
-                                            hasHeightFog ? 1.0f : 0.0f);
+                                            applyAirFog ? 1.0f : 0.0f);
     ubo.TerrainBoundsXZ = Mathematics::Vector4(effectiveOutdoor.TerrainCornerX, effectiveOutdoor.TerrainCornerZ,
                                                effectiveOutdoor.TerrainSizeX, effectiveOutdoor.TerrainSizeZ);
     ubo.TerrainHeightRange =
@@ -3033,7 +3035,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.InvProj = invProjM;
             dp.InvView = invViewM;
             dp.CameraPosRel = Mathematics::Vector4(invViewRelM[3][0], invViewRelM[3][1], invViewRelM[3][2],
-                                                   hasHeightFog ? 1.0f : 0.0f);
+                                                   applyAirFog ? 1.0f : 0.0f);
             *dpUb.Ptr = dp;
 
             char dnPassName[kRenderViewNameCapacity];

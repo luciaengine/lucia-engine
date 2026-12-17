@@ -49029,6 +49029,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         openWater.WaterY = 8.0f;
         openWater.WaterScatter = Mathematics::Vector3(0.01f, 0.9f, 0.2f);
         const auto submerged = renderScenario(openWater, {}, false);
+        const auto submergedFog = renderScenario(openWater, {}, true);
         const auto submergedSingle = renderScenario(openWater, {}, false, false);
 
         // 3. Terrain + Forest extra instance + HeightFog
@@ -49062,6 +49063,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
             const auto deep = readPixel(*image, 32u, 44u);
             EXPECT_GT(deep[1], deep[2]); // The source HDR clear is blue, the medium is green.
         }
+
+        // The camera-to-hit segment is in water. Air fog must not tint its horizon.
+        for (size_t c = 0; c < 3; ++c)
+            EXPECT_NEAR(readPixel(submerged, 32u, 44u)[c], readPixel(submergedFog, 32u, 44u)[c], 0.002f);
 
         const auto tPx = readPixel(terrImg, 32u, 44u);
         const auto wPx = readPixel(waterImg, 32u, 44u);
