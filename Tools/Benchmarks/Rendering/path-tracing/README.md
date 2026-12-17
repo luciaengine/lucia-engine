@@ -1,0 +1,67 @@
+# Path tracing experiments
+
+Use a DebugFast editor built from the same commit for each arm. These process
+settings apply only when the active global volume has Path Tracing enabled.
+
+* `GE_PT_SEGMENT_LIGHTING=1` integrates water and first-reflection height fog,
+  including point and spot lights. It also gives smooth coats more samples,
+  reprojects mirror sky hits without translation and rejects incompatible hit
+  distances. Water uses the path tracer's plane and a homogeneous approximation.
+* `GE_PT_NEURAL_DENOISE=1` enables a small learned neighbor classifier in the
+  first wide denoise pass. Enable denoising on the volume. The existing normal,
+  depth and material weights still apply. The model was trained on synthetic
+  edges. Regenerate its GLSL by redirecting `python3 train_filter.py` to
+  `Engine/Modules/Rendering/Shaders/Includes/path_trace_neural.glsl`.
+
+Both switches default to off. Restart the isolated editor for each configuration.
+Run the tools from this folder with Python 3 and NumPy. Run the tests with
+`python3 -m unittest discover`.
+
+## Capture and compare
+
+Use a static scene, fixed light, fixed exposure, fixed internal scale, no camera
+animation and no animated materials. Check that the render graph actually runs
+the trace pass and identify its linear HDR output with `get_render_graph_resources`.
+Use a list of camera settings in `poses.json`, for example
+`[{"position":[0,3,-12],"yawDeg":90,"pitchDeg":-3}]`.
+Use the recorded process ID and port of your own isolated macOS editor. The
+capture tool checks the listener before each request. Keep the crop within
+the texture and below the server's 4 MiB limit.
+
+```sh
+python3 capture.py --pid "$PID" --port "$PORT" --sha "$SHA" --resource "$HDR" \
+    --poses poses.json --region 0 0 256 256 --settle 3 candidate
+```
+
+For the reference, use the same poses, lighting settings, crop and dimensions.
+Disable denoising and adaptive resolution, enable accumulation, raise samples
+per pixel and allow enough time for convergence. Repeat the command with a
+fresh output folder named `reference`. Check convergence against a longer
+accumulation. The delay is wall time, so samples need not be consecutive frames.
+The scorer checks recorded poses and crops and removes pre-exposure.
+
+```sh
+python3 score.py candidate reference > comparison.csv
+```
+
+Relative MSE measures per-channel error. Brightness ratio should approach one
+for a nonblack reference. Flicker compares the change in error between successive
+samples relative to reference brightness. Use a matched camera sequence for this
+metric. A single image has no flicker score.
+
+## Offline RayDenoiser experiment
+
+Supply the unmodified [net8rq weights](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn).
+The runner checks their SHA-256 before parsing. The network derives from Intel
+Open Image Denoise weights. See [the notices](../../../../THIRD_PARTY_NOTICES.md#rayengine).
+The model is external and does not ship with the engine.
+
+```sh
+python3 rdnn.py raydenoiser.rdnn noisy offline
+python3 score.py offline reference > offline.csv
+```
+
+Use undenoised HDR frames for `noisy`. This CPU reference runs the 16 convolution
+layers in float32. It assumes white diffuse reflectance and a fixed normal, omits
+motion and temporal history, and uses mean-gray exposure. It can shift brightness.
+The runtime classifier uses separate weights and has no dependency on this file.
