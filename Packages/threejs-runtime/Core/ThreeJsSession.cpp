@@ -2,6 +2,7 @@
 #include "ThreeJsSceneComponent.h"
 #include "ThreeJsSceneSchema.h"
 
+#include "ECS/World.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 
@@ -130,6 +131,11 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
         }
     }
 
+    if (const auto* scene = config.MirrorRootEntity.IsValid()
+                                ? world.GetComponent<Components::ThreeJsScene>(config.MirrorRootEntity)
+                                : nullptr)
+        SyncNativePathTracingFromComponent(*scene);
+
     if (!m_Runtime.EvaluateModuleFile(normalizedEntry, outError))
     {
         m_LastError = outError;
@@ -149,10 +155,17 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
 
     // Flush queued saved ThreeJsScene overrides and async launch rAF immediately so Edit Mode shows a settled frozen frame.
     for (int pass = 0;
-         pass < 3 && ((!m_WebGLRenderer.HasUsedWebGL() && m_Shims.HasPendingRaf()) ||
+         pass < 3 && ((!m_WebGLRenderer.HasUsedWebGL() && m_SceneMirror.OwnedEntityCount() == 0 &&
+                       m_Shims.HasPendingRaf()) ||
                       m_SceneMirror.HasPendingReplayOverrides());
          ++pass)
     {
+        if (m_SceneMirror.HasPendingReplayOverrides() && !m_Shims.HasPendingRaf() &&
+            !m_Runtime.EvaluateScript("globalThis.__luciaReplayPrimaryScene?.()", "<threejs-restore-edits>", outError))
+        {
+            Stop();
+            return false;
+        }
         if (!Tick(0.0f, outError))
         {
             Stop();
@@ -233,7 +246,8 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
         }
     }
 
-    if (m_AutoExecuteStandaloneWebGL && m_WebGLRenderer.IsInitialized() &&
+    if (m_AutoExecuteStandaloneWebGL && !m_SceneMirror.UsesNativePresentation() &&
+        m_WebGLRenderer.IsInitialized() &&
         (m_WebGLRenderer.HasRecordedPasses() || m_WebGLRenderer.HasPendingExternalPresent() ||
          m_WebGLRenderer.HasPendingPathTraceFrame()))
     {
@@ -253,8 +267,10 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
 
 void ThreeJsSession::SyncNativePathTracingFromComponent(const Components::ThreeJsScene& comp)
 {
+    const bool wasSharedScene = m_SceneMirror.IsSharedSceneActive();
+    const bool usedNativePresentation = m_SceneMirror.UsesNativePresentation();
     const bool externalActive = m_WebGL2Context.IsActive() || m_WebGpuBridge.IsActive();
-    const bool useUnified = comp.PathTracingEnabled && (comp.UseNativePathTracer || externalActive);
+    const bool useUnified = comp.PathTracingEnabled && (comp.UseNativePathTracer || comp.UseSharedScene || externalActive);
 
     NativePathTracingSyncConfig ptCfg{};
     ptCfg.PathTracingEnabled = useUnified;
@@ -265,7 +281,7 @@ void ThreeJsSession::SyncNativePathTracingFromComponent(const Components::ThreeJ
     ptCfg.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
     ptCfg.DenoiseIterations = static_cast<int32_t>(std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u));
     ptCfg.SkyIntensity = std::max(0.05f, comp.PathTracingSkyIntensity);
-    m_SceneMirror.SetNativePathTracingMode(useUnified, ptCfg);
+    m_SceneMirror.SetPresentation(comp.UseSharedScene, ptCfg);
 
     WebGLPathTracingSettings glPt{};
     glPt.Enabled = comp.PathTracingEnabled && !useUnified;
@@ -278,6 +294,14 @@ void ThreeJsSession::SyncNativePathTracingFromComponent(const Components::ThreeJ
     glPt.DenoiseStrength = std::clamp(comp.PathTracingDenoiseStrength, 0.0f, 2.0f);
     glPt.DenoiseIterations = std::clamp(comp.PathTracingDenoiseIterations, 1u, 5u);
     m_WebGLRenderer.SetPathTracingSettings(glPt);
+
+    if (m_Running && (wasSharedScene != comp.UseSharedScene ||
+                      usedNativePresentation != m_SceneMirror.UsesNativePresentation()))
+    {
+        std::string error;
+        if (!m_Runtime.EvaluateScript("globalThis.__luciaReplayPrimaryScene?.()", "<threejs-presentation>", error))
+            Logger::Log::Warning("[ThreeJsRuntime] Could not redraw after switching presentation: {}", error);
+    }
 }
 
 void ThreeJsSession::RecordGpuTimingSample(double gpuMs)
@@ -323,6 +347,7 @@ ThreeJsSessionStatus ThreeJsSession::GetStatus() const
     status.WebGpuZeroCopyFrames = m_WebGpuBridge.ZeroCopyFrameCount();
     status.WebGpuCpuReadbackFrames = m_WebGpuBridge.CpuReadbackFrameCount();
     status.NativePathTracingActive = m_SceneMirror.IsNativePathTracingActive();
+    status.SharedSceneActive = m_SceneMirror.IsSharedSceneActive();
     status.PathTracingSupported = m_WebGLRenderer.IsPathTracingSupported() || status.NativePathTracingActive;
     status.PathTracingEnabled = m_WebGLRenderer.PathTracingSettings().Enabled || status.NativePathTracingActive;
     status.PathTracingDenoise = m_WebGLRenderer.PathTracingSettings().Denoise;

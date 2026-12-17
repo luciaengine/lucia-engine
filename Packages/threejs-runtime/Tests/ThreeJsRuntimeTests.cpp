@@ -47,6 +47,7 @@
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/RuntimeOnlyEntity.h"
+#include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -8396,6 +8397,8 @@ const mat = new THREE.MeshStandardMaterial({
 });
 const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 8), mat);
 sphere.name = 'HeroSphere';
+sphere.castShadow = true;
+sphere.receiveShadow = true;
 scene.add(sphere);
 
 // Geometry intentionally without normals to exercise computed fallback vertex normals
@@ -8408,6 +8411,11 @@ noNormGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
 const tri = new THREE.Mesh(noNormGeo, new THREE.MeshStandardMaterial({ color: 0x22cc44 }));
 tri.name = 'NoNormalTri';
 scene.add(tri);
+
+// Unsupported in a shared raster scene. Keep a proxy for inspection.
+const helper = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ colorWrite: false }));
+helper.name = 'InvisibleHelper';
+scene.add(helper);
 
 const sun = new THREE.DirectionalLight(0xfff0d0, 2.5);
 sun.name = 'KeySun';
@@ -8462,7 +8470,7 @@ renderer.render(scene, camera);
     std::string error;
     ASSERT_TRUE(session.Start(config, world, &renderServices, nullptr, error)) << error;
 
-    // Schema round-trip persistence for UseNativePathTracer
+    // Schema round-trip persistence for native presentation settings.
     {
         ECS::World schemaWorldA;
         const ECS::EntityHandle sRootA = schemaWorldA.CreateEntity();
@@ -8471,6 +8479,7 @@ renderer.render(scene, camera);
         SetEntryScript(src, "Scripts/unified.mjs");
         src.PathTracingEnabled = true;
         src.UseNativePathTracer = true;
+        src.UseSharedScene = true;
         schemaWorldA.AddComponentImmediate(sRootA, src);
 
         const std::filesystem::path schemaScenePath = tempDir / "UnifiedPt.scene";
@@ -8487,6 +8496,7 @@ renderer.render(scene, camera);
             [&](ECS::EntityHandle, const Components::ThreeJsScene& loaded) {
                 EXPECT_TRUE(loaded.PathTracingEnabled);
                 EXPECT_TRUE(loaded.UseNativePathTracer);
+                EXPECT_TRUE(loaded.UseSharedScene);
                 checked = true;
             });
         EXPECT_TRUE(checked);
@@ -8505,6 +8515,37 @@ renderer.render(scene, camera);
     EXPECT_EQ(mrCount, 0);
     EXPECT_EQ(lightCount, 0);
     EXPECT_EQ(ptVolCount, 0);
+
+    const ECS::EntityHandle nativeCube = world.CreateEntity();
+    world.AddComponentImmediate(nativeCube, Components::MeshRenderer{});
+
+    sceneComp.UseSharedScene = true;
+    session.SyncNativePathTracingFromComponent(sceneComp);
+    EXPECT_TRUE(session.SceneMirror().UsesNativePresentation());
+    EXPECT_FALSE(session.SceneMirror().IsNativePathTracingActive());
+
+    int sharedMeshes = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::Name>>().Each(
+        [&](ECS::EntityHandle, const Components::MeshRenderer& renderer, const Components::Name& name) {
+            EXPECT_NE(name.View(), "InvisibleHelper");
+            if (name.View() == "HeroSphere" || name.View() == "NoNormalTri")
+            {
+                ++sharedMeshes;
+                EXPECT_EQ(renderer.receiveShadows, name.View() == "HeroSphere");
+                EXPECT_EQ(renderer.shadowCasting,
+                          name.View() == "HeroSphere" ? Components::ShadowCasting::On : Components::ShadowCasting::Off);
+            }
+        });
+    EXPECT_EQ(sharedMeshes, 2);
+    EXPECT_TRUE(world.HasComponent<Components::MeshRenderer>(nativeCube));
+    world.Query<ECS::Read<Components::PathTracingEffect>>().Each(
+        [](ECS::EntityHandle, const Components::PathTracingEffect&) { ADD_FAILURE() << "Shared Scene added path tracing"; });
+
+    sceneComp.UseSharedScene = false;
+    session.SyncNativePathTracingFromComponent(sceneComp);
+    EXPECT_FALSE(session.SceneMirror().UsesNativePresentation());
+    EXPECT_TRUE(world.HasComponent<Components::MeshRenderer>(nativeCube));
+    world.DestroyEntityImmediate(nativeCube);
 
     // Enable unified native path tracer mode
     sceneComp.PathTracingEnabled = true;
@@ -8596,6 +8637,29 @@ renderer.render(scene, camera);
     EXPECT_EQ(ptVolCount, 0);
 
     session.Stop();
+
+    auto* savedComponent = world.GetComponentForWrite<Components::ThreeJsScene>(rootEntity);
+    ASSERT_NE(savedComponent, nullptr);
+    savedComponent->UseSharedScene = true;
+    const ECS::EntityHandle authoredCamera = world.CreateEntity();
+    world.AddComponentImmediate(authoredCamera, Components::Camera{});
+
+    ASSERT_TRUE(session.Start(config, world, &renderServices, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().SharedSceneActive);
+    EXPECT_FALSE(session.WebGLRenderer().HasUsedWebGL());
+    int cameraCount = 0;
+    world.Query<ECS::Read<Components::Camera>>().Each([&](ECS::EntityHandle entity, const Components::Camera&) {
+        EXPECT_EQ(entity, authoredCamera);
+        ++cameraCount;
+    });
+    EXPECT_EQ(cameraCount, 1);
+
+    Components::ThreeJsScene standalone{};
+    session.SyncNativePathTracingFromComponent(standalone);
+    EXPECT_FALSE(session.GetStatus().SharedSceneActive);
+    EXPECT_TRUE(session.WebGLRenderer().HasUsedWebGL()) << "the one-shot scene redraws when leaving Shared Scene";
+    EXPECT_TRUE(world.HasComponent<Components::Camera>(authoredCamera));
+    session.Stop();
 }
 
 TEST(ThreeJsRuntimeTests, NativeGlLoaderResolvesAllRequiredOpenGl410Symbols)
@@ -8641,3 +8705,114 @@ TEST(ThreeJsRuntimeTests, NativeGlLoaderResolvesAllRequiredOpenGl410Symbols)
 }
 
 } // namespace
+
+TEST(ThreeJsRuntimeTests, AuthoredPoseBindingFollowsComposedSimulationPose)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const auto tempDir = std::filesystem::temp_directory_path() /
+        ("lucia_threejs_pose_binding_" + GUID::Generate().ToString());
+    ASSERT_TRUE(std::filesystem::create_directories(tempDir));
+    struct TempCleanup
+    {
+        const std::filesystem::path& Path;
+        ~TempCleanup()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(Path, error);
+        }
+    } cleanup{tempDir};
+    const auto entry = tempDir / "bind.mjs";
+    std::ofstream(entry) << R"JS(
+import * as THREE from 'three';
+const renderer = new THREE.WebGLRenderer();
+const scene = new THREE.Scene();
+const missing = new THREE.Group();
+missing.userData.luciaEntityId = 'x'.repeat(65);
+scene.add(missing);
+const group = new THREE.Group();
+group.name = 'Follower Parent';
+group.position.x = 2;
+scene.add(group);
+const visual = new THREE.Group();
+visual.name = 'Follower';
+visual.userData.luciaEntityId = 'car';
+group.add(visual);
+const camera = new THREE.PerspectiveCamera();
+globalThis.drawFollower = (x, z) => {
+    renderer.render(scene, camera);
+    const position = new THREE.Vector3().setFromMatrixPosition(visual.matrixWorld);
+    if (Math.abs(position.x - x) > 1e-5 || Math.abs(position.z - z) > 1e-5)
+        throw new Error('Follower pose is ' + position.toArray());
+};
+globalThis.drawFollower(7, -3);
+)JS";
+
+    ECS::World world;
+    const auto host = world.CreateEntity();
+    Components::Transform hostTransform{};
+    hostTransform.Position.X = 10.0;
+    world.AddComponentImmediate(host, hostTransform);
+
+    const auto parent = world.CreateEntity();
+    Components::Transform parentTransform{};
+    parentTransform.Position.X = 12.0;
+    world.AddComponentImmediate(parent, parentTransform);
+    const auto source = world.CreateEntity();
+    world.AddComponentImmediate(source, Components::SceneEntityTag{{'c', 'a', 'r'}});
+    world.AddComponentImmediate(source, Components::Parent{parent});
+    Components::Transform sourceTransform{};
+    sourceTransform.Position.X = 5.0;
+    sourceTransform.Position.Z = 3.0;
+    world.AddComponentImmediate(source, sourceTransform);
+
+    ThreeJsSessionConfig config{};
+    config.EntryScript = entry;
+    config.ThreeRoot = std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps/WebLibrary/ts/node_modules/three";
+    config.MirrorRootEntity = host;
+    config.DeviceOverride = device;
+    ThreeJsSession session;
+    std::string error;
+    ASSERT_TRUE(session.Start(config, world, nullptr, nullptr, error)) << error;
+
+    ECS::EntityHandle follower{};
+    ECS::EntityHandle followerParent{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
+        if (name.View() == "Follower")
+            follower = entity;
+        else if (name.View() == "Follower Parent")
+            followerParent = entity;
+    });
+    ASSERT_TRUE(follower.IsValid());
+    ASSERT_TRUE(followerParent.IsValid());
+    world.AddComponentImmediate(followerParent, Components::WorldTransform{});
+    world.AddComponentImmediate(follower, Components::WorldTransform{});
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("drawFollower(7, -3);", "<stationary-follower>", error)) << error;
+    const auto* rendered = world.GetComponent<Components::WorldTransform>(follower);
+    ASSERT_NE(rendered, nullptr);
+    EXPECT_NEAR(rendered->Position.X, 17.0, 1e-5);
+    const auto* renderedParent = world.GetComponent<Components::WorldTransform>(followerParent);
+    ASSERT_NE(renderedParent, nullptr);
+    EXPECT_NEAR(renderedParent->Position.X, 12.0, 1e-5);
+
+    const auto duplicate = world.CreateEntity();
+    world.AddComponentImmediate(duplicate, Components::SceneEntityTag{{'c', 'a', 'r'}});
+    world.AddComponentImmediate(duplicate, Components::Transform{});
+    EXPECT_FALSE(session.SceneMirror().ReadAuthoredPose("car").has_value());
+    world.DestroyEntityImmediate(duplicate);
+
+    auto* transform = world.GetComponentForWrite<Components::Transform>(source);
+    ASSERT_NE(transform, nullptr);
+    transform->Position.X = 8.0;
+    transform->Position.Z = 5.0;
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("drawFollower(10, -5);", "<entity-movement>", error)) << error;
+    EXPECT_TRUE(world.IsValid(source));
+
+    world.DestroyEntityImmediate(source);
+    EXPECT_FALSE(session.SceneMirror().ReadAuthoredPose("car").has_value());
+    session.Stop();
+    EXPECT_TRUE(world.IsValid(host));
+    EXPECT_TRUE(world.IsValid(parent));
+}

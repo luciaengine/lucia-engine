@@ -4,7 +4,10 @@
 #include "Components/Transform.h"
 #include "ECS/Entity.h"
 
+#include <array>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -36,6 +39,7 @@ struct MirrorNodeDesc
     float LocalMatrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float WorldMatrix[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     bool Visible = true;
+    bool PoseBound = false;
     bool HasBounds = false;
     float BoundsMin[3] = {0.0f, 0.0f, 0.0f};
     float BoundsMax[3] = {0.0f, 0.0f, 0.0f};
@@ -48,6 +52,10 @@ struct MirrorNodeDesc
 
     // Optional PBR material parameters extracted from Three.js Material for Lucia's unified renderer / PathTracingService
     bool HasMaterial = false;
+    bool SupportsSharedScene = false;
+    bool IsDrawable = false;
+    bool MeshCastsShadows = false;
+    bool MeshReceivesShadows = false;
     float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
     float Roughness = 0.5f;
     float Metallic = 0.0f;
@@ -108,8 +116,10 @@ public:
     void RegisterOutlineGeometry(uint32_t geoId, const float* positions, uint32_t vertexCount,
                                  const uint32_t* indices, uint32_t indexCount,
                                  const float* normals = nullptr, const float* uvs = nullptr);
-    void SetNativePathTracingMode(bool active, const NativePathTracingSyncConfig& ptConfig);
-    bool IsNativePathTracingActive() const { return m_NativePathTracingActive; }
+    void SetPresentation(bool sharedScene, const NativePathTracingSyncConfig& ptConfig);
+    bool UsesNativePresentation() const { return IsSharedSceneActive() || IsNativePathTracingActive(); }
+    bool IsSharedSceneActive() const { return m_SharedScene; }
+    bool IsNativePathTracingActive() const { return m_NativePtConfig.PathTracingEnabled; }
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides);
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
     void SyncFromScene(const std::vector<MirrorNodeDesc>& nodes);
@@ -125,6 +135,8 @@ public:
     ECS::EntityHandle RootEntity() const { return m_RootEntity; }
     bool IsAttached() const { return m_World != nullptr; }
     ECS::World* World() const { return m_World; }
+    /// The authored entity's current pose in the host's Three.js coordinate space.
+    std::optional<std::array<double, 16>> ReadAuthoredPose(std::string_view id, bool refreshIndex = true);
 
 private:
     struct RegisteredMesh
@@ -140,6 +152,7 @@ private:
         uint32_t OutlineGeoId = 0;
         Components::Transform LastWrittenTransform{};
         bool LastEnabled = true;
+        bool PoseBound = false;
         bool HasBounds = false;
         float BoundsMin[3] = {0.0f, 0.0f, 0.0f};
         float BoundsMax[3] = {0.0f, 0.0f, 0.0f};
@@ -151,6 +164,11 @@ private:
         uint64_t LastRegisteredMeshGpuId = 0;
         bool MeshRendererDirty = true;
         bool HasMaterialDesc = false;
+        bool SupportsSharedScene = false;
+        bool IsDrawable = false;
+        bool ReportedUnsupportedDrawable = false;
+        bool MeshCastsShadows = false;
+        bool MeshReceivesShadows = false;
         bool HasNativeMaterial = false;
         bool MaterialDocDirty = true;
         GUID NativeMaterialGuid{};
@@ -186,12 +204,13 @@ private:
     ECS::EntityHandle m_RootEntity{};
     ECS::EntityHandle m_NativePtVolumeEntity{};
     bool m_OwnsRootEntity = false;
-    bool m_NativePathTracingActive = false;
+    bool m_SharedScene = false;
     NativePathTracingSyncConfig m_NativePtConfig{};
     bool m_PendingResetJsOverrides = false;
     std::unordered_set<uint32_t> m_AppliedSavedOverrideIds;
     std::vector<UserNodeOverride> m_PendingReplayOverrides;
     std::unordered_map<uint32_t, TrackedNode> m_Nodes;
+    std::unordered_map<std::string, ECS::EntityHandle> m_AuthoredPoseSources;
     std::unordered_map<uint64_t, uint32_t> m_EntityBitsToMirrorId;
     std::unordered_map<uint32_t, RegisteredMesh> m_RegisteredMeshes;
 };

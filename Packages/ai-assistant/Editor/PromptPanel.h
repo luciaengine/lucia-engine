@@ -1,3 +1,4 @@
+// Adapted from Open Engine #102 (MIT, see THIRD_PARTY_NOTICES.md).
 #pragma once
 
 #include "AgentConversationController.h"
@@ -59,6 +60,8 @@ public:
 
 private:
     void OnLayoutBound() override;
+    /// m_SetupWatch, made on first use: a host without the engine's job system can still build the panel.
+    AgentSetupWatch& SetupWatch();
 
     void SubmitPrompt();
     void SendPrompt(std::string prompt, std::vector<PromptFile> files);

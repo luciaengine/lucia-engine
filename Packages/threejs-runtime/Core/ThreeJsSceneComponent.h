@@ -49,6 +49,7 @@ struct ThreeJsScene
     ThreeJsRuntime::IThreeJsSceneDataStore* DataStore = nullptr;
     bool AutoStart = true;
     float ResolutionScale = 1.0f;
+    bool UseSharedScene = false;
 
     // Optional native hardware ray-traced path tracer (Vulkan / Metal ray query)
     bool PathTracingEnabled = false;

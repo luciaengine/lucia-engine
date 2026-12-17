@@ -1,0 +1,19 @@
+---
+title: Link a Three.js object to a Lucia entity
+description: Drive a Three.js visual from an authored Lucia physics or navigation entity.
+---
+
+Create an authored Lucia entity with a collider, rigid body, or navigation agent. The entity can omit its native mesh if the Three.js object is its visual. Use the entity's ID from its saved scene, such as `city_guard` in `[entity id="city_guard"]`.
+
+Set the ID on the Three.js object after creating it. The bridge reads the authored entity's current transform, including its parents, and updates the object's render matrix.
+
+```js title="Follow an authored navigation agent"
+const visual = new THREE.Group();
+visual.name = 'Guard Visual';
+visual.userData.luciaEntityId = 'city_guard';
+scene.add(visual);
+```
+
+Lucia owns the pose. Use children of the linked object for animation offsets, such as a skeletal animation or a held object. To remove the link, delete `visual.userData.luciaEntityId`. If an entity is unavailable during reload, the visual holds its last pose until the entity returns. A missing or ambiguous ID is reported in the JavaScript console.
+
+Links read authored entities in the current Lucia world. They do not create or move simulation entities. Standalone Three.js exports need a separate browser physics or navigation implementation for those components.
