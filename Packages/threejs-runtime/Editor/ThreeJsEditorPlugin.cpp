@@ -83,6 +83,7 @@ nlohmann::json StatusJson(const ThreeJsSessionStatus& status, bool paused, bool 
         {"pathTracingSupported", status.PathTracingSupported},
         {"pathTracingEnabled", status.PathTracingEnabled},
         {"nativePathTracingActive", status.NativePathTracingActive},
+        {"sharedSceneActive", status.SharedSceneActive},
         {"pathTracingDenoise", status.PathTracingDenoise},
         {"pathTracingSamples", status.PathTracingSamples},
         {"clockPaused", status.ClockPaused},
@@ -615,6 +616,8 @@ private:
         std::string backend = "Idle";
         if (st.NativePathTracingActive)
             backend = st.PathTracingDenoise ? "Lucia Native Path Tracer (Unified)" : "Lucia Native Path Tracer";
+        else if (st.SharedSceneActive)
+            backend = "Shared Scene";
         else if (st.PathTracingEnabled && st.PathTracingSupported)
             backend = st.PathTracingDenoise ? "Hardware Path Tracer (Denoised)" : "Hardware Path Tracer";
         else if (st.WebGpuActive)
@@ -634,7 +637,7 @@ private:
         }
         if (st.PathTracingEnabled && st.PathTracingSupported && !st.NativePathTracingActive)
             line += "  |  " + std::to_string(st.PathTracingSamples) + " spp";
-        else if (st.WebGpuActive && !st.NativePathTracingActive)
+        else if (st.WebGpuActive && !st.NativePathTracingActive && !st.SharedSceneActive)
             line += "  |  " + std::to_string(st.WebGpuShaderModules) + " WGSL";
 
         SetText(line);
@@ -1160,6 +1163,13 @@ void ThreeJsEditorPlugin::RegisterInspectors()
                     },
                     "Automatically launch the Three.js script when the scene opens");
                 (void)autoStartToggle;
+                InspectorDrag::AddToggleRow(
+                    ctx.Parent, "Use Shared Scene", initialComp.UseSharedScene,
+                    [mutateComp](bool enabled) {
+                        mutateComp([enabled](Components::ThreeJsScene& c) { c.UseSharedScene = enabled; },
+                                   /*dirty=*/true);
+                    },
+                    "Use a Lucia camera to draw opaque, untextured Three.js standard materials alongside Lucia entities.");
 
                 {
                     const float initialScale = std::clamp(initialComp.ResolutionScale, 0.25f, 2.0f);
@@ -2143,7 +2153,7 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
         const auto lock = alive.lock();
         if (!lock || !*lock || !m_Attached || !m_Session || !m_Session->IsRunning())
             return false;
-        if (!m_Session->SceneMirror().IsPickableEntity(entity))
+        if (m_Session->SceneMirror().UsesNativePresentation() || !m_Session->SceneMirror().IsPickableEntity(entity))
             return false;
         const uint64_t gpuId = m_Session->SceneMirror().GetMeshGpuHandleId(entity);
         outPick.MeshGpuHandleId = (gpuId != 0) ? gpuId : kThreeJsProxyPickMeshGpuId;
@@ -2155,6 +2165,8 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
                       const std::function<void(ECS::EntityHandle, const Editor::Picking::SyntheticMeshPick&)>& emit) {
             const auto lock = alive.lock();
             if (!lock || !*lock || !m_Attached || !m_Session || !m_Session->IsRunning())
+                return;
+            if (m_Session->SceneMirror().UsesNativePresentation())
                 return;
             m_Session->SceneMirror().EnumeratePickableEntities([this, &emit](ECS::EntityHandle entity) {
                 Editor::Picking::SyntheticMeshPick pick{};
@@ -2488,6 +2500,8 @@ void ThreeJsEditorPlugin::CollectSelectionMaskParts(ECS::World& /*world*/, ECS::
 {
     if (!m_Attached || !m_Session || !m_Session->IsRunning())
         return;
+    if (m_Session->SceneMirror().UsesNativePresentation())
+        return;
     const uint64_t gpuId = m_Session->SceneMirror().GetMeshGpuHandleId(entity);
     if (gpuId == 0)
         return;
@@ -2499,10 +2513,6 @@ void ThreeJsEditorPlugin::CollectSelectionMaskParts(ECS::World& /*world*/, ECS::
 void ThreeJsEditorPlugin::TickRenderGraph(uint64_t windowId, UIManager* ui, Rendering::RenderGraph::RGFrame& frame)
 {
     if (!ui || !m_Session || !m_Session->IsRunning())
-        return;
-
-    NativeWebGLRenderer& gl = m_Session->WebGLRenderer();
-    if (!gl.IsInitialized() || !gl.HasUsedWebGL())
         return;
 
     uint32_t vpW = 0;
@@ -2523,13 +2533,17 @@ void ThreeJsEditorPlugin::TickRenderGraph(uint64_t windowId, UIManager* ui, Rend
                                               resizeErr);
     }
 
-    if (m_Session->SceneMirror().IsNativePathTracingActive())
+    if (m_Session->SceneMirror().UsesNativePresentation())
     {
         ClearExternalViewportOverride();
         if (m_Host.SetExternalGameViewActive)
             m_Host.SetExternalGameViewActive(windowId, false);
         return;
     }
+
+    NativeWebGLRenderer& gl = m_Session->WebGLRenderer();
+    if (!gl.IsInitialized() || !gl.HasUsedWebGL())
+        return;
 
     const Rendering::TextureHandle outTex = gl.EnsureAndGetOutputTexture();
     if (!outTex.IsValid())
@@ -2685,7 +2699,8 @@ void ThreeJsEditorPlugin::AttachSceneMirrorIfNeeded()
 {
     if (!m_Session || !m_Session->IsRunning())
         return;
-    const bool hasActiveRenderer = m_Session->WebGLRenderer().HasUsedWebGL() || m_Session->WebGL2Context().IsActive() ||
+    const bool hasActiveRenderer = m_Session->SceneMirror().UsesNativePresentation() ||
+                                   m_Session->WebGLRenderer().HasUsedWebGL() || m_Session->WebGL2Context().IsActive() ||
                                    m_Session->WebGpuBridge().IsActive();
     if (!hasActiveRenderer)
         return;
@@ -2747,7 +2762,8 @@ void ThreeJsEditorPlugin::SyncEditCameraToSession()
 {
     if (!m_Session || !m_Session->IsRunning())
         return;
-    const bool hasActiveRenderer = m_Session->WebGLRenderer().HasUsedWebGL() || m_Session->WebGL2Context().IsActive() ||
+    const bool hasActiveRenderer = m_Session->SceneMirror().UsesNativePresentation() ||
+                                   m_Session->WebGLRenderer().HasUsedWebGL() || m_Session->WebGL2Context().IsActive() ||
                                    m_Session->WebGpuBridge().IsActive();
     if (!hasActiveRenderer)
         return;
@@ -2885,7 +2901,7 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     const bool cameraChanged =
         hasCurrentSnap && m_HasLastSceneViewCamera && CameraSnapshotChanged(m_LastSceneViewCamera, currentSnap);
 
-    bool useSceneViewCamera = !inPlayMode;
+    bool useSceneViewCamera = !inPlayMode && !m_Session->SceneMirror().UsesNativePresentation();
     Editor::EditorViewportState vpState{};
     const bool hasViewportState = m_Host.GetViewportState && m_Host.GetViewportState(0, vpState);
     if (inPlayMode && hasViewportState)
@@ -2902,7 +2918,8 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     if (useSceneViewCamera)
     {
         m_InputForwarder.ReleaseAll(m_Session.get(), EngineCore::GetInstance().GetInputSystem());
-        SyncEditCameraToSession();
+        if (!m_Session->SceneMirror().UsesNativePresentation())
+            SyncEditCameraToSession();
         if (inPlayMode && isPaused && cameraChanged)
             m_NeedsPausedRedraw = true;
     }
@@ -2926,7 +2943,8 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
     if (inPlayMode && isPaused)
     {
         m_HasLastUpdate = false;
-        const bool hasActiveRenderer = m_Session->WebGLRenderer().HasUsedWebGL() ||
+        const bool hasActiveRenderer = m_Session->SceneMirror().UsesNativePresentation() ||
+                                   m_Session->WebGLRenderer().HasUsedWebGL() ||
                                        m_Session->WebGL2Context().IsActive() || m_Session->WebGpuBridge().IsActive();
         const bool needsWebGlPausedRedraw =
             hasActiveRenderer && (m_NeedsPausedRedraw || m_Session->SceneMirror().HasPendingReplayOverrides());
@@ -2984,7 +3002,7 @@ void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase pha
         if (m_Session && m_Session->IsRunning())
         {
             m_RunningBeforePlay = m_HasLastStart;
-            if (m_Session->WebGLRenderer().HasUsedWebGL())
+            if (m_Session->WebGLRenderer().HasUsedWebGL() && !m_Session->SceneMirror().UsesNativePresentation())
             {
                 // Tear down mirror proxies before PlayModeManager snapshots the world; OnEditorUpdate re-attaches.
                 m_Session->SceneMirror().Shutdown();
@@ -3030,7 +3048,7 @@ void ThreeJsEditorPlugin::OnPlayModeStateChanged(Editor::EditorPlayModePhase pha
         m_ResumeAfterExitPlay = m_RunningBeforePlay && m_HasLastStart;
         if (m_Session && m_Session->IsRunning())
         {
-            if (m_Session->WebGLRenderer().HasUsedWebGL())
+            if (m_Session->WebGLRenderer().HasUsedWebGL() && !m_Session->SceneMirror().UsesNativePresentation())
             {
                 m_Session->SceneMirror().Shutdown();
             }

@@ -48,6 +48,10 @@ struct MirrorNodeDesc
 
     // Optional PBR material parameters extracted from Three.js Material for Lucia's unified renderer / PathTracingService
     bool HasMaterial = false;
+    bool SupportsSharedScene = false;
+    bool IsDrawable = false;
+    bool MeshCastsShadows = false;
+    bool MeshReceivesShadows = false;
     float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
     float Roughness = 0.5f;
     float Metallic = 0.0f;
@@ -108,8 +112,10 @@ public:
     void RegisterOutlineGeometry(uint32_t geoId, const float* positions, uint32_t vertexCount,
                                  const uint32_t* indices, uint32_t indexCount,
                                  const float* normals = nullptr, const float* uvs = nullptr);
-    void SetNativePathTracingMode(bool active, const NativePathTracingSyncConfig& ptConfig);
-    bool IsNativePathTracingActive() const { return m_NativePathTracingActive; }
+    void SetPresentation(bool sharedScene, const NativePathTracingSyncConfig& ptConfig);
+    bool UsesNativePresentation() const { return IsSharedSceneActive() || IsNativePathTracingActive(); }
+    bool IsSharedSceneActive() const { return m_SharedScene; }
+    bool IsNativePathTracingActive() const { return m_NativePtConfig.PathTracingEnabled; }
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides);
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
     void SyncFromScene(const std::vector<MirrorNodeDesc>& nodes);
@@ -151,6 +157,11 @@ private:
         uint64_t LastRegisteredMeshGpuId = 0;
         bool MeshRendererDirty = true;
         bool HasMaterialDesc = false;
+        bool SupportsSharedScene = false;
+        bool IsDrawable = false;
+        bool ReportedUnsupportedDrawable = false;
+        bool MeshCastsShadows = false;
+        bool MeshReceivesShadows = false;
         bool HasNativeMaterial = false;
         bool MaterialDocDirty = true;
         GUID NativeMaterialGuid{};
@@ -186,7 +197,7 @@ private:
     ECS::EntityHandle m_RootEntity{};
     ECS::EntityHandle m_NativePtVolumeEntity{};
     bool m_OwnsRootEntity = false;
-    bool m_NativePathTracingActive = false;
+    bool m_SharedScene = false;
     NativePathTracingSyncConfig m_NativePtConfig{};
     bool m_PendingResetJsOverrides = false;
     std::unordered_set<uint32_t> m_AppliedSavedOverrideIds;

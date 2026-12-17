@@ -8396,6 +8396,8 @@ const mat = new THREE.MeshStandardMaterial({
 });
 const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.8, 12, 8), mat);
 sphere.name = 'HeroSphere';
+sphere.castShadow = true;
+sphere.receiveShadow = true;
 scene.add(sphere);
 
 // Geometry intentionally without normals to exercise computed fallback vertex normals
@@ -8408,6 +8410,11 @@ noNormGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
 const tri = new THREE.Mesh(noNormGeo, new THREE.MeshStandardMaterial({ color: 0x22cc44 }));
 tri.name = 'NoNormalTri';
 scene.add(tri);
+
+// Unsupported in a shared raster scene. Keep a proxy for inspection.
+const helper = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ colorWrite: false }));
+helper.name = 'InvisibleHelper';
+scene.add(helper);
 
 const sun = new THREE.DirectionalLight(0xfff0d0, 2.5);
 sun.name = 'KeySun';
@@ -8462,7 +8469,7 @@ renderer.render(scene, camera);
     std::string error;
     ASSERT_TRUE(session.Start(config, world, &renderServices, nullptr, error)) << error;
 
-    // Schema round-trip persistence for UseNativePathTracer
+    // Schema round-trip persistence for native presentation settings.
     {
         ECS::World schemaWorldA;
         const ECS::EntityHandle sRootA = schemaWorldA.CreateEntity();
@@ -8471,6 +8478,7 @@ renderer.render(scene, camera);
         SetEntryScript(src, "Scripts/unified.mjs");
         src.PathTracingEnabled = true;
         src.UseNativePathTracer = true;
+        src.UseSharedScene = true;
         schemaWorldA.AddComponentImmediate(sRootA, src);
 
         const std::filesystem::path schemaScenePath = tempDir / "UnifiedPt.scene";
@@ -8487,6 +8495,7 @@ renderer.render(scene, camera);
             [&](ECS::EntityHandle, const Components::ThreeJsScene& loaded) {
                 EXPECT_TRUE(loaded.PathTracingEnabled);
                 EXPECT_TRUE(loaded.UseNativePathTracer);
+                EXPECT_TRUE(loaded.UseSharedScene);
                 checked = true;
             });
         EXPECT_TRUE(checked);
@@ -8505,6 +8514,37 @@ renderer.render(scene, camera);
     EXPECT_EQ(mrCount, 0);
     EXPECT_EQ(lightCount, 0);
     EXPECT_EQ(ptVolCount, 0);
+
+    const ECS::EntityHandle nativeCube = world.CreateEntity();
+    world.AddComponentImmediate(nativeCube, Components::MeshRenderer{});
+
+    sceneComp.UseSharedScene = true;
+    session.SyncNativePathTracingFromComponent(sceneComp);
+    EXPECT_TRUE(session.SceneMirror().UsesNativePresentation());
+    EXPECT_FALSE(session.SceneMirror().IsNativePathTracingActive());
+
+    int sharedMeshes = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::Name>>().Each(
+        [&](ECS::EntityHandle, const Components::MeshRenderer& renderer, const Components::Name& name) {
+            EXPECT_NE(name.View(), "InvisibleHelper");
+            if (name.View() == "HeroSphere" || name.View() == "NoNormalTri")
+            {
+                ++sharedMeshes;
+                EXPECT_EQ(renderer.receiveShadows, name.View() == "HeroSphere");
+                EXPECT_EQ(renderer.shadowCasting,
+                          name.View() == "HeroSphere" ? Components::ShadowCasting::On : Components::ShadowCasting::Off);
+            }
+        });
+    EXPECT_EQ(sharedMeshes, 2);
+    EXPECT_TRUE(world.HasComponent<Components::MeshRenderer>(nativeCube));
+    world.Query<ECS::Read<Components::PathTracingEffect>>().Each(
+        [](ECS::EntityHandle, const Components::PathTracingEffect&) { ADD_FAILURE() << "Shared Scene added path tracing"; });
+
+    sceneComp.UseSharedScene = false;
+    session.SyncNativePathTracingFromComponent(sceneComp);
+    EXPECT_FALSE(session.SceneMirror().UsesNativePresentation());
+    EXPECT_TRUE(world.HasComponent<Components::MeshRenderer>(nativeCube));
+    world.DestroyEntityImmediate(nativeCube);
 
     // Enable unified native path tracer mode
     sceneComp.PathTracingEnabled = true;
@@ -8595,6 +8635,29 @@ renderer.render(scene, camera);
     EXPECT_EQ(lightCount, 0);
     EXPECT_EQ(ptVolCount, 0);
 
+    session.Stop();
+
+    auto* savedComponent = world.GetComponentForWrite<Components::ThreeJsScene>(rootEntity);
+    ASSERT_NE(savedComponent, nullptr);
+    savedComponent->UseSharedScene = true;
+    const ECS::EntityHandle authoredCamera = world.CreateEntity();
+    world.AddComponentImmediate(authoredCamera, Components::Camera{});
+
+    ASSERT_TRUE(session.Start(config, world, &renderServices, nullptr, error)) << error;
+    EXPECT_TRUE(session.GetStatus().SharedSceneActive);
+    EXPECT_FALSE(session.WebGLRenderer().HasUsedWebGL());
+    int cameraCount = 0;
+    world.Query<ECS::Read<Components::Camera>>().Each([&](ECS::EntityHandle entity, const Components::Camera&) {
+        EXPECT_EQ(entity, authoredCamera);
+        ++cameraCount;
+    });
+    EXPECT_EQ(cameraCount, 1);
+
+    Components::ThreeJsScene standalone{};
+    session.SyncNativePathTracingFromComponent(standalone);
+    EXPECT_FALSE(session.GetStatus().SharedSceneActive);
+    EXPECT_TRUE(session.WebGLRenderer().HasUsedWebGL()) << "the one-shot scene redraws when leaving Shared Scene";
+    EXPECT_TRUE(world.HasComponent<Components::Camera>(authoredCamera));
     session.Stop();
 }
 

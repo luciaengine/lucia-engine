@@ -323,13 +323,6 @@ ThreeJsRuntimeSystem::HandleExternalPresent(Rendering::RenderGraph::RGFrame& fra
     if (!m_Session || !m_Session->IsRunning())
         return result;
 
-    if (m_Session->SceneMirror().IsNativePathTracingActive())
-        return result;
-
-    NativeWebGLRenderer& gl = m_Session->WebGLRenderer();
-    if (!gl.HasUsedWebGL())
-        return result;
-
     const uint32_t vpW =
         std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(width) * m_ResolutionScale)), 64u, 3840u);
     const uint32_t vpH =
@@ -343,6 +336,13 @@ ThreeJsRuntimeSystem::HandleExternalPresent(Rendering::RenderGraph::RGFrame& fra
         m_Session->JsRuntime().EvaluateScript("window.dispatchEvent({ type: 'resize' });", "<threejs-resize>",
                                               resizeErr);
     }
+
+    if (m_Session->SceneMirror().UsesNativePresentation())
+        return result;
+
+    NativeWebGLRenderer& gl = m_Session->WebGLRenderer();
+    if (!gl.HasUsedWebGL())
+        return result;
 
     const Rendering::TextureHandle outTex = gl.EnsureAndGetOutputTexture();
     if (!outTex.IsValid())

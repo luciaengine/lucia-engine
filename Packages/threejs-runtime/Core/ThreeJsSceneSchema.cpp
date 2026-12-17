@@ -95,6 +95,8 @@ public:
             outLines.push_back("ThreeJsScene.resolutionScale = " +
                                Scene::FormatFloat(std::clamp(comp->ResolutionScale, 0.25f, 2.0f)));
         }
+        if (comp->UseSharedScene)
+            outLines.push_back("ThreeJsScene.useSharedScene = true");
         const bool customPathTracing = comp->PathTracingEnabled || comp->UseNativePathTracer ||
                                        comp->PathTracingMaxBounces != 4u ||
                                        comp->PathTracingSamplesPerPixel != 1u || !comp->PathTracingAccumulate ||
@@ -199,6 +201,10 @@ public:
         else if (key == "resolutionscale")
         {
             ok = Scene::ParseClampedFloat(value, comp.ResolutionScale, 0.25f, 2.0f, outError);
+        }
+        else if (key == "usesharedscene")
+        {
+            ok = ParseBoolValue(value, comp.UseSharedScene, outError);
         }
         else if (key == "pathtracingenabled")
         {
