@@ -217,7 +217,11 @@ water segment, reflected fog and sky reprojection math adapt ideas and formulas 
 [RayEngine](https://github.com/juggrnaute/rayengine/tree/7476e3333721c4bb4e0851bd291fdf3c0060ca99)
 (Copyright 2026 Tyler Ray and RayEngine contributors). The Lucia versions use render graph
 readbacks, NumPy inference and GLSL. See the [Apache License 2.0](Licenses/RayEngine/LICENSE.txt)
-and [upstream notice](Licenses/RayEngine/NOTICE.txt). No upstream network weights are included.
+and [upstream notice](Licenses/RayEngine/NOTICE.txt). The GPU runner adapts RayEngine's convolution and light encoding for Lucia's compute passes.
+The bundled [net8rq model](Engine/Modules/Rendering/Models/net8rq.rdnn) is the
+[unmodified RayDenoiser network](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn),
+trained by RayEngine from [Open Image Denoise weights](https://github.com/RenderKit/oidn-weights)
+(Copyright Intel Corporation, Apache License 2.0).
 
 ## JoltPhysics.js and Jolt Physics
 

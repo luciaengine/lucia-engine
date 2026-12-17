@@ -1,0 +1,250 @@
+#version 460
+// Adapted from RayEngine Conv3x3.hlsl and Frame.hlsl. Copyright 2026 Tyler Ray
+// and RayEngine contributors. Apache-2.0, see Licenses/RayEngine.
+// Lucia uses tiled FP32 arithmetic, packed FP16 features and GPU light calibration.
+layout(local_size_x = 64) in;
+
+layout(std140, set = 0, binding = 0) uniform NetworkParams
+{
+    uvec4 image; // trace width, height, padded width, padded height
+    uvec4 layer; // operation, level, first source channels, output channels
+    uvec4 weights; // offsets in half scalars, first and second sampling modes
+    uvec4 extra; // second source channels, reduction groups
+};
+layout(std430, set = 0, binding = 1) readonly buffer NetworkWeights { uint model[]; };
+layout(std430, set = 0, binding = 2) readonly buffer NetworkFirst { uint first[]; };
+layout(std430, set = 0, binding = 3) readonly buffer NetworkSecond { uint second[]; };
+layout(std430, set = 0, binding = 4) readonly buffer NetworkSignal { vec4 signal[]; };
+layout(std430, set = 0, binding = 5) readonly buffer NetworkGuide { vec4 guide[]; };
+layout(std430, set = 0, binding = 6) writeonly buffer NetworkOutput { uint dst[]; };
+
+vec4 ReadFour(uint word, bool skip)
+{
+    uvec2 v = skip ? uvec2(second[word], second[word + 1u]) : uvec2(first[word], first[word + 1u]);
+    return vec4(unpackHalf2x16(v.x), unpackHalf2x16(v.y));
+}
+
+void WriteFour(uint word, vec4 v)
+{
+    dst[word] = packHalf2x16(v.xy);
+    dst[word + 1u] = packHalf2x16(v.zw);
+}
+
+vec4 Feature(ivec2 p, ivec2 size, uint c)
+{
+    if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, size)))
+        return vec4(0.0);
+    bool skip = c >= layer.z;
+    uint stride = (skip ? extra.x : layer.z) / 2u;
+    uint mode = skip ? weights.w : weights.z;
+    uint base = (skip ? c - layer.z : c) / 2u;
+    if (mode == 1u)
+    {
+        uint row = uint(size.x) * 2u * stride;
+        uint at = base + 2u * (uint(p.y) * row + uint(p.x) * stride);
+        return max(max(ReadFour(at, skip), ReadFour(at + stride, skip)),
+                   max(ReadFour(at + row, skip), ReadFour(at + row + stride, skip)));
+    }
+    if (mode == 2u)
+    {
+        p /= 2;
+        size /= 2;
+    }
+    return ReadFour(base + uint(p.y * size.x + p.x) * stride, skip);
+}
+
+shared vec4 features[128];
+shared vec4 kernels[64];
+
+// A workgroup multiplies 32 spatial rows by 16 output channels. Each lane
+// accumulates two rows of four channels, reusing each block across all taps.
+void Convolve()
+{
+    uint lane = gl_LocalInvocationIndex;
+    ivec2 size = ivec2(image.zw >> layer.y);
+    uint pixels = uint(size.x * size.y);
+    uint block = gl_WorkGroupID.x * 32u;
+    uint outStart = gl_WorkGroupID.y * 16u;
+    uint outCol = outStart + (lane % 4u) * 4u;
+    uint bias = (weights.y + outCol) / 2u;
+    vec4 a = vec4(unpackHalf2x16(model[bias]), unpackHalf2x16(model[bias + 1u]));
+    vec4 b = a;
+    uint channels = layer.z + extra.x;
+    for (uint tap = 0u; tap < 9u; ++tap)
+    {
+        ivec2 shift = ivec2(int(tap % 3u), int(tap / 3u)) - 1;
+        for (uint k = 0u; k < channels; k += 16u)
+        {
+            uint at = (weights.x + (tap * channels + k + lane / 4u) * layer.w + outCol) / 2u;
+            kernels[lane] = vec4(unpackHalf2x16(model[at]), unpackHalf2x16(model[at + 1u]));
+            for (uint i = lane; i < 128u; i += 64u)
+            {
+                uint pixel = block + i / 4u;
+                ivec2 p = ivec2(int(pixel) % size.x, int(pixel) / size.x);
+                features[i] = Feature(p + shift, size, k + (i % 4u) * 4u);
+            }
+            barrier();
+            for (uint i = 0u; i < 4u; ++i)
+            {
+                vec4 x = features[(lane / 4u) * 4u + i];
+                vec4 y = features[64u + (lane / 4u) * 4u + i];
+                for (uint j = 0u; j < 4u; ++j)
+                {
+                    vec4 w = kernels[(4u * i + j) * 4u + lane % 4u];
+                    a += x[j] * w;
+                    b += y[j] * w;
+                }
+            }
+            barrier();
+        }
+    }
+    uint pixel = block + lane / 4u;
+    if (pixel < pixels)
+        WriteFour((pixel * layer.w + outCol) / 2u, layer.w == 16u ? a : max(a, vec4(0.0)));
+    if (pixel + 16u < pixels)
+        WriteFour(((pixel + 16u) * layer.w + outCol) / 2u, layer.w == 16u ? b : max(b, vec4(0.0)));
+}
+
+const float norm = 0.192653254 * log(65504.0 + 0.00626026094) + 0.998620152;
+
+float Encode(float v)
+{
+    float y = clamp(v, 0.0, 59873.1417);
+    if (y <= 1.5794576e-6)
+        return 1412.83765 * y / norm;
+    if (y <= 0.0322087631)
+        return (1.64593172 * pow(y, 0.431384981) - 0.00294139609) / norm;
+    return (0.192653254 * log(y + 0.00626026094) + 0.998620152) / norm;
+}
+
+float Decode(float v)
+{
+    float x = clamp(v, 0.0, 1.0) * norm;
+    if (x <= 0.00223151711)
+        return x / 1412.83765;
+    if (x <= 0.370974749)
+        return pow((x + 0.00294139609) / 1.64593172, 1.0 / 0.431384981);
+    return exp((x - 0.998620152) / 0.192653254) - 0.00626026094;
+}
+
+vec3 Radiance(uint p)
+{
+    return max(vec3(0.0), signal[2u*p].rgb * guide[3u*p+1u].rgb +
+                          signal[2u*p+1u].rgb * guide[3u*p+2u].rgb);
+}
+
+vec3 Reflectance(uint p)
+{
+    return max(vec3(0.04), guide[3u*p+1u].rgb + guide[3u*p+2u].rgb);
+}
+
+vec3 Prediction(uint p)
+{
+    uint padded = (p / image.x) * image.z + p % image.x;
+    vec3 encoded = ReadFour(padded * 8u, false).rgb;
+    float exposure = uintBitsToFloat(second[0]);
+    vec3 result = vec3(Decode(encoded.x), Decode(encoded.y), Decode(encoded.z)) * Reflectance(p) / exposure;
+    return any(isnan(result)) || any(isinf(result)) ? Radiance(p) : result;
+}
+
+void Pack(uint padded)
+{
+    uint x = padded % image.z;
+    uint y = padded / image.z;
+    uint p = min(y, image.y - 1u) * image.x + min(x, image.x - 1u);
+    uint at = padded * 16u;
+    vec3 noisy = Radiance(p) * uintBitsToFloat(first[0]) / Reflectance(p);
+    vec3 albedo = clamp(guide[3u*p+1u].rgb, 0.0, 1.0);
+    vec3 spec = clamp(guide[3u*p+2u].rgb, 0.0, 1.0);
+    vec3 normal = guide[3u*p].xyz * 0.5 + 0.5;
+    WriteFour(at, vec4(Encode(noisy.r), Encode(noisy.g), Encode(noisy.b), albedo.r));
+    WriteFour(at+2u, vec4(albedo.gb, spec.rg));
+    WriteFour(at+4u, vec4(spec.b, normal));
+    // net8rq is blind to history. Lucia reprojects the two lobes before packing.
+    for (uint j = 6u; j < 16u; ++j)
+        dst[at+j] = 0u;
+}
+
+void Reduce(bool finalSum, bool estimate)
+{
+    uint lane = gl_LocalInvocationIndex;
+    vec4 a = vec4(0.0);
+    vec4 b = vec4(0.0);
+    uint n = finalSum ? extra.y : image.x * image.y;
+    for (uint i = gl_GlobalInvocationID.x; i < n; i += gl_NumWorkGroups.x * 64u)
+    {
+        if (finalSum)
+        {
+            for (uint j = 0u; j < 4u; ++j)
+            {
+                a[j] += uintBitsToFloat(first[8u*i+j]);
+                b[j] += uintBitsToFloat(first[8u*i+j+4u]);
+            }
+        }
+        else if (guide[3u*i].w > 0.0)
+        {
+            a += vec4(Radiance(i), 1.0);
+            if (estimate)
+                b.rgb += Prediction(i);
+        }
+    }
+    features[lane] = a;
+    features[lane+64u] = b;
+    barrier();
+    for (uint stepSize = 32u; stepSize > 0u; stepSize /= 2u)
+    {
+        if (lane < stepSize)
+        {
+            features[lane] += features[lane+stepSize];
+            features[lane+64u] += features[lane+64u+stepSize];
+        }
+        barrier();
+    }
+    if (lane != 0u)
+        return;
+    a = features[0];
+    b = features[64];
+    if (finalSum)
+    {
+        float exposure = 0.54 * max(a.w, 1.0) / max(1e-6, a.r + a.g + a.b);
+        dst[0] = floatBitsToUint(exposure);
+        for (uint j = 0u; j < 3u; ++j)
+            dst[1u+j] = floatBitsToUint(b[j] > 1e-8 ? a[j] / b[j] : -1.0);
+    }
+    else
+    {
+        for (uint j = 0u; j < 4u; ++j)
+        {
+            dst[8u*gl_WorkGroupID.x+j] = floatBitsToUint(a[j]);
+            dst[8u*gl_WorkGroupID.x+j+4u] = floatBitsToUint(b[j]);
+        }
+    }
+}
+
+void Finish(uint p)
+{
+    vec3 predicted = Prediction(p);
+    vec3 original = Radiance(p);
+    vec3 light;
+    for (uint j = 0u; j < 3u; ++j)
+    {
+        float gain = uintBitsToFloat(second[j+1u]);
+        light[j] = gain >= 0.0 ? predicted[j] * gain : original[j];
+    }
+    vec3 corrected = light / Reflectance(p);
+    for (uint j = 0u; j < 8u; ++j)
+        dst[8u*p+j] = floatBitsToUint(j % 4u == 3u ? 0.0 : corrected[min(2u, j % 4u)]);
+}
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (layer.x == 0u)
+        Convolve();
+    else if (layer.x <= 4u)
+        Reduce((layer.x & 1u) == 0u, layer.x > 2u);
+    else if (layer.x == 5u && i < image.z * image.w)
+        Pack(i);
+    else if (layer.x == 6u && i < image.x * image.y)
+        Finish(i);
+}
