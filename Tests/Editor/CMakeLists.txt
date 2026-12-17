@@ -2121,6 +2121,10 @@ ge_stage_test_asset(PerformanceBudgetTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
 	"Assets/UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css"
 )
+ge_stage_test_asset(PerformanceBudgetTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml"
+	"Assets/UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml"
+)
 add_test(NAME PerformanceBudgetTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:PerformanceBudgetTests>

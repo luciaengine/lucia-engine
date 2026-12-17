@@ -1,10 +1,18 @@
 #include "Assets/AssetManager.h"
 #include "Assets/EditorAssetRegistrations.h"
+#include "Components/Name.h"
+#include "Components/Rendering/Camera.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
 #include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
 #include "Editor/Registries/EditorAssistantBridge.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "PerformanceBudget/PerformanceBudgetModel.h"
 #include "PerformanceBudget/PerformanceBudgetPanel.h"
+#include "PerformanceBudget/PerformanceBudgetSampler.h"
 #include "PerformanceBudget/PerformanceBudgetState.h"
 #include "PerformanceBudget/ScenePerformanceBudgetWidget.h"
 #include "StagedTestPaths.h"
@@ -19,6 +27,7 @@
 #include "UI/Controls/TextArea.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/UIElement.h"
+#include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 #include "UI/UiDispatcher.h"
 
@@ -100,6 +109,9 @@ protected:
         std::filesystem::copy_file(
             editorSourceAssets / "UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css",
             editorRoot / "UI/controls/PerformanceBudget/ScenePerformanceBudgetWidget.css");
+        std::filesystem::copy_file(
+            editorSourceAssets / "UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml",
+            editorRoot / "UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml");
         std::filesystem::copy_file(
             editorSourceAssets / "UI/panels/PerformanceBudget/PerformanceBudgetPanel.uxml",
             editorRoot / "UI/panels/PerformanceBudget/PerformanceBudgetPanel.uxml");
@@ -256,12 +268,19 @@ TEST_F(PerformanceBudgetUiTests, ToolbarWidgetControlsPlatformSliderBarAndWarnin
     ASSERT_NE(likelihoodLabel, nullptr);
     ASSERT_NE(warningBtn, nullptr);
 
-    // Initially no platform selected: likelihood bar and warning icon are hidden.
-    EXPECT_TRUE(estimateGroup->HasClass("hidden"));
+    // Default platform is Steam Deck: progress bar appears, warning stays hidden on light scene.
+    EXPECT_EQ(PerformanceBudgetState::Get().GetPlatform(), TargetPlatform::SteamDeck);
+    EXPECT_EQ(dropdown->GetSelectedValue(), "steam_deck");
+    EXPECT_FALSE(estimateGroup->HasClass("hidden"));
     EXPECT_TRUE(warningBtn->HasClass("hidden"));
     EXPECT_EQ(fpsLabel->GetText(), "60 fps");
+    EXPECT_GT(likelihoodBar->GetValue(), 80.0f);
 
-    // Select Steam Deck with light scene: progress bar appears, warning stays hidden.
+    // Selecting No Target hides likelihood bar and warning icon; Steam Deck restores them.
+    dropdown->SetSelectedValue("none");
+    EXPECT_TRUE(estimateGroup->HasClass("hidden"));
+    EXPECT_TRUE(warningBtn->HasClass("hidden"));
+
     dropdown->SetSelectedValue("steam_deck");
     EXPECT_FALSE(estimateGroup->HasClass("hidden"));
     EXPECT_TRUE(warningBtn->HasClass("hidden"));
@@ -551,6 +570,473 @@ TEST_F(PerformanceBudgetUiTests, OverviewPanelResolutionDropdownUpdatesBudgetEst
     EXPECT_EQ(PerformanceBudgetState::Get().GetResolution(), TargetResolution::P2160);
     EXPECT_GT(PerformanceBudgetState::Get().GetReport().EstimatedFrameMs, initialEstimateMs);
     EXPECT_NE(timingSummary->GetText().find("3840x2160"), std::string::npos);
+}
+
+TEST(PerformanceBudgetModelTests, NewPlatformPresetsRoundTripAndWarnOnDdgi)
+{
+    const TargetPlatform newPlatforms[] = {
+        TargetPlatform::IOS,
+        TargetPlatform::Android,
+        TargetPlatform::Web,
+        TargetPlatform::AppleSilicon,
+        TargetPlatform::DesktopMid,
+    };
+    for (TargetPlatform platform : newPlatforms)
+    {
+        const PlatformProfile* profile = FindPlatformProfile(platform);
+        ASSERT_NE(profile, nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(platform)), platform);
+    }
+
+    const PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    const PerformanceBudgetReport machine =
+        EvaluatePerformanceBudget(TargetPlatform::SteamMachine, 60, heavy);
+    const PerformanceBudgetReport apple =
+        EvaluatePerformanceBudget(TargetPlatform::AppleSilicon, 60, heavy);
+    const PerformanceBudgetReport ios =
+        EvaluatePerformanceBudget(TargetPlatform::IOS, 60, heavy);
+    const PerformanceBudgetReport android =
+        EvaluatePerformanceBudget(TargetPlatform::Android, 60, heavy);
+    const PerformanceBudgetReport web =
+        EvaluatePerformanceBudget(TargetPlatform::Web, 60, heavy);
+
+    EXPECT_LT(machine.EstimatedFrameMs, apple.EstimatedFrameMs);
+    EXPECT_LT(apple.EstimatedFrameMs, ios.EstimatedFrameMs);
+    EXPECT_LT(ios.EstimatedFrameMs, android.EstimatedFrameMs);
+    EXPECT_LT(android.EstimatedFrameMs, web.EstimatedFrameMs);
+
+    EXPECT_TRUE(machine.UnsupportedFeatures.empty());
+    bool foundDdgiOnIos = false;
+    for (const UnsupportedFeatureWarning& w : ios.UnsupportedFeatures)
+    {
+        if (w.FeatureName.find("DDGI") != std::string::npos)
+            foundDdgiOnIos = true;
+    }
+    EXPECT_TRUE(foundDdgiOnIos);
+}
+
+TEST(PerformanceBudgetModelTests, UpscalingScalesInternalResolutionAndCutsFrameTime)
+{
+    const PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    const PerformanceBudgetReport native1440 = EvaluatePerformanceBudget(
+        TargetPlatform::Android, 60, heavy, TargetResolution::P1440, TargetUpscaling::Native);
+    const PerformanceBudgetReport perf1440 = EvaluatePerformanceBudget(
+        TargetPlatform::Android, 60, heavy, TargetResolution::P1440, TargetUpscaling::Performance);
+
+    EXPECT_EQ(perf1440.ResolutionWidth, 2560u);
+    EXPECT_EQ(perf1440.ResolutionHeight, 1440u);
+    EXPECT_EQ(perf1440.InternalWidth, 1280u);
+    EXPECT_EQ(perf1440.InternalHeight, 720u);
+    EXPECT_NEAR(perf1440.RenderScale, 0.50f, 0.01f);
+    EXPECT_LT(perf1440.EstimatedFrameMs, native1440.EstimatedFrameMs);
+
+    const std::string prompt = BuildPerformanceFixPrompt(perf1440, heavy);
+    EXPECT_NE(prompt.find("1280x720 internal"), std::string::npos);
+}
+
+TEST(PerformanceBudgetModelTests, LiveGpuPassTimingsBlendAndScaleByTarget)
+{
+    PerformanceBudgetSample sample = MakeHeavySceneSample();
+    const PerformanceBudgetReport staticIos =
+        EvaluatePerformanceBudget(TargetPlatform::IOS, 60, sample);
+    EXPECT_FALSE(staticIos.UsedLiveGpuTimings);
+
+    sample.LiveGpu.HasValidTimings = true;
+    sample.LiveGpu.TotalGpuMs = 18.0f;
+    sample.LiveGpu.GeometryMs = 6.0f;
+    sample.LiveGpu.ShadowsLightingMs = 7.0f;
+    sample.LiveGpu.DrawPassesMs = 3.0f;
+    sample.LiveGpu.PostReflectionsMs = 2.0f;
+
+    const PerformanceBudgetReport blendedIos =
+        EvaluatePerformanceBudget(TargetPlatform::IOS, 60, sample);
+    const PerformanceBudgetReport blendedMachine =
+        EvaluatePerformanceBudget(TargetPlatform::SteamMachine, 60, sample);
+
+    EXPECT_TRUE(blendedIos.UsedLiveGpuTimings);
+    EXPECT_TRUE(blendedMachine.UsedLiveGpuTimings);
+    EXPECT_NE(blendedIos.EstimatedFrameMs, staticIos.EstimatedFrameMs);
+    EXPECT_GT(blendedIos.EstimatedFrameMs, blendedMachine.EstimatedFrameMs);
+}
+
+TEST_F(PerformanceBudgetUiTests, OverviewPanelUpscalingClickableRowsAndOneClickFix)
+{
+    ECS::EntityHandle selectedEntity{};
+    ECS::EntityHandle editedEntity{};
+    std::string editedLabel;
+
+    PerformanceBudgetHostServices services;
+    services.SelectEntity = [&selectedEntity](ECS::EntityHandle entity) { selectedEntity = entity; };
+    services.CommitEntityEdit = [&editedEntity, &editedLabel](ECS::EntityHandle entity,
+                                                              const std::string& label,
+                                                              const std::function<bool(ECS::World&)>&) -> bool {
+        editedEntity = entity;
+        editedLabel = label;
+        return true;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+
+    PerformanceBudgetSample sample = MakeHeavySceneSample();
+    sample.UsesRayTracedShadows = true;
+    sample.RayTracedShadowsEntity = ECS::EntityHandle{77, 1};
+    sample.TopHeavyMeshes[0].Entity = ECS::EntityHandle{42, 1};
+    sample.LiveGpu.HasValidTimings = true;
+    sample.LiveGpu.TotalGpuMs = 12.5f;
+
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::IOS);
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+    PerformanceBudgetState::Get().SetSampleForTesting(sample);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+    manager.SetRoot(std::move(panelOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    Dropdown* upscalingDropdown = nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        upscalingDropdown = dynamic_cast<Dropdown*>(panel->FindById("PerfBudgetUpscalingDropdown"_sid));
+        if (upscalingDropdown)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_NE(upscalingDropdown, nullptr);
+
+    auto* disclaimer = dynamic_cast<Label*>(panel->FindById("PerfBudgetDisclaimer"_sid));
+    ASSERT_NE(disclaimer, nullptr);
+    EXPECT_NE(disclaimer->GetText().find("live GPU pass timings"), std::string::npos);
+
+    upscalingDropdown->SetSelectedIndex(4);
+    EXPECT_EQ(PerformanceBudgetState::Get().GetUpscaling(), TargetUpscaling::Performance);
+    auto* timingSummary = dynamic_cast<Label*>(panel->FindById("PerfBudgetTimingSummary"_sid));
+    ASSERT_NE(timingSummary, nullptr);
+    EXPECT_NE(timingSummary->GetText().find("->"), std::string::npos);
+
+    std::vector<UIElement*> heavyRows;
+    CollectByClass(*panel, "perf-budget-heavy-row", heavyRows);
+    ASSERT_FALSE(heavyRows.empty());
+    EXPECT_TRUE(heavyRows[0]->HasClass("perf-budget-clickable-row"));
+    UIEvent downEvent;
+    downEvent.Id = kEventMouseDown;
+    heavyRows[0]->DispatchEvent(downEvent);
+    EXPECT_EQ(selectedEntity, (ECS::EntityHandle{42, 1}));
+
+    std::vector<UIElement*> warningCards;
+    CollectByClass(*panel, "perf-budget-unsupported-card", warningCards);
+    ASSERT_GE(warningCards.size(), 2u);
+    warningCards[0]->DispatchEvent(downEvent);
+    EXPECT_EQ(selectedEntity, (ECS::EntityHandle{77, 1}));
+
+    auto* fixBtn = dynamic_cast<Button*>(warningCards[0]->FindById("PerfBudgetWarningFixBtn"_sid));
+    ASSERT_NE(fixBtn, nullptr);
+    EXPECT_FALSE(fixBtn->HasClass("hidden"));
+    fixBtn->TriggerClick();
+
+    EXPECT_EQ(editedEntity, (ECS::EntityHandle{77, 1}));
+    EXPECT_FALSE(editedLabel.empty());
+    EXPECT_FALSE(PerformanceBudgetState::Get().GetSample().UsesRayTracedShadows);
+
+    auto* feedback = dynamic_cast<Label*>(panel->FindById("PerfBudgetActionFeedback"_sid));
+    ASSERT_NE(feedback, nullptr);
+    EXPECT_FALSE(feedback->HasClass("hidden"));
+    EXPECT_NE(feedback->GetText().find("Undo supported"), std::string::npos);
+}
+
+TEST(PerformanceBudgetModelTests, GameViewScopeAppliesCameraRenderScaleStereoAndPrompt)
+{
+    EXPECT_EQ(ParseBudgetScopeId(BudgetScopeId(BudgetScope::WholeScene)), BudgetScope::WholeScene);
+    EXPECT_EQ(ParseBudgetScopeId(BudgetScopeId(BudgetScope::GameView)), BudgetScope::GameView);
+
+    PerformanceBudgetSample sample = MakeHeavySceneSample();
+    sample.Scope = BudgetScope::GameView;
+    sample.HasActiveGameCamera = true;
+    sample.GameCameraName = "MainGameCam";
+    sample.GameCameraRenderScale = 0.5f;
+    sample.GameCameraStereo = false;
+    sample.LiveGpu.HasValidTimings = true;
+    sample.LiveGpu.FilteredToGameView = true;
+    sample.LiveGpu.TotalGpuMs = 9.0f;
+
+    const PerformanceBudgetReport fullCam = EvaluatePerformanceBudget(
+        TargetPlatform::SteamDeck, 60, sample, TargetResolution::P1080, TargetUpscaling::Native, BudgetScope::GameView);
+    sample.GameCameraRenderScale = 1.0f;
+    const PerformanceBudgetReport unscaledCam = EvaluatePerformanceBudget(
+        TargetPlatform::SteamDeck, 60, sample, TargetResolution::P1080, TargetUpscaling::Native, BudgetScope::GameView);
+
+    EXPECT_TRUE(fullCam.UsedGameCamera);
+    EXPECT_TRUE(fullCam.UsedGameViewGpuTimings);
+    EXPECT_EQ(fullCam.GameCameraName, "MainGameCam");
+    EXPECT_EQ(fullCam.InternalWidth, 960u);
+    EXPECT_EQ(fullCam.InternalHeight, 540u);
+    EXPECT_LT(fullCam.EstimatedFrameMs, unscaledCam.EstimatedFrameMs);
+
+    sample.GameCameraStereo = true;
+    const PerformanceBudgetReport stereoCam = EvaluatePerformanceBudget(
+        TargetPlatform::SteamDeck, 60, sample, TargetResolution::P1080, TargetUpscaling::Native, BudgetScope::GameView);
+    EXPECT_GT(stereoCam.EstimatedFrameMs, unscaledCam.EstimatedFrameMs);
+
+    const std::string prompt = BuildPerformanceFixPrompt(stereoCam, sample);
+    EXPECT_NE(prompt.find("MainGameCam"), std::string::npos);
+    EXPECT_NE(prompt.find("stereo"), std::string::npos);
+}
+
+TEST_F(PerformanceBudgetUiTests, GameViewSamplerFiltersByCameraLayersAndMsaaOverride)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    ASSERT_NE(world, nullptr);
+
+    ECS::Entity cam = world->Create();
+    Components::Camera cameraParams;
+    cameraParams.VisibleLayers = Rendering::RenderLayerMask::FromLayer(0);
+    cameraParams.AntiAliasing = 2u; // MSAA
+    cameraParams.MSAASamples = 8u;
+    cam.Set(Components::Transform{});
+    cam.Set(Components::WorldTransform{});
+    cam.Set(cameraParams);
+    cam.Set(Components::MakeName("PlayerCamera"));
+
+    ECS::Entity visibleMesh = world->Create();
+    Components::MeshRenderer meshLayer0;
+    meshLayer0.RenderLayers = Rendering::RenderLayerMask::FromLayer(0);
+    visibleMesh.Set(meshLayer0);
+
+    ECS::Entity editorOnlyMesh = world->Create();
+    Components::MeshRenderer meshLayer2;
+    meshLayer2.RenderLayers = Rendering::RenderLayerMask::FromLayer(2);
+    editorOnlyMesh.Set(meshLayer2);
+
+    world->ProcessCommands();
+
+    const PerformanceBudgetSample wholeSample =
+        PerformanceBudgetSampler::CaptureLiveSample(BudgetScope::WholeScene);
+    const PerformanceBudgetSample gameSample =
+        PerformanceBudgetSampler::CaptureLiveSample(BudgetScope::GameView);
+
+    EXPECT_EQ(wholeSample.MeshRendererCount, 2u);
+    EXPECT_TRUE(gameSample.HasActiveGameCamera);
+    EXPECT_EQ(gameSample.GameCameraName, "PlayerCamera");
+    EXPECT_EQ(gameSample.MeshRendererCount, 1u);
+    EXPECT_EQ(gameSample.ProjectMsaaSamples, 8);
+}
+
+TEST_F(PerformanceBudgetUiTests, OverviewPanelSourceDropdownSwitchesToGameViewAndUpdatesDisclaimer)
+{
+    BudgetScope requestedScope = BudgetScope::WholeScene;
+    PerformanceBudgetHostServices services;
+    services.ReadLiveGpuPassTimings = [&requestedScope](BudgetScope scope, LiveGpuPassTimings& outTimings) {
+        requestedScope = scope;
+        if (scope == BudgetScope::GameView)
+        {
+            outTimings.HasValidTimings = true;
+            outTimings.FilteredToGameView = true;
+            outTimings.TotalGpuMs = 7.25f;
+        }
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    ASSERT_NE(world, nullptr);
+    ECS::Entity cam = world->Create();
+    cam.Set(Components::Transform{});
+    cam.Set(Components::WorldTransform{});
+    cam.Set(Components::Camera{});
+    cam.Set(Components::MakeName("GameplayCam"));
+    world->ProcessCommands();
+
+    PerformanceBudgetState::Get().SetPlatform(TargetPlatform::IOS);
+    PerformanceBudgetState::Get().CommitTargetFps(60);
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto panelOwned = std::make_unique<PerformanceBudgetPanel>();
+    PerformanceBudgetPanel* panel = panelOwned.get();
+    manager.SetRoot(std::move(panelOwned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 480.0f, 700.0f);
+    panel->OnPostLayout();
+
+    Dropdown* scopeDropdown = nullptr;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        manager.GetDispatcher()->Drain();
+        scopeDropdown = dynamic_cast<Dropdown*>(panel->FindById("PerfBudgetScopeDropdown"_sid));
+        if (scopeDropdown)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_NE(scopeDropdown, nullptr);
+
+    scopeDropdown->SetSelectedIndex(1);
+    EXPECT_EQ(requestedScope, BudgetScope::GameView);
+    EXPECT_EQ(PerformanceBudgetState::Get().GetScope(), BudgetScope::GameView);
+    EXPECT_TRUE(PerformanceBudgetState::Get().GetReport().UsedGameViewGpuTimings);
+
+    auto* disclaimer = dynamic_cast<Label*>(panel->FindById("PerfBudgetDisclaimer"_sid));
+    ASSERT_NE(disclaimer, nullptr);
+    EXPECT_NE(disclaimer->GetText().find("Game View camera 'GameplayCam'"), std::string::npos);
+}
+
+TEST(PerformanceBudgetModelTests, IphoneGenerationsOrderMonotonicallyAndRoundTrip)
+{
+    const TargetPlatform iphones[] = {
+        TargetPlatform::IOS_iPhone18Pro,
+        TargetPlatform::IOS_iPhone17Pro,
+        TargetPlatform::IOS_iPhone16Pro,
+        TargetPlatform::IOS,
+        TargetPlatform::IOS_iPhone14,
+        TargetPlatform::IOS_iPhone13,
+        TargetPlatform::IOS_iPhone12,
+    };
+
+    const PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    float previousFrameMs = 0.0f;
+    for (TargetPlatform iphone : iphones)
+    {
+        const PlatformProfile* profile = FindPlatformProfile(iphone);
+        ASSERT_NE(profile, nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(iphone)), iphone);
+        const PerformanceBudgetReport report =
+            EvaluatePerformanceBudget(iphone, 60, heavy);
+        EXPECT_GT(report.EstimatedFrameMs, previousFrameMs);
+        previousFrameMs = report.EstimatedFrameMs;
+        EXPECT_FALSE(report.UnsupportedFeatures.empty());
+    }
+}
+
+TEST_F(PerformanceBudgetUiTests, ToolbarOpenPanelButtonAndPlatformSubmenuServiceWork)
+{
+    std::string openedPanelId;
+    EditorPanelRegistry::Get().SetPanelOpener(
+        [&openedPanelId](const std::string& panelId) { openedPanelId = panelId; });
+
+    bool menuRequested = false;
+    PerformanceBudgetHostServices services;
+    services.ShowPlatformMenu = [&menuRequested](int,
+                                                 int,
+                                                 TargetPlatform,
+                                                 const std::function<void(TargetPlatform)>& onSelected) -> bool {
+        menuRequested = true;
+        if (onSelected)
+            onSelected(TargetPlatform::IOS_iPhone16Pro);
+        return true;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+
+    AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
+    UIManager manager{nullptr, &assets};
+    auto widgetOwned = std::make_unique<ScenePerformanceBudgetWidget>();
+    ScenePerformanceBudgetWidget* widget = widgetOwned.get();
+    manager.SetRoot(std::move(widgetOwned));
+
+    auto* openPanelBtn = dynamic_cast<Button*>(widget->FindById("PerfBudgetOpenPanelBtn"_sid));
+    ASSERT_NE(openPanelBtn, nullptr);
+    EXPECT_FALSE(openPanelBtn->HasClass("hidden"));
+    openPanelBtn->TriggerClick();
+    EXPECT_EQ(openedPanelId, kPerformanceBudgetPanelId);
+
+    auto* dropdown = dynamic_cast<Dropdown*>(widget->FindById("PerfBudgetPlatformDropdown"_sid));
+    ASSERT_NE(dropdown, nullptr);
+    dropdown->OpenMenuNative();
+    EXPECT_TRUE(menuRequested);
+    EXPECT_EQ(PerformanceBudgetState::Get().GetPlatform(), TargetPlatform::IOS_iPhone16Pro);
+    EXPECT_EQ(dropdown->GetSelectedValue(), "ios_iphone_16_pro");
+
+    services = {};
+    services.ShowPlatformMenu = [](int,
+                                 int,
+                                 TargetPlatform,
+                                 const std::function<void(TargetPlatform)>& onSelected) -> bool {
+        if (onSelected)
+            onSelected(TargetPlatform::AppleSilicon_M4);
+        return true;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+    dropdown->OpenMenuNative();
+    EXPECT_EQ(PerformanceBudgetState::Get().GetPlatform(), TargetPlatform::AppleSilicon_M4);
+    EXPECT_EQ(dropdown->GetSelectedValue(), "apple_silicon_m4");
+
+    services = {};
+    services.ShowPlatformMenu = [](int,
+                                 int,
+                                 TargetPlatform,
+                                 const std::function<void(TargetPlatform)>& onSelected) -> bool {
+        if (onSelected)
+            onSelected(TargetPlatform::Android_AynThor);
+        return true;
+    };
+    PerformanceBudgetState::Get().SetHostServices(std::move(services));
+    dropdown->OpenMenuNative();
+    EXPECT_EQ(PerformanceBudgetState::Get().GetPlatform(), TargetPlatform::Android_AynThor);
+    EXPECT_EQ(dropdown->GetSelectedValue(), "android_ayn_thor");
+}
+
+TEST(PerformanceBudgetModelTests, AndroidDevicesAndHandheldsOrderMonotonicallyAndRoundTrip)
+{
+    const TargetPlatform androids[] = {
+        TargetPlatform::Android_AynOdin3,
+        TargetPlatform::Android_GalaxyS25Ultra,
+        TargetPlatform::Android_GalaxyS24Ultra,
+        TargetPlatform::Android_AynOdin2,
+        TargetPlatform::Android_AynThor,
+        TargetPlatform::Android,
+        TargetPlatform::Android_Pixel9Pro,
+        TargetPlatform::Android_Pixel8,
+        TargetPlatform::Android_GalaxyA55,
+    };
+
+    const PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    float previousFrameMs = 0.0f;
+    for (TargetPlatform device : androids)
+    {
+        const PlatformProfile* profile = FindPlatformProfile(device);
+        ASSERT_NE(profile, nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(device)), device);
+        const PerformanceBudgetReport report =
+            EvaluatePerformanceBudget(device, 60, heavy);
+        EXPECT_GT(report.EstimatedFrameMs, previousFrameMs);
+        previousFrameMs = report.EstimatedFrameMs;
+        EXPECT_FALSE(report.UnsupportedFeatures.empty());
+    }
+}
+
+TEST(PerformanceBudgetModelTests, AppleSiliconGenerationsOrderMonotonicallyAndRayTracingSplit)
+{
+    const TargetPlatform macs[] = {
+        TargetPlatform::AppleSilicon_M5,
+        TargetPlatform::AppleSilicon_M4,
+        TargetPlatform::AppleSilicon,
+        TargetPlatform::AppleSilicon_M2,
+        TargetPlatform::AppleSilicon_M1,
+    };
+
+    PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    heavy.UsesRayTracedShadows = true;
+    float previousFrameMs = 0.0f;
+    for (TargetPlatform mac : macs)
+    {
+        const PlatformProfile* profile = FindPlatformProfile(mac);
+        ASSERT_NE(profile, nullptr);
+        EXPECT_EQ(ParsePlatformId(PlatformId(mac)), mac);
+        const PerformanceBudgetReport report =
+            EvaluatePerformanceBudget(mac, 60, heavy);
+        EXPECT_GT(report.EstimatedFrameMs, previousFrameMs);
+        previousFrameMs = report.EstimatedFrameMs;
+
+        bool hasRtShadowWarning = false;
+        for (const UnsupportedFeatureWarning& w : report.UnsupportedFeatures)
+        {
+            if (w.FeatureName.find("Ray-Traced Directional Shadows") != std::string::npos)
+                hasRtShadowWarning = true;
+        }
+        const bool expectRtWarning =
+            (mac == TargetPlatform::AppleSilicon_M1 || mac == TargetPlatform::AppleSilicon_M2);
+        EXPECT_EQ(hasRtShadowWarning, expectRtWarning);
+    }
 }
 
 } // namespace GameEngine::Editor

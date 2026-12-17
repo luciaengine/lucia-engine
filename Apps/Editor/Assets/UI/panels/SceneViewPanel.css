@@ -622,6 +622,16 @@ button.camera-settings-icon,
 	background-position: center;
 }
 
+.sceneview-toolbar .button.icon-button.perf-budget-toggle-warning {
+	background-color: var(--ui_color_warning_background);
+	background-image-tint: var(--ui_color_warning_badge);
+}
+
+.sceneview-toolbar .button.icon-button.perf-budget-toggle-warning:hover {
+	background-color: var(--ui_color_warning_background);
+	background-image-tint: var(--ui_color_warning_badge_hover);
+}
+
 /* Perspective / Orthographic projection toggle */
 .projection-icon,
 button.projection-icon,

@@ -7,6 +7,7 @@
 #include "PerformanceBudget/PerformanceBudgetState.h"
 #include "Platform/Clipboard.h"
 #include "Types/StringId.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
@@ -67,6 +68,29 @@ int DropdownIndexForResolution(TargetResolution resolution)
     }
 }
 
+int DropdownIndexForUpscaling(TargetUpscaling upscaling)
+{
+    switch (upscaling)
+    {
+    case TargetUpscaling::UltraQuality:
+        return 1;
+    case TargetUpscaling::Quality:
+        return 2;
+    case TargetUpscaling::Balanced:
+        return 3;
+    case TargetUpscaling::Performance:
+        return 4;
+    case TargetUpscaling::Native:
+    default:
+        return 0;
+    }
+}
+
+int DropdownIndexForScope(BudgetScope scope)
+{
+    return scope == BudgetScope::GameView ? 1 : 0;
+}
+
 void ApplyBannerState(UIElement* banner, UIElement* icon, const PerformanceBudgetReport& report)
 {
     if (banner)
@@ -113,14 +137,27 @@ void ApplyBannerState(UIElement* banner, UIElement* icon, const PerformanceBudge
 std::string ComputeContentSignature(const PerformanceBudgetReport& report,
                                     const PerformanceBudgetSample& sample)
 {
-    std::string sig = std::format("{}:{}:{}x{}:{:.2f}:",
+    std::string sig = std::format("{}:{}:{}:{}:{}:{}x{}:{}:{}:{:.2f}:",
                                   static_cast<int>(report.Platform),
+                                  static_cast<int>(report.Scope),
+                                  report.UsedGameCamera ? 1 : 0,
+                                  report.UsedGameViewGpuTimings ? 1 : 0,
                                   report.TargetFps,
                                   report.ResolutionWidth,
                                   report.ResolutionHeight,
+                                  static_cast<int>(report.Upscaling),
+                                  report.UsedLiveGpuTimings ? 1 : 0,
                                   report.EstimatedFrameMs);
+    sig += report.GameCameraName + ';';
     for (const UnsupportedFeatureWarning& warning : report.UnsupportedFeatures)
-        sig += std::format("U:{}|{}|{};", warning.FeatureName, warning.Reason, warning.FixHint);
+    {
+        sig += std::format("U:{}|{}|{}|{}|{};",
+                           warning.FeatureName,
+                           warning.Reason,
+                           warning.FixHint,
+                           warning.Entity.Bits(),
+                           static_cast<int>(warning.FixKind));
+    }
     for (const CostCategoryBreakdown& cat : report.Categories)
     {
         sig += std::format("{}={:.2f}|{}|{};",
@@ -131,7 +168,11 @@ std::string ComputeContentSignature(const PerformanceBudgetReport& report,
     }
     for (const HeavyMeshEntry& mesh : sample.TopHeavyMeshes)
     {
-        sig += std::format("{}#{}:{};", mesh.Name, mesh.Triangles, mesh.HasLod ? 1 : 0);
+        sig += std::format("{}#{}:{}:{};",
+                           mesh.Name,
+                           mesh.Triangles,
+                           mesh.HasLod ? 1 : 0,
+                           mesh.Entity.Bits());
     }
     return sig;
 }
@@ -193,10 +234,13 @@ void PerformanceBudgetPanel::BindElements()
     m_StatusHeadline = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetStatusHeadline"_sid)));
     m_SummaryCard = MakeWeakRef(FindById("PerfBudgetSummaryCard"_sid));
     m_PlatformSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetPlatformSummary"_sid)));
+    m_ScopeDropdown = MakeWeakRef(dynamic_cast<Dropdown*>(FindById("PerfBudgetScopeDropdown"_sid)));
     m_ResolutionDropdown = MakeWeakRef(dynamic_cast<Dropdown*>(FindById("PerfBudgetResolutionDropdown"_sid)));
+    m_UpscalingDropdown = MakeWeakRef(dynamic_cast<Dropdown*>(FindById("PerfBudgetUpscalingDropdown"_sid)));
     m_TimingSummary = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetTimingSummary"_sid)));
     m_LikelihoodBar = MakeWeakRef(dynamic_cast<ProgressBar*>(FindById("PerfBudgetPanelLikelihoodBar"_sid)));
     m_LikelihoodValue = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetPanelLikelihoodValue"_sid)));
+    m_Disclaimer = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetDisclaimer"_sid)));
     m_Scroll = MakeWeakRef(dynamic_cast<ScrollView*>(FindById("PerfBudgetScroll"_sid)));
     m_PromptFoldout = MakeWeakRef(dynamic_cast<Foldout*>(FindById("PerfBudgetPromptFoldout"_sid)));
     m_PromptScroll = MakeWeakRef(dynamic_cast<ScrollView*>(FindById("PerfBudgetPromptScroll"_sid)));
@@ -223,6 +267,22 @@ void PerformanceBudgetPanel::BindElements()
     if (ProgressBar* bar = m_LikelihoodBar.Get())
         bar->SetMax(100.0f);
 
+    if (Dropdown* scopeDropdown = m_ScopeDropdown.Get())
+    {
+        if (scopeDropdown->GetInstanceId() != m_WiredScopeDropdownId)
+        {
+            m_WiredScopeDropdownId = scopeDropdown->GetInstanceId();
+            std::vector<Dropdown::Option> options;
+            options.push_back({"whole_scene", "Whole Scene"});
+            options.push_back({"game_view", "Game View"});
+            scopeDropdown->SetOptions(options, 0);
+            scopeDropdown->SetTooltip("Estimate across the entire scene or scoped to the active Game View camera and passes");
+            scopeDropdown->SetOnValueChanged([](const std::string& value) {
+                PerformanceBudgetState::Get().SetScope(ParseBudgetScopeId(value));
+            });
+        }
+    }
+
     if (Dropdown* resolutionDropdown = m_ResolutionDropdown.Get())
     {
         if (resolutionDropdown->GetInstanceId() != m_WiredResolutionDropdownId)
@@ -239,6 +299,25 @@ void PerformanceBudgetPanel::BindElements()
             resolutionDropdown->SetTooltip("Target render resolution for frame-budget estimation");
             resolutionDropdown->SetOnValueChanged([](const std::string& value) {
                 PerformanceBudgetState::Get().SetResolution(ParseResolutionId(value));
+            });
+        }
+    }
+
+    if (Dropdown* upscalingDropdown = m_UpscalingDropdown.Get())
+    {
+        if (upscalingDropdown->GetInstanceId() != m_WiredUpscalingDropdownId)
+        {
+            m_WiredUpscalingDropdownId = upscalingDropdown->GetInstanceId();
+            std::vector<Dropdown::Option> options;
+            options.push_back({"native", "Native (100%)"});
+            options.push_back({"ultra_quality", "Ultra Quality (77%)"});
+            options.push_back({"quality", "Quality (67%)"});
+            options.push_back({"balanced", "Balanced (59%)"});
+            options.push_back({"performance", "Performance (50%)"});
+            upscalingDropdown->SetOptions(options, 0);
+            upscalingDropdown->SetTooltip("Render scale / temporal upscaling factor");
+            upscalingDropdown->SetOnValueChanged([](const std::string& value) {
+                PerformanceBudgetState::Get().SetUpscaling(ParseUpscalingId(value));
             });
         }
     }
@@ -326,7 +405,7 @@ void PerformanceBudgetPanel::Refresh()
         if (TextArea* promptText = m_PromptText.Get())
             promptText->SetValueWithoutNotify({});
         if (Label* headline = m_StatusHeadline.Get())
-            headline->SetText("Toggle Performance Budget in the Scene View toolbar and select Steam Deck or Steam Machine.");
+            headline->SetText("Toggle Performance Budget in the Scene View toolbar and select a target platform.");
         return;
     }
 
@@ -334,12 +413,30 @@ void PerformanceBudgetPanel::Refresh()
     const std::string_view platformName = profile ? profile->DisplayName : std::string_view("Target");
     const std::string_view specs = profile ? profile->SpecsSummary : std::string_view("");
 
+    if (Dropdown* scopeDropdown = m_ScopeDropdown.Get())
+    {
+        if (!scopeDropdown->IsMenuOpen())
+        {
+            scopeDropdown->SetSelectedIndexWithoutNotify(
+                DropdownIndexForScope(report.Scope));
+        }
+    }
+
     if (Dropdown* resolutionDropdown = m_ResolutionDropdown.Get())
     {
         if (!resolutionDropdown->IsMenuOpen())
         {
             resolutionDropdown->SetSelectedIndexWithoutNotify(
                 DropdownIndexForResolution(report.RequestedResolution));
+        }
+    }
+
+    if (Dropdown* upscalingDropdown = m_UpscalingDropdown.Get())
+    {
+        if (!upscalingDropdown->IsMenuOpen())
+        {
+            upscalingDropdown->SetSelectedIndexWithoutNotify(
+                DropdownIndexForUpscaling(report.Upscaling));
         }
     }
 
@@ -382,13 +479,64 @@ void PerformanceBudgetPanel::Refresh()
 
     if (Label* timingLabel = m_TimingSummary.Get())
     {
-        timingLabel->SetText(std::format(
-            "Estimated: {:.2f} ms   |   Budget: {:.2f} ms ({} FPS @ {}x{})",
-            report.EstimatedFrameMs,
-            report.BudgetMs,
-            report.TargetFps,
-            report.ResolutionWidth,
-            report.ResolutionHeight));
+        if (report.RenderScale < 0.999f)
+        {
+            timingLabel->SetText(std::format(
+                "Estimated: {:.2f} ms   |   Budget: {:.2f} ms ({} FPS @ {}x{} -> {}x{})",
+                report.EstimatedFrameMs,
+                report.BudgetMs,
+                report.TargetFps,
+                report.ResolutionWidth,
+                report.ResolutionHeight,
+                report.InternalWidth,
+                report.InternalHeight));
+        }
+        else
+        {
+            timingLabel->SetText(std::format(
+                "Estimated: {:.2f} ms   |   Budget: {:.2f} ms ({} FPS @ {}x{})",
+                report.EstimatedFrameMs,
+                report.BudgetMs,
+                report.TargetFps,
+                report.ResolutionWidth,
+                report.ResolutionHeight));
+        }
+    }
+
+    if (Label* disclaimer = m_Disclaimer.Get())
+    {
+        if (report.Scope == BudgetScope::GameView)
+        {
+            if (report.UsedGameViewGpuTimings)
+            {
+                const std::string camLabel =
+                    report.GameCameraName.empty() ? std::string("Active Camera") : report.GameCameraName;
+                disclaimer->SetText(std::format(
+                    "Blended 50/50 from Game View camera '{}' ({:.2f} ms live Game View GPU).",
+                    camLabel,
+                    report.HostLiveGpuMs));
+            }
+            else if (report.UsedGameCamera)
+            {
+                disclaimer->SetText(std::format(
+                    "Game View estimate filtered to camera '{}' (open Game View tab for live GPU pass timings).",
+                    report.GameCameraName));
+            }
+            else
+            {
+                disclaimer->SetText("Game View scope: no active ECS Camera; using whole-scene estimate.");
+            }
+        }
+        else if (report.UsedLiveGpuTimings)
+        {
+            disclaimer->SetText(std::format(
+                "Blended 50/50 from whole-scene complexity estimates and scaled live GPU pass timings ({:.2f} ms host).",
+                report.HostLiveGpuMs));
+        }
+        else
+        {
+            disclaimer->SetText("Estimate based on whole-scene complexity and live engine metrics.");
+        }
     }
 
     if (ProgressBar* bar = m_LikelihoodBar.Get())
@@ -452,21 +600,48 @@ void PerformanceBudgetPanel::RebuildCostDrivers(const PerformanceBudgetReport& r
 
         for (const UnsupportedFeatureWarning& warning : report.UnsupportedFeatures)
         {
-            auto card = UI::Element<UIElement>()
-                .Class("perf-budget-unsupported-card")
-                .Children(
-                    UI::Element<Label>()
-                        .Class("perf-budget-unsupported-name")
-                        .Set(&Label::SetText, warning.FeatureName),
-                    UI::Element<Label>()
-                        .Class("perf-budget-unsupported-reason")
-                        .Set(&Label::SetText, warning.Reason),
-                    UI::Element<Label>()
-                        .Class("perf-budget-driver-tip")
-                        .Set(&Label::SetText, std::format("How to fix: {}", warning.FixHint)))
-                .Build();
-            if (card)
-                content.AddChild(std::move(card));
+            auto card = ControlLayoutLoader::Load(
+                "UI/controls/PerformanceBudget/PerformanceBudgetWarningCard.uxml", {});
+            if (!card)
+                continue;
+
+            if (auto* nameLabel = dynamic_cast<Label*>(card->FindById("PerfBudgetWarningName"_sid)))
+                nameLabel->SetText(warning.FeatureName);
+            if (auto* reasonLabel = dynamic_cast<Label*>(card->FindById("PerfBudgetWarningReason"_sid)))
+                reasonLabel->SetText(warning.Reason);
+            if (auto* hintLabel = dynamic_cast<Label*>(card->FindById("PerfBudgetWarningHint"_sid)))
+                hintLabel->SetText(std::format("How to fix: {}", warning.FixHint));
+
+            const bool canFix = warning.FixKind != UnsupportedFeatureFixKind::None &&
+                (warning.FixKind == UnsupportedFeatureFixKind::ClampProjectMsaa || warning.Entity.IsValid());
+            if (auto* fixBtn = dynamic_cast<Button*>(card->FindById("PerfBudgetWarningFixBtn"_sid)))
+            {
+                SetElementVisible(fixBtn, canFix);
+                if (canFix)
+                {
+                    fixBtn->SetTooltip("Apply supported fallback on the active scene or project settings");
+                    fixBtn->RegisterEventHandler(kEventMouseDown, [](UIEvent& e) { e.Stop(); });
+                    fixBtn->SetOnClick([this, warning](UIEvent& e) {
+                        e.Stop();
+                        std::string feedback;
+                        PerformanceBudgetState::Get().ApplyUnsupportedFeatureFix(warning, feedback);
+                        if (!feedback.empty())
+                            ShowFeedback(feedback);
+                    });
+                }
+            }
+
+            if (warning.Entity.IsValid())
+            {
+                card->AddClass("perf-budget-clickable-row");
+                card->SetTooltip("Click to select offending entity in Hierarchy");
+                const ECS::EntityHandle entity = warning.Entity;
+                card->RegisterEventHandler(kEventMouseDown, [entity](UIEvent&) {
+                    PerformanceBudgetState::Get().SelectEntity(entity);
+                });
+            }
+
+            content.AddChild(std::move(card));
         }
     }
 
@@ -536,7 +711,18 @@ void PerformanceBudgetPanel::RebuildCostDrivers(const PerformanceBudgetReport& r
                         .Set(&Label::SetText, statsText))
                 .Build();
             if (row)
+            {
+                if (mesh.Entity.IsValid())
+                {
+                    row->AddClass("perf-budget-clickable-row");
+                    row->SetTooltip("Click to select mesh entity in Hierarchy");
+                    const ECS::EntityHandle entity = mesh.Entity;
+                    row->RegisterEventHandler(kEventMouseDown, [entity](UIEvent&) {
+                        PerformanceBudgetState::Get().SelectEntity(entity);
+                    });
+                }
                 content.AddChild(std::move(row));
+            }
         }
     }
 }

@@ -20,12 +20,14 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
+#include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <vector>
 
 namespace GameEngine::Editor
@@ -72,9 +74,10 @@ std::string ResolveEntityDisplayName(const ECS::World& world, ECS::EntityHandle 
 
 } // namespace
 
-PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
+PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope scope)
 {
     PerformanceBudgetSample sample;
+    sample.Scope = scope;
 
     const auto& metrics = Debug::DebugMetrics::Get();
     sample.DrawCalls = ReadMetricUInt32(metrics, "Render/DrawCalls");
@@ -87,6 +90,12 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
     sample.HostFrameMs = ReadMetricFloat(metrics, "Time/FrameMs");
     sample.HostRenderCpuMs = ReadMetricFloat(metrics, "Time/Render");
     sample.HostPhysicsMs = ReadMetricFloat(metrics, "Time/Physics");
+    if (scope == BudgetScope::WholeScene)
+    {
+        sample.LiveGpu.TotalGpuMs = ReadMetricFloat(metrics, "Time/GpuMs");
+        if (sample.LiveGpu.TotalGpuMs > 0.01f)
+            sample.LiveGpu.HasValidTimings = true;
+    }
 
     EngineCore& engine = EngineCore::GetInstance();
     if (!engine.IsInitialized())
@@ -98,6 +107,33 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
 
     sample.EntityCount = static_cast<std::uint32_t>(world->GetEntityCount());
 
+    std::optional<Engine::Renderer::Camera> activeCam;
+    if (scope == BudgetScope::GameView)
+    {
+        activeCam = Engine::Renderer::FindActiveCamera(*world);
+        if (activeCam)
+        {
+            sample.HasActiveGameCamera = true;
+            sample.GameCameraName = ResolveEntityDisplayName(*world, activeCam->entity);
+            sample.GameCameraRenderScale = activeCam->params.RenderScale;
+            sample.GameCameraStereo = activeCam->params.StereoEnabled;
+        }
+    }
+
+    const bool filterCamera = (scope == BudgetScope::GameView) && activeCam.has_value();
+    const bool worldPaused = filterCamera && activeCam->params.WorldDrawingPaused;
+    const Rendering::RenderLayerMask visibleLayers =
+        filterCamera ? activeCam->params.VisibleLayers : Rendering::RenderLayerMask::All();
+    const Rendering::RenderLayerMask volumeLayers =
+        filterCamera ? activeCam->params.VolumeLayers : Rendering::RenderLayerMask::All();
+    const auto volumeMatches = [filterCamera, volumeLayers, world](ECS::EntityHandle entity) -> bool {
+        if (!filterCamera)
+            return true;
+        if (const auto* volume = world->GetComponent<Components::PostProcessVolume>(entity))
+            return volume->VolumeLayers.Intersects(volumeLayers);
+        return true;
+    };
+
     const auto* renderServices = engine.GetRenderServices();
     const Rendering::MeshGPURegistry* meshRegistry =
         renderServices ? &renderServices->GetMeshGPURegistry() : nullptr;
@@ -105,8 +141,13 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
     std::vector<HeavyMeshEntry> meshEntries;
 
     world->Query<ECS::Read<Components::MeshRenderer>>().Each(
-        [&sample, &meshEntries, meshRegistry, world](ECS::EntityHandle entity,
-                                                     const Components::MeshRenderer& meshRenderer) {
+        [&sample, &meshEntries, meshRegistry, world, filterCamera, worldPaused, visibleLayers](
+            ECS::EntityHandle entity, const Components::MeshRenderer& meshRenderer) {
+            if (worldPaused)
+                return;
+            if (filterCamera && !meshRenderer.RenderLayers.Intersects(visibleLayers))
+                return;
+
             ++sample.MeshRendererCount;
             if (meshRenderer.shadowCasting != Components::ShadowCasting::Off)
                 ++sample.ShadowCastingMeshCount;
@@ -129,7 +170,7 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
                 ++sample.HighPolyMeshesWithoutLodCount;
 
             if (triangles > 0)
-                meshEntries.push_back({ResolveEntityDisplayName(*world, entity), triangles, hasLod});
+                meshEntries.push_back({ResolveEntityDisplayName(*world, entity), triangles, hasLod, entity});
         });
 
     std::sort(meshEntries.begin(), meshEntries.end(),
@@ -143,7 +184,9 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
     sample.TopHeavyMeshes = std::move(meshEntries);
 
     world->Query<ECS::Read<Components::SkinnedMeshRenderer>>().Each(
-        [&sample](ECS::EntityHandle, const Components::SkinnedMeshRenderer& skinnedMesh) {
+        [&sample, worldPaused](ECS::EntityHandle, const Components::SkinnedMeshRenderer& skinnedMesh) {
+            if (worldPaused)
+                return;
             ++sample.SkinnedMeshCount;
             if (skinnedMesh.castShadows)
                 ++sample.ShadowCastingMeshCount;
@@ -172,10 +215,18 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
         [&sample](ECS::EntityHandle, const Components::PlanarReflection&) { ++sample.PlanarReflectionCount; });
 
     world->Query<ECS::Read<Components::DDGIVolume>>().Each(
-        [&sample](ECS::EntityHandle, const Components::DDGIVolume&) { ++sample.DdgiVolumeCount; });
+        [&sample](ECS::EntityHandle entity, const Components::DDGIVolume&) {
+            ++sample.DdgiVolumeCount;
+            if (!sample.DdgiEntity.IsValid())
+                sample.DdgiEntity = entity;
+        });
 
     world->Query<ECS::Read<Components::PostProcessVolume>>().Each(
-        [&sample](ECS::EntityHandle, const Components::PostProcessVolume&) { ++sample.PostProcessVolumeCount; });
+        [&sample, filterCamera, volumeLayers](ECS::EntityHandle, const Components::PostProcessVolume& volume) {
+            if (filterCamera && !volume.VolumeLayers.Intersects(volumeLayers))
+                return;
+            ++sample.PostProcessVolumeCount;
+        });
 
     world->Query<ECS::Read<Components::DecalProjector>>().Each(
         [&sample](ECS::EntityHandle, const Components::DecalProjector&) { ++sample.DecalCount; });
@@ -190,27 +241,45 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
         });
 
     world->Query<ECS::Read<Components::PathTracingEffect>>().Each(
-        [&sample](ECS::EntityHandle, const Components::PathTracingEffect& pathTracing) {
-            if (pathTracing.Enabled)
+        [&sample, &volumeMatches](ECS::EntityHandle entity, const Components::PathTracingEffect& pathTracing) {
+            if (pathTracing.Enabled && volumeMatches(entity))
+            {
                 sample.UsesPathTracing = true;
+                if (!sample.PathTracingEntity.IsValid())
+                    sample.PathTracingEntity = entity;
+            }
         });
 
     world->Query<ECS::Read<Components::ShadowSettingsEffect>>().Each(
-        [&sample](ECS::EntityHandle, const Components::ShadowSettingsEffect& shadows) {
-            if (shadows.Enabled && shadows.Mode == Components::DirectionalShadowMode::RayTraced)
+        [&sample, &volumeMatches](ECS::EntityHandle entity, const Components::ShadowSettingsEffect& shadows) {
+            if (shadows.Enabled && shadows.Mode == Components::DirectionalShadowMode::RayTraced &&
+                volumeMatches(entity))
+            {
                 sample.UsesRayTracedShadows = true;
+                if (!sample.RayTracedShadowsEntity.IsValid())
+                    sample.RayTracedShadowsEntity = entity;
+            }
         });
 
     world->Query<ECS::Read<Components::ScreenSpaceReflectionsEffect>>().Each(
-        [&sample](ECS::EntityHandle, const Components::ScreenSpaceReflectionsEffect& ssr) {
-            if (ssr.Enabled && ssr.ReflectionMode != 0u)
+        [&sample, &volumeMatches](ECS::EntityHandle entity, const Components::ScreenSpaceReflectionsEffect& ssr) {
+            if (ssr.Enabled && ssr.ReflectionMode != 0u && volumeMatches(entity))
+            {
                 sample.UsesRayTracedReflections = true;
+                if (!sample.RayTracedReflectionsEntity.IsValid())
+                    sample.RayTracedReflectionsEntity = entity;
+            }
         });
 
     world->Query<ECS::Read<Components::AmbientOcclusionEffect>>().Each(
-        [&sample](ECS::EntityHandle, const Components::AmbientOcclusionEffect& ambientOcclusion) {
-            if (ambientOcclusion.Enabled && ambientOcclusion.Mode == Components::AOMode::RayTraced)
+        [&sample, &volumeMatches](ECS::EntityHandle entity, const Components::AmbientOcclusionEffect& ambientOcclusion) {
+            if (ambientOcclusion.Enabled && ambientOcclusion.Mode == Components::AOMode::RayTraced &&
+                volumeMatches(entity))
+            {
                 sample.UsesRayTracedAO = true;
+                if (!sample.RayTracedAoEntity.IsValid())
+                    sample.RayTracedAoEntity = entity;
+            }
         });
 
     if (!engine.GetWorkspaceRoot().empty())
@@ -219,6 +288,15 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample()
             Rendering::AntiAliasingProjectSettings::Load(engine.GetWorkspaceRoot());
         if (aa.ModeChosen && aa.AAMode == Engine::Renderer::AntiAliasingMode::MSAA)
             sample.ProjectMsaaSamples = static_cast<int>(aa.MsaaSamples);
+    }
+
+    if (filterCamera)
+    {
+        const Components::Camera& cam = activeCam->params;
+        if (cam.AntiAliasing == 2u || (cam.AntiAliasing == 0u && cam.MSAASamples >= 2u))
+            sample.ProjectMsaaSamples = static_cast<int>(std::max<uint32>(1u, cam.MSAASamples));
+        else if (cam.AntiAliasing != 0u || cam.MSAASamples == 1u)
+            sample.ProjectMsaaSamples = 1;
     }
 
     return sample;

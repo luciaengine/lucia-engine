@@ -1,8 +1,20 @@
 #include "PerformanceBudget/PerformanceBudgetState.h"
 
+#include "Components/Rendering/PostProcessEffects/AmbientOcclusionEffect.h"
+#include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
+#include "Components/Rendering/PostProcessEffects/ScreenSpaceReflectionsEffect.h"
+#include "Components/Rendering/PostProcessEffects/ShadowSettingsEffect.h"
+#include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "Editor/Settings/SceneViewSettings.h"
 #include "Editor/Settings/SettingsStore.h"
+#include "Engine/Rendering/AntiAliasingProjectSettings.h"
 #include "PerformanceBudget/PerformanceBudgetSampler.h"
 
+#include <algorithm>
+#include <format>
 #include <utility>
 
 namespace GameEngine::Editor
@@ -12,6 +24,8 @@ namespace
 
 constexpr std::string_view kPlatformPrefKey = "editor.performanceBudget.platform";
 constexpr std::string_view kResolutionPrefKey = "editor.performanceBudget.resolution";
+constexpr std::string_view kUpscalingPrefKey = "editor.performanceBudget.upscaling";
+constexpr std::string_view kScopePrefKey = "editor.performanceBudget.scope";
 constexpr std::string_view kTargetFpsPrefKey = "editor.performanceBudget.targetFps";
 
 } // namespace
@@ -36,7 +50,7 @@ void PerformanceBudgetState::SetPlatform(TargetPlatform platform)
     m_Platform = platform;
     Persist();
     if (m_Platform != TargetPlatform::None)
-        m_Sample = PerformanceBudgetSampler::CaptureLiveSample();
+        m_Sample = CaptureWithHostTimings();
     RecomputeReport();
     m_Changed.Invoke();
 }
@@ -54,6 +68,42 @@ void PerformanceBudgetState::SetResolution(TargetResolution resolution)
         return;
     m_Resolution = resolution;
     Persist();
+    RecomputeReport();
+    m_Changed.Invoke();
+}
+
+TargetUpscaling PerformanceBudgetState::GetUpscaling()
+{
+    EnsureLoaded();
+    return m_Upscaling;
+}
+
+void PerformanceBudgetState::SetUpscaling(TargetUpscaling upscaling)
+{
+    EnsureLoaded();
+    if (m_Upscaling == upscaling)
+        return;
+    m_Upscaling = upscaling;
+    Persist();
+    RecomputeReport();
+    m_Changed.Invoke();
+}
+
+BudgetScope PerformanceBudgetState::GetScope()
+{
+    EnsureLoaded();
+    return m_Scope;
+}
+
+void PerformanceBudgetState::SetScope(BudgetScope scope)
+{
+    EnsureLoaded();
+    if (m_Scope == scope)
+        return;
+    m_Scope = scope;
+    Persist();
+    if (m_Platform != TargetPlatform::None)
+        m_Sample = CaptureWithHostTimings();
     RecomputeReport();
     m_Changed.Invoke();
 }
@@ -87,12 +137,191 @@ void PerformanceBudgetState::CommitTargetFps(int fps)
     m_Changed.Invoke();
 }
 
+void PerformanceBudgetState::SetHostServices(PerformanceBudgetHostServices services)
+{
+    m_HostServices = std::move(services);
+}
+
+bool PerformanceBudgetState::SelectEntity(ECS::EntityHandle entity)
+{
+    EnsureLoaded();
+    if (!entity.IsValid() || !m_HostServices.SelectEntity)
+        return false;
+    m_HostServices.SelectEntity(entity);
+    return true;
+}
+
+bool PerformanceBudgetState::ShowPlatformMenu(int anchorX,
+                                              int anchorY,
+                                              TargetPlatform currentPlatform,
+                                              const std::function<void(TargetPlatform)>& onSelected)
+{
+    EnsureLoaded();
+    if (!m_HostServices.ShowPlatformMenu)
+        return false;
+    return m_HostServices.ShowPlatformMenu(anchorX, anchorY, currentPlatform, onSelected);
+}
+
+bool PerformanceBudgetState::ApplyUnsupportedFeatureFix(const UnsupportedFeatureWarning& warning,
+                                                        std::string& outFeedback)
+{
+    EnsureLoaded();
+    if (warning.FixKind == UnsupportedFeatureFixKind::None)
+    {
+        outFeedback = warning.FixHint;
+        return false;
+    }
+
+    if (warning.FixKind == UnsupportedFeatureFixKind::ClampProjectMsaa)
+    {
+        EngineCore& engine = EngineCore::GetInstance();
+        if (!engine.IsInitialized() || engine.GetWorkspaceRoot().empty())
+        {
+            outFeedback = "Open a project workspace to update Project Settings MSAA.";
+            return false;
+        }
+        const int targetSamples = std::max(1, warning.TargetMaxMsaaSamples);
+        Rendering::AntiAliasingProjectSettings aa =
+            Rendering::AntiAliasingProjectSettings::Load(engine.GetWorkspaceRoot());
+        aa.ModeChosen = true;
+        aa.AAMode = Engine::Renderer::AntiAliasingMode::MSAA;
+        aa.MsaaSamples = static_cast<uint32_t>(targetSamples);
+        SettingsStore projectStore = OpenProjectSettings(engine.GetWorkspaceRoot());
+        (void)projectStore.Load();
+        nlohmann::json rendering = nlohmann::json::object();
+        if (projectStore.Json().is_object() && projectStore.Json().contains("rendering") &&
+            projectStore.Json()["rendering"].is_object())
+        {
+            rendering = projectStore.Json()["rendering"];
+        }
+        aa.WriteTo(rendering);
+        projectStore.SetJson("rendering", rendering);
+        if (!projectStore.Save())
+        {
+            outFeedback = "Failed to save Anti-Aliasing project settings.";
+            return false;
+        }
+        m_Sample.ProjectMsaaSamples = targetSamples;
+        RecomputeReport();
+        m_Changed.Invoke();
+        outFeedback = std::format("Clamped Project Settings MSAA to {}x.", targetSamples);
+        return true;
+    }
+
+    if (!warning.Entity.IsValid() || !m_HostServices.CommitEntityEdit)
+    {
+        outFeedback = warning.FixHint;
+        return false;
+    }
+
+    std::string label = "Adjust Scene Feature for Target Platform";
+    switch (warning.FixKind)
+    {
+    case UnsupportedFeatureFixKind::DisablePathTracing:
+        label = "Disable Path Tracing";
+        break;
+    case UnsupportedFeatureFixKind::SwitchShadowsToCascades:
+        label = "Switch Directional Shadows to Cascades";
+        break;
+    case UnsupportedFeatureFixKind::SwitchSsrToScreenSpace:
+        label = "Switch Reflections to ScreenSpace";
+        break;
+    case UnsupportedFeatureFixKind::SwitchAoToGtao:
+        label = "Switch Ambient Occlusion to GTAO";
+        break;
+    default:
+        break;
+    }
+
+    const UnsupportedFeatureFixKind fixKind = warning.FixKind;
+    const ECS::EntityHandle targetEntity = warning.Entity;
+    const bool committed = m_HostServices.CommitEntityEdit(
+        targetEntity,
+        label,
+        [fixKind, targetEntity](ECS::World& world) -> bool {
+            switch (fixKind)
+            {
+            case UnsupportedFeatureFixKind::DisablePathTracing:
+                if (auto* pt = world.GetComponentForWrite<Components::PathTracingEffect>(targetEntity);
+                    pt && pt->Enabled)
+                {
+                    pt->Enabled = false;
+                    return true;
+                }
+                return false;
+            case UnsupportedFeatureFixKind::SwitchShadowsToCascades:
+                if (auto* shadows = world.GetComponentForWrite<Components::ShadowSettingsEffect>(targetEntity);
+                    shadows && shadows->Mode == Components::DirectionalShadowMode::RayTraced)
+                {
+                    shadows->Mode = Components::DirectionalShadowMode::Cascades;
+                    return true;
+                }
+                return false;
+            case UnsupportedFeatureFixKind::SwitchSsrToScreenSpace:
+                if (auto* ssr = world.GetComponentForWrite<Components::ScreenSpaceReflectionsEffect>(targetEntity);
+                    ssr && ssr->ReflectionMode != 0u)
+                {
+                    ssr->ReflectionMode = 0u;
+                    return true;
+                }
+                return false;
+            case UnsupportedFeatureFixKind::SwitchAoToGtao:
+                if (auto* ao = world.GetComponentForWrite<Components::AmbientOcclusionEffect>(targetEntity);
+                    ao && ao->Mode == Components::AOMode::RayTraced)
+                {
+                    ao->Mode = Components::AOMode::GTAO;
+                    return true;
+                }
+                return false;
+            default:
+                return false;
+            }
+        });
+
+    if (!committed)
+    {
+        outFeedback = "Feature is already compatible or the entity could not be edited.";
+        return false;
+    }
+
+    EngineCore& engine = EngineCore::GetInstance();
+    if (engine.IsInitialized() && engine.GetPrimaryWorld())
+    {
+        m_Sample = CaptureWithHostTimings();
+    }
+    else
+    {
+        switch (fixKind)
+        {
+        case UnsupportedFeatureFixKind::DisablePathTracing:
+            m_Sample.UsesPathTracing = false;
+            break;
+        case UnsupportedFeatureFixKind::SwitchShadowsToCascades:
+            m_Sample.UsesRayTracedShadows = false;
+            break;
+        case UnsupportedFeatureFixKind::SwitchSsrToScreenSpace:
+            m_Sample.UsesRayTracedReflections = false;
+            break;
+        case UnsupportedFeatureFixKind::SwitchAoToGtao:
+            m_Sample.UsesRayTracedAO = false;
+            break;
+        default:
+            break;
+        }
+    }
+
+    RecomputeReport();
+    m_Changed.Invoke();
+    outFeedback = label + " (Undo supported).";
+    return true;
+}
+
 void PerformanceBudgetState::RefreshFromEngine()
 {
     EnsureLoaded();
     if (m_Platform == TargetPlatform::None)
         return;
-    m_Sample = PerformanceBudgetSampler::CaptureLiveSample();
+    m_Sample = CaptureWithHostTimings();
     RecomputeReport();
     m_Changed.Invoke();
 }
@@ -108,9 +337,13 @@ void PerformanceBudgetState::SetSampleForTesting(PerformanceBudgetSample sample)
 void PerformanceBudgetState::ResetForTesting()
 {
     m_Loaded = true;
-    m_Platform = TargetPlatform::None;
+    m_PersistEnabled = false;
+    m_Platform = kDefaultTargetPlatform;
     m_Resolution = TargetResolution::Native;
+    m_Upscaling = TargetUpscaling::Native;
+    m_Scope = BudgetScope::WholeScene;
     m_TargetFps = kDefaultTargetFps;
+    m_HostServices = {};
     m_Sample = {};
     RecomputeReport();
     m_Changed.Invoke();
@@ -145,30 +378,51 @@ void PerformanceBudgetState::EnsureLoaded()
         if (prefs.TryGetString(kResolutionPrefKey, resolutionId))
             m_Resolution = ParseResolutionId(resolutionId);
 
+        std::string upscalingId;
+        if (prefs.TryGetString(kUpscalingPrefKey, upscalingId))
+            m_Upscaling = ParseUpscalingId(upscalingId);
+
+        std::string scopeId;
+        if (prefs.TryGetString(kScopePrefKey, scopeId))
+            m_Scope = ParseBudgetScopeId(scopeId);
+
         int64_t fps = kDefaultTargetFps;
         if (prefs.TryGetInt64(kTargetFpsPrefKey, fps))
             m_TargetFps = ClampTargetFps(static_cast<int>(fps));
     }
 
     if (m_Platform != TargetPlatform::None)
-        m_Sample = PerformanceBudgetSampler::CaptureLiveSample();
+        m_Sample = CaptureWithHostTimings();
     RecomputeReport();
 }
 
 void PerformanceBudgetState::Persist()
 {
+    if (!m_PersistEnabled)
+        return;
     SettingsStore prefs = OpenEditorPreferences();
     if (!prefs.Load())
         return;
     prefs.SetString(kPlatformPrefKey, PlatformId(m_Platform));
     prefs.SetString(kResolutionPrefKey, ResolutionId(m_Resolution));
+    prefs.SetString(kUpscalingPrefKey, UpscalingId(m_Upscaling));
+    prefs.SetString(kScopePrefKey, BudgetScopeId(m_Scope));
     prefs.SetInt64(kTargetFpsPrefKey, static_cast<int64_t>(m_TargetFps));
     prefs.Save();
 }
 
+PerformanceBudgetSample PerformanceBudgetState::CaptureWithHostTimings() const
+{
+    PerformanceBudgetSample sample = PerformanceBudgetSampler::CaptureLiveSample(m_Scope);
+    if (m_HostServices.ReadLiveGpuPassTimings)
+        m_HostServices.ReadLiveGpuPassTimings(m_Scope, sample.LiveGpu);
+    return sample;
+}
+
 void PerformanceBudgetState::RecomputeReport()
 {
-    m_Report = EvaluatePerformanceBudget(m_Platform, m_TargetFps, m_Sample, m_Resolution);
+    m_Report = EvaluatePerformanceBudget(m_Platform, m_TargetFps, m_Sample, m_Resolution, m_Upscaling, m_Scope);
+    SceneViewSettings::Get().SetPerformanceBudgetWarning(m_Platform != TargetPlatform::None && m_Report.HasWarnings());
 }
 
 } // namespace GameEngine::Editor

@@ -41,6 +41,52 @@ int DropdownIndexForPlatform(TargetPlatform platform)
         return 1;
     case TargetPlatform::SteamMachine:
         return 2;
+    case TargetPlatform::IOS_iPhone18Pro:
+        return 3;
+    case TargetPlatform::IOS_iPhone17Pro:
+        return 4;
+    case TargetPlatform::IOS_iPhone16Pro:
+        return 5;
+    case TargetPlatform::IOS:
+        return 6;
+    case TargetPlatform::IOS_iPhone14:
+        return 7;
+    case TargetPlatform::IOS_iPhone13:
+        return 8;
+    case TargetPlatform::IOS_iPhone12:
+        return 9;
+    case TargetPlatform::Android_AynOdin3:
+        return 10;
+    case TargetPlatform::Android_GalaxyS25Ultra:
+        return 11;
+    case TargetPlatform::Android_GalaxyS24Ultra:
+        return 12;
+    case TargetPlatform::Android_AynOdin2:
+        return 13;
+    case TargetPlatform::Android_AynThor:
+        return 14;
+    case TargetPlatform::Android:
+        return 15;
+    case TargetPlatform::Android_Pixel9Pro:
+        return 16;
+    case TargetPlatform::Android_Pixel8:
+        return 17;
+    case TargetPlatform::Android_GalaxyA55:
+        return 18;
+    case TargetPlatform::Web:
+        return 19;
+    case TargetPlatform::AppleSilicon_M5:
+        return 20;
+    case TargetPlatform::AppleSilicon_M4:
+        return 21;
+    case TargetPlatform::AppleSilicon:
+        return 22;
+    case TargetPlatform::AppleSilicon_M2:
+        return 23;
+    case TargetPlatform::AppleSilicon_M1:
+        return 24;
+    case TargetPlatform::DesktopMid:
+        return 25;
     case TargetPlatform::None:
     default:
         return 0;
@@ -92,6 +138,7 @@ void ScenePerformanceBudgetWidget::LoadLayout()
     m_LikelihoodBar = MakeWeakRef(dynamic_cast<ProgressBar*>(FindById("PerfBudgetLikelihoodBar"_sid)));
     m_LikelihoodLabel = MakeWeakRef(dynamic_cast<Label*>(FindById("PerfBudgetLikelihoodLabel"_sid)));
     m_WarningButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetWarningBtn"_sid)));
+    m_OpenPanelButton = MakeWeakRef(dynamic_cast<Button*>(FindById("PerfBudgetOpenPanelBtn"_sid)));
 }
 
 void ScenePerformanceBudgetWidget::WireControls()
@@ -102,8 +149,51 @@ void ScenePerformanceBudgetWidget::WireControls()
         options.push_back({"none", "No Target"});
         options.push_back({"steam_deck", "Steam Deck", "", "dropdown-icon--platform-steam-deck"});
         options.push_back({"steam_machine", "Steam Machine", "", "dropdown-icon--platform-steam-machine"});
-        dropdown->SetOptions(options, 0);
+        options.push_back({"ios_iphone_18_pro", "iPhone 18 Pro (A20 Pro)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"ios_iphone_17_pro", "iPhone 17 Pro (A19 Pro)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"ios_iphone_16_pro", "iPhone 16 Pro (A18 Pro)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"ios", "iPhone 15 Pro (A17 Pro)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"ios_iphone_14", "iPhone 14 (A15 5-Core)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"ios_iphone_13", "iPhone 13 (A15)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"ios_iphone_12", "iPhone 12 (A14)", "", "dropdown-icon--platform-ios"});
+        options.push_back({"android_ayn_odin_3", "AYN Odin 3 (SD 8 Elite)", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_galaxy_s25_ultra", "Galaxy S25 Ultra", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_galaxy_s24_ultra", "Galaxy S24 Ultra", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_ayn_odin_2", "AYN Odin 2 (SD 8 Gen 2)", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_ayn_thor", "AYN Thor (SD 8 Gen 2)", "", "dropdown-icon--platform-android"});
+        options.push_back({"android", "Galaxy S23 (Adreno 740)", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_pixel_9_pro", "Pixel 9 Pro (Tensor G4)", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_pixel_8", "Pixel 8 (Tensor G3)", "", "dropdown-icon--platform-android"});
+        options.push_back({"android_galaxy_a55", "Galaxy A55 (Mid-Range)", "", "dropdown-icon--platform-android"});
+        options.push_back({"web", "Web (WebGPU)", "", "dropdown-icon--platform-web"});
+        options.push_back({"apple_silicon_m5", "Apple M5 (Mac)", "", "dropdown-icon--platform-mac"});
+        options.push_back({"apple_silicon_m4", "Apple M4 (Mac)", "", "dropdown-icon--platform-mac"});
+        options.push_back({"apple_silicon", "Apple M3 (Mac)", "", "dropdown-icon--platform-mac"});
+        options.push_back({"apple_silicon_m2", "Apple M2 (Mac)", "", "dropdown-icon--platform-mac"});
+        options.push_back({"apple_silicon_m1", "Apple M1 (Mac)", "", "dropdown-icon--platform-mac"});
+        options.push_back({"desktop_mid", "Mid-Range Desktop", "", "dropdown-icon--platform-desktop"});
+        dropdown->SetOptions(options, DropdownIndexForPlatform(kDefaultTargetPlatform));
         dropdown->SetAutoWidthPopup(true);
+        dropdown->SetMode(Dropdown::Mode::Native);
+        dropdown->SetNativeMenuInvoker(
+            [](Dropdown& dd, const std::vector<std::string>&, int, std::function<void(int)> onSelected) {
+                const TargetPlatform current = PerformanceBudgetState::Get().GetPlatform();
+                constexpr int kPlatformMenuEstimatedHeightPx = 204;
+                constexpr int kPlatformMenuGapPx = 4;
+                const int anchorX = static_cast<int>(dd.GetLayoutX());
+                const int rawAnchorY = static_cast<int>(dd.GetLayoutY());
+                const int aboveY = rawAnchorY - kPlatformMenuEstimatedHeightPx - kPlatformMenuGapPx;
+                const int anchorY = aboveY >= 8
+                    ? aboveY
+                    : static_cast<int>(dd.GetLayoutY() + dd.GetLayoutHeight()) + kPlatformMenuGapPx;
+                const bool shown = PerformanceBudgetState::Get().ShowPlatformMenu(
+                    anchorX, anchorY, current, [onSelected](TargetPlatform chosen) {
+                        if (onSelected)
+                            onSelected(DropdownIndexForPlatform(chosen));
+                    });
+                if (!shown)
+                    dd.OpenMenuUi();
+            });
         dropdown->SetTooltip("Target platform for frame-rate budget estimation");
         dropdown->SetOnValueChanged([](const std::string& value) {
             PerformanceBudgetState::Get().SetPlatform(ParsePlatformId(value));
@@ -132,6 +222,14 @@ void ScenePerformanceBudgetWidget::WireControls()
     if (Button* warningBtn = m_WarningButton.Get())
     {
         warningBtn->SetOnClick([](UIEvent&) {
+            EditorPanelRegistry::Get().OpenPanel(kPerformanceBudgetPanelId);
+        });
+    }
+
+    if (Button* openPanelBtn = m_OpenPanelButton.Get())
+    {
+        openPanelBtn->SetTooltip("Open Performance Budget overview panel");
+        openPanelBtn->SetOnClick([](UIEvent&) {
             EditorPanelRegistry::Get().OpenPanel(kPerformanceBudgetPanelId);
         });
     }

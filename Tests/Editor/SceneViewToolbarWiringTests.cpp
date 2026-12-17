@@ -290,5 +290,22 @@ TEST(SceneViewToolbarWiringTests, PerformanceBudgetButtonTogglesBottomToolbarAnd
     EXPECT_FALSE(reopenedToggle->HasClass("icon-active"));
     EXPECT_TRUE(reopenedBottom->HasClass("hidden"));
 
+    const bool savedWarning = settings.GetPerformanceBudgetWarning();
+    settings.SetPerformanceBudgetWarning(true);
+    toolbar->UpdatePerformanceBudgetButtonState();
+    EXPECT_TRUE(toggle->HasClass("perf-budget-toggle-warning"));
+
+    toggle->TriggerClick();
+    EXPECT_TRUE(toggle->HasClass("icon-active"));
+    EXPECT_FALSE(toggle->HasClass("perf-budget-toggle-warning"));
+
+    toggle->TriggerClick();
+    EXPECT_TRUE(toggle->HasClass("perf-budget-toggle-warning"));
+
+    settings.SetPerformanceBudgetWarning(false);
+    toolbar->UpdatePerformanceBudgetButtonState();
+    EXPECT_FALSE(toggle->HasClass("perf-budget-toggle-warning"));
+
+    settings.SetPerformanceBudgetWarning(savedWarning);
     settings.SetPerformanceBudgetToolbarVisible(savedVisible);
 }

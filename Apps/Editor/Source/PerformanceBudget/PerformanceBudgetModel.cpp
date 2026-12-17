@@ -13,7 +13,7 @@ namespace
 constexpr double kBytesPerMiB = 1024.0 * 1024.0;
 constexpr double kMiBPerGiB = 1024.0;
 
-constexpr std::array<PlatformProfile, 2> kProfiles = {{
+constexpr std::array<PlatformProfile, 25> kProfiles = {{
     {
         TargetPlatform::SteamDeck,
         "steam_deck",
@@ -40,8 +40,10 @@ constexpr std::array<PlatformProfile, 2> kProfiles = {{
         0.40f,      // PhysicsBodyPerHundredMs
         0.35f,      // EntityPerThousandMs
         4.5f,       // VramOverrunPenaltyMsPerGiB
+        1.00f,      // RelativeGpuThroughput
         false,      // SupportsRayQuery
         false,      // SupportsPathTracing
+        true,       // SupportsDdgi
         4,          // MaxMsaaSamples
     },
     {
@@ -70,8 +72,746 @@ constexpr std::array<PlatformProfile, 2> kProfiles = {{
         0.18f,      // PhysicsBodyPerHundredMs
         0.15f,      // EntityPerThousandMs
         2.2f,       // VramOverrunPenaltyMsPerGiB
+        3.40f,      // RelativeGpuThroughput
         true,       // SupportsRayQuery
         true,       // SupportsPathTracing
+        true,       // SupportsDdgi
+        8,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS,
+        "ios",
+        "iPhone 15 Pro (A17 Pro)",
+        "720p · 6-Core Mobile TBDR · 8 GB Unified",
+        2.1f,       // BaselineFrameMs
+        2048.0f,    // TargetVramMiB
+        130000.0f,  // TrianglesPerMs
+        180.0f,     // DrawCallsPerMs
+        0.11f,      // RenderPassMs
+        0.020f,     // BarrierMs
+        0.85f,      // ShadowCascadeMs
+        1.30f,      // PunctualShadowLightMs
+        0.42f,      // ShadowCasterPerHundredMs
+        0.14f,      // ActiveLightMs
+        0.95f,      // PostProcessVolumeMs
+        2.60f,      // PlanarReflectionMs
+        0.28f,      // ReflectionProbeMs
+        2.80f,      // DdgiVolumeMs
+        1.55f,      // ForestStandMs
+        0.07f,      // SkinnedMeshMs
+        2.80f,      // GaussianSplatMs
+        0.05f,      // DecalMs
+        0.45f,      // PhysicsBodyPerHundredMs
+        0.38f,      // EntityPerThousandMs
+        5.5f,       // VramOverrunPenaltyMsPerGiB
+        0.82f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS_iPhone12,
+        "ios_iphone_12",
+        "iPhone 12 (A14)",
+        "720p · 4-Core Mobile TBDR · 4 GB Unified",
+        2.9f,       // BaselineFrameMs
+        1024.0f,    // TargetVramMiB
+        85000.0f,   // TrianglesPerMs
+        125.0f,     // DrawCallsPerMs
+        0.16f,      // RenderPassMs
+        0.030f,     // BarrierMs
+        1.30f,      // ShadowCascadeMs
+        1.95f,      // PunctualShadowLightMs
+        0.65f,      // ShadowCasterPerHundredMs
+        0.21f,      // ActiveLightMs
+        1.45f,      // PostProcessVolumeMs
+        3.90f,      // PlanarReflectionMs
+        0.42f,      // ReflectionProbeMs
+        4.10f,      // DdgiVolumeMs
+        2.30f,      // ForestStandMs
+        0.11f,      // SkinnedMeshMs
+        4.20f,      // GaussianSplatMs
+        0.075f,     // DecalMs
+        0.62f,      // PhysicsBodyPerHundredMs
+        0.52f,      // EntityPerThousandMs
+        7.0f,       // VramOverrunPenaltyMsPerGiB
+        0.50f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS_iPhone13,
+        "ios_iphone_13",
+        "iPhone 13 (A15)",
+        "720p · 4-Core Mobile TBDR · 4 GB Unified",
+        2.6f,       // BaselineFrameMs
+        1024.0f,    // TargetVramMiB
+        98000.0f,   // TrianglesPerMs
+        142.0f,     // DrawCallsPerMs
+        0.14f,      // RenderPassMs
+        0.026f,     // BarrierMs
+        1.12f,      // ShadowCascadeMs
+        1.70f,      // PunctualShadowLightMs
+        0.55f,      // ShadowCasterPerHundredMs
+        0.18f,      // ActiveLightMs
+        1.25f,      // PostProcessVolumeMs
+        3.40f,      // PlanarReflectionMs
+        0.36f,      // ReflectionProbeMs
+        3.60f,      // DdgiVolumeMs
+        1.95f,      // ForestStandMs
+        0.095f,     // SkinnedMeshMs
+        3.60f,      // GaussianSplatMs
+        0.065f,     // DecalMs
+        0.55f,      // PhysicsBodyPerHundredMs
+        0.46f,      // EntityPerThousandMs
+        6.5f,       // VramOverrunPenaltyMsPerGiB
+        0.60f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS_iPhone14,
+        "ios_iphone_14",
+        "iPhone 14 (A15 5-Core)",
+        "720p · 5-Core Mobile TBDR · 6 GB Unified",
+        2.35f,      // BaselineFrameMs
+        1536.0f,    // TargetVramMiB
+        112000.0f,  // TrianglesPerMs
+        160.0f,     // DrawCallsPerMs
+        0.125f,     // RenderPassMs
+        0.023f,     // BarrierMs
+        0.98f,      // ShadowCascadeMs
+        1.50f,      // PunctualShadowLightMs
+        0.48f,      // ShadowCasterPerHundredMs
+        0.16f,      // ActiveLightMs
+        1.10f,      // PostProcessVolumeMs
+        2.95f,      // PlanarReflectionMs
+        0.32f,      // ReflectionProbeMs
+        3.20f,      // DdgiVolumeMs
+        1.75f,      // ForestStandMs
+        0.08f,      // SkinnedMeshMs
+        3.20f,      // GaussianSplatMs
+        0.058f,     // DecalMs
+        0.50f,      // PhysicsBodyPerHundredMs
+        0.42f,      // EntityPerThousandMs
+        5.8f,       // VramOverrunPenaltyMsPerGiB
+        0.70f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS_iPhone16Pro,
+        "ios_iphone_16_pro",
+        "iPhone 16 Pro (A18 Pro)",
+        "720p · 6-Core Mobile TBDR · 8 GB Unified",
+        1.85f,      // BaselineFrameMs
+        2048.0f,    // TargetVramMiB
+        152000.0f,  // TrianglesPerMs
+        210.0f,     // DrawCallsPerMs
+        0.095f,     // RenderPassMs
+        0.017f,     // BarrierMs
+        0.74f,      // ShadowCascadeMs
+        1.12f,      // PunctualShadowLightMs
+        0.36f,      // ShadowCasterPerHundredMs
+        0.12f,      // ActiveLightMs
+        0.82f,      // PostProcessVolumeMs
+        2.20f,      // PlanarReflectionMs
+        0.24f,      // ReflectionProbeMs
+        2.40f,      // DdgiVolumeMs
+        1.32f,      // ForestStandMs
+        0.06f,      // SkinnedMeshMs
+        2.40f,      // GaussianSplatMs
+        0.042f,     // DecalMs
+        0.39f,      // PhysicsBodyPerHundredMs
+        0.33f,      // EntityPerThousandMs
+        4.8f,       // VramOverrunPenaltyMsPerGiB
+        0.96f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS_iPhone17Pro,
+        "ios_iphone_17_pro",
+        "iPhone 17 Pro (A19 Pro)",
+        "800p · 6-Core Mobile TBDR · 12 GB Unified",
+        1.60f,      // BaselineFrameMs
+        2560.0f,    // TargetVramMiB
+        178000.0f,  // TrianglesPerMs
+        245.0f,     // DrawCallsPerMs
+        0.082f,     // RenderPassMs
+        0.015f,     // BarrierMs
+        0.64f,      // ShadowCascadeMs
+        0.96f,      // PunctualShadowLightMs
+        0.31f,      // ShadowCasterPerHundredMs
+        0.105f,     // ActiveLightMs
+        0.72f,      // PostProcessVolumeMs
+        1.90f,      // PlanarReflectionMs
+        0.20f,      // ReflectionProbeMs
+        2.05f,      // DdgiVolumeMs
+        1.14f,      // ForestStandMs
+        0.052f,     // SkinnedMeshMs
+        2.05f,      // GaussianSplatMs
+        0.036f,     // DecalMs
+        0.34f,      // PhysicsBodyPerHundredMs
+        0.29f,      // EntityPerThousandMs
+        4.2f,       // VramOverrunPenaltyMsPerGiB
+        1.12f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::IOS_iPhone18Pro,
+        "ios_iphone_18_pro",
+        "iPhone 18 Pro (A20 Pro)",
+        "800p · 6-Core Mobile TBDR · 12 GB Unified",
+        1.40f,      // BaselineFrameMs
+        3072.0f,    // TargetVramMiB
+        208000.0f,  // TrianglesPerMs
+        285.0f,     // DrawCallsPerMs
+        0.070f,     // RenderPassMs
+        0.013f,     // BarrierMs
+        0.55f,      // ShadowCascadeMs
+        0.82f,      // PunctualShadowLightMs
+        0.27f,      // ShadowCasterPerHundredMs
+        0.090f,     // ActiveLightMs
+        0.62f,      // PostProcessVolumeMs
+        1.65f,      // PlanarReflectionMs
+        0.17f,      // ReflectionProbeMs
+        1.75f,      // DdgiVolumeMs
+        0.98f,      // ForestStandMs
+        0.045f,     // SkinnedMeshMs
+        1.75f,      // GaussianSplatMs
+        0.031f,     // DecalMs
+        0.30f,      // PhysicsBodyPerHundredMs
+        0.25f,      // EntityPerThousandMs
+        3.8f,       // VramOverrunPenaltyMsPerGiB
+        1.30f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_AynOdin3,
+        "android_ayn_odin_3",
+        "AYN Odin 3 (SD 8 Elite)",
+        "800p · Active-Cooled Adreno 830 · 12 GB RAM",
+        1.52f,      // BaselineFrameMs
+        3072.0f,    // TargetVramMiB
+        190000.0f,  // TrianglesPerMs
+        260.0f,     // DrawCallsPerMs
+        0.077f,     // RenderPassMs
+        0.0145f,    // BarrierMs
+        0.60f,      // ShadowCascadeMs
+        0.90f,      // PunctualShadowLightMs
+        0.29f,      // ShadowCasterPerHundredMs
+        0.098f,     // ActiveLightMs
+        0.67f,      // PostProcessVolumeMs
+        1.80f,      // PlanarReflectionMs
+        0.19f,      // ReflectionProbeMs
+        1.95f,      // DdgiVolumeMs
+        1.08f,      // ForestStandMs
+        0.049f,     // SkinnedMeshMs
+        1.95f,      // GaussianSplatMs
+        0.034f,     // DecalMs
+        0.32f,      // PhysicsBodyPerHundredMs
+        0.27f,      // EntityPerThousandMs
+        4.0f,       // VramOverrunPenaltyMsPerGiB
+        1.18f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_GalaxyS25Ultra,
+        "android_galaxy_s25_ultra",
+        "Galaxy S25 Ultra",
+        "800p · SD 8 Elite / Adreno 830 · 12 GB RAM",
+        1.68f,      // BaselineFrameMs
+        2560.0f,    // TargetVramMiB
+        172000.0f,  // TrianglesPerMs
+        235.0f,     // DrawCallsPerMs
+        0.085f,     // RenderPassMs
+        0.016f,     // BarrierMs
+        0.66f,      // ShadowCascadeMs
+        1.00f,      // PunctualShadowLightMs
+        0.32f,      // ShadowCasterPerHundredMs
+        0.108f,     // ActiveLightMs
+        0.74f,      // PostProcessVolumeMs
+        1.98f,      // PlanarReflectionMs
+        0.21f,      // ReflectionProbeMs
+        2.15f,      // DdgiVolumeMs
+        1.18f,      // ForestStandMs
+        0.054f,     // SkinnedMeshMs
+        2.15f,      // GaussianSplatMs
+        0.038f,     // DecalMs
+        0.35f,      // PhysicsBodyPerHundredMs
+        0.30f,      // EntityPerThousandMs
+        4.4f,       // VramOverrunPenaltyMsPerGiB
+        1.08f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_GalaxyS24Ultra,
+        "android_galaxy_s24_ultra",
+        "Galaxy S24 Ultra",
+        "720p · SD 8 Gen 3 / Adreno 750 · 12 GB RAM",
+        1.98f,      // BaselineFrameMs
+        2048.0f,    // TargetVramMiB
+        140000.0f,  // TrianglesPerMs
+        192.0f,     // DrawCallsPerMs
+        0.104f,     // RenderPassMs
+        0.019f,     // BarrierMs
+        0.80f,      // ShadowCascadeMs
+        1.24f,      // PunctualShadowLightMs
+        0.39f,      // ShadowCasterPerHundredMs
+        0.132f,     // ActiveLightMs
+        0.90f,      // PostProcessVolumeMs
+        2.40f,      // PlanarReflectionMs
+        0.26f,      // ReflectionProbeMs
+        2.60f,      // DdgiVolumeMs
+        1.44f,      // ForestStandMs
+        0.066f,     // SkinnedMeshMs
+        2.60f,      // GaussianSplatMs
+        0.048f,     // DecalMs
+        0.42f,      // PhysicsBodyPerHundredMs
+        0.36f,      // EntityPerThousandMs
+        5.2f,       // VramOverrunPenaltyMsPerGiB
+        0.88f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_AynOdin2,
+        "android_ayn_odin_2",
+        "AYN Odin 2 (SD 8 Gen 2)",
+        "720p · Active-Cooled Adreno 740 · 12 GB RAM",
+        2.10f,      // BaselineFrameMs
+        2048.0f,    // TargetVramMiB
+        126000.0f,  // TrianglesPerMs
+        172.0f,     // DrawCallsPerMs
+        0.114f,     // RenderPassMs
+        0.021f,     // BarrierMs
+        0.88f,      // ShadowCascadeMs
+        1.36f,      // PunctualShadowLightMs
+        0.43f,      // ShadowCasterPerHundredMs
+        0.144f,     // ActiveLightMs
+        0.98f,      // PostProcessVolumeMs
+        2.62f,      // PlanarReflectionMs
+        0.285f,     // ReflectionProbeMs
+        2.86f,      // DdgiVolumeMs
+        1.56f,      // ForestStandMs
+        0.072f,     // SkinnedMeshMs
+        2.82f,      // GaussianSplatMs
+        0.053f,     // DecalMs
+        0.45f,      // PhysicsBodyPerHundredMs
+        0.38f,      // EntityPerThousandMs
+        5.5f,       // VramOverrunPenaltyMsPerGiB
+        0.78f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_AynThor,
+        "android_ayn_thor",
+        "AYN Thor (SD 8 Gen 2)",
+        "720p · Dual-Screen Adreno 740 · 12 GB RAM",
+        2.20f,      // BaselineFrameMs
+        2048.0f,    // TargetVramMiB
+        118000.0f,  // TrianglesPerMs
+        162.0f,     // DrawCallsPerMs
+        0.122f,     // RenderPassMs
+        0.0225f,    // BarrierMs
+        0.94f,      // ShadowCascadeMs
+        1.45f,      // PunctualShadowLightMs
+        0.455f,     // ShadowCasterPerHundredMs
+        0.152f,     // ActiveLightMs
+        1.04f,      // PostProcessVolumeMs
+        2.76f,      // PlanarReflectionMs
+        0.30f,      // ReflectionProbeMs
+        3.02f,      // DdgiVolumeMs
+        1.66f,      // ForestStandMs
+        0.076f,     // SkinnedMeshMs
+        2.96f,      // GaussianSplatMs
+        0.056f,     // DecalMs
+        0.475f,     // PhysicsBodyPerHundredMs
+        0.40f,      // EntityPerThousandMs
+        5.75f,      // VramOverrunPenaltyMsPerGiB
+        0.74f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android,
+        "android",
+        "Galaxy S23 (Adreno 740)",
+        "720p · SD 8 Gen 2 / Adreno 740 · 8 GB RAM",
+        2.3f,       // BaselineFrameMs
+        1536.0f,    // TargetVramMiB
+        110000.0f,  // TrianglesPerMs
+        150.0f,     // DrawCallsPerMs
+        0.13f,      // RenderPassMs
+        0.024f,     // BarrierMs
+        1.00f,      // ShadowCascadeMs
+        1.55f,      // PunctualShadowLightMs
+        0.48f,      // ShadowCasterPerHundredMs
+        0.16f,      // ActiveLightMs
+        1.10f,      // PostProcessVolumeMs
+        2.90f,      // PlanarReflectionMs
+        0.32f,      // ReflectionProbeMs
+        3.20f,      // DdgiVolumeMs
+        1.75f,      // ForestStandMs
+        0.08f,      // SkinnedMeshMs
+        3.10f,      // GaussianSplatMs
+        0.06f,      // DecalMs
+        0.50f,      // PhysicsBodyPerHundredMs
+        0.42f,      // EntityPerThousandMs
+        6.0f,       // VramOverrunPenaltyMsPerGiB
+        0.68f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_Pixel9Pro,
+        "android_pixel_9_pro",
+        "Pixel 9 Pro (Tensor G4)",
+        "720p · Tensor G4 / Mali-G715 · 16 GB RAM",
+        2.55f,      // BaselineFrameMs
+        1536.0f,    // TargetVramMiB
+        96000.0f,   // TrianglesPerMs
+        132.0f,     // DrawCallsPerMs
+        0.148f,     // RenderPassMs
+        0.027f,     // BarrierMs
+        1.15f,      // ShadowCascadeMs
+        1.75f,      // PunctualShadowLightMs
+        0.56f,      // ShadowCasterPerHundredMs
+        0.185f,     // ActiveLightMs
+        1.28f,      // PostProcessVolumeMs
+        3.35f,      // PlanarReflectionMs
+        0.37f,      // ReflectionProbeMs
+        3.65f,      // DdgiVolumeMs
+        2.02f,      // ForestStandMs
+        0.092f,     // SkinnedMeshMs
+        3.60f,      // GaussianSplatMs
+        0.068f,     // DecalMs
+        0.56f,      // PhysicsBodyPerHundredMs
+        0.47f,      // EntityPerThousandMs
+        6.3f,       // VramOverrunPenaltyMsPerGiB
+        0.58f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_Pixel8,
+        "android_pixel_8",
+        "Pixel 8 (Tensor G3)",
+        "720p · Tensor G3 / Mali-G715 · 8 GB RAM",
+        2.85f,      // BaselineFrameMs
+        1280.0f,    // TargetVramMiB
+        82000.0f,   // TrianglesPerMs
+        114.0f,     // DrawCallsPerMs
+        0.172f,     // RenderPassMs
+        0.032f,     // BarrierMs
+        1.34f,      // ShadowCascadeMs
+        2.02f,      // PunctualShadowLightMs
+        0.65f,      // ShadowCasterPerHundredMs
+        0.215f,     // ActiveLightMs
+        1.48f,      // PostProcessVolumeMs
+        3.90f,      // PlanarReflectionMs
+        0.43f,      // ReflectionProbeMs
+        4.25f,      // DdgiVolumeMs
+        2.35f,      // ForestStandMs
+        0.108f,     // SkinnedMeshMs
+        4.20f,      // GaussianSplatMs
+        0.078f,     // DecalMs
+        0.64f,      // PhysicsBodyPerHundredMs
+        0.54f,      // EntityPerThousandMs
+        6.8f,       // VramOverrunPenaltyMsPerGiB
+        0.48f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Android_GalaxyA55,
+        "android_galaxy_a55",
+        "Galaxy A55 (Mid-Range)",
+        "720p · Exynos 1480 / Xclipse 530 · 8 GB RAM",
+        3.25f,      // BaselineFrameMs
+        1024.0f,    // TargetVramMiB
+        66000.0f,   // TrianglesPerMs
+        94.0f,      // DrawCallsPerMs
+        0.205f,     // RenderPassMs
+        0.038f,     // BarrierMs
+        1.60f,      // ShadowCascadeMs
+        2.40f,      // PunctualShadowLightMs
+        0.78f,      // ShadowCasterPerHundredMs
+        0.255f,     // ActiveLightMs
+        1.76f,      // PostProcessVolumeMs
+        4.65f,      // PlanarReflectionMs
+        0.52f,      // ReflectionProbeMs
+        5.05f,      // DdgiVolumeMs
+        2.80f,      // ForestStandMs
+        0.128f,     // SkinnedMeshMs
+        5.00f,      // GaussianSplatMs
+        0.094f,     // DecalMs
+        0.74f,      // PhysicsBodyPerHundredMs
+        0.63f,      // EntityPerThousandMs
+        7.4f,       // VramOverrunPenaltyMsPerGiB
+        0.38f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::Web,
+        "web",
+        "Web (WebGPU)",
+        "720p · Browser WebGPU · Single-Thread CPU",
+        2.6f,       // BaselineFrameMs
+        1024.0f,    // TargetVramMiB
+        95000.0f,   // TrianglesPerMs
+        115.0f,     // DrawCallsPerMs
+        0.15f,      // RenderPassMs
+        0.028f,     // BarrierMs
+        1.15f,      // ShadowCascadeMs
+        1.75f,      // PunctualShadowLightMs
+        0.55f,      // ShadowCasterPerHundredMs
+        0.19f,      // ActiveLightMs
+        1.25f,      // PostProcessVolumeMs
+        3.40f,      // PlanarReflectionMs
+        0.38f,      // ReflectionProbeMs
+        3.60f,      // DdgiVolumeMs
+        2.00f,      // ForestStandMs
+        0.095f,     // SkinnedMeshMs
+        3.60f,      // GaussianSplatMs
+        0.07f,      // DecalMs
+        0.62f,      // PhysicsBodyPerHundredMs
+        0.55f,      // EntityPerThousandMs
+        7.5f,       // VramOverrunPenaltyMsPerGiB
+        0.56f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        false,      // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::AppleSilicon,
+        "apple_silicon",
+        "Apple M3 (Mac)",
+        "1080p · 10-Core GPU · 16 GB Unified",
+        1.2f,       // BaselineFrameMs
+        4096.0f,    // TargetVramMiB
+        310000.0f,  // TrianglesPerMs
+        360.0f,     // DrawCallsPerMs
+        0.05f,      // RenderPassMs
+        0.010f,     // BarrierMs
+        0.45f,      // ShadowCascadeMs
+        0.70f,      // PunctualShadowLightMs
+        0.22f,      // ShadowCasterPerHundredMs
+        0.07f,      // ActiveLightMs
+        0.50f,      // PostProcessVolumeMs
+        1.35f,      // PlanarReflectionMs
+        0.15f,      // ReflectionProbeMs
+        1.25f,      // DdgiVolumeMs
+        0.75f,      // ForestStandMs
+        0.038f,     // SkinnedMeshMs
+        1.45f,      // GaussianSplatMs
+        0.025f,     // DecalMs
+        0.24f,      // PhysicsBodyPerHundredMs
+        0.20f,      // EntityPerThousandMs
+        3.0f,       // VramOverrunPenaltyMsPerGiB
+        1.75f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::AppleSilicon_M1,
+        "apple_silicon_m1",
+        "Apple M1 (Mac)",
+        "1080p · 8-Core GPU · 8 GB Unified",
+        1.65f,      // BaselineFrameMs
+        2560.0f,    // TargetVramMiB
+        185000.0f,  // TrianglesPerMs
+        240.0f,     // DrawCallsPerMs
+        0.075f,     // RenderPassMs
+        0.015f,     // BarrierMs
+        0.72f,      // ShadowCascadeMs
+        1.10f,      // PunctualShadowLightMs
+        0.34f,      // ShadowCasterPerHundredMs
+        0.11f,      // ActiveLightMs
+        0.80f,      // PostProcessVolumeMs
+        2.15f,      // PlanarReflectionMs
+        0.24f,      // ReflectionProbeMs
+        1.95f,      // DdgiVolumeMs
+        1.20f,      // ForestStandMs
+        0.058f,     // SkinnedMeshMs
+        2.30f,      // GaussianSplatMs
+        0.038f,     // DecalMs
+        0.34f,      // PhysicsBodyPerHundredMs
+        0.28f,      // EntityPerThousandMs
+        4.2f,       // VramOverrunPenaltyMsPerGiB
+        1.10f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::AppleSilicon_M2,
+        "apple_silicon_m2",
+        "Apple M2 (Mac)",
+        "1080p · 10-Core GPU · 8–16 GB Unified",
+        1.42f,      // BaselineFrameMs
+        3072.0f,    // TargetVramMiB
+        245000.0f,  // TrianglesPerMs
+        300.0f,     // DrawCallsPerMs
+        0.062f,     // RenderPassMs
+        0.012f,     // BarrierMs
+        0.58f,      // ShadowCascadeMs
+        0.88f,      // PunctualShadowLightMs
+        0.28f,      // ShadowCasterPerHundredMs
+        0.088f,     // ActiveLightMs
+        0.64f,      // PostProcessVolumeMs
+        1.72f,      // PlanarReflectionMs
+        0.19f,      // ReflectionProbeMs
+        1.58f,      // DdgiVolumeMs
+        0.96f,      // ForestStandMs
+        0.047f,     // SkinnedMeshMs
+        1.85f,      // GaussianSplatMs
+        0.031f,     // DecalMs
+        0.29f,      // PhysicsBodyPerHundredMs
+        0.24f,      // EntityPerThousandMs
+        3.6f,       // VramOverrunPenaltyMsPerGiB
+        1.40f,      // RelativeGpuThroughput
+        false,      // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::AppleSilicon_M4,
+        "apple_silicon_m4",
+        "Apple M4 (Mac)",
+        "1080p · 10-Core GPU · 16 GB Unified",
+        1.05f,      // BaselineFrameMs
+        6144.0f,    // TargetVramMiB
+        385000.0f,  // TrianglesPerMs
+        420.0f,     // DrawCallsPerMs
+        0.042f,     // RenderPassMs
+        0.0085f,    // BarrierMs
+        0.37f,      // ShadowCascadeMs
+        0.57f,      // PunctualShadowLightMs
+        0.18f,      // ShadowCasterPerHundredMs
+        0.058f,     // ActiveLightMs
+        0.42f,      // PostProcessVolumeMs
+        1.10f,      // PlanarReflectionMs
+        0.125f,     // ReflectionProbeMs
+        1.02f,      // DdgiVolumeMs
+        0.62f,      // ForestStandMs
+        0.031f,     // SkinnedMeshMs
+        1.18f,      // GaussianSplatMs
+        0.020f,     // DecalMs
+        0.20f,      // PhysicsBodyPerHundredMs
+        0.17f,      // EntityPerThousandMs
+        2.6f,       // VramOverrunPenaltyMsPerGiB
+        2.15f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::AppleSilicon_M5,
+        "apple_silicon_m5",
+        "Apple M5 (Mac)",
+        "1080p · 10-Core GPU · 16 GB Unified",
+        0.96f,      // BaselineFrameMs
+        6144.0f,    // TargetVramMiB
+        455000.0f,  // TrianglesPerMs
+        470.0f,     // DrawCallsPerMs
+        0.036f,     // RenderPassMs
+        0.0072f,    // BarrierMs
+        0.31f,      // ShadowCascadeMs
+        0.48f,      // PunctualShadowLightMs
+        0.15f,      // ShadowCasterPerHundredMs
+        0.049f,     // ActiveLightMs
+        0.36f,      // PostProcessVolumeMs
+        0.94f,      // PlanarReflectionMs
+        0.105f,     // ReflectionProbeMs
+        0.86f,      // DdgiVolumeMs
+        0.53f,      // ForestStandMs
+        0.026f,     // SkinnedMeshMs
+        1.00f,      // GaussianSplatMs
+        0.017f,     // DecalMs
+        0.18f,      // PhysicsBodyPerHundredMs
+        0.15f,      // EntityPerThousandMs
+        2.4f,       // VramOverrunPenaltyMsPerGiB
+        2.65f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
+        4,          // MaxMsaaSamples
+    },
+    {
+        TargetPlatform::DesktopMid,
+        "desktop_mid",
+        "Mid-Range Desktop",
+        "1080p · RTX 3060 / RX 6600 · 8 GB VRAM",
+        0.95f,      // BaselineFrameMs
+        6144.0f,    // TargetVramMiB
+        500000.0f,  // TrianglesPerMs
+        500.0f,     // DrawCallsPerMs
+        0.035f,     // RenderPassMs
+        0.007f,     // BarrierMs
+        0.28f,      // ShadowCascadeMs
+        0.42f,      // PunctualShadowLightMs
+        0.14f,      // ShadowCasterPerHundredMs
+        0.045f,     // ActiveLightMs
+        0.34f,      // PostProcessVolumeMs
+        0.85f,      // PlanarReflectionMs
+        0.10f,      // ReflectionProbeMs
+        0.78f,      // DdgiVolumeMs
+        0.50f,      // ForestStandMs
+        0.028f,     // SkinnedMeshMs
+        0.95f,      // GaussianSplatMs
+        0.018f,     // DecalMs
+        0.19f,      // PhysicsBodyPerHundredMs
+        0.16f,      // EntityPerThousandMs
+        2.4f,       // VramOverrunPenaltyMsPerGiB
+        3.15f,      // RelativeGpuThroughput
+        true,       // SupportsRayQuery
+        false,      // SupportsPathTracing
+        true,       // SupportsDdgi
         8,          // MaxMsaaSamples
     },
 }};
@@ -84,6 +824,50 @@ constexpr std::array<ResolutionPreset, 6> kResolutionPresets = {{
     {TargetResolution::P1440, "1440p", "1440p (2560x1440)", 2560, 1440},
     {TargetResolution::P2160, "2160p", "4K (3840x2160)", 3840, 2160},
 }};
+
+constexpr std::array<UpscalingPreset, 5> kUpscalingPresets = {{
+    {TargetUpscaling::Native, "native", "Native (100%)", 1.0f},
+    {TargetUpscaling::UltraQuality, "ultra_quality", "Ultra Quality (77%)", 0.77f},
+    {TargetUpscaling::Quality, "quality", "Quality (67%)", 0.67f},
+    {TargetUpscaling::Balanced, "balanced", "Balanced (59%)", 0.59f},
+    {TargetUpscaling::Performance, "performance", "Performance (50%)", 0.50f},
+}};
+
+bool IsIosPlatform(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::IOS:
+    case TargetPlatform::IOS_iPhone12:
+    case TargetPlatform::IOS_iPhone13:
+    case TargetPlatform::IOS_iPhone14:
+    case TargetPlatform::IOS_iPhone16Pro:
+    case TargetPlatform::IOS_iPhone17Pro:
+    case TargetPlatform::IOS_iPhone18Pro:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool IsAndroidPlatform(TargetPlatform platform)
+{
+    switch (platform)
+    {
+    case TargetPlatform::Android:
+    case TargetPlatform::Android_GalaxyA55:
+    case TargetPlatform::Android_Pixel8:
+    case TargetPlatform::Android_Pixel9Pro:
+    case TargetPlatform::Android_GalaxyS24Ultra:
+    case TargetPlatform::Android_GalaxyS25Ultra:
+    case TargetPlatform::Android_AynThor:
+    case TargetPlatform::Android_AynOdin2:
+    case TargetPlatform::Android_AynOdin3:
+        return true;
+    default:
+        return false;
+    }
+}
 
 BudgetSeverity CategorySeverity(float sharePercent)
 {
@@ -152,10 +936,11 @@ std::string_view PlatformId(TargetPlatform platform)
 
 TargetPlatform ParsePlatformId(std::string_view id)
 {
-    if (id == "steam_deck")
-        return TargetPlatform::SteamDeck;
-    if (id == "steam_machine")
-        return TargetPlatform::SteamMachine;
+    for (const PlatformProfile& profile : kProfiles)
+    {
+        if (profile.Id == id)
+            return profile.Platform;
+    }
     return TargetPlatform::None;
 }
 
@@ -174,8 +959,32 @@ TargetResolution DefaultResolutionForPlatform(TargetPlatform platform)
     switch (platform)
     {
     case TargetPlatform::SteamDeck:
+    case TargetPlatform::IOS_iPhone17Pro:
+    case TargetPlatform::IOS_iPhone18Pro:
+    case TargetPlatform::Android_AynOdin3:
+    case TargetPlatform::Android_GalaxyS25Ultra:
         return TargetResolution::P800;
+    case TargetPlatform::IOS:
+    case TargetPlatform::IOS_iPhone12:
+    case TargetPlatform::IOS_iPhone13:
+    case TargetPlatform::IOS_iPhone14:
+    case TargetPlatform::IOS_iPhone16Pro:
+    case TargetPlatform::Android:
+    case TargetPlatform::Android_GalaxyA55:
+    case TargetPlatform::Android_Pixel8:
+    case TargetPlatform::Android_Pixel9Pro:
+    case TargetPlatform::Android_GalaxyS24Ultra:
+    case TargetPlatform::Android_AynThor:
+    case TargetPlatform::Android_AynOdin2:
+    case TargetPlatform::Web:
+        return TargetResolution::P720;
     case TargetPlatform::SteamMachine:
+    case TargetPlatform::AppleSilicon:
+    case TargetPlatform::AppleSilicon_M1:
+    case TargetPlatform::AppleSilicon_M2:
+    case TargetPlatform::AppleSilicon_M4:
+    case TargetPlatform::AppleSilicon_M5:
+    case TargetPlatform::DesktopMid:
     case TargetPlatform::None:
     default:
         return TargetResolution::P1080;
@@ -206,6 +1015,43 @@ TargetResolution ParseResolutionId(std::string_view id)
     return TargetResolution::Native;
 }
 
+const UpscalingPreset* FindUpscalingPreset(TargetUpscaling upscaling)
+{
+    for (const UpscalingPreset& preset : kUpscalingPresets)
+    {
+        if (preset.Upscaling == upscaling)
+            return &preset;
+    }
+    return nullptr;
+}
+
+std::string_view UpscalingId(TargetUpscaling upscaling)
+{
+    if (const UpscalingPreset* preset = FindUpscalingPreset(upscaling))
+        return preset->Id;
+    return "native";
+}
+
+TargetUpscaling ParseUpscalingId(std::string_view id)
+{
+    for (const UpscalingPreset& preset : kUpscalingPresets)
+    {
+        if (preset.Id == id)
+            return preset.Upscaling;
+    }
+    return TargetUpscaling::Native;
+}
+
+std::string_view BudgetScopeId(BudgetScope scope)
+{
+    return scope == BudgetScope::GameView ? "game_view" : "whole_scene";
+}
+
+BudgetScope ParseBudgetScopeId(std::string_view id)
+{
+    return id == "game_view" ? BudgetScope::GameView : BudgetScope::WholeScene;
+}
+
 int ClampTargetFps(int fps)
 {
     return std::clamp(fps, kMinTargetFps, kMaxTargetFps);
@@ -214,10 +1060,15 @@ int ClampTargetFps(int fps)
 PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
                                                   int targetFps,
                                                   const PerformanceBudgetSample& sample,
-                                                  TargetResolution resolution)
+                                                  TargetResolution resolution,
+                                                  TargetUpscaling upscaling,
+                                                  BudgetScope scope)
 {
     PerformanceBudgetReport report;
     report.Platform = platform;
+    report.Scope = scope;
+    report.UsedGameCamera = (scope == BudgetScope::GameView && sample.HasActiveGameCamera);
+    report.GameCameraName = sample.GameCameraName;
     report.RequestedResolution = resolution;
     report.EffectiveResolution = ResolveEffectiveResolution(platform, resolution);
     if (const ResolutionPreset* effectivePreset = FindResolutionPreset(report.EffectiveResolution))
@@ -225,6 +1076,18 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         report.ResolutionWidth = effectivePreset->Width;
         report.ResolutionHeight = effectivePreset->Height;
     }
+    const UpscalingPreset* upscalingPreset = FindUpscalingPreset(upscaling);
+    if (!upscalingPreset)
+        upscalingPreset = &kUpscalingPresets[0];
+    report.Upscaling = upscalingPreset->Upscaling;
+    report.RenderScale = upscalingPreset->RenderScale;
+    if (report.UsedGameCamera && sample.GameCameraRenderScale > 0.0f)
+        report.RenderScale = std::clamp(report.RenderScale * sample.GameCameraRenderScale, 0.25f, 2.0f);
+    report.InternalWidth = std::max<std::uint32_t>(
+        1u, static_cast<std::uint32_t>(std::lround(static_cast<double>(report.ResolutionWidth) * report.RenderScale)));
+    report.InternalHeight = std::max<std::uint32_t>(
+        1u, static_cast<std::uint32_t>(std::lround(static_cast<double>(report.ResolutionHeight) * report.RenderScale)));
+
     report.TargetFps = ClampTargetFps(targetFps);
     report.BudgetMs = 1000.0f / static_cast<float>(report.TargetFps);
     report.TopHeavyMeshes = sample.TopHeavyMeshes;
@@ -237,15 +1100,15 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     const double nativePixels = (nativePreset && nativePreset->Width > 0 && nativePreset->Height > 0)
         ? static_cast<double>(nativePreset->Width) * static_cast<double>(nativePreset->Height)
         : 1920.0 * 1080.0;
-    const double effectivePixels = (report.ResolutionWidth > 0 && report.ResolutionHeight > 0)
-        ? static_cast<double>(report.ResolutionWidth) * static_cast<double>(report.ResolutionHeight)
+    const double internalPixels = (report.InternalWidth > 0 && report.InternalHeight > 0)
+        ? static_cast<double>(report.InternalWidth) * static_cast<double>(report.InternalHeight)
         : nativePixels;
-    const float pixelScale = std::clamp(static_cast<float>(effectivePixels / nativePixels), 0.35f, 10.0f);
+    const float pixelScale = std::clamp(static_cast<float>(internalPixels / nativePixels), 0.15f, 10.0f);
     const float pixelBoundFactor = 0.25f + 0.75f * pixelScale;
     const float shadingFactor = 0.55f + 0.45f * pixelScale;
 
     // 1. Geometry & Meshes
-    const float geometryMs =
+    float geometryMs =
         (static_cast<float>(sample.EstimatedSceneTriangles) / profile->TrianglesPerMs +
          static_cast<float>(sample.SkinnedMeshCount) * profile->SkinnedMeshMs) *
             shadingFactor +
@@ -272,7 +1135,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         sample.SkinnedMeshCount);
 
     // 2. Shadows & Lighting
-    const float shadowsLightingMs =
+    float shadowsLightingMs =
         (static_cast<float>(sample.DirectionalShadowCascades) * profile->ShadowCascadeMs +
          static_cast<float>(sample.PunctualShadowLightCount) * profile->PunctualShadowLightMs +
          (static_cast<float>(sample.ShadowCastingMeshCount) / 100.0f) * profile->ShadowCasterPerHundredMs +
@@ -309,7 +1172,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
 
     // 3. Draw Calls & Passes
     const std::uint32_t effectiveDrawCalls = std::max(sample.DrawCalls, sample.MeshRendererCount);
-    const float drawPassesMs =
+    float drawPassesMs =
         profile->BaselineFrameMs * pixelBoundFactor +
         static_cast<float>(effectiveDrawCalls) / profile->DrawCallsPerMs +
         static_cast<float>(sample.RenderPasses) * profile->RenderPassMs +
@@ -325,12 +1188,15 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         : "Batch meshes sharing materials, enable GPU instancing, and trim optional render passes.";
 
     // 4. Post-Process & Reflections
-    const float postReflMs =
+    const float upscalePassMs =
+        report.RenderScale < 0.999f ? (0.40f / std::max(0.25f, profile->RelativeGpuThroughput)) : 0.0f;
+    float postReflMs =
         (static_cast<float>(sample.PostProcessVolumeCount) * profile->PostProcessVolumeMs +
          static_cast<float>(sample.PlanarReflectionCount) * profile->PlanarReflectionMs +
          static_cast<float>(sample.ReflectionProbeCount) * profile->ReflectionProbeMs +
          static_cast<float>(sample.ForestStandCount) * profile->ForestStandMs) *
-        pixelBoundFactor;
+            pixelBoundFactor +
+        upscalePassMs;
     std::string postReflTip;
     if (sample.PlanarReflectionCount > 0)
     {
@@ -341,7 +1207,7 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     else if (pixelScale > 1.15f)
     {
         postReflTip = std::format(
-            "Lower render resolution from {}x{} or enable temporal upscaling / render scale to cut pixel fillrate.",
+            "Lower render resolution from {}x{} or choose Quality/Balanced upscaling to cut pixel fillrate.",
             report.ResolutionWidth,
             report.ResolutionHeight);
     }
@@ -359,6 +1225,47 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         sample.PlanarReflectionCount,
         sample.ReflectionProbeCount,
         sample.ForestStandCount);
+
+    // Blend live GPU pass timings (50% static heuristic + 50% throughput-scaled live GPU spans)
+    if (sample.LiveGpu.HasValidTimings)
+    {
+        const float throughputInv = 1.0f / std::clamp(profile->RelativeGpuThroughput, 0.25f, 8.0f);
+        const float bucketSum = sample.LiveGpu.GeometryMs + sample.LiveGpu.ShadowsLightingMs +
+                                sample.LiveGpu.DrawPassesMs + sample.LiveGpu.PostReflectionsMs;
+        if (bucketSum > 0.01f)
+        {
+            report.UsedLiveGpuTimings = true;
+            report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs > 0.0f ? sample.LiveGpu.TotalGpuMs : bucketSum;
+            if (sample.LiveGpu.GeometryMs > 0.0f)
+                geometryMs = 0.5f * geometryMs + 0.5f * (sample.LiveGpu.GeometryMs * throughputInv * shadingFactor);
+            if (sample.LiveGpu.ShadowsLightingMs > 0.0f)
+            {
+                shadowsLightingMs = 0.5f * shadowsLightingMs +
+                    0.5f * (sample.LiveGpu.ShadowsLightingMs * throughputInv * shadingFactor);
+            }
+            if (sample.LiveGpu.DrawPassesMs > 0.0f)
+            {
+                drawPassesMs = 0.5f * drawPassesMs +
+                    0.5f * (sample.LiveGpu.DrawPassesMs * throughputInv * pixelBoundFactor);
+            }
+            if (sample.LiveGpu.PostReflectionsMs > 0.0f)
+            {
+                postReflMs = 0.5f * postReflMs +
+                    0.5f * (sample.LiveGpu.PostReflectionsMs * throughputInv * pixelBoundFactor);
+            }
+        }
+        else if (sample.LiveGpu.TotalGpuMs > 0.01f)
+        {
+            report.UsedLiveGpuTimings = true;
+            report.HostLiveGpuMs = sample.LiveGpu.TotalGpuMs;
+            const float gpuStaticSum = std::max(0.01f, geometryMs + shadowsLightingMs + drawPassesMs + postReflMs);
+            const float scaledTotal = sample.LiveGpu.TotalGpuMs * throughputInv * pixelBoundFactor;
+            geometryMs = 0.5f * geometryMs + 0.5f * (scaledTotal * (geometryMs / gpuStaticSum));
+            shadowsLightingMs = 0.5f * shadowsLightingMs + 0.5f * (scaledTotal * (shadowsLightingMs / gpuStaticSum));
+            drawPassesMs = 0.5f * drawPassesMs + 0.5f * (scaledTotal * (drawPassesMs / gpuStaticSum));
+            postReflMs = 0.5f * postReflMs + 0.5f * (scaledTotal * (postReflMs / gpuStaticSum));
+        }
+    }
 
     // 5. VRAM & Textures
     const float vramMiB = static_cast<float>(static_cast<double>(sample.VramTotalBytes) / kBytesPerMiB);
@@ -379,7 +1286,9 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
         : "Keep material textures compressed and enable mip streaming on large environment assets.";
 
     // 6. Simulation & Physics
-    const float physicsScale = (platform == TargetPlatform::SteamDeck) ? 1.35f : 1.0f;
+    const bool isMobileOrWeb = (platform == TargetPlatform::SteamDeck || IsIosPlatform(platform) ||
+                                IsAndroidPlatform(platform) || platform == TargetPlatform::Web);
+    const float physicsScale = isMobileOrWeb ? 1.35f : 1.0f;
     const float simulationMs =
         (static_cast<float>(sample.PhysicsBodyCount) / 100.0f) * profile->PhysicsBodyPerHundredMs +
         (static_cast<float>(sample.EntityCount) / 1000.0f) * profile->EntityPerThousandMs +
@@ -391,6 +1300,16 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
     const std::string simTip = sample.PhysicsBodyCount > 100
         ? "Replace complex mesh colliders with primitive shapes and put distant static bodies to sleep."
         : "Keep update scripts lightweight and avoid per-frame allocations on scene entities.";
+
+    report.UsedGameViewGpuTimings = (report.UsedLiveGpuTimings && sample.LiveGpu.FilteredToGameView);
+    if (report.UsedGameCamera && sample.GameCameraStereo)
+    {
+        constexpr float kStereoMultiplier = 1.75f;
+        geometryMs *= kStereoMultiplier;
+        shadowsLightingMs *= kStereoMultiplier;
+        drawPassesMs *= kStereoMultiplier;
+        postReflMs *= kStereoMultiplier;
+    }
 
     report.Categories.push_back(MakeCategory(
         "Geometry & Meshes", geometryMs, report.BudgetMs, geometryMetrics, geometryTip));
@@ -435,6 +1354,9 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             "Path Tracing",
             std::format("Hardware path tracing is unavailable on {}.", profile->DisplayName),
             "Disable PathTracingEffect on the PostProcessVolume or keep it desktop-only.",
+            sample.PathTracingEntity,
+            UnsupportedFeatureFixKind::DisablePathTracing,
+            0,
         });
     }
     if (sample.UsesRayTracedShadows && !profile->SupportsRayQuery)
@@ -444,6 +1366,9 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             std::format("Ray-query shadow masks are unavailable on {}; falls back to raster Cascades.",
                         profile->DisplayName),
             "Set ShadowSettingsEffect::Mode to Cascades for consistent results.",
+            sample.RayTracedShadowsEntity,
+            UnsupportedFeatureFixKind::SwitchShadowsToCascades,
+            0,
         });
     }
     if (sample.UsesRayTracedReflections && !profile->SupportsRayQuery)
@@ -453,6 +1378,9 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             std::format("Ray-query reflections are unavailable on {}; falls back to ScreenSpace.",
                         profile->DisplayName),
             "Set ScreenSpaceReflectionsEffect::ReflectionMode to ScreenSpace (0).",
+            sample.RayTracedReflectionsEntity,
+            UnsupportedFeatureFixKind::SwitchSsrToScreenSpace,
+            0,
         });
     }
     if (sample.UsesRayTracedAO && !profile->SupportsRayQuery)
@@ -462,6 +1390,21 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             std::format("Ray-traced AO is unavailable on {}; falls back to GTAO.",
                         profile->DisplayName),
             "Set AmbientOcclusionEffect::Mode to GTAO.",
+            sample.RayTracedAoEntity,
+            UnsupportedFeatureFixKind::SwitchAoToGtao,
+            0,
+        });
+    }
+    if (sample.DdgiVolumeCount > 0 && !profile->SupportsDdgi)
+    {
+        report.UnsupportedFeatures.push_back({
+            "DDGI Global Illumination",
+            std::format("Hardware-accelerated DDGI probes exceed mobile/WebGPU compute limits on {}.",
+                        profile->DisplayName),
+            "Bake lightmaps / reflection probes or remove active DDGIVolume components for this target.",
+            sample.DdgiEntity,
+            UnsupportedFeatureFixKind::None,
+            0,
         });
     }
     if (sample.ProjectMsaaSamples > profile->MaxMsaaSamples)
@@ -471,6 +1414,9 @@ PerformanceBudgetReport EvaluatePerformanceBudget(TargetPlatform platform,
             std::format("{} caps MSAA at {}x.", profile->DisplayName, profile->MaxMsaaSamples),
             std::format("Lower Project Settings MSAA to {}x or switch anti-aliasing to TAA/FXAA.",
                         profile->MaxMsaaSamples),
+            ECS::EntityHandle{},
+            UnsupportedFeatureFixKind::ClampProjectMsaa,
+            profile->MaxMsaaSamples,
         });
     }
 
@@ -487,15 +1433,36 @@ std::string BuildPerformanceFixPrompt(const PerformanceBudgetReport& report,
     if (!profile)
         return "Analyze the active scene and suggest performance optimizations.";
 
+    const std::string upscalingText = report.RenderScale < 0.999f
+        ? std::format(" ({}x{} internal at {:.0f}% render scale)",
+                      report.InternalWidth,
+                      report.InternalHeight,
+                      report.RenderScale * 100.0f)
+        : std::string();
+
+    std::string scopeText;
+    if (report.UsedGameCamera)
+    {
+        scopeText = std::format(" for Game View (camera '{}'{})",
+                                report.GameCameraName,
+                                sample.GameCameraStereo ? ", stereo" : "");
+    }
+    else if (report.Scope == BudgetScope::GameView)
+    {
+        scopeText = " for Game View (no active ECS Camera; using whole-scene fallback)";
+    }
+
     std::string prompt = std::format(
-        "Optimize the currently open scene to hit {} FPS ({:.2f} ms frame budget) at {}x{} on {} ({}).\n"
+        "Optimize the currently open scene to hit {} FPS ({:.2f} ms frame budget) at {}x{}{} on {} ({}){}.\n"
         "Estimated frame time is {:.2f} ms ({:.0f}% likelihood to hit {} FPS",
         report.TargetFps,
         report.BudgetMs,
         report.ResolutionWidth,
         report.ResolutionHeight,
+        upscalingText,
         profile->DisplayName,
         profile->SpecsSummary,
+        scopeText,
         report.EstimatedFrameMs,
         report.LikelihoodPercent,
         report.TargetFps);

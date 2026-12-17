@@ -1,0 +1,8 @@
+<UIElement id="PerfBudgetWarningCardRoot" class="perf-budget-unsupported-card">
+  <UIElement class="perf-budget-unsupported-header">
+    <Label id="PerfBudgetWarningName" class="perf-budget-unsupported-name" />
+    <Button id="PerfBudgetWarningFixBtn" class="button secondary small perf-budget-fix-btn hidden" text="Fix" />
+  </UIElement>
+  <Label id="PerfBudgetWarningReason" class="perf-budget-unsupported-reason" />
+  <Label id="PerfBudgetWarningHint" class="perf-budget-driver-tip" />
+</UIElement>
