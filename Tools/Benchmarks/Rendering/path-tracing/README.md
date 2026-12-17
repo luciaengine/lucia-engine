@@ -7,11 +7,15 @@ settings apply only when the active global volume has Path Tracing enabled.
   including point and spot lights. It also gives smooth coats more samples,
   reprojects mirror sky hits without translation and rejects incompatible hit
   distances. Water uses the path tracer's plane and a homogeneous approximation.
-* `GE_PT_NEURAL_DENOISE=1` enables a small learned neighbor classifier in the
-  first wide denoise pass. Enable denoising on the volume. The existing normal,
-  depth and material weights still apply. The model was trained on synthetic
-  edges. Regenerate its GLSL by redirecting `python3 train_filter.py` to
-  `Engine/Modules/Rendering/Shaders/Includes/path_trace_neural.glsl`.
+* `GE_PT_NEURAL_DENOISE=1` runs the 16-layer net8rq model on the GPU.
+  Enable denoising on the volume. Lucia supplies temporally accumulated lighting,
+  surface colors and normals. The network predicts spatial lighting. Two GPU
+  reductions match per-channel totals over traced surfaces before exposure.
+  Check for all 22 `PathTracing.RayDenoiser` passes in the render graph.
+  While the pipeline warms or if the padded trace exceeds 2,097,120 pixels
+  or device buffer limits, the first wide pass uses a small learned neighbor
+  classifier instead. Regenerate that fallback with `python3 train_filter.py`
+  redirected to `Engine/Modules/Rendering/Shaders/Includes/path_trace_neural.glsl`.
 
 Both switches default to off. Restart the isolated editor for each configuration.
 Run the tools from this folder with Python 3 and NumPy. Run the tests with
@@ -51,17 +55,17 @@ metric. A single image has no flicker score.
 
 ## Offline RayDenoiser experiment
 
-Supply the unmodified [net8rq weights](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn).
+Lucia bundles the unmodified [net8rq weights](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn).
 The runner checks their SHA-256 before parsing. The network derives from Intel
 Open Image Denoise weights. See [the notices](../../../../THIRD_PARTY_NOTICES.md#rayengine).
-The model is external and does not ship with the engine.
+
 
 ```sh
-python3 rdnn.py raydenoiser.rdnn noisy offline
+python3 rdnn.py ../../../../Engine/Modules/Rendering/Models/net8rq.rdnn noisy offline
 python3 score.py offline reference > offline.csv
 ```
 
 Use undenoised HDR frames for `noisy`. This CPU reference runs the 16 convolution
 layers in float32. It assumes white diffuse reflectance and a fixed normal, omits
 motion and temporal history, and uses mean-gray exposure. It can shift brightness.
-The runtime classifier uses separate weights and has no dependency on this file.
+The CPU reference omits the runtime brightness correction.

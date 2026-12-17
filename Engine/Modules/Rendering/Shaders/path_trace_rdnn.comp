@@ -144,7 +144,26 @@ vec3 Prediction(uint p)
     vec3 encoded = ReadFour(padded * 8u, false).rgb;
     float exposure = uintBitsToFloat(second[0]);
     vec3 result = vec3(Decode(encoded.x), Decode(encoded.y), Decode(encoded.z)) * Reflectance(p) / exposure;
-    return any(isnan(result)) || any(isinf(result)) ? Radiance(p) : result;
+    // Restrict hallucinated highlights and zero-padding borders before metering.
+    // A flat neighborhood must remain flat, even at depth discontinuities.
+    vec3 lo = Radiance(p);
+    vec3 hi = lo;
+    if (any(isnan(result)) || any(isinf(result)))
+        return lo;
+    ivec2 center = ivec2(p % image.x, p / image.x);
+    float depth = guide[3u*p].w;
+    for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+        {
+            ivec2 q = clamp(center + ivec2(x, y), ivec2(0), ivec2(image.xy) - 1);
+            uint i = uint(q.y) * image.x + uint(q.x);
+            if (abs(guide[3u*i].w - depth) > max(0.01, depth * 0.05))
+                continue;
+            vec3 sampleLight = Radiance(i);
+            lo = min(lo, sampleLight);
+            hi = max(hi, sampleLight);
+        }
+    return clamp(result, lo, hi);
 }
 
 void Pack(uint padded)
