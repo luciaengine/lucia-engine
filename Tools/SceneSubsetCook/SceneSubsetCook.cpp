@@ -1,7 +1,9 @@
 // Derive inspectable runtime data from the canonical scene parser. No ECS,
 // renderer, asset registry, authored-source edits or project-specific heuristics.
 #include "Scene/SceneIO.h"
+#include "Types/StringUtils.h"
 #include <nlohmann/json.hpp>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -10,6 +12,43 @@
 #include <vector>
 #include <regex>
 
+namespace
+{
+
+nlohmann::json EncodeSceneValue(const GameEngine::Scene::SceneValue& value)
+{
+    using namespace GameEngine::Scene;
+    switch (value.Kind)
+    {
+    case SceneValueKind::Bool: return value.BoolValue;
+    case SceneValueKind::Int: return value.IntValue;
+    case SceneValueKind::Float:
+        if (!std::isfinite(value.FloatValue))
+            throw std::runtime_error("Cannot export a nonfinite scene value");
+        return value.FloatValue;
+    case SceneValueKind::String:
+    case SceneValueKind::Identifier:
+        return value.StringValue;
+    case SceneValueKind::Tuple:
+    case SceneValueKind::Array:
+    {
+        auto elements = nlohmann::json::array();
+        for (const auto& item : value.Items)
+            elements.push_back(EncodeSceneValue(item));
+        return elements;
+    }
+    case SceneValueKind::AssetRef:
+        return {{"path", AssetRefPath(value)}, {"guid", AssetRefGuid(value)}};
+    case SceneValueKind::FileRef: return {{"file", value.StringValue}};
+    case SceneValueKind::ResourceRef: return {{"resource", value.StringValue}};
+    case SceneValueKind::EntityRef: return {{"entity", value.StringValue}};
+    case SceneValueKind::GuidRef: return {{"guid", value.StringValue}};
+    }
+    throw std::runtime_error("Unhandled scene value");
+}
+
+} // namespace
+
 int main(int argc, char** argv)
 {
     using namespace GameEngine;
@@ -17,17 +56,25 @@ int main(int argc, char** argv)
     try
     {
         fs::path source, output, selection, groupFile;
+        bool includeProperties = false;
         for (int i = 1; i < argc; ++i)
         {
             const std::string argument = argv[i];
+            if (argument == "--properties" && !includeProperties)
+            {
+                includeProperties = true;
+                continue;
+            }
             fs::path* destination = argument == "--scene" ? &source : argument == "--output" ? &output :
                 argument == "--selection" ? &selection : argument == "--groups" ? &groupFile : nullptr;
             if (!destination || i + 1 >= argc || !destination->empty())
-                throw std::runtime_error("Usage: SceneSubsetCook --scene FILE --output NEW_DIRECTORY [--selection IDS_JSON | --groups GROUPS_JSON]");
+                throw std::runtime_error("Usage: SceneSubsetCook --scene FILE --output NEW_DIRECTORY [--selection IDS_JSON | --groups GROUPS_JSON] [--properties]");
             *destination = argv[++i];
         }
         if (source.empty() || output.empty())
             throw std::runtime_error("Scene and new output directory are required");
+        if (includeProperties && !groupFile.empty())
+            throw std::runtime_error("--properties requires catalog output");
         if (!selection.empty() && !groupFile.empty())
             throw std::runtime_error("Use selection OR groups, not both");
         source = fs::canonical(source);
@@ -113,14 +160,25 @@ int main(int argc, char** argv)
             if (!prepared)
                 throw std::runtime_error(Scene::GetLastSceneIOError().message);
         }
-        const auto catalog = Scene::DescribePreparedScene(*prepared);
+        const auto catalog = Scene::DescribePreparedScene(*prepared, includeProperties);
         if (!catalog)
             throw std::runtime_error(Scene::GetLastSceneIOError().message);
         nlohmann::json entities = nlohmann::json::array();
         for (const auto& entity : *catalog)
+        {
             entities.push_back({{"id", entity.Id}, {"name", entity.Name},
                 {"parent", entity.Parent ? nlohmann::json(*entity.Parent) : nlohmann::json(nullptr)},
                 {"components", entity.Components}, {"dependency_ids", entity.DependencyIds}});
+            if (includeProperties)
+            {
+                auto& fields = entities.back()["properties"];
+                fields = nlohmann::json::object();
+                for (const auto& component : entity.Components)
+                    fields[ToLowerAscii(component)] = nlohmann::json::object();
+                for (const auto& property : entity.Properties)
+                    fields[property.Component][property.Field] = EncodeSceneValue(property.Value);
+            }
+        }
         nlohmann::json report{{"format", 1}, {"source", source.generic_string()},
             {"selection_roots", roots}, {"entities", std::move(entities)},
             {"dependency_policy", "parents-and-conservative-canonical-values"},
