@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('./export.mjs', import.meta.url));
-const fixtures = fileURLToPath(new URL('./Fixtures', import.meta.url));
+const fixtures = fileURLToPath(new URL('../../../Tests/Assets/StandaloneThreeProject', import.meta.url));
 const scene = 'Assets/Scenes/Mixed.scene';
 const tool = process.env.LUCIA_SCENE_SUBSET_COOK;
 
