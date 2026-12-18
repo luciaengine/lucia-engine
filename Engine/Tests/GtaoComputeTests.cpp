@@ -379,7 +379,7 @@ class GtaoComputeTest : public ::testing::Test
             ++levels;
         auto guide = MakeImage(aw, ah, TextureFormat::R32G32_FLOAT);
         auto mips = MakeImage(w, h, TextureFormat::R32_FLOAT, levels);
-        Run("gtao_prepare", w, h, {{"uDepth", depth}}, {{"uGuide", guide}, {"uDepthOut", mips}});
+        Run("gtao_prepare", aw, ah, {{"uDepth", depth}}, {{"uGuide", guide}, {"uDepthOut", mips}});
         for (uint32_t mip = 1; mip < levels; ++mip)
             Run("gtao_depth_mip", std::max(1u, w >> mip), std::max(1u, h >> mip), {}, {{"uDepthIn", mips, mip - 1}, {"uDepthOut", mips, mip}});
         auto raw = MakeImage(aw, ah, TextureFormat::R16G16B16A16_FLOAT);
@@ -813,6 +813,48 @@ TEST_F(GtaoComputeTest, PresetsAgreeOnOcclusionAmount)
         EXPECT_NEAR(high, medium, kPresetOcclusionTolerance * medium);
         EXPECT_NEAR(ultra, medium, kPresetOcclusionTolerance * medium);
     }
+}
+
+TEST_F(GtaoComputeTest, HalfSizeDispatchWritesEveryFullSizeDepthThroughOddEdges)
+{
+    constexpr uint32_t width = 33, height = 19;
+    SetCamera(width, height, true);
+    auto depth = MakeImage(width, height, TextureFormat::R32_FLOAT);
+    std::vector<float> data(width * height, Raw(3.0f));
+    data.back() = Raw(7.0f);
+    Upload(depth, data);
+    auto linear = MakeImage(width, height, TextureFormat::R32_FLOAT);
+    Upload(linear, std::vector<float>(width * height, 0.0f));
+    auto guide = MakeImage(17, 10, TextureFormat::R32G32_FLOAT);
+    Run("gtao_prepare", 17, 10, {{"uDepth", depth}}, {{"uGuide", guide}, {"uDepthOut", linear}});
+    const auto pixels = Read(linear);
+    ASSERT_EQ(pixels.size(), data.size());
+    EXPECT_NEAR(pixels.back(), 7.0f, 0.001f);
+    EXPECT_TRUE(std::all_of(pixels.begin(), pixels.end() - 1, [](float d) { return std::abs(d - 3.0f) < 0.001f; }));
+}
+
+TEST_F(GtaoComputeTest, EvenDepthTilesKeepNearbySamplesAndIgnoreSkyAndDistantLayers)
+{
+    auto source = MakeImage(4, 2, TextureFormat::R32_FLOAT);
+    Upload(source, std::vector<float>{2.0f, 2.05f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f, 0.0f});
+    auto output = MakeImage(2, 1, TextureFormat::R32_FLOAT);
+    Run("gtao_depth_mip", 2, 1, {}, {{"uDepthIn", source}, {"uDepthOut", output}});
+    const auto reduced = Read(output);
+    ASSERT_EQ(reduced.size(), 2u);
+    EXPECT_NEAR(reduced[0], (2.0f + 0.5f * 2.05f) / 1.5f, 1e-5f);
+    EXPECT_FLOAT_EQ(reduced[1], 0.0f);
+}
+
+TEST_F(GtaoComputeTest, DepthMipKeepsTheLastRowWhenWidthHasCollapsed)
+{
+    auto source = MakeImage(1, 5, TextureFormat::R32_FLOAT);
+    Upload(source, std::vector<float>{0.0f, 4.0f, 0.0f, 0.0f, 2.0f});
+    auto output = MakeImage(1, 2, TextureFormat::R32_FLOAT);
+    Run("gtao_depth_mip", 1, 2, {}, {{"uDepthIn", source}, {"uDepthOut", output}});
+    const auto reduced = Read(output);
+    ASSERT_EQ(reduced.size(), 2u);
+    EXPECT_FLOAT_EQ(reduced[0], 4.0f);
+    EXPECT_FLOAT_EQ(reduced[1], 2.0f);
 }
 
 TEST_F(GtaoComputeTest, MipsExcludeSkyAndSeparateDepthLayersAtOddEdges)

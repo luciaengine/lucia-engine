@@ -223,8 +223,9 @@ bool RunWebExport(const BuildSettings& settings,
     } cleanup{scratch};
     auto& engine = EngineCore::GetInstance();
     std::vector<std::string> warnings;
+    DesktopMaterialCookInputs materialCookInputs;
     if (!StageWebExportContent(engine.GetAssetManager(), settings, engine.GetResolvedAssetRoot(),
-                               scratch, warnings, outError))
+                               scratch, materialCookInputs, warnings, outError))
         return false;
     if (onLine)
     {
@@ -249,6 +250,16 @@ bool RunWebExport(const BuildSettings& settings,
                                        PathToUtf8(contentList), "--out", PathToUtf8(settings.outputDirectory),
                                        "--template", PathToUtf8(playerTemplate), "--shaderpkg-dir",
                                        PathToUtf8(shaderPackages), "--material-cook", PathToUtf8(materialCook)}};
+    if (!materialCookInputs.MeshLayouts.empty())
+    {
+        launch.Arguments.emplace_back("--mesh-layouts");
+        launch.Arguments.push_back(PathToUtf8(materialCookInputs.MeshLayouts));
+    }
+    if (!materialCookInputs.ImportedMaterials.empty())
+    {
+        launch.Arguments.emplace_back("--imported-materials");
+        launch.Arguments.push_back(PathToUtf8(materialCookInputs.ImportedMaterials));
+    }
 #if !defined(_WIN32)
     // The cook starts glslc; a Finder-launched Editor inherits a PATH
     // without the usual package-manager prefixes.

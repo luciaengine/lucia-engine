@@ -1,7 +1,10 @@
 #include "WebExportContent.h"
 
+#include "Assets/AssetManager.h"
+
 #include "Engine/Build/AssetCollector.h"
 #include "Engine/Build/BuildPipeline.h"
+#include "Engine/Build/MaterialVariantCookTool.h"
 #include "Engine/Build/SceneExportStrip.h"
 
 #include <nlohmann/json.hpp>
@@ -60,12 +63,19 @@ bool StageStrippedScenes(const AssetManifest& manifest, const std::filesystem::p
 
 bool StageWebExportContent(AssetManager& assets, const BuildSettings& settings,
                            const std::filesystem::path& projectAssetRoot, const std::filesystem::path& scratchRoot,
+                           DesktopMaterialCookInputs& materialCookInputs,
                            std::vector<std::string>& outWarnings, std::string& outError)
 {
     AssetCollector collector(assets);
     AssetManifest manifest;
     if (!collector.CollectGameContent(settings.scenes, settings.renderPipelinePath, projectAssetRoot, manifest,
                                       outWarnings, outError))
+        return false;
+
+    // The Web cook scans --project with the same root passed to export_web_player.py.
+    materialCookInputs.ProjectAssets = settings.projectRoot.empty() ? projectAssetRoot.parent_path() : settings.projectRoot;
+    if (!WriteExportMeshMaterials(assets.GetRegistry(), projectAssetRoot, manifest, collector.GetShipRules(),
+                                  scratchRoot, materialCookInputs, outWarnings, outError))
         return false;
 
     const std::filesystem::path scenesRoot = scratchRoot / "scenes";

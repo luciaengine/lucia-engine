@@ -72,6 +72,46 @@ struct PolyMesh
     bool DeserializeBase64(std::string_view base64Text);
 };
 
+enum class GeometryAttribute : uint8
+{
+    Height, EdgeDistance, WindWeight, Curvature, Cavity, Convexity, Thickness, GroundProximity, BentNormal
+};
+
+struct GeometryAttributeOptions
+{
+    Mathematics::Vector3 Up{0.0f, 1.0f, 0.0f};
+    float32 EdgeRadius = 1.0f;
+    float32 WindHeightStart = 0.0f;
+    float32 WindHeightEnd = 1.0f;
+    float32 ThicknessRadius = 1.0f;
+    float32 GroundHeight = 0.0f;
+    float32 GroundFadeDistance = 1.0f;
+    float32 BentNormalRadius = 1.0f;
+};
+
+/// Computes one value per source vertex. Curvature is signed in [-1, 1], with convex edges positive.
+/// Edge distance follows mesh edges to the nearest open boundary. Scalar masks are in [0, 1].
+/// Use ComputeBentNormals for BentNormal.
+/// Thickness measures the nearest opposite surface in the inward normal direction.
+std::vector<float32> ComputeGeometryAttribute(const PolyMesh& mesh, GeometryAttribute attribute,
+                                              const GeometryAttributeOptions& options = {});
+
+/// Averages unoccluded hemisphere samples around each source vertex normal in mesh-local space.
+std::vector<Mathematics::Vector3> ComputeBentNormals(const PolyMesh& mesh,
+                                                     const GeometryAttributeOptions& options = {});
+
+/// Packs a scalar into one RGBA8 channel. Curvature maps zero to byte 128.
+/// BentNormal packs octahedral X and Y in two consecutive channels, starting at channel.
+bool WriteGeometryAttribute(PolyMesh& mesh, GeometryAttribute attribute, uint8 channel,
+                            const GeometryAttributeOptions& options = {});
+
+struct GeometryAttributeChannel
+{
+    GeometryAttribute Attribute = GeometryAttribute::Height;
+    uint8 Channel = 0;
+    GeometryAttributeOptions Options{};
+};
+
 struct LevelMeshVertex
 {
     Mathematics::Vector3 Position{};
@@ -93,5 +133,8 @@ struct BuiltLevelMesh
 };
 
 BuiltLevelMesh BuildLevelMesh(const PolyMesh& mesh);
+
+/// Bakes source attributes into RGBA8 before triangulation and vertex splitting.
+BuiltLevelMesh BuildLevelMesh(const PolyMesh& mesh, std::span<const GeometryAttributeChannel> channels);
 
 } // namespace GameEngine::LevelDesign

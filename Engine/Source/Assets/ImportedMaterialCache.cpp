@@ -1,4 +1,5 @@
 #include "Assets/ImportedMaterialCache.h"
+#include "ImportedMaterialExtensions.h"
 
 #include "Assets/AssetRegistry.h"
 #include "Assets/ModelAsset.h"
@@ -13,15 +14,16 @@
 #include <span>
 #include <stdexcept>
 #include <system_error>
+#include <type_traits>
 
 namespace GameEngine {
 
 namespace {
 
 // Bump when the record layout or what a field means changes; a reader rejects
-// any other version and the next model load rewrites the record. A record holds each
-// material's vertex-color policy and forest canopy coverage flag for project warm-up.
-constexpr int kImportedMaterialCacheVersion = 4;
+// any other version and the next model load rewrites the record. Optional lobes
+// extend the durable material object without changing its required fields.
+constexpr int kImportedMaterialCacheVersion = 5;
 constexpr int kImportedMaterialEncodingVersion = 2;
 constexpr const char* kImportedMaterialCacheDirectory = "ModelMaterials";
 
@@ -71,7 +73,7 @@ void FloatsFromJson(const nlohmann::json& value, std::span<float> out)
 
 nlohmann::json MaterialToJson(const ImportedMaterialData& material)
 {
-    return {
+    nlohmann::json result = {
         {"name", material.Name},
         {"diffuseTexture", material.DiffuseTexture},
         {"normalTexture", material.NormalTexture},
@@ -100,6 +102,21 @@ nlohmann::json MaterialToJson(const ImportedMaterialData& material)
         {"ignoresVertexColor", material.IgnoresVertexColor},
         {"forestCanopyCoverage", material.ForestCanopyCoverage},
     };
+    VisitImportedMaterialExtensions(material, [&](const char* key, const auto& extension, auto fields) {
+        if (!extension)
+            return;
+        auto& object = result[key];
+        fields(*extension, [&](const char* name, const auto& value) {
+            if constexpr (requires { value.Reference; })
+                object[name] = {{"reference", value.Reference}, {"transform", FloatsToJson(value.Transform)},
+                                {"texCoord", value.TexCoord}};
+            else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, float>)
+                object[name] = FloatToJson(value);
+            else
+                object[name] = {FloatToJson(value.r), FloatToJson(value.g), FloatToJson(value.b)};
+        });
+    });
+    return result;
 }
 
 ImportedMaterialData MaterialFromJson(const nlohmann::json& value)
@@ -135,6 +152,28 @@ ImportedMaterialData MaterialFromJson(const nlohmann::json& value)
     material.AlphaModeInferred = value.at("alphaModeInferred").get<bool>();
     material.IgnoresVertexColor = value.at("ignoresVertexColor").get<bool>();
     material.ForestCanopyCoverage = value.at("forestCanopyCoverage").get<bool>();
+    VisitImportedMaterialExtensions(material, [&](const char* key, auto& extension, auto fields) {
+        if (!value.contains(key))
+            return;
+        const auto& object = value.at(key);
+        fields(extension.emplace(), [&](const char* name, auto& field) {
+            const auto& source = object.at(name);
+            if constexpr (requires { field.Reference; })
+            {
+                field.Reference = source.at("reference").get<String>();
+                FloatsFromJson(source.at("transform"), field.Transform);
+                field.TexCoord = source.at("texCoord").get<int32>();
+            }
+            else if constexpr (std::is_same_v<std::remove_cvref_t<decltype(field)>, float>)
+                field = FloatFromJson(source);
+            else
+            {
+                if (!source.is_array() || source.size() != 3)
+                    throw std::invalid_argument("Invalid linear color");
+                field = ColorLinear{FloatFromJson(source[0]), FloatFromJson(source[1]), FloatFromJson(source[2])};
+            }
+        });
+    });
     return material;
 }
 

@@ -1,0 +1,35 @@
+---
+title: Procedural solid modeling
+description: Compose signed-distance primitives with Boolean operations and extract a closed level mesh.
+---
+
+Use `LevelDesign::SdfField` to build a solid in mesh-local coordinates. Negative samples are inside the solid. Fields have finite bounds and can share subexpressions. Union joins two solids, intersection keeps their common volume, and difference cuts the second solid out of the first.
+
+The primitive constructors create spheres, boxes, capsules, and tori. A torus circles its local Y axis. Translation, rotation, and positive uniform scale return transformed fields. Rotation and scale use the local origin as their pivot. A custom sampler must be continuous and must declare bounds that contain its entire negative region.
+
+## Cut a hole and build the mesh
+
+```cpp title="Cut a capsule-shaped opening from a box"
+#include "LevelDesign/SdfModel.h"
+
+using namespace GameEngine::LevelDesign;
+
+const auto block = SdfField::Box({}, {2.0f, 1.0f, 1.5f});
+const auto cutter = SdfField::Capsule({0.0f, -2.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, 0.5f);
+const auto solid = block.Difference(cutter);
+const auto surface = ExtractSdfMesh(solid, {.CellsAlongLongestAxis = 64});
+
+if (surface.Status == SdfMeshStatus::Success)
+{
+    const BuiltLevelMesh built = BuildLevelMesh(surface.Mesh);
+    // Convert or submit built through the level mesh pipeline.
+}
+```
+
+The extracted polygon mesh shares vertex indices across adjacent triangles. Faces wind outward, including faces around cavities. `surface.Normals` holds one unit normal per source position. `BuildLevelMesh` produces the usual render vertices from the polygon mesh. You can also bake [procedural mesh attributes](procedural-mesh-attributes.mdx) before converting it.
+
+## Choose a resolution
+
+The extraction grid uses a uniform cell size. `CellsAlongLongestAxis` sets the number of cells across the longest dimension before boundary padding. The allowed range is 2–128. Increase the resolution when a narrow opening or a thin wall falls between samples. Very small features can disappear at any fixed resolution.
+
+Check the result status before using the mesh. An empty Boolean result returns `Empty`. Invalid fields, nonfinite samples, surfaces that reach the padded boundary, and triangle budget failures return an empty output. Keep the model close to its local origin so the grid can represent its sample positions. Extraction runs on the CPU and is intended for mesh generation and baking.

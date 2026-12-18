@@ -11,6 +11,7 @@
 #include "Engine/Build/MaterialVariantCookTool.h"
 #include "Engine/Rendering/MaterialPrewarmVariants.h"
 #include "Engine/Rendering/MaterialRegistry.h"
+#include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/MaterialShaderPackageBuilder.h"
 #include "Engine/Rendering/PackageShaderDirs.h"
@@ -1198,6 +1199,30 @@ TEST(MaterialVariantCookIntegration, AnExportedBundleServesEveryKeyTheRuntimePre
     inputs.PackageShaderDirs = {fixtures / "Engine/Modules/GPUFogParticles/Shaders",
                                 TestPaths::ExecutableDirectory() / "Fixtures/MaterialVariantCook/PackageShaders"};
     inputs.Cache = project.Path() / ".Build/MaterialVariantCook";
+    ImportedMaterialData glass{};
+    glass.DiffuseColor[0] = 0.9f;
+    glass.DiffuseColor[1] = 0.85f;
+    glass.DiffuseColor[2] = 0.8f;
+    glass.DiffuseColor[3] = 1.0f;
+    glass.Roughness = 0.2f;
+    glass.Iridescence.emplace().Factor = 0.4f;
+    glass.Iridescence->Texture.Reference = "Textures/Film.png";
+    glass.Transmission.emplace().Factor = 0.7f;
+    glass.Volume.emplace().ThicknessFactor = 2.0f;
+    const auto converted = Engine::Renderer::ModelMaterialBridge::Convert(GUID::Generate(), 0, glass);
+    const ImportedMaterialCookDocument importedGlass{
+        ImportedPhysicalMaterialName(converted.derivedGuid), converted.document};
+    std::string inputError;
+    inputs.ImportedMaterials = project.Path() / "imported-materials.json";
+    ASSERT_TRUE(WriteImportedMaterialCookDocuments(inputs.ImportedMaterials, std::span(&importedGlass, 1), inputError))
+        << inputError;
+    const auto read = ReadImportedMaterialCookDocuments(inputs.ImportedMaterials, inputError);
+    ASSERT_EQ(read.size(), 1u) << inputError;
+    EXPECT_EQ(read[0].Document.surfaceShader, "Surfaces/standard_pbr_gltf.glsl");
+    EXPECT_EQ(read[0].Document.textures, converted.document.textures);
+    EXPECT_EQ(Engine::Renderer::DeriveBaseVariantKey(read[0].Document),
+              Engine::Renderer::DeriveBaseVariantKey(converted.document));
+
     const fs::path tool = TestPaths::ExecutableDirectory().parent_path() / "Tools" / GE_MATERIAL_VARIANT_COOK_FILENAME;
     const ShellProcessResult result =
         RunProcessCaptured(tool.string(), DesktopMaterialCookArguments(inputs), std::chrono::minutes(45));
@@ -1206,6 +1231,7 @@ TEST(MaterialVariantCookIntegration, AnExportedBundleServesEveryKeyTheRuntimePre
 
     const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(inputs.Cache);
     ASSERT_TRUE(record) << result.output;
+    EXPECT_EQ(record->ImportedMaterials, inputs.ImportedMaterials);
     const std::vector<fs::path>& packages = record->Packages;
     ASSERT_FALSE(packages.empty()) << result.output;
     const fs::path bundle = project.Path() / "Game.app/Contents/Resources/.Cache/Shaders";
@@ -1255,6 +1281,16 @@ TEST(MaterialVariantCookIntegration, AnExportedBundleServesEveryKeyTheRuntimePre
             })) << "the runtime registers the graph as rigid";
             ExpectServedFromBundle(asset.GetDocument(), materialPath, "GraphSway", keys, context, bundle);
         }
+        // A transmitted embedded material has its own lobe keywords and keys, including scene-color grab.
+        const auto glassPath = project.Path() / "Assets/Models/EmbeddedGlass.material";
+        const auto glassKeys = RuntimePrewarmKeys(converted.document, glassPath, context);
+        ASSERT_FALSE(glassKeys.empty());
+        EXPECT_TRUE(std::ranges::any_of(glassKeys, [](const auto& key) {
+            return Rendering::HasKeyword(key.materialKeywords, Rendering::MaterialKeyword::TransmissionThick) &&
+                Rendering::HasKeyword(key.materialKeywords, Rendering::MaterialKeyword::SceneColorGrab);
+        }));
+        ExpectServedFromBundle(converted.document, glassPath, importedGlass.Name, glassKeys, context, bundle);
+
         // An imported model's materials compose as the default PBR family, and a mesh with a COLOR_0 stream
         // draws every colour-pass key of theirs, crossfade tails included, with the stream bound
         // (BoundStreamVertexFlags). The blended stand-in cooks only the rows its own table declares.

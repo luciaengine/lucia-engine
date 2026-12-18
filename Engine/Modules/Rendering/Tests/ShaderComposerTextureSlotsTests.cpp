@@ -348,3 +348,19 @@ TEST(ResolveTextureSlots, RealRawOrdinalUsageStillRejects)
     const auto res = ShaderComposer::ResolveTextureSlots(src);
     EXPECT_TRUE(res.Rejected);
 }
+
+TEST(ResolveTextureSlots, ImportedGltfUsesTheExistingPhysicalTextureWindow)
+{
+    const fs::path surface = fs::path(RENDERING_SOURCE_DIR) / "Shaders" / "Surfaces" / "standard_pbr_gltf.glsl";
+    std::ifstream in(surface, std::ios::binary);
+    ASSERT_TRUE(in.good()) << "cannot read " << surface.string();
+    const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    const auto result = ShaderComposer::ResolveTextureSlots(source);
+    ASSERT_FALSE(result.Rejected) << result.RejectReason;
+    EXPECT_EQ(OrdinalOf(result, "albedoMap"), 0);
+    EXPECT_EQ(OrdinalOf(result, "coatNormalMap"), 5);
+    EXPECT_EQ(OrdinalOf(result, "gltfSheenColorMap"), 6);
+    for (int slot = 0; slot < 6; ++slot)
+        EXPECT_EQ(OrdinalOf(result, "gltfDataMap" + std::to_string(slot)), 6 + slot);
+}

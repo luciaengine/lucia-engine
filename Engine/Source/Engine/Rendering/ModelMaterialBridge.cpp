@@ -4,8 +4,11 @@
 #include "AssetCore/SubassetDeriveKeys.h"
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/LightPhotometry.h"
+#include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace GameEngine
@@ -45,12 +48,216 @@ void AddEmission(MaterialDocument& doc, const ImportedMaterialData& material)
     doc.properties["emissiveExposureWeight"] = kDefaultEmissiveExposureWeight;
 }
 
+float UnitFactor(float value)
+{
+    return std::isfinite(value) ? Math::Clamp01(value) : 0.0f;
+}
+
+void AddImportedPhysicalFactors(MaterialDocument& doc, const ImportedMaterialData& material)
+{
+    if (const auto& sheen = material.Sheen)
+    {
+        const auto& factor = sheen->ColorFactor;
+        const std::vector<float> color{UnitFactor(factor.r), UnitFactor(factor.g), UnitFactor(factor.b)};
+        if (std::ranges::any_of(color, [](float value) { return value > 0.0f; }))
+        {
+            doc.properties["enableSheen"] = true;
+            doc.properties["sheenColor"] = color;
+            doc.properties["sheenRoughness"] = UnitFactor(sheen->RoughnessFactor);
+        }
+    }
+
+    if (const auto& coat = material.Clearcoat; coat && UnitFactor(coat->Factor) > 0.0f)
+    {
+        doc.properties["enableClearCoat"] = true;
+        doc.properties["clearCoat"] = UnitFactor(coat->Factor);
+        doc.properties["clearCoatRoughness"] = UnitFactor(coat->RoughnessFactor);
+    }
+
+    if (const auto& anisotropy = material.Anisotropy; anisotropy && UnitFactor(anisotropy->Strength) > 0.0f)
+    {
+        doc.properties["enableAnisotropy"] = true;
+        doc.properties["anisotropy"] = UnitFactor(anisotropy->Strength);
+        doc.properties["anisotropyRotation"] = std::isfinite(anisotropy->Rotation) ? anisotropy->Rotation : 0.0f;
+    }
+
+    if (const auto& film = material.Iridescence; film && UnitFactor(film->Factor) > 0.0f)
+    {
+        doc.properties["enableIridescence"] = true;
+        doc.properties["thinFilmWeight"] = UnitFactor(film->Factor);
+        doc.properties["thinFilmIor"] = std::isfinite(film->Ior) ? std::max(1.0f, film->Ior) : 1.3f;
+        doc.properties["thinFilmThickness"] = CleanEmissionComponent(film->ThicknessMaximum);
+    }
+
+    if (!material.Transmission || UnitFactor(material.Transmission->Factor) == 0.0f)
+        return;
+
+    doc.properties["enableTransmission"] = true;
+    doc.properties["transmissionWeight"] = UnitFactor(material.Transmission->Factor);
+    doc.properties["transmissionColor"] = std::vector<float>{
+        UnitFactor(material.DiffuseColor[0]), UnitFactor(material.DiffuseColor[1]), UnitFactor(material.DiffuseColor[2])};
+    const auto& volume = material.Volume;
+    if (volume && CleanEmissionComponent(volume->ThicknessFactor) > 0.0f)
+    {
+        const auto& attenuation = volume->AttenuationColor;
+        doc.properties["enableTransmissionThick"] = true;
+        doc.properties["refractionDistance"] = volume->ThicknessFactor;
+        doc.properties["attenuationColor"] = std::vector<float>{
+            UnitFactor(attenuation.r), UnitFactor(attenuation.g), UnitFactor(attenuation.b)};
+        // The shader uses zero to disable absorption. glTF uses infinite attenuation distance.
+        doc.properties["attenuationDistance"] = CleanEmissionComponent(volume->AttenuationDistance);
+    }
+}
+
 void AddTextureTransform(MaterialDocument& doc,
                          const char* textureName,
                          const std::array<float, 8>& st)
 {
     if (!IsIdentityTransform(st))
         doc.textureTransforms[textureName] = st;
+}
+
+enum class PhysicalMap
+{
+    SheenColor,
+    SheenRoughness,
+    CoatWeight,
+    CoatRoughness,
+    Anisotropy,
+    FilmWeight,
+    FilmThickness,
+    Transmission,
+    VolumeThickness,
+    Count
+};
+
+using PhysicalMapRefs = std::array<const ImportedMaterialTexture*, static_cast<size_t>(PhysicalMap::Count)>;
+
+PhysicalMapRefs ImportedPhysicalMaps(const ImportedMaterialData& material)
+{
+    const auto* sheen = material.Sheen ? &*material.Sheen : nullptr;
+    const auto* coat = material.Clearcoat ? &*material.Clearcoat : nullptr;
+    const auto* anisotropy = material.Anisotropy ? &*material.Anisotropy : nullptr;
+    const auto* film = material.Iridescence ? &*material.Iridescence : nullptr;
+    const auto* transmission = material.Transmission ? &*material.Transmission : nullptr;
+    const auto* volume = material.Volume ? &*material.Volume : nullptr;
+    return {
+        sheen ? &sheen->ColorTexture : nullptr,
+        sheen ? &sheen->RoughnessTexture : nullptr,
+        coat ? &coat->Texture : nullptr,
+        coat ? &coat->RoughnessTexture : nullptr,
+        anisotropy ? &anisotropy->Texture : nullptr,
+        film ? &film->Texture : nullptr,
+        film ? &film->ThicknessTexture : nullptr,
+        transmission ? &transmission->Texture : nullptr,
+        volume ? &volume->ThicknessTexture : nullptr,
+    };
+}
+
+bool HasImportedPhysicalTextures(const ImportedMaterialData& material)
+{
+    if (material.Clearcoat && !material.Clearcoat->NormalTexture.Reference.empty())
+        return true;
+    const auto refs = ImportedPhysicalMaps(material);
+    return std::any_of(refs.begin(), refs.end(), [](const auto* ref) { return ref && !ref->Reference.empty(); });
+}
+
+bool SameSampling(const ImportedMaterialTexture& a, const ImportedMaterialTexture& b)
+{
+    return a.Reference == b.Reference && a.TexCoord == b.TexCoord && a.Transform == b.Transform;
+}
+
+bool SupportedPhysicalTexture(const ImportedMaterialTexture& texture)
+{
+    return texture.TexCoord >= 0 && texture.TexCoord <= 1 &&
+        std::all_of(texture.Transform.begin(), texture.Transform.end(), [](float value) { return std::isfinite(value); });
+}
+
+void AddImportedPhysicalBinding(MaterialDocument& doc, const std::string& slot, const ImportedMaterialTexture& texture)
+{
+    doc.textures[slot] = texture.Reference.c_str();
+    auto transform = texture.Transform;
+    transform[3] = static_cast<float>(texture.TexCoord);
+    if (texture.TexCoord != 0 || !IsIdentityTransform(transform))
+        doc.textureTransforms[slot] = transform;
+}
+
+void AddImportedPhysicalTextures(MaterialDocument& doc, const ImportedMaterialData& material)
+{
+    constexpr uint32_t kFirstPhysicalSlot = 6;
+    constexpr uint32_t kPhysicalSlotCount = 6;
+    constexpr size_t kMapsPerWord = 5;
+    const auto refs = ImportedPhysicalMaps(material);
+    const auto* color = refs[static_cast<size_t>(PhysicalMap::SheenColor)];
+    const auto* coatNormal = material.Clearcoat ? &material.Clearcoat->NormalTexture : nullptr;
+    std::array<const ImportedMaterialTexture*, kPhysicalSlotCount> slots{};
+    std::array<uint32_t, 2> packedSlots{};
+    uint32_t slotCount = 0;
+    for (size_t map = 0; map < refs.size(); ++map)
+    {
+        const auto* texture = refs[map];
+        if (!texture || texture->Reference.empty())
+            continue;
+        if (!SupportedPhysicalTexture(*texture))
+        {
+            Logger::Log::Warning("glTF material '{}': extension maps require finite UV transforms on UV0 or UV1; texture bindings refused.",
+                                 doc.materialName);
+            return;
+        }
+
+        // An alpha read may share the sRGB sheen view. RGB data requires a linear view.
+        const bool sameColorSource = map != 0 && color && color->Reference == texture->Reference;
+        const bool canShareColor = map == static_cast<size_t>(PhysicalMap::SheenRoughness) &&
+            sameColorSource && SameSampling(*color, *texture);
+        if (sameColorSource && !canShareColor)
+        {
+            Logger::Log::Warning("glTF material '{}': one image needs separate sheen color and data views; texture bindings refused.",
+                                 doc.materialName);
+            return;
+        }
+
+        uint32_t slot = 0;
+        while (slot < slotCount && !SameSampling(*slots[slot], *texture))
+            ++slot;
+        if (slot == kPhysicalSlotCount)
+        {
+            Logger::Log::Warning("glTF material '{}': more than six distinct extension textures require slots; texture bindings refused.",
+                                 doc.materialName);
+            return;
+        }
+        if (slot == slotCount)
+            slots[slotCount++] = texture;
+        packedSlots[map / kMapsPerWord] |= (slot + kFirstPhysicalSlot) << ((map % kMapsPerWord) * 4u);
+    }
+
+    if (coatNormal && !coatNormal->Reference.empty() && !SupportedPhysicalTexture(*coatNormal))
+    {
+        Logger::Log::Warning("glTF material '{}': coat normal requires a finite UV transform on UV0 or UV1; texture bindings refused.",
+                             doc.materialName);
+        return;
+    }
+
+    for (uint32_t slot = 0; slot < slotCount; ++slot)
+    {
+        const std::string name = slots[slot] == color ? "gltfSheenColorMap" : "gltfDataMap" + std::to_string(slot);
+        AddImportedPhysicalBinding(doc, name, *slots[slot]);
+    }
+
+    float coatNormalScale = 1.0f;
+    if (coatNormal && !coatNormal->Reference.empty())
+    {
+        AddImportedPhysicalBinding(doc, "coatNormalMap", *coatNormal);
+        if (material.Clearcoat->Factor > 0.0f)
+            doc.properties["enableCoatNormal"] = true;
+        if (std::isfinite(material.Clearcoat->NormalScale))
+            coatNormalScale = material.Clearcoat->NormalScale;
+    }
+    const float minimumFilmThickness = material.Iridescence
+        ? CleanEmissionComponent(material.Iridescence->ThicknessMinimum) : 0.0f;
+
+    // Two 20-bit words fit exactly in floats. A zero nibble means no texture.
+    doc.properties["userVec0"] = std::vector<float>{
+        static_cast<float>(packedSlots[0]), static_cast<float>(packedSlots[1]), minimumFilmThickness, coatNormalScale};
 }
 
 // The standard surface samples emissive and AO maps as well; only separate
@@ -113,6 +320,7 @@ ConvertedModelMaterial ModelMaterialBridge::Convert(const GUID& modelGuid,
     doc.properties["roughness"] = material.Roughness;
 
     AddEmission(doc, material);
+    AddImportedPhysicalFactors(doc, material);
 
     // Alpha cutoff (relevant when AlphaMode == Mask).
     doc.properties["alphaCutoff"] = material.AlphaCutoff;
@@ -161,6 +369,9 @@ ConvertedModelMaterial ModelMaterialBridge::Convert(const GUID& modelGuid,
         AddTextureTransform(doc, "metallicMap", material.MetallicTextureTransform);
     }
 
+    if (doc.surfaceShader == "Surfaces/standard_pbr_gltf.glsl")
+        AddImportedPhysicalTextures(doc, material);
+
     // --- Render state ---
 
     doc.doubleSided = material.DoubleSided;
@@ -192,7 +403,11 @@ std::string_view ModelMaterialBridge::SurfaceShaderOf(const ImportedMaterialData
 {
     if (material.ForestCanopyCoverage && material.AlphaMode == AlphaMode::Mask && !material.DiffuseTexture.empty())
         return "Surfaces/forest_canopy.glsl";
-    return NeedsExtendedSurface(material) ? "Surfaces/standard_pbr_extended.glsl" : "Surfaces/standard_pbr.glsl";
+    if (NeedsExtendedSurface(material))
+        return "Surfaces/standard_pbr_extended.glsl";
+    if (HasImportedPhysicalTextures(material))
+        return "Surfaces/standard_pbr_gltf.glsl";
+    return "Surfaces/standard_pbr.glsl";
 }
 
 std::vector<ConvertedModelMaterial> ModelMaterialBridge::ConvertAll(

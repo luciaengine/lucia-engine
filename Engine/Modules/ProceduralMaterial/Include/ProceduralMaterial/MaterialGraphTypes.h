@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Mathematics/ScalarExpression.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Types/Color.h"
@@ -30,6 +31,7 @@ enum class GraphParamKind : uint8
     Choice,
     Color,
     Stops,
+    Text,
 };
 
 struct GradientStop
@@ -45,6 +47,7 @@ struct GraphParamValue
     int32 IntValue = 0;
     bool BoolValue = false;
     std::string ChoiceValue;
+    std::string TextValue;
     ColorLinear ColorValue{0.0f, 0.0f, 0.0f, 1.0f};
     std::vector<GradientStop> StopsValue;
 };
@@ -123,6 +126,7 @@ struct CompiledGraphNode
     uint32 Id = 0;
     std::string Type;
     FlatMap<std::string, GraphParamValue> Params;
+    std::optional<Mathematics::ScalarExpression> Expression;
     // Resolved incoming links: inputPortName -> (sourceCompiledIndex, outputPortName)
     FlatMap<std::string, std::pair<uint32, std::string>> InputBindings;
 };

@@ -29,6 +29,8 @@ set(EDITOR_TEST_SOURCES
 	MarkupToolMenuTests.cpp
 	# The debug server's request gates over a loopback connection, with the mark-ups' gate.
 	DebugServerRequestGatesTests.cpp
+	SceneLintHandlersTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/SceneLintHandlers.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/EditorDebugServer.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/AssistantSessionHandlers.cpp
 	PickRootResolverTests.cpp
@@ -1117,6 +1119,9 @@ set(EDITOR_TEST_SOURCES
 	TerrainMaterialPanelVocabularyTests.cpp
 	# The Scene View's component-keyed gizmo registry and the volume gizmos registered on it.
 	ComponentGizmoRegistryTests.cpp
+	PlacementGizmosTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Placement/PlacementGizmos.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UndoRedo/History/HistoryWorldRef.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/ComponentGizmoRegistry.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/PostProcessVolumeGizmo.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/WindVolumeGizmo.cpp

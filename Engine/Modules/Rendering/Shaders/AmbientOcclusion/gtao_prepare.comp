@@ -12,12 +12,10 @@ void main()
 {
     ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
     ivec2 fullSize = textureSize(uDepth, 0);
-    if (any(greaterThanEqual(pix, fullSize))) return;
-    float raw = texelFetch(uDepth, pix, 0).r;
-    imageStore(uDepthOut, pix, vec4(raw > 0.0 ? GE_LinearizeDepth(raw) : 0.0));
-
     ivec2 size = imageSize(uGuide);
     if (any(greaterThanEqual(pix, size))) return;
+    // One invocation owns the whole guide footprint, including its linear
+    // depths. A half-resolution guide reads each source pixel just once.
     int scale = all(equal(size, fullSize)) ? 1 : 2;
     float nearest = 0.0;
     int selected = 0;
@@ -27,6 +25,7 @@ void main()
         ivec2 src = pix * scale + ivec2(x, y);
         if (any(greaterThanEqual(src, fullSize))) continue;
         float d = texelFetch(uDepth, src, 0).r;
+        imageStore(uDepthOut, src, vec4(d > 0.0 ? GE_LinearizeDepth(d) : 0.0));
         if (d > nearest)
         {
             nearest = d;

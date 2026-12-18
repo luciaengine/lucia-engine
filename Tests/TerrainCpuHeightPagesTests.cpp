@@ -186,7 +186,7 @@ struct CacheAndQuery
 const PageStreaming::PageResidencyBudget kRoomyBudget = CpuBudget(64ull << 20, 4u);
 
 // How many of `windows` answer at their center at level 0 (a RequireFinest answer).
-uint32 CountFinestPages(const SurfaceHeightQuery& query, const std::vector<PageAddress>& windows)
+uint32 CountFinestPages(const SurfaceHeightQuery& query, std::span<const PageAddress> windows)
 {
     uint32 finest = 0;
     for (const PageAddress& page : windows)
@@ -380,6 +380,58 @@ TEST(CpuHeightPages, TheSynchronousFetchStopsAtThePageCapWhenTheClockAllows)
     cpu.Cache.Want(windows);
     cpu.Cache.Update(1);
     EXPECT_EQ(CountFinestPages(cpu.Query, windows), 3u);
+}
+
+TEST(CpuHeightPages, PredictiveWarmupUsesOnlySpareSynchronousFetches)
+{
+    const auto still = std::chrono::steady_clock::now();
+    CacheAndQuery cpu(CpuBudget(64ull << 20, 1u), [still]() { return still; });
+    const PageAddress current{0, 0, 2, 2};
+    const PageAddress ahead{0, 0, 5, 5};
+    cpu.Cache.Want(std::span(&current, 1));
+    cpu.Cache.Update(1);
+    EXPECT_FALSE(cpu.Cache.Residency.WarmCpuPage(kStream, ahead));
+    EXPECT_EQ(CountFinestPages(cpu.Query, std::span(&current, 1)), 1u);
+    EXPECT_EQ(CountFinestPages(cpu.Query, std::span(&ahead, 1)), 0u);
+
+    cpu.Cache.Want(std::span(&current, 1));
+    cpu.Cache.Update(2);
+    EXPECT_TRUE(cpu.Cache.Residency.WarmCpuPage(kStream, ahead));
+    EXPECT_EQ(CountFinestPages(cpu.Query, std::span(&ahead, 1)), 1u);
+    EXPECT_EQ(cpu.Cache.Residency.LoadsStartedThisFrame(), 0u);
+}
+
+TEST(CpuHeightPages, PredictiveWarmupCannotEvictCurrentCpuPages)
+{
+    const auto still = std::chrono::steady_clock::now();
+    CacheAndQuery cpu(CpuBudget(1u, 4u), [still]() { return still; });
+    const PageAddress current{0, 0, 2, 2};
+    const PageAddress ahead{0, 0, 5, 5};
+    cpu.Cache.Want(std::span(&current, 1));
+    cpu.Cache.Update(1);
+    EXPECT_FALSE(cpu.Cache.Residency.WarmCpuPage(kStream, ahead));
+    EXPECT_EQ(CountFinestPages(cpu.Query, std::span(&current, 1)), 1u);
+    EXPECT_EQ(CountFinestPages(cpu.Query, std::span(&ahead, 1)), 0u);
+}
+
+TEST(CpuHeightPages, PredictiveLookaheadIsForwardBoundedAndResetsAtTeleport)
+{
+    TerrainPagePrediction prediction;
+    EXPECT_FALSE(prediction.Advance(Mathematics::WorldPosition{0, 10, 0}, 0.1f, false));
+    const auto ahead = prediction.Advance(Mathematics::WorldPosition{3, 20, 4}, 0.1f, false);
+    ASSERT_TRUE(ahead);
+    EXPECT_NEAR(ahead->X, 18.0, 0.0001);
+    EXPECT_DOUBLE_EQ(ahead->Y, 20.0);
+    EXPECT_NEAR(ahead->Z, 24.0, 0.0001);
+    const auto bounded = prediction.Advance(Mathematics::WorldPosition{13, 20, 4}, 0.001f, false);
+    ASSERT_TRUE(bounded);
+    EXPECT_NEAR(bounded->X, 269.0, 0.0001);
+    EXPECT_FALSE(prediction.Advance(Mathematics::WorldPosition{20, 20, 4}, 0.1f, true));
+    const auto afterTeleport = prediction.Advance(Mathematics::WorldPosition{21, 20, 4}, 0.1f, false);
+    ASSERT_TRUE(afterTeleport);
+    EXPECT_NEAR(afterTeleport->X, 26.0, 0.0001);
+    EXPECT_FALSE(prediction.Advance({}, 0.1f, false));
+    EXPECT_FALSE(prediction.Advance(Mathematics::WorldPosition{22, 20, 4}, 0.1f, false));
 }
 
 namespace

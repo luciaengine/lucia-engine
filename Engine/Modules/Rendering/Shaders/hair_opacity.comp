@@ -1,0 +1,40 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+#include "Includes/hair_lighting.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oOpacity;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 resolution = vec2(imageSize(oOpacity));
+    vec2 center = vec2(pixel) + 0.5;
+    vec4 opticalDepth = vec4(0.0);
+    for (uint s = 0u; s < uViewportAndCounts.z; ++s)
+    {
+        HairStrandHeaderGPU header = uHeaders.headers[s];
+        float alpha = uMaterials.materials[min(header.materialIndex, uViewportAndCounts.w - 1u)].baseColorAlpha.a;
+        vec4 strand = vec4(0.0);
+        for (uint i = 1u; i < header.vertexCount; ++i)
+        {
+            HairStrandVertexGPU a = uVertices.vertices[header.firstVertex + i - 1u];
+            HairStrandVertexGPU b = uVertices.vertices[header.firstVertex + i];
+            vec3 start = HairLightCoordinates(a.positionInvMass.xyz);
+            vec3 end = HairLightCoordinates(b.positionInvMass.xyz);
+            vec2 segment = (end.xy - start.xy) * resolution;
+            vec2 delta = center - start.xy * resolution;
+            float t = clamp(dot(delta, segment) / max(dot(segment, segment), 1e-8), 0.0, 1.0);
+            float z = mix(start.z, end.z, t);
+            if (z < 0.0 || z >= 1.0)
+                continue;
+            float radius = mix(a.velocityThickness.w, b.velocityThickness.w, t) * uOpacityBounds.w * resolution.x;
+            float coverage = clamp(radius + 0.5 - length(delta - segment * t), 0.0, min(1.0, max(0.0, 2.0 * radius)));
+            int layer = int(z * 4.0);
+            // Adjacent segments share endpoints. Count their union once per strand and interval.
+            strand[layer] = max(strand[layer], coverage);
+        }
+        opticalDepth -= log(max(vec4(1e-4), 1.0 - strand * clamp(alpha, 0.0, 1.0)));
+    }
+    imageStore(oOpacity, pixel, min(opticalDepth, vec4(16.0)));
+}

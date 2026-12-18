@@ -3,7 +3,51 @@ import type { ToolDef } from "../registry.js";
 import { entityHandle, flexibleObject, quatSchema, vec3Schema } from "../schema.js";
 import { proxyTool } from "./proxy.js";
 
+const point = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
+
 export const tools: ToolDef[] = [
+  proxyTool({
+    name: "lint_scene",
+    category: "scene",
+    description: "Inspect the live scene without edits. Check mesh bounds, overlaps, support, references and lights. Optional camera coverage uses sampled boxes. Verify findings against the actual geometry before moving objects.",
+    schema: {
+      overlapTolerance: z.number().nonnegative().optional(), supportTolerance: z.number().nonnegative().optional(),
+      groundY: z.number().finite().optional(), checkSupport: z.boolean().optional(),
+      maxIssues: z.number().int().min(1).max(1000).optional(),
+      camera: z.object({ eye: point, target: point, verticalFovDegrees: z.number().positive().lt(179).optional(),
+        near: z.number().positive().optional(), far: z.number().positive().optional() }).strict().optional(),
+    },
+  }),
+  proxyTool({
+    name: "place_scene_objects",
+    category: "scene",
+    description: "Preview constraints on existing root entities without editing. Supply oriented half extents in meters after scale, centered on each pivot. Pin fixed objects. Use entity handles as object, target and endTarget. Coordinates are [x,y,z]. Ground uses a world point and normal. On/against use a target-relative world offset. Facing aims local +Z at a target or world point. Span fits local Z between targets. Clearance separates world bounding boxes. gearRatio couples two static twists around a world axis using a signed ratio and phase in radians. Exclusions are world boxes. Inspect issues (meters, radians for facing and gearRatio) and changes (rotation w,x,y,z), then apply or discard by planId. One preview per editor. Apply rechecks every input and creates one undo step.",
+    schema: {
+      action: z.enum(["preview", "apply", "discard"]),
+      planId: z.string().optional(),
+      assembly: z.object({
+        origin: point, columns: z.number().int().positive(), rows: z.number().int().positive(),
+        columnStep: point, rowStep: point,
+      }).strict().optional().describe("Duplicate one unpinned root subtree in a world-space grid. Use constraints: []. Origin is the first clone, original stays in place. Maximum 512 cells."),
+      objects: z.array(z.object({
+        entityId: entityHandle(), halfExtents: point, pinned: z.boolean().optional(),
+      }).strict()).min(1).max(512).optional(),
+      camera: z.object({
+        eye: point, target: point, verticalFovDegrees: z.number().positive().lt(179).optional(),
+        near: z.number().positive().optional(), far: z.number().positive().optional(),
+      }).strict().optional().describe("Optional 64×36 CPU bounds preview of these objects only. Projected but invisible samples indicate occlusion. Zero projected samples can mean offscreen or too small."),
+      constraints: z.array(z.object({
+        relation: z.enum(["on", "against", "facing", "ground", "span", "clearance", "gearRatio"]),
+        object: entityHandle(), target: entityHandle().optional(), endTarget: entityHandle().optional(),
+        point: point.optional(), normal: point.optional(), sampleTerrain: z.boolean().optional(), gap: z.number().finite().nonnegative().optional(),
+        ratio: z.number().finite().optional().describe("Required for gearRatio, signed and nonzero."),
+        phaseRadians: z.number().finite().optional().describe("gearRatio output phase in radians. Defaults to zero."),
+        axis: point.optional().describe("Required for gearRatio, a nonzero direction in world space."),
+      }).strict()).max(2048).optional(),
+      exclusions: z.array(z.object({ id: z.string(), min: point, max: point }).strict()).max(512).optional(),
+    },
+  }),
+
   proxyTool({
     name: "create_entity",
     category: "scene",

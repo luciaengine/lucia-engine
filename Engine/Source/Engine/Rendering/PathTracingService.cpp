@@ -954,6 +954,24 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
             flags |= (1u << 5);
         if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Subsurface))
             flags |= (1u << 6);
+        const auto& surface = mat.GetCompileSpec().surfaceShaderPath;
+        if (surface == "Surfaces/standard_pbr_gltf.glsl")
+        {
+            flags |= (1u << 7);
+            if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Anisotropy))
+                flags |= (1u << 8);
+            if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::TransmissionThick))
+                flags |= (1u << 9);
+
+            // The ray geometry row provides the interleaved UV0 stream only.
+            const auto& transforms = mat.GetTextureTransforms();
+            bool needsUv1 = false;
+            for (size_t textureSlot = 5; textureSlot < 12; ++textureSlot)
+                needsUv1 |= transforms[textureSlot * 8 + 3] == 1.0f;
+            if (needsUv1 && m_ReportedGltfUv1Materials.Insert(mat.GetGuid()))
+                Logger::Log::Warning("Path tracing material '{}': glTF extension maps on UV1 use their factors only. "
+                                     "Path tracing reads UV0 for extension textures.", mat.GetName());
+        }
         if (slot >= m_MaterialFlags.size())
             m_MaterialFlags.resize(slot + 1u, 0u);
         m_MaterialFlags[slot] = flags;
@@ -2133,6 +2151,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
     const Rendering::DescriptorSetHandle bindlessSet = services.Textures().BindlessTextureSet();
     const bool hasBindless = services.Textures().IsBindlessEnabled() && bindlessSet.IsValid();
+    if (!hasBindless && !m_ReportedGltfBindlessMissing &&
+        std::ranges::any_of(m_MaterialFlags, [](uint32_t flags) { return (flags & (1u << 7)) != 0u; }))
+    {
+        m_ReportedGltfBindlessMissing = true;
+        Logger::Log::Warning("Path tracing uses factors only for glTF extension maps when bindless textures are unavailable.");
+    }
 
     auto* ibl = services.GetFeature<ImageBasedLightingFeature>();
     const Rendering::TextureHandle prefilterCube = ibl ? ibl->GetPrefilterCube() : Rendering::TextureHandle{};

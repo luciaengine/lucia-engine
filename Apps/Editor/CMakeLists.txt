@@ -782,6 +782,9 @@ set(EDITOR_SOURCES
 	Source/DebugServer/AssistantSessionHandlers.cpp
 	Source/DebugServer/GpuToolingHandlers.cpp
 	Source/DebugServer/GroundQueryDebugHandlers.cpp
+    Source/DebugServer/PlacementHandlers.cpp
+    Source/DebugServer/SceneLintHandlers.cpp
+    Source/Placement/PlacementGizmos.cpp
 	Source/DebugServer/ReflectionProbeDebugHandlers.cpp
 	Source/DebugServer/FarRepresentation/FarRepresentationDebugHandlers.cpp
 	Source/DebugServer/FarRepresentation/FarFormFrameSizeRequest.cpp

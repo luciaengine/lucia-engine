@@ -1,0 +1,19 @@
+---
+title: Hair self-shadowing
+description: Enable four depth layers of strand opacity in the HairRender pass.
+---
+
+Set `deepOpacity` to true on a `HairRender` node to attenuate direct sunlight behind strands. The default is off.
+
+```json title="Hair pass settings"
+{
+  "type": "HairRender",
+  "input": "SceneColor",
+  "output": "SceneColorHair",
+  "deepOpacity": true
+}
+```
+
+After simulation, a compute pass projects strand segments onto a 128 by 128 light-space map. Each texel stores optical depth in four successive intervals. Shading uses the intervals in front of the receiver and leaves ambient light unchanged. Strands in the same interval do not shadow one another.
+
+The map covers the view's combined initial groom bounds with a motion margin. Widely separated grooms share its resolution, and strands moving outside the map receive no strand shadows. The pass reads every segment for each texel. Check GPU cost with the intended groom before enabling it for a game.

@@ -134,7 +134,7 @@ Mathematics::Vector3 PolyMesh::ComputeFaceNormal(uint32 faceIndex) const
     if (faceIndex >= Faces.size())
         return Mathematics::Vector3(0.0f, 1.0f, 0.0f);
     const PolyFace& f = Faces[faceIndex];
-    if (f.CornerCount < 3u || f.FirstCorner + f.CornerCount > Corners.size())
+    if (f.CornerCount < 3u || static_cast<size_t>(f.FirstCorner) + f.CornerCount > Corners.size())
         return Mathematics::Vector3(0.0f, 1.0f, 0.0f);
 
     Mathematics::Vector3 n(0.0f, 0.0f, 0.0f);
@@ -347,7 +347,7 @@ BuiltLevelMesh BuildLevelMesh(const PolyMesh& mesh)
         const Mathematics::Vector3 fn = mesh.ComputeFaceNormal(fi);
         faceNormals[fi] = fn;
         const PolyFace& f = mesh.Faces[fi];
-        if (f.SmoothingGroup == 0u || f.FirstCorner + f.CornerCount > mesh.Corners.size())
+        if (f.SmoothingGroup == 0u || static_cast<size_t>(f.FirstCorner) + f.CornerCount > mesh.Corners.size())
             continue;
         for (uint32 c = 0; c < f.CornerCount; ++c)
         {
@@ -361,7 +361,7 @@ BuiltLevelMesh BuildLevelMesh(const PolyMesh& mesh)
     for (uint32 fi = 0; fi < static_cast<uint32>(mesh.Faces.size()); ++fi)
     {
         const PolyFace& f = mesh.Faces[fi];
-        if (f.CornerCount < 3u || f.FirstCorner + f.CornerCount > mesh.Corners.size())
+        if (f.CornerCount < 3u || static_cast<size_t>(f.FirstCorner) + f.CornerCount > mesh.Corners.size())
             continue;
 
         const Mathematics::Vector3 fn = faceNormals[fi];

@@ -15,6 +15,9 @@ struct MaterialGraphCompileResult
 {
     bool success = false;
     std::string glslSource;
+    std::string computeSource;
+    std::string computeWgsl;
+    bool isCompute = false;
     std::string vertexModifierSource;
     // Node-tagged: a diagnostic carrying a NodeId can be pointed at in the editor.
     std::vector<ShaderGraph::SgDiagnostic> errors;

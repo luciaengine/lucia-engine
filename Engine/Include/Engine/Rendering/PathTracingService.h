@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 
 #include "AssetCore/GUID.h"
 #include "Engine/Rendering/DDGIEmitterMaterials.h"
@@ -362,6 +363,8 @@ class PathTracingService
     uint64_t m_EmissiveHash = 0;
     std::vector<uint32_t> m_MaterialFlags;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
+    FlatSet<GUID> m_ReportedGltfUv1Materials;
+    bool m_ReportedGltfBindlessMissing = false;
     bool m_HasTransmissiveMaterials = false;
 };
 

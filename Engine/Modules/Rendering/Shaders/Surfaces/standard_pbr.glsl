@@ -206,7 +206,7 @@ layout(constant_id = 308) const uint GE_STANDARD_WHITE_MAPS = 0u;
 layout(constant_id = 309) const uint GE_STANDARD_WHITE_METAL_ROUGH = 0u;
 #endif
 
-#if defined(GE_STANDARD_UV1_CROSSFADE) && defined(HAS_TANGENT) \
+#if (defined(GE_STANDARD_UV1_CROSSFADE) || defined(GE_GLTF_PHYSICAL_TEXTURES)) && defined(HAS_TANGENT) \
     && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
 // The world normal of tangent-space `tn` in the frame of uv1: T is the rise of uv1.x from screen
 // derivatives, B = cross(N, T) times the mesh's handedness. Where the derivatives read zero (the
@@ -602,7 +602,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Clear-coat normal mapping (slot 5): shade the coat lobe about its own normal so the
     // coat can carry microstructure (orange-peel, brushed lacquer) the base does not. Reuses
     // the base normal without a tangent frame (or the keyword), so the swap is a no-op there.
-#ifdef GE_COAT_NORMAL_ENABLED
+#if defined(GE_COAT_NORMAL_ENABLED) && !defined(GE_GLTF_PHYSICAL_TEXTURES)
   #ifdef HAS_TANGENT
     #ifdef GE_PARALLAX_MARCH
     vec3 ctn = GE_DecodeTangentNormal(

@@ -28,7 +28,8 @@ layout(push_constant) uniform TsrResolvePC
     float reactiveScale;
     float varianceClipGamma;
     uint hasHistory;
-    vec2 _pad;
+    uint sharpenOutput;
+    uint _pad;
 } pc;
 
 float GE_TsrLuma(vec3 c)
@@ -175,5 +176,13 @@ void main()
         outColor = GE_TsrKarisInverse(mix(karisCurr, clippedHist, histWeight));
     }
 
-    imageStore(oHistoryOut, pixel, vec4(max(outColor, vec3(0.0)), 1.0));
+    // History sampling uses RGB only. Carry confidence to RCAS in the same
+    // fetch and keep alpha opaque when the resolve is the displayed output.
+    float confidence = 1.0;
+    if (pc.sharpenOutput != 0u)
+    {
+        float speed = length(motion * outSizeF);
+        confidence = (1.0 - reactive) * (1.0 - smoothstep(0.5, 3.0, speed));
+    }
+    imageStore(oHistoryOut, pixel, vec4(max(outColor, vec3(0.0)), confidence));
 }

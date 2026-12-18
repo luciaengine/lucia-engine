@@ -3,6 +3,9 @@
 
 #include "Includes/bindless_textures.glsl"
 #include "Includes/surface_io.glsl"
+#include "Includes/ggx_anisotropy.glsl"
+#include "Includes/gltf_physical_map_slots.glsl"
+#include "Includes/material_param_lanes.glsl"
 
 #define GE_EXPOSURE_HISTORY_BINDING 9
 #define GE_EXPOSURE_HISTORY_NAME uExposure
@@ -311,6 +314,9 @@ const uint kMatFlagSheen        = 1u << 3;
 const uint kMatFlagFuzz         = 1u << 4;
 const uint kMatFlagIridescence  = 1u << 5;
 const uint kMatFlagSubsurface   = 1u << 6;
+const uint kMatFlagGltfPhysical = 1u << 7;
+const uint kMatFlagAnisotropy   = 1u << 8;
+const uint kMatFlagTransmissionThick = 1u << 9;
 const uint kInvalidLightKey     = 0xFFFFFFFFu;
 const uint kEmissiveLightBit    = 0x80000000u;
 const uint kRadCacheEntries     = 65536u;
@@ -347,6 +353,9 @@ struct GE_SurfacePbr
     float IridescenceWeight;
     float IridescenceThickness;
     float IridescenceIor;
+    vec3 AnisotropyT;
+    vec3 AnisotropyB;
+    vec2 AnisotropyAlpha;
 };
 
 float Luminance(vec3 c)
@@ -785,6 +794,29 @@ float DistributionGgx(float nDotH, float roughness)
     return a2 / max(1e-5, kPi * d * d);
 }
 
+float PtBaseDistribution(GE_SurfacePbr s, vec3 H, float nDotH)
+{
+    if (s.AnisotropyAlpha.x <= 0.0)
+        return DistributionGgx(nDotH, s.Roughness);
+    return GE_D_GGX_Aniso(s.AnisotropyAlpha.x, s.AnisotropyAlpha.y,
+                         dot(s.AnisotropyT, H), dot(s.AnisotropyB, H), nDotH);
+}
+
+vec3 PtSampleBaseHalf(GE_SurfacePbr s, float u1, float u2)
+{
+    if (s.AnisotropyAlpha.x <= 0.0)
+        return SampleGgxHalf(s.N, s.Roughness, u1, u2);
+    // Stretch an isotropically sampled slope by the two anisotropic alphas.
+    float phi = 2.0 * kPi * u2;
+    vec2 slope = sqrt(u1 / max(1e-6, 1.0 - u1)) * vec2(cos(phi), sin(phi)) * s.AnisotropyAlpha;
+    return normalize(s.N + s.AnisotropyT * slope.x + s.AnisotropyB * slope.y);
+}
+
+float PtBaseReflectionPdf(GE_SurfacePbr s, vec3 H, float nDotH, float vDotH)
+{
+    return PtBaseDistribution(s, H, nDotH) * nDotH / max(1e-4, 4.0 * vDotH);
+}
+
 float GeometrySmith(float nDotV, float nDotL, float roughness)
 {
     float r = roughness + 1.0;
@@ -792,6 +824,13 @@ float GeometrySmith(float nDotV, float nDotL, float roughness)
     float gv = nDotV / max(1e-5, nDotV * (1.0 - k) + k);
     float gl = nDotL / max(1e-5, nDotL * (1.0 - k) + k);
     return gv * gl;
+}
+
+float PtAnisotropicVisibility(GE_SurfacePbr s, vec3 V, vec3 L, float nDotV, float nDotL)
+{
+    return GE_V_SmithGGX_Aniso(s.AnisotropyAlpha.x, s.AnisotropyAlpha.y,
+                             dot(s.AnisotropyT, V), dot(s.AnisotropyB, V),
+                             dot(s.AnisotropyT, L), dot(s.AnisotropyB, L), nDotV, nDotL);
 }
 
 vec3 FresnelSchlick(float cosTheta, vec3 F0)
@@ -885,6 +924,22 @@ mat3 PtInstanceNormalMatrix(uint index)
 {
     return mat3(ge_ptInstances[index].normalMatrixCol0.xyz, ge_ptInstances[index].normalMatrixCol1.xyz,
                 ge_ptInstances[index].normalMatrixCol2.xyz);
+}
+
+bool PtHasGltfMap(uint row, uint slot, bool hasUV0)
+{
+#ifdef GE_NO_BINDLESS_TEXTURES
+    return false;
+#else
+    // The ray geometry row only carries UV0. Never sample a UV1 map using UV0.
+    return hasUV0 && slot != 0u && slot < 12u && ge_ptMaterials[row].TextureST[slot].w != 1.0 &&
+           ge_ptMaterials[row].TextureIndices[slot] != 0u && uExtraCounts.y != 0u;
+#endif
+}
+
+vec4 PtSampleGltfMap(uint row, uint slot, vec2 uv0, bool hasUV0)
+{
+    return PtHasGltfMap(row, slot, hasUV0) ? SampleMatSlot(row, slot, uv0, vec4(1.0)) : vec4(1.0);
 }
 
 bool TestAlphaCutoutCandidate(rayQueryEXT rq)
@@ -1161,9 +1216,10 @@ void EvaluateBrdfSplit(GE_SurfacePbr s, vec3 V, vec3 L, out vec3 outDiff, out ve
         F = mix(F, Firid, s.IridescenceWeight);
     }
 
-    float D = DistributionGgx(nDotH, s.Roughness);
-    float G = GeometrySmith(nDotV, nDotL, s.Roughness);
-    vec3 baseSpec = (D * G * F) / max(1e-4, 4.0 * nDotV * nDotL);
+    float D = PtBaseDistribution(s, H, nDotH);
+    vec3 baseSpec = s.AnisotropyAlpha.x > 0.0
+        ? D * PtAnisotropicVisibility(s, V, L, nDotV, nDotL) * F
+        : (D * GeometrySmith(nDotV, nDotL, s.Roughness) * F) / max(1e-4, 4.0 * nDotV * nDotL);
     vec3 kD = (vec3(1.0) - F) * (1.0 - s.Metalness);
     vec3 baseDiff = kD * (s.Albedo / kPi);
 
@@ -1374,6 +1430,7 @@ struct GE_HitSurface
     float TransWeight;
     vec3 AttenColor;
     float AttenDist;
+    float AbsorptionLimit;
     float IridescenceF0Coat;
     vec3 Fv;
     vec3 FcV;
@@ -1478,18 +1535,24 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
     uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
 
+    bool gltfPhysical = (matFlags & kMatFlagGltfPhysical) != 0u;
+    bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
+    uint gltfSlots0 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.x) : 0u;
+    uint gltfSlots1 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.y) : 0u;
+    bool sampleCoatNormal = (matFlags & kMatFlagCoatNormal) != 0u &&
+        (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV) : ge_ptMaterials[row].TextureIndices[5] != 0u);
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
     vec3 tangentB = vec3(0.0);
     bool hasTangentFrame = false;
-    if (hasUV && uExtraCounts.y != 0u &&
-        (ge_ptMaterials[row].TextureIndices[1] != 0u ||
-         ((matFlags & kMatFlagCoatNormal) != 0u && ge_ptMaterials[row].TextureIndices[5] != 0u)))
+    if (hasUV && (gltfAnisotropy || (uExtraCounts.y != 0u && (ge_ptMaterials[row].TextureIndices[1] != 0u || sampleCoatNormal))))
     {
         uint stSlot = (ge_ptMaterials[row].TextureIndices[1] != 0u) ? 1u : 5u;
-        vec2 uvSt0 = GE_TransformUV(vertUv0, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
-        vec2 uvSt1 = GE_TransformUV(vertUv1, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
-        vec2 uvSt2 = GE_TransformUV(vertUv2, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        // The glTF surface rotates/scales the sampling coordinates while its tangent
+        // basis remains the mesh basis. Reconstruct that basis from the original UVs.
+        vec2 uvSt0 = gltfPhysical ? vertUv0 : GE_TransformUV(vertUv0, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        vec2 uvSt1 = gltfPhysical ? vertUv1 : GE_TransformUV(vertUv1, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        vec2 uvSt2 = gltfPhysical ? vertUv2 : GE_TransformUV(vertUv2, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
         vec2 dUV1 = uvSt1 - uvSt0;
         vec2 dUV2 = uvSt2 - uvSt0;
         float det = dUV1.x * dUV2.y - dUV1.y * dUV2.x;
@@ -1505,7 +1568,7 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
             {
                 tangentT = normalize(T);
                 float handedness = dot(cross(baseN, tangentT), B) < 0.0 ? -1.0 : 1.0;
-                tangentB = cross(baseN, tangentT) * handedness;
+                tangentB = cross(baseN, tangentT) * (gltfPhysical ? -handedness : handedness);
                 hasTangentFrame = true;
             }
         }
@@ -1520,9 +1583,11 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     }
 
     vec3 coatN = N;
-    if ((matFlags & kMatFlagCoatNormal) != 0u && hasTangentFrame && ge_ptMaterials[row].TextureIndices[5] != 0u)
+    if (sampleCoatNormal && hasTangentFrame)
     {
         vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(row, 5u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
+        if (gltfPhysical)
+            ctsN.xy *= ge_ptMaterials[row].uUser0.w;
         vec3 mappedCN = normalize(tangentT * ctsN.x + tangentB * ctsN.y + baseN * ctsN.z);
         if (dot(mappedCN, hs.GeomN) > 0.0)
             coatN = mappedCN;
@@ -1592,6 +1657,63 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     float iridThickness = max(iridescenceParams.x, 0.0);
     float iridIor = clamp(iridescenceParams.y > 1.0 ? iridescenceParams.y : 1.3, 1.01, 2.5);
 
+    hs.AbsorptionLimit = 3.402823e38;
+    hs.Surf.AnisotropyT = vec3(0.0);
+    hs.Surf.AnisotropyB = vec3(0.0);
+    hs.Surf.AnisotropyAlpha = vec2(0.0);
+    if (gltfPhysical)
+    {
+        if ((matFlags & kMatFlagSheen) != 0u)
+        {
+            sheenColor *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 0u), uv0, hasUV).rgb;
+            sheenWeight = max(sheenColor.r, max(sheenColor.g, sheenColor.b)) > 1e-4 ? 1.0 : 0.0;
+            sheenRough = clamp(ge_ptMaterials[row].uParams[11].w *
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 1u), uv0, hasUV).a, 0.05, 1.0);
+        }
+        if ((matFlags & kMatFlagClearCoat) != 0u)
+        {
+            clearCoat *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 2u), uv0, hasUV).r;
+            coatRough = clamp(ge_ptMaterials[row].uParams[10].y *
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 3u), uv0, hasUV).g, 0.04, 1.0);
+        }
+        if (gltfAnisotropy && hasTangentFrame)
+        {
+            uint slot = GE_GltfMapSlot(gltfSlots0, 4u);
+            float strength = ge_ptMaterials[row].uParams[12].x;
+            float rotation = ge_ptMaterials[row].uParams[12].y;
+            if (PtHasGltfMap(row, slot, hasUV))
+            {
+                vec3 aniso = PtSampleGltfMap(row, slot, uv0, hasUV).rgb;
+                vec2 direction = aniso.rg * 2.0 - 1.0;
+                strength *= aniso.b;
+                if (dot(direction, direction) > 1e-8)
+                    rotation += atan(direction.y, direction.x);
+            }
+            vec3 tangent = tangentT - N * dot(N, tangentT);
+            if (strength > 1e-4 && dot(tangent, tangent) > 1e-8)
+            {
+                tangent = normalize(tangent);
+                vec3 bitangent = cross(N, tangent) * (dot(cross(baseN, tangentT), tangentB) < 0.0 ? -1.0 : 1.0);
+                float c = cos(rotation);
+                float s = sin(rotation);
+                hs.Surf.AnisotropyT = c * tangent + s * bitangent;
+                hs.Surf.AnisotropyB = -s * tangent + c * bitangent;
+                hs.Surf.AnisotropyAlpha = max(vec2(0.0025), roughness * roughness * vec2(1.0 + strength, 1.0 - strength));
+            }
+        }
+        if ((matFlags & kMatFlagIridescence) != 0u)
+        {
+            iridWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 0u), uv0, hasUV).r;
+            iridThickness = mix(ge_ptMaterials[row].uUser0.z, iridThickness,
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 1u), uv0, hasUV).g);
+        }
+        if (allowTransmission)
+            hs.TransWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 2u), uv0, hasUV).r;
+        if ((matFlags & kMatFlagTransmissionThick) != 0u)
+            hs.AbsorptionLimit = max(0.0, ge_ptMaterials[row].uParams[17].x *
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 3u), uv0, hasUV).g);
+    }
+
     hs.Surf.N = N;
     hs.Surf.CoatN = coatN;
     hs.Surf.Albedo = albedo;
@@ -1654,7 +1776,7 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     vec3 brdfDiff, brdfSpec;
     EvaluateBrdfSplit(hs.Surf, hs.V, envDir, brdfDiff, brdfSpec, nDotH, vDotH);
     vec3 H = normalize(hs.V + envDir);
-    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
     float pdfDiff = nDotL / kPi;
@@ -1783,7 +1905,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
                     float nDotL = max(1e-4, dot(hs.Surf.N, eDir));
                     float nDotH = max(0.0, dot(hs.Surf.N, H));
                     float vDotH = max(1e-4, dot(hs.V, H));
-                    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+                    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
                     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
                     float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
                     float pdfDiff = nDotL / kPi;
@@ -2085,7 +2207,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         vec3 Fc = FresnelSchlick(vDotH, hs.Surf.CoatF0) * hs.Surf.ClearCoat;
         float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
         float nDotH = max(0.0, dot(hs.Surf.N, H));
-        float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+        float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
         float pdfDiff = max(0.0, dot(hs.Surf.N, nextDir)) / kPi;
         prevBsdfPdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
         prevWasDelta = (hs.Surf.CoatRough <= 0.045);
@@ -2100,7 +2222,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     }
     if (uChoice < hs.CoatProb + hs.SpecProb)
     {
-        vec3 H = SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, u1, u2);
+        vec3 H = PtSampleBaseHalf(hs.Surf, u1, u2);
         vec3 nextDir = reflect(-hs.V, H);
         float nDotL = dot(hs.Surf.N, nextDir);
         if (nDotL <= 0.0)
@@ -2110,7 +2232,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         vec3 F = FresnelSchlick(vDotH, hs.Surf.F0);
         if (hs.Surf.IridescenceWeight > 1e-4)
             F = mix(F, EvalThinFilmIridescence(vDotH, hs.Surf.IridescenceThickness, hs.Surf.IridescenceIor, F), hs.Surf.IridescenceWeight);
-        float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+        float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
         float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
         float pdfCoat = hs.CoatProb > 0.0 ? DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH) : 0.0;
         float pdfDiff = nDotL / kPi;
@@ -2122,7 +2244,14 @@ bool SampleNextBounceCoordWithDiffPdf(
         vec3 coatAtten = (hs.Surf.ClearCoat > 1e-4)
             ? mix(vec3(1.0), hs.Surf.CoatColor * (vec3(1.0) - hs.FcV), hs.Surf.CoatDarkening * hs.Surf.ClearCoat)
             : vec3(1.0);
-        throughput *= coatAtten * (F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness) * vDotH) / max(1e-4, nDotV * nDotH * hs.SpecProb);
+        if (hs.Surf.AnisotropyAlpha.x > 0.0)
+        {
+            float visibility = PtAnisotropicVisibility(hs.Surf, hs.V, nextDir, nDotV, nDotL);
+            throughput *= coatAtten * (F * (4.0 * visibility * nDotL * vDotH)) / max(1e-4, nDotH * hs.SpecProb);
+        }
+        else
+            throughput *= coatAtten * (F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness) * vDotH) /
+                          max(1e-4, nDotV * nDotH * hs.SpecProb);
         rd = nextDir;
         ro = hs.HitPos + hs.GeomN * 0.003;
         nextQueueKind = 1u;
@@ -2181,7 +2310,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     vec3 H = normalize(hs.V + nextDir);
     float nDotH = max(0.0, dot(hs.Surf.N, H));
     float vDotH = max(1e-4, dot(hs.V, H));
-    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = hs.CoatProb > 0.0 ? DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH) : 0.0;
     float pdfDiff = mixPdf;
@@ -2267,10 +2396,14 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     hs.Surf.IridescenceWeight = 0.0;
     hs.Surf.IridescenceThickness = 0.0;
     hs.Surf.IridescenceIor = 1.3;
+    hs.Surf.AnisotropyT = vec3(0.0);
+    hs.Surf.AnisotropyB = vec3(0.0);
+    hs.Surf.AnisotropyAlpha = vec2(0.0);
     hs.TransColor = isWater ? vec3(0.95, 0.99, 1.0) : vec3(0.0);
     hs.TransWeight = isWater ? 1.0 : 0.0;
     hs.AttenColor = clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99));
     hs.AttenDist = max(1.0 / max(uWaterScatter.w, 1e-4), 0.1);
+    hs.AbsorptionLimit = 3.402823e38;
     hs.IridescenceF0Coat = 0.0;
     float nDotV = max(1e-4, dot(hs.Surf.N, hs.V));
     hs.Fv = FresnelSchlick(nDotV, hs.Surf.F0);
@@ -2386,7 +2519,7 @@ float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float
     vec3 H = normalize(hs.V + selDir);
     float nDotH = max(0.0, dot(hs.Surf.N, H));
     float vDotH = max(1e-4, dot(hs.V, H));
-    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = (hs.CoatProb > 0.0)
         ? (DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH))

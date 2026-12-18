@@ -26,6 +26,7 @@ namespace GameEngine {
 namespace ECS { class World; }
 namespace Rendering::RenderGraph { struct RGResourceDesc; }
 class PlayerBenchmark;
+class PlayerWorldStream;
 class PlayerDemoControls;
 class RuntimeFrameReadback;
 class RuntimeHost;
@@ -129,6 +130,7 @@ private:
 #endif
 
     GameConfig m_GameConfig;
+    std::unique_ptr<PlayerWorldStream> m_WorldStream;
     // True when C# GameSystems must tick each frame (NativeAOT library staged, or
     // CoreCLR with a loadable script assembly). See PlayerNeedsManagedSystemBridge.
     bool m_TickManagedSystems = false;

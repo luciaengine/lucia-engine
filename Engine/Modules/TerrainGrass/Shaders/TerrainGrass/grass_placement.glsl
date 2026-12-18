@@ -39,6 +39,7 @@ const uint kGrassMaxRings = kGrassMaxCellHalfSpan + 2u;
 const uint kGrassRingHistogramWords = 132u;
 // The first padding word holds floatBitsToUint of the ground Y under the camera (classify writes it).
 const uint kGrassCameraGroundWord = kGrassMaxRings;
+const uint kGrassVisibilityChangedWord = kGrassMaxRings + 1u;
 
 const uint kGrassCellValidBit = 0x80000000u;
 const uint kGrassCellLodShift = 30u;

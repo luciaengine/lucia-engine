@@ -21,6 +21,21 @@ A submesh whose material is not in the model file draws nothing until it gets a 
 
 When you drop a model into a scene in the editor, the editor writes a `.material` file for each slot into a `Materials` folder beside the model. Each placed part gets the file of its slot as its own material, so you can edit the file and every part that uses it shows the change.
 
+## glTF physical textures
+
+Imported glTF materials can use sheen, clearcoat, anisotropy, iridescence, transmission, and volume textures in forward rendering. Each extension uses the channels below.
+
+| Extension | Texture channels |
+| --- | --- |
+| Sheen | Color uses sRGB RGB. Roughness uses alpha |
+| Clearcoat | Weight uses red. Roughness uses green. The coat normal uses a tangent-space normal map |
+| Anisotropy | Red and green encode the tangent direction. Blue scales the strength |
+| Iridescence | Weight uses red. Green interpolates between the film thickness limits |
+| Transmission | Weight uses red |
+| Volume | Thickness uses green |
+
+Extension maps support UV0, UV1, and affine texture transforms. Each material can bind six distinct extension images with their sampling transforms, plus its separate coat normal map. Maps that use the same image, UV set, transform, and compatible color interpretation share a slot. The engine reports unsupported texture assignments in the log and draws the material with its base textures and scalar extension factors. Path-traced shading uses the scalar extension factors.
+
 ## Give a part a material of its own
 
 Set the part's `material` field in the Inspector, or drop a material on the part. Clear the field to make the part follow its model again.
@@ -45,3 +60,13 @@ A cleared material does not hide a part. To hide a part, disable its Mesh Render
 ## What a script reads
 
 A script reads the part's own material in `MeshRenderer.MaterialAssetGuid`. For a part that follows its model, the value is null, also for a model that a script spawns at run time.
+
+## Path-traced glTF material textures
+
+The path tracer samples the same imported extension maps and channels on hit surfaces when the mesh has UV0 and bindless textures are available. Each map keeps its UV0 affine transform. Path tracing samples the base mip. Forward rendering chooses mips from the pixel footprint.
+
+Path tracing reconstructs its tangent frame from each hit triangle and its UV0 coordinates. Clearcoat normal maps and anisotropy need a nondegenerate UV0 frame. The reconstructed frame can differ from smoothed or custom authored tangents. The path tracer uses the authored anisotropy angle plus the texture direction when sampling the anisotropic reflection lobe.
+
+The path tracer uses the transmission map for the chance of a transmissive bounce. On exit from a thick transmissive surface, it limits Beer–Lambert absorption to the mapped thickness or the distance traveled, whichever is shorter. Thin transmission and shadow rays retain the path tracer's existing approximations.
+
+The ray geometry input carries UV0. A glTF extension map that selects UV1 uses the material factor without the map, and the renderer reports it in the log. It also reports factor-only mode when bindless textures are unavailable.

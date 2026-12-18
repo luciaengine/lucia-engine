@@ -503,6 +503,108 @@ constexpr auto kImplementedGltfExtensions = std::to_array<std::string_view>({
     "MSFT_lod",
 });
 
+int ImageIndexOf(const cgltf_data& document, const cgltf_texture_view& view)
+{
+    if (!view.texture || !view.texture->image)
+        return -1;
+    const auto index = view.texture->image - document.images;
+    if (index < 0 || static_cast<cgltf_size>(index) >= document.images_count ||
+        index > std::numeric_limits<int>::max())
+        return -1;
+    return static_cast<int>(index);
+}
+
+ImportedMaterialTexture ReadExtensionTexture(const cgltf_data& document, const Vector<EmbeddedImage>& images,
+                                              const cgltf_texture_view& view)
+{
+    ImportedMaterialTexture result;
+    result.Reference = ImageTextureRef(images, ImageIndexOf(document, view));
+    result.TexCoord = view.texcoord;
+    if (view.has_transform)
+    {
+        const auto& transform = view.transform;
+        const float cosine = std::cos(transform.rotation);
+        const float sine = std::sin(transform.rotation);
+        result.Transform = {cosine * transform.scale[0], -sine * transform.scale[1], transform.offset[0], 0.0f,
+                            sine * transform.scale[0], cosine * transform.scale[1], transform.offset[1], 0.0f};
+        if (transform.has_texcoord)
+            result.TexCoord = transform.texcoord;
+    }
+    return result;
+}
+
+void ReadMaterialExtensions(const cgltf_data& document, const Vector<EmbeddedImage>& images,
+                            const cgltf_material& source, ImportedMaterialData& material)
+{
+    const auto texture = [&](const cgltf_texture_view& view) { return ReadExtensionTexture(document, images, view); };
+    if (source.has_sheen)
+    {
+        const auto& sheen = source.sheen;
+        material.Sheen = ImportedMaterialSheen{
+            {sheen.sheen_color_factor[0], sheen.sheen_color_factor[1], sheen.sheen_color_factor[2]},
+            sheen.sheen_roughness_factor,
+            texture(sheen.sheen_color_texture), texture(sheen.sheen_roughness_texture)};
+    }
+    if (source.has_clearcoat)
+    {
+        const auto& clearcoat = source.clearcoat;
+        material.Clearcoat = ImportedMaterialClearcoat{
+            clearcoat.clearcoat_factor, clearcoat.clearcoat_roughness_factor,
+            clearcoat.clearcoat_normal_texture.texture ? clearcoat.clearcoat_normal_texture.scale : 1.0f,
+            texture(clearcoat.clearcoat_texture), texture(clearcoat.clearcoat_roughness_texture),
+            texture(clearcoat.clearcoat_normal_texture)};
+    }
+    if (source.has_anisotropy)
+    {
+        const auto& anisotropy = source.anisotropy;
+        material.Anisotropy = ImportedMaterialAnisotropy{anisotropy.anisotropy_strength,
+                                                        anisotropy.anisotropy_rotation,
+                                                        texture(anisotropy.anisotropy_texture)};
+    }
+    if (source.has_iridescence)
+    {
+        const auto& iridescence = source.iridescence;
+        material.Iridescence = ImportedMaterialIridescence{
+            iridescence.iridescence_factor, iridescence.iridescence_ior,
+            iridescence.iridescence_thickness_min, iridescence.iridescence_thickness_max,
+            texture(iridescence.iridescence_texture), texture(iridescence.iridescence_thickness_texture)};
+    }
+    if (source.has_transmission)
+    {
+        const auto& transmission = source.transmission;
+        material.Transmission = ImportedMaterialTransmission{transmission.transmission_factor,
+                                                            texture(transmission.transmission_texture)};
+    }
+    if (source.has_volume)
+    {
+        const auto& volume = source.volume;
+        // cgltf represents the omitted infinite attenuation distance as the largest finite float.
+        const float distance = volume.attenuation_distance == std::numeric_limits<float>::max()
+            ? std::numeric_limits<float>::infinity() : volume.attenuation_distance;
+        material.Volume = ImportedMaterialVolume{
+            volume.thickness_factor,
+            {volume.attenuation_color[0], volume.attenuation_color[1], volume.attenuation_color[2]},
+            distance, texture(volume.thickness_texture)};
+    }
+}
+
+bool MaterialNeedsTangents(const cgltf_material* material)
+{
+    return material && (material->normal_texture.texture ||
+        (material->has_clearcoat && material->clearcoat.clearcoat_normal_texture.texture) ||
+        (material->has_anisotropy && material->anisotropy.anisotropy_strength > 0.0f));
+}
+
+bool PrimitiveNeedsTangents(const cgltf_primitive& primitive)
+{
+    if (MaterialNeedsTangents(primitive.material))
+        return true;
+    for (cgltf_size i = 0; i < primitive.mappings_count; ++i)
+        if (MaterialNeedsTangents(primitive.mappings[i].material))
+            return true;
+    return false;
+}
+
 std::string_view CgltfResultName(cgltf_result result)
 {
     switch (result) {
@@ -539,13 +641,12 @@ std::string UnimplementedExtensions(char* const* extensions, cgltf_size count)
     return names;
 }
 
-// Lists, once per model import, the extensions a file uses without requiring
-// that the engine ignores; the file loads without what they add.
+// List optional extensions that do not have complete import and runtime support.
 void ReportIgnoredGltfExtensions(const cgltf_data& document, const std::filesystem::path& path)
 {
     const std::string ignored = UnimplementedExtensions(document.extensions_used, document.extensions_used_count);
     if (!ignored.empty())
-        Logger::Log::Info("glTF '{}' uses extensions this engine ignores: {}; it loads without what they add.",
+        Logger::Log::Info("glTF '{}' uses optional extensions with incomplete support: {}; some material or model data may be omitted.",
                           PathToUtf8(path), ignored);
 }
 
@@ -2008,16 +2109,13 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
                 }
             }
 
-            // glTF leaves a missing TANGENT stream to the client. A normal map reads its tangent frame
-            // from the stream, and a layout without one shades with the vertex normal and drops the map
-            // (standard_pbr.glsl, HAS_TANGENT), so a normal-mapped primitive with UVs gets a generated
-            // frame. It is built from the converted positions and UVs, in the engine's axes.
+            // Normal maps and nonzero anisotropy use a tangent frame. Generate it in the engine's
+            // converted axes when a base or variant material needs it and the mesh has UVs.
             // GenerateMeshTangents points the bitangent (cross(N, T) * w) along +dP/dV. glTF's
             // normal textures put green toward -V (their UV origin is the image's top-left), which
             // is where an authored glTF tangent points the bitangent, so the generated handedness
             // is negated to read the map as an authored frame would.
-            if (loaderOptions.GenerateMissingTangents && !haveTangents && haveTexcoords && p.material &&
-                p.material->normal_texture.texture)
+            if (loaderOptions.GenerateMissingTangents && !haveTangents && haveTexcoords && PrimitiveNeedsTangents(p))
             {
                 GenerateMeshTangents(mesh);
                 // The two conventions differ by this sign: the generator's w puts B along +dP/dV,
@@ -2274,14 +2372,6 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
         }
     }
 
-    // Helper: get the image index for a cgltf_texture_view (returns -1 if none).
-    auto imageIndexOf = [&](const cgltf_texture_view& tv) -> int {
-        if (!tv.texture || !tv.texture->image) return -1;
-        auto idx = static_cast<int>(tv.texture->image - gltf->images);
-        if (idx < 0 || idx >= static_cast<int>(gltf->images_count)) return -1;
-        return idx;
-    };
-
     // Extract materials (glTF-level)
     m_Materials.clear();
     if (gltf->materials_count > 0) {
@@ -2324,17 +2414,18 @@ bool ModelAsset::LoadGLTF(std::span<const uint8> data, const FbxLoaderOptions& l
 
             // Texture references (stored as "__embedded:<imageIndex>").
             AssignEmbeddedTextureRefs(mat, m_EmbeddedImages,
-                imageIndexOf(pbr.base_color_texture),
-                imageIndexOf(m.normal_texture),
-                imageIndexOf(pbr.metallic_roughness_texture),
-                imageIndexOf(m.emissive_texture),
-                imageIndexOf(m.occlusion_texture));
+                ImageIndexOf(*gltf, pbr.base_color_texture),
+                ImageIndexOf(*gltf, m.normal_texture),
+                ImageIndexOf(*gltf, pbr.metallic_roughness_texture),
+                ImageIndexOf(*gltf, m.emissive_texture),
+                ImageIndexOf(*gltf, m.occlusion_texture));
             // The surfaces have no occlusion strength input: the map applies at full strength.
             if (m.occlusion_texture.texture && m.occlusion_texture.scale != 1.0f)
                 Logger::Log::Info("glTF '{}': material '{}' sets occlusion strength {}, which this engine ignores; "
                                   "its occlusion map applies at full strength.",
                                   PathToUtf8(GetPath()), mat.Name, m.occlusion_texture.scale);
 
+            ReadMaterialExtensions(*gltf, m_EmbeddedImages, m, mat);
             m_Materials.push_back(std::move(mat));
         }
     } else {

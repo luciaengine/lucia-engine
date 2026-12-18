@@ -237,6 +237,70 @@ TEST(ModelMaterialBridgeTest, Convert_EmissiveColor_CleansNegativeAndNonFiniteCo
     EXPECT_FALSE(unusable.document.properties.contains("emissionLuminance"));
 }
 
+TEST(ModelMaterialBridgeTest, ConvertsAllAuthoredPhysicalLobeFactors)
+{
+    auto material = MakeDefaultPBRMaterial();
+    material.Sheen.emplace().ColorFactor = {0.6f, 0.3f, 0.1f};
+    material.Sheen->RoughnessFactor = 0.4f;
+    material.Clearcoat.emplace().Factor = 0.7f;
+    material.Clearcoat->RoughnessFactor = 0.2f;
+    material.Anisotropy.emplace().Strength = 0.8f;
+    material.Anisotropy->Rotation = -1.25f;
+    material.Iridescence.emplace().Factor = 0.9f;
+    material.Iridescence->Ior = 1.8f;
+    material.Iridescence->ThicknessMinimum = 110.0f;
+    material.Iridescence->ThicknessMaximum = 490.0f;
+    material.Transmission.emplace().Factor = 0.5f;
+    material.Volume.emplace().ThicknessFactor = 1.5f;
+    material.Volume->AttenuationColor = {0.25f, 0.5f, 0.75f};
+    material.Volume->AttenuationDistance = 3.0f;
+
+    const auto& properties = ModelMaterialBridge::Convert(GUID::Generate(), 0, material).document.properties;
+    for (const auto* key : {"enableSheen", "enableClearCoat", "enableAnisotropy", "enableIridescence",
+                            "enableTransmission", "enableTransmissionThick"})
+        EXPECT_TRUE(std::get<bool>(properties.at(key))) << key;
+    EXPECT_EQ(std::get<std::vector<float>>(properties.at("sheenColor")), (std::vector{0.6f, 0.3f, 0.1f}));
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("sheenRoughness")), 0.4f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("clearCoat")), 0.7f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("clearCoatRoughness")), 0.2f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("anisotropy")), 0.8f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("anisotropyRotation")), -1.25f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("thinFilmWeight")), 0.9f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("thinFilmIor")), 1.8f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("thinFilmThickness")), 490.0f);
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("transmissionWeight")), 0.5f);
+    EXPECT_EQ(std::get<std::vector<float>>(properties.at("transmissionColor")), (std::vector{0.8f, 0.2f, 0.1f}));
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("refractionDistance")), 1.5f);
+    EXPECT_EQ(std::get<std::vector<float>>(properties.at("attenuationColor")), (std::vector{0.25f, 0.5f, 0.75f}));
+    EXPECT_FLOAT_EQ(std::get<float>(properties.at("attenuationDistance")), 3.0f);
+}
+
+TEST(ModelMaterialBridgeTest, InactiveLobesKeepTheStandardVariantAndThinGlassKeepsItsOwnVariant)
+{
+    auto material = MakeDefaultPBRMaterial();
+    material.Sheen.emplace();
+    material.Clearcoat.emplace();
+    material.Anisotropy.emplace();
+    material.Iridescence.emplace();
+    material.Transmission.emplace();
+    material.Volume.emplace().ThicknessFactor = 2.0f;
+    const auto inactive = ModelMaterialBridge::Convert(GUID::Generate(), 0, material);
+    for (const auto* key : {"enableSheen", "enableClearCoat", "enableAnisotropy", "enableIridescence",
+                            "enableTransmission", "enableTransmissionThick"})
+        EXPECT_FALSE(inactive.document.properties.contains(key)) << key;
+
+    material.Transmission->Factor = 1.0f;
+    material.Volume->ThicknessFactor = 0.0f;
+    const auto thin = ModelMaterialBridge::Convert(GUID::Generate(), 0, material);
+    EXPECT_TRUE(std::get<bool>(thin.document.properties.at("enableTransmission")));
+    EXPECT_FALSE(thin.document.properties.contains("enableTransmissionThick"));
+
+    material.Volume->ThicknessFactor = 2.0f;
+    const auto thick = ModelMaterialBridge::Convert(GUID::Generate(), 0, material);
+    EXPECT_TRUE(std::get<bool>(thick.document.properties.at("enableTransmissionThick")));
+    EXPECT_FLOAT_EQ(std::get<float>(thick.document.properties.at("attenuationDistance")), 0.0f);
+}
+
 // Derived GUID is stable: same inputs produce same GUID.
 TEST(ModelMaterialBridgeTest, DerivedGuid_IsStable)
 {
@@ -325,4 +389,69 @@ TEST(ModelMaterialBridgeTest, Convert_NoName_GeneratesName)
     EXPECT_FALSE(result.document.materialName.empty());
     EXPECT_NE(result.document.materialName.find("3"), std::string::npos)
         << "Generated name should contain the material index";
+}
+
+TEST(ModelMaterialBridgeTest, ConvertsAndSharesImportedPhysicalTextureBindings)
+{
+    ImportedMaterialData mat = MakeDefaultPBRMaterial();
+    auto& sheen = mat.Sheen.emplace();
+    sheen.ColorFactor = {1.0f, 0.5f, 0.25f};
+    sheen.ColorTexture.Reference = "Textures/fabric.png";
+    sheen.ColorTexture.TexCoord = 1;
+    sheen.ColorTexture.Transform[2] = 0.25f;
+    sheen.RoughnessTexture = sheen.ColorTexture;
+    auto& coat = mat.Clearcoat.emplace();
+    coat.Factor = 1.0f;
+    coat.Texture.Reference = "Textures/data.png";
+    coat.RoughnessTexture = coat.Texture;
+    coat.NormalTexture.Reference = "Textures/coat-normal.png";
+    coat.NormalTexture.TexCoord = 1;
+    coat.NormalScale = 0.5f;
+    auto& film = mat.Iridescence.emplace();
+    film.ThicknessMinimum = 110.0f;
+    film.Texture = coat.Texture;
+    film.ThicknessTexture = coat.Texture;
+    mat.Transmission.emplace().Texture = coat.Texture;
+    mat.Volume.emplace().ThicknessTexture = coat.Texture;
+    mat.Anisotropy.emplace().Texture = coat.Texture;
+
+    const auto doc = ModelMaterialBridge::Convert(GUID::Generate(), 0, mat).document;
+    EXPECT_EQ(doc.surfaceShader, "Surfaces/standard_pbr_gltf.glsl");
+    ASSERT_EQ(doc.textures.size(), 3u);
+    EXPECT_EQ(doc.textures.at("gltfSheenColorMap"), "Textures/fabric.png");
+    EXPECT_EQ(doc.textures.at("gltfDataMap1"), "Textures/data.png");
+    EXPECT_EQ(doc.textures.at("coatNormalMap"), "Textures/coat-normal.png");
+    EXPECT_EQ(doc.textureTransforms.at("gltfSheenColorMap")[2], 0.25f);
+    EXPECT_EQ(doc.textureTransforms.at("gltfSheenColorMap")[3], 1.0f);
+    EXPECT_EQ(doc.textureTransforms.at("coatNormalMap")[3], 1.0f);
+    EXPECT_TRUE(std::get<bool>(doc.properties.at("enableCoatNormal")));
+
+    const auto& physical = std::get<std::vector<float>>(doc.properties.at("userVec0"));
+    ASSERT_EQ(physical.size(), 4u);
+    EXPECT_EQ(static_cast<uint32_t>(physical[0]), 0x77766u);
+    EXPECT_EQ(static_cast<uint32_t>(physical[1]), 0x7777u);
+    EXPECT_FLOAT_EQ(physical[2], 110.0f);
+    EXPECT_FLOAT_EQ(physical[3], 0.5f);
+}
+
+TEST(ModelMaterialBridgeTest, RefusesAnOverflowingPhysicalTextureSetWithoutDroppingBaseTextures)
+{
+    ImportedMaterialData mat = MakeDefaultPBRMaterial();
+    mat.DiffuseTexture = "Textures/base.png";
+    auto& sheen = mat.Sheen.emplace();
+    sheen.ColorTexture.Reference = "Textures/sheen.png";
+    sheen.RoughnessTexture.Reference = "Textures/sheen-rough.png";
+    auto& coat = mat.Clearcoat.emplace();
+    coat.Texture.Reference = "Textures/coat.png";
+    coat.RoughnessTexture.Reference = "Textures/coat-rough.png";
+    mat.Anisotropy.emplace().Texture.Reference = "Textures/anisotropy.png";
+    auto& film = mat.Iridescence.emplace();
+    film.Texture.Reference = "Textures/film.png";
+    film.ThicknessTexture.Reference = "Textures/film-thickness.png";
+
+    const auto doc = ModelMaterialBridge::Convert(GUID::Generate(), 0, mat).document;
+    EXPECT_EQ(doc.surfaceShader, "Surfaces/standard_pbr_gltf.glsl");
+    ASSERT_EQ(doc.textures.size(), 1u);
+    EXPECT_EQ(doc.textures.at("albedoMap"), "Textures/base.png");
+    EXPECT_FALSE(doc.properties.contains("userVec0"));
 }
