@@ -966,6 +966,31 @@ TEST(ShippedSurfaceCompose, LitSpriteComposesWithoutVertexTangents)
     }
 }
 
+TEST(ShippedSurfaceCompose, StandardDetailWorksWithReliefAndProjectedAlbedo)
+{
+    MaterialDocument doc{};
+    doc.materialName = "Detail";
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    doc.properties["enableDetail"] = true;
+    for (const auto keywords : {MaterialKeyword::Detail,
+                                MaterialKeyword::Detail | MaterialKeyword::Parallax,
+                                MaterialKeyword::Detail | MaterialKeyword::RuntimeVirtualTexture})
+    {
+        const auto cache = MakeTempCacheRoot();
+        MaterialBuildContext ctx{};
+        ctx.AdapterShaderDir = GameEngine::Rendering::Tests::GetAdapterShaderDir();
+        ctx.CacheRoot = cache.Path();
+        const auto result = BuildMaterialToShaderPackage(doc, cache.Path() / "Detail.material", "Detail",
+                                                         ctx, ShaderSourceKind::SpirV, keywords);
+        for (const auto& error : result.errors)
+            ADD_FAILURE() << error;
+        ASSERT_TRUE(result.success);
+        ASSERT_NE(result.package, nullptr);
+        EXPECT_FALSE(result.package->stageBytes.at("fs").empty());
+    }
+}
+
 TEST(ShippedSurfaceCompose, RuntimeVirtualTextureOptInCompilesColorDepthAndCaptureVariants)
 {
     MaterialDocument doc{};

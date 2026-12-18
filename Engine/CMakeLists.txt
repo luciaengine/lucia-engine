@@ -72,6 +72,7 @@ set(ENGINE_SOURCES
     Source/Assets/ModelAssetSettings.cpp
     Source/Assets/MeshUVUnwrap.cpp
     Source/Assets/MeshGeometryUtils.cpp
+    Source/Assets/WeightedNormalBaker.cpp
     Source/Assets/ConvexDecomposition.cpp
     Source/Assets/ExtendedImageDecoders.cpp
     Source/Assets/ModelFormatImporters.cpp
@@ -119,6 +120,7 @@ set(ENGINE_SOURCES
     Source/Scene/ReflectionSceneSchema.cpp
     Source/Scene/BuiltInSceneSchemas.cpp
     Source/Components/Rendering/SkySunDrive.cpp
+    Source/Components/Rendering/IesProfile.cpp
     Source/Components/Rendering/SkySunIlluminance.cpp
     Source/Components/Rendering/SkySunPath.cpp
     Source/Scene/SceneIO.cpp
@@ -201,6 +203,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/RenderDeviceContext.cpp
 	Source/Engine/Rendering/MaterialCompiler.cpp
 	Source/Engine/Rendering/PackageShaderDirs.cpp
+	Source/Engine/Rendering/LightProfileCache.cpp
 	Source/Engine/Rendering/OceanDepthCacheBaker.cpp
 	Source/Engine/Rendering/WindVolumeResolver.cpp
 	Source/Engine/Rendering/ShaderGraphMaterial.cpp
@@ -314,6 +317,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/Camera.h
     Include/Components/Rendering/ExposureCompensationCurve.h
     Include/Components/Rendering/Light.h
+    Include/Components/Rendering/IesProfile.h
     Include/Components/Rendering/ReflectionProbe.h
     Include/Components/Rendering/DecalProjector.h
     Include/Components/Rendering/PlanarReflection.h
@@ -365,6 +369,7 @@ set(ENGINE_HEADERS
     # Renderer-owned material compiler
     Include/Engine/Rendering/MaterialCompiler.h
     Include/Engine/Rendering/PackageShaderDirs.h
+    Include/Engine/Rendering/LightProfileCache.h
     Include/Engine/Rendering/OceanDepthCacheBaker.h
 
     # Scene/Prefab IO (INI schema)
@@ -628,6 +633,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.cpp
+	Source/Engine/Rendering/Decals/MeshDecalRuntime.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.cpp
 	Source/Engine/Rendering/RetargetRenderFeature.cpp
 	Source/Engine/Rendering/Pipeline/ReflectionsProvider.cpp
@@ -2909,6 +2915,7 @@ endif()
                 Tests/LakeFeatureGpuTests.cpp
                 Tests/ContactShadowApplyGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
+                Tests/IesProfileTests.cpp
                 Tests/AmbientLightSystemTests.cpp
                 Tests/IblShaderContractTests.cpp
                 Tests/BrdfLutTableTests.cpp
@@ -4503,10 +4510,34 @@ endif()
 	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_wind_volumes.glsl
 	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
 	        VERBATIM)
+	    set(GRASS_INTERACTION_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/GrassInteractionVolumesExtracted.h")
+	    add_custom_command(OUTPUT "${GRASS_INTERACTION_TEST_HEADER}"
+	        COMMAND ${CMAKE_COMMAND}
+	            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            -DOUT=${GRASS_INTERACTION_TEST_HEADER}
+	            "-DBEGIN_MARKER=// GE_SHARED_GRASS_INTERACTION_VOLUMES_BEGIN"
+	            "-DEND_MARKER=// GE_SHARED_GRASS_INTERACTION_VOLUMES_END"
+	            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        VERBATIM)
+	    set(GRASS_INTERACTION_APPLY_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/GrassInteractionApplyExtracted.h")
+	    add_custom_command(OUTPUT "${GRASS_INTERACTION_APPLY_TEST_HEADER}"
+	        COMMAND ${CMAKE_COMMAND}
+	            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            -DOUT=${GRASS_INTERACTION_APPLY_TEST_HEADER}
+	            "-DBEGIN_MARKER=// GE_SHARED_GRASS_INTERACTION_APPLY_BEGIN"
+	            "-DEND_MARKER=// GE_SHARED_GRASS_INTERACTION_APPLY_END"
+	            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        VERBATIM)
 	    add_executable(GrassWindVolumeTests
 	        Modules/TerrainGrass/Tests/GrassWindVolumeTests.cpp
 	        Modules/TerrainGrass/Tests/GrassWindApplyTests.cpp
-	        "${GRASS_WIND_TEST_HEADER}" "${GRASS_WIND_APPLY_TEST_HEADER}")
+	        Modules/TerrainGrass/Tests/GrassInteractionTests.cpp
+	        "${GRASS_WIND_TEST_HEADER}" "${GRASS_WIND_APPLY_TEST_HEADER}"
+	        "${GRASS_INTERACTION_TEST_HEADER}" "${GRASS_INTERACTION_APPLY_TEST_HEADER}")
 	    target_link_libraries(GrassWindVolumeTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 	    target_include_directories(GrassWindVolumeTests PRIVATE
 	        Modules/CBTTerrain/Tests "${CMAKE_CURRENT_BINARY_DIR}/generated")

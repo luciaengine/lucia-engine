@@ -2,6 +2,7 @@
 #include "Engine/Rendering/PrimitiveGenerator.h"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -145,6 +146,85 @@ TEST(MeshGeometryUtilsTests, ClipMeshDecalClipsToProjectorOBB)
         EXPECT_GE(v.TexCoords[0], -1.0e-4f);
         EXPECT_LE(v.TexCoords[0], 1.0001f);
     }
+}
+
+TEST(MeshGeometryUtilsTests, ClipMeshDecalUsesProjectorXZPlaneAndRejectsInvalidInputs)
+{
+    Mesh triangle{};
+    triangle.Vertices = {
+        Vertex{{-2.0f, 0.0f, -2.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+        Vertex{{2.0f, 0.0f, -2.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+        Vertex{{-2.0f, 0.0f, 2.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, {1.0f, 0.0f, 0.0f, 1.0f}},
+    };
+    triangle.Indices = {0u, 1u, 2u};
+    const Matrix4x4 identity = Matrix4x4::Identity();
+    const Vector3 halfExtents{1.0f, 1.0f, 1.0f};
+    const Mesh decal = MeshGeometryUtils::ClipMeshDecal(triangle, identity, halfExtents);
+    ASSERT_FALSE(decal.Vertices.empty());
+    for (const Vertex& vertex : decal.Vertices)
+    {
+        EXPECT_NEAR(vertex.TexCoords[0], vertex.Position[0] * 0.5f + 0.5f, 1.0e-4f);
+        EXPECT_NEAR(vertex.TexCoords[1], -vertex.Position[2] * 0.5f + 0.5f, 1.0e-4f);
+        EXPECT_NEAR(vertex.Normal[1], 1.0f, 1.0e-4f);
+    }
+
+    EXPECT_TRUE(MeshGeometryUtils::ClipMeshDecal(Mesh{}, identity, halfExtents).Vertices.empty());
+    EXPECT_TRUE(MeshGeometryUtils::ClipMeshDecal(triangle, Matrix4x4(glm::mat4(0.0f)), halfExtents).Vertices.empty());
+    EXPECT_TRUE(MeshGeometryUtils::ClipMeshDecal(triangle, identity, Vector3{0.0f, 1.0f, 1.0f}).Vertices.empty());
+    EXPECT_TRUE(MeshGeometryUtils::ClipMeshDecal(triangle, identity, Vector3{-1.0f, 1.0f, 1.0f}).Vertices.empty());
+    EXPECT_TRUE(MeshGeometryUtils::ClipMeshDecal(triangle, identity,
+                                                Vector3{std::numeric_limits<float>::quiet_NaN(), 1.0f, 1.0f})
+                    .Vertices.empty());
+
+    Mesh invalidIndices = triangle;
+    invalidIndices.Indices = {0u, 1u, 9u};
+    EXPECT_TRUE(MeshGeometryUtils::ClipMeshDecal(invalidIndices, identity, halfExtents).Vertices.empty());
+}
+
+TEST(MeshGeometryUtilsTests, ClipMeshDecalInterpolatesAndNormalizesSkinInfluences)
+{
+    Mesh triangle{};
+    triangle.Vertices = {
+        Vertex{{-2.0f, 0.0f, -2.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        Vertex{{2.0f, 0.0f, -2.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        Vertex{{-2.0f, 0.0f, 2.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}},
+    };
+    triangle.Indices = {0u, 1u, 2u};
+    triangle.Skinned = true;
+    triangle.Joints0 = {1u, 0u, 0u, 0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+    triangle.Weights0 = {1.0f, 0.0f, 0.0f, 0.0f,
+                         0.5f, 0.2f, 0.2f, 0.1f,
+                         0.4f, 0.3f, 0.2f, 0.1f};
+    triangle.Joints1 = {0u, 0u, 0u, 0u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u};
+    triangle.Weights1 = {0.0f, 0.0f, 0.0f, 0.0f,
+                         0.0f, 0.0f, 0.0f, 0.0f,
+                         0.0f, 0.0f, 0.0f, 0.0f};
+
+    const Mesh decal = MeshGeometryUtils::ClipMeshDecal(triangle, Matrix4x4::Identity(), Vector3{1.0f, 1.0f, 1.0f});
+    ASSERT_FALSE(decal.Vertices.empty());
+    EXPECT_TRUE(decal.IsSkinned());
+    EXPECT_TRUE(decal.HasSkinning1());
+    ASSERT_EQ(decal.Joints0.size(), decal.Vertices.size() * 4u);
+    ASSERT_EQ(decal.Weights0.size(), decal.Vertices.size() * 4u);
+    ASSERT_EQ(decal.Joints1.size(), decal.Vertices.size() * 4u);
+    ASSERT_EQ(decal.Weights1.size(), decal.Vertices.size() * 4u);
+
+    bool sawInterpolatedInfluence = false;
+    for (size_t vertexIndex = 0; vertexIndex < decal.Vertices.size(); ++vertexIndex)
+    {
+        float totalWeight = 0.0f;
+        bool hasJoint1 = false;
+        bool hasJoint2 = false;
+        for (size_t k = 0; k < 4; ++k)
+        {
+            totalWeight += decal.Weights0[vertexIndex * 4u + k] + decal.Weights1[vertexIndex * 4u + k];
+            hasJoint1 = hasJoint1 || (decal.Joints0[vertexIndex * 4u + k] == 1u && decal.Weights0[vertexIndex * 4u + k] > 0.0f);
+            hasJoint2 = hasJoint2 || (decal.Joints0[vertexIndex * 4u + k] == 2u && decal.Weights0[vertexIndex * 4u + k] > 0.0f);
+        }
+        EXPECT_NEAR(totalWeight, 1.0f, 1.0e-4f);
+        sawInterpolatedInfluence = sawInterpolatedInfluence || (hasJoint1 && hasJoint2);
+    }
+    EXPECT_TRUE(sawInterpolatedInfluence);
 }
 
 TEST(MeshGeometryUtilsTests, ExtractCreaseAndWireframeEdgesOnCube)

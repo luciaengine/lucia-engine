@@ -279,6 +279,14 @@ namespace
 // The near and culling range of the identity and placeholder test cameras.
 constexpr CameraRanges kTestCameraRanges{0.1f, 1000.0f};
 
+// Declare immediately after successful initialization. Local path tracers release
+// their TLAS channels through the scene owned by RenderServices during destruction.
+struct ScopedRenderServicesShutdown
+{
+    RenderServices& Services;
+    ~ScopedRenderServicesShutdown() { Services.Shutdown(); }
+};
+
 struct FramePools
 {
     RenderGraph::RGResourcePool Persistent;
@@ -36386,18 +36394,8 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAnOpaqueMaterialsPrepassHeadUnder
 
     {
         RenderServices renderServices;
-        struct ScopedRenderServicesShutdown
-        {
-            RenderServices& Services;
-            bool Active = false;
-            ~ScopedRenderServicesShutdown()
-            {
-                if (Active)
-                    Services.Shutdown();
-            }
-        } shutdownServices{renderServices};
         ASSERT_TRUE(renderServices.Initialize(device.get()));
-        shutdownServices.Active = true;
+        const ScopedRenderServicesShutdown shutdownServices{renderServices};
         ASSERT_TRUE(renderServices.GetProfile().IsCompat());
 
         const ViewId viewId = SetupSceneWarmTestView(
@@ -40635,6 +40633,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTRayQueryCam");
         CameraData cam{};
@@ -40852,8 +40851,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         const auto lastHit = readPixel(denoiseImg, 33u, 66u);
         EXPECT_GT(lastHit[0], 0.1f);
         EXPECT_GT(lastHit[0], lastHit[2]);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -40871,6 +40868,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReprojectsHistoryAcrossCamera
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTMotionCam");
         const ViewId viewId = rs.Views().AllocateView("PTMotionView", camId);
@@ -41059,8 +41057,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReprojectsHistoryAcrossCamera
         EXPECT_GT(hit[0], hit[2]);
         EXPECT_NEAR(miss[2], 0.30f, 0.02f);
         EXPECT_NEAR(miss[0], 0.04f, 0.02f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -44410,6 +44406,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTTexturedMaskCam");
         CameraData cam{};
@@ -44693,8 +44690,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         EXPECT_GT(cutoutHole[2], cutoutHole[1] * 2.0f);
         EXPECT_GT(cutoutSolid[1], cutoutSolid[0] * 2.0f);
         EXPECT_GT(cutoutSolid[1], cutoutSolid[2] * 2.0f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -44712,6 +44707,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTGlassMisCam");
         CameraData cam{};
@@ -44949,8 +44945,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
         const auto recvPx = readPixel(img, 48u, 32u);
         EXPECT_GT(recvPx[0], 0.05f);
         EXPECT_GT(recvPx[1], 0.04f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -44970,6 +44964,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTRestirCam");
         CameraData cam{};
@@ -45211,8 +45206,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
 
         const auto missPx = readPixel(lastImg, 0u, 0u);
         EXPECT_NEAR(missPx[2], 0.14f, 0.02f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -47597,6 +47590,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSub
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         ASSERT_TRUE(rs.EnsureFeature<ImageBasedLightingFeature>().Initialize(device.get()));
 
         const CameraId camId = rs.Views().AllocateCamera("PTHdriSssCam");
@@ -47839,8 +47833,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSub
 
         const auto missPx = readPixel(lastImg, 0u, 0u);
         EXPECT_TRUE(std::isfinite(missPx[0]) && std::isfinite(missPx[1]) && std::isfinite(missPx[2]));
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -47860,6 +47852,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAdaptiveInteractiveResolution
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTAdaptiveCam");
         const Mathematics::Matrix4x4 proj =
@@ -48062,8 +48055,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAdaptiveInteractiveResolution
         EXPECT_TRUE(std::isfinite(settledCenter[0]) && std::isfinite(settledCenter[1]) && std::isfinite(settledCenter[2]));
         EXPECT_GT(interCenter[0], 0.1f);
         EXPECT_GT(settledCenter[0], 0.1f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48087,6 +48078,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTSteamDeckCam");
         const Mathematics::Matrix4x4 proj =
@@ -48334,8 +48326,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
         // Checkerboard neighbor infill should stay coherent between adjacent even/odd texels on flat wall.
         EXPECT_GT(settledOdd[0], settledEven[0] * 0.5f);
         EXPECT_LT(settledOdd[0], settledEven[0] * 1.6f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48358,6 +48348,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTReblurTsrCam");
         const Mathematics::Matrix4x4 proj =
@@ -48607,8 +48598,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
         }
         EXPECT_GT(evenPx[0] + evenPx[1] + evenPx[2], 0.05f);
         EXPECT_GT(oddPx[0] + oddPx[1] + oddPx[2], 0.05f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48631,6 +48620,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTWfCam");
         const ViewId viewId = rs.Views().AllocateView("PTWfView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -48796,9 +48786,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
                     cfg.InternalResolutionScale = world == 1u ? 0.75f : 1.0f;
+                    // Compare the two exact light loops before history reuse and spatial filtering.
+                    // The megakernel and wavefront arms above still cover the full denoised path.
                     if (world != 1u)
+                    {
                         cfg.RadianceCache = false;
-                    cfg.TemporalUpscale = true;
+                        cfg.RestirGi = false;
+                        cfg.Denoise = false;
+                    }
+                    cfg.TemporalUpscale = world == 1u;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
@@ -48851,8 +48847,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                 light.type = Components::LightType::Directional;
             rs.SubmitLight(3u, light);
         }
-        const auto localImg = runMode(true, localView, 2u);
-        const auto mixedImg = runMode(true, mixedView, 3u);
+        const auto localImg = runMode(false, localView, 2u);
+        const auto mixedImg = runMode(false, mixedView, 3u);
+        const ViewId localSplitView = rs.Views().AllocateView("PTLocalSplit", camId);
+        const ViewId mixedSplitView = rs.Views().AllocateView("PTMixedSplit", camId);
+        rs.Views().SetViewWorldId(localSplitView, 2u);
+        rs.Views().SetViewWorldId(mixedSplitView, 3u);
+        const auto localSplit = runMode(true, localSplitView, 2u);
+        const auto mixedSplit = runMode(true, mixedSplitView, 3u);
+        ASSERT_EQ(localSplit.width, 64u);
+        ASSERT_EQ(mixedSplit.width, 64u);
+        ASSERT_EQ(localSplit.height, 64u);
+        ASSERT_EQ(mixedSplit.height, 64u);
         ASSERT_EQ(localImg.width, 64u);
         ASSERT_EQ(mixedImg.width, 64u);
         ASSERT_EQ(localImg.height, 64u);
@@ -48879,16 +48885,37 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const float wfCenter = readLum(wfImg, 24u, 32u);
         const float wfGlass = readLum(wfImg, 48u, 32u);
         EXPECT_GT(readLum(localImg, 24u, 32u), 0.05f);
-        for (uint32_t y = 0; y < 64; ++y)
-            for (uint32_t x = 0; x < 64; ++x)
-                ASSERT_NEAR(readLum(localImg, x, y), readLum(mixedImg, x, y), 0.005f) << x << ", " << y;
+        // The shared light loop is deterministic in the megakernel. Check every channel
+        // there. Repeated split dispatches of the same view differ even with identical
+        // lights, so bound the sum of absolute channel errors across that image.
+        const auto readChannel = [](const ViewReadbackResult& image, size_t offset) {
+            uint16_t bits = 0;
+            std::memcpy(&bits, image.pixels.data() + offset, sizeof(bits));
+            return Mathematics::HalfToFloat(bits);
+        };
+        double splitEnergy = 0.0;
+        double splitError = 0.0;
+        for (size_t pixel = 0; pixel < 64u * 64u; ++pixel)
+        {
+            for (size_t channel = 0; channel < 3u; ++channel)
+            {
+                const size_t offset = (pixel * 4u + channel) * sizeof(uint16_t);
+                ASSERT_EQ(readChannel(localImg, offset), readChannel(mixedImg, offset))
+                    << "pixel " << pixel << " channel " << channel;
+                const float local = readChannel(localSplit, offset);
+                splitEnergy += std::abs(local);
+                splitError += std::abs(local - readChannel(mixedSplit, offset));
+            }
+        }
+        EXPECT_GT(readLum(localSplit, 24u, 32u), 0.05f);
+        // Same-input repeats on RADV differ by up to 0.13%. Keep the limit below
+        // the 1/64 contribution of one omitted equal-intensity light.
+        EXPECT_LT(splitError, 0.005 * splitEnergy);
         EXPECT_GT(megaCenter, 0.05f);
         EXPECT_GT(wfCenter, 0.05f);
         EXPECT_GT(wfGlass, 0.03f);
         EXPECT_GT(wfCenter, megaCenter * 0.25f);
         EXPECT_LT(wfCenter, megaCenter * 4.0f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48911,6 +48938,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTOutCam");
         const ViewId viewId = rs.Views().AllocateView("PTOutView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -49173,7 +49201,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         ptService.SetOutdoorOverride(nullptr);
         ptService.SetExtraInstances({});
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -50886,6 +50913,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTGuideCam");
         const ViewId viewId = rs.Views().AllocateView("PTGuideView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -51136,8 +51164,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         EXPECT_GT(wfLum, megaLum * 0.50f);
         EXPECT_LT(wfLum, megaLum * 2.00f);
         EXPECT_LT(darkLum, wfLum * 0.45f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -51160,6 +51186,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTStaticConvCam");
         const ViewId viewId = rs.Views().AllocateView("PTStaticConvView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -51502,8 +51529,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         EXPECT_GT(glassMean, 0.05f);
         EXPECT_LT(glassRelDelta, 0.08f)
             << "glassRelDelta=" << glassRelDelta << " glassMean=" << glassMean;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -51523,6 +51548,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUpdatesEveryFrameDuringContin
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTDragCam");
         const ViewId viewId = rs.Views().AllocateView("PTDragView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -51787,8 +51813,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUpdatesEveryFrameDuringContin
             << "initRightLum=" << initRightLum << " dragRightLum=" << dragRightLum;
         EXPECT_GT(dragRightLum, dragLeftLum * 1.5f)
             << "dragRightLum=" << dragRightLum << " dragLeftLum=" << dragLeftLum;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -51808,6 +51832,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckCheckerboardPreserve
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTSteamDeckBlkCam");
         const ViewId viewId = rs.Views().AllocateView("PTSteamDeckBlkView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52114,8 +52139,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckCheckerboardPreserve
         EXPECT_LT(blockinessRatio, 1.8f)
             << "8x4 workgroup seam jump detected: seamMean=" << seamMean << " interiorMean=" << interiorMean
             << " blockinessRatio=" << blockinessRatio;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -52135,6 +52158,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTMorphCam");
         const ViewId viewId = rs.Views().AllocateView("PTMorphView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52371,6 +52395,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
             EXPECT_TRUE(ptService.CanDeclarePass()) << "path tracer must remain active at step " << step;
         }
 
+        EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u) << "Morph BLAS updates must preserve the build range";
+
         auto halfMeanLum = [](const ViewReadbackResult& rb, uint32_t xStart, uint32_t xEnd) -> float {
             if (rb.pixels.empty() || rb.width == 0u || rb.height == 0u)
                 return 0.0f;
@@ -52400,8 +52426,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
         const float morphLeft = halfMeanLum(morphedRb, 4u, morphedRb.width / 2u - 4u);
         EXPECT_GT(morphRight, initRight * 1.8f + 0.05f) << "initRight=" << initRight << " morphRight=" << morphRight;
         EXPECT_GT(morphRight, morphLeft * 1.4f) << "morphRight=" << morphRight << " morphLeft=" << morphLeft;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -52421,6 +52445,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesSkinnedMeshInPlaceWit
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTSkinCam");
         const ViewId viewId = rs.Views().AllocateView("PTSkinView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52711,7 +52736,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesSkinnedMeshInPlaceWit
         EXPECT_GT(animRight, animLeft * 1.4f) << "animRight=" << animRight << " animLeft=" << animLeft;
 
         device->DestroyBuffer(paletteBuf);
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -52731,6 +52755,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceBakesVertexModifierDeformatio
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTDeformCam");
         const ViewId viewId = rs.Views().AllocateView("PTDeformView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -53018,8 +53043,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceBakesVertexModifierDeformatio
         const float restRight = regionMeanLum(restRb, rStart, rEnd);
         const float swayRight = regionMeanLum(swayRb, rStart, rEnd);
         EXPECT_GT(swayRight, restRight * 1.6f + 0.04f) << "restRight=" << restRight << " swayRight=" << swayRight;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }

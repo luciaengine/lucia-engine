@@ -518,6 +518,10 @@ void RenderServices::CreateFallbackBuffers()
                          sizeof(lightIndex0), "RenderServices.Fallback.LightIndexBuffer", &lightIndex0);
         registerFallback("LightBuffer", Rendering::BufferUsage::Storage,
                          sizeof(lightBuffer), "RenderServices.Fallback.LightBuffer", lightBuffer.data());
+        // LightProfiles: zero profile count keeps GE_HasLightProfile false; one float satisfies the runtime array minimum size.
+        const float lightProfilesFallback[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        registerFallback("LightProfiles", Rendering::BufferUsage::Storage,
+                         sizeof(lightProfilesFallback), "RenderServices.Fallback.LightProfiles", lightProfilesFallback);
         registerFallback("ClusterParams", Rendering::BufferUsage::Uniform,
                          sizeof(clusterParams), "RenderServices.Fallback.ClusterParams", clusterParams.data());
         const Mathematics::Vector4 emptyCapture{};

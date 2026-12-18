@@ -10,6 +10,7 @@
 
 #include "Assets/ModelImportOptions.h"
 #include "Assets/RuntimeAssetMetadata.h"
+#include "Assets/WeightedNormalBaker.h"
 #include "Types/Types.h"
 
 #include <filesystem>
@@ -32,6 +33,7 @@ struct FbxLoaderOptions {
     bool AdjustPivots = true;
     bool PreserveGeometryTransforms = true;
     bool ImportEmbeddedTextures = true;
+    WeightedNormalBakeOptions WeightedNormals{};
     // Bake + engine-axis mirrors. Shared by FBX / glTF / Blend; ufbx flags
     // above are FBX-only. kv keys stay assets.fbx.*.
     ModelImport::AxisOptions Axis{};
@@ -47,6 +49,9 @@ struct FbxLoaderOptions {
     static constexpr const char* kBakeRotationKey = kFbxBakeRotationMetaKey;
     static constexpr const char* kBakeRotationAxesKey = kFbxBakeRotationAxesMetaKey;
     static constexpr const char* kMirrorAxesKey = kFbxMirrorAxesMetaKey;
+    static constexpr const char* kWeightedNormalsKey = kModelBakeWeightedNormalsMetaKey;
+    static constexpr const char* kWeightedNormalAreaExponentKey = kModelWeightedNormalAreaExponentMetaKey;
+    static constexpr const char* kWeightedNormalAngleDegreesKey = kModelWeightedNormalAngleDegreesMetaKey;
 };
 
 // Resolve the options a model parse will actually use for `assetPath`: project

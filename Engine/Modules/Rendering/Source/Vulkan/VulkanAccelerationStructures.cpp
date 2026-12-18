@@ -204,9 +204,12 @@ void VulkanAccelerationStructures::FillBlasBuildInfo(
     // Position leads every interleaved core vertex (VertexAttributeFlags
     // binding-0 contract), so the pool reads in place at full stride.
     tris.vertexFormat             = VK_FORMAT_R32G32B32_SFLOAT;
-    tris.vertexData.deviceAddress = geometry.VertexAddress;
+    // Rewritten morph vertices can move within the pool. Rebase the address so an
+    // update keeps maxVertex identical to the original build (VUID 03764).
+    tris.vertexData.deviceAddress = geometry.VertexAddress +
+                                    uint64_t{geometry.FirstVertex} * geometry.VertexStrideBytes;
     tris.vertexStride             = geometry.VertexStrideBytes;
-    tris.maxVertex                = geometry.MaxVertex;
+    tris.maxVertex                = geometry.MaxVertex - geometry.FirstVertex;
     tris.indexType                = ToVkIndexType(geometry.IndexKind);
     tris.indexData.deviceAddress  = geometry.IndexAddress;
 
@@ -228,9 +231,7 @@ void VulkanAccelerationStructures::FillBlasBuildInfo(
     // pool-space in index units (MeshGPUEntry::firstIndex semantics).
     const uint32_t indexSize = geometry.IndexKind == IndexType::Uint32 ? 4u : 2u;
     outRange.primitiveOffset = geometry.FirstIndex * indexSize;
-    // Added to every index value at fetch — the vkCmdDrawIndexed
-    // vertexOffset analogue (pool-space vertex base of this mesh).
-    outRange.firstVertex = geometry.FirstVertex;
+    outRange.firstVertex = 0; // The vertex address already includes the pool offset.
 }
 
 bool VulkanAccelerationStructures::EnsureScratchCapacity(uint64_t bytes)

@@ -28,6 +28,7 @@
 #include "Components/Rendering/RenderSorting.h"
 #include "Components/Hierarchy.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/LightProfileCache.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Components/Weather/WeatherManager.h"
@@ -2843,6 +2844,7 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     const auto lightsStart = ExtractionClock::now();
     uint32_t lightCount = 0;
     {
+        const auto profiles = GameEngine::Engine::Renderer::LightProfileCache::Snapshot();
         world.Query<
                  GameEngine::ECS::Read<GameEngine::Components::WorldTransform>,
                  GameEngine::ECS::Read<GameEngine::Components::Light>>()
@@ -2855,8 +2857,14 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                       out.type = light.Type;
                       // Resolve photometric controls (color temperature + physical-intensity unit)
                       // into the plain GPU color/intensity — the same resolve ocean/terrain use, so
-                      // every light consumer agrees. The GPU path is unchanged.
-                      GameEngine::Components::ResolveLightColorIntensity(light, out.color, out.intensity);
+                      // every light consumer agrees.
+                      const GameEngine::Components::IesProfile* profile = nullptr;
+                      if ((light.Type == GameEngine::Components::LightType::Point ||
+                           light.Type == GameEngine::Components::LightType::Spot) &&
+                          light.IntensityUnit == GameEngine::Components::LightUnit::Lumen &&
+                          light.LightFunctionId >= GameEngine::Components::kIesProfileIdFirst)
+                          profile = profiles->Find(light.LightFunctionId);
+                      GameEngine::Components::ResolveLightColorIntensity(light, out.color, out.intensity, profile);
                       out.LightFunctionId = light.LightFunctionId;
                       out.range = light.Range;
                       out.innerAngle = light.InnerAngle;

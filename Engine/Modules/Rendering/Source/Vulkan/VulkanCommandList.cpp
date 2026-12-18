@@ -759,11 +759,13 @@ void VulkanCommandList::SetPipeline(PipelineHandle pipeline)
         // there through SecondaryBeginInfo::depthReadOnly (RGFrame's fork phase
         // reads it off the same RenderPassDesc the primary is begun with); a
         // forked pass that attaches depth read-only is not hypothetical.
-        if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS
-            && (m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary))
+        // Set dynamic raster defaults at bind time even outside a pass. A read-only
+        // depth variant inherits them, including depth clamp, at draw time.
+        if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
         {
             const VulkanPipeline* vp = GetVulkanPipeline(pipeline);
-            if (m_Device->GetCmdSetDepthWriteEnable())
+            if ((m_DynamicRenderingBegun || m_LegacyRenderPassBegun || m_IsSecondary) &&
+                m_Device->GetCmdSetDepthWriteEnable())
             {
                 auto setDepthWriteEnable = m_Device->GetCmdSetDepthWriteEnable();
                 if (m_DepthReadOnly)

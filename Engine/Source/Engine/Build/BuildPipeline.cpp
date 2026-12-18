@@ -2951,13 +2951,14 @@ bool BuildPipeline::StageAssetManifest(const fs::path& contentRoot, const AssetM
                 resolved.Axis.MirrorAxis[0] != defaults.Axis.MirrorAxis[0] ||
                 resolved.Axis.MirrorAxis[1] != defaults.Axis.MirrorAxis[1] ||
                 resolved.Axis.MirrorAxis[2] != defaults.Axis.MirrorAxis[2];
+            const bool weightedNormalsOn = resolved.WeightedNormals.Enabled;
             const bool ufbxNonDefault = isFbx && (
                 resolved.GenerateMissingTangents != defaults.GenerateMissingTangents ||
                 resolved.CleanSkinWeights != defaults.CleanSkinWeights ||
                 resolved.AdjustPivots != defaults.AdjustPivots ||
                 resolved.PreserveGeometryTransforms != defaults.PreserveGeometryTransforms ||
                 resolved.ImportEmbeddedTextures != defaults.ImportEmbeddedTextures);
-            if (ufbxNonDefault || bakeOn || mirrorsNonDefault)
+            if (ufbxNonDefault || bakeOn || mirrorsNonDefault || weightedNormalsOn)
             {
                 const auto boolStr = [](bool v) { return v ? std::string("true") : std::string("false"); };
                 if (isFbx)
@@ -2987,6 +2988,14 @@ bool BuildPipeline::StageAssetManifest(const fs::path& contentRoot, const AssetM
                     record.kv[FbxLoaderOptions::kMirrorAxesKey] =
                         std::format("{},{},{}", resolved.Axis.MirrorAxis[0] ? 1 : 0, resolved.Axis.MirrorAxis[1] ? 1 : 0,
                                     resolved.Axis.MirrorAxis[2] ? 1 : 0);
+                }
+                if (weightedNormalsOn)
+                {
+                    record.kv[FbxLoaderOptions::kWeightedNormalsKey] = "true";
+                    record.kv[FbxLoaderOptions::kWeightedNormalAreaExponentKey] =
+                        std::format("{:.6g}", resolved.WeightedNormals.AreaExponent);
+                    record.kv[FbxLoaderOptions::kWeightedNormalAngleDegreesKey] =
+                        std::format("{:.6g}", resolved.WeightedNormals.AngleThresholdDegrees);
                 }
                 ++fbxKvAssets;
             }

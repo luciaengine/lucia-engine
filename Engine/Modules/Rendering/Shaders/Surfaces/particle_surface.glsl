@@ -74,7 +74,11 @@ vec2 ParticleSheetDimensions(GE_MaterialTexture map)
     case 4u: return vec2(textureSize(sampler2D(ge_MaterialTextures4, ge_MaterialSamplers4), 0));
     case 5u: return vec2(textureSize(sampler2D(ge_MaterialTextures5, ge_MaterialSamplers5), 0));
     case 6u: return vec2(textureSize(sampler2D(ge_MaterialTextures6, ge_MaterialSamplers6), 0));
-    default: return vec2(textureSize(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), 0));
+    case 7u: return vec2(textureSize(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), 0));
+    case 8u: return vec2(textureSize(sampler2D(ge_MaterialTextures8, ge_MaterialSamplers8), 0));
+    case 9u: return vec2(textureSize(sampler2D(ge_MaterialTextures9, ge_MaterialSamplers9), 0));
+    case 10u: return vec2(textureSize(sampler2D(ge_MaterialTextures10, ge_MaterialSamplers10), 0));
+    default: return vec2(textureSize(sampler2D(ge_MaterialTextures11, ge_MaterialSamplers11), 0));
     }
 #else
     return vec2(textureSize(sampler2D(ge_BindlessTextures[nonuniformEXT(map.TexIdx)],

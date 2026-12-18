@@ -155,6 +155,9 @@ layout(std430, set = 0, binding = 3) GE_WRITEONLY buffer TerrainGrassBladeWind
 #define GRASS_WIND_VOLUMES_SET 0
 #define GRASS_WIND_VOLUMES_BINDING 4
 #include "TerrainGrass/grass_wind_volumes.glsl"
+#define GRASS_INTERACTION_VOLUMES_SET 0
+#define GRASS_INTERACTION_VOLUMES_BINDING 6
+#include "TerrainGrass/grass_interaction_volumes.glsl"
 #include "TerrainGrass/grass_wind.glsl"
 #include "Includes/foliage_rain_impact.glsl"
 
@@ -208,6 +211,7 @@ void main()
     float rootY = GrassBladeDrawnRootY(blade, tp);
     GrassBladeWind resolvedWind = GrassResolveBladeWind(tp, vec2(blade.WorldX, blade.WorldZ),
                                                         GrassBladeDrawnRootY(blade, tp), WindParams.TimeSeconds);
+    resolvedWind.Lean += GrassResolveInteractionLean(vec3(blade.WorldX, rootY, blade.WorldZ));
     if (WindParams.RainIntensity > 0.001)
     {
         float impact = GE_FoliageRainImpact(vec3(blade.WorldX, rootY, blade.WorldZ),

@@ -44,6 +44,7 @@ static FlatSet<std::string_view> BuildFloatScalarKeys()
           "clearCoat", "clearCoatRoughness", "coatDarkening", "sheenRoughness", "fuzzRoughness", "anisotropy", "thickness",
           "specularWeight", "specularIor", "clearCoatIor", "refractionDistance", "reliefDepth",
           "thinFilmThickness", "thinFilmIor", "thinFilmWeight",
+          "detailUVScale", "detailAlbedoStrength", "detailNormalStrength", "detailRoughnessStrength", "detailCavityStrength",
           "runtimeVirtualTextureBlend"})
         keys.Insert(key);
     return keys;
@@ -670,6 +671,7 @@ bool MaterialAsset::LoadFromData(std::span<const uint8> data)
             SetState(AssetState::Failed);
             return false;
         }
+        m_Doc.ClampDetailProperties();
         m_Doc.ClampRuntimeVirtualTextureBlend();
 
         // Default name if missing

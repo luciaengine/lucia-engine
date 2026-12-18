@@ -49,5 +49,7 @@ void main()
 
     vec3 viewRel = normalize(ge_cameraPosRel.xyz - posRel);
     float depthRel = (ge_viewRel * vec4(posRel, 1.0)).z;
-    results[i] = vec4(GE_AccumulateClusteredLighting(so, viewRel, posRel, vec2(0.5), depthRel), 1.0);
+    // Alpha independently probes the production photometric sampler at a supplied direction.
+    results[i] = vec4(GE_AccumulateClusteredLighting(so, viewRel, posRel, vec2(0.5), depthRel),
+                      GE_SampleLightProfile(0, s.normal.xyz));
 }

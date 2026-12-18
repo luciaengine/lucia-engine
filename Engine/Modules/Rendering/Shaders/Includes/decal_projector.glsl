@@ -4,8 +4,10 @@
 
 #ifdef GE_DECAL_MULTISAMPLED
 layout(set = 0, binding = 0) uniform sampler2DMS uDepth;
+layout(set = 0, binding = 4) uniform sampler2DMS uDecalMask;
 #else
 layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(set = 0, binding = 4) uniform sampler2D uDecalMask;
 #endif
 layout(set = 0, binding = 1) uniform sampler2D uDecal;
 layout(location = 0) in vec2 vUV;
@@ -26,6 +28,9 @@ layout(std140, set = 0, binding = 3) uniform Projection
 
 void main()
 {
+    if (projector.maskOptions.y > 0.5 &&
+        texelFetch(uDecalMask, ivec2(gl_FragCoord.xy), 0).r > 0.5)
+        discard;
     float depth = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r;
     vec4 h = projector.clipToLocal * vec4(GE_ViewportUVToYUpNdc(vUV), depth, 1.0);
     vec3 local = h.xyz / (h.w == 0.0 ? 1.0 : h.w);

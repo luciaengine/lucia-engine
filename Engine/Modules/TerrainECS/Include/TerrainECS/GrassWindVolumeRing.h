@@ -13,7 +13,7 @@ class IDevice;
 namespace GameEngine
 {
 
-/// Per-slot SSBO ring of the wind volumes the terrain grass shaders sample.
+/// Per-slot SSBO ring for wind or interaction volumes sampled by terrain grass.
 ///
 /// Elements are addressed by the terrain-params slot the volumes were extracted
 /// with, so a draw binds the volumes that match its params. A slot's buffer is
@@ -27,7 +27,8 @@ namespace GameEngine
 ///
 /// Threading: Initialize runs at feature start and device rebuild, Upload on the extraction tick;
 /// render features read Buffer and Count after the extraction workers join.
-class GrassWindVolumeRing
+template <typename Record>
+class GrassVolumeRing
 {
 public:
     // Deepest pacing any backend reports, plus the update-phase slot. Sized from the
@@ -39,14 +40,14 @@ public:
     // before any upload runs.
     void Initialize(Rendering::IDevice& device);
     void Upload(Rendering::IDevice& device, uint32 slot,
-                const Rendering::WindVolumeGPU* volumes, uint32 count);
+                const Record* volumes, uint32 count);
     void Destroy(Rendering::IDevice& device);
     // After an in-place device rebuild: the buffers died with the old device. Forgets them
     // without destroying them; the caller then calls Initialize to recreate the zero record.
     void ForgetAfterDeviceRebuild();
 
     /// Valid after Initialize on a live device; returns the slot's uploaded buffer or
-    /// the shared zero-record buffer. The descriptor range is Count * sizeof(WindVolumeGPU),
+    /// the shared zero-record buffer. The descriptor range is Count * sizeof(Record),
     /// at least one record.
     Rendering::BufferHandle Buffer(uint32 slot) const;
     uint32 Count(uint32 slot) const { return m_Elements[slot % kSlots].Count; }
@@ -64,5 +65,7 @@ private:
     Element m_Elements[kSlots]{};
     Rendering::BufferHandle m_ZeroRecord{};
 };
+
+using GrassWindVolumeRing = GrassVolumeRing<Rendering::WindVolumeGPU>;
 
 } // namespace GameEngine

@@ -118,6 +118,19 @@ void MaterialDocument::FillMissingStandardPBRDefaults()
     }
 }
 
+void MaterialDocument::ClampDetailProperties()
+{
+    for (const char* key : {"detailAlbedoStrength", "detailNormalStrength", "detailRoughnessStrength", "detailCavityStrength"})
+    {
+        if (const auto it = properties.find(key); it != properties.end())
+            if (float* value = std::get_if<float>(&it->second))
+                *value = Math::Clamp01(*value);
+    }
+    if (const auto it = properties.find("detailUVScale"); it != properties.end())
+        if (float* value = std::get_if<float>(&it->second))
+            *value = std::clamp(*value, 0.01f, 64.0f);
+}
+
 void MaterialDocument::ClampRuntimeVirtualTextureBlend()
 {
     if (const auto it = properties.find("runtimeVirtualTextureBlend"); it != properties.end())
@@ -171,6 +184,12 @@ MaterialDocument MaterialDocument::CreateDefaultPBR(const std::string& name)
     doc.properties["clearCoatRoughness"] = 0.03f; // coat GGX roughness [0..1], sharp by default
     doc.properties["coatDarkening"] = 0.0f;       // OpenPBR coat_darkening [0..1]; 0 = inert (opt-in wet-look)
     doc.properties["enableCoatNormal"] = false;   // samples coatNormalMap (slot 5) so the coat lobe shades about its own normal; only meaningful with enableClearCoat
+    doc.properties["enableDetail"] = false;       // compiles the secondary detail-layer samples in when true
+    doc.properties["detailUVScale"] = 1.0f;           // secondary detail UV tiling multiplier
+    doc.properties["detailAlbedoStrength"] = 1.0f;    // [0..1] multiplicative detail albedo blend; white default is neutral
+    doc.properties["detailNormalStrength"] = 1.0f;    // [0..1] tangent-space normal detail amount
+    doc.properties["detailRoughnessStrength"] = 1.0f; // [0..1] multiplicative roughness detail amount
+    doc.properties["detailCavityStrength"] = 1.0f;    // [0..1] multiplicative cavity/AO detail amount
     doc.properties["enableRuntimeVirtualTexture"] = false; // blends the projected runtime virtual texture cache albedo over baseColor when true
     doc.properties["runtimeVirtualTextureBlend"] = 0.65f;  // [0..1] projected cache albedo blend over baseColor
     doc.properties["enableSheen"] = false;                                  // compiles the sheen lobe in when true

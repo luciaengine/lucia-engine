@@ -5,6 +5,7 @@
 #include "CBTTerrain/HeightChangeSets.h"
 #include "Terrain/TerrainTypes.h"
 #include "TerrainECS/GrassWindVolumeRing.h"
+#include "TerrainECS/GrassInteractionVolumeGPU.h"
 #include "TerrainECS/TerrainCorner.h"
 #include "TerrainECS/TerrainService.h"
 #include "TerrainECS/TerrainGpuBake.h"
@@ -544,6 +545,8 @@ public:
     // params. The extraction tick uploads them right after UploadTerrainParamsArray.
     GrassWindVolumeRing& GrassWindVolumes() { return m_GrassWindVolumes; }
     const GrassWindVolumeRing& GrassWindVolumes() const { return m_GrassWindVolumes; }
+    GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>& GrassInteractionVolumes() { return m_GrassInteractionVolumes; }
+    const GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>& GrassInteractionVolumes() const { return m_GrassInteractionVolumes; }
     // The material table every terrain surface indexes through TerrainGPUParams::LayerRole.
     // Valid from Initialize onward (a zero-filled minimum table is created there), because an
     // unbound set-2 SSBO is a null descriptor and a device fault rather than a missing texture.
@@ -716,6 +719,7 @@ private:
                                 uint32 srcW, uint32 srcH, uint32 texW, uint32 texH);
 
     GrassWindVolumeRing m_GrassWindVolumes;
+    GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU> m_GrassInteractionVolumes;
     // Per-frame terrain params SSBO (array of TerrainGPUParams, one per terrain).
     Rendering::BufferHandle m_TerrainParamsSSBO[kMaxFrames] = {};
     uint32 m_TerrainParamsCapacity[kMaxFrames] = {};

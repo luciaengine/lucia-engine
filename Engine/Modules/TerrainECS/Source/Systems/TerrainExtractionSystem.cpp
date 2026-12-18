@@ -2742,6 +2742,9 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
     const auto& windVolumes = m_GrassWindVolumes.Extract(world, Mathematics::WorldPosition{});
     feature->GrassWindVolumes().Upload(*device, feature->GetLastTerrainParamsSlot(),
                                        windVolumes.data(), static_cast<uint32>(windVolumes.size()));
+    const auto& interactionVolumes = m_GrassInteractionVolumes.Extract(world, Mathematics::WorldPosition{});
+    feature->GrassInteractionVolumes().Upload(*device, feature->GetLastTerrainParamsSlot(),
+                                              interactionVolumes.data(), static_cast<uint32>(interactionVolumes.size()));
 
     m_GrassFieldUploader->ForgetRetired(*terrainService);
     m_ColorMapUploader->ForgetRetired(*terrainService);

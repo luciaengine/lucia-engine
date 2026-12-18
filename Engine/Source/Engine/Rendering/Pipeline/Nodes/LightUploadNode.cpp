@@ -1,20 +1,25 @@
 #include "Engine/Rendering/Pipeline/Nodes/LightUploadNode.h"
 
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/LightProfileCache.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Components/Rendering/IesProfile.h"
 #include "Core/Time.h"
 
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
+#include "Types/StringId.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <span>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -110,6 +115,77 @@ void LightUploadNode::CollectPackedLights(std::span<const ExtractedLight> lights
     }
 }
 
+uint32_t LightUploadNode::AssignLightProfileSlots(std::span<GPULightPacked> packed,
+                                                  const Components::LightProfileLibrary& library)
+{
+    std::array<uint16_t, Components::kIesProfileMaxPerView> profileIds{};
+    uint32_t profileCount = 0;
+    for (GPULightPacked& light : packed)
+    {
+        light.iesProfileSlot = -1;
+        if ((light.type != 1u && light.type != 2u) || light.lightFunctionId < static_cast<int32_t>(Components::kIesProfileIdFirst) ||
+            light.lightFunctionId > static_cast<int32_t>(Components::kIesProfileIdLast))
+            continue;
+        const uint16_t id = static_cast<uint16_t>(light.lightFunctionId);
+        if (!library.Find(id))
+            continue;
+        int32_t slot = -1;
+        for (uint32_t i = 0; i < profileCount; ++i)
+        {
+            if (profileIds[i] == id)
+            {
+                slot = static_cast<int32_t>(i);
+                break;
+            }
+        }
+        if (slot < 0)
+        {
+            if (profileCount >= Components::kIesProfileMaxPerView)
+                continue;
+            slot = static_cast<int32_t>(profileCount);
+            profileIds[profileCount++] = id;
+        }
+        light.iesProfileSlot = slot;
+    }
+    return profileCount;
+}
+
+uint32_t LightUploadNode::PackLightProfileTable(std::span<const GPULightPacked> packed,
+                                                const Components::LightProfileLibrary& library,
+                                                std::vector<float>& outFloats)
+{
+    outFloats.clear();
+    uint32_t profileCount = 0;
+    std::array<const Components::IesProfile*, Components::kIesProfileMaxPerView> bySlot{};
+    for (const GPULightPacked& light : packed)
+    {
+        if (light.iesProfileSlot < 0 || light.iesProfileSlot >= static_cast<int32_t>(Components::kIesProfileMaxPerView))
+            continue;
+        const Components::IesProfile* profile = library.Find(static_cast<uint16_t>(light.lightFunctionId));
+        if (!profile)
+            continue;
+        bySlot[static_cast<size_t>(light.iesProfileSlot)] = profile;
+        profileCount = std::max(profileCount, static_cast<uint32_t>(light.iesProfileSlot) + 1u);
+    }
+    if (profileCount == 0u)
+        return 0u;
+
+    constexpr size_t kSamplesPerProfile = Components::kIesProfileSampleCount;
+    outFloats.assign(Components::kIesProfileHeaderFloats + size_t(profileCount) * kSamplesPerProfile, 0.0f);
+    const std::array<uint32_t, 4> header{profileCount, Components::kIesProfileVerticalSamples,
+                                         Components::kIesProfileHorizontalSamples, 0u};
+    std::memcpy(outFloats.data(), header.data(), sizeof(header));
+    for (uint32_t slot = 0; slot < profileCount; ++slot)
+    {
+        if (!bySlot[slot])
+            continue;
+        const auto grid = bySlot[slot]->CanonicalGrid();
+        std::copy(grid.begin(), grid.end(),
+                  outFloats.data() + Components::kIesProfileHeaderFloats + size_t(slot) * kSamplesPerProfile);
+    }
+    return profileCount;
+}
+
 LightUploadNode::LightBufferUpload LightUploadNode::UploadLightBuffer(Rendering::RenderGraph::RGFrame& frame,
                                                                      std::span<const ExtractedLight> lights,
                                                                      const Rendering::CameraData& camera,
@@ -117,6 +193,10 @@ LightUploadNode::LightBufferUpload LightUploadNode::UploadLightBuffer(Rendering:
 {
     std::vector<GPULightPacked> packed;
     CollectPackedLights(lights, camera, shadowSlotOfCluster, packed);
+    const auto library = LightProfileCache::Snapshot();
+    AssignLightProfileSlots(packed, *library);
+    std::vector<float> profileFloats;
+    const uint32_t profileCount = PackLightProfileTable(packed, *library, profileFloats);
     const uint32_t clusterableCount = static_cast<uint32_t>(packed.size());
 
     // At least one (zeroed) record even with no clusterable lights: WebGPU
@@ -135,7 +215,18 @@ LightUploadNode::LightBufferUpload LightUploadNode::UploadLightBuffer(Rendering:
     if (clusterableCount > 0u)
         std::memcpy(dst + kLightBufferHeaderBytes, packed.data(), size_t(clusterableCount) * sizeof(GPULightPacked));
 
-    return {alloc.Buffer, alloc.Offset, bytes};
+    LightBufferUpload result{alloc.Buffer, alloc.Offset, bytes, {}};
+    if (profileCount > 0u)
+    {
+        const size_t profileBytes = profileFloats.size() * sizeof(float);
+        const auto profileAlloc = frame.AllocUpload(profileBytes, 16);
+        if (profileAlloc.Ptr)
+        {
+            std::memcpy(profileAlloc.Ptr, profileFloats.data(), profileBytes);
+            result.Profiles = {profileAlloc.Buffer, profileAlloc.Offset, profileBytes};
+        }
+    }
+    return result;
 }
 
 bool LightUploadNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
@@ -221,6 +312,9 @@ void LightUploadNode::DeclareForView(ViewDeclare& declare)
         declare.Services.PointShadowSlotOfCluster(declare.View.id, worldId, cameraData));
     if (!upload.Valid())
         return;
+    if (upload.Profiles.Valid())
+        declare.Services.BindViewFrameBuffer(declare.Frame, declare.View.id, HashStringId("LightProfiles"),
+                                             upload.Profiles.Buffer, upload.Profiles.Offset, upload.Profiles.Bytes);
 
     auto& perView = declare.Services.Views().PerView(declare.View.id);
     perView.DroppedClusteredLights = droppedCount;

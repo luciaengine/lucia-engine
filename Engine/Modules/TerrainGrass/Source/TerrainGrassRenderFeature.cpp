@@ -208,6 +208,8 @@ Rendering::DescriptorSetLayoutDesc MakeGrassWindDescriptorSetLayout()
         {4, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "GrassWindVolumes",
          Rendering::kDescriptorBindingReadOnlyStorage},
         {5, Rendering::DescriptorType::UniformBuffer, 1, Rendering::kShaderStageCompute, "GrassWindParamsBuffer"},
+        {6, Rendering::DescriptorType::StorageBuffer, 1, Rendering::kShaderStageCompute, "GrassInteractionVolumes",
+         Rendering::kDescriptorBindingReadOnlyStorage},
     };
     return layout;
 }
@@ -1664,6 +1666,10 @@ void TerrainGrassRenderFeature::DispatchBladeWindForView(Rendering::RenderGraph:
     const Rendering::BufferHandle windVolumeBuffer = windVolumes.Buffer(paramsSlot);
     if (!windVolumeBuffer.IsValid())
         return;
+    const auto& interactionVolumes = terrainFeature.GrassInteractionVolumes();
+    const Rendering::BufferHandle interactionVolumeBuffer = interactionVolumes.Buffer(paramsSlot);
+    if (!interactionVolumeBuffer.IsValid())
+        return;
 
     GrassWindParamsGPU params{};
     params.TimeSeconds = timeSeconds;
@@ -1689,6 +1695,9 @@ void TerrainGrassRenderFeature::DispatchBladeWindForView(Rendering::RenderGraph:
                                        static_cast<size_t>(std::max(1u, windVolumes.Count(paramsSlot)))
                                            * sizeof(Rendering::WindVolumeGPU));
     device->UpdateBufferBinding(ds, 5, buffers->WindParamsUBO, 0, sizeof(GrassWindParamsGPU));
+    device->UpdateStorageBufferBinding(ds, 6, interactionVolumeBuffer, 0,
+                                       static_cast<size_t>(std::max(1u, interactionVolumes.Count(paramsSlot)))
+                                           * sizeof(TerrainECS::GrassInteractionVolumeGPU));
 
     cmd->SetPipeline(m_WindPipeline);
     cmd->BindDescriptorSet(0, ds, m_WindPipeline);
@@ -1941,6 +1950,31 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
         cmd->BindDescriptorSet(1, bindlessSet, m_ComputePipeline);
     cmd->Dispatch(plan.CellCount, 1, 1);
     cmd->Barrier(MakeGrassPlaceReadyBarrier());
+}
+
+void TerrainGrassRenderFeature::DeclarePlacementReads(Rendering::RenderGraph::RGFrame& frame,
+                                                      Rendering::RenderGraph::RGPassBuilder& pass,
+                                                      const TerrainECS::TerrainRenderFeature& terrain,
+                                                      const TerrainECS::TerrainPageFeature* pages)
+{
+    namespace RG = Rendering::RenderGraph;
+    SurfacePageSource source{};
+    SurfaceBinding textures{};
+    if (!pages || !ReadSurfacePageSource(*pages, terrain, source, &textures))
+        return;
+
+    // Ordering alone leaves the upload destination in transfer layout until the graph epilogue.
+    const auto height = frame.ImportExternalTexture("Terrain.HeightPageCache", textures.HeightCache,
+                                                    Rendering::ResourceState::ShaderResource);
+    pass.Read(height, RG::RGTextureRead::SampledCompute);
+    for (const auto plane : textures.Planes)
+    {
+        if (!plane.IsValid())
+            continue;
+        const auto surface = frame.ImportExternalTexture("TerrainGrass.SurfacePage", plane,
+                                                         Rendering::ResourceState::ShaderResource);
+        pass.Read(surface, RG::RGTextureRead::SampledCompute);
+    }
 }
 
 bool TerrainGrassRenderFeature::ReadSurfacePageSource(const TerrainECS::TerrainPageFeature& pages,
