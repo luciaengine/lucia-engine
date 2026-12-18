@@ -2311,7 +2311,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t outHdrUsage = frame.Graph().ResourceDesc(outputHdr.Id).Usage;
     const bool outHasRt = (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget)) != 0u;
     const bool outCanCopy = (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::TransferDst)) != 0u;
-    const bool canUseDevice = runDenoise && useSubRes && settings.TemporalUpscale &&
+    // At 1:1 the guide-aware denoiser still reconstructs sparse specular hits
+    // during motion. Leave stationary accumulation and ordinary scalers alone.
+    const bool nativeMotion = !useSubRes && anyMoved && width >= 64u && height >= 64u;
+    const bool canUseDevice = runDenoise && (useSubRes || nativeMotion) && settings.TemporalUpscale &&
                               m_GuidePackPipeline.IsValid() && m_GuidePackMeta && (outHasRt || outCanCopy) &&
                               m_RestorePipeline.IsValid() && m_RestoreMeta && m_LinearSampler.IsValid();
     if (canUseDevice)
@@ -2340,7 +2343,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             {
                 vb->MetalFXDenoised = std::shared_ptr<Rendering::ITemporalDenoisedUpscaler>(std::move(denoised));
             }
-            else
+            else if (useSubRes)
             {
                 Rendering::TemporalUpscalerDesc uDesc{};
                 uDesc.InputWidth = traceW;
@@ -2355,12 +2358,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
     }
     const bool useMetalFXDenoised = canUseDevice && vb->MetalFXDenoised != nullptr;
-    const bool useDeviceTemporal = canUseDevice && !useMetalFXDenoised && vb->DeviceUpscaler != nullptr;
+    const bool useDeviceTemporal = useSubRes && canUseDevice && !useMetalFXDenoised && vb->DeviceUpscaler != nullptr;
     if (!useMetalFXDenoised && !useDeviceTemporal && vb->UpscalerHasHistory)
         vb->UpscalerHasHistory->store(false);
     const bool useTsrUpscale =
-        runDenoise && useSubRes && settings.TemporalUpscale &&
-        (useMetalFXDenoised || useDeviceTemporal || (sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device)));
+        useMetalFXDenoised || useDeviceTemporal ||
+        (runDenoise && useSubRes && settings.TemporalUpscale && sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device));
 
     const bool hasHeightFog = heightFogParams.IsValid();
     const bool hasSkyBackdrop = hasHeightFog && skyBackdrop.IsValid();

@@ -2410,15 +2410,30 @@ float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
     return weight;
 }
 
+// A matte receiver reached by a diffuse ray can use the persistent lighting
+// estimate during camera motion. Leave one lane per quad to refresh it and
+// always shade mirror paths, where a coarse cache cell would be visible.
+bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pixel)
+{
+    if (bounce != 1u || specular || uFlags.w != 1u || uFlags.x != 0u ||
+        uFlags.y == 0u || uTraceCfg.y != 1u || hit.Surf.Roughness < 0.8 ||
+        hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 || hit.HasSss ||
+        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0 || PtSubmerged())
+        return false;
+
+    uint lane = (pixel % uDims.x & 1u) | ((pixel / uDims.x & 1u) << 1u);
+    return lane != (uTraceCfg.z & 3u);
+}
+
 // Keep primary visibility current. Only defer secondary work on mature matte
-// surfaces. Rotate one deferred pixel per 2x2 quad to keep fresh neighbors.
+// surfaces. Alternate diagonals so every deferred pixel has fresh neighbors.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (uint(p.x & 1) | (uint(p.y & 1) << 1u)) != (uTraceCfg.z & 3u))
+        (uint(p.x ^ p.y) & 1u) != (uTraceCfg.z & 1u))
         return false;
     if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
         hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||

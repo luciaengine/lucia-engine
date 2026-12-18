@@ -53195,7 +53195,8 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
         ASSERT_NE(scene, nullptr);
         FramePools pools(device.get());
 
-        auto runUpscaleSequence = [&](std::vector<std::string>& outPassNames, ViewReadbackResult& outRb) {
+        auto runUpscaleSequence = [&](std::vector<std::string>& outPassNames, ViewReadbackResult& outRb,
+                                      bool nativeMotion = false) {
             Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
             int declaredCount = 0;
             static uint64_t sFrame = 1;
@@ -53277,13 +53278,26 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     cfg.Denoise = true;
                     cfg.DenoiseStrength = 1.0f;
                     cfg.DenoiseIterations = 2;
-                    cfg.InternalResolutionScale = 0.5f;
+                    cfg.InternalResolutionScale = nativeMotion ? 1.0f : 0.5f;
+                    cfg.AdaptiveResolution = false;
+                    CameraData frameCam = cam;
+                    if (nativeMotion && declaredCount == 2)
+                    {
+                        const Mathematics::Vector3 eye(0.1f, 1.5f, -4.5f);
+                        frameCam.view = Mathematics::MakeLookAtLH(eye, Mathematics::Vector3(0.0f, 1.2f, 0.0f),
+                                                                  Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                        frameCam.viewProj = proj * frameCam.view;
+                        frameCam.viewRel = frameCam.view;
+                        frameCam.viewProjRel = frameCam.viewProj;
+                        frameCam.cameraPos = Mathematics::Vector4(0.1f, 1.5f, -4.5f, 0.0f);
+                        frameCam = ::GameEngine::Tests::TestCameraWithEye(frameCam);
+                    }
                     cfg.TemporalUpscale = true;
                     cfg.WavefrontSorting = true;
                     cfg.HybridGBufferPrimary = false;
                     cfg.SkyIntensity = 0.15f;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, frameCam,
                                                                   cfg, sceneDepth);
                     frame.MarkOutput(outHdr);
                     for (RenderGraph::RGPassId p = 0; p < frame.Graph().PassCount(); ++p)
@@ -53379,6 +53393,17 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
             else
             {
                 EXPECT_TRUE(hasPassPrefix(passNames, "TSR.Resolve"));
+            }
+
+            if (!failingEncoder)
+            {
+                dProbe.InputWidth = dProbe.OutputWidth;
+                dProbe.InputHeight = dProbe.OutputHeight;
+                const bool nativeSupported = device->CreateTemporalDenoisedUpscaler(dProbe) != nullptr;
+                runUpscaleSequence(passNames, rb, true);
+                verifyFiniteNonZero(rb);
+                EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"), nativeSupported);
+                EXPECT_FALSE(hasPassPrefix(passNames, "TSR.Resolve"));
             }
         }
 
