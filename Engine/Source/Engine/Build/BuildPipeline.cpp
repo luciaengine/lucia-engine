@@ -2839,8 +2839,8 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     else
         cfg.scriptAssemblyPath.clear(); // no managed scripts staged (none, or NativeAOT)
 
+    // The project owns autoGenerate. Only the simplification parameters come from the importer.
     const LODImportSettings& lod = GetLODImportSettings();
-    cfg.lod.autoGenerate = lod.AutoGenerateOnImport;
     cfg.lod.count = lod.Config.LodCount;
     cfg.lod.borderRule = static_cast<uint32_t>(lod.Config.BorderRule);
     for (uint32_t i = 0; i < 4u; ++i)
@@ -2850,7 +2850,7 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     }
 
     // Runtime LOD selection ships from the project's AUTHORED settings, not
-    // from live engine state the way the import defaults above do: the settings
+    // from live engine state. The settings
     // page and the debug server both poke RenderServices directly, so a
     // diagnostic tweak left standing in the session would otherwise bake into
     // the game.
