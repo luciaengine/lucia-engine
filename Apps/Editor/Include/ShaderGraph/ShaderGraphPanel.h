@@ -54,7 +54,7 @@ private:
     void OnSaved();
     void OnContextChanged();
     MaterialGraphController::ToolbarItems ShaderToolbar();
-    void Compile();
+    void Compile(bool buildComputePackage = false);
     void TogglePreview();
     void ToggleIbl();
     void ToggleAutoCompile();

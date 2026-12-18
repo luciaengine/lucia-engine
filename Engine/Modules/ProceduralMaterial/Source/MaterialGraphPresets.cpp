@@ -470,6 +470,7 @@ nlohmann::json SerializeParamValue(const GraphParamValue& val)
     case GraphParamKind::Int: return val.IntValue;
     case GraphParamKind::Bool: return val.BoolValue;
     case GraphParamKind::Choice: return val.ChoiceValue;
+    case GraphParamKind::Text: return val.TextValue;
     case GraphParamKind::Color:
         return nlohmann::json::array({val.ColorValue.r, val.ColorValue.g, val.ColorValue.b,
                                       val.ColorValue.a});

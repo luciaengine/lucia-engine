@@ -1,4 +1,5 @@
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
+#include "Rendering/ShaderGraph/SgComputeCollectives.h"
 
 #include "SgSurfaceFields.h"
 
@@ -63,11 +64,68 @@ bool IsPseudoNodeType(const std::string& typeId)
     const std::string t = ResolveNodeTypeAlias(typeId);
     return t == "EngineInput" || t == "SurfaceOutput" || t == "VertexOutput" || t == "PropertyRef" ||
            t == "TextureRef" || t == "Group" || t == "Comment" || t == "MakeSurface" ||
-           t == "BlendSurfaces" || t == "LayerSurfaces" || t == "VirtualMaterialSample";
+           t == "MathExpression" || t == "BlendSurfaces" || t == "LayerSurfaces" || t == "VirtualMaterialSample";
 }
 
 void RegisterPseudoNodes(SgNodeLibraryIndex& index)
 {
+    {
+        auto def = MakeSourceNode("MathExpression", "Math Expression", "Math",
+                                  {MakePort("value", "float", "float", "Value"),
+                                   MakePort("du", "float", "float", "dU"),
+                                   MakePort("dv", "float", "float", "dV")});
+        def.Tooltip = "Evaluate a formula in u and v. Supports arithmetic, sin, cos, and exp.";
+        def.Overloads.front().Inputs.push_back(MakePort("uv", "vec2", "float2", "UV"));
+        index.NodesByType.emplace(def.TypeId, std::move(def));
+    }
+    {
+        const auto color = MakePort("color", "vec4", "float4", "Color");
+        const auto uv = MakePort("uv", "vec2", "float2", "UV");
+        auto output = MakeSinkNode("ComputeImageOutput", "Compute Image Output", "Compute", {color}, SgShaderStage::Any);
+        index.NodesByType.emplace(output.TypeId, std::move(output));
+
+        auto coordinates = MakeSourceNode("ComputeUV", "Compute UV", "Compute", {uv});
+        index.NodesByType.emplace(coordinates.TypeId, std::move(coordinates));
+
+        auto sample = MakeSourceNode("ComputeSample", "Sample Compute Input", "Compute", {color});
+        sample.Overloads.front().Inputs = {uv};
+        index.NodesByType.emplace(sample.TypeId, std::move(sample));
+
+        auto channels = MakeSourceNode("ComputeColor", "Compose Compute Color", "Compute", {color});
+        channels.Overloads.front().Inputs = {
+            MakePort("r", "float", "float", "Red"), MakePort("g", "float", "float", "Green"),
+            MakePort("b", "float", "float", "Blue"), MakePort("a", "float", "float", "Alpha")};
+        index.NodesByType.emplace(channels.TypeId, std::move(channels));
+
+        auto mix = MakeSourceNode("ComputeMix", "Mix Compute Colors", "Compute", {color});
+        mix.Overloads.front().Inputs = {
+            MakePort("a", "vec4", "float4", "A"), MakePort("b", "vec4", "float4", "B"),
+            MakePort("factor", "float", "float", "Factor")};
+        index.NodesByType.emplace(mix.TypeId, std::move(mix));
+
+        const auto value = MakePort("value", "float", "float", "Value");
+        auto bufferOutput = MakeSinkNode("ComputeBufferOutput", "Compute Buffer Output", "Compute", {value}, SgShaderStage::Any);
+        index.NodesByType.emplace(bufferOutput.TypeId, std::move(bufferOutput));
+
+        auto bufferRead = MakeSourceNode("ComputeBufferRead", "Read Compute Buffer", "Compute", {value});
+        index.NodesByType.emplace(bufferRead.TypeId, std::move(bufferRead));
+
+        auto pair = MakeSourceNode("ComputePair", "Compose Compute Coordinates", "Compute", {uv});
+        pair.Overloads.front().Inputs = {
+            MakePort("u", "float", "float", "U"), MakePort("v", "float", "float", "V")};
+        index.NodesByType.emplace(pair.TypeId, std::move(pair));
+
+        auto mask = MakeSourceNode("ComputeMask", "Compute Threshold Mask", "Compute", {value});
+        mask.Overloads.front().Inputs = {value, MakePort("threshold", "float", "float", "Threshold")};
+        index.NodesByType.emplace(mask.TypeId, std::move(mask));
+        for (const auto& collective : kSgComputeCollectives)
+        {
+            auto def = MakeSourceNode(collective.NodeType.data(), collective.DisplayName.data(), "Compute", {value});
+            if (collective.Operation == SgComputeCollective::Compact)
+                def.Overloads.front().Inputs.push_back(MakePort("threshold", "float", "float", "Threshold"));
+            index.NodesByType.emplace(def.TypeId, std::move(def));
+        }
+    }
     for (const std::string type : {"Float", "Vec2", "Vec3", "Vec4"})
     {
         const std::string glsl = type == "Float" ? "float" : "vec" + type.substr(3);

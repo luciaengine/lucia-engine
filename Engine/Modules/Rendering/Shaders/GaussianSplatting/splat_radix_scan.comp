@@ -11,7 +11,11 @@ layout(push_constant) uniform SplatRadixScanPC
     uint totalEntries;
 } pc;
 
-shared uint sScan[256];
+const uint kCapacity = 256u;
+shared uint sScan[kCapacity];
+#define GE_SCAN_TYPE uint
+#include "Includes/workgroup_inclusive_scan.glsl"
+#undef GE_SCAN_TYPE
 shared uint sRunningTotal;
 
 void main()
@@ -27,15 +31,7 @@ void main()
         uint idx = chunk * 256u + lid;
         uint val = (idx < pc.totalEntries) ? data[idx] : 0u;
         sScan[lid] = val;
-        barrier();
-
-        for (uint offset = 1u; offset < 256u; offset <<= 1u)
-        {
-            uint addend = (lid >= offset) ? sScan[lid - offset] : 0u;
-            barrier();
-            sScan[lid] += addend;
-            barrier();
-        }
+        ScanSharedInclusive(lid);
 
         uint exclusive = sRunningTotal + sScan[lid] - val;
         if (idx < pc.totalEntries)

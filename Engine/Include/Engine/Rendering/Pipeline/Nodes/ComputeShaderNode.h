@@ -18,6 +18,8 @@ namespace GameEngine::Engine::Renderer { class RenderServices; struct PostProces
 #include <unordered_map>
 #include <vector>
 
+namespace GameEngine::ShaderGraph { struct SgComputeCollectiveSpec; }
+
 namespace GameEngine::Rendering
 {
 class IDevice;
@@ -148,6 +150,7 @@ class ComputeShaderNode final : public IRenderPipelineNode
     GameEngine::Rendering::SamplerHandle m_LinearClampSampler{};
     GameEngine::Rendering::SamplerHandle m_PointClampSampler{};
     std::unique_ptr<GameEngine::Rendering::ShaderMeta> m_ShaderMeta;
+    const ShaderGraph::SgComputeCollectiveSpec* m_GraphCollective = nullptr;
     GameEngine::Rendering::ComputePipelineId m_PipelineId{};
     // The set-0 description of each dispatch. The pipeline build sets its layout; a dispatch uses it without a copy.
     GameEngine::Rendering::DescriptorSetDesc m_Set0Desc{.debugName = "Pipeline.ComputeShader.Set0", .transient = true};
@@ -168,6 +171,7 @@ class ComputeShaderNode final : public IRenderPipelineNode
     bool m_LoggedMissingSamplerBindings = false;
     bool m_LoggedMultisampledInput = false;
     bool m_LoggedDefaultedBindings = false;
+    bool m_LoggedCollectiveBindingFailure = false;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

@@ -35,8 +35,14 @@ MaterialGraphCompileResult MaterialGraphCompiler::Compile(const Graph::Model& mo
         ? ShaderGraph::SgGraphCompiler::ValidateFunction({doc, graphPath}, *library)
         : ShaderGraph::SgGraphCompiler::Compile(doc, *library);
     result.success = compiled.Success;
-    result.glslSource = compiled.Body;
     result.errors = compiled.Errors;
+    result.isCompute = compiled.IsCompute;
+    if (compiled.IsCompute)
+    {
+        result.computeSource = compiled.Body;
+        return result;
+    }
+    result.glslSource = compiled.Body;
 
     const auto vertexPos = result.glslSource.find("\nvec3 ModifyVertex");
     if (vertexPos != std::string::npos)

@@ -46,6 +46,7 @@ class MaterialGraphController
         GraphCanvas* Canvas = nullptr;
         bool ExpandedNodes = false;
         bool GestureActive = false;
+        bool BuildComputePackage = false;
         std::function<void(std::function<void()>)> PostAction;
     };
 

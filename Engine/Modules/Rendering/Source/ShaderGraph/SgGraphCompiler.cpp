@@ -3,6 +3,9 @@
 
 #include "Rendering/ShaderGraph/SgPropertyBinding.h"
 #include "Rendering/ShaderGraph/SgPseudoNodes.h"
+#include "Rendering/ShaderGraph/SgComputeCollectives.h"
+
+#include "Mathematics/ScalarExpression.h"
 #include "Rendering/Materials/UserKeyword.h"
 #include "SgSurfaceFields.h"
 #include "Rendering/ShaderGraph/SgMaterialFunction.h"
@@ -807,6 +810,35 @@ void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgM
     ctx.variantDefines.insert(ctx.variantDefines.end(), body.variantDefines.begin(), body.variantDefines.end());
 }
 
+std::string EmitMathExpression(CompileContext& ctx, const SgGraphNode& node, const std::string& uv,
+                               const std::string& prefix)
+{
+    const auto formula = node.PortDefaults.find("formula");
+    std::string error;
+    const auto expression = Mathematics::ScalarExpression::Parse(
+        formula == node.PortDefaults.end() ? std::string_view("u * v") : std::string_view(formula->second), error);
+    if (!expression)
+    {
+        ctx.result.Errors.push_back({std::move(error), node.Id});
+        return "vec3(0.0)";
+    }
+    return expression->EmitGlsl(*ctx.nodeBody, prefix, uv);
+}
+
+void CompileMathExpression(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
+{
+    SgPortMeta port;
+    port.Name = "uv";
+    port.GlslType = "vec2";
+    port.GraphType = "float2";
+    port.DefaultExpression = GetEngineInputExpr("UV0", vertexStage).value();
+    const auto uv = GetInputForPort(ctx, node, port, vertexStage);
+    const auto value = EmitMathExpression(ctx, node, uv, ctx.prefix + SanitizeTemp(node.Id));
+    ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), value + ".x");
+    ctx.portExprs.InsertOrAssign(PortKey(node.Id, "du"), value + ".y");
+    ctx.portExprs.InsertOrAssign(PortKey(node.Id, "dv"), value + ".z");
+}
+
 void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
 {
     if (!ctx.visited.Insert(node.Id))
@@ -851,6 +883,12 @@ void CompileNodeInstance(CompileContext& ctx, const SgGraphNode& node, bool vert
     }
 
     const std::string typeId = ResolveNodeTypeAlias(node.TypeId);
+
+    if (typeId == "MathExpression")
+    {
+        CompileMathExpression(ctx, node, vertexStage);
+        return;
+    }
 
     if (typeId == "StaticSwitch")
     {
@@ -1131,6 +1169,351 @@ std::vector<std::string> TopoSort(const SgGraphDocument& doc, const FlatSet<std:
     return order;
 }
 
+bool IsComputeOutput(std::string_view type)
+{
+    return type == "ComputeImageOutput" || type == "ComputeBufferOutput";
+}
+
+bool IsComputeOperation(std::string_view type, bool bufferTarget)
+{
+    if (type == "ComputeUV" || type == "ComputePair" || type == "ComputeMask" || type == "MathExpression")
+        return true;
+    if (bufferTarget)
+        return type == "ComputeBufferOutput" || type == "ComputeBufferRead";
+    return type == "ComputeImageOutput" || type == "ComputeSample" || type == "ComputeColor" || type == "ComputeMix";
+}
+
+std::string ResolveComputeInput(CompileContext& ctx, const SgGraphNode& node, const SgNodeOverload& operation,
+                                const char* name, const char* fallback)
+{
+    const auto port = std::find_if(operation.Inputs.begin(), operation.Inputs.end(),
+                                  [name](const SgPortMeta& input) { return input.Name == name; });
+    if (port == operation.Inputs.end())
+    {
+        ctx.result.Errors.push_back({"Unavailable compute input '" + std::string(name) + "'.", node.Id});
+        return fallback;
+    }
+    const auto* edge = FindEdgeTo(ctx.doc, node.Id, name);
+    if (!edge)
+    {
+        const auto value = node.PortDefaults.find(name);
+        if (value == node.PortDefaults.end() || value->second.empty() || port->GlslType != "float")
+            return fallback;
+        float scalar = 0.0f;
+        if (!ParseStrictDecimalFloat(value->second, scalar) || !std::isfinite(scalar))
+        {
+            ctx.result.Errors.push_back({"Enter a finite number for '" + port->DisplayName + "'.", node.Id});
+            return fallback;
+        }
+        auto literal = FormatFloat(scalar);
+        if (literal.find_first_of(".eE") == std::string::npos)
+            literal += ".0";
+        return literal;
+    }
+
+    const auto* source = FindNode(ctx.doc, edge->SourceNodeId);
+    const auto* expression = ctx.portExprs.Find(PortKey(edge->SourceNodeId, edge->SourcePortId));
+    if (source && expression)
+    {
+        const auto* definition = FindDefinition(ctx.library, source->TypeId);
+        if (definition && !definition->Overloads.empty())
+        {
+            for (const auto& output : definition->Overloads.front().Outputs)
+            {
+                if (output.Name != edge->SourcePortId)
+                    continue;
+                if (output.GlslType == port->GlslType)
+                    return *expression;
+                if (output.GlslType == "float" && port->GlslType == "vec4")
+                    return "vec4(vec3(" + *expression + "), 1.0)";
+            }
+        }
+    }
+    ctx.result.Errors.push_back({"Connect a compatible output to '" + port->DisplayName + "'.", node.Id});
+    return fallback;
+}
+
+void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_t index, bool bufferTarget, bool& usesInput)
+{
+    const auto* definition = FindDefinition(ctx.library, node.TypeId);
+    if (!IsComputeOperation(node.TypeId, bufferTarget) || !definition || definition->Overloads.empty())
+    {
+        ctx.result.Errors.push_back({"Node '" + node.TypeId + "' is unavailable for this compute output.", node.Id});
+        return;
+    }
+    const auto& operation = definition->Overloads.front();
+    for (const auto& edge : ctx.doc.Edges)
+    {
+        if (edge.TargetNodeId != node.Id)
+            continue;
+        if (std::none_of(operation.Inputs.begin(), operation.Inputs.end(),
+                         [&edge](const SgPortMeta& port) { return port.Name == edge.TargetPortId; }))
+            ctx.result.Errors.push_back({"Unknown compute input '" + edge.TargetPortId + "'.", node.Id});
+        if (&edge != FindEdgeTo(ctx.doc, node.Id, edge.TargetPortId))
+            ctx.result.Errors.push_back({"Connect only one source to '" + edge.TargetPortId + "'.", node.Id});
+    }
+    const auto input = [&](const char* port, const char* fallback) {
+        return ResolveComputeInput(ctx, node, operation, port, fallback);
+    };
+    const std::string target = "geCompute" + std::to_string(index);
+    if (node.TypeId == "ComputeImageOutput")
+    {
+        if (FindEdgeTo(ctx.doc, node.Id, "color") == nullptr)
+            ctx.result.Errors.push_back({"Connect a color to Compute Image Output.", node.Id});
+        *ctx.nodeBody += "imageStore(TargetTexture, gePixel, " + input("color", "vec4(0.0)") + ");\n";
+    }
+    else if (node.TypeId == "ComputeBufferOutput")
+    {
+        if (FindEdgeTo(ctx.doc, node.Id, "value") == nullptr)
+            ctx.result.Errors.push_back({"Connect a value to Compute Buffer Output.", node.Id});
+        *ctx.nodeBody += "geTarget[geIndex] = " + input("value", "0.0") + ";\n";
+    }
+    else if (node.TypeId == "ComputeBufferRead")
+    {
+        usesInput = true;
+        *ctx.nodeBody += "float " + target + " = 0.0;\n"
+                         "if (geIndex < uint(geSource.length())) " + target + " = geSource[geIndex];\n";
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), target);
+    }
+    else if (node.TypeId == "ComputePair")
+    {
+        const auto u = input("u", "0.0");
+        const auto v = input("v", "0.0");
+        *ctx.nodeBody += "vec2 " + target + " = vec2(" + u + ", " + v + ");\n";
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "uv"), target);
+    }
+    else if (node.TypeId == "ComputeMask")
+    {
+        const auto value = input("value", "0.0");
+        const auto threshold = input("threshold", "0.5");
+        *ctx.nodeBody += "float " + target + " = " + value + " >= " + threshold + " ? 1.0 : 0.0;\n";
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), target);
+    }
+    else if (node.TypeId == "ComputeUV")
+    {
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "uv"), "geUV");
+    }
+    else if (node.TypeId == "MathExpression")
+    {
+        const auto expression = EmitMathExpression(ctx, node, input("uv", "geUV"), target);
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), expression + ".x");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "du"), expression + ".y");
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "dv"), expression + ".z");
+    }
+    else
+    {
+        std::string expression;
+        if (node.TypeId == "ComputeSample")
+        {
+            usesInput = true;
+            expression = "textureLod(SourceTexture, " + input("uv", "geUV") + ", 0.0)";
+        }
+        else if (node.TypeId == "ComputeColor")
+        {
+            const auto red = input("r", "0.0");
+            const auto green = input("g", "0.0");
+            const auto blue = input("b", "0.0");
+            const auto alpha = input("a", "1.0");
+            expression = "vec4(" + red + ", " + green + ", " + blue + ", " + alpha + ")";
+        }
+        else
+        {
+            const auto first = input("a", "vec4(0.0, 0.0, 0.0, 1.0)");
+            const auto second = input("b", "vec4(1.0)");
+            const auto factor = input("factor", "0.5");
+            expression = "mix(" + first + ", " + second + ", clamp(" + factor + ", 0.0, 1.0))";
+        }
+        *ctx.nodeBody += "vec4 " + target + " = " + expression + ";\n";
+        ctx.portExprs.InsertOrAssign(PortKey(node.Id, "color"), target);
+    }
+}
+
+SgCompileResult CompileCollective(const SgGraphDocument& doc, const SgGraphNode& node,
+                                  const SgGraphNode& sink, const SgComputeCollectiveSpec& spec)
+{
+    SgCompileResult result;
+    result.IsCompute = true;
+    const auto incoming = std::count_if(doc.Edges.begin(), doc.Edges.end(), [&](const SgGraphEdge& edge) {
+        return edge.TargetNodeId == sink.Id;
+    });
+    if (incoming != 1 || std::any_of(doc.Edges.begin(), doc.Edges.end(), [&](const SgGraphEdge& edge) {
+            return edge.TargetNodeId == node.Id ||
+                (edge.TargetNodeId == sink.Id && edge.SourcePortId != "value");
+        }))
+    {
+        result.Errors.push_back({"Connect the collective directly to Compute Buffer Output. Bind its input buffer in the pass.", node.Id});
+        return result;
+    }
+
+    std::string threshold = "0.5";
+    if (spec.Operation == SgComputeCollective::Compact)
+    {
+        const auto text = node.PortDefaults.find("threshold");
+        float value = 0.0f;
+        if (text != node.PortDefaults.end() && !text->second.empty())
+        {
+            if (!ParseStrictDecimalFloat(text->second, value) || !std::isfinite(value))
+            {
+                result.Errors.push_back({"Enter a finite threshold.", node.Id});
+                return result;
+            }
+            threshold = FormatFloat(value);
+            if (threshold.find_first_of(".eE") == std::string::npos)
+                threshold += ".0";
+        }
+    }
+
+    const auto capacity = std::to_string(kSgComputeCollectiveCapacity);
+    result.Body = "#version 460\n"
+                  "#extension GL_GOOGLE_include_directive : require\n"
+                  "layout(local_size_x = " + capacity + ") in;\n"
+                  "layout(set = 0, binding = 0, std430) writeonly buffer TargetBuffer { float geTarget[]; };\n"
+                  "layout(set = 0, binding = 1, std430) readonly buffer " + spec.SourceBinding + " { float geSource[]; };\n"
+                  "const uint kCapacity = " + capacity + "u;\n";
+    switch (spec.Operation)
+    {
+    case SgComputeCollective::Sort:
+        result.Body += "shared uvec2 sKeys[kCapacity];\n"
+                       "shared uint sVals[kCapacity];\n"
+                       "#include \"Includes/sorted_transparent_sort_network.glsl\"\n";
+        break;
+    case SgComputeCollective::Compact:
+        result.Body += "#define GE_SCAN_TYPE uint\n"
+                       "shared uint sScan[kCapacity];\n"
+                       "#include \"Includes/workgroup_inclusive_scan.glsl\"\n";
+        break;
+    default:
+        result.Body += "#define GE_SCAN_TYPE float\n"
+                       "shared float sScan[kCapacity];\n"
+                       "#include \"Includes/workgroup_inclusive_scan.glsl\"\n";
+        break;
+    }
+    result.Body += "void main() {\n"
+                   "if (any(notEqual(gl_WorkGroupID, uvec3(0)))) return;\n"
+                   "uint count = uint(geSource.length());\n"
+                   "if (count == 0u || count > kCapacity) return;\n"
+                   "uint lane = gl_LocalInvocationID.x;\n"
+                   "float value = lane < count ? geSource[lane] : 0.0;\n";
+    switch (spec.Operation)
+    {
+    case SgComputeCollective::PrefixSum:
+        result.Body += "if (uint(geTarget.length()) != count) return;\n"
+                       "sScan[lane] = value;\n"
+                       "ScanSharedInclusive(lane);\n"
+                       "if (lane < count) geTarget[lane] = sScan[lane];\n";
+        break;
+    case SgComputeCollective::ReduceSum:
+        result.Body += "if (geTarget.length() != 1) return;\n"
+                       "sScan[lane] = value;\n"
+                       "ScanSharedInclusive(lane);\n"
+                       "if (lane == 0u) geTarget[0] = sScan[kCapacity - 1u];\n";
+        break;
+    case SgComputeCollective::Compact:
+        result.Body += "if (uint(geTarget.length()) != count + 1u) return;\n"
+                       "bool keep = lane < count && value >= " + threshold + ";\n"
+                       "sScan[lane] = keep ? 1u : 0u;\n"
+                       "ScanSharedInclusive(lane);\n"
+                       "uint kept = sScan[kCapacity - 1u];\n"
+                       "if (keep) geTarget[sScan[lane]] = value;\n"
+                       "if (lane >= kept && lane < count) geTarget[lane + 1u] = 0.0;\n"
+                       "if (lane == 0u) geTarget[0] = float(kept);\n";
+        break;
+    case SgComputeCollective::Sort:
+        result.Body += "if (uint(geTarget.length()) != count) return;\n"
+                       "uint bits = floatBitsToUint(value);\n"
+                       "uint key = bits ^ ((bits & 0x80000000u) != 0u ? 0xFFFFFFFFu : 0x80000000u);\n"
+                       "sKeys[lane] = uvec2(lane, lane >= count ? 0xFFFFFFFFu : (isnan(value) ? 0xFFFFFFFEu : key));\n"
+                       "sVals[lane] = bits;\n"
+                       "SortSharedBitonic(lane, kCapacity);\n"
+                       "if (lane < count) geTarget[lane] = uintBitsToFloat(sVals[lane]);\n";
+        break;
+    }
+    result.Body += "}\n";
+    result.Success = true;
+    return result;
+}
+
+SgCompileResult CompileCompute(const SgGraphDocument& doc, const SgNodeLibraryIndex& library,
+                                    const SgGraphNode& sink)
+{
+    SgCompileResult result;
+    result.IsCompute = true;
+    const bool bufferTarget = sink.TypeId == "ComputeBufferOutput";
+    for (const auto& node : doc.Nodes)
+    {
+        if (&node != &sink && (IsComputeOutput(node.TypeId) || node.TypeId == "SurfaceOutput" ||
+                               node.TypeId == "VertexOutput"))
+            result.Errors.push_back({"A compute graph needs exactly one compute output and no surface or vertex output.", node.Id});
+    }
+    if (!result.Errors.empty())
+        return result;
+
+    if (bufferTarget)
+    {
+        const auto* edge = FindEdgeTo(doc, sink.Id, "value");
+        const auto* source = edge ? FindNode(doc, edge->SourceNodeId) : nullptr;
+        if (source)
+        {
+            for (const auto& collective : kSgComputeCollectives)
+            {
+                if (source->TypeId == collective.NodeType)
+                    return CompileCollective(doc, *source, sink, collective);
+            }
+        }
+    }
+
+    FlatSet<std::string> live;
+    CollectUpstream(doc, sink.Id, live);
+    const auto order = TopoSort(doc, live);
+    if (order.size() != live.Size())
+    {
+        result.Errors.push_back({"Remove the cycle in the compute graph.", sink.Id});
+        return result;
+    }
+
+    std::string body;
+    CompileContext ctx{doc, library, result, &body, {}, {}, {}, nullptr, {}, {}, {}, false, nullptr};
+    bool usesInput = false;
+    for (size_t index = 0; index < order.size(); ++index)
+    {
+        if (const auto* node = FindNode(doc, order[index]))
+            CompileComputeOperation(ctx, *node, index, bufferTarget, usesInput);
+        else
+            result.Errors.push_back({"Unknown compute node '" + order[index] + "'.", order[index]});
+    }
+    if (!result.Errors.empty())
+        return result;
+
+    if (bufferTarget)
+    {
+        result.Body = "#version 460\n"
+                      "layout(local_size_x = 64) in;\n"
+                      "layout(set = 0, binding = 0, std430) writeonly buffer TargetBuffer { float geTarget[]; };\n";
+        if (usesInput)
+            result.Body += "layout(set = 0, binding = 1, std430) readonly buffer SourceBuffer { float geSource[]; };\n";
+        result.Body += "void main() {\n"
+                       "uint geIndex = gl_GlobalInvocationID.x;\n"
+                       "uint geCount = uint(geTarget.length());\n"
+                       "if (geIndex >= geCount || any(notEqual(gl_GlobalInvocationID.yz, uvec2(0)))) return;\n"
+                       "vec2 geUV = vec2((float(geIndex) + 0.5) / float(geCount), 0.0);\n" + body + "}\n";
+        result.Success = true;
+        return result;
+    }
+
+    result.Body = "#version 460\n"
+                  "layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;\n"
+                  "layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D TargetTexture;\n";
+    if (usesInput)
+        result.Body += "layout(set = 0, binding = 1) uniform sampler2D SourceTexture;\n";
+    result.Body += "void main() {\n"
+                   "ivec2 gePixel = ivec2(gl_GlobalInvocationID.xy);\n"
+                   "ivec2 geSize = imageSize(TargetTexture);\n"
+                   "if (gl_GlobalInvocationID.z != 0u || any(greaterThanEqual(gePixel, geSize))) return;\n"
+                   "vec2 geUV = (vec2(gePixel) + 0.5) / vec2(geSize);\n" + body + "}\n";
+    result.Success = true;
+    return result;
+}
+
 // Writes the surface field that an edge into the sink port feeds. A port with no edge keeps the
 // DefaultSurfaceOutput value: the interpolated normal for Normal.
 void EmitSinkInput(CompileContext& ctx, const SgGraphNode& sink, std::ostringstream& surfaceFn, const char* port,
@@ -1175,6 +1558,12 @@ SgCompileResult SgGraphCompiler::ValidateFunction(const SgMaterialFunction& func
 
 SgCompileResult SgGraphCompiler::Compile(const SgGraphDocument& doc, const SgNodeLibraryIndex& library)
 {
+    for (const auto& node : doc.Nodes)
+    {
+        if (IsComputeOutput(node.TypeId))
+            return CompileCompute(doc, library, node);
+    }
+
     SgCompileResult result;
     result.Properties = doc.Properties;
     result.Textures = doc.Textures;
