@@ -3,6 +3,7 @@
 #include "ThreeJsSceneSchema.h"
 
 #include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 
