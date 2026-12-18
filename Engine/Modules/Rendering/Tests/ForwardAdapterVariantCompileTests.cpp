@@ -2325,6 +2325,7 @@ void main()
     request.debugName = "ForwardAdapterNormalProbe";
     request.cacheRoot = cache;
     request.baseDirectory = GameEngine::Rendering::Tests::GetAdapterShaderDir() / "Adapters";
+    request.includeDirs.push_back(GameEngine::Rendering::Tests::GetAdapterShaderDir() / "Includes");
     ShaderStageCompileSpec vertex{};
     vertex.stage = "vs";
     vertex.sourcePath = "normal-probe.vert";

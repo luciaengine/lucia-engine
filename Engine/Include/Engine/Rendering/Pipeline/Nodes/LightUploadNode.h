@@ -17,6 +17,11 @@ class RGFrame;
 } // namespace RenderGraph
 } // namespace GameEngine::Rendering
 
+namespace GameEngine::Components
+{
+class LightProfileLibrary;
+} // namespace GameEngine::Components
+
 namespace GameEngine::Engine::Renderer
 {
 struct ExtractedLight;
@@ -70,7 +75,7 @@ class LightUploadNode final : public IRenderPipelineNode
         int32_t shadowSlot = -1;
         int32_t emitterInstance = -1;
         int32_t lightFunctionId = 0;
-        int32_t reserved = -1;
+        int32_t iesProfileSlot = -1; // -1 = no IES profile; otherwise slot in the view's LightProfiles buffer
     };
     // The LightBuffer header ahead of the first record: a uvec4 whose x is the light count.
     static constexpr size_t kLightBufferHeaderBytes = sizeof(uint32_t) * 4;
@@ -84,13 +89,30 @@ class LightUploadNode final : public IRenderPipelineNode
     // The most lights a LightBuffer holds; the strongest come first in a world light list.
     static constexpr uint32_t kMaxBufferedLights = 1024;
     // A LightBuffer in the upload ring of a frame. Invalid when the ring is full.
-    struct LightBufferUpload
+    struct LightProfileUpload
     {
         Rendering::BufferHandle Buffer{};
         uint64_t Offset = 0;
         size_t Bytes = 0;
         bool Valid() const { return Bytes != 0; }
     };
+    struct LightBufferUpload
+    {
+        Rendering::BufferHandle Buffer{};
+        uint64_t Offset = 0;
+        size_t Bytes = 0;
+        LightProfileUpload Profiles{};
+        bool Valid() const { return Bytes != 0; }
+    };
+    // Assigns each point or spot light whose LightFunctionId names a loaded IES profile a GPU slot in
+    // first-use order. Returns the profile table count. Lights without a loaded profile keep slot -1.
+    static uint32_t AssignLightProfileSlots(std::span<GPULightPacked> packed,
+                                            const Components::LightProfileLibrary& library);
+    // Packs the canonical IES sample grids for the slots assigned by AssignLightProfileSlots:
+    // uvec4 header (profile count, vertical samples, horizontal samples, reserved) followed by float tables.
+    static uint32_t PackLightProfileTable(std::span<const GPULightPacked> packed,
+                                          const Components::LightProfileLibrary& library,
+                                          std::vector<float>& outFloats);
     // Writes the LightBuffer of `lights` (a world light list) for a view whose camera is `camera`. The
     // buffer index of a light is its index among the buffered lights of the list; `shadowSlotOfCluster`
     // gives the point-shadow atlas slot by that index.

@@ -120,6 +120,7 @@ set(ENGINE_SOURCES
     Source/Scene/ReflectionSceneSchema.cpp
     Source/Scene/BuiltInSceneSchemas.cpp
     Source/Components/Rendering/SkySunDrive.cpp
+    Source/Components/Rendering/IesProfile.cpp
     Source/Components/Rendering/SkySunIlluminance.cpp
     Source/Components/Rendering/SkySunPath.cpp
     Source/Scene/SceneIO.cpp
@@ -202,6 +203,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/RenderDeviceContext.cpp
 	Source/Engine/Rendering/MaterialCompiler.cpp
 	Source/Engine/Rendering/PackageShaderDirs.cpp
+	Source/Engine/Rendering/LightProfileCache.cpp
 	Source/Engine/Rendering/OceanDepthCacheBaker.cpp
 	Source/Engine/Rendering/WindVolumeResolver.cpp
 	Source/Engine/Rendering/ShaderGraphMaterial.cpp
@@ -315,6 +317,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/Camera.h
     Include/Components/Rendering/ExposureCompensationCurve.h
     Include/Components/Rendering/Light.h
+    Include/Components/Rendering/IesProfile.h
     Include/Components/Rendering/ReflectionProbe.h
     Include/Components/Rendering/DecalProjector.h
     Include/Components/Rendering/PlanarReflection.h
@@ -366,6 +369,7 @@ set(ENGINE_HEADERS
     # Renderer-owned material compiler
     Include/Engine/Rendering/MaterialCompiler.h
     Include/Engine/Rendering/PackageShaderDirs.h
+    Include/Engine/Rendering/LightProfileCache.h
     Include/Engine/Rendering/OceanDepthCacheBaker.h
 
     # Scene/Prefab IO (INI schema)
@@ -2911,6 +2915,7 @@ endif()
                 Tests/LakeFeatureGpuTests.cpp
                 Tests/ContactShadowApplyGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
+                Tests/IesProfileTests.cpp
                 Tests/AmbientLightSystemTests.cpp
                 Tests/IblShaderContractTests.cpp
                 Tests/BrdfLutTableTests.cpp

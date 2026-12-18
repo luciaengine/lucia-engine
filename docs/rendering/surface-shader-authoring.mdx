@@ -309,3 +309,20 @@ vec3 EvaluateLightFunction(uint id, uint lightType, vec2 uv, vec3 localPosition,
 The shader runs per receiver for participating primary and secondary directional lights, and for in-range clustered point and spot lights. The nonclustered surface path supports directional lights. The same function drives the direct reflected and transmitted terms. Ambient lighting, baked indirect lighting, volumetric scattering and custom lighting models have their own lighting paths. Spot cones with half-angles of 90 degrees or more and the exact point-light center use the unmodulated light.
 
 A project without the shader library compiles the ordinary surface path. An authored library adds its shader instructions to the lit fragment variants. Keep patterns small when many projected lights overlap. The `Tests/EditorHarness/light-functions` project includes an animated water pattern, spot slats and point-light bands.
+
+## IES photometric profiles
+
+Save a profile as `Assets/LightProfiles/32768.ies` in the project.
+On a point or spot light, set **Light Function ID** to `32768`.
+Numeric file names from `32768` to `65535` reserve those IDs.
+Other file names take the next free ID in alphabetical order.
+Use numeric names to keep assignments stable when adding files.
+
+The loader accepts LM-63 files from 1986, 1991, 1995, 2002 and 2019 with `TILT=NONE` or embedded `TILT=INCLUDE` data.
+It skips invalid profiles and external tilt files with a warning.
+
+In clustered Forward+ lighting, the profile shapes the beam around the light's local +Z axis.
+It replaces the inner and outer cone falloff on a spot light.
+The brightest direction has a multiplier of 1. Set the peak intensity on a candela light.
+For a lumen light, the engine divides the light's flux by the profile's effective solid angle.
+Distance attenuation, shadows and color still apply. Each view supports up to 16 distinct profiles.
