@@ -638,10 +638,14 @@ void main()
 
             if (totalDiffW > 1e-4 || totalSpecW > 1e-4)
             {
-                // Allow a longer history only on validated mirror paths. The
-                // view-angle cap below still cuts it back during fast turns.
+                // A glass sample can alternate between reflection and transmission.
+                // Keep its average only with strong support from the same material.
+                // The angular cap still cuts history on turns and at silhouettes.
                 bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
-                float historyLimit = mirror ? 32.0 : 16.0;
+                bool transmission = gIsGlass && uFlags.w == 1u && spp == 1u &&
+                                    !surfaceMovedSelf && totalSpecW >= 0.9;
+                bool stableSpecular = (mirror && totalSpecW >= 0.85) || transmission;
+                float historyLimit = mirror || transmission ? 32.0 : 16.0;
                 if (totalDiffW > 1e-4)
                 {
                     histDiffRgb /= totalDiffW;
@@ -689,7 +693,7 @@ void main()
                     if (totalSpecW > 1e-4)
                     {
                         PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom,
-                                               maxSpecHist, true, mirror && totalSpecW >= 0.85, hasBoxStats, boxMeanSLum,
+                                               maxSpecHist, true, stableSpecular, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
                 }
