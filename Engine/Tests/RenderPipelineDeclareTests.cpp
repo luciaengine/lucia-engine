@@ -48678,6 +48678,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, 0.0f);
         addInst(wallEntry->gpuMeshIndex, glassMat->GetGpuSceneMaterialIndex(), 0.8f, -1.0f);
 
+        // Return secondary rays to a lit diffuse surface behind the camera.
+        addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, -4.0f);
+
         ExtractedLight sun{};
         sun.type = Components::LightType::Directional;
         sun.directionWS[0] = 0.25f;
@@ -48697,7 +48700,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         FramePools pools(device.get());
         uint64_t frameIndex = 1;
 
-        auto runMode = [&](bool wavefront) -> ViewReadbackResult {
+        auto runMode = [&](bool wavefront, ViewId targetView, uint64_t world) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 3; ++iter)
@@ -48762,12 +48765,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                     cfg.Accumulate = true;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
-                    cfg.InternalResolutionScale = 0.75f;
+                    cfg.InternalResolutionScale = world == 1u ? 0.75f : 1.0f;
+                    if (world != 1u)
+                        cfg.RadianceCache = false;
                     cfg.TemporalUpscale = true;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, targetView, world, srcHdr, dstHdr, exposure, cam,
                                                                   cfg, depthTex);
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
@@ -48793,9 +48798,35 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         };
 
         ptService.ResetAccumulation();
-        const ViewReadbackResult megaImg = runMode(false);
+        const ViewReadbackResult megaImg = runMode(false, viewId, 1u);
         ptService.ResetAccumulation();
-        const ViewReadbackResult wfImg = runMode(true);
+        const ViewReadbackResult wfImg = runMode(true, viewId, 1u);
+        // Identical sample sequences on fresh views. A zero-energy directional
+        // light selects the general loop without changing the visible result.
+        // Leave the first mask empty and exercise both ends of a second mask.
+        const ViewId localView = rs.Views().AllocateView("PTLocal", camId);
+        const ViewId mixedView = rs.Views().AllocateView("PTMixed", camId);
+        rs.Views().SetViewWorldId(localView, 2u);
+        rs.Views().SetViewWorldId(mixedView, 3u);
+        for (uint32_t i = 0; i < 65; ++i)
+        {
+            ExtractedLight light = sun;
+            light.type = Components::LightType::Point;
+            light.positionWS = Mathematics::WorldPosition(0.0, 0.6, -1.6);
+            light.range = (i >= 32 && i < 64) ? 10.0f : 0.01f;
+            light.intensity = i == 64 ? 0.0f : 2.0f;
+            light.castsShadows = 0u;
+            rs.SubmitLight(2u, light);
+            if (i == 64)
+                light.type = Components::LightType::Directional;
+            rs.SubmitLight(3u, light);
+        }
+        const auto localImg = runMode(true, localView, 2u);
+        const auto mixedImg = runMode(true, mixedView, 3u);
+        ASSERT_EQ(localImg.width, 64u);
+        ASSERT_EQ(mixedImg.width, 64u);
+        ASSERT_EQ(localImg.height, 64u);
+        ASSERT_EQ(mixedImg.height, 64u);
         Logger::Log::Flush();
 
         ASSERT_EQ(megaImg.width, 64u);
@@ -48817,6 +48848,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const float megaCenter = readLum(megaImg, 24u, 32u);
         const float wfCenter = readLum(wfImg, 24u, 32u);
         const float wfGlass = readLum(wfImg, 48u, 32u);
+        EXPECT_GT(readLum(localImg, 24u, 32u), 0.05f);
+        for (uint32_t y = 0; y < 64; ++y)
+            for (uint32_t x = 0; x < 64; ++x)
+                ASSERT_NEAR(readLum(localImg, x, y), readLum(mixedImg, x, y), 0.005f) << x << ", " << y;
         EXPECT_GT(megaCenter, 0.05f);
         EXPECT_GT(wfCenter, 0.05f);
         EXPECT_GT(wfGlass, 0.03f);

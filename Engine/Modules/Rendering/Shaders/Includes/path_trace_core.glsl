@@ -80,6 +80,8 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec4 uWaterPlane;         // x = waterY, y = roughness, z = ior, w = waterEnabled (>0.5)
     vec4 uWaterScatter;       // rgb = scatterTint, w = absorptionScale
     vec4 uWaterWaveParams;    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
+    vec3 uAmbient;
+    uint uNonAmbientCount;
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
@@ -1630,13 +1632,44 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
 void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
                   inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
-    uint lCount = uDims.w;
-    for (uint li = 0u; li < lCount; ++li)
+    // Different rays see different subsets of local lights. Compact each lane's
+    // in-range lights in index order so a wave traces its first shadow rays together.
+    // Point and spot lights ignore UV, but consume the same two random draws as
+    // the general loop, including for rejected lights, to preserve later bounces.
+    bool compactLocal = (uFlags.z & 1024u) != 0u;
+    uint candidates = 0u;
+    uint base = 0u;
+    uint next = 0u;
+    while (next < uDims.w || candidates != 0u)
     {
-        uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
-        if (ltype == 3u)
-            continue;
-        vec2 lUv = vec2(Rand01(seed), Rand01(seed));
+        uint li;
+        vec2 lUv = vec2(0.0);
+        if (compactLocal)
+        {
+            if (candidates == 0u)
+            {
+                base = next;
+                uint end = min(base + 32u, uDims.w);
+                for (; next < end; ++next)
+                {
+                    vec4 light = ge_ptLights[next].PosAndRange;
+                    if (length(light.xyz - hs.HitPos) <= light.w)
+                        candidates |= 1u << (next - base);
+                    seed = PcgHash(PcgHash(seed));
+                }
+                if (candidates == 0u)
+                    continue;
+            }
+            li = base + uint(findLSB(candidates));
+            candidates &= candidates - 1u;
+        }
+        else
+        {
+            li = next++;
+            if (ge_ptLights[li].DirAndType.w == 3.0)
+                continue;
+            lUv = vec2(Rand01(seed), Rand01(seed));
+        }
         vec3 lDir, lDiff, lSpec;
         float lDist;
         float targetPdf = EvaluateLightSample(li, lUv, hs.HitPos, hs.Surf, hs.V, lDir, lDist, lDiff, lSpec);

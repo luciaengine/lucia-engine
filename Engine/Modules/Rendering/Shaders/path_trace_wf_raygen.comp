@@ -219,23 +219,15 @@ void main()
                 {
                     hasPrimaryOpaque = true;
                     uint lCount = uDims.w;
-                    vec3 ambientAccum = vec3(0.0);
-                    uint nonAmbientCount = 0u;
-                    for (uint li = 0u; li < lCount; ++li)
-                    {
-                        if (uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0)) == 3u)
-                            ambientAccum += ge_ptLights[li].ColorAndFalloff.rgb;
-                        else
-                            nonAmbientCount++;
-                    }
+                    vec3 ambientAccum = uAmbient;
                     if (dot(ambientAccum, vec3(1.0)) > 0.0)
                         sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
                     EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
-                    primaryUseRestir = (nonAmbientCount + uTraceCfg.w) >= 3u;
+                    primaryUseRestir = (uNonAmbientCount + uTraceCfg.w) >= 3u;
                     if (primaryUseRestir)
                     {
-                        float pAnalytic = (nonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
+                        float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
                         const uint candCount = 8u;
                         for (uint ri = 0u; ri < candCount; ++ri)
                         {

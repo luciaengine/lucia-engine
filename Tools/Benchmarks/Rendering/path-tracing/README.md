@@ -17,7 +17,9 @@ settings apply only when the active global volume has Path Tracing enabled.
   classifier instead. Regenerate that fallback with `python3 train_filter.py`
   redirected to `Engine/Modules/Rendering/Shaders/Includes/path_trace_neural.glsl`.
 
-Both switches default to off. Restart the isolated editor for each configuration.
+Lucia's native denoiser and segment lighting are the defaults. Set
+`GE_PT_SEGMENT_LIGHTING=0` for a control run. Underwater attenuation stays active.
+RayDenoiser requires explicit opt-in. Restart the isolated editor for each configuration.
 Run the tools from this folder with Python 3 and NumPy. Run the tests with
 `python3 -m unittest discover`.
 
