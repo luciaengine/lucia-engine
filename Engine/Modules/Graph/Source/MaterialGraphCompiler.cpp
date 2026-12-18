@@ -40,6 +40,7 @@ MaterialGraphCompileResult MaterialGraphCompiler::Compile(const Graph::Model& mo
     if (compiled.IsCompute)
     {
         result.computeSource = compiled.Body;
+        result.computeWgsl = compiled.ComputeWgsl;
         return result;
     }
     result.glslSource = compiled.Body;

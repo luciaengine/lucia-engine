@@ -13608,6 +13608,25 @@ std::filesystem::path BuildAuthoredComputeProbe(const ShaderGraph::SgGraphDocume
         ADD_FAILURE() << error;
         return {};
     }
+    if (!source.ComputeWgsl.empty())
+    {
+        const auto output = compiled.outputDir / "both-stages.shaderpkg";
+        ShaderPackage wgsl;
+        wgsl.stageBytes.emplace("cs", std::vector<uint8_t>{source.ComputeWgsl.begin(), source.ComputeWgsl.end()});
+        if (!SaveShaderPkg(output, compiled.meta, compiled.stageBytes, compiled.cacheInfoJson, &error, wgsl.stageBytes))
+        {
+            ADD_FAILURE() << error;
+            return {};
+        }
+        ShaderPackage package;
+        if (!LoadShaderPkg(output.generic_string(), ShaderSourceKind::Wgsl, package, &error) ||
+            !package.wgslStages.contains("cs"))
+        {
+            ADD_FAILURE() << error;
+            return {};
+        }
+        return output;
+    }
     return compiled.shaderPkgPath;
 }
 } // namespace
@@ -13626,7 +13645,8 @@ TEST(RenderPipelineDeclareTests, AuthoredComputeGraphDispatchesAndWritesAnalytic
     ShaderGraph::SgGraphDocument graph;
     graph.Nodes = {
         {"source", "ComputeSample", 0.0f, 0.0f, {}},
-        {"formula", "MathExpression", 0.0f, 0.0f, {{"formula", "u * v"}}},
+        {"formula", "MathExpression", 0.0f, 0.0f, {{"formula",
+            "let a = 0; repeat 2 { a = a + 0.5 * u * v; } if (u < 0.5) { a = a + v; } else { a = a - v; } return a;"}}},
         {"channels", "ComputeColor", 0.0f, 0.0f, {}},
         {"mix", "ComputeMix", 0.0f, 0.0f, {}},
         {"output", "ComputeImageOutput", 0.0f, 0.0f, {}},
@@ -13707,9 +13727,10 @@ TEST(RenderPipelineDeclareTests, AuthoredComputeGraphDispatchesAndWritesAnalytic
             std::memcpy(pixel, image.pixels.data() + index * sizeof(pixel), sizeof(pixel));
             const float u = (static_cast<float>(index % image.width) + 0.5f) / image.width;
             const float v = (static_cast<float>(index / image.width) + 0.5f) / image.height;
-            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[0]), 0.5f * (1.0f + u * v), 0.001f);
+            const float selected = u < 0.5f ? 1.0f : -1.0f;
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[0]), 0.5f * (1.0f + u * v + selected * v), 0.001f);
             EXPECT_NEAR(Mathematics::HalfToFloat(pixel[1]), 0.5f * v, 0.001f);
-            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[2]), 0.5f * u, 0.001f);
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[2]), 0.5f * (u + selected), 0.001f);
             EXPECT_FLOAT_EQ(Mathematics::HalfToFloat(pixel[3]), 1.0f);
         }
     }
