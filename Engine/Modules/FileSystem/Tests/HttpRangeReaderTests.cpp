@@ -330,3 +330,24 @@ TEST(HttpRangeReaderTests, ShortPartialResponsesContinueToTheDeclaredEnd)
         EXPECT_EQ(std::memcmp(result.Bytes.Data(), transport->Backing.data(), 12), 0);
     }
 }
+
+TEST(HttpRangeReaderTests, BatchUsesOneFullBodyForAllDisjointRanges)
+{
+    for (uint64 budget : {0ull, 32ull})
+    {
+        auto transport = std::make_shared<MockHttpRangeTransport>();
+        transport->Backing = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        transport->Force200FullBody = true;
+        ProgressiveHttpRangeReader reader("mock", transport, budget);
+        const HttpRangeRequest requests[] = {{9, 1}, {0, 1}, {5, 1}};
+        const auto results = reader.ReadBatch(requests, 0, 2);
+        ASSERT_EQ(results.size(), 3u);
+        for (size_t i = 0; i < results.size(); ++i)
+        {
+            ASSERT_EQ(results[i].Bytes.Size(), 1u);
+            EXPECT_EQ(results[i].Bytes.Data()[0], requests[i].Offset);
+        }
+        EXPECT_EQ(reader.TransportFetches(), 1u);
+        EXPECT_EQ(reader.CachedBytes(), budget ? 12u : 0u);
+    }
+}

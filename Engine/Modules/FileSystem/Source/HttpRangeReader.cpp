@@ -703,8 +703,9 @@ std::vector<HttpRangeResponse> ProgressiveHttpRangeReader::ReadBatch(std::span<c
     const std::vector<CoalescedHttpRange> batches =
         CoalesceHttpRanges(missRequests, maxGapBytes, maxBatchBytes);
 
-    for (const CoalescedHttpRange& batch : batches)
+    for (std::size_t i = 0; i < batches.size(); ++i)
     {
+        const auto& batch = batches[i];
         HttpRangeResponse fetched = m_Transport->FetchRange(m_Url, batch.Offset, batch.Bytes);
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
@@ -736,12 +737,19 @@ std::vector<HttpRangeResponse> ProgressiveHttpRangeReader::ReadBatch(std::span<c
         }
 
         const std::span<const uint8> span(fetched.Bytes.Data(), fetched.Bytes.Size());
-        for (std::size_t missIdx : batch.RequestIndices)
+        // A server ignoring Range already returned every remaining batch, even with no cache.
+        const std::size_t end = fetched.HttpStatus == 200 ? batches.size() : i + 1;
+        for (std::size_t j = i; j < end; ++j)
         {
-            const std::size_t origIdx = missOriginalIndices[missIdx];
-            const HttpRangeRequest& req = requests[origIdx];
-            results[origIdx] = SliceFromBuffer(span, chunkBase, req.Offset, req.Bytes, total, fetched.HttpStatus);
+            for (std::size_t missIdx : batches[j].RequestIndices)
+            {
+                const std::size_t origIdx = missOriginalIndices[missIdx];
+                const HttpRangeRequest& req = requests[origIdx];
+                results[origIdx] = SliceFromBuffer(span, chunkBase, req.Offset, req.Bytes, total, fetched.HttpStatus);
+            }
         }
+        if (fetched.HttpStatus == 200)
+            break;
     }
 
     return results;
