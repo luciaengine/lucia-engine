@@ -76,12 +76,14 @@ const int kTileApron = kRadiusAliased;
 const int kTileSpan = 8 + 2 * kTileApron;
 const int kTileTexels = kTileSpan * kTileSpan;
 
-// The G-buffer's own channels, packed two halves per word: the tile holds what
-// the textures hold and decoding stays in the shared helpers, so no re-encoded
-// copy can drift from GE_DecodeNormalVS.
+// Radiance, roughness and raw depth occupy two halves per word.
 shared uint sTileRadianceRG[kTileTexels];
 shared uint sTileRadianceBA[kTileTexels];
-shared uint sTileNormalOct[kTileTexels];
+// Each tile texel can be read by many taps. Decode its half-precision octahedral
+// input once and share the full-precision result in three scalar planes.
+shared float sTileNormalX[kTileTexels];
+shared float sTileNormalY[kTileTexels];
+shared float sTileNormalZ[kTileTexels];
 shared uint sTileRoughDepth[kTileTexels];
 // One bit per column. A zero-confidence tap contributes no weight.
 shared uint sConfidentTaps[kTileSpan];
@@ -152,12 +154,11 @@ struct TileSample
 TileSample LoadTileSample(int index, vec2 ba)
 {
     vec2 rg = unpackHalf2x16(sTileRadianceRG[index]);
-    vec2 oct = unpackHalf2x16(sTileNormalOct[index]);
     vec2 roughDepth = unpackHalf2x16(sTileRoughDepth[index]);
     TileSample s;
     s.Radiance = vec3(rg, ba.x);
     s.Confidence = ba.y;
-    s.NormalVS = GE_OctDecode(oct);
+    s.NormalVS = vec3(sTileNormalX[index], sTileNormalY[index], sTileNormalZ[index]);
     s.Roughness = roughDepth.x;
     s.LinearZ = LinearizeReverseZ(roughDepth.y, ge_depthTerms);
     return s;
@@ -222,7 +223,10 @@ void main()
         float rawDepth = texelFetch(uDepth, q, 0).r;
         sTileRadianceRG[i] = packHalf2x16(radiance.rg);
         sTileRadianceBA[i] = packHalf2x16(radiance.ba);
-        sTileNormalOct[i] = packHalf2x16(normalRoughness.rg);
+        vec3 normal = GE_OctDecode(unpackHalf2x16(packHalf2x16(normalRoughness.rg)));
+        sTileNormalX[i] = normal.x;
+        sTileNormalY[i] = normal.y;
+        sTileNormalZ[i] = normal.z;
         sTileRoughDepth[i] = packHalf2x16(vec2(GE_Roughness(normalRoughness), rawDepth));
     }
     barrier();
