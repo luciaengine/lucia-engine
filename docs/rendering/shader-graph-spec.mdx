@@ -9,7 +9,7 @@ A shader graph is a self-describing `.glsl` file and can use a library of helper
 
 Open a graph in **Shader Graph** and add **Compute Image Output** or **Compute Buffer Output** from the **Compute** category. Remove any surface or vertex output. Build the graph from the Compute nodes and **Math Expression**, then connect the result to the output.
 
-Save the graph under the project's `Assets` directory and click **Compile** to build the adjacent `.compute.shaderpkg`. Reference it from a **ComputeShader** pass using a project asset URL. For example, a graph at `Assets/Materials/Graph/Gradient.glsl` builds `project:/Materials/Graph/Gradient.compute.shaderpkg`. Rebuild after changing the graph, then reload the pipeline that uses the package. The package carries a SPIR-V compute stage.
+Save the graph under the project's `Assets` directory and click **Compile** to build the adjacent `.compute.shaderpkg`. Reference it from a **ComputeShader** pass using a project asset URL. For example, a graph at `Assets/Materials/Graph/Gradient.glsl` builds `project:/Materials/Graph/Gradient.compute.shaderpkg`. Rebuild after changing the graph, then reload the pipeline that uses the package. Image and per-element buffer packages carry SPIR-V and WGSL compute stages. Whole-buffer operation packages carry SPIR-V.
 
 ### Image output
 
@@ -62,7 +62,18 @@ Use the named source binding in the pass's `buffers` and `bufferUsages` maps in 
 
 ### Math expressions
 
-**Math Expression** accepts `u`, `v`, finite numeric literals, parentheses, unary signs, `+`, `-`, `*`, `/`, and `sin`, `cos`, and `exp`. The outputs are the value and its analytic partial derivatives with respect to U and V. If any of the three results is nonfinite, the node returns zero on every output.
+**Math Expression** accepts `u`, `v`, finite decimal literals, parentheses, unary signs, `+`, `-`, `*`, `/`, and `sin`, `cos`, and `exp`. It also accepts a formula program entered in the same field.
+
+```text title="Accumulate three terms and select a result"
+let sum = 0;
+repeat 3 { sum = sum * u + v; }
+if (u < v) { sum = sum * 2; } else { sum = sum * v; }
+return sum;
+```
+
+Declare locals with `let` before assigning them. A local declared inside braces is visible in that block. A condition compares two values with `<`, `<=`, `>`, `>=`, `==`, or `!=`. The `else` block is optional. Repeat counts must be integer literals from 1 to 32. Programs end with one `return` at the outer level. Each formula supports 32 local declarations and up to eight nested control blocks. The parser also limits the total work after expanding repetitions.
+
+The outputs are the value and its analytic partial derivatives with respect to U and V. The node differentiates the branch selected by the comparison and propagates the derivatives of a local through every loop iteration. At a branch discontinuity, the derivatives come from the selected branch. A division by zero or a nonfinite final result returns zero on all three outputs.
 
 Procedural material JSON uses the same language with node type `expression`, a text parameter named `formula`, and the outputs `out`, `du`, and `dv`. When `out` connects directly to a `normal_from_height` node, the bake uses the analytic slopes for the normal map.
 
