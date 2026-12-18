@@ -89,9 +89,7 @@ using namespace GameEngine::Rendering::TonemapShaderRigTesting;
 namespace
 {
 
-// Matches Includes/tonemap_look.glsl: kLookGT7 = 3, kNoLookArm = Passes::kTonemapNoLookArm (4).
-constexpr Mode kLookGT7Mode = static_cast<Mode>(3);
-constexpr Mode kNoLookMode = static_cast<Mode>(Passes::kTonemapNoLookArm);
+static_assert(static_cast<int>(Mode::NoLook) == Passes::kTonemapNoLookArm);
 
 // Polyphony Digital's GT7 operator, transcribed from the published sample
 // (gt7_tone_mapping.cpp, version 1.0, MIT, Copyright (c) 2025 Polyphony Digital
@@ -230,7 +228,7 @@ TEST_F(TonemapHdrHeadroom, HdrHeadroomIsActuallyAvailable)
     // No look under HDR is the pass's own report of the headroom: it rolls the raw
     // scene value to at most outputMax. Its shoulder only APPROACHES outputMax, so
     // the probe has to be far above it.
-    const Rgb veryBright = Hdr({4096.0f, 4096.0f, 4096.0f}, kNoLookMode);
+    const Rgb veryBright = Hdr({4096.0f, 4096.0f, 4096.0f}, Mode::NoLook);
     EXPECT_NEAR(veryBright.Peak(), kOutputMax, 0.05f)
         << "NoLook/HDR should saturate at outputMax " << kOutputMax << ", got " << Fmt(veryBright)
         << " — the push constants are not reaching the shader, or paper-white plumbing changed";
@@ -242,9 +240,27 @@ TEST_F(TonemapHdrHeadroom, HdrHeadroomIsActuallyAvailable)
     EXPECT_LE(sdr.Peak(), 1.0001f) << "SDR Photographic exceeded paper white: " << Fmt(sdr);
 }
 
+// OpenColorIO 2.5.2 ACES SDR-VIDEO_1.0, linear Rec.709 in and out.
+TEST_F(TonemapHdrHeadroom, ACES1MatchesReference)
+{
+    const auto check = [](const Rgb& input, const Rgb& expected) {
+        const Rgb mapped = Sdr(input, Mode::ACES1);
+        EXPECT_NEAR(mapped.R, expected.R, 0.001f) << Fmt(mapped);
+        EXPECT_NEAR(mapped.G, expected.G, 0.001f) << Fmt(mapped);
+        EXPECT_NEAR(mapped.B, expected.B, 0.001f) << Fmt(mapped);
+    };
+    check({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f});
+    check({0.05f, 0.001f, 0.002f}, {0.011819f, 0.0f, 0.000039f});
+    check({8.0f, 8.0f, 8.0f}, {0.964954f, 0.964954f, 0.964954f});
+    check({0.18f, 0.18f, 0.18f}, {0.104062f, 0.104062f, 0.104062f});
+    check({1.0f, 0.2f, 0.1f}, {0.635626f, 0.148356f, 0.058446f});
+    check({0.1f, 0.4f, 2.0f}, {0.117937f, 0.305321f, 0.816869f});
+    EXPECT_GT(Hdr({8.0f, 8.0f, 8.0f}, Mode::ACES1).G, 1.0f);
+}
+
 TEST_F(TonemapHdrHeadroom, GT7MapsNeutralOneToFortyPercentOfSdrWhite)
 {
-    const Rgb mapped = Sdr({1.0f, 1.0f, 1.0f}, kLookGT7Mode);
+    const Rgb mapped = Sdr({1.0f, 1.0f, 1.0f}, Mode::GT7);
     EXPECT_NEAR(mapped.R, 0.4f, 0.001f) << Fmt(mapped);
     EXPECT_NEAR(mapped.G, 0.4f, 0.001f) << Fmt(mapped);
     EXPECT_NEAR(mapped.B, 0.4f, 0.001f) << Fmt(mapped);
@@ -264,7 +280,7 @@ TEST_F(TonemapHdrHeadroom, GT7HdrMatchesReferenceAtDisplayPeak)
     constexpr float kTolerance = 2e-3f;
     for (const Rgb& scene : scenes)
     {
-        const Rgb hdr = Hdr(scene, kLookGT7Mode);
+        const Rgb hdr = Hdr(scene, Mode::GT7);
         const Rgb expected = GT7Expected(scene, kOutputMax, true);
         EXPECT_NEAR(hdr.R, expected.R, kTolerance)
             << "scene " << Fmt(scene) << ": " << Fmt(hdr) << " vs " << Fmt(expected);
@@ -273,7 +289,7 @@ TEST_F(TonemapHdrHeadroom, GT7HdrMatchesReferenceAtDisplayPeak)
         EXPECT_NEAR(hdr.B, expected.B, kTolerance)
             << "scene " << Fmt(scene) << ": " << Fmt(hdr) << " vs " << Fmt(expected);
 
-        const Rgb sdr = Sdr(scene, kLookGT7Mode);
+        const Rgb sdr = Sdr(scene, Mode::GT7);
         const Rgb expectedSdr = GT7Expected(scene, 1.0f, false);
         EXPECT_NEAR(sdr.R, expectedSdr.R, kTolerance) << "SDR scene " << Fmt(scene) << ": " << Fmt(sdr);
         EXPECT_NEAR(sdr.G, expectedSdr.G, kTolerance) << "SDR scene " << Fmt(scene) << ": " << Fmt(sdr);
@@ -282,18 +298,18 @@ TEST_F(TonemapHdrHeadroom, GT7HdrMatchesReferenceAtDisplayPeak)
 
     // A red outside Rec.709 keeps its Rec.709 red channel above the panel's peak: in
     // Rec.2020 it is within the peak, and the HDR encode shows it as a wider red.
-    EXPECT_GT(Hdr({20.0f, 1.0f, 0.0f}, kLookGT7Mode).R, kOutputMax + 1.0f);
+    EXPECT_GT(Hdr({20.0f, 1.0f, 0.0f}, Mode::GT7).R, kOutputMax + 1.0f);
 
     // The shoulder converges above the target, so a saturating source reaches the panel's peak.
-    EXPECT_NEAR(Hdr({4096.0f, 4096.0f, 4096.0f}, kLookGT7Mode).Peak(), kOutputMax, 1e-3f);
+    EXPECT_NEAR(Hdr({4096.0f, 4096.0f, 4096.0f}, Mode::GT7).Peak(), kOutputMax, 1e-3f);
 
     // An HDR surface with no headroom equals the SDR result.
     TonemapParams flat{};
-    flat.Look = kLookGT7Mode;
+    flat.Look = Mode::GT7;
     flat.OutEncoding = kEncodingHdrLinear;
     flat.MaxOutputNits = kPaperWhiteNits;
     const Rgb flatResult = Rig().Run({8.0f, 8.0f, 8.0f}, flat);
-    const Rgb sdrResult = Sdr({8.0f, 8.0f, 8.0f}, kLookGT7Mode);
+    const Rgb sdrResult = Sdr({8.0f, 8.0f, 8.0f}, Mode::GT7);
     EXPECT_NEAR(flatResult.Peak(), sdrResult.Peak(), 1e-5f) << Fmt(flatResult) << " vs " << Fmt(sdrResult);
 }
 
@@ -566,9 +582,9 @@ TEST_F(TonemapHdrHeadroom, UnchangedPathsStayUnchanged)
     // (c) No look keeps the scene-derived shoulder: unlike the looks it never
     //     compressed anything, so there is nothing to preserve. Its scene-1.0
     //     output stays at 1.0 (the shoulder's start), which no extended look does.
-    const Rgb noLook1 = Hdr({1.0f, 1.0f, 1.0f}, kNoLookMode);
+    const Rgb noLook1 = Hdr({1.0f, 1.0f, 1.0f}, Mode::NoLook);
     EXPECT_NEAR(noLook1.Peak(), 1.0f, 1e-3f) << "NoLook/HDR at scene 1.0: " << Fmt(noLook1);
-    const Rgb noLook4 = Hdr({4.0f, 4.0f, 4.0f}, kNoLookMode);
+    const Rgb noLook4 = Hdr({4.0f, 4.0f, 4.0f}, Mode::NoLook);
     EXPECT_GT(noLook4.Peak(), 2.0f) << "NoLook/HDR lost its shoulder: " << Fmt(noLook4);
 
     // (d) An HDR surface with no headroom must equal the SDR result. Filmic is
@@ -677,7 +693,7 @@ TEST_F(TonemapHdrHeadroom, CubeLutGradesTheLooksOutputBeforeTheHdrExtension)
         << "Filmic's headroom did not survive the LUT: " << Fmt(gradedFilmic) << " against " << Fmt(hdr);
 
     // The no-look view shows the image without any grade.
-    TonemapParams noLook{}; noLook.Look = kNoLookMode; noLook.OutEncoding = kEncodingSdrLinear;
+    TonemapParams noLook{}; noLook.Look = Mode::NoLook; noLook.OutEncoding = kEncodingSdrLinear;
     TonemapParams noLookLut = noLook; noLookLut.Lut = RigLut::Half;
     const Rgb half = {0.5f, 0.5f, 0.5f};
     EXPECT_NEAR(Rig().Run(half, noLookLut).Peak(), Rig().Run(half, noLook).Peak(), 1e-5f);

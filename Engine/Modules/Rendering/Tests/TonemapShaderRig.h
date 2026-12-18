@@ -16,14 +16,16 @@
 namespace GameEngine::Rendering::TonemapShaderRigTesting
 {
 
-// tonemap.frag's `look` push constant: the three looks (Components::Look) and the no-look debug arm a
+// tonemap.frag's `look` push constant: the looks (Components::Look) and the no-look debug arm a
 // view selects (Passes::kTonemapNoLookArm).
 enum class Mode : int
 {
     Neutral = 0,
     Filmic = 1,       // ACES 2
     Photographic = 2, // AgX
-    NoLook = 3,
+    GT7 = 3,
+    ACES1 = 4,
+    NoLook = 5,
 };
 
 const char* ModeName(Mode mode);

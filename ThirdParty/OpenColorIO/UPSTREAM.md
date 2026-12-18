@@ -1,4 +1,4 @@
-# OpenColorIO (generated ACES 2 output transform)
+# OpenColorIO (ACES 1 and ACES 2 output transforms)
 
 - Source: https://github.com/AcademySoftwareFoundation/OpenColorIO
 - Generator version: OpenColorIO 2.5.2 (pinned in
@@ -19,3 +19,8 @@
 - No OpenColorIO library code is vendored, linked, or loaded at runtime;
   generation was offline and the shader has no LUT asset or descriptor
   dependency.
+- `Engine/Modules/Rendering/Shaders/Includes/tonemap_aces1.glsl` adapts the
+  GPU shader emitted by the same version for `ACES-OUTPUT - ACES2065-1_to_CIE-XYZ-D65 - SDR-VIDEO_1.0`
+  with the linear Rec.709 input and output transforms in `gen_aces2_tables.py`.
+  It specializes the two master splines, shares the gray response with the
+  multisample resolve and inverts the splines for that resolve.

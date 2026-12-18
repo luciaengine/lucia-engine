@@ -20,5 +20,6 @@ namespace GameEngine.Scripting
         Filmic = 1,
         Photographic = 2,
         GT7 = 3,
+        ACES1 = 4,
     }
 }

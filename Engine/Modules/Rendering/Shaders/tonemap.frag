@@ -1,6 +1,7 @@
 #version 450
 
 #include "Includes/tonemap_aces2.glsl"
+#include "Includes/tonemap_aces1.glsl"
 #include "Includes/tonemap_gt7.glsl"
 #include "Includes/tonemap_look.glsl"
 #include "Includes/cube_lut.glsl"
@@ -141,6 +142,7 @@ vec3 ApplyTonemap(vec3 hdr)
         case kLookFilmic:       return TonemapACES2(hdr, LookTargetOutputMax());
         case kLookPhotographic: return TonemapAgX(hdr);
         case kLookGT7:         return TonemapGranTurismo7(hdr, LookTargetOutputMax(), IsHdrEncoding());
+        case kLookACES1:        return TonemapACES1(hdr);
         case kNoLookArm:        return NoLook(hdr);
         default:                return TonemapNeutral(hdr);
     }
