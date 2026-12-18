@@ -53243,6 +53243,9 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
                     const auto sceneDepth = frame.ImportPersistentTexture("PTMetalFX.Depth", depthDesc);
 
+                    const bool withMotion = nativeFrames == 4;
+                    const auto motion = withMotion ? frame.CreateTexture("PTMetalFX.Motion", hdrDesc)
+                                                   : RenderGraph::RGTexture{};
                     frame.AddPass(
                         "PTMetalFX.Clear", 0,
                         [&](RenderGraph::RGPassBuilder& p) {
@@ -53251,10 +53254,16 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                             cOps.Store = RenderGraph::RGStoreOp::Store;
                             cOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
                             p.AttachColor(0, srcHdr, cOps);
+                            if (withMotion)
+                            {
+                                // Unwritten pixels in the raster motion target need camera reprojection.
+                                cOps.Clear.Color = ColorLinear(100.0f, 100.0f, 0.0f, 0.0f);
+                                p.AttachColor(1, motion, cOps);
+                            }
                             RenderGraph::RGAttachmentOps dOps{};
                             dOps.Load = RenderGraph::RGLoadOp::Clear;
                             dOps.Store = RenderGraph::RGStoreOp::Store;
-                            dOps.Clear.Depth = 0.0f;
+                            dOps.Clear.Depth = withMotion ? 0.0001f : 0.0f;
                             dOps.Clear.Stencil = 0u;
                             p.AttachDepth(sceneDepth, dOps);
                         },
@@ -53297,11 +53306,11 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     }
                     cfg.TemporalUpscale = true;
                     cfg.WavefrontSorting = true;
-                    cfg.HybridGBufferPrimary = false;
+                    cfg.HybridGBufferPrimary = withMotion;
                     cfg.SkyIntensity = 0.15f;
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, frameCam,
-                                                                  cfg, sceneDepth);
+                                                                  cfg, sceneDepth, motion);
                     frame.MarkOutput(outHdr);
                     for (RenderGraph::RGPassId p = 0; p < frame.Graph().PassCount(); ++p)
                         outPassNames.emplace_back(frame.Graph().PassName(p));
