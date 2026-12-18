@@ -110,6 +110,16 @@ TEST(DefaultDockLayout, HoldsTheScribePanelAsATabBehindTheInspector)
     EXPECT_EQ(leaf->GetActivePanelId(), EditorPanelIds::Inspector);
 }
 
+TEST(DefaultDockLayout, LeavesOpenPencilClosedUntilRequested)
+{
+    RegisterScribePanel();
+    EditorUI::EditorDockConfig config;
+    ASSERT_TRUE(ParseDockConfig(DockConfigOf(ReadStagedLayout()), config));
+    ASSERT_NE(config.defaultLayout.root, nullptr);
+    EXPECT_EQ(FindLeafWithTab(config.defaultLayout.root.get(), "OpenPencilLocal"), nullptr);
+    EXPECT_EQ(FindLeafWithTab(config.defaultLayout.root.get(), "OpenPencil"), nullptr);
+}
+
 // A tab must name a panel that the inventory declares or that a feature registers; any other id refuses the layout,
 // so that the editor falls back to its built-in layout and does not show an empty tab.
 TEST(DefaultDockLayout, RefusesATabThatNamesNoDeclaredOrRegisteredPanel)
