@@ -5,6 +5,7 @@
 #include "ECS/Entity.h"
 #include "Mathematics/Geometry.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Types/FunctionRef.h"
 #include "Types/ScopedSubscription.h"
 
 #include <array>
@@ -12,6 +13,7 @@
 #include <memory>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <functional>
 #include <string>
@@ -28,6 +30,7 @@ class World;
 namespace Engine::Renderer
 {
 class RenderServices;
+class Material;
 }
 } // namespace GameEngine
 
@@ -60,7 +63,7 @@ struct MirrorNodeDesc
     bool SupportsSharedScene = false;
     bool IsDrawable = false;
     bool IsInstancedMesh = false;
-    std::vector<std::optional<Mathematics::Matrix4x4>> InstanceMatrices;
+    uint32_t InstanceArrayIndex = 0;
     bool MeshCastsShadows = false;
     bool MeshReceivesShadows = false;
     float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
@@ -109,7 +112,7 @@ struct UserNodeOverride
 class ThreeJsSceneMirror
 {
 public:
-    ThreeJsSceneMirror() = default;
+    ThreeJsSceneMirror();
     ~ThreeJsSceneMirror();
 
     ThreeJsSceneMirror(const ThreeJsSceneMirror&) = delete;
@@ -129,7 +132,6 @@ public:
     bool IsNativePathTracingActive() const { return m_NativePtConfig.PathTracingEnabled; }
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides);
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
-    void SyncFromScene(std::vector<MirrorNodeDesc>&& nodes);
     bool RefreshRenderer();
     uint64_t GeometryGeneration() const { return m_GeometryGeneration; }
 
@@ -148,6 +150,41 @@ public:
     std::optional<std::array<double, 16>> ReadAuthoredPose(std::string_view id, bool refreshIndex = true);
 
 private:
+    friend class NativeWebGLBridge;
+
+    struct InstanceBatch
+    {
+        static constexpr size_t kMatricesPerRange = 64;
+        using SourceMatrix = std::array<float, 16>;
+
+        struct Range
+        {
+            Mathematics::AABB Bounds = Mathematics::AABB::Empty();
+            uint64_t DirtyMatrices = 0;
+        };
+
+        // Read a borrowed typed-array view synchronously. Keep dirty bits until renderer submission.
+        void Update(std::span<const uint8_t> bytes, const Mathematics::BoundingBox& meshBounds);
+        bool IsDirty(size_t index) const;
+        void ClearDirtyRanges();
+
+        std::vector<SourceMatrix> Source;
+        std::vector<std::optional<Mathematics::Matrix4x4>> Matrices;
+        std::vector<Range> Ranges;
+        std::vector<uint32_t> Rows;
+        Mathematics::BoundingBox MeshBounds{};
+        Mathematics::AABB Bounds = Mathematics::AABB::Empty();
+        Components::WorldTransform LastWorldPose{};
+        uint64_t LastMeshHandle = 0;
+        const Engine::Renderer::Material* LastDrawMaterial = nullptr;
+        uint32_t LastMeshIndex = ~0u;
+        uint32_t LastMaterialIndex = ~0u;
+        uint32_t LastFlags = 0u;
+    };
+
+    using ReadInstanceMatrices = FunctionRef<void(uint32_t, InstanceBatch&, const Mathematics::BoundingBox&)>;
+    void SyncFromScene(std::span<const MirrorNodeDesc> nodes, ReadInstanceMatrices readInstanceMatrices);
+
     struct RegisteredMesh
     {
         GUID Guid{};
@@ -177,9 +214,7 @@ private:
         bool IsDrawable = false;
         bool ReportedUnsupportedDrawable = false;
         bool IsInstancedMesh = false;
-        Mathematics::BoundingBox InstanceMeshBounds;
-        std::vector<std::optional<Mathematics::Matrix4x4>> InstanceMatrices;
-        std::vector<uint32_t> InstanceRows;
+        std::unique_ptr<InstanceBatch> Instances;
         bool InstanceMaterialChanged = false;
         bool MeshCastsShadows = false;
         bool MeshReceivesShadows = false;
@@ -209,6 +244,7 @@ private:
     void SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked);
     void ClearTrackedNodeNativeRenderables(TrackedNode& tracked);
     void DestroyNativePathTracingVolume();
+    struct InstanceSubmissionScratch;
     void SubmitInstancedMeshes();
     void ReleaseInstanceRows(TrackedNode& node);
     void TrimInstanceRows(TrackedNode& node, size_t count);
@@ -217,6 +253,7 @@ private:
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     ScopedSubscription m_InstanceSubmission;
+    std::unique_ptr<InstanceSubmissionScratch> m_InstanceScratch;
     std::weak_ptr<std::atomic<bool>> m_RenderServicesLifetime;
     uint64_t m_RendererGeneration = 0;
     uint64_t m_GeometryGeneration = 0;
