@@ -8,6 +8,7 @@ file(GLOB_RECURSE LEVEL_DESIGN_PUBLIC_HEADERS
 
 set(LEVEL_DESIGN_SOURCES
     Source/PolyMesh.cpp
+    Source/GeometryAttributes.cpp
     Source/MeshOps.cpp
     Source/LevelWalls.cpp
     Source/LevelRoofs.cpp
@@ -50,6 +51,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     find_package(GTest REQUIRED)
     add_executable(LevelDesignTests
         Tests/LevelDesignTests.cpp
+        Tests/GeometryAttributeTests.cpp
         ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/LevelDesign/LevelMeshConversion.cpp
     )
     target_include_directories(LevelDesignTests PRIVATE

@@ -153,6 +153,8 @@ PolyMesh BuildProceduralRock(const RockDesc& desc)
             (m.Positions[t[0]] + m.Positions[t[1]] + m.Positions[t[2]]) * (1.0f / 3.0f);
         AddTriOriented(m, t[0], t[1], t[2], centroid, desc.MaterialSlot, desc.SmoothingGroup);
     }
+    for (const GeometryAttributeChannel& channel : desc.VertexAttributes)
+        WriteGeometryAttribute(m, channel.Attribute, channel.Channel, channel.Options);
     return m;
 }
 
