@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -411,7 +412,7 @@ const char* kWebGLShimScript = R"JS(
         rows[offset++] = rec.outlineGeoId | 0;
         rows[offset++] = Boolean(rec.visible);
         rows[offset++] = Boolean(rec.poseBound);
-        rows[offset++] = Boolean(rec.isDrawable);
+        rows[offset++] = rec.isInstancedMesh ? 2 : Number(rec.isDrawable);
         for (let i = 0; i < 16; ++i) {
             rows[offset++] = i < rec.localMatrix.length ? rec.localMatrix[i] : _identityMat4[i];
         }
@@ -472,6 +473,8 @@ const char* kWebGLShimScript = R"JS(
         mirrorRows = null;
         rows = rows || new Float64Array(0);
         const names = [];
+        const instances = [];
+        const geometryGeneration = __luciaMirrorGeometryGeneration();
         let seenCamera = false;
         let poseIndexReady = false;
         const readPose = (id) => {
@@ -488,10 +491,11 @@ const char* kWebGLShimScript = R"JS(
             const poseBound = authoredPoseBindings.has(node);
 
             let bMin = null, bMax = null;
-            if (node.isMesh && !node.isInstancedMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
+            if (node.isMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
                 const g = node.geometry;
-                if (!g.__luciaBoundsChecked) {
-                    g.__luciaBoundsChecked = true;
+                if (g.__luciaGeometryGeneration !== geometryGeneration) {
+                    g.__luciaGeometryGeneration = geometryGeneration;
+                    g.__luciaOutlineGeoId = 0;
                     try {
                         if (!g.boundingBox) g.computeBoundingBox();
                         const bb = g.boundingBox;
@@ -551,13 +555,14 @@ const char* kWebGLShimScript = R"JS(
                 visible: rootVisible && node.visible !== false,
                 poseBound,
                 isDrawable: Boolean(node.isMesh || node.isLine || node.isPoints || node.isSprite),
+                isInstancedMesh: Boolean(node.isInstancedMesh),
                 outlineGeoId: (node.geometry && node.geometry.__luciaOutlineGeoId) || 0,
             };
             if (bMin && bMax) {
                 rec.boundsMin = bMin;
                 rec.boundsMax = bMax;
             }
-            if (node.isMesh && !node.isInstancedMesh && node.material) {
+            if (node.isMesh && node.material) {
                 const mat = Array.isArray(node.material) ? node.material[0] : node.material;
                 if (mat && typeof mat === 'object') {
                     rec.hasMaterial = true;
@@ -565,6 +570,7 @@ const char* kWebGLShimScript = R"JS(
                     rec.supportsSharedScene = !Array.isArray(node.material) && mat.isMeshStandardMaterial &&
                         !mat.isMeshPhysicalMaterial && !node.isSkinnedMesh &&
                         !(node.morphTargetInfluences && node.morphTargetInfluences.length) &&
+                        (!node.isInstancedMesh || (!node.instanceColor && !node.morphTexture)) &&
                         !mat.transparent && !mat.wireframe && !mat.alphaTest && !mat.alphaHash &&
                         mat.visible !== false && mat.colorWrite !== false && mat.blending === 1 &&
                         !mat.vertexColors && !mat.flatShading && !hasCustomMaterialHook(mat, 'onBeforeCompile') &&
@@ -625,6 +631,9 @@ const char* kWebGLShimScript = R"JS(
                 rows = grown;
             }
             writeMirrorNode(rows, offset, rec);
+            if (rec.isInstancedMesh && rec.supportsSharedScene && node.instanceMatrix?.array instanceof Float32Array) {
+                instances[names.length] = node.instanceMatrix.array.subarray(0, Math.max(0, Math.trunc(node.count)) * 16);
+            }
             names.push(rec.name);
 
             if (node.children) {
@@ -642,7 +651,7 @@ const char* kWebGLShimScript = R"JS(
             if (camera && !seenCamera) {
                 pushNode(camera, 0, scene.children ? scene.children.length : 0);
             }
-            __luciaSyncSceneMirror(rows.buffer, names);
+            __luciaSyncSceneMirror(rows.buffer, names, instances);
         } finally {
             if (!mirrorRows || rows.length > mirrorRows.length) mirrorRows = rows;
         }
@@ -1494,13 +1503,15 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsRegisterMirrorGeometry, "__luciaRegisterMirrorGeometry", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaPullMirrorEdits",
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaMirrorGeometryGeneration",
+                      JS_NewCFunction(m_Context, JsMirrorGeometryGeneration, "__luciaMirrorGeometryGeneration", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaUsesNativePresentation",
                       JS_NewCFunction(m_Context, JsUsesNativePresentation, "__luciaUsesNativePresentation", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaReadAuthoredPose",
                       JS_NewCFunction(m_Context, JsReadAuthoredPose, "__luciaReadAuthoredPose", 2));
     JS_SetPropertyStr(m_Context, global, "__luciaMirrorRowWidth", JS_NewInt32(m_Context, kMirrorRowWidth));
     JS_SetPropertyStr(m_Context, global, "__luciaSyncSceneMirror",
-                      JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 2));
+                      JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 3));
     JS_SetPropertyStr(m_Context, global, "__luciaReportAppCamera",
                       JS_NewCFunction(m_Context, JsReportAppCamera, "__luciaReportAppCamera", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaFillEditCamera",
@@ -2239,6 +2250,15 @@ JSValue NativeWebGLBridge::JsPullMirrorEdits(JSContext* ctx, JSValueConst /*this
     return JS_NewString(ctx, dumped.c_str());
 }
 
+JSValue NativeWebGLBridge::JsMirrorGeometryGeneration(JSContext* ctx, JSValueConst, int, JSValueConst*)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    if (!self || !self->m_SceneMirror)
+        return JS_UNDEFINED;
+    self->m_SceneMirror->RefreshRenderer();
+    return JS_NewFloat64(ctx, static_cast<double>(self->m_SceneMirror->GeometryGeneration()));
+}
+
 JSValue NativeWebGLBridge::JsUsesNativePresentation(JSContext* ctx, JSValueConst, int, JSValueConst*)
 {
     const NativeWebGLBridge* self = FromContext(ctx);
@@ -2304,7 +2324,9 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         desc.OutlineGeoId = readId(*field++);
         desc.Visible = *field++ != 0;
         desc.PoseBound = *field++ != 0;
-        desc.IsDrawable = *field++ != 0;
+        const double drawable = *field++;
+        desc.IsDrawable = drawable != 0;
+        desc.IsInstancedMesh = drawable == 2;
         for (float& value : desc.LocalMatrix)
             value = static_cast<float>(*field++);
         for (float& value : desc.WorldMatrix)
@@ -2383,8 +2405,50 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         }
         JS_FreeValue(ctx, name);
     }
+    if (argc >= 3 && self->m_SceneMirror->IsSharedSceneActive() && JS_IsArrayCtx(ctx, argv[2]))
+    {
+        for (uint32_t row = 0; row < count; ++row)
+        {
+            MirrorNodeDesc& desc = descs[row];
+            if (!desc.IsInstancedMesh || !desc.SupportsSharedScene || desc.MirrorId == 0)
+                continue;
+
+            JSValue view = JS_GetPropertyUint32(ctx, argv[2], row);
+            if (JS_GetTypedArrayTypeCtx(ctx, view) == JS_TYPED_ARRAY_FLOAT32)
+            {
+                const uint8_t* matrixBytes = nullptr;
+                size_t matrixByteCount = 0;
+                JSValue buffer = JS_UNDEFINED;
+                constexpr size_t kMatrixBytes = 16 * sizeof(float);
+                if (ExtractRawBytes(ctx, view, matrixBytes, matrixByteCount, buffer) && matrixByteCount % kMatrixBytes == 0)
+                {
+                    const size_t matrixCount = matrixByteCount / kMatrixBytes;
+                    desc.InstanceMatrices.resize(matrixCount);
+                    for (size_t index = 0; index < matrixCount; ++index)
+                    {
+                        Mathematics::Matrix4x4 instance;
+                        float* matrix = instance.Data();
+                        std::memcpy(matrix, matrixBytes + index * kMatrixBytes, kMatrixBytes);
+                        if (matrix[3] != 0.0f || matrix[7] != 0.0f || matrix[11] != 0.0f || matrix[15] != 1.0f ||
+                            !std::ranges::all_of(std::span(matrix, 16), [](float value) { return std::isfinite(value); }))
+                            continue;
+                        // S * M * S converts a local instance matrix to Lucia handedness.
+                        matrix[2] = -matrix[2];
+                        matrix[6] = -matrix[6];
+                        matrix[8] = -matrix[8];
+                        matrix[9] = -matrix[9];
+                        matrix[11] = -matrix[11];
+                        matrix[14] = -matrix[14];
+                        desc.InstanceMatrices[index] = instance;
+                    }
+                }
+                JS_FreeValue(ctx, buffer);
+            }
+            JS_FreeValue(ctx, view);
+        }
+    }
     std::erase_if(descs, [](const MirrorNodeDesc& desc) { return desc.MirrorId == 0; });
-    self->m_SceneMirror->SyncFromScene(descs);
+    self->m_SceneMirror->SyncFromScene(std::move(descs));
     return JS_UNDEFINED;
 }
 

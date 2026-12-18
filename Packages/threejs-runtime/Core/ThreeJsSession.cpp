@@ -195,6 +195,12 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
     m_HasPrevTickWall = true;
 
     const auto jsStart = std::chrono::steady_clock::now();
+    if (m_SceneMirror.RefreshRenderer() &&
+        !m_Runtime.EvaluateScript("globalThis.__luciaReplayPrimaryScene?.()", "<threejs-renderer-reset>", outError))
+    {
+        m_LastError = outError;
+        return false;
+    }
     if (!m_Shims.StepFrame(m_Runtime, outError))
     {
         m_LastError = outError;

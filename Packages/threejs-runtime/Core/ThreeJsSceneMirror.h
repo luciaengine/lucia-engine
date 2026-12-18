@@ -3,8 +3,13 @@
 #include "AssetCore/GUID.h"
 #include "Components/Transform.h"
 #include "ECS/Entity.h"
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Matrix4x4.h"
+#include "Types/ScopedSubscription.h"
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -54,6 +59,8 @@ struct MirrorNodeDesc
     bool HasMaterial = false;
     bool SupportsSharedScene = false;
     bool IsDrawable = false;
+    bool IsInstancedMesh = false;
+    std::vector<std::optional<Mathematics::Matrix4x4>> InstanceMatrices;
     bool MeshCastsShadows = false;
     bool MeshReceivesShadows = false;
     float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
@@ -122,7 +129,9 @@ public:
     bool IsNativePathTracingActive() const { return m_NativePtConfig.PathTracingEnabled; }
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides);
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
-    void SyncFromScene(const std::vector<MirrorNodeDesc>& nodes);
+    void SyncFromScene(std::vector<MirrorNodeDesc>&& nodes);
+    bool RefreshRenderer();
+    uint64_t GeometryGeneration() const { return m_GeometryGeneration; }
 
     void EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const;
     bool IsPickableEntity(ECS::EntityHandle entity) const;
@@ -167,6 +176,11 @@ private:
         bool SupportsSharedScene = false;
         bool IsDrawable = false;
         bool ReportedUnsupportedDrawable = false;
+        bool IsInstancedMesh = false;
+        Mathematics::BoundingBox InstanceMeshBounds;
+        std::vector<std::optional<Mathematics::Matrix4x4>> InstanceMatrices;
+        std::vector<uint32_t> InstanceRows;
+        bool InstanceMaterialChanged = false;
         bool MeshCastsShadows = false;
         bool MeshReceivesShadows = false;
         bool HasNativeMaterial = false;
@@ -195,9 +209,17 @@ private:
     void SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked);
     void ClearTrackedNodeNativeRenderables(TrackedNode& tracked);
     void DestroyNativePathTracingVolume();
+    void SubmitInstancedMeshes();
+    void ReleaseInstanceRows(TrackedNode& node);
+    void TrimInstanceRows(TrackedNode& node, size_t count);
+    bool HasCurrentRenderer() const;
 
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
+    ScopedSubscription m_InstanceSubmission;
+    std::weak_ptr<std::atomic<bool>> m_RenderServicesLifetime;
+    uint64_t m_RendererGeneration = 0;
+    uint64_t m_GeometryGeneration = 0;
     uint64_t m_GuidSalt = 0;
     std::function<void()> m_OnStructureChanged;
     std::function<void(ECS::EntityHandle)> m_OnRootComponentEdited;

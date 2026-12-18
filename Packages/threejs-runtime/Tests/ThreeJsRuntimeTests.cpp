@@ -57,6 +57,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
@@ -8464,6 +8465,25 @@ bulb.name = 'FillBulb';
 bulb.position.set(-2, 1.5, 1);
 scene.add(bulb);
 
+const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), mat, 3);
+batch.name = 'ThreeJsBatch';
+batch.castShadow = true;
+batch.position.set(3, 0, 0);
+batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 0, -2));
+batch.setMatrixAt(1, new THREE.Matrix4().makeTranslation(4, 0, -3));
+batch.setMatrixAt(2, new THREE.Matrix4().makeTranslation(7, 0, -4));
+globalThis.setFirstInstance = (x) => batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
+globalThis.drawBatch = (count, visible = true) => {
+    if (count < 0) {
+        scene.remove(batch);
+    } else {
+        scene.add(batch);
+        batch.count = count;
+        batch.visible = visible;
+    }
+    renderer.render(scene, camera);
+};
+
 renderer.render(scene, camera);
 )JS";
     }
@@ -8574,6 +8594,79 @@ renderer.render(scene, camera);
     EXPECT_TRUE(world.HasComponent<Components::MeshRenderer>(nativeCube));
     world.Query<ECS::Read<Components::PathTracingEffect>>().Each(
         [](ECS::EntityHandle, const Components::PathTracingEffect&) { ADD_FAILURE() << "Shared Scene added path tracing"; });
+
+    ASSERT_NE(renderServices.GetGPUScene(), nullptr);
+    const auto liveInstances = [&renderServices]() { return renderServices.GetGPUScene()->GetLiveInstanceCount(); };
+    const uint32_t previousInstances = liveInstances();
+    const auto originalProxies = session.SceneMirror().OwnedEntityCount();
+    const auto drawBatch = [&](const char* script) {
+        if (!session.JsRuntime().EvaluateScript(script, "<batch-probe>", error))
+            return false;
+        renderServices.BeginWorldDrawFrame();
+        renderServices.BuildWorldBatchKeys();
+        return true;
+    };
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 3u);
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), originalProxies + 1u);
+    const auto& rows = renderServices.GetGPUScene()->GetInstances();
+    ASSERT_GE(rows.size(), 3u);
+    EXPECT_NEAR(rows[rows.size() - 3u].transform[3][0], 4.0f, 1e-4f);
+    EXPECT_NEAR(rows[rows.size() - 3u].transform[3][2], 2.0f, 1e-4f);
+
+    const uint64_t worldId = world.GetWorldId();
+    const auto contentVersion = renderServices.RenderContentVersion(worldId);
+    const auto casterVersion = renderServices.ReadShadowCasterContentVersion(worldId);
+    ASSERT_TRUE(drawBatch("setFirstInstance(8); drawBatch(3)")) << error;
+    EXPECT_GT(renderServices.RenderContentVersion(worldId), contentVersion);
+    EXPECT_GT(renderServices.ReadShadowCasterContentVersion(worldId), casterVersion);
+    const auto steadyContentVersion = renderServices.RenderContentVersion(worldId);
+    const auto steadyCasterVersion = renderServices.ReadShadowCasterContentVersion(worldId);
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_EQ(renderServices.RenderContentVersion(worldId), steadyContentVersion);
+    EXPECT_EQ(renderServices.ReadShadowCasterContentVersion(worldId), steadyCasterVersion);
+
+    const uint32_t secondSlot = static_cast<uint32_t>(rows.size() - 2u);
+    const auto secondStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(secondSlot);
+    ASSERT_TRUE(drawBatch("setFirstInstance(NaN); drawBatch(3)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 2u);
+    EXPECT_EQ(renderServices.GetGPUScene()->GetInstanceContinuityStamp(secondSlot), secondStamp);
+    EXPECT_NEAR(rows[secondSlot].transform[3][0], 7.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("setFirstInstance(1); drawBatch(3)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 3u);
+
+    ASSERT_TRUE(drawBatch("drawBatch(1)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 1u);
+    ASSERT_TRUE(drawBatch("drawBatch(1, false)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances);
+    ASSERT_TRUE(drawBatch("drawBatch(2)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 2u);
+    ASSERT_TRUE(drawBatch("drawBatch(0)")) << error;
+    ECS::EntityHandle batchProxy{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
+        if (name.View() == "ThreeJsBatch")
+            batchProxy = entity;
+    });
+    ASSERT_TRUE(batchProxy.IsValid());
+    EXPECT_FALSE(session.SceneMirror().IsPickableEntity(batchProxy));
+    EXPECT_FALSE(world.HasComponent<Components::LocalBounds>(batchProxy));
+    ASSERT_TRUE(drawBatch("drawBatch(2)")) << error;
+    ASSERT_EQ(liveInstances(), previousInstances + 2u);
+
+    const auto priorGeneration = renderServices.GPUSceneGeneration();
+    renderServices.Shutdown();
+    ASSERT_TRUE(renderServices.Initialize(device));
+    ASSERT_NE(renderServices.GPUSceneGeneration(), priorGeneration);
+    const auto sentinel = renderServices.GetGPUScene()->AddInstance({});
+    ASSERT_NE(sentinel, Rendering::GPUScene::kInvalidInstanceIndex);
+    ASSERT_TRUE(session.Tick(0.0f, error)) << error;
+    renderServices.BeginWorldDrawFrame();
+    renderServices.BuildWorldBatchKeys();
+    EXPECT_EQ(liveInstances(), 3u);
+    ASSERT_TRUE(drawBatch("drawBatch(-1)")) << error;
+    EXPECT_EQ(liveInstances(), 1u);
+    renderServices.GetGPUScene()->RemoveInstance(sentinel);
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), originalProxies);
 
     sceneComp.UseSharedScene = false;
     session.SyncNativePathTracingFromComponent(sceneComp);

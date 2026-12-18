@@ -18,7 +18,10 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/Systems/WorldInstanceUtils.h"
 #include "Logger/Logger.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialDocument.h"
 
 #include <algorithm>
@@ -197,6 +200,12 @@ void ThreeJsSceneMirror::Attach(ECS::World* world, Engine::Renderer::RenderServi
     Shutdown();
     m_World = world;
     m_RenderServices = renderServices;
+    if (renderServices)
+    {
+        m_RenderServicesLifetime = renderServices->LifetimeToken();
+        m_RendererGeneration = renderServices->GPUSceneGeneration();
+    }
+    ++m_GeometryGeneration;
     m_GuidSalt = s_NextMirrorSessionSalt.fetch_add(1, std::memory_order_relaxed);
     m_RootEntity = authoredRoot;
     m_OwnsRootEntity = !authoredRoot.IsValid();
@@ -207,8 +216,11 @@ void ThreeJsSceneMirror::Attach(ECS::World* world, Engine::Renderer::RenderServi
 
 void ThreeJsSceneMirror::Shutdown()
 {
+    m_InstanceSubmission.Reset();
+    for (auto& [mirrorId, node] : m_Nodes)
+        ReleaseInstanceRows(node);
     const bool hadEntities = !m_Nodes.empty() || (m_OwnsRootEntity && m_RootEntity.IsValid());
-    if (m_RenderServices)
+    if (HasCurrentRenderer())
     {
         auto& meshReg = m_RenderServices->GetMeshGPURegistry();
         for (const auto& [geoId, regMesh] : m_RegisteredMeshes)
@@ -225,7 +237,7 @@ void ThreeJsSceneMirror::Shutdown()
         DestroyNativePathTracingVolume();
         for (const auto& [mirrorId, tracked] : m_Nodes)
         {
-            if (m_RenderServices && tracked.HasNativeMaterial)
+            if (HasCurrentRenderer() && tracked.HasNativeMaterial)
                 m_RenderServices->Materials().Registry().Unregister(tracked.NativeMaterialGuid);
             if (tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
                 m_World->DestroyEntityImmediate(tracked.Entity);
@@ -296,7 +308,7 @@ void ThreeJsSceneMirror::RegisterOutlineGeometry(uint32_t geoId, const float* po
                                                  const uint32_t* indices, uint32_t indexCount,
                                                  const float* normals, const float* uvs)
 {
-    if (!m_RenderServices || geoId == 0 || !positions || vertexCount < 3)
+    if (!HasCurrentRenderer() || geoId == 0 || !positions || vertexCount < 3)
         return;
     if (m_RegisteredMeshes.find(geoId) != m_RegisteredMeshes.end())
         return;
@@ -567,7 +579,8 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
     {
         if (const auto it = m_Nodes.find(deadId); it != m_Nodes.end())
         {
-            if (m_RenderServices && it->second.HasNativeMaterial)
+            ReleaseInstanceRows(it->second);
+            if (HasCurrentRenderer() && it->second.HasNativeMaterial)
                 m_RenderServices->Materials().Registry().Unregister(it->second.NativeMaterialGuid);
             m_EntityBitsToMirrorId.erase(it->second.Entity.Bits());
             m_Nodes.erase(it);
@@ -578,11 +591,13 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
         m_OnRootComponentEdited(m_RootEntity);
 }
 
-void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
+void ThreeJsSceneMirror::SyncFromScene(std::vector<MirrorNodeDesc>&& nodes)
 {
     if (!m_World)
         return;
 
+    RefreshRenderer();
+    bool hasInstanceBatches = false;
     bool structureChanged = false;
     const bool rootWasValid = m_RootEntity.IsValid() && m_World->IsValid(m_RootEntity);
     EnsureRootEntity();
@@ -646,7 +661,8 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
         auto it = m_Nodes.find(deadId);
         if (it == m_Nodes.end())
             continue;
-        if (m_RenderServices && it->second.HasNativeMaterial)
+        ReleaseInstanceRows(it->second);
+        if (HasCurrentRenderer() && it->second.HasNativeMaterial)
             m_RenderServices->Materials().Registry().Unregister(it->second.NativeMaterialGuid);
         if (it->second.Entity.IsValid() && m_World->IsValid(it->second.Entity))
             m_World->DestroyEntityImmediate(it->second.Entity);
@@ -660,7 +676,7 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
         ? Components::ComputeWorldPose(*m_World, m_RootEntity)
         : Components::WorldTransform{};
     // Pass 1: ensure entities exist and sync Transform / Name / LocalBounds / Camera / Visibility
-    for (const MirrorNodeDesc& desc : nodes)
+    for (MirrorNodeDesc& desc : nodes)
     {
         auto [it, inserted] = m_Nodes.try_emplace(desc.MirrorId);
         TrackedNode& tracked = it->second;
@@ -748,7 +764,7 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             }
         }
 
-        if (desc.HasBounds)
+        if (desc.HasBounds && !desc.IsInstancedMesh)
         {
             const bool boundsChanged =
                 !tracked.HasBounds ||
@@ -775,7 +791,7 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
                 tracked.HasBounds = true;
             }
         }
-        else if (tracked.HasBounds)
+        else if (tracked.HasBounds && !desc.IsInstancedMesh)
         {
             if (m_World->HasComponent<Components::LocalBounds>(tracked.Entity))
                 m_World->RemoveComponentImmediate<Components::LocalBounds>(tracked.Entity);
@@ -859,9 +875,53 @@ void ThreeJsSceneMirror::SyncFromScene(const std::vector<MirrorNodeDesc>& nodes)
             tracked.MeshRendererDirty = true;
         }
         tracked.IsDrawable = desc.IsDrawable;
+        tracked.IsInstancedMesh = desc.IsInstancedMesh;
+        if (desc.IsInstancedMesh)
+        {
+            Mathematics::AABB groupBounds = Mathematics::AABB::Empty();
+            if (m_SharedScene && desc.SupportsSharedScene && desc.HasBounds)
+            {
+                const Mathematics::Vector3 minimum(desc.BoundsMin[0], desc.BoundsMin[1], -desc.BoundsMax[2]);
+                const Mathematics::Vector3 maximum(desc.BoundsMax[0], desc.BoundsMax[1], -desc.BoundsMin[2]);
+                tracked.InstanceMeshBounds = Mathematics::BoundingBox::FromMinMax(minimum, maximum);
+                tracked.InstanceMatrices = std::move(desc.InstanceMatrices);
+                for (const auto& local : tracked.InstanceMatrices)
+                    if (local)
+                        groupBounds.Expand(tracked.InstanceMeshBounds.TransformToAABB(local->Data()));
+            }
+            if (groupBounds.IsEmpty())
+            {
+                ReleaseInstanceRows(tracked);
+                tracked.InstanceMatrices.clear();
+                if (tracked.HasBounds)
+                    m_World->RemoveComponentImmediate<Components::LocalBounds>(tracked.Entity);
+                tracked.HasBounds = false;
+            }
+            else
+            {
+                hasInstanceBatches = true;
+                tracked.HasBounds = true;
+                const auto groupBox = Mathematics::BoundingBox::FromMinMax(groupBounds.min, groupBounds.max);
+                const auto* currentBounds = m_World->GetComponent<Components::LocalBounds>(tracked.Entity);
+                if (!currentBounds || (currentBounds->Box.center - groupBox.center).LengthSquared() > 1e-8f ||
+                    (currentBounds->Box.halfExtents - groupBox.halfExtents).LengthSquared() > 1e-8f)
+                {
+                    Components::LocalBounds localBounds{};
+                    localBounds.Box = groupBox;
+                    localBounds.DynamicObject = true;
+                    localBounds.CastShadows = false;
+                    m_World->AddComponentImmediate(tracked.Entity, localBounds);
+                }
+            }
+        }
         if (UsesNativePresentation())
             SyncTrackedNodeNativeRenderables(desc.MirrorId, tracked);
     }
+
+    if (hasInstanceBatches && !m_InstanceSubmission && HasCurrentRenderer())
+        m_InstanceSubmission = m_RenderServices->RegisterWorldInstanceEmit([this]() { SubmitInstancedMeshes(); });
+    else if (!hasInstanceBatches)
+        m_InstanceSubmission.Reset();
 
     // Pass 2: assign Parent & HierarchyOrder now that every mirrorId exists
     for (const MirrorNodeDesc& desc : nodes)
@@ -920,6 +980,16 @@ void ThreeJsSceneMirror::SetPresentation(bool sharedScene, const NativePathTraci
 
     if (!m_World || !configChanged)
         return;
+
+    if (!m_SharedScene)
+    {
+        m_InstanceSubmission.Reset();
+        for (auto& [mirrorId, tracked] : m_Nodes)
+        {
+            ReleaseInstanceRows(tracked);
+            tracked.InstanceMatrices.clear();
+        }
+    }
 
     if (IsNativePathTracingActive())
         SyncNativePathTracingVolume();
@@ -1013,21 +1083,23 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
                                                     : m_RegisteredMeshes.end();
     const bool nativeMesh = (!m_SharedScene || tracked.SupportsSharedScene) &&
                             meshIt != m_RegisteredMeshes.end() && meshIt->second.GpuHandleId != 0;
-    if (m_SharedScene && tracked.IsDrawable && !nativeMesh && !tracked.ReportedUnsupportedDrawable)
+    const bool instanced = m_SharedScene && nativeMesh && tracked.IsInstancedMesh;
+    const bool regularMesh = nativeMesh && !tracked.IsInstancedMesh;
+    if (m_SharedScene && tracked.IsDrawable && !regularMesh && !instanced && !tracked.ReportedUnsupportedDrawable)
     {
         Logger::Log::Warning("[ThreeJsScene] Shared Scene skipped '{}'. Use an opaque, untextured MeshStandardMaterial "
                              "on a static triangle mesh, or turn off Use Shared Scene.", tracked.LastName);
         tracked.ReportedUnsupportedDrawable = true;
     }
-    const bool castsShadows = nativeMesh && (IsNativePathTracingActive() || tracked.MeshCastsShadows);
+    const bool castsShadows = regularMesh && (IsNativePathTracingActive() || tracked.MeshCastsShadows);
     if (const auto* bounds = m_World->GetComponent<Components::LocalBounds>(tracked.Entity);
         bounds && bounds->CastShadows != castsShadows)
     {
         m_World->GetComponentForWrite<Components::LocalBounds>(tracked.Entity)->CastShadows = castsShadows;
     }
-    if (nativeMesh)
+    if (regularMesh || instanced)
     {
-        if (m_RenderServices && (!tracked.HasNativeMaterial || tracked.MaterialDocDirty))
+        if (HasCurrentRenderer() && (!tracked.HasNativeMaterial || tracked.MaterialDocDirty))
         {
             if (tracked.NativeMaterialGuid.IsNull())
             {
@@ -1069,12 +1141,14 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
             }
             m_RenderServices->Materials().RegisterMaterialFromDocument(tracked.NativeMaterialGuid, doc);
             tracked.HasNativeMaterial = true;
+            tracked.InstanceMaterialChanged = instanced;
             tracked.MaterialDocDirty = false;
             tracked.MeshRendererDirty = true;
         }
 
-        if (!tracked.HasNativeMeshRenderer || tracked.LastRegisteredMeshGpuId != meshIt->second.GpuHandleId ||
-            tracked.MeshRendererDirty)
+        if (regularMesh &&
+            (!tracked.HasNativeMeshRenderer || tracked.LastRegisteredMeshGpuId != meshIt->second.GpuHandleId ||
+             tracked.MeshRendererDirty))
         {
             Components::MeshRenderer mr{};
             mr.meshGpuHandleId = meshIt->second.GpuHandleId;
@@ -1088,7 +1162,7 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
             tracked.MeshRendererDirty = false;
         }
     }
-    else if (tracked.HasNativeMeshRenderer)
+    if (!regularMesh && tracked.HasNativeMeshRenderer)
     {
         if (m_World->HasComponent<Components::MeshRenderer>(tracked.Entity))
             m_World->RemoveComponentImmediate<Components::MeshRenderer>(tracked.Entity);
@@ -1133,6 +1207,8 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
 
 void ThreeJsSceneMirror::ClearTrackedNodeNativeRenderables(TrackedNode& tracked)
 {
+    ReleaseInstanceRows(tracked);
+    tracked.InstanceMatrices.clear();
     if (m_World && tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
     {
         if (m_World->HasComponent<Components::MeshRenderer>(tracked.Entity))
@@ -1147,6 +1223,215 @@ void ThreeJsSceneMirror::ClearTrackedNodeNativeRenderables(TrackedNode& tracked)
     tracked.MeshRendererDirty = true;
     tracked.HasNativeLight = false;
     tracked.LightDirty = true;
+}
+
+bool ThreeJsSceneMirror::HasCurrentRenderer() const
+{
+    const auto lifetime = m_RenderServicesLifetime.lock();
+    return m_RenderServices && lifetime && lifetime->load(std::memory_order_acquire) &&
+           m_RenderServices->GetGPUScene() && m_RenderServices->GPUSceneGeneration() == m_RendererGeneration;
+}
+
+bool ThreeJsSceneMirror::RefreshRenderer()
+{
+    if (!m_RenderServices)
+        return false;
+    const auto lifetime = m_RenderServicesLifetime.lock();
+    if (!lifetime || !lifetime->load(std::memory_order_acquire))
+    {
+        m_RenderServices = nullptr;
+        return false;
+    }
+
+    const uint64_t generation = m_RenderServices->GPUSceneGeneration();
+    if (!m_RenderServices->GetGPUScene() || generation == m_RendererGeneration)
+        return false;
+
+    m_RendererGeneration = generation;
+    ++m_GeometryGeneration;
+    m_RegisteredMeshes.clear();
+    for (auto& [mirrorId, node] : m_Nodes)
+    {
+        node.InstanceRows.clear();
+        node.HasNativeMaterial = false;
+        node.MeshRendererDirty = true;
+        node.OutlineGeoId = 0;
+    }
+    return true;
+}
+
+void ThreeJsSceneMirror::ReleaseInstanceRows(TrackedNode& node)
+{
+    TrimInstanceRows(node, 0);
+}
+
+void ThreeJsSceneMirror::TrimInstanceRows(TrackedNode& node, size_t count)
+{
+    if (count >= node.InstanceRows.size())
+        return;
+
+    if (HasCurrentRenderer())
+    {
+        using namespace Engine::Renderer;
+        auto& scene = *m_RenderServices->GetGPUScene();
+        const auto tail = std::span(node.InstanceRows).subspan(count);
+        const auto live = std::partition(tail.begin(), tail.end(), [](uint32_t slot) {
+            return slot != Rendering::GPUScene::kInvalidInstanceIndex;
+        });
+        const std::span removed(tail.begin(), live);
+        if (!removed.empty())
+        {
+            const bool castsShadows = std::ranges::any_of(removed, [&scene](uint32_t slot) {
+                return (scene.GetInstances()[slot].flags & Rendering::kInstanceFlagCastsShadows) != 0;
+            });
+            scene.RemoveInstances(removed);
+            m_RenderServices->NotifyRenderContentChanged(m_World->GetWorldId());
+            if (castsShadows)
+                m_RenderServices->NotifyShadowCasterContentChanged(m_World->GetWorldId(), {},
+                    ShadowCasterChangeScope::DynamicUnbounded, false);
+        }
+    }
+    node.InstanceRows.resize(count);
+}
+
+void ThreeJsSceneMirror::SubmitInstancedMeshes()
+{
+    using namespace Engine::Renderer;
+    using Rendering::GPUScene;
+
+    // The session redraws its last scene after it sees a replacement renderer.
+    // Its rows and mesh handles still belong to the previous table until then.
+    if (!HasCurrentRenderer() || !m_World)
+        return;
+
+    auto& scene = *m_RenderServices->GetGPUScene();
+    const uint64_t worldId = m_World->GetWorldId();
+    std::vector<const Rendering::ViewDesc*> views;
+    for (const Rendering::ViewDesc& view : m_RenderServices->Views().GetViews())
+        if (ViewDrawsWorld(view, worldId))
+            views.push_back(&view);
+
+    std::vector<WorldSubmissionRecord> submissions;
+    std::vector<RenderServices::FrameMoverRecord> movers;
+    std::vector<GPUScene::InstanceWrite> writes;
+    bool contentChanged = false;
+    bool casterChanged = false;
+    const auto layers = Rendering::RenderLayerMask::Default();
+    for (auto& entry : m_Nodes)
+    {
+        TrackedNode& node = entry.second;
+        if (!node.IsInstancedMesh)
+            continue;
+        const auto* worldPose = m_World->GetComponent<Components::WorldTransform>(node.Entity);
+        if (!m_SharedScene || !worldPose || !node.SupportsSharedScene || node.InstanceMatrices.empty() ||
+            !ECS::Entity(m_World, node.Entity).IsEnabledInHierarchy())
+        {
+            ReleaseInstanceRows(node);
+            continue;
+        }
+
+        const auto mesh = m_RegisteredMeshes.find(node.OutlineGeoId);
+        const auto meshHandle = mesh != m_RegisteredMeshes.end()
+            ? Rendering::MeshGPUHandle{mesh->second.GpuHandleId}
+            : Rendering::MeshGPUHandle{};
+        const auto* meshEntry = m_RenderServices->GetMeshGPURegistry().Find(meshHandle);
+        auto& materials = m_RenderServices->Materials();
+        const auto* material = materials.Registry().Find(node.NativeMaterialGuid);
+        if (!meshEntry || meshEntry->gpuMeshIndex == ~0u || !material ||
+            material->GetGpuSceneMaterialIndex() == ~0u)
+        {
+            ReleaseInstanceRows(node);
+            continue;
+        }
+
+        const size_t count = node.InstanceMatrices.size();
+        TrimInstanceRows(node, count);
+        node.InstanceRows.resize(count, GPUScene::kInvalidInstanceIndex);
+        const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
+        const uint32_t flags = ComputeInstanceFlags(
+            node.MeshCastsShadows ? Components::ShadowCasting::On : Components::ShadowCasting::Off,
+            node.MeshCastsShadows, node.MeshReceivesShadows, materials.GetMaterialDepthClass(materialIndex),
+            false, false, false, true, worldId);
+
+        for (size_t index = 0; index < count; ++index)
+        {
+            const auto& localMatrix = node.InstanceMatrices[index];
+            uint32_t& slot = node.InstanceRows[index];
+            if (!localMatrix)
+            {
+                if (slot != GPUScene::kInvalidInstanceIndex)
+                {
+                    contentChanged = true;
+                    casterChanged |= (scene.GetInstances()[slot].flags & Rendering::kInstanceFlagCastsShadows) != 0;
+                    scene.RemoveInstance(slot);
+                    slot = GPUScene::kInvalidInstanceIndex;
+                }
+                continue;
+            }
+
+            Components::Transform local{};
+            local.Position = Mathematics::WorldPosition{(*localMatrix)[3][0], (*localMatrix)[3][1], (*localMatrix)[3][2]};
+            for (int column = 0; column < 3; ++column)
+                for (int row = 0; row < 3; ++row)
+                    local.Basis.Data()[column * 3 + row] = (*localMatrix)[column][row];
+            Components::WorldTransform world{};
+            Components::ComposeWorldPose(*worldPose, local, world);
+            Mathematics::Vector3Int sector;
+            const auto matrix = SectorLocalMatrix(world, sector);
+            const bool exists = slot != GPUScene::kInvalidInstanceIndex;
+            auto previous = matrix;
+            if (exists)
+            {
+                const auto& row = scene.GetInstances()[slot];
+                Mathematics::Vector3Int previousSector;
+                Rendering::UnpackSector(row.sectorPacked[0], row.sectorPacked[1],
+                                        previousSector.X, previousSector.Y, previousSector.Z);
+                previous = PreviousMatrixInSector(row.transform, previousSector, sector);
+            }
+            Rendering::GPUInstance instance{};
+            BuildGpuInstancePayload(instance, matrix, previous, true, node.InstanceMeshBounds.center,
+                                    node.InstanceMeshBounds.Radius(), meshEntry->gpuMeshIndex, materialIndex, flags,
+                                    0.0f, 0u, 0u, sector.X, sector.Y, sector.Z, layers);
+            uint32_t affectedFlags = instance.flags;
+            bool changed = true;
+            if (exists)
+            {
+                const auto& old = scene.GetInstances()[slot];
+                const bool appearanceChanged = old.meshIndex != instance.meshIndex ||
+                    old.materialIndex != instance.materialIndex || old.flags != instance.flags ||
+                    node.InstanceMaterialChanged;
+                changed = appearanceChanged || previous != matrix ||
+                    (old.boundingCenter - instance.boundingCenter).LengthSquared() != 0.0f ||
+                    old.boundingRadius != instance.boundingRadius;
+                affectedFlags |= old.flags;
+                if (appearanceChanged)
+                    scene.BumpInstanceContinuityStamp(slot);
+                writes.push_back({slot, instance});
+                if (previous != matrix)
+                    movers.push_back({slot, meshHandle, 0u, RenderServices::kNoPreviousSkinPalette});
+            }
+            else
+            {
+                slot = scene.AddInstance(instance);
+                if (slot == GPUScene::kInvalidInstanceIndex)
+                    continue;
+            }
+            contentChanged |= changed;
+            casterChanged |= changed && (affectedFlags & Rendering::kInstanceFlagCastsShadows) != 0;
+            EmitSubmissions(submissions, views, meshHandle, material, slot, instance.flags, layers);
+        }
+        node.InstanceMaterialChanged = false;
+    }
+
+    scene.UpdateInstances(writes, [](size_t count, auto apply) { apply(0, count); });
+    m_RenderServices->AddFrameMovers(movers);
+    if (contentChanged)
+        m_RenderServices->NotifyRenderContentChanged(worldId);
+    // These are dynamic casters. Preserve the static layer while invalidating cached dynamic depth.
+    if (casterChanged)
+        m_RenderServices->NotifyShadowCasterContentChanged(worldId, {}, ShadowCasterChangeScope::DynamicUnbounded, false);
+    if (!submissions.empty())
+        m_RenderServices->SubmitWorldSubmissions(submissions);
 }
 
 void ThreeJsSceneMirror::EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const
@@ -1180,7 +1465,7 @@ uint64_t ThreeJsSceneMirror::GetMeshGpuHandleId(ECS::EntityHandle entity) const
     if (idIt == m_EntityBitsToMirrorId.end())
         return 0;
     const auto nodeIt = m_Nodes.find(idIt->second);
-    if (nodeIt == m_Nodes.end() || nodeIt->second.OutlineGeoId == 0)
+    if (nodeIt == m_Nodes.end() || nodeIt->second.IsInstancedMesh || nodeIt->second.OutlineGeoId == 0)
         return 0;
     const auto meshIt = m_RegisteredMeshes.find(nodeIt->second.OutlineGeoId);
     return (meshIt != m_RegisteredMeshes.end()) ? meshIt->second.GpuHandleId : 0;
