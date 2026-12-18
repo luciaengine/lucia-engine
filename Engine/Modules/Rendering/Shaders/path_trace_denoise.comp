@@ -206,7 +206,12 @@ float ComputeReactiveMaskValue(bool isGlassPx, float specRough, float gradMax)
     return clamp(max(glassR, max(specR, gradR)), 0.0, 1.0);
 }
 
-vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
+// Each 8x4 group shares a two-tap border at the current wavelet stride.
+shared vec4 tileDepth[96];
+shared vec4 tileAlbedo[192];
+shared vec4 tileColor[192];
+
+vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
                 vec3 cAlbedo, float cRough, bool isSpecular)
 {
     uint bufIdx = pxIdx * 2u + lobe;
@@ -361,8 +366,9 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
                 continue;
 
             uint qIdx = uint(q.y * dims.x + q.x);
-            vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
-            vec4 qgAl = ge_dnGuide[qIdx * 3u + 1u + lobe];
+            int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
+            vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             float qDepth = qg0.w;
             if (qDepth <= 0.0)
                 continue;
@@ -371,7 +377,7 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
                 continue;
 
             float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
-            vec4 qIn = ge_dnIn[qIdx * 2u + lobe];
+            vec4 qIn = tiled ? tileColor[2 * tap + int(lobe)] : ge_dnIn[qIdx * 2u + lobe];
             float qLum = Luminance(qIn.rgb);
 
             float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
@@ -480,11 +486,33 @@ void main()
         return;
     }
 
-    if (gl_GlobalInvocationID.x >= uDims.x || gl_GlobalInvocationID.y >= uDims.y)
-        return;
-
     ivec2 dims = traceDims;
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    // Group pixels by their phase modulo the stride. Incomplete blocks keep
+    // ordinary addressing, so dispatch sizes need no extra padding.
+    uvec2 stride = uvec2(max(1u, uDims.z));
+    uvec2 block = gl_WorkGroupID.xy / stride * stride;
+    bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
+    if (tiled)
+    {
+        ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + gl_WorkGroupID.xy % stride);
+        p = origin + ivec2(gl_LocalInvocationID.xy * stride);
+        for (uint i = gl_LocalInvocationIndex; i < 96u; i += 32u)
+        {
+            ivec2 offset = ivec2(i % 12u, i / 12u) - 2;
+            ivec2 q = clamp(origin + offset * ivec2(stride), ivec2(0), dims - 1);
+            uint idx = uint(q.y * dims.x + q.x);
+            tileDepth[i] = ge_dnGuide[idx * 3u];
+            tileAlbedo[i * 2u] = ge_dnGuide[idx * 3u + 1u];
+            tileAlbedo[i * 2u + 1u] = ge_dnGuide[idx * 3u + 2u];
+            tileColor[i * 2u] = ge_dnIn[idx * 2u];
+            tileColor[i * 2u + 1u] = ge_dnIn[idx * 2u + 1u];
+        }
+        barrier();
+    }
+    if (any(greaterThanEqual(p, dims)))
+        return;
+
     uint pxIdx = uint(p.y * dims.x + p.x);
     vec4 cg0 = ge_dnGuide[pxIdx * 3u];
     vec4 cg1 = ge_dnGuide[pxIdx * 3u + 1u];
@@ -515,32 +543,33 @@ void main()
                   : (zU > 0.0)             ? abs(zU - cDepth)
                                            : (0.02 * cDepth);
 
-        diffRes = FilterLobe(p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false);
-        specRes = FilterLobe(p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true);
+        diffRes = FilterLobe(tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false);
+        specRes = FilterLobe(tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true);
     }
 
-    ge_dnOut[pxIdx * 2u + 0u] = diffRes;
-    ge_dnOut[pxIdx * 2u + 1u] = specRes;
-
-    if (uFlags.y != 0u)
+    if (uFlags.y == 0u)
     {
-        if (cDepth <= 0.0)
-        {
-            vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
-            imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
-            imageStore(uReactiveMask, p, vec4(0.0));
-        }
-        else
-        {
-            vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
-            vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
-            sceneLin = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth);
-            vec3 hdr = sceneLin * GE_PreExposure();
-            imageStore(uOutputHdr, p, vec4(hdr, 1.0));
-            bool isGlassPx = (cDiffRough < -0.5);
-            float gradMax = max(ge_dnMoments[pxIdx * 2u + 0u].w, ge_dnMoments[pxIdx * 2u + 1u].w);
-            float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
-            imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
-        }
+        ge_dnOut[pxIdx * 2u + 0u] = diffRes;
+        ge_dnOut[pxIdx * 2u + 1u] = specRes;
+        return;
+    }
+
+    if (cDepth <= 0.0)
+    {
+        vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+        imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
+        imageStore(uReactiveMask, p, vec4(0.0));
+    }
+    else
+    {
+        vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+        vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
+        sceneLin = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth);
+        vec3 hdr = sceneLin * GE_PreExposure();
+        imageStore(uOutputHdr, p, vec4(hdr, 1.0));
+        bool isGlassPx = (cDiffRough < -0.5);
+        float gradMax = max(ge_dnMoments[pxIdx * 2u + 0u].w, ge_dnMoments[pxIdx * 2u + 1u].w);
+        float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
+        imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
     }
 }

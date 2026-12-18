@@ -40719,6 +40719,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
+                    // Partial workgroups on both axes at wavelet strides two and four.
+                    hdrDesc.width = 67;
+                    hdrDesc.height = 67;
                     hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                     hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                           TextureUsage::UnorderedAccess);
@@ -40807,7 +40810,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         ASSERT_EQ(rawImg.format, TextureFormat::R16G16B16A16_FLOAT);
         ASSERT_EQ(denoiseImg.format, TextureFormat::R16G16B16A16_FLOAT);
 
-        // Center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
+        // Near center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
         const auto rawHit = readPixel(rawImg, 32u, 32u);
         const auto dnHit = readPixel(denoiseImg, 32u, 32u);
         EXPECT_GT(rawHit[0], 0.1f);
@@ -40822,6 +40825,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         EXPECT_NEAR(rawMiss[0], 0.05f, 0.02f);
         EXPECT_NEAR(dnMiss[2], 0.35f, 0.02f);
         EXPECT_NEAR(dnMiss[0], 0.05f, 0.02f);
+
+        ASSERT_EQ(denoiseImg.width, 67u);
+        ASSERT_EQ(denoiseImg.height, 67u);
+        const auto lastMiss = readPixel(denoiseImg, 66u, 0u);
+        EXPECT_NEAR(lastMiss[2], 0.35f, 0.02f);
+        EXPECT_NEAR(lastMiss[0], 0.05f, 0.02f);
+        const auto lastHit = readPixel(denoiseImg, 33u, 66u);
+        EXPECT_GT(lastHit[0], 0.1f);
+        EXPECT_GT(lastHit[0], lastHit[2]);
 
         rs.Shutdown();
     }
