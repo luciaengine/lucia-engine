@@ -591,7 +591,8 @@ void main()
                 bool hasBoxStats = false;
                 float boxMeanDLum = 0.0;
                 float boxMeanSLum = 0.0;
-                if ((uFlags.w & 3u) != 0u)
+                // Deferred matte pixels have no fresh center sample for the clamp.
+                if ((uFlags.w & 3u) != 0u && (traceThisPixel || (uFlags.z & 16u) != 0u))
                 {
                     PtBoxClampMotionHistory(gNormal, gDepth, totalDiffW, totalSpecW, histDiffRgb, histSpecRgb,
                                             hasBoxStats, boxMeanDLum, boxMeanSLum);

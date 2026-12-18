@@ -2372,14 +2372,14 @@ void PtAccumulateStaticLobe(
 }
 
 // Keep primary visibility current. Only defer secondary work on mature matte
-// surfaces, refreshing alternating pixels even during a long camera move.
+// surfaces. Rotate one deferred pixel per 2x2 quad to keep fresh neighbors.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        ((uint(p.x + p.y) + uTraceCfg.z) & 1u) == 0u)
+        (uint(p.x & 1) | (uint(p.y & 1) << 1u)) != (uTraceCfg.z & 3u))
         return false;
     if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
         hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
