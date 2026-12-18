@@ -81,7 +81,7 @@ struct alignas(16) TraceParamsUBO
     Mathematics::Vector4 WaterPlane{};         // x = waterY, y = roughness, z = ior, w = waterEnabled (>0.5)
     Mathematics::Vector4 WaterScatter{};       // rgb = scatterTint, w = absorptionScale
     Mathematics::Vector4 WaterWaveParams{};    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
-    float Ambient[3]{};
+    Mathematics::Vector3 Ambient{};
     uint32_t NonAmbientCount{};
 };
 static_assert(sizeof(TraceParamsUBO) == 448, "Must match PathTraceParams in path_trace_core.glsl");
@@ -1950,7 +1950,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         return sourceHdr;
     // Ambient irradiance and the analytic light count are identical at every hit.
     // Keep the original light order for ReSTIR keys and random sample sequences.
-    float ambient[3]{};
+    Mathematics::Vector3 ambient{};
     uint32_t nonAmbientCount = 0;
     bool localLightsOnly = true;
     auto* packedLights = reinterpret_cast<PathTraceLightGPU*>(lightAlloc.Ptr);
@@ -2406,7 +2406,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.Dims[1] = traceH;
     ubo.Dims[2] = m_LastInstanceCount;
     ubo.Dims[3] = lightCount;
-    std::copy_n(ambient, 3, ubo.Ambient);
+    ubo.Ambient = ambient;
     ubo.NonAmbientCount = nonAmbientCount;
     ubo.TraceCfg[0] = maxBounces;
     ubo.TraceCfg[1] = spp;
