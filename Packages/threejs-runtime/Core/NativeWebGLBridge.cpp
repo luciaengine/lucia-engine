@@ -2421,8 +2421,9 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
 
     // Reading array properties can run a getter. Collect them before the ECS sync holds node references.
     std::erase_if(descs, [](const MirrorNodeDesc& desc) { return desc.MirrorId == 0; });
-    self->m_SceneMirror->SyncFromScene(descs, [&](uint32_t row, ThreeJsSceneMirror::InstanceBatch& instances,
-                                                const Mathematics::BoundingBox& bounds) {
+    self->m_SceneMirror->SyncFromScene(descs, [ctx, &instanceViews](uint32_t row,
+                                                               ThreeJsSceneMirror::InstanceBatch& instances,
+                                                               const Mathematics::BoundingBox& bounds) {
         JSValueConst view = row < instanceViews.size() ? instanceViews[row] : JS_UNDEFINED;
         const uint8_t* bytes = nullptr;
         size_t length = 0;
