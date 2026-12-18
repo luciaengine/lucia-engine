@@ -2433,23 +2433,24 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
     return lane != ((uTraceCfg.z >> 2u) & 3u);
 }
 
-// Stratify a small light set during camera motion. Each pair samples
-// both sources with the same mixture PDF used to weight the reservoir.
-bool PtPairLightCandidates()
+bool PtUseLightReservoirs()
 {
-    return uFlags.w == 1u && uFlags.x == 0u && uTraceCfg.y == 1u && uDims.w == 1u &&
-           uNonAmbientCount == 1u && uTraceCfg.w > 0u && uTraceCfg.w <= 8u && uScalarParams.w > 1e-6;
+#ifdef GE_PT_DIRECT_LIGHTS
+    return false;
+#else
+    return (uFlags.z & 2048u) == 0u;
+#endif
 }
 
 // Keep primary visibility current. Only defer secondary work on mature matte
-// surfaces. Rotate 2x2 blocks within a 4x4 tile for coherent tracing.
+// surfaces. Rotate 8x4 workgroups across eight phases for coherent tracing.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (((uint(p.x) >> 1u) & 1u) | (uint(p.y) & 2u)) == (uTraceCfg.z & 3u))
+        (((uint(p.x) >> 3u) & 3u) | (uint(p.y) & 4u)) == ((uTraceCfg.z * 5u) & 7u))
         return false;
     if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
         hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
@@ -2474,9 +2475,9 @@ bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse,
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
-    // Force a refresh within four frames, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 4.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.25 &&
-           ge_ptPrevReservoirs[q].Meta.z < 3.0;
+    // Force a refresh within eight frames, even if motion tracks the rotating pattern.
+    return min(d.z, s.z) >= 4.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+           ge_ptPrevReservoirs[q].Meta.z < 7.0;
 }
 
 void PtBoxClampMotionHistory(
@@ -2575,7 +2576,11 @@ void PtAccumulateMotionLobe(
     outGrad = clamp((abs(gradRefLum - histMom.x) - noise) / (scale - noise), 0.0, 1.0);
     outCount = clamp(histCount + 1.0, 1.0, maxHist);
     float minAlpha = isSpec && maxHist <= 24.0 ? 0.0625 : 0.03125;
+    // For camera-only motion a noisy indirect sample should not reset a
+    // validated diffuse history. Keep normal running averages during warmup.
     float maxAlpha = isSpec ? 0.28 : 0.22;
+    if (!isSpec && uFlags.w == 1u && histCount >= 4.0)
+        maxAlpha = max(1.0 / outCount, 0.08);
     float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
     outMean = mix(histRgb, frameVal, alpha);
     float mAlpha = max(alpha, isSpec ? 0.12 : 0.10);

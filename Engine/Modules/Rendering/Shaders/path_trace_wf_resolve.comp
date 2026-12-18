@@ -49,12 +49,38 @@ void main()
         frameSpec = st.FrameSpec.rgb;
         gPrevHitPos = st.PrevHitAndFlags.xyz;
         gBounce1Dist = st.SampleDiff.w;
-        if (gSpecRough <= 0.045 && st.B1Norm.w != 0.0)
+        stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
+        if ((stateFlags & kWfStateIsGlass) != 0u && spp == 1u && (uFlags.z & 16u) == 0u)
+        {
+            // A Fresnel reflection can replace the transmitted sample. Fill
+            // just that guide from nearby transmitted rays on the same surface.
+            float packedTint = st.B1Norm.w;
+            if (packedTint == 0.0)
+            {
+                for (int i = 0; i < 4; ++i)
+                {
+                    const ivec2 offset[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+                    ivec2 q = p + offset[i];
+                    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(uDims.xy))))
+                        continue;
+                    uint j = uint(q.y) * uDims.x + uint(q.x);
+                    vec4 neighbor = ge_wfState[j].PrevHitAndFlags;
+                    if ((floatBitsToUint(neighbor.w) & kWfStateIsGlass) == 0u ||
+                        distance(neighbor.xyz, gPrevHitPos) > 0.01 * gDepth)
+                        continue;
+                    packedTint = ge_wfState[j].B1Norm.w;
+                    if (packedTint != 0.0)
+                        break;
+                }
+            }
+            if (packedTint != 0.0)
+                gSpecAlbedo = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
+        }
+        else if (gSpecRough <= 0.045 && st.B1Norm.w != 0.0)
         {
             vec3 tint = unpackUnorm4x8(floatBitsToUint(st.B1Norm.w)).rgb;
             gSpecAlbedo = max(vec3(0.04), gSpecAlbedo * max(tint, vec3(0.12)));
         }
-        stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
     }
 
     bool traceThisPixel = inBounds && ((stateFlags & kWfStateTracePixel) != 0u);
@@ -264,8 +290,9 @@ void main()
                 }
             }
 
+            // Cap stored confidence only. The estimator includes every merged sample.
             float finalM = min(mSum, 24.0);
-            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (finalM * tPdf)) : 0.0;
+            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (mSum * tPdf)) : 0.0;
             if (s0GiUsedReuse && finalW > 0.0)
             {
                 vec3 fVec = s0GiPos - gHitPos;

@@ -259,20 +259,17 @@ void main()
 
                         EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
 
-                        primaryUseRestir = (uNonAmbientCount + uTraceCfg.w) >= 3u;
+                        primaryUseRestir = PtUseLightReservoirs();
                         if (primaryUseRestir)
                         {
                             float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
-                            bool paired = PtPairLightCandidates();
-                            if (paired)
-                                pAnalytic = 0.5;
-                            uint candCount = paired ? 2u : 8u;
+                            const uint candCount = 8u;
                             for (uint ci = 0u; ci < candCount; ++ci)
                             {
                                 uint candKey = kInvalidLightKey;
                                 vec2 candUv = vec2(0.5);
                                 float candSourcePdf = 1.0;
-                                if (paired ? ci == 0u : (Rand01(seed) < pAnalytic && lCount > 0u))
+                                if (Rand01(seed) < pAnalytic && lCount > 0u)
                                 {
                                     uint li = min(uint(Rand01(seed) * float(lCount)), lCount - 1u);
                                     uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
@@ -814,8 +811,9 @@ void main()
                 }
             }
 
+            // Cap stored confidence only. The estimator includes every merged sample.
             float finalM = min(mSum, 24.0);
-            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (finalM * tPdf)) : 0.0;
+            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (mSum * tPdf)) : 0.0;
             if (s0GiUsedReuse && finalW > 0.0)
             {
                 vec3 fVec = s0GiPos - s0PrimaryHs.HitPos;

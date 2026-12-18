@@ -653,6 +653,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_EnvCdfPipeline = {};
     m_CacheDecayPipeline = {};
     m_WfRayGenPipeline = {};
+    m_WfDirectPipeline = {};
     m_WfPrepPipeline = {};
     m_WfDiffusePipeline = {};
     m_WfGlossyPipeline = {};
@@ -663,6 +664,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_EnvCdfMeta.reset();
     m_CacheDecayMeta.reset();
     m_WfRayGenMeta.reset();
+    m_WfDirectMeta.reset();
     m_WfPrepMeta.reset();
     m_WfDiffuseMeta.reset();
     m_WfGlossyMeta.reset();
@@ -670,6 +672,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfResolveMeta.reset();
     m_CacheDecaySet0Layout = {};
     m_WfRayGenSet0Layout = {};
+    m_WfDirectSet0Layout = {};
     m_WfPrepSet0Layout = {};
     m_WfDiffuseSet0Layout = {};
     m_WfGlossySet0Layout = {};
@@ -1013,6 +1016,8 @@ void PathTracingService::LoadShaders()
                 m_CacheDecayMeta, m_CacheDecaySet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen.shaderpkg", "PathTracing.WF.RayGen", m_WfRayGenPipeline, m_WfRayGenMeta,
                 m_WfRayGenSet0Layout);
+    loadCompute("Shaders/path_trace_wf_raygen_direct.shaderpkg", "PathTracing.WF.RayGen.Direct",
+                m_WfDirectPipeline, m_WfDirectMeta, m_WfDirectSet0Layout);
     loadCompute("Shaders/path_trace_wf_prep.shaderpkg", "PathTracing.WF.Prep", m_WfPrepPipeline, m_WfPrepMeta,
                 m_WfPrepSet0Layout);
     loadCompute("Shaders/path_trace_wf_diffuse.shaderpkg", "PathTracing.WF.Diffuse", m_WfDiffusePipeline,
@@ -1815,8 +1820,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         for (Rendering::ComputePipelineId pid :
-             {m_WfRayGenPipeline, m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline,
-              m_WfResolvePipeline})
+             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline,
+              m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
                 m_Device->RequestComputePipeline(pid);
@@ -2422,12 +2427,17 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
+    // With one analytic source and a small emitter set, sample each type directly
+    // during camera motion. The general kernel can use the same path on fallback.
+    const bool directLights = nonAmbientCount + emissiveTriCount < 3u ||
+        (cameraMoved && !objectsMoved && spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
+         emissiveTriCount <= 8u && m_EmissiveTotalWeight > 1e-6f);
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
                    (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
-                   (localLightsOnly && lightCount >= 8u ? 1024u : 0u);
+                   (localLightsOnly && lightCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
@@ -2792,15 +2802,22 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         FormatViewName(prepInitName, "PathTracing.WF.PrepInit.View", viewId, "");
         addPrepPass(prepInitName, WfPushConstants{0u, 0u, 0u, 0u});
 
+        // A separate shader keeps the reservoir loops and their live registers
+        // out of simple lighting passes. The full pipeline is always available.
+        const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
+        const auto rayGen = direct ? m_WfDirectPipeline : m_WfRayGenPipeline;
+        const auto* rayGenMeta = direct ? m_WfDirectMeta.get() : m_WfRayGenMeta.get();
+        const auto* rayGenLayout = direct ? &m_WfDirectSet0Layout : &m_WfRayGenSet0Layout;
+        const char* rayGenName = direct ? "PathTracing.WF.RayGen.Direct.S" : "PathTracing.WF.RayGen.S";
         for (uint32_t s = 0u; s < spp; ++s)
         {
             char rgPassName[kRenderViewNameCapacity];
-            FormatIndexedViewName(rgPassName, "PathTracing.WF.RayGen.S", s, ".View", viewId);
+            FormatIndexedViewName(rgPassName, rayGenName, s, ".View", viewId);
             const WfPushConstants rgPush{s, 0u, 0u, 0u};
             frame.AddComputePass(
                 rgPassName, Rendering::PassPhase::kPostProcess,
                 [&](RG::RGPassBuilder& p) {
-                    p.UsePipeline(m_WfRayGenPipeline);
+                    p.UsePipeline(rayGen);
                     declareCommonReads(p, true, false);
                     p.Write(guideRG, RG::RGBufferWrite::Storage);
                     p.Write(resRG, RG::RGBufferWrite::Storage);
@@ -2809,19 +2826,19 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     p.Write(wfRayPoolRG, RG::RGBufferWrite::Storage);
                     p.Write(wfQueuesRG, RG::RGBufferWrite::Storage);
                 },
-                [this, commonArgs, rgPush, gxTrace, gyTrace](RG::RGContext& ctx) {
+                [commonArgs, rgPush, gxTrace, gyTrace, rayGen, rayGenMeta, rayGenLayout](RG::RGContext& ctx) {
                     auto* dev = ctx.GetDevice();
                     auto* cl = ctx.Cmd;
-                    if (!dev || !cl || !m_WfRayGenMeta)
+                    if (!dev || !cl || !rayGenMeta)
                         return;
                     Rendering::DescriptorSetDesc dsDesc{};
-                    dsDesc.layout = m_WfRayGenSet0Layout;
+                    dsDesc.layout = *rayGenLayout;
                     dsDesc.transient = true;
                     dsDesc.debugName = "PathTracing.WF.RayGen.Set0";
                     auto ds = dev->CreateDescriptorSet(dsDesc);
-                    if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *m_WfRayGenMeta, commonArgs, ctx, false))
+                    if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *rayGenMeta, commonArgs, ctx, false))
                         return;
-                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_WfRayGenPipeline);
+                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(rayGen);
                     if (!pipe.IsValid())
                         return;
                     cl->SetPipeline(pipe);

@@ -53405,6 +53405,7 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"), nativeSupported);
                 EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise0.View"));
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Denoise1.View"), !nativeSupported);
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.S0."));
                 EXPECT_FALSE(hasPassPrefix(passNames, "TSR.Resolve"));
             }
         }

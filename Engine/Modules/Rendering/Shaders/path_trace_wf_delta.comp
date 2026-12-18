@@ -105,6 +105,17 @@ void main()
         ge_wfState[pxIdx].B1Norm.xyz = hs.GeomN;
     }
 
+    // Carry the first opaque material through a chain of smooth refractions.
+    // Internal reflections and rough transmission have no stable guide.
+    bool throughGlass = (rFlags & kWfRayThroughGlass) != 0u;
+    if (throughGlass && uTraceCfg.y == 1u && hs.TransWeight <= 0.01 && hs.EmissivePeak <= 0.0)
+    {
+        // Separate conductors from similarly colored diffuse surfaces. This
+        // guide divides out in resolve and is reapplied after denoising.
+        vec3 tint = mix(hs.Surf.Albedo, hs.Surf.F0 * 0.3, hs.Surf.Metalness);
+        ge_wfState[pxIdx].B1Norm.w = uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25)));
+    }
+
     if (hs.EmissivePeak > 0.0)
     {
         vec3 emAdd = vec3(0.0);
@@ -163,6 +174,8 @@ void main()
         uint nextFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                          (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                          (inWaterMedium ? kWfRayInWater : 0u);
+        if (throughGlass && hs.TransWeight > 0.05 && !bIsWater && prevWasDelta && dot(rd, hs.GeomN) < 0.0)
+            nextFlags |= kWfRayThroughGlass;
         ge_wfRays[pxIdx].OrigAndTMin = vec4(ro, 0.002);
         ge_wfRays[pxIdx].DirAndPrevPdf = vec4(rd, prevBsdfPdf);
         ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));

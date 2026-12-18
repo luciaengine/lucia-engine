@@ -37,11 +37,13 @@ void main()
 
     uint seed = pxIdx * 1973u + (uTraceCfg.z * 9277u + s * 6271u) + 26699u;
 
+#ifndef GE_PT_DIRECT_LIGHTS
     s_WgRes[lid].Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
     s_WgRes[lid].Meta = vec4(0.0);
     s_WgPosD[lid] = vec4(0.0, 0.0, 0.0, -1.0);
     s_WgNormR[lid] = vec4(0.0);
     s_WgDiffAl[lid] = vec4(0.0);
+#endif
 
     vec3 frameDiffAcc = vec3(0.0);
     vec3 frameSpecAcc = vec3(0.0);
@@ -240,20 +242,17 @@ void main()
                         sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
                     EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
-                    primaryUseRestir = (uNonAmbientCount + uTraceCfg.w) >= 3u;
+                    primaryUseRestir = PtUseLightReservoirs();
                     if (primaryUseRestir)
                     {
                         float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
-                        bool paired = PtPairLightCandidates();
-                        if (paired)
-                            pAnalytic = 0.5;
-                        uint candCount = paired ? 2u : 8u;
+                        const uint candCount = 8u;
                         for (uint ri = 0u; ri < candCount; ++ri)
                         {
                             uint cKey = kInvalidLightKey;
                             vec2 cUv = vec2(0.5);
                             float srcPdf = 1.0;
-                            if (paired ? ri == 0u : (Rand01(seed) < pAnalytic && lCount > 0u))
+                            if (Rand01(seed) < pAnalytic && lCount > 0u)
                             {
                                 uint li = min(uint(Rand01(seed) * float(lCount)), lCount - 1u);
                                 uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
@@ -366,8 +365,10 @@ void main()
         }
     }
 
+#ifndef GE_PT_DIRECT_LIGHTS
     memoryBarrierShared();
     barrier();
+#endif
 
     if (!inBounds)
         return;
@@ -488,6 +489,9 @@ void main()
     ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
     ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, gHitPos.z);
     ge_wfState[pxIdx].PrevHitAndFlags = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
+    if (!traceThisPixel && !useCheckerboard)
+        return;
+
     ge_wfState[pxIdx].B0StartDiff = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
     ge_wfState[pxIdx].B0AfterTp = vec4(throughput, 0.0);
     ge_wfState[pxIdx].B1Pos = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
@@ -502,6 +506,8 @@ void main()
         uint rayFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                         (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                         (inWaterMedium ? kWfRayInWater : 0u);
+        if (primaryHs.TransWeight > 0.05 && !primaryIsWater && prevWasDelta && dot(rd, primaryHs.GeomN) < 0.0)
+            rayFlags |= kWfRayThroughGlass;
         ge_wfRays[pxIdx].OrigAndTMin = vec4(ro, 0.002);
         ge_wfRays[pxIdx].DirAndPrevPdf = vec4(rd, prevBsdfPdf);
         ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));

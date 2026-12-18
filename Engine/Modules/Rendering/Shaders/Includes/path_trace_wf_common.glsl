@@ -22,6 +22,7 @@ const uint kWfStatePrimaryRestir  = 1u << 10;
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;
 const uint kWfRayInWater          = 1u << 2;
+const uint kWfRayThroughGlass     = 1u << 3;
 
 struct GE_PTWfState
 {
@@ -33,7 +34,7 @@ struct GE_PTWfState
     vec4 B0StartDiff;     // xyz = b0StartDiff, w = 0
     vec4 B0AfterTp;       // xyz = b0AfterTp, w = 0
     vec4 B1Pos;           // xyz = b1FirstPos, w = 0
-    vec4 B1Norm;          // xyz = b1FirstNorm, w = packed reflected tint or zero
+    vec4 B1Norm;          // xyz = b1FirstNorm, w = packed path tint or zero
     vec4 CachePos;        // xyz = b1CachePos, w = 0
     vec4 CacheNorm;       // xyz = b1CacheNorm, w = 0
     vec4 CacheTp;         // xyz = b1CacheTp, w = 0
