@@ -21,6 +21,7 @@ struct RockDesc
     float32 BottomFlatten = 0.25f;
     uint32 MaterialSlot = 0u;
     uint32 SmoothingGroup = 1u;
+    std::vector<GeometryAttributeChannel> VertexAttributes;
 };
 
 struct CliffDesc

@@ -253,6 +253,8 @@ void AttachKnownMaterialParameters(NodeTypeMeta& meta)
                              {"SG_COMPARE_NOT_EQUAL", "Not Equal"},
                              {"SG_COMPARE_GREATER_EQUAL", "Greater or Equal"},
                              {"SG_COMPARE_LESS_EQUAL", "Less or Equal"}}}};
+    else if (meta.TypeId == "MathExpression")
+        meta.Parameters = {{"formula", "u * v"}};
     else if (meta.TypeId == "StaticSwitch")
         meta.Parameters = {{"keyword", "FEATURE"}};
     else if (meta.TypeId == "FloatParameter")

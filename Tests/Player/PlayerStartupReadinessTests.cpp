@@ -111,6 +111,24 @@ TEST(PlayerStartupReadiness, TheGameConfigWaitsForTheRecipesUnlessItSaysFalse)
     EXPECT_FALSE(LoadGameConfig(configPath).waitForSplineRecipes);
 }
 
+TEST(PlayerStartupReadiness, BinarySceneSnapshotsAreAnExplicitStartupOptIn)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("PlayerStartupSnapshot"));
+    const std::filesystem::path configPath = root.Path() / "game.config";
+    GameConfig config;
+    config.startupScene = "Scenes/Main.scene";
+    ASSERT_TRUE(SaveGameConfig(configPath, config));
+    EXPECT_FALSE(LoadGameConfig(configPath).useStartupSceneBinarySnapshot);
+    EXPECT_FALSE(MakeStartupSceneLoadRequest(config.startupScene, {}).UseBinarySnapshot);
+
+    config.useStartupSceneBinarySnapshot = true;
+    ASSERT_TRUE(SaveGameConfig(configPath, config));
+    const auto loaded = LoadGameConfig(configPath);
+    EXPECT_TRUE(loaded.useStartupSceneBinarySnapshot);
+    EXPECT_TRUE(MakeStartupSceneLoadRequest(loaded.startupScene, {},
+                                           loaded.useStartupSceneBinarySnapshot).UseBinarySnapshot);
+}
+
 class StartupTestApplication final : public Application
 {
   public:

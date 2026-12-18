@@ -686,7 +686,8 @@ void PlayerApplication::LoadStartupScene()
     m_StartupScene.Begin(m_GameConfig.waitForSplineRecipes);
     SceneLoadOperation load = EngineCore::GetInstance().GetSceneLoader().Load(MakeStartupSceneLoadRequest(
         m_GameConfig.startupScene,
-        [this](SceneLoadInstantiated& instantiated) { OnStartupSceneInstantiated(instantiated); }));
+        [this](SceneLoadInstantiated& instantiated) { OnStartupSceneInstantiated(instantiated); },
+        m_GameConfig.useStartupSceneBinarySnapshot));
     m_StartupLoadSubscriptions.push_back(load.Revealed() += [this] { OnStartupSceneRevealed(); });
     m_StartupLoadSubscriptions.push_back(load.Failed() += [this](std::string_view) { OnStartupSceneFailed(); });
 }

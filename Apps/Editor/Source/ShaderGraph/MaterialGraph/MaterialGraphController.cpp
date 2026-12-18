@@ -4,14 +4,18 @@
 #include "Graph/GraphCanvas.h"
 #include "Assets/MaterialAsset.h"
 #include "Core/Engine.h"
+#include "Editor/EditorPaths.h"
 #include "Engine/Rendering/MaterialCompiler.h"
+#include "Engine/Rendering/PackageShaderDirs.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShaderCompileErrorLog.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Graph/MaterialGraphCompiler.h"
 #include "Graph/SgGraphModelBridge.h"
 #include "Logger/Logger.h"
+#include "Rendering/Core/Device.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "ShaderGraph/MaterialGraph/MaterialGraphPreviewHost.h"
 #include "ShaderGraph/MaterialGraph/MaterialGraphVariables.h"
 #include "ShaderGraph/GraphNodePreviewBinding.h"
@@ -33,6 +37,55 @@ namespace {
    runtime serves pre-cooked programs only, so a graph edit has nothing to build. */
 constexpr const char* kNoRuntimeShaderCompilerNotice =
     "This build has no runtime shader compiler; graph preview needs a cooked variant";
+
+bool BuildComputePackage(const std::filesystem::path& graphPath, const std::string& source, std::string& error)
+{
+    if (graphPath.empty())
+    {
+        error = "Save the compute graph before building its shader package.";
+        return false;
+    }
+
+    auto packagePath = graphPath;
+    packagePath.replace_extension(".compute.shaderpkg");
+    auto sourcePath = graphPath;
+    sourcePath.replace_extension(".comp");
+
+    Rendering::ShaderProgramCompileRequest request;
+    request.debugName = graphPath.stem().string();
+    request.baseDirectory = graphPath.parent_path();
+    const auto project = Editor::GetCurrentEditorProjectPaths();
+    if (project.projectCacheRoot.empty())
+    {
+        error = "Open a project before building a compute graph.";
+        return false;
+    }
+    request.cacheRoot = project.projectCacheRoot / "Shaders";
+    if (const auto* assetManager = EngineCore::GetInstance().TryGetAssetManager())
+        request.includeDirs.push_back(ResolveAdapterShaderDir(*assetManager));
+    Rendering::ShaderStageCompileSpec stage;
+    stage.stage = "cs";
+    stage.sourcePath = std::move(sourcePath);
+    stage.inlineSource = source;
+    request.stages.push_back(std::move(stage));
+
+    Rendering::ShaderProgramCompileResult compiled;
+    if (!Rendering::ShaderCompileService::CompileProgramToCache(request, Rendering::ShaderSourceKind::SpirV,
+                                                               compiled, &error))
+    {
+        if (error.empty())
+            error = "The generated compute shader failed to compile.";
+        return false;
+    }
+    if (!Rendering::SaveShaderPkg(packagePath, compiled.meta, compiled.stageBytes, compiled.cacheInfoJson, &error))
+    {
+        if (error.empty())
+            error = "Could not write the compute shader package.";
+        return false;
+    }
+    Logger::Log::Info("Built compute graph shader package '{}'.", packagePath.string());
+    return true;
+}
 
 void ApplyToggleState(Button* button, bool active)
 {
@@ -389,7 +442,7 @@ MaterialGraphController::CompileOutcome MaterialGraphController::Compile(const C
        whole precondition. Do NOT add m_CompileUpToDate: OnModelChanged clears it
        before scheduling this, so it is false on arrival every time and gating on
        it made this path unreachable. */
-    if (m_HasSurfaceDigest && digest == m_SurfaceDigest &&
+    if (!ctx.BuildComputePackage && m_HasSurfaceDigest && digest == m_SurfaceDigest &&
         ctx.Path.stem().extension() != ".collection" && ctx.Path.stem().extension() != ".function")
     {
         outcome.Success = true;
@@ -408,7 +461,26 @@ MaterialGraphController::CompileOutcome MaterialGraphController::Compile(const C
         return outcome;
     }
 
-    const auto result = MaterialGraphCompiler::Compile(*ctx.Model, ctx.Path);
+    auto result = MaterialGraphCompiler::Compile(*ctx.Model, ctx.Path);
+    if (result.isCompute)
+    {
+        if (result.success && ctx.BuildComputePackage)
+        {
+            std::string error;
+            result.success = BuildComputePackage(ctx.Path, result.computeSource, error);
+            if (!result.success)
+                result.errors.push_back({std::move(error), {}});
+        }
+        m_CompileUpToDate = result.success;
+        m_HasSurfaceDigest = false;
+        if (MaterialGraphPreviewHost* previewHost = m_Host.PreviewHost ? m_Host.PreviewHost() : nullptr)
+            previewHost->SetVisibleForMaterialGraph(false);
+        if (m_Previews)
+            m_Previews->SetMainPreviewMaterial(GUID{});
+        ReportCompileResult(result.errors, ctx.Path);
+        outcome.Success = result.success;
+        return outcome;
+    }
     m_CompileUpToDate = result.success;
     outcome.Success = result.success;
 

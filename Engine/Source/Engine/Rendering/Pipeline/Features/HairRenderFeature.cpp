@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Geometry.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Materials/MaterialHelper.h"
@@ -36,9 +37,10 @@ struct alignas(16) HairShadeParamsGPU
     Mathematics::Vector4 CameraPosAndNear{};
     Mathematics::Vector4 SunDirAndIntensity{};
     Mathematics::Vector4 AmbientAndFlags{};
+    Mathematics::Vector4 OpacityBounds{};
     glm::uvec4 ViewportAndCounts{};
 };
-static_assert(sizeof(HairShadeParamsGPU) == 128u, "HairShadeParamsGPU must match std140");
+static_assert(sizeof(HairShadeParamsGPU) == 144u, "HairShadeParamsGPU must match std140");
 } // namespace
 
 HairRenderFeature::HairRenderFeature() = default;
@@ -84,10 +86,12 @@ bool HairRenderFeature::EnsureResources(IDevice& device)
     constexpr std::array<const char*, ProgramCount> paths = {
         "Shaders/hair_simulate.shaderpkg",
         "Shaders/hair_shade.shaderpkg",
+        "Shaders/hair_opacity.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "NextGen_HairSimulate",
         "NextGen_HairShade",
+        "NextGen_HairOpacity",
     };
 
     bool ok = true;
@@ -171,6 +175,16 @@ void HairRenderFeature::SetViewGroom(
     groom.Materials.assign(materials.begin(), materials.end());
     groom.Colliders.assign(colliders.begin(), colliders.end());
     groom.SimSettings = simSettings;
+    auto bounds = Mathematics::AABB::Empty();
+    for (const auto& vertex : vertices)
+    {
+        const auto& p = vertex.PositionInvMass;
+        bounds.Expand(Mathematics::Vector3(p.x, p.y, p.z));
+    }
+    // A view-independent sphere encloses every light rotation, with margin for simulated motion.
+    const float diameter = (bounds.max - bounds.min).Length() * 1.25f;
+    if (diameter > 1e-5f)
+        groom.OpacityBounds = Mathematics::Vector4((bounds.min + bounds.max) * 0.5f, 1.0f / diameter);
     groom.Revision = m_NextRevision++;
     groom.UploadedRevision = 0u;
     m_ViewGrooms.InsertOrAssign(static_cast<uint64_t>(viewId), std::move(groom));
@@ -325,6 +339,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
                              inputs.Settings.SunDirection.z, inputs.Settings.SunIntensity),
         Mathematics::Vector4(inputs.Settings.AmbientColor.x, inputs.Settings.AmbientColor.y,
                              inputs.Settings.AmbientColor.z, hasDepth ? 1.0f : 0.0f),
+        inputs.OpacityBounds,
         glm::uvec4(inputs.Settings.Width, inputs.Settings.Height, inputs.StrandCount,
                    std::max(1u, inputs.MaterialCount)),
     };
@@ -341,6 +356,53 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
     const uint32_t groupsX = (inputs.Settings.Width + 7u) / 8u;
     const uint32_t groupsY = (inputs.Settings.Height + 7u) / 8u;
 
+    RenderGraph::RGTexture opacity = depthTex;
+    if (inputs.OpacityBounds.w > 0.0f)
+    {
+        constexpr uint32_t resolution = 128u;
+        TextureDesc desc = outDesc;
+        desc.width = desc.height = resolution;
+        desc.debugName = "Hair.DeepOpacity";
+        opacity = frame.CreateTexture(desc.debugName, desc);
+        if (!opacity.IsValid())
+            return {};
+        frame.AddComputePass(
+            "Hair.DeepOpacity", PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& builder)
+            {
+                builder.UsePipeline(m_Programs[Opacity].Pipeline);
+                builder.Read(headersBuf, RenderGraph::RGBufferRead::Storage);
+                builder.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+                builder.Read(materialsBuf, RenderGraph::RGBufferRead::Storage);
+                builder.Write(opacity, RenderGraph::RGTextureWrite::Storage);
+            },
+            [this, headersBuf, headersBytes, verticesBuf, verticesBytes, materialsBuf, materialsBytes,
+             opacity, paramsBuf, paramsOffset](RenderGraph::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                if (!dev || !ctx.Cmd)
+                    return;
+                const auto& program = m_Programs[Opacity];
+                DescriptorSetDesc layout{};
+                layout.layout = program.Set0Layout;
+                layout.transient = true;
+                layout.debugName = "Hair.DeepOpacity.Set0";
+                const auto set = dev->CreateDescriptorSet(layout);
+                const auto pipeline = ctx.GetOrCreatePipelineVariant(program.Pipeline);
+                if (!set.IsValid() || !pipeline.IsValid())
+                    return;
+                NamedDescriptorWriter writer(dev, set, *program.Meta, 0u);
+                writer.AddUniformBuffer("ShadeParamsBlock", paramsBuf, paramsOffset, sizeof(HairShadeParamsGPU));
+                writer.AddStorageBuffer("uHeaders", ctx.GetBuffer(headersBuf), 0u, headersBytes);
+                writer.AddStorageBuffer("uVertices", ctx.GetBuffer(verticesBuf), 0u, verticesBytes);
+                writer.AddStorageBuffer("uMaterials", ctx.GetBuffer(materialsBuf), 0u, materialsBytes);
+                writer.Flush();
+                Pipeline::Nodes::Detail::BindStorageImageByName(dev, set, *program.Meta, "oOpacity", ctx.GetTexture(opacity));
+                ctx.Cmd->SetPipeline(pipeline);
+                ctx.Cmd->BindDescriptorSet(0u, set, pipeline);
+                ctx.Cmd->Dispatch(resolution / 8u, resolution / 8u, 1u);
+            });
+    }
     frame.AddComputePass(
         "NextGen.HairShade", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
@@ -348,12 +410,14 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             builder.UsePipeline(m_Programs[Shade].Pipeline);
             builder.Read(sceneColor, RenderGraph::RGTextureRead::Sampled);
             builder.Read(depthTex, RenderGraph::RGTextureRead::Sampled);
+            if (inputs.OpacityBounds.w > 0.0f)
+                builder.Read(opacity, RenderGraph::RGTextureRead::Sampled);
             builder.Read(headersBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(materialsBuf, RenderGraph::RGBufferRead::Storage);
             builder.Write(outTex, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, sceneColor, depthTex, headersBuf, headersBytes, verticesBuf, verticesBytes, materialsBuf, materialsBytes,
+        [this, sceneColor, depthTex, opacity, headersBuf, headersBytes, verticesBuf, verticesBytes, materialsBuf, materialsBytes,
          outTex, paramsBuf, paramsOffset, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
@@ -373,6 +437,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
             wd.AddUniformBuffer("ShadeParamsBlock", paramsBuf, paramsOffset, sizeof(HairShadeParamsGPU));
             wd.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(sceneColor), m_PointSampler);
             wd.AddCombinedImageSampler("uSceneDepth", ctx.GetTexture(depthTex), m_PointSampler);
+            wd.AddCombinedImageSampler("uDeepOpacity", ctx.GetTexture(opacity), m_PointSampler);
             wd.AddStorageBuffer("uHeaders", ctx.GetBuffer(headersBuf), 0u, headersBytes);
             wd.AddStorageBuffer("uVertices", ctx.GetBuffer(verticesBuf), 0u, verticesBytes);
             wd.AddStorageBuffer("uMaterials", ctx.GetBuffer(materialsBuf), 0u, materialsBytes);

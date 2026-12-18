@@ -16,7 +16,8 @@ struct SceneLoadRequest;
 /// instantiated, the world's simulation clock starts again at tick 0, before `onInstantiated` and the
 /// user systems' OnStart: the first simulation step that sees the scene is tick 1.
 SceneLoadRequest MakeStartupSceneLoadRequest(std::filesystem::path scene,
-                                             std::function<void(SceneLoadInstantiated&)> onInstantiated);
+                                             std::function<void(SceneLoadInstantiated&)> onInstantiated,
+                                             bool useBinarySnapshot = false);
 
 /// Whether the Player's startup scene is ready for its startup line and its --screenshot
 /// capture: the scene loader revealed it and, if the game config waits for them, its spline

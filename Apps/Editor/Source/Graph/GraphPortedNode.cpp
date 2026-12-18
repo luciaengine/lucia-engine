@@ -953,7 +953,19 @@ void GraphPortedNode::BindDetailRows(const Graph::Node& node, std::string_view k
             const std::string text = value.ToString();
             const NodeParamSpec* spec = FindSchemaParam(schema, key);
             const int vecComponents = GraphNodeMetrics::VecTextComponentCount(text);
-            if (spec && !spec->Options.empty())
+            if (node.TypeId == "MathExpression" && key == "formula")
+            {
+                if (TextField* field = EnsureTextChild(*host))
+                {
+                    if (!FieldHoldsFocus(field))
+                        field->SetValueWithoutNotify(text);
+                    field->SetOnValueChanged([this, paramKey](const std::string& formula)
+                    {
+                        CommitParam(paramKey, Graph::GraphValue(formula));
+                    });
+                }
+            }
+            else if (spec && !spec->Options.empty())
             {
                 if (Dropdown* dropdown = EnsureDropdownChild(*host))
                 {

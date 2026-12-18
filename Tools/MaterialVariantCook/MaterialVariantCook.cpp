@@ -13,7 +13,7 @@
 //                         [--web --shadercook <shadercook.py>]
 //                         [--particle-row <variant>] [--jobs <count>]
 //                         [--reuse-cache <dir>] [--world-pass-reach <file>]
-//                         [--mesh-layouts <file>]
+//                         [--mesh-layouts <file>] [--imported-materials <file>]
 //
 // The cache root defaults to <project>/.Cache/Shaders — the location the
 // runtime probes — so the cooked tree ships by copying the project.
@@ -183,6 +183,8 @@ struct Options
     std::vector<MeshLayoutPair> MeshLayoutPairs;
     // The file MeshLayoutPairs was read from; the cook record names it.
     fs::path MeshLayoutsFile;
+    fs::path ImportedMaterialsFile;
+    std::vector<ImportedMaterialCookDocument> ImportedMaterials;
     // A shader cache whose programs the cook takes instead of compiling them again.
     std::optional<fs::path> ReuseCache;
 };
@@ -343,7 +345,7 @@ void AddPrewarmVariants(std::vector<VariantRequest>& rows, const CookTarget& tar
 std::string MeshLayoutMaterialName(const CookTarget& target, const MaterialBuildContext& context)
 {
     if (target.ImportedMeshMaterial)
-        return ImportedMeshMaterialName(target.Builder.GetDocument().alphaMode);
+        return target.Name;
     if (target.Prewarmed)
         return MaterialSourceIdentityKey(target.MaterialPath, context);
     return {};
@@ -635,6 +637,21 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
                 return false;
             }
         }
+        else if (arg == "--imported-materials")
+        {
+            if (!out.ImportedMaterialsFile.empty())
+            {
+                error = "--imported-materials can be specified once";
+                return false;
+            }
+            if (!value(out.ImportedMaterialsFile)) return false;
+            out.ImportedMaterials = ReadImportedMaterialCookDocuments(out.ImportedMaterialsFile, error);
+            if (!error.empty())
+            {
+                error = "--imported-materials: " + error;
+                return false;
+            }
+        }
         else
         {
             error = "unknown argument: " + arg;
@@ -803,6 +820,7 @@ void CollectPageMaterialTargets(const fs::path& cacheRoot, std::vector<CookSourc
 // Preparation materializes graph surfaces and extends the shared include roots.
 // A material that does not load or prepare is one failure in `outFailures` and is not compiled.
 std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPaths,
+                                       std::span<const ImportedMaterialCookDocument> importedMaterials,
                                        MaterialBuildContext& context, bool web,
                                        const std::optional<VariantRequest>& particleRow,
                                        std::vector<MaterialCookFailure>& outFailures)
@@ -833,6 +851,10 @@ std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPath
                            std::vector<VariantRequest>(imported.Rows.begin(), imported.Rows.end()), true, true,
                            true});
     }
+
+    for (const auto& imported : importedMaterials)
+        targets.push_back({imported.Name, cacheRoot / "Synthetic" / (imported.Name + ".material"),
+                           imported.Document, {}, true, true, true});
 
     if (web)
         CollectPageMaterialTargets(cacheRoot, targets);
@@ -1079,7 +1101,8 @@ std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPath
             std::move(source.Document), source.MaterialPath, source.Name, context);
         if (!builder.IsPrepared())
         {
-            outFailures.push_back({PathToUtf8(source.MaterialPath), {}, Join(builder.GetErrors(), "; ")});
+            outFailures.push_back({source.ImportedMeshMaterial ? source.Name : PathToUtf8(source.MaterialPath),
+                                   {}, Join(builder.GetErrors(), "; ")});
             continue;
         }
         preparedTargets.push_back({std::move(source.Name), std::move(source.MaterialPath),
@@ -1363,7 +1386,8 @@ void PrintUsage(std::ostream& out)
            "                           [--verify] [--web --shadercook <path>]\n"
            "                           [--particle-row <variant>] [--jobs <count>]\n"
            "                           [--reuse-cache <dir>] [--world-pass-reach <file>]\n"
-           "                           [--mesh-layouts <file>]\n"
+           "                           [--mesh-layouts <file>] [--imported-materials <file>]\n"
+           "--imported-materials supplies the physical material documents of embedded model slots.\n"
            "--world-pass-reach names the export's list of the world passes the\n"
            "project reaches; each mesh material also cooks the rows of those passes.\n"
            "--mesh-layouts names the export's list of (material, vertex layout) pairs\n"
@@ -1450,8 +1474,9 @@ int RunCook(const std::vector<std::string>& args)
     MaterialCookRecord record;
     record.WorldPassReach = options.WorldPassReachFile;
     record.MeshLayouts = options.MeshLayoutsFile;
+    record.ImportedMaterials = options.ImportedMaterialsFile;
     const std::vector<CookTarget> targets =
-        CollectTargets(MaterialsToCook(options), context, options.Web,
+        CollectTargets(MaterialsToCook(options), options.ImportedMaterials, context, options.Web,
                        options.ParticleRow, record.Failures);
     for (const MaterialCookFailure& failure : record.Failures)
     {

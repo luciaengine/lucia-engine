@@ -11,7 +11,8 @@ namespace GameEngine
 {
 
 SceneLoadRequest MakeStartupSceneLoadRequest(std::filesystem::path scene,
-                                             std::function<void(SceneLoadInstantiated&)> onInstantiated)
+                                             std::function<void(SceneLoadInstantiated&)> onInstantiated,
+                                             bool useBinarySnapshot)
 {
     // The instantiate runs at a frame boundary. There, Reset keeps only the part of the last frame
     // that is less than a step, so a fixed frame rate gives the same steps from here in every run.
@@ -21,7 +22,10 @@ SceneLoadRequest MakeStartupSceneLoadRequest(std::filesystem::path scene,
         if (onInstantiated)
             onInstantiated(instantiated);
     };
-    return {.Scene = std::move(scene), .OnInstantiated = std::move(startClockThenNotify), .PauseWorldDrawing = true};
+    return {.Scene = std::move(scene),
+            .OnInstantiated = std::move(startClockThenNotify),
+            .PauseWorldDrawing = true,
+            .UseBinarySnapshot = useBinarySnapshot};
 }
 
 void PlayerStartupReadiness::Begin(bool waitForSplineRecipes)

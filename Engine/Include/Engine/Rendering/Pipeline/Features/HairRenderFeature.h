@@ -48,6 +48,7 @@ struct HairShadeInputs
     uint32_t StrandCount = 0u;
     uint32_t MaterialCount = 1u;
     HairShadeSettings Settings{};
+    Mathematics::Vector4 OpacityBounds{}; // Groom center and inverse diameter. Zero disables deep opacity.
 };
 
 /// Per-view groom source data staged into persistent render-graph buffers on creation/update.
@@ -58,6 +59,7 @@ struct HairGroomBuffers
     std::vector<HairMaterialParamsGPU> Materials;
     std::vector<HairCapsuleColliderGPU> Colliders;
     HairSimSettings SimSettings{};
+    Mathematics::Vector4 OpacityBounds{};
     uint64_t Revision = 0u;
     mutable uint64_t UploadedRevision = 0u;
 };
@@ -101,7 +103,8 @@ class HairRenderFeature final : public IRenderFeature
     {
         Simulate = 0,
         Shade = 1,
-        ProgramCount = 2,
+        Opacity = 2,
+        ProgramCount = 3,
     };
 
     struct ComputeProgram

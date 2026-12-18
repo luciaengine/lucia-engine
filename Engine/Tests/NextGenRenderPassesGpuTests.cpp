@@ -1110,6 +1110,7 @@ TEST(NextGenRenderPassesGpuTests, HairSimulateXpbdAndMarschnerShadingProducesRAn
     mat.BaseColorAlpha = Mathematics::Vector4(0.65f, 0.25f, 0.12f, 1.0f);
     mat.SunColorAndIntensity = Mathematics::Vector4(1.0f, 0.95f, 0.90f, 4.0f);
 
+    std::vector<HairStrandHeaderGPU> shadeHeaders{shadeHdr};
     auto runShadeArm = [&](const Mathematics::Vector3& sunDir, glm::vec4& outCenter, glm::vec4& outCorner)
     {
         RenderGraph::RGResourcePool persistent(device.get());
@@ -1140,13 +1141,14 @@ TEST(NextGenRenderPassesGpuTests, HairSimulateXpbdAndMarschnerShadingProducesRAn
 
         HairShadeInputs shadeIn{};
         shadeIn.SceneColor = sceneRg;
-        shadeIn.HeadersBytes = sizeof(HairStrandHeaderGPU);
+        shadeIn.OpacityBounds = Mathematics::Vector4(0, 0, 0, 0.5f);
+        shadeIn.HeadersBytes = sizeof(HairStrandHeaderGPU) * shadeHeaders.size();
         shadeIn.VerticesBytes = sizeof(HairStrandVertexGPU) * shadeVerts.size();
         shadeIn.MaterialsBytes = sizeof(HairMaterialParamsGPU);
-        shadeIn.HeadersBuffer = makeSsbo("HairShade.Hdr", shadeIn.HeadersBytes, &shadeHdr);
+        shadeIn.HeadersBuffer = makeSsbo("HairShade.Hdr", shadeIn.HeadersBytes, shadeHeaders.data());
         shadeIn.VerticesBuffer = makeSsbo("HairShade.Vtx", shadeIn.VerticesBytes, shadeVerts.data());
         shadeIn.MaterialsBuffer = makeSsbo("HairShade.Mat", shadeIn.MaterialsBytes, &mat);
-        shadeIn.StrandCount = 1u;
+        shadeIn.StrandCount = static_cast<uint32_t>(shadeHeaders.size());
         shadeIn.MaterialCount = 1u;
         shadeIn.Settings.ViewProj = Mathematics::Matrix4x4::Identity();
         shadeIn.Settings.CameraPos = Mathematics::Vector3(0.0f, 0.0f, -2.0f);
@@ -1179,6 +1181,23 @@ TEST(NextGenRenderPassesGpuTests, HairSimulateXpbdAndMarschnerShadingProducesRAn
     EXPECT_GT(backCenter.r, 0.08f) << "Backlit Marschner TT transmission must illuminate strand";
     EXPECT_NEAR(frontCorner.r, bg.r, 1e-2f);
     EXPECT_NEAR(backCorner.b, bg.b, 1e-2f);
+
+    // A second strand toward the light is outside the camera clip volume. Only its shadow
+    // should change the center pixel. The reversed light puts it behind the receiver.
+    shadeHdr.FirstVertex = 2;
+    shadeHeaders.push_back(shadeHdr);
+    shadeVerts.resize(4);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        shadeVerts[i + 2] = shadeVerts[i];
+        shadeVerts[i + 2].PositionInvMass.z = -0.5f;
+    }
+    glm::vec4 shadow{}, corner{}, reversed{};
+    ASSERT_NO_FATAL_FAILURE(runShadeArm({0.0f, 0.0f, -1.0f}, shadow, corner));
+    ASSERT_NO_FATAL_FAILURE(runShadeArm({0.0f, 0.0f, 1.0f}, reversed, corner));
+    EXPECT_LT(shadow.r, frontCenter.r * 0.75f);
+    EXPECT_NEAR(reversed.r, backCenter.r, 0.01f);
+    EXPECT_NEAR(corner.b, bg.b, 0.01f);
 
     feature.OnDeviceRebuilt(nullptr);
     device->Shutdown();

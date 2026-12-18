@@ -61,6 +61,16 @@ GraphParamSpec ColorParam(std::string name, ColorLinear def)
     return p;
 }
 
+GraphParamSpec TextParam(std::string name, std::string defaultValue)
+{
+    GraphParamSpec param;
+    param.Name = std::move(name);
+    param.Kind = GraphParamKind::Text;
+    param.DefaultValue.Kind = GraphParamKind::Text;
+    param.DefaultValue.TextValue = std::move(defaultValue);
+    return param;
+}
+
 ColorLinear ReadJsonColor(const nlohmann::json& j)
 {
     return ColorLinear(
@@ -87,7 +97,11 @@ std::vector<GraphNodeSpec> BuildNodeLibrary()
 {
     std::vector<GraphNodeSpec> lib;
 
-    // 11 Generators
+    // Generators
+    lib.push_back(GraphNodeSpec{"expression", {}, {{"out", GraphPortType::Value, false},
+                                                   {"du", GraphPortType::Value, false},
+                                                   {"dv", GraphPortType::Value, false}},
+                                {TextParam("formula", "u * v")}});
     lib.push_back(GraphNodeSpec{"uniform", {}, {{"out", GraphPortType::Color, false}},
                                 {ColorParam("color", {1.0f, 1.0f, 1.0f, 1.0f})}});
     lib.push_back(GraphNodeSpec{"perlin", {}, {{"out", GraphPortType::Value, false}},
@@ -425,6 +439,14 @@ bool ParseMaterialGraphJson(std::string_view jsonText, MaterialGraphDocument& ou
                     }
                     parsed.ChoiceValue = pval.get<std::string>();
                     break;
+                case GraphParamKind::Text:
+                    if (!pval.is_string())
+                    {
+                        outError = "Expected text for '" + pname + "'";
+                        return false;
+                    }
+                    parsed.TextValue = pval.get<std::string>();
+                    break;
                 case GraphParamKind::Color:
                     if (!pval.is_array() || pval.size() < 3u)
                     {
@@ -630,6 +652,15 @@ bool CompileMaterialGraph(const MaterialGraphDocument& doc, CompiledMaterialGrap
         cnode.Id = doc.Nodes[d].Id;
         cnode.Type = doc.Nodes[d].Type;
         cnode.Params = std::move(resolvedParams[d]);
+        if (cnode.Type == "expression")
+        {
+            cnode.Expression = Mathematics::ScalarExpression::Parse(cnode.Params.Find("formula")->TextValue, outError);
+            if (!cnode.Expression)
+            {
+                outError = "Expression node " + std::to_string(cnode.Id) + ": " + outError;
+                return false;
+            }
+        }
         for (const auto& [inPort, srcPair] : incomingByDocIdx[d])
         {
             cnode.InputBindings.InsertOrAssign(

@@ -1452,3 +1452,143 @@ TEST(MaterialGraphCompilerTest, PreviewBindsAuthoredTexturesOverTheStockEmptySlo
     ApplyMaterialGraphBindingsToPreviewDocument(model, material);
     EXPECT_EQ(material.textures.at("normalMap"), model.Textures.front().Guid);
 }
+
+TEST(MaterialGraphCompilerTest, EmitsMathExpressionPartialsAndReportsInvalidFormulas)
+{
+    Graph::Model model{};
+    model.KindId.assign(Graph::kKindIdMaterial);
+    Graph::Node expression{};
+    expression.Id = "formula";
+    expression.TypeId = "MathExpression";
+    expression.Parameters["formula"] = "sin(u * v) / (1 + u)";
+    Graph::Node surface{};
+    surface.Id = "surface";
+    surface.TypeId = "SurfaceOutput";
+    model.Nodes = {expression, surface};
+    model.Links.push_back({"link", "formula", "du", "surface", "Roughness"});
+
+    const auto result = MaterialGraphCompiler::Compile(model);
+    ASSERT_TRUE(result.success);
+    EXPECT_NE(result.glslSource.find("= sIn.uv0;"), std::string::npos);
+    EXPECT_NE(result.glslSource.find("cos("), std::string::npos);
+    EXPECT_NE(result.glslSource.find("o.roughness = "), std::string::npos);
+
+    model.Nodes.front().Parameters["formula"] = "sin(u); discarded";
+    EXPECT_FALSE(MaterialGraphCompiler::Compile(model).success);
+}
+
+TEST(MaterialGraphCompilerTest, EmitsGuardedComputeImageProgramWithSampleAndFormula)
+{
+    Graph::Model model{};
+    model.KindId.assign(Graph::kKindIdMaterial);
+    Graph::Node uv{};
+    uv.Id = "uv";
+    uv.TypeId = "ComputeUV";
+    Graph::Node sample{};
+    sample.Id = "sample";
+    sample.TypeId = "ComputeSample";
+    Graph::Node formula{};
+    formula.Id = "formula";
+    formula.TypeId = "MathExpression";
+    formula.Parameters["formula"] = "0.5 + 0.5 * sin(u * 6.2831853)";
+    Graph::Node blend{};
+    blend.Id = "blend";
+    blend.TypeId = "ComputeMix";
+    Graph::Node output{};
+    output.Id = "output";
+    output.TypeId = "ComputeImageOutput";
+    model.Nodes = {uv, sample, formula, blend, output};
+    model.Links = {
+        {"link_0", "uv", "uv", "sample", "uv"},
+        {"link_1", "sample", "color", "blend", "a"},
+        {"link_2", "uv", "uv", "formula", "uv"},
+        {"link_3", "formula", "value", "blend", "factor"},
+        {"link_4", "blend", "color", "output", "color"},
+    };
+
+    const auto result = MaterialGraphCompiler::Compile(model);
+    ASSERT_TRUE(result.success);
+    EXPECT_TRUE(result.isCompute);
+    EXPECT_TRUE(result.glslSource.empty());
+    EXPECT_NE(result.computeSource.find("uniform writeonly image2D TargetTexture"), std::string::npos);
+    EXPECT_NE(result.computeSource.find("greaterThanEqual(gePixel, geSize)"), std::string::npos);
+    EXPECT_NE(result.computeSource.find("textureLod(SourceTexture, geUV, 0.0)"), std::string::npos);
+    EXPECT_NE(result.computeSource.find("imageStore(TargetTexture"), std::string::npos);
+
+    model.Links[0] = {"link_0", "blend", "color", "sample", "uv"};
+    const auto cyclic = MaterialGraphCompiler::Compile(model);
+    EXPECT_FALSE(cyclic.success);
+    ASSERT_FALSE(cyclic.errors.empty());
+    EXPECT_NE(cyclic.errors.front().Message.find("cycle"), std::string::npos);
+
+    model.Links[0] = {"link_0", "uv", "uv", "sample", "unknown"};
+    EXPECT_FALSE(MaterialGraphCompiler::Compile(model).success);
+}
+
+TEST(MaterialGraphCompilerTest, EmitsBoundedFloatBufferMapAndThresholdMask)
+{
+    Graph::Model model{};
+    model.KindId.assign(Graph::kKindIdMaterial);
+    Graph::Node read{};
+    read.Id = "read";
+    read.TypeId = "ComputeBufferRead";
+    Graph::Node mask{};
+    mask.Id = "mask";
+    mask.TypeId = "ComputeMask";
+    mask.Parameters["threshold"] = 0.25;
+    Graph::Node output{};
+    output.Id = "write";
+    output.TypeId = "ComputeBufferOutput";
+    model.Nodes = {read, mask, output};
+    model.Links = {
+        {"link_0", "read", "value", "mask", "value"},
+        {"link_1", "mask", "value", "write", "value"},
+    };
+
+    const auto result = MaterialGraphCompiler::Compile(model);
+    ASSERT_TRUE(result.success);
+    EXPECT_TRUE(result.isCompute);
+    EXPECT_NE(result.computeSource.find("local_size_x = 64"), std::string::npos);
+    EXPECT_NE(result.computeSource.find("writeonly buffer TargetBuffer"), std::string::npos);
+    EXPECT_NE(result.computeSource.find("geIndex < uint(geSource.length())"), std::string::npos);
+    EXPECT_NE(result.computeSource.find(">= 0.25 ? 1.0 : 0.0"), std::string::npos);
+
+    model.Nodes.front().TypeId = "ComputeSample";
+    EXPECT_FALSE(MaterialGraphCompiler::Compile(model).success);
+}
+
+TEST(MaterialGraphCompilerTest, EmitsBoundedCollectiveShaders)
+{
+    struct Case
+    {
+        const char* Node;
+        const char* Binding;
+        const char* Algorithm;
+    };
+    constexpr Case kCases[] = {
+        {"ComputePrefixSum", "GraphPrefixSource", "ScanSharedInclusive(lane)"},
+        {"ComputeReduceSum", "GraphReduceSource", "geTarget[0] = sScan[kCapacity - 1u]"},
+        {"ComputeCompact", "GraphCompactSource", "geTarget[sScan[lane]] = value"},
+        {"ComputeSort", "GraphSortSource", "SortSharedBitonic(lane, kCapacity)"},
+    };
+    for (const auto& test : kCases)
+    {
+        SCOPED_TRACE(test.Node);
+        Graph::Model model{};
+        model.KindId.assign(Graph::kKindIdMaterial);
+        Graph::Node collective{};
+        collective.Id = "perform";
+        collective.TypeId = test.Node;
+        Graph::Node output{};
+        output.Id = "write";
+        output.TypeId = "ComputeBufferOutput";
+        model.Nodes = {collective, output};
+        model.Links = {{"link", "perform", "value", "write", "value"}};
+        const auto result = MaterialGraphCompiler::Compile(model);
+        ASSERT_TRUE(result.success);
+        EXPECT_TRUE(result.isCompute);
+        EXPECT_NE(result.computeSource.find(test.Binding), std::string::npos);
+        EXPECT_NE(result.computeSource.find("count > kCapacity"), std::string::npos);
+        EXPECT_NE(result.computeSource.find(test.Algorithm), std::string::npos);
+    }
+}

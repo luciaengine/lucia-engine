@@ -18,6 +18,7 @@ class HairRenderNode final : public IRenderPipelineNode
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
+    bool m_DeepOpacity = false;
     std::string m_Id;
     std::string m_InputKey = "SceneColor";
     std::string m_DepthKey = "View.DepthResolved";

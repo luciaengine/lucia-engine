@@ -21,13 +21,12 @@ void ComponentGizmos::SetHovered(ECS::EntityHandle entity)
 
 void ComponentGizmos::Render(GizmoRenderContext& context)
 {
-    if (m_SelectedEntities.empty() && !m_HoveredEntity.IsValid())
-        return;
     const ECS::World* world = context.GetWorld();
     if (!world)
         return;
 
     const ComponentGizmoRegistry& registry = ComponentGizmoRegistry::Get();
+    registry.DrawWorld(context, *world);
     for (const ECS::EntityHandle entity : m_SelectedEntities)
         registry.Draw(context, *world, entity);
     // A hovered entity that is also selected is drawn once.

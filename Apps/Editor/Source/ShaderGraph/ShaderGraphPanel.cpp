@@ -254,7 +254,7 @@ std::vector<GraphToolbarEntry> ShaderGraphPanel::ToolbarEntries()
              compile->AddClass("node-graph-compile-button");
              compile->AddClass("needs-compile");
              compile->SetText("Compile");
-             compile->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { Compile(); });
+             compile->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { Compile(true); });
              wrap->AddChild(std::move(compile));
 
              auto dot = std::make_unique<UIElement>();
@@ -416,7 +416,7 @@ void ShaderGraphPanel::OnPanelPostLayout()
         m_PreviewHost->OnParentLayoutReady();
 }
 
-void ShaderGraphPanel::Compile()
+void ShaderGraphPanel::Compile(bool buildComputePackage)
 {
     if (!m_Shader)
         return;
@@ -426,6 +426,7 @@ void ShaderGraphPanel::Compile()
     ctx.Context = Context();
     ctx.Canvas = Canvas();
     ctx.ExpandedNodes = ExpandedNodesEnabled();
+    ctx.BuildComputePackage = buildComputePackage;
     UIManager* ui = Canvas() ? Canvas()->GetOwnerManager() : nullptr;
     ctx.GestureActive = (ui && ui->IsMouseCaptured()) || NodeDragInProgress();
     ctx.PostAction = [this](std::function<void()> action) { PostAction(std::move(action)); };

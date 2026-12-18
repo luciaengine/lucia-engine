@@ -22,7 +22,7 @@ TEST(ProceduralMaterialCompilerTest, RejectsCyclesUnknownNodesAndOutOfRangeParam
     CompiledMaterialGraph compiled;
     std::string err;
 
-    EXPECT_EQ(28u, GetMaterialNodeLibrary().size());
+    EXPECT_EQ(29u, GetMaterialNodeLibrary().size());
 
     // Cycle: invert(1) -> invert(2) -> invert(1) -> output(3)
     const char* cycleJson = R"({
@@ -360,4 +360,57 @@ TEST(ProceduralMaterialPresetsTest, BuiltInPresetsCompileRoundTripAndPackVirtual
         }
         EXPECT_TRUE(hasAlbedoVariation) << "Preset '" << info.Key << "' produced flat albedo";
     }
+}
+
+TEST(ProceduralMaterialEvaluatorTest, BakesFormulaValueAndAnalyticUvPartials)
+{
+    constexpr auto kGraph = R"json({
+        "size": 8,
+        "nodes": [
+            {"id": 1, "type": "expression", "params": {"formula": "sin(u * v) / (1 + u)"}},
+            {"id": 2, "type": "output"},
+            {"id": 3, "type": "normal_from_height", "params": {"strength": 32}}
+        ],
+        "links": [
+            {"from": 1, "out": "out", "to": 2, "in": "height"},
+            {"from": 1, "out": "du", "to": 2, "in": "roughness"},
+            {"from": 1, "out": "dv", "to": 2, "in": "metallic"},
+            {"from": 1, "out": "out", "to": 3, "in": "height"},
+            {"from": 3, "out": "normal", "to": 2, "in": "normal"}
+        ]
+    })json";
+    CompiledMaterialGraph compiled;
+    std::string error;
+    ASSERT_TRUE(CompileMaterialGraphJson(kGraph, compiled, error)) << error;
+    BakedMaterialOutputs outputs;
+    ASSERT_TRUE(EvaluateMaterialGraph(compiled, outputs));
+    constexpr float u = 0.5f;
+    constexpr float v = 0.25f;
+    const float value = std::sin(u * v) / (1 + u);
+    const float slope = std::cos(u * v);
+    EXPECT_FLOAT_EQ(outputs.Height.ValueAt(4, 2), value);
+    EXPECT_FLOAT_EQ(outputs.Roughness.ValueAt(4, 2), (v * slope - value) / (1 + u));
+    EXPECT_FLOAT_EQ(outputs.Metallic.ValueAt(4, 2), u * slope / (1 + u));
+
+    // The edge texel keeps the analytic slope instead of sampling across the wrap seam.
+    constexpr float analyticStrength = 32.0f * 2.0f / 256.0f;
+    const float normalX = -v * analyticStrength;
+    const float inverseLength = 1.0f / std::sqrt(1.0f + normalX * normalX);
+    EXPECT_FLOAT_EQ(outputs.Normal.ColorAt(0, 2).r, normalX * inverseLength * 0.5f + 0.5f);
+}
+
+TEST(ProceduralMaterialCompilerTest, RejectsInvalidFormulaWithNodeId)
+{
+    constexpr auto kGraph = R"json({
+        "size": 8,
+        "nodes": [
+            {"id": 7, "type": "expression", "params": {"formula": "sin(u); discarded"}},
+            {"id": 2, "type": "output"}
+        ],
+        "links": [{"from": 7, "out": "out", "to": 2, "in": "height"}]
+    })json";
+    CompiledMaterialGraph compiled;
+    std::string error;
+    EXPECT_FALSE(CompileMaterialGraphJson(kGraph, compiled, error));
+    EXPECT_NE(error.find("Expression node 7"), std::string::npos) << error;
 }

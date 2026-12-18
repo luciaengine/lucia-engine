@@ -157,6 +157,7 @@ struct SceneReadTimings
     double SourcesMs = 0.0;   // read, parse and validate each prefab and subscene source
     double ClearMs = 0.0;     // World::Clear, only when ClearWorldFirst
     double InstantiateMs = 0.0;
+    bool UsedBinarySnapshot = false;
 };
 
 // How ReadSceneDocument finds files. The document keeps a copy: InstantiateSceneDocument resolves asset
@@ -178,6 +179,10 @@ struct SceneReadOptions
     // message spells the path absolute. An [include] error names such a file relative to its asset source root, else
     // by its file name.
     std::filesystem::path ProjectRoot;
+
+    /// Try the generated .snapshot sibling before parsing source text.
+    /// The source must still be readable and match the snapshot byte for byte.
+    bool UseBinarySnapshot = false;
 };
 
 // How InstantiateSceneDocument puts a document into a world.
@@ -241,6 +246,11 @@ struct SceneWriteOptions
 // Document reads, instantiation and writes return their errors directly.
 const SceneIOError& GetLastSceneIOError();
 void ClearLastSceneIOError();
+
+/// Writes a versioned binary parse snapshot to `sceneFilePath` with ".snapshot" appended.
+/// Returns an error for composed scenes (includes, prefabs, subscenes or embeds).
+/// Treat the snapshot as generated data. The source scene is required at load time.
+SceneIOResult WriteSceneBinarySnapshot(const std::filesystem::path& sceneFilePath);
 
 // Immutable, owned parse/validation result. Preparing does not access an ECS
 // world, register schemas, resolve assets or submit GPU work. It can run on a

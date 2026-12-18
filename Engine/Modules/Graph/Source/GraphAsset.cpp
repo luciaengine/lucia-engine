@@ -89,7 +89,7 @@ std::string SerializeMaterialGraphGlsl(const Graph::Model& model, const std::str
 
     std::string serialized = Graph::AppendAuthoringJsonFence(
         ShaderGraph::SerializeGraphDocumentTags(doc), Graph::ToJson(model));
-    if (!compiled.Success || compiled.Body.empty())
+    if (!compiled.Success || compiled.IsCompute || compiled.Body.empty())
         return serialized;
 
     if (serialized.empty() || serialized.back() != '\n')
@@ -113,7 +113,7 @@ bool SaveGraphToPath(const Graph::Model& model, const std::filesystem::path& pat
             const ShaderGraph::SgCompileResult compiled =
                 ShaderGraph::SgGraphCompiler::Compile(doc, *library);
             return ShaderGraph::SaveGraphFile(path, doc,
-                                              compiled.Success ? compiled.Body : std::string{});
+                                              compiled.Success && !compiled.IsCompute ? compiled.Body : std::string{});
         }
 
         const std::string serialized = SerializeMaterialGraphGlsl(model, graphName, path);

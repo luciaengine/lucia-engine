@@ -4,6 +4,7 @@
 #include "Assets/AssetDecodeCancellation.h"
 #include "Assets/AssetManager.h"
 #include "Assets/ImportedMaterialCache.h"
+#include "../ImportedMaterialExtensions.h"
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/ScopedFileLock.h"
 #include "Logger/Logger.h"
@@ -134,6 +135,42 @@ bool ValidTransform(std::span<const float, 16> transform)
         transform[11] == 0.0f && transform[15] == 1.0f;
 }
 
+template<class Material, class Visit>
+bool VisitTextureReferences(Material& material, Visit&& visit)
+{
+    for (const auto field : kTextureFields)
+        if (!visit(material.*field))
+            return false;
+    bool valid = true;
+    VisitImportedMaterialExtensions(material, [&](const char*, auto& extension, auto fields) {
+        if (extension)
+            fields(*extension, [&](const char*, auto& field) {
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(field)>, ImportedMaterialTexture>)
+                    valid = valid && visit(field.Reference);
+            });
+    });
+    return valid;
+}
+
+bool ValidExtensions(const ImportedMaterialData& material)
+{
+    bool valid = true;
+    VisitImportedMaterialExtensions(material, [&](const char*, const auto& extension, auto fields) {
+        if (!extension)
+            return;
+        fields(*extension, [&](std::string_view key, const auto& field) {
+            using Field = std::remove_cvref_t<decltype(field)>;
+            if constexpr (std::is_same_v<Field, ImportedMaterialTexture>)
+                valid = valid && field.TexCoord >= 0 && ValidFloats(field.Transform);
+            else if constexpr (std::is_same_v<Field, float>)
+                valid = valid && (key == "attenuationDistance" ? field > 0.0f : std::isfinite(field));
+            else
+                valid = valid && ValidFloats(std::array{field.r, field.g, field.b});
+        });
+    });
+    return valid;
+}
+
 bool ValidMaterial(const ImportedMaterialData& material)
 {
     return material.Name.size() <= kMaximumStringBytes && material.AlphaMode == AlphaMode::Opaque &&
@@ -142,7 +179,7 @@ bool ValidMaterial(const ImportedMaterialData& material)
         ValidFloats(material.DiffuseTextureTransform) && ValidFloats(material.NormalTextureTransform) &&
         ValidFloats(material.SpecularTextureTransform) && ValidFloats(material.EmissiveTextureTransform) &&
         ValidFloats(material.OcclusionTextureTransform) && ValidFloats(material.RoughnessTextureTransform) &&
-        ValidFloats(material.MetallicTextureTransform) &&
+        ValidFloats(material.MetallicTextureTransform) && ValidExtensions(material) &&
         std::isfinite(material.Shininess) && std::isfinite(material.Metallic) &&
         std::isfinite(material.Roughness) && std::isfinite(material.AlphaCutoff);
 }
@@ -151,22 +188,19 @@ bool ValidTextureReferences(const Vector<ImportedMaterialData>& materials, const
 {
     for (const ImportedMaterialData& material : materials)
     {
-        for (const auto field : kTextureFields)
-        {
-            const String* reference = &(material.*field);
-            if (reference->empty())
-                continue;
-            if (reference->size() > kMaximumStringBytes)
+        if (!VisitTextureReferences(material, [&](const String& reference) {
+            if (reference.empty())
+                return true;
+            if (reference.size() > kMaximumStringBytes)
                 return false;
-            if (!GUID(*reference).IsNull())
-                continue;
-            bool embedded = false;
+            if (!GUID(reference).IsNull())
+                return true;
             for (size_t image = 0; image < images.size(); ++image)
-                embedded = embedded || (*reference == std::format("{}{}", kEmbeddedTexturePrefix, image) &&
-                                         images[image].HasContent());
-            if (!embedded)
-                return false;
-        }
+                if (reference == std::format("{}{}", kEmbeddedTexturePrefix, image) && images[image].HasContent())
+                    return true;
+            return false;
+        }))
+            return false;
     }
     return true;
 }
@@ -181,21 +215,21 @@ bool RebaseTextures(const ModelAsset& source, Vector<ImportedMaterialData>& mate
             error = "Cluster models require finite opaque materials";
             return false;
         }
-        for (const auto field : kTextureFields)
-        {
-            String* reference = &(material.*field);
-            if (reference->empty() || IsEmbeddedTextureRef(*reference) || !GUID(*reference).IsNull())
-                continue;
-            const auto path = std::filesystem::path(*reference);
+        if (!VisitTextureReferences(material, [&](String& reference) {
+            if (reference.empty() || IsEmbeddedTextureRef(reference) || !GUID(reference).IsNull())
+                return true;
+            const auto path = std::filesystem::path(reference);
             const GUID guid = manager ? manager->GetRegistry().GetAssetGUID(
                 path.is_absolute() ? path : source.GetPath().parent_path() / path) : GUID::Null();
             if (guid.IsNull())
             {
-                error = std::format("Register texture '{}' before cooking the cluster model", *reference);
+                error = std::format("Register texture '{}' before cooking the cluster model", reference);
                 return false;
             }
-            *reference = guid.ToString();
-        }
+            reference = guid.ToString();
+            return true;
+        }))
+            return false;
     }
     if (!ValidTextureReferences(materials, source.GetEmbeddedImages()))
     {
@@ -899,12 +933,12 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
         return false;
     FlatSet<GUID> dependencies;
     for (const ImportedMaterialData& material : decoded.Materials)
-        for (const auto field : kTextureFields)
-        {
-            const GUID guid(material.*field);
+        VisitTextureReferences(material, [&](const String& reference) {
+            const GUID guid(reference);
             if (!guid.IsNull())
                 dependencies.Insert(guid);
-        }
+            return true;
+        });
     for (const EmbeddedImage& image : decoded.Images)
         if (!image.AssetGuid.IsNull())
             dependencies.Insert(image.AssetGuid);
