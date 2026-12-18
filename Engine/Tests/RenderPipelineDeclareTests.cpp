@@ -135,6 +135,9 @@
 #include "PageStreaming/PageStore/PageStorePatcher.h"
 #include "PageStreaming/PageStore/PageStoreWriter.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/ShaderGraph/SgGraphCompiler.h"
+#include "Rendering/ShaderGraph/SgComputeCollectives.h"
+#include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/BarrierMapping.h"
@@ -13569,6 +13572,366 @@ TEST(RenderPipelineDeclareTests, ComputeNodeOnASampler2DMSBindingReadsAMultisamp
     EXPECT_NE(oneSample.LogText.find("'uDepthMS' has one sample and the shader reads it as a sampler2DMS"),
               std::string::npos)
         << oneSample.LogText;
+    f.Down();
+}
+
+namespace
+{
+std::filesystem::path BuildAuthoredComputeProbe(const ShaderGraph::SgGraphDocument& graph,
+                                               const std::filesystem::path& directory)
+{
+    ShaderGraph::SgNodeLibraryIndex library;
+    ShaderGraph::RegisterPseudoNodes(library);
+    const auto source = ShaderGraph::SgGraphCompiler::Compile(graph, library);
+    if (!source.Success || !source.IsCompute)
+    {
+        for (const auto& error : source.Errors)
+            ADD_FAILURE() << error.Message;
+        return {};
+    }
+
+    ShaderProgramCompileRequest request{};
+    request.debugName = "AuthoredComputeProbe";
+    request.baseDirectory = directory;
+    request.cacheRoot = directory / "shader-cache";
+    request.includeDirs = {TestPaths::StagedRenderingShadersDir()};
+    ShaderStageCompileSpec stage{};
+    stage.stage = "cs";
+    stage.sourcePath = directory / "authored.comp";
+    stage.inlineSource = source.Body;
+    request.stages.push_back(std::move(stage));
+    ShaderProgramCompileResult compiled{};
+    std::string error;
+    if (!ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, compiled, &error) ||
+        !compiled.stageBytes.contains("cs"))
+    {
+        ADD_FAILURE() << error;
+        return {};
+    }
+    return compiled.shaderPkgPath;
+}
+} // namespace
+
+TEST(RenderPipelineDeclareTests, AuthoredComputeGraphDispatchesAndWritesAnalyticValues)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "No shader compiler available";
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ComputeShader", [] { return std::make_unique<Nodes::ComputeShaderNode>(); }, true));
+
+    ShaderGraph::SgGraphDocument graph;
+    graph.Nodes = {
+        {"source", "ComputeSample", 0.0f, 0.0f, {}},
+        {"formula", "MathExpression", 0.0f, 0.0f, {{"formula", "u * v"}}},
+        {"channels", "ComputeColor", 0.0f, 0.0f, {}},
+        {"mix", "ComputeMix", 0.0f, 0.0f, {}},
+        {"output", "ComputeImageOutput", 0.0f, 0.0f, {}},
+    };
+    graph.Edges = {
+        {"formula", "value", "channels", "r"},
+        {"formula", "du", "channels", "g"},
+        {"formula", "dv", "channels", "b"},
+        {"source", "color", "mix", "a"},
+        {"channels", "color", "mix", "b"},
+        {"mix", "color", "output", "color"},
+    };
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("ge-authored-compute")};
+    const auto package = BuildAuthoredComputeProbe(graph, temp.Path());
+    ASSERT_FALSE(package.empty());
+
+    {
+        RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "AuthoredComputeImage";
+        RenderPipelineBlueprint::Pass pass;
+        pass.id = "AuthoredCompute";
+        pass.type = "ComputeShader";
+        pass.enabled = true;
+        pass.perView = true;
+        auto settings = nlohmann::json::parse(R"({
+            "dispatch":{"x":2,"y":1,"z":1},
+            "targetTexture":"Result",
+            "inputs":{"SourceTexture":"View.Color"},
+            "inputUsages":{"SourceTexture":"Sampled"}
+        })");
+        settings["shaderPkg"] = package.generic_string();
+        pass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(pass));
+        blueprint.resources.push_back({"Result",
+            R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"width":13,"height":7},"usage":["storage","shaderResource","copySrc"]})"});
+        blueprint.outputs.push_back({"FinalColor", "Result"});
+
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(std::move(blueprint));
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        ASSERT_TRUE(f.Device->BeginFrame());
+        frame.BeginFrame(0);
+        auto colorDesc = ColorTargetDesc();
+        colorDesc.usage |= static_cast<uint32_t>(TextureUsage::ShaderResource);
+        const auto color = frame.ImportPersistentTexture("AuthoredCompute.Source", colorDesc);
+        const auto depth = frame.ImportPersistentTexture("AuthoredCompute.Depth", DepthTargetDesc());
+        frame.AddPass("AuthoredCompute.Clear", 0,
+            [color](RenderGraph::RGPassBuilder& builder)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Clear.Color.r = 1.0f;
+                ops.Clear.Color.a = 1.0f;
+                builder.AttachColor(0, color, ops);
+            }, [](RenderGraph::RGContext&) {});
+
+        const ViewTargetsRG targets{f.View, color, depth, {}};
+        instance.Declare(frame, std::span(&targets, 1), f.Rs->Views().GetViews());
+        const auto output = instance.GetOutputRG(f.View, "FinalColor");
+        ASSERT_TRUE(output.IsValid());
+        ASSERT_NE(output.Id, color.Id);
+        auto ticket = RequestTextureReadbackRG(f.Device, frame, output, "AuthoredCompute.Readback");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        f.Device->FinalizeFrame();
+        f.Device->WaitForIdle();
+        ViewReadbackResult image{};
+        ASSERT_TRUE(ticket->TryGet(image));
+        ASSERT_EQ(image.width, 13u);
+        ASSERT_EQ(image.height, 7u);
+        ASSERT_EQ(image.format, TextureFormat::R16G16B16A16_FLOAT);
+        ASSERT_EQ(image.pixels.size(), 13u * 7u * 8u);
+        for (const size_t index : {size_t{0}, size_t{90}})
+        {
+            uint16_t pixel[4]{};
+            std::memcpy(pixel, image.pixels.data() + index * sizeof(pixel), sizeof(pixel));
+            const float u = (static_cast<float>(index % image.width) + 0.5f) / image.width;
+            const float v = (static_cast<float>(index / image.width) + 0.5f) / image.height;
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[0]), 0.5f * (1.0f + u * v), 0.001f);
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[1]), 0.5f * v, 0.001f);
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[2]), 0.5f * u, 0.001f);
+            EXPECT_FLOAT_EQ(Mathematics::HalfToFloat(pixel[3]), 1.0f);
+        }
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, AuthoredComputeBufferGraphMapsAndMasksAcrossWorkgroups)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "No shader compiler available";
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ComputeShader", [] { return std::make_unique<Nodes::ComputeShaderNode>(); }, true));
+
+    ShaderGraph::SgGraphDocument generate;
+    generate.Nodes = {
+        {"coordinates", "MathExpression", 0.0f, 0.0f, {{"formula", "u"}}},
+        {"output", "ComputeBufferOutput", 0.0f, 0.0f, {}},
+    };
+    generate.Edges = {{"coordinates", "value", "output", "value"}};
+    ShaderGraph::SgGraphDocument map;
+    map.Nodes = {
+        {"read", "ComputeBufferRead", 0.0f, 0.0f, {}},
+        {"mask", "ComputeMask", 0.0f, 0.0f, {{"threshold", "0.5"}}},
+        {"output", "ComputeBufferOutput", 0.0f, 0.0f, {}},
+    };
+    map.Edges = {{"read", "value", "mask", "value"}, {"mask", "value", "output", "value"}};
+
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("ge-authored-compute-buffer")};
+    const auto generatePackage = BuildAuthoredComputeProbe(generate, temp.Path());
+    const auto mapPackage = BuildAuthoredComputeProbe(map, temp.Path());
+    ASSERT_FALSE(generatePackage.empty());
+    ASSERT_FALSE(mapPackage.empty());
+
+    {
+        RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "AuthoredComputeBuffer";
+        RenderPipelineBlueprint::Pass generatePass;
+        generatePass.id = "GenerateValues";
+        generatePass.type = "ComputeShader";
+        generatePass.enabled = true;
+        generatePass.perView = true;
+        auto settings = nlohmann::json::parse(R"({"dispatch":{"x":2},"targetBuffer":"InputValues"})");
+        settings["shaderPkg"] = generatePackage.generic_string();
+        generatePass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(generatePass));
+
+        RenderPipelineBlueprint::Pass mapPass;
+        mapPass.id = "MapValues";
+        mapPass.type = "ComputeShader";
+        mapPass.enabled = true;
+        mapPass.perView = true;
+        settings = nlohmann::json::parse(R"({
+            "dispatch":{"x":2},
+            "targetBuffer":"MappedValues",
+            "buffers":{"SourceBuffer":"InputValues"},
+            "bufferUsages":{"SourceBuffer":"StorageRead"}
+        })");
+        settings["shaderPkg"] = mapPackage.generic_string();
+        mapPass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(mapPass));
+        blueprint.resources.push_back({"InputValues",
+            R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","size":{"bytes":268},"usage":["storage"]})"});
+        blueprint.resources.push_back({"MappedValues",
+            R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","size":{"bytes":268},"usage":["storage","copySrc"]})"});
+        blueprint.outputs.push_back({"FinalColor", "View.Color"});
+
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(std::move(blueprint));
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        ASSERT_TRUE(f.Device->BeginFrame());
+        frame.BeginFrame(0);
+        const auto color = frame.ImportPersistentTexture("AuthoredComputeBuffer.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("AuthoredComputeBuffer.Depth", DepthTargetDesc());
+        const ViewTargetsRG targets{f.View, color, depth, {}};
+        instance.Declare(frame, std::span(&targets, 1), f.Rs->Views().GetViews());
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        const auto binding = resources->Buffers.find({f.View, "MappedValues"});
+        ASSERT_NE(binding, resources->Buffers.end());
+        ASSERT_TRUE(binding->second.Graph.IsValid());
+        constexpr size_t kElementCount = 67u;
+        auto ticket = RequestBufferReadbackRG(f.Device, frame, binding->second.Graph, 0,
+                                              kElementCount * sizeof(float), "AuthoredComputeBuffer.Readback");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        f.Device->FinalizeFrame();
+        f.Device->WaitForIdle();
+        BufferReadbackResult data{};
+        ASSERT_TRUE(ticket->TryGet(data));
+        ASSERT_EQ(data.bytes.size(), kElementCount * sizeof(float));
+        for (size_t index = 0; index < kElementCount; ++index)
+        {
+            float value = 0.0f;
+            std::memcpy(&value, data.bytes.data() + index * sizeof(float), sizeof(float));
+            EXPECT_FLOAT_EQ(value, index >= kElementCount / 2 ? 1.0f : 0.0f) << index;
+        }
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, AuthoredCollectivesProcessWholeArraysAndRejectOversizedSources)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "No shader compiler available";
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ComputeShader", [] { return std::make_unique<Nodes::ComputeShaderNode>(); }, true));
+
+    constexpr size_t kElementCount = 5;
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("ge-authored-collectives")};
+    RenderPipelineBlueprint blueprint;
+    blueprint.pipelineName = "AuthoredCollectives";
+    const auto addBuffer = [&](std::string name, size_t count) {
+        auto resource = nlohmann::json::parse(R"({
+            "kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage","copySrc"]})");
+        resource["size"]["bytes"] = count * sizeof(float);
+        blueprint.resources.push_back({std::move(name), resource.dump()});
+    };
+    const auto addPass = [&](std::string id, const std::filesystem::path& package, const char* binding,
+                             const char* source) {
+        RenderPipelineBlueprint::Pass pass;
+        pass.id = id;
+        pass.type = "ComputeShader";
+        pass.enabled = true;
+        pass.perView = true;
+        nlohmann::json settings;
+        settings["shaderPkg"] = package.generic_string();
+        settings["targetBuffer"] = id;
+        if (binding)
+        {
+            settings["buffers"][binding] = source;
+            settings["bufferUsages"][binding] = "StorageRead";
+        }
+        pass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(pass));
+    };
+
+    ShaderGraph::SgGraphDocument graph;
+    graph.Nodes = {
+        {"source", "MathExpression", 0.0f, 0.0f, {{"formula", "sin(u * 6.28318530718)"}}},
+        {"output", "ComputeBufferOutput", 0.0f, 0.0f, {}},
+    };
+    graph.Edges = {{"source", "value", "output", "value"}};
+    const auto sourcePackage = BuildAuthoredComputeProbe(graph, temp.Path());
+    ASSERT_FALSE(sourcePackage.empty());
+    addBuffer("InputValues", kElementCount);
+    addPass("InputValues", sourcePackage, nullptr, nullptr);
+
+    std::filesystem::path prefixPackage;
+    for (const auto& operation : ShaderGraph::kSgComputeCollectives)
+    {
+        graph.Nodes.front().TypeId = operation.NodeType;
+        graph.Nodes.front().PortDefaults = {{"threshold", "0.1"}};
+        const auto package = BuildAuthoredComputeProbe(graph, temp.Path());
+        ASSERT_FALSE(package.empty()) << operation.NodeType;
+        addBuffer(std::string(operation.NodeType), operation.TargetElements(kElementCount));
+        addPass(std::string(operation.NodeType), package, operation.SourceBinding, "InputValues");
+        if (operation.Operation == ShaderGraph::SgComputeCollective::PrefixSum)
+            prefixPackage = package;
+    }
+    addBuffer("TooLarge", ShaderGraph::kSgComputeCollectiveCapacity + 1);
+    addBuffer("RejectOversized", ShaderGraph::kSgComputeCollectiveCapacity + 1);
+    addPass("RejectOversized", prefixPackage, "GraphPrefixSource", "TooLarge");
+    blueprint.outputs.push_back({"FinalColor", "View.Color"});
+
+    {
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(std::move(blueprint));
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        ASSERT_TRUE(f.Device->BeginFrame());
+        frame.BeginFrame(0);
+        const auto color = frame.ImportPersistentTexture("AuthoredCollectives.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("AuthoredCollectives.Depth", DepthTargetDesc());
+        const ViewTargetsRG targets{f.View, color, depth, {}};
+        instance.Declare(frame, std::span(&targets, 1), f.Rs->Views().GetViews());
+        EXPECT_EQ(CountPassesNamed(frame.Graph(), "RejectOversized"), 0u);
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        auto readback = [&](std::string_view name, size_t size) -> std::shared_ptr<RGBufferReadbackTicket> {
+            const auto buffer = resources->Buffers.find({f.View, name});
+            if (buffer == resources->Buffers.end())
+                return {};
+            return RequestBufferReadbackRG(f.Device, frame, buffer->second.Graph, 0, size * sizeof(float), "Collective.Readback");
+        };
+        auto prefix = readback("ComputePrefixSum", kElementCount);
+        auto sum = readback("ComputeReduceSum", 1);
+        auto compact = readback("ComputeCompact", kElementCount + 1);
+        auto sort = readback("ComputeSort", kElementCount);
+        ASSERT_TRUE(prefix && sum && compact && sort);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        f.Device->FinalizeFrame();
+        f.Device->WaitForIdle();
+
+        const auto expect = [](const auto& ticket, const std::vector<float>& expected) {
+            BufferReadbackResult data{};
+            ASSERT_TRUE(ticket->TryGet(data));
+            ASSERT_EQ(data.bytes.size(), expected.size() * sizeof(float));
+            for (size_t i = 0; i < expected.size(); ++i)
+            {
+                float value = 0.0f;
+                std::memcpy(&value, data.bytes.data() + i * sizeof(float), sizeof(float));
+                EXPECT_NEAR(value, expected[i], 0.00001f) << i;
+            }
+        };
+        const float a = std::sin(6.28318530718f * 0.1f);
+        const float b = std::sin(6.28318530718f * 0.3f);
+        expect(prefix, {a, a + b, a + b, a, 0});
+        expect(sum, {0});
+        expect(compact, {2, a, b, 0, 0, 0});
+        expect(sort, {-b, -a, 0, a, b});
+    }
     f.Down();
 }
 
