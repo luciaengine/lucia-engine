@@ -231,6 +231,9 @@ void main()
                         gRecorded = true;
                     }
 
+                    if (PtReuseMatteLighting(p, primaryHs, gNormal, gDiffAlbedo, gSpecAlbedo, gSpecRough))
+                        traceThisPixel = false;
+
                     if (primaryHs.EmissivePeak > 0.0)
                         sampleSpec += throughput * primaryHs.Emissive;
 

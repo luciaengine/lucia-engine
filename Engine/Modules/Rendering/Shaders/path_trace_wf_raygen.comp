@@ -207,6 +207,12 @@ void main()
                     gSpecRough = isGlassPx ? 0.0 : ((primaryHs.EmissivePeak > 0.05) ? 0.0 : mix(primaryHs.Surf.Roughness, primaryHs.Surf.CoatRough, clamp(primaryHs.Surf.ClearCoat, 0.0, 1.0)));
                 }
 
+                if (PtReuseMatteLighting(p, primaryHs, gNormal, gDiffAlbedo, gSpecAlbedo, gSpecRough))
+                {
+                    traceThisPixel = false;
+                    stateFlags &= ~kWfStateTracePixel;
+                }
+
                 if (primaryHs.EmissivePeak > 0.0)
                     sampleSpec += throughput * primaryHs.Emissive;
 

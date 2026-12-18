@@ -2371,6 +2371,42 @@ void PtAccumulateStaticLobe(
     outM2 = mix(prevM.y, curLum * curLum, mAlpha);
 }
 
+// Keep primary visibility current. Only defer secondary work on mature matte
+// surfaces, refreshing alternating pixels even during a long camera move.
+// The nearest tap must pass both lobes' stricter-than-resolve checks so the
+// normal bilinear history gather always has a contributor on deferred pixels.
+bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+{
+    if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
+        uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
+        ((uint(p.x + p.y) + uTraceCfg.z) & 1u) == 0u)
+        return false;
+    if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
+        hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
+        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0)
+        return false;
+
+    vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
+    vec2 prevUv;
+    if (!ComputePrevUv(uv, hit.PrevHitPos, prevUv))
+        return false;
+    vec2 prevPixel = prevUv * vec2(uDims.xy);
+    if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
+        distance(prevPixel, vec2(p) + 0.5) > 8.0)
+        return false;
+    uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
+    vec4 surface = ge_ptPrevGuide[q * 3u];
+    float depth = length(hit.PrevHitPos - uPrevCameraPos.xyz);
+    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.995 ||
+        abs(surface.w - depth) > 0.01 * depth ||
+        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.03 ||
+        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.03)
+        return false;
+    vec4 d = ge_ptPrevMoments[q * 2u];
+    vec4 s = ge_ptPrevMoments[q * 2u + 1u];
+    return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.25;
+}
+
 void PtBoxClampMotionHistory(
     vec3 gNormal,
     float gDepth,
