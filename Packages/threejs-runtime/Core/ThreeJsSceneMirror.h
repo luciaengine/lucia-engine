@@ -3,8 +3,13 @@
 #include "AssetCore/GUID.h"
 #include "Components/Transform.h"
 #include "ECS/Entity.h"
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Matrix4x4.h"
+#include "Types/ScopedSubscription.h"
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -54,6 +59,8 @@ struct MirrorNodeDesc
     bool HasMaterial = false;
     bool SupportsSharedScene = false;
     bool IsDrawable = false;
+    bool IsInstancedMesh = false;
+    std::vector<Mathematics::Matrix4x4> InstanceMatrices;
     bool MeshCastsShadows = false;
     bool MeshReceivesShadows = false;
     float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
@@ -167,6 +174,10 @@ private:
         bool SupportsSharedScene = false;
         bool IsDrawable = false;
         bool ReportedUnsupportedDrawable = false;
+        bool IsInstancedMesh = false;
+        Mathematics::BoundingBox InstanceMeshBounds;
+        std::vector<Mathematics::Matrix4x4> InstanceMatrices;
+        std::vector<uint32_t> InstanceRows;
         bool MeshCastsShadows = false;
         bool MeshReceivesShadows = false;
         bool HasNativeMaterial = false;
@@ -195,9 +206,13 @@ private:
     void SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked);
     void ClearTrackedNodeNativeRenderables(TrackedNode& tracked);
     void DestroyNativePathTracingVolume();
+    void SubmitInstancedMeshes();
+    void ReleaseInstanceRows(TrackedNode& node);
 
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
+    ScopedSubscription m_InstanceSubmission;
+    std::weak_ptr<std::atomic<bool>> m_RenderServicesLifetime;
     uint64_t m_GuidSalt = 0;
     std::function<void()> m_OnStructureChanged;
     std::function<void(ECS::EntityHandle)> m_OnRootComponentEdited;

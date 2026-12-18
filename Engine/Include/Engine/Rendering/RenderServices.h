@@ -1859,6 +1859,11 @@ class RenderServices
     // The returned subscription unregisters on destruction; drop it before
     // any state the callback closure captures is destroyed. Safe even if this
     // RenderServices died first (see ScopedSubscription).
+    // Main-thread callback after ECS extraction and before world batch keys are built.
+    // The returned subscription owns the callback's registration.
+    using WorldInstanceEmitFn = std::function<void()>;
+    [[nodiscard]] ScopedSubscription RegisterWorldInstanceEmit(WorldInstanceEmitFn fn);
+
     using ForwardEmitFn = std::function<void(ForwardEmitContext&)>;
     using DepthEmitFn = std::function<void(DepthEmitContext&, DepthPassType)>;
 
@@ -2790,10 +2795,16 @@ class RenderServices
         uint64_t Handle = 0;
         DepthEmitFn Fn;
     };
+    struct WorldInstanceProducerEntry
+    {
+        uint64_t Handle = 0;
+        WorldInstanceEmitFn Fn;
+    };
     struct DrawProducerBlock
     {
         std::vector<ForwardProducerEntry> Forward;
         std::vector<DepthProducerEntry> Depth;
+        std::vector<WorldInstanceProducerEntry> WorldInstances;
         uint64_t NextHandle = 1;
     };
     std::shared_ptr<DrawProducerBlock> m_DrawProducers = std::make_shared<DrawProducerBlock>();

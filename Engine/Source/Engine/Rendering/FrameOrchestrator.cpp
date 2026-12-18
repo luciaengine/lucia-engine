@@ -1381,7 +1381,8 @@ bool FrameOrchestrator::BuildFrameGraph(Rendering::RenderGraph::RGFrame& frame,
         {
             const uint64_t frameIdx = m_Services->GetGPUScene() ? static_cast<uint64_t>(m_Services->GetGPUScene()->GetFrameIndex()) : 0ull;
             const bool extractionBeganThisFrame = (m_Services->m_WorldBeginFrameIndex == frameIdx);
-            const bool hasSubmissions = (m_Services->m_WorldSubmissionCountThisFrame.load(std::memory_order_relaxed) > 0u);
+            const bool hasSubmissions = m_Services->m_WorldSubmissionCountThisFrame.load(std::memory_order_relaxed) > 0u ||
+                                        !m_Services->m_DrawProducers->WorldInstances.empty();
             const bool alreadyBuilt = (m_Services->m_WorldDrawListsBuiltFrameIndex == frameIdx);
             if (!alreadyBuilt && extractionBeganThisFrame && hasSubmissions)
                 m_Services->BuildWorldBatchKeys();

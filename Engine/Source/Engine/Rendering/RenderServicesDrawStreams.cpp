@@ -85,6 +85,18 @@ namespace Engine::Renderer
 {
 using namespace ::GameEngine::Rendering;
 
+ScopedSubscription RenderServices::RegisterWorldInstanceEmit(WorldInstanceEmitFn fn)
+{
+    if (!fn)
+        return {};
+    const uint64_t handle = m_DrawProducers->NextHandle++;
+    m_DrawProducers->WorldInstances.push_back({handle, std::move(fn)});
+    DrawProducerBlock* block = m_DrawProducers.get();
+    return ScopedSubscription(m_DrawProducers, [block, handle]() {
+        std::erase_if(block->WorldInstances, [handle](const auto& entry) { return entry.Handle == handle; });
+    });
+}
+
 ScopedSubscription RenderServices::RegisterForwardEmit(ForwardEmitFn fn, ForwardProducerOptions options)
 {
     if (!fn)
