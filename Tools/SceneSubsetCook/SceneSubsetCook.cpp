@@ -1,5 +1,7 @@
 // Derive inspectable runtime data from the canonical scene parser. No ECS,
 // renderer, asset registry, authored-source edits or project-specific heuristics.
+#include "FramingPreview.h"
+
 #include "Scene/SceneIO.h"
 #include "Types/StringUtils.h"
 #include <nlohmann/json.hpp>
@@ -55,8 +57,9 @@ int main(int argc, char** argv)
     namespace fs = std::filesystem;
     try
     {
-        fs::path source, output, selection, groupFile;
+        fs::path source, output, selection, groupFile, framingFile;
         bool includeProperties = false;
+        bool binarySnapshot = false;
         for (int i = 1; i < argc; ++i)
         {
             const std::string argument = argv[i];
@@ -65,16 +68,35 @@ int main(int argc, char** argv)
                 includeProperties = true;
                 continue;
             }
+            if (argument == "--binary-snapshot" && !binarySnapshot)
+            {
+                binarySnapshot = true;
+                continue;
+            }
             fs::path* destination = argument == "--scene" ? &source : argument == "--output" ? &output :
-                argument == "--selection" ? &selection : argument == "--groups" ? &groupFile : nullptr;
+                argument == "--selection" ? &selection : argument == "--groups" ? &groupFile :
+                argument == "--framing" ? &framingFile : nullptr;
             if (!destination || i + 1 >= argc || !destination->empty())
-                throw std::runtime_error("Usage: SceneSubsetCook --scene FILE --output NEW_DIRECTORY [--selection IDS_JSON | --groups GROUPS_JSON] [--properties]");
+                throw std::runtime_error("Usage: SceneSubsetCook --scene FILE --binary-snapshot or "
+                                         "SceneSubsetCook --scene FILE --output NEW_DIRECTORY "
+                                         "[--selection IDS_JSON | --groups GROUPS_JSON] [--properties] [--framing CAMERA_JSON]");
             *destination = argv[++i];
+        }
+        if (binarySnapshot)
+        {
+            if (source.empty() || !output.empty() || !selection.empty() || !groupFile.empty() ||
+                !framingFile.empty() || includeProperties)
+                throw std::runtime_error("--binary-snapshot requires --scene FILE and takes no subset arguments");
+            const auto result = Scene::WriteSceneBinarySnapshot(source);
+            if (!result)
+                throw std::runtime_error(result.Error->message);
+            std::cout << "Wrote binary scene snapshot for " << source.generic_string() << '\n';
+            return 0;
         }
         if (source.empty() || output.empty())
             throw std::runtime_error("Scene and new output directory are required");
-        if (includeProperties && !groupFile.empty())
-            throw std::runtime_error("--properties requires catalog output");
+        if (!groupFile.empty() && (includeProperties || !framingFile.empty()))
+            throw std::runtime_error("--properties and --framing require catalog output");
         if (!selection.empty() && !groupFile.empty())
             throw std::runtime_error("Use selection OR groups, not both");
         source = fs::canonical(source);
@@ -160,7 +182,8 @@ int main(int argc, char** argv)
             if (!prepared)
                 throw std::runtime_error(Scene::GetLastSceneIOError().message);
         }
-        const auto catalog = Scene::DescribePreparedScene(*prepared, includeProperties);
+        const bool projectProperties = includeProperties || !framingFile.empty();
+        const auto catalog = Scene::DescribePreparedScene(*prepared, projectProperties);
         if (!catalog)
             throw std::runtime_error(Scene::GetLastSceneIOError().message);
         nlohmann::json entities = nlohmann::json::array();
@@ -169,7 +192,7 @@ int main(int argc, char** argv)
             entities.push_back({{"id", entity.Id}, {"name", entity.Name},
                 {"parent", entity.Parent ? nlohmann::json(*entity.Parent) : nlohmann::json(nullptr)},
                 {"components", entity.Components}, {"dependency_ids", entity.DependencyIds}});
-            if (includeProperties)
+            if (projectProperties)
             {
                 auto& fields = entities.back()["properties"];
                 fields = nlohmann::json::object();
@@ -178,6 +201,14 @@ int main(int argc, char** argv)
                 for (const auto& property : entity.Properties)
                     fields[property.Component][property.Field] = EncodeSceneValue(property.Value);
             }
+        }
+        std::optional<Tools::FramingPreview> framing;
+        if (!framingFile.empty())
+        {
+            framing = Tools::MakeFramingPreview(framingFile, entities);
+            if (!includeProperties)
+                for (auto& entity : entities)
+                    entity.erase("properties");
         }
         nlohmann::json report{{"format", 1}, {"source", source.generic_string()},
             {"selection_roots", roots}, {"entities", std::move(entities)},
@@ -204,6 +235,11 @@ int main(int argc, char** argv)
         if (encoded)
             write("scene.scene", *encoded);
         write("catalog.json", report.dump(2) + '\n');
+        if (framing)
+        {
+            write("framing.json", framing->Report);
+            write("framing.ppm", framing->Image);
+        }
         // This is a tool-completion marker, NOT a signed build receipt or a
         // runtime acceptance claim. Build integration must bind hashes and pins.
         write("complete.json", nlohmann::json{{"format", 1}, {"entities", catalog->size()},

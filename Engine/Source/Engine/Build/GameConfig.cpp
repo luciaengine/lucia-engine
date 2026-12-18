@@ -239,6 +239,8 @@ GameConfig LoadGameConfig(const std::filesystem::path& path)
 
     if (doc.contains("waitForSplineRecipes") && doc["waitForSplineRecipes"].is_boolean())
         cfg.waitForSplineRecipes = doc["waitForSplineRecipes"].get<bool>();
+    if (doc.contains("useStartupSceneBinarySnapshot") && doc["useStartupSceneBinarySnapshot"].is_boolean())
+        cfg.useStartupSceneBinarySnapshot = doc["useStartupSceneBinarySnapshot"].get<bool>();
 
     if (doc.contains("scriptAssemblyPath") && doc["scriptAssemblyPath"].is_string())
         cfg.scriptAssemblyPath = doc["scriptAssemblyPath"].get<std::string>();
@@ -343,6 +345,7 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg)
     doc["startupScene"] = cfg.startupScene;
     doc["renderPipeline"] = cfg.renderPipeline;
     doc["waitForSplineRecipes"] = cfg.waitForSplineRecipes;
+    doc["useStartupSceneBinarySnapshot"] = cfg.useStartupSceneBinarySnapshot;
     doc["scriptAssemblyPath"] = cfg.scriptAssemblyPath;
 
     if (!cfg.appIconPath.empty())

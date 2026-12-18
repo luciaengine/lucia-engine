@@ -4417,6 +4417,21 @@ static bool ReadRootDocument(const std::filesystem::path& path, const SceneReadO
         return false;
     }
     markPhase(timings.ReadMs);
+    if (options.UseBinarySnapshot)
+    {
+        if (TryReadSceneBinarySnapshot(path, text, document))
+        {
+            markPhase(timings.ParseMs);
+            if (ValidateDocument(document, &error.message, &error.line))
+            {
+                markPhase(timings.ValidateMs);
+                timings.UsedBinarySnapshot = true;
+                return true;
+            }
+            document = {};
+            error = SceneIOError{path};
+        }
+    }
     if (!ParseDocument(path, text, document, &error.message, &error.line))
         return false;
     std::filesystem::path errorFile;
@@ -4844,6 +4859,7 @@ static SceneInstantiateResult InstantiateReadScene(ECS::World& world, const Scen
     result.Timings.ParseMs = read.Timings.ParseMs;
     result.Timings.ValidateMs = read.Timings.ValidateMs;
     result.Timings.SourcesMs = read.Timings.SourcesMs;
+    result.Timings.UsedBinarySnapshot = read.Timings.UsedBinarySnapshot;
     return result;
 }
 

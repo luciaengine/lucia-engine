@@ -56,7 +56,11 @@ void ReadOnWorker(SceneLoadState& state)
     state.ReadTicket.Start();
     state.Read = Scene::ReadSceneDocument(state.SceneFile, state.ReadOptions);
     if (state.Read)
+    {
+        if (state.Read.Timings.UsedBinarySnapshot)
+            Logger::Log::Info("SceneLoad: '{}' used the binary scene snapshot", state.SceneFile.generic_string());
         state.ReadTicket.Complete();
+    }
     else
         state.ReadTicket = {}; // WorkTicket has no Fail: an abandoned ticket counts as failed
     state.ReadDone.store(true, std::memory_order_release);
@@ -293,7 +297,8 @@ void SceneLoader::Begin(const std::shared_ptr<SceneLoadState>& state)
     state->Resolver->HoldSourceRoots();
     state->ReadOptions = {.AssetResolver = state->Resolver.get(),
                           .AssetRootOverride = assetRoot,
-                          .ProjectRoot = engine.GetWorkspaceRoot()};
+                          .ProjectRoot = engine.GetWorkspaceRoot(),
+                          .UseBinarySnapshot = state->Request.UseBinarySnapshot};
     state->ReadTicket =
         m_ReadCategory.BeginWork(m_Tracker.Intern(state->SceneFile.generic_string()), 1.0);
     state->Current = SceneLoadState::Step::WaitingForScan;
