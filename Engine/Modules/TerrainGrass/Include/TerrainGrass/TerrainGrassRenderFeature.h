@@ -3,6 +3,7 @@
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
@@ -194,7 +195,7 @@ public:
         uint32 UseOcclusion = 0;
         uint32 CompareVisibility = 0;
         uint32 Padding = 0;
-        float ViewProjectionRel[16] = {};
+        Mathematics::Matrix4x4 ViewProjectionRel{glm::mat4(0.0f)};
     };
     static_assert(sizeof(GrassPlaceParamsGPU) == 320);
 

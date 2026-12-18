@@ -1838,7 +1838,7 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
         const auto* view = rs.Views().FindViewDesc(viewId);
         const auto* camera = view ? rs.Views().FindCameraData(view->cameraId) : nullptr;
         if (occlusion.IsValid() && camera)
-            std::memcpy(place.ViewProjectionRel, camera->viewProjRel.Data(), sizeof(place.ViewProjectionRel));
+            place.ViewProjectionRel = camera->viewProjRel;
         else
         {
             place.UseOcclusion = 0;
