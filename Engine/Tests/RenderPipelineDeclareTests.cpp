@@ -45086,6 +45086,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         sun.color[2] = 1.0f;
         sun.castsLight = 1u;
         sun.castsShadows = 0u;
+        // Exercise general ray generation with a masked instance in the TLAS.
+        sun.intensity /= 3.0f;
+        rs.SubmitLight(1u, sun);
+        rs.SubmitLight(1u, sun);
         rs.SubmitLight(1u, sun);
 
         rs.Materials().BeginFrame();
@@ -45159,6 +45163,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
                     const auto outHdr =
                         ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
                     frame.MarkOutput(outHdr);
+                    bool generalRayGen = false;
+                    for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                        generalRayGen |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.RayGen.S");
+                    EXPECT_TRUE(generalRayGen);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTexMask.Readback");
                 }
                 frame.Execute();
@@ -54271,6 +54279,17 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
             EXPECT_TRUE(hasPassPrefix(passNames, "TSR.Resolve"));
             EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"));
             EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.DeviceTemporalUpscale.View"));
+        }
+
+        if (!failingEncoder)
+        {
+            rs.SubmitLight(1u, dirLight);
+            rs.SubmitLight(1u, dirLight);
+            std::vector<std::string> passNames;
+            ViewReadbackResult rb{};
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
         }
 
         rs.Shutdown();

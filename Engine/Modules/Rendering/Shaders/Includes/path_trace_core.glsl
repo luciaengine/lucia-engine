@@ -1022,6 +1022,11 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     if (uDims.z > 0u)
     {
         rayQueryEXT srq;
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                              0xFFu, origin, 0.002, dir, maxDist);
+        rayQueryProceedEXT(srq);
+#else
         rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
                               0xFFu, origin, 0.002, dir, maxDist);
         while (rayQueryProceedEXT(srq))
@@ -1032,6 +1037,7 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
                     rayQueryConfirmIntersectionEXT(srq);
             }
         }
+#endif
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
     }
@@ -2443,6 +2449,10 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
     rayQueryEXT rq;
     if (uDims.z > 0u)
     {
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, ro, tMin, rd, tMax);
+        rayQueryProceedEXT(rq);
+#else
         rayQueryInitializeEXT(rq, uTlas, 0u, 0xFFu, ro, tMin, rd, tMax);
         while (rayQueryProceedEXT(rq))
         {
@@ -2452,6 +2462,7 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
                     rayQueryConfirmIntersectionEXT(rq);
             }
         }
+#endif
         if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
         {
             bestT = rayQueryGetIntersectionTEXT(rq, true);

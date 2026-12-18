@@ -661,6 +661,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_CacheDecayPipeline = {};
     m_WfRayGenPipeline = {};
     m_WfDirectPipeline = {};
+    m_WfOpaquePipeline = {};
     m_WfPrepPipeline = {};
     m_WfDiffusePipeline = {};
     m_WfGlossyPipeline = {};
@@ -672,6 +673,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_CacheDecayMeta.reset();
     m_WfRayGenMeta.reset();
     m_WfDirectMeta.reset();
+    m_WfOpaqueMeta.reset();
     m_WfPrepMeta.reset();
     m_WfDiffuseMeta.reset();
     m_WfGlossyMeta.reset();
@@ -680,6 +682,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_CacheDecaySet0Layout = {};
     m_WfRayGenSet0Layout = {};
     m_WfDirectSet0Layout = {};
+    m_WfOpaqueSet0Layout = {};
     m_WfPrepSet0Layout = {};
     m_WfDiffuseSet0Layout = {};
     m_WfGlossySet0Layout = {};
@@ -721,6 +724,8 @@ void PathTracingService::OnDeviceRebuilt()
     m_TlasContentValid = false;
     m_BuiltInstanceHash = 0;
     m_PendingTlasHash = 0;
+    m_BuiltTlasOpaque = false;
+    m_PendingTlasOpaque = false;
     m_LastInstanceCount = 0;
     m_HaveSceneEpoch = false;
     m_LastSceneEpoch = 0;
@@ -760,6 +765,8 @@ void PathTracingService::TickInactive()
     m_TlasContentValid = false;
     m_BuiltInstanceHash = 0;
     m_PendingTlasHash = 0;
+    m_BuiltTlasOpaque = false;
+    m_PendingTlasOpaque = false;
     m_LastInstanceCount = 0;
     m_TlasBuildExecuted.reset();
     m_HaveSceneEpoch = false;
@@ -1046,6 +1053,8 @@ void PathTracingService::LoadShaders()
                 m_WfRayGenSet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen_direct.shaderpkg", "PathTracing.WF.RayGen.Direct",
                 m_WfDirectPipeline, m_WfDirectMeta, m_WfDirectSet0Layout);
+    loadCompute("Shaders/path_trace_wf_raygen_opaque.shaderpkg", "PathTracing.WF.RayGen.Opaque",
+                m_WfOpaquePipeline, m_WfOpaqueMeta, m_WfOpaqueSet0Layout);
     loadCompute("Shaders/path_trace_wf_prep.shaderpkg", "PathTracing.WF.Prep", m_WfPrepPipeline, m_WfPrepMeta,
                 m_WfPrepSet0Layout);
     loadCompute("Shaders/path_trace_wf_diffuse.shaderpkg", "PathTracing.WF.Diffuse", m_WfDiffusePipeline,
@@ -1114,6 +1123,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         {
             m_TlasContentValid = true;
             m_BuiltInstanceHash = m_PendingTlasHash;
+            m_BuiltTlasOpaque = m_PendingTlasOpaque;
         }
         m_TlasBuildExecuted.reset();
     }
@@ -1569,6 +1579,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
 
     bool doTlasBuild = false;
     uint32_t count = 0;
+    bool allOpaque = true;
     uint64_t refreshHash = 0;
     if (needRefresh)
     {
@@ -1590,7 +1601,9 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
                 for (uint32_t c = 0; c < 4; ++c)
                     dst.Transform[r * 4 + c] = elements[c * 4 + r];
             dst.CustomIndexAndMask = (instanceIdx & 0x00FFFFFFu) | (0xFFu << 24);
-            dst.SbtOffsetAndFlags = (ResolveTlasInstanceFlags(materials, inst.materialIndex) & 0xFFu) << 24;
+            const uint32_t flags = ResolveTlasInstanceFlags(materials, inst.materialIndex);
+            allOpaque &= (flags & Rendering::kTlasInstanceFlagForceOpaque) != 0u;
+            dst.SbtOffsetAndFlags = (flags & 0xFFu) << 24;
             dst.BlasAddress = blasAddress;
             m_InstanceScratch.push_back(dst);
         };
@@ -1727,6 +1740,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         if (!m_Backend->PrepareTlas(m_TlasSlot, count))
             return;
         m_PendingTlasHash = refreshHash;
+        m_PendingTlasOpaque = allOpaque && count > 0u;
         if (!m_Backend->IsTlasBuilt(m_TlasSlot))
             m_TlasContentValid = false;
         m_TlasBuildExecuted = std::make_shared<std::atomic<bool>>(false);
@@ -1853,8 +1867,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         for (Rendering::ComputePipelineId pid :
-             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline,
-              m_WfDeltaPipeline, m_WfResolvePipeline})
+             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfPrepPipeline, m_WfDiffusePipeline,
+              m_WfGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
                 m_Device->RequestComputePipeline(pid);
@@ -2868,10 +2882,16 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         // A separate shader keeps the reservoir loops and their live registers
         // out of simple lighting passes. The full pipeline is always available.
         const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
-        const auto rayGen = direct ? m_WfDirectPipeline : m_WfRayGenPipeline;
-        const auto* rayGenMeta = direct ? m_WfDirectMeta.get() : m_WfRayGenMeta.get();
-        const auto* rayGenLayout = direct ? &m_WfDirectSet0Layout : &m_WfRayGenSet0Layout;
-        const char* rayGenName = direct ? "PathTracing.WF.RayGen.Direct.S" : "PathTracing.WF.RayGen.S";
+        // A scheduled rebuild may be culled. Both the last committed TLAS and
+        // any replacement must permit skipping triangle candidate callbacks.
+        const bool opaque = !direct && m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque) &&
+                            m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
+        const auto rayGen = direct ? m_WfDirectPipeline : opaque ? m_WfOpaquePipeline : m_WfRayGenPipeline;
+        const auto* rayGenMeta = direct ? m_WfDirectMeta.get() : opaque ? m_WfOpaqueMeta.get() : m_WfRayGenMeta.get();
+        const auto* rayGenLayout = direct ? &m_WfDirectSet0Layout :
+                                   opaque ? &m_WfOpaqueSet0Layout : &m_WfRayGenSet0Layout;
+        const char* rayGenName = direct ? "PathTracing.WF.RayGen.Direct.S" :
+                                 opaque ? "PathTracing.WF.RayGen.Opaque.S" : "PathTracing.WF.RayGen.S";
         for (uint32_t s = 0u; s < spp; ++s)
         {
             char rgPassName[kRenderViewNameCapacity];

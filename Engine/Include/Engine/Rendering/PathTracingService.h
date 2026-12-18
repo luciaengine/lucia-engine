@@ -263,6 +263,8 @@ class PathTracingService
     bool m_HaveSceneEpoch = false;
     uint64_t m_BuiltInstanceHash = 0;
     uint64_t m_PendingTlasHash = 0;
+    bool m_BuiltTlasOpaque = false;
+    bool m_PendingTlasOpaque = false;
     bool m_TlasContentValid = false;
     std::shared_ptr<std::atomic<bool>> m_TlasBuildExecuted;
     std::atomic<uint64_t> m_ResetGeneration{0};
@@ -294,6 +296,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_WfDirectPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfDirectMeta;
     Rendering::DescriptorSetLayoutDesc m_WfDirectSet0Layout{};
+    Rendering::ComputePipelineId m_WfOpaquePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfOpaqueMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfOpaqueSet0Layout{};
     Rendering::ComputePipelineId m_WfPrepPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfPrepMeta;
     Rendering::DescriptorSetLayoutDesc m_WfPrepSet0Layout{};
