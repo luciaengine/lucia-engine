@@ -18,6 +18,8 @@ set(LEVEL_DESIGN_SOURCES
     Source/MeshCut.cpp
     Source/LevelWear.cpp
     Source/RubbleGenerator.cpp
+    Source/SpatialPlacement.cpp
+    Source/SceneBoundsLint.cpp
 )
 
 add_library(LevelDesign OBJECT
@@ -52,6 +54,9 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     add_executable(LevelDesignTests
         Tests/LevelDesignTests.cpp
         Tests/GeometryAttributeTests.cpp
+        Tests/PlacementTests.cpp
+        Tests/PlacementViewTests.cpp
+        Tests/SceneBoundsLintTests.cpp
         ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/LevelDesign/LevelMeshConversion.cpp
     )
     target_include_directories(LevelDesignTests PRIVATE

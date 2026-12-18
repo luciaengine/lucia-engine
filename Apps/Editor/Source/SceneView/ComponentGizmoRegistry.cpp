@@ -23,6 +23,18 @@ void ComponentGizmoRegistry::Register(ECS::ComponentTypeId typeId, ComponentGizm
         m_Draws.emplace_back(typeId, draw);
 }
 
+void ComponentGizmoRegistry::RegisterWorld(WorldGizmoDraw draw)
+{
+    if (draw && std::find(m_WorldDraws.begin(), m_WorldDraws.end(), draw) == m_WorldDraws.end())
+        m_WorldDraws.push_back(draw);
+}
+
+void ComponentGizmoRegistry::DrawWorld(GizmoRenderContext& context, const ECS::World& world) const
+{
+    for (const auto draw : m_WorldDraws)
+        draw(context, world);
+}
+
 void ComponentGizmoRegistry::Draw(GizmoRenderContext& context, const ECS::World& world, ECS::EntityHandle entity) const
 {
     if (!world.IsValid(entity))
