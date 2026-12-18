@@ -15,6 +15,21 @@ layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
+// A negative hit distance identifies glass. Only camera motion uses a
+// receiver tint for transmission at one sample per pixel.
+const float kGlassHit = -1.0;
+const float kGlassMotionHit = -2.0;
+
+// Change the demodulation basis without changing the displayed radiance.
+// Scale luminance moments by the ratio of the two RGB estimates.
+void WfConvertGlassHistory(vec3 factor, inout vec4 mean, inout vec4 moments)
+{
+    float oldLum = Luminance(mean.rgb);
+    mean.rgb *= factor;
+    float scale = oldLum > 1e-6 ? Luminance(mean.rgb) / oldLum : Luminance(factor);
+    moments.xy *= vec2(scale, scale * scale);
+}
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -41,6 +56,7 @@ void main()
     vec3 gPrevHitPos = vec3(0.0);
     float gBounce1Dist = -1.0;
     uint stateFlags = 0u;
+    bool movingTransmission = uFlags.w == 1u && spp == 1u && (uFlags.z & 16u) == 0u;
     if (inBounds)
     {
         vec4 prevHitAndFlags = ge_wfState[pxIdx].PrevHitAndFlags;
@@ -53,7 +69,7 @@ void main()
             gBounce1Dist = ge_wfState[pxIdx].SampleDiff.w;
         }
         // Stationary accumulation must not remodulate history with jittered receiver colors.
-        if (uFlags.w == 1u && (stateFlags & kWfStateIsGlass) != 0u && spp == 1u && (uFlags.z & 16u) == 0u)
+        if (movingTransmission && (stateFlags & kWfStateIsGlass) != 0u)
         {
             // A Fresnel reflection can replace the transmitted sample. Fill
             // just that guide from nearby transmitted rays on the same surface.
@@ -396,7 +412,14 @@ void main()
             vec4 prevSpecM = ge_ptPrevMoments[pxIdx * 2u + 1u];
             cbHadHistory = true;
 
-            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
+            // The moving transmission guide divides the specular estimate by
+            // receiver tint. Return to radiance when motion stops. The receiver
+            // changing beneath a smooth interface is not a silhouette.
+            vec3 coverageTint = gSpecAlbedo;
+            if (gIsGlass && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
+                ge_ptPrevGuide[pxIdx * 3u + 1u].w == kGlassMotionHit)
+                coverageTint = ge_ptPrevGuide[pxIdx * 3u + 2u].rgb;
+            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
             {
                 PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
@@ -409,6 +432,8 @@ void main()
                 outSpecGrad = 0.0;
                 PtAccumulateStaticLobe(frameDiff, curDiffLum, prevDiffA, prevDiffM, false,
                                        outDiffMean, outDiffCount, outDiffM1, outDiffM2);
+                if (any(notEqual(coverageTint, gSpecAlbedo)))
+                    WfConvertGlassHistory(coverageTint, prevSpecA, prevSpecM);
                 PtAccumulateStaticLobe(frameSpec, curSpecLum, prevSpecA, prevSpecM, true,
                                        outSpecMean, outSpecCount, outSpecM1, outSpecM2);
             }
@@ -594,7 +619,12 @@ void main()
                         (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
                         abs(gSpecRough - pg2.w) >= 0.18)
                         continue;
-                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, gNormal, gSpecAlbedo,
+                    // A stationary glass guide has no receiver tint. Reuse it
+                    // only for small camera steps on the same glass surface.
+                    bool enteringMotion = movingTransmission && glassHistory && pg1.w == kGlassHit &&
+                                          distance(sPx, vec2(p)) < 2.0;
+                    vec3 testTint = enteringMotion ? pg2.rgb : gSpecAlbedo;
+                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, gNormal, testTint,
                                                                 gSpecRough, gBounce1Dist, gIsGlass);
                     if (w <= 1e-5)
                         continue;
@@ -602,6 +632,11 @@ void main()
                     vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
                     if (pmS.w < 0.0)
                         continue;
+                    if (enteringMotion)
+                    {
+                        WfConvertGlassHistory(pg2.rgb / gSpecAlbedo, paS, pmS);
+                        paS.a = min(paS.a, 12.0);
+                    }
                     histSpecRgb += paS.rgb * w;
                     histSpecCount += paS.a * w;
                     histSpecMom += pmS.xy * w;
@@ -813,7 +848,8 @@ void main()
     ge_ptMoments[pxIdx * 2u + 0u] = vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad);
     ge_ptMoments[pxIdx * 2u + 1u] = vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad);
 
-    float packedHitMeta = gIsGlass ? -1.0 : max(0.0, gBounce1Dist);
+    float glassMeta = movingTransmission ? kGlassMotionHit : kGlassHit;
+    float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
     ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
     ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
     ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);

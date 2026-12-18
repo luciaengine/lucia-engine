@@ -51431,10 +51431,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         ViewReadbackResult silhouette36{};
         std::array<ViewReadbackResult, 8> startup{};
         ViewReadbackResult settled{};
+        ViewReadbackResult firstMove{}, lastMove{}, firstStop{};
         const auto roomCamera = cam;
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 184 && executed < 168; ++iter)
+        for (int iter = 0; iter < 201 && executed < 185; ++iter)
         {
             if (executed == 104)
             {
@@ -51442,6 +51443,20 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cam = roomCamera;
                 rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
                 ptService.ResetAccumulation();
+            }
+            // Exercise the first full-resolution frames on both sides of
+            // camera motion. The ball moves less than one pixel in total.
+            if (executed >= 168 && executed < 184)
+            {
+                const float x = 0.00015f * static_cast<float>(executed - 167);
+                cam.view = Mathematics::MakeLookAtLH(
+                    Mathematics::Vector3(x, 1.5f, -4.5f), Mathematics::Vector3(x, 1.3f, 0.8f),
+                    Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                cam.viewRel = cam.view;
+                cam.viewProj = cam.viewProjRel = proj * cam.view;
+                cam.cameraPos.x = x;
+                cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
             }
             if (executed == 68)
             {
@@ -51510,6 +51525,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.Accumulate = true;
                 cfg.Denoise = true;
                 cfg.DenoiseStrength = 1.0f;
+                cfg.AdaptiveResolution = false;
                 cfg.DenoiseIterations = executed >= 104 ? 2 : 3;
                 cfg.RadianceCache = true;
                 cfg.RestirGi = true;
@@ -51547,6 +51563,12 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         startup[executed - 105] = rb;
                     else if (executed == 168)
                         settled = rb;
+                    else if (executed == 169)
+                        firstMove = rb;
+                    else if (executed == 184)
+                        lastMove = rb;
+                    else if (executed == 185)
+                        firstStop = rb;
                 }
             }
             else
@@ -51556,7 +51578,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 168);
+        ASSERT_EQ(executed, 185);
         ASSERT_EQ(frame64.width, 64u);
         ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
@@ -51630,6 +51652,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         EXPECT_LT(holes, 450u);
         EXPECT_GT(reference, 0.0);
         EXPECT_GT(glint, 0.90 * reference);
+
+        // The tint used to denoise moving transmission must not cause a
+        // brightness step when switching between moving and stationary guides.
+        auto glassChange = [&](const ViewReadbackResult& a, const ViewReadbackResult& b) {
+            double change = 0.0;
+            for (uint32_t y = 144; y < 194; ++y)
+                for (uint32_t x = 103; x < 153; ++x)
+                    change += std::abs(pixelLum(a, x, y) - pixelLum(b, x, y));
+            return change / 2500.0;
+        };
+        EXPECT_LT(glassChange(settled, firstMove), 0.15);
+        EXPECT_LT(glassChange(lastMove, firstStop), 0.15);
 
         ASSERT_EQ(silhouette32.width, 64u);
         ASSERT_EQ(silhouette36.width, 64u);
