@@ -2447,10 +2447,10 @@ void PtAccumulateMotionLobe(
     out float outM2,
     out float outGrad)
 {
+    float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
     if (histCount >= 3.0)
     {
         float hLum = max(histMom.x, 0.05);
-        float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
         float cap = hLum + max(4.0 * hStd, 1.5 * hLum + 0.5);
         if (curLum > cap && curLum > 1e-4)
         {
@@ -2459,9 +2459,14 @@ void PtAccumulateMotionLobe(
         }
     }
     float gradRefLum = hasBox ? boxLum : curLum;
-    outGrad = clamp(abs(gradRefLum - histMom.x) / max(max(gradRefLum, histMom.x), 0.08), 0.0, 1.0);
+    // A one-sample fluctuation should not flush valid reprojected history.
+    // The local mean is less noisy than a single path. Bound the allowance
+    // so even a high-variance history responds to a large lighting change.
+    float scale = max(max(gradRefLum, histMom.x), 0.08);
+    float noise = histCount >= 3.0 ? min(hStd * (hasBox ? 0.35 : 0.75), 0.30 * scale) : 0.0;
+    outGrad = clamp((abs(gradRefLum - histMom.x) - noise) / (scale - noise), 0.0, 1.0);
     outCount = clamp(histCount + 1.0, 1.0, maxHist);
-    float minAlpha = isSpec ? 0.08 : 0.05;
+    float minAlpha = isSpec ? 0.0625 : 0.03125;
     float maxAlpha = isSpec ? 0.28 : 0.22;
     float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
     outMean = mix(histRgb, frameVal, alpha);

@@ -309,7 +309,9 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
             // only and narrow the range as the estimate converges.
             float error = stdDev * inversesqrt(histLen);
             float range = max(1e-4, uParams.x * min(0.5 * (cLum + 0.1), 3.0 * error + 0.02 * cLum));
-            int radius = uFlags.w != 0u ? 1 : 2;
+            // Smooth reflections skip the coarser wavelet passes. Use the
+            // full shared tile here even when tracing at reduced resolution.
+            const int radius = 2;
             vec3 sumColor = cColor;
             float sumW = 1.0;
             float sumV = cVar;

@@ -1148,10 +1148,10 @@ void main()
                 vec3 curV = normalize(uCameraPos.xyz - gHitPos);
                 vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
                 float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
-                float baseMaxSpecHist = mix(8.0, 24.0, smoothstep(0.05, 0.35, gSpecRough));
+                float baseMaxSpecHist = mix(16.0, 24.0, smoothstep(0.05, 0.35, gSpecRough));
                 float antiLagSpecHist = max(3.0, 10.0 / (1.0 + viewAngleDelta * 35.0 * (1.0 - gSpecRough)));
                 float maxSpecHist = mix(baseMaxSpecHist, min(baseMaxSpecHist, antiLagSpecHist),
-                                        smoothstep(0.002, 0.04, viewAngleDelta));
+                                        smoothstep(0.001, 0.012, viewAngleDelta));
 
                 if (traceThisPixel)
                 {
