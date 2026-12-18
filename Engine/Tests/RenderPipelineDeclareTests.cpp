@@ -52371,6 +52371,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
             EXPECT_TRUE(ptService.CanDeclarePass()) << "path tracer must remain active at step " << step;
         }
 
+        EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u) << "Morph BLAS updates must preserve the build range";
+
         auto halfMeanLum = [](const ViewReadbackResult& rb, uint32_t xStart, uint32_t xEnd) -> float {
             if (rb.pixels.empty() || rb.width == 0u || rb.height == 0u)
                 return 0.0f;
