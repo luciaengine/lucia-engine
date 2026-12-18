@@ -19,9 +19,24 @@ void main()
     if (any(greaterThanEqual(tile, imageSize(uDepthResolved))))
         return;
     const ivec2 first = tile * tileSize;
-    float depth = texelFetch(uDepth, first, 0).r;
-    if (tileSize > 1)
+    float depth;
+    if (tileSize == 1)
+        depth = texelFetch(uDepth, first, 0).r;
+    else if (tileSize == 4 && all(lessThanEqual(first + 4, textureSize(uDepth, 0))))
     {
+        // Four disjoint 2x2 footprints. Gather at the junction of the texel
+        // centers so no interpolation or sampler filtering affects the minimum.
+        vec2 invSize = 1.0 / vec2(textureSize(uDepth, 0));
+        vec4 a = textureGather(uDepth, vec2(first + ivec2(1, 1)) * invSize);
+        vec4 b = textureGather(uDepth, vec2(first + ivec2(3, 1)) * invSize);
+        vec4 c = textureGather(uDepth, vec2(first + ivec2(1, 3)) * invSize);
+        vec4 d = textureGather(uDepth, vec2(first + ivec2(3, 3)) * invSize);
+        vec4 m = min(min(a, b), min(c, d));
+        depth = min(min(m.x, m.y), min(m.z, m.w));
+    }
+    else
+    {
+        depth = texelFetch(uDepth, first, 0).r;
         const ivec2 last = min(first + tileSize, textureSize(uDepth, 0));
         for (int y = first.y; y < last.y && depth > 0.0; ++y)
             for (int x = first.x; x < last.x && depth > 0.0; ++x)
