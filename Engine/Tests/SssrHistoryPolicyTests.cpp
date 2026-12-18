@@ -114,6 +114,31 @@ TEST(SssrHistoryPolicy, DisocclusionsAndVarianceSpendRaysWhileConvergedLobesSave
             }
 }
 
+TEST(SssrHistoryPolicy, RejectedRoughCrossingAdvancesPastTheWholeBracket)
+{
+    // Bisection can land almost exactly at the start of the step. Rewinding
+    // there repeats the same occluder for the rest of the march.
+    for (float roughness : {0.35f, 0.6f, 0.9f})
+    {
+        EXPECT_FLOAT_EQ(GE_SssrResumeDistance(roughness, 2.0f, 1.001f), 2.0f);
+        bool wasBehind = false;
+        int refinements = 0;
+        for (bool behind : {true, true, true, false, true, true})
+        {
+            if (GE_SssrRefineCrossing(roughness, behind, wasBehind))
+                ++refinements;
+            wasBehind = behind;
+        }
+        EXPECT_EQ(refinements, 2);
+    }
+    for (float roughness : {0.0f, 0.05f, 0.34f})
+    {
+        EXPECT_FLOAT_EQ(GE_SssrResumeDistance(roughness, 2.0f, 1.001f), 1.001f);
+        EXPECT_TRUE(GE_SssrRefineCrossing(roughness, true, true));
+        EXPECT_FALSE(GE_SssrRefineCrossing(roughness, false, true));
+    }
+}
+
 TEST(SssrHistoryPolicy, TowardCameraRaysEndBeforeTheNearPlane)
 {
     EXPECT_FLOAT_EQ(GE_SssrTraceDistance(4.0f, 1.0f, 0.1f, 100.0f), 100.0f);
