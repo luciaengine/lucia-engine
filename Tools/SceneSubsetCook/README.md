@@ -159,3 +159,38 @@ overstate coverage for masked materials. Additional texture channels, animation,
 blended transparency, and authored lighting are outside this preview. Very
 large renders can exceed the triangle or raster work limit. Select fewer
 entities or use a lower resolution.
+
+## Stream a baked world
+
+Use the group IDs from a flat scene and a second JSON object with the same keys. Each box gives minimum X, Y, Z followed by maximum X, Y, Z in world meters.
+
+```json
+{"village":[-50,-10,-50,50,40,50],"hill":[100,-10,-50,250,100,50]}
+```
+
+```sh
+SceneSubsetCook --scene /project/Assets/Scenes/Main.scene --groups /build/groups.json \
+  --world-bounds /build/boxes.json --output /build/world
+```
+
+Wait for a successful exit and `complete.json`. Ship `world.json` and every `*.scene.snapshot` together. The catalog binds each snapshot by SHA-256. The generated group text can stay in the build folder. Each group must own at least one entity, and two groups cannot own the same parent or dependency. Include every desired root in the group list. Preserve the authored asset root and relative resolution paths. Mesh, material, and texture assets still ship separately.
+
+```cpp
+#include "Scene/WorldStreamer.h"
+
+std::string error;
+auto stream = GameEngine::Scene::WorldStreamer::Open(
+    world, jobs, catalogPath, {.LoadRadius = 150, .KeepRadius = 210}, error,
+    {.assetResolver = &resolver, .assetRootOverride = assetRoot});
+if (stream)
+{
+    // Keep stream alive and call once per frame on the world owner thread.
+    auto progress = stream->Update(cameraPosition, velocityMetersPerSecond, 128,
+                                   std::chrono::microseconds(1500));
+    // Check progress.Error and perform the normal world synchronization.
+}
+```
+
+The current camera takes priority over predicted cells. Use zero velocity on teleports. The default horizon is 0.75 seconds, bounded to 256 meters. The streamer reads up to two cells at once and keeps up to 16 including pending loads. A stale read finishes in the background and is discarded before activation. A failed cell can retry after leaving the selected set. Activation work is budgeted between entity operations, so an individual schema callback can exceed the time budget. Destroy the streamer before the world, resolver, and job pool. Destruction removes its owned entities. Reopen after clearing the world.
+
+For automatic streaming in the native Player, place the catalog and its snapshots together under the asset root and set `"startupWorldCatalog": "World/world.json"` in the staged `game.config`. Keep the camera and permanent entities in the startup scene. The Player starts streaming on reveal, follows the active camera, suppresses prediction for jumps over 64 meters, and stops on a world reset. The build does not automatically copy arbitrary catalog files. Include the catalog and snapshots in your shipped assets.

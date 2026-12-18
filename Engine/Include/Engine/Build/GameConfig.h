@@ -52,6 +52,7 @@ struct GameConfig
     bool waitForSplineRecipes = true;
     /// Allow a generated binary snapshot for the Player startup scene.
     bool useStartupSceneBinarySnapshot = false;
+    std::string startupWorldCatalog; ///< Optional asset-relative baked cell index for the startup camera.
 
     Physics::PhysicsWorldSettings physics;
     LodImportConfig lod;

@@ -272,20 +272,17 @@ bool ReadMatchingDigest(LittleEndianReader& reader, std::string_view bytes)
     return std::ranges::equal(digest, std::span(stored, digest.size()));
 }
 
-} // namespace
-
-bool TryReadSceneBinarySnapshot(const std::filesystem::path& path, std::string_view text, SceneDoc& document)
+bool DecodeSnapshot(const std::filesystem::path& path, std::span<const uint8> snapshot,
+                    const std::string_view* text, SceneDoc& document)
 {
-    ByteBuffer bytes;
-    if (text.size() > kMaximumSnapshotBytes || !ReadFileBytesShared(SnapshotPath(path), bytes, kMaximumSnapshotBytes))
-        return false;
-    const std::span<const uint8> snapshot(bytes.Data(), bytes.Size());
     LittleEndianReader header(snapshot);
     uint32 magic = 0, version = 0;
     if (!header.Read(magic) || magic != kSnapshotMagic || !header.Read(version) || version != kSnapshotVersion)
         return false;
     constexpr size_t headerSize = sizeof(uint32) * 2 + Digest{}.size() * 2;
-    if (snapshot.size() <= headerSize || !ReadMatchingDigest(header, text))
+    const uint8* sourceDigest = nullptr;
+    if (snapshot.size() <= headerSize || (text ? !ReadMatchingDigest(header, *text)
+                                              : !header.Take(Digest{}.size(), sourceDigest)))
         return false;
     const auto payload = snapshot.subspan(headerSize);
     if (!ReadMatchingDigest(header, {reinterpret_cast<const char*>(payload.data()), payload.size()}))
@@ -297,6 +294,26 @@ bool TryReadSceneBinarySnapshot(const std::filesystem::path& path, std::string_v
         return false;
     document = std::move(candidate);
     return true;
+}
+
+} // namespace
+
+bool TryReadSceneBinarySnapshot(const std::filesystem::path& path, std::string_view text, SceneDoc& document)
+{
+    ByteBuffer bytes;
+    if (text.size() > kMaximumSnapshotBytes || !ReadFileBytesShared(SnapshotPath(path), bytes, kMaximumSnapshotBytes))
+        return false;
+    const std::span<const uint8> snapshot(bytes.Data(), bytes.Size());
+    return DecodeSnapshot(path, snapshot, &text, document);
+}
+
+bool ReadBakedCell(const std::filesystem::path& path, std::span<const uint8> digest, SceneDoc& document)
+{
+    ByteBuffer bytes;
+    if (!ReadFileBytesShared(SnapshotPath(path), bytes, kMaximumSnapshotBytes))
+        return false;
+    const auto actual = Hashing::Sha256({reinterpret_cast<const char*>(bytes.Data()), bytes.Size()});
+    return std::ranges::equal(digest, actual) && DecodeSnapshot(path, {bytes.Data(), bytes.Size()}, nullptr, document);
 }
 
 SceneIOResult WriteSceneBinarySnapshot(const std::filesystem::path& sceneFilePath)
