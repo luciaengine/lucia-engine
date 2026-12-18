@@ -131,7 +131,8 @@ vec3 SuppressIsolatedFireflies(
     vec3 cAlbedo,
     uint lobe,
     float cRough,
-    bool isSpecular)
+    bool isSpecular,
+    float glassStartup)
 {
     float cLum = Luminance(cColor);
     bool smoothSpec = isSpecular && (cRough < 0.08);
@@ -141,6 +142,7 @@ vec3 SuppressIsolatedFireflies(
     float sumLum = 0.0;
     float max1 = 0.0;
     float max2 = 0.0;
+    float max3 = 0.0;
     uint validCnt = 0u;
 
     for (int dy = -1; dy <= 1; ++dy)
@@ -159,6 +161,9 @@ vec3 SuppressIsolatedFireflies(
             float depthTol = smoothSpec ? max(0.10 * cDepth, 0.06) : max(0.08 * cDepth, 0.05);
             if (abs(cDepth - qg0.w) > depthTol)
                 continue;
+            // The neighboring background is not a sample of the transmitted light.
+            if (glassStartup > 0.0 && ge_dnGuide[qIdx * 3u + 1u].w >= 0.0)
+                continue;
             if (!smoothSpec)
             {
                 vec4 qgAl = ge_dnGuide[qIdx * 3u + 1u + lobe];
@@ -167,6 +172,7 @@ vec3 SuppressIsolatedFireflies(
             }
             float qLum = Luminance(ge_dnIn[qIdx * 2u + lobe].rgb);
             sumLum += qLum;
+            max3 = max(max3, min(qLum, max2));
             if (qLum > max1)
             {
                 max2 = max1;
@@ -191,6 +197,14 @@ vec3 SuppressIsolatedFireflies(
     {
         float avgLum = sumLum / float(validCnt);
         float maxAllowed = max(3.5 * max2 + 0.5, 4.0 * avgLum + 0.5);
+        if (glassStartup > 0.0)
+        {
+            // Exclude the two brightest neighbors from the background estimate.
+            // A coherent glint still has support from several nearby glass paths.
+            float background = max(0.0, sumLum - max1 - max2) / float(validCnt - 2u);
+            float ceiling = max(1.35 * background + 0.08, 1.1 * max3 + 0.05);
+            maxAllowed = mix(min(maxAllowed, cLum), min(maxAllowed, ceiling), glassStartup);
+        }
         if (cLum > maxAllowed)
             return cColor * (maxAllowed / cLum);
     }
@@ -285,14 +299,17 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
     if (max(cAlbedo.r, max(cAlbedo.g, cAlbedo.b)) <= 1e-4)
         return vec4(filtered, outVar);
 
+    float specHitMeta = ge_dnGuide[pxIdx * 3u + 1u].w;
     if (uFlags.x != 0u)
-        cColor = SuppressIsolatedFireflies(p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular);
+    {
+        float glassStartup = isSpecular && specHitMeta < 0.0 ? 1.0 - smoothstep(3.0, 9.0, histLen) : 0.0;
+        cColor = SuppressIsolatedFireflies(p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular, glassStartup);
+    }
 
     float cLum = Luminance(cColor);
     float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
     float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
     float gradBoost = 1.0 + clamp(mom.w, 0.0, 1.0) * 0.65;
-    float specHitMeta = ge_dnGuide[pxIdx * 3u + 1u].w;
     float specHitT = max(0.0, specHitMeta);
     float contactTighten = (isSpecular && specHitT > 1e-4)
         ? mix(0.35, 1.0, smoothstep(0.05, 1.5, specHitT / max(0.25, cDepth)))

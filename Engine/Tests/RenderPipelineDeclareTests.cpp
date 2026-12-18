@@ -51429,10 +51429,20 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         ViewReadbackResult frame68{};
         ViewReadbackResult silhouette32{};
         ViewReadbackResult silhouette36{};
+        std::array<ViewReadbackResult, 8> startup{};
+        ViewReadbackResult settled{};
+        const auto roomCamera = cam;
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 120 && executed < 104; ++iter)
+        for (int iter = 0; iter < 184 && executed < 168; ++iter)
         {
+            if (executed == 104)
+            {
+                // A denser view separates the reflected light from isolated paths on glass.
+                cam = roomCamera;
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+                ptService.ResetAccumulation();
+            }
             if (executed == 68)
             {
                 // Step outside the box so its top edge alternates between a
@@ -51460,6 +51470,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             if (ptService.CanDeclarePass())
             {
                 TextureDesc hdrDesc = ColorTargetDesc();
+                if (executed >= 104)
+                    hdrDesc.width = hdrDesc.height = 256;
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                       TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
@@ -51498,12 +51510,12 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.Accumulate = true;
                 cfg.Denoise = true;
                 cfg.DenoiseStrength = 1.0f;
-                cfg.DenoiseIterations = 3;
+                cfg.DenoiseIterations = executed >= 104 ? 2 : 3;
                 cfg.RadianceCache = true;
                 cfg.RestirGi = true;
                 cfg.WavefrontSorting = true;
                 cfg.HybridGBufferPrimary = false;
-                cfg.RadianceClamp = 32.0f;
+                cfg.RadianceClamp = executed >= 104 ? 16.0f : 32.0f;
                 cfg.SkyIntensity = 1.0f;
 
                 const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
@@ -51531,6 +51543,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         silhouette32 = rb;
                     else if (executed == 104)
                         silhouette36 = rb;
+                    else if (executed > 104 && executed <= 112)
+                        startup[executed - 105] = rb;
+                    else if (executed == 168)
+                        settled = rb;
                 }
             }
             else
@@ -51540,7 +51556,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 104);
+        ASSERT_EQ(executed, 168);
         ASSERT_EQ(frame64.width, 64u);
         ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
@@ -51560,6 +51576,45 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             }
             return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
         };
+
+        // A firefly is bright relative to both its current neighborhood and the
+        // settled reflection. Preserve the light glint throughout startup.
+        ASSERT_EQ(settled.width, 256u);
+        ASSERT_EQ(settled.height, 256u);
+        uint32_t spikes = 0;
+        double glint = 0.0;
+        double reference = 0.0;
+        for (const auto& early : startup)
+        {
+            ASSERT_EQ(early.width, settled.width);
+            ASSERT_EQ(early.height, settled.height);
+            for (int y = 124; y <= 214; ++y)
+            {
+                for (int x = 83; x <= 172; ++x)
+                {
+                    if ((x - 127.5f) * (x - 127.5f) + (y - 169) * (y - 169) >= 45 * 45)
+                        continue;
+                    const float value = pixelLum(early, x, y);
+                    const float target = pixelLum(settled, x, y);
+                    if (target > 7.0f)
+                    {
+                        reference += target;
+                        glint += value;
+                    }
+                    if (value <= 1.6f * target + 0.5f)
+                        continue;
+                    int darker = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            darker += value > 1.5f * pixelLum(early, x + dx, y + dy) + 0.5f ? 1 : 0;
+                    if (darker >= 5)
+                        ++spikes;
+                }
+            }
+        }
+        EXPECT_LT(spikes, 120u);
+        EXPECT_GT(reference, 0.0);
+        EXPECT_GT(glint, 0.90 * reference);
 
         ASSERT_EQ(silhouette32.width, 64u);
         ASSERT_EQ(silhouette36.width, 64u);
