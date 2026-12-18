@@ -25,6 +25,7 @@
 #include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
 #include "Engine/Rendering/AdaptiveVoxelOitFeature.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RestirDirectLightingFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShadeFeature.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
@@ -51351,51 +51352,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         };
 
         auto addSphere = [&](const char* name, const Mathematics::Vector3& center, float radius, uint32_t matIdx) {
-            Mesh s{};
+            // Match the demo sphere's outward winding so the first hit enters the glass.
+            Mesh s = Engine::Renderer::PrimitiveGenerator::GenerateSphere(radius);
             s.Name = name;
-            constexpr int kStacks = 14;
-            constexpr int kSlices = 20;
-            constexpr float kLocalPi = 3.14159265358979323846f;
-            for (int st = 0; st <= kStacks; ++st)
-            {
-                const float phi = kLocalPi * static_cast<float>(st) / static_cast<float>(kStacks);
-                const float sinPhi = std::sin(phi);
-                const float cosPhi = std::cos(phi);
-                for (int sl = 0; sl <= kSlices; ++sl)
-                {
-                    const float theta = 2.0f * kLocalPi * static_cast<float>(sl) / static_cast<float>(kSlices);
-                    const float nx = sinPhi * std::cos(theta);
-                    const float ny = cosPhi;
-                    const float nz = sinPhi * std::sin(theta);
-                    Vertex v{};
-                    v.Position[0] = center.x + radius * nx;
-                    v.Position[1] = center.y + radius * ny;
-                    v.Position[2] = center.z + radius * nz;
-                    v.Normal[0] = nx;
-                    v.Normal[1] = ny;
-                    v.Normal[2] = nz;
-                    s.Vertices.push_back(v);
-                }
-            }
-            for (int st = 0; st < kStacks; ++st)
-            {
-                for (int sl = 0; sl < kSlices; ++sl)
-                {
-                    const uint32_t a = static_cast<uint32_t>(st * (kSlices + 1) + sl);
-                    const uint32_t b = a + static_cast<uint32_t>(kSlices + 1);
-                    s.Indices.push_back(a);
-                    s.Indices.push_back(b);
-                    s.Indices.push_back(a + 1u);
-                    s.Indices.push_back(a + 1u);
-                    s.Indices.push_back(b);
-                    s.Indices.push_back(b + 1u);
-                }
-            }
             const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, s, false);
             const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
             ASSERT_NE(entry, nullptr);
             Rendering::GPUInstance inst{};
-            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.transform = Mathematics::MakeTranslation(center);
             inst.prevTransform = inst.transform;
             inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
             inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
@@ -51617,12 +51581,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         };
 
         // Detect isolated bright and dark pixels against both the local median and
-        // the settled reflection. Preserve the light glint throughout startup.
+        // the settled reflection. Keep contrast between bright and dark regions of the refracted room.
         ASSERT_EQ(settled.width, 256u);
         ASSERT_EQ(settled.height, 256u);
         uint32_t spikes = 0;
         uint32_t holes = 0;
-        double glint = 0.0;
+        double brightSum = 0.0;
+        double darkSum = 0.0;
+        double darkReference = 0.0;
         double reference = 0.0;
         for (const auto& early : startup)
         {
@@ -51636,10 +51602,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         continue;
                     const float value = pixelLum(early, x, y);
                     const float target = pixelLum(settled, x, y);
-                    if (target > 7.0f)
+                    if (target > 4.0f)
                     {
                         reference += target;
-                        glint += value;
+                        brightSum += value;
+                    }
+                    else if (target < 2.3f)
+                    {
+                        darkReference += target;
+                        darkSum += value;
                     }
                     const bool bright = value > 1.6f * target + 0.5f;
                     const bool dark = target > 1.6f * value + 0.5f;
@@ -51668,7 +51639,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         EXPECT_LT(spikes, 120u);
         EXPECT_LT(holes, 450u);
         EXPECT_GT(reference, 0.0);
-        EXPECT_GT(glint, 0.90 * reference);
+        EXPECT_GT(brightSum, 0.90 * reference);
+        EXPECT_GT(darkReference, 0.0);
+        EXPECT_LT(darkSum, 1.10 * darkReference);
 
         // The tint used to denoise moving transmission must not cause a
         // brightness step when switching between moving and stationary guides.
