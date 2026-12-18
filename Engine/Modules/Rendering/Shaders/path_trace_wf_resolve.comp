@@ -547,7 +547,11 @@ void main()
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
-            if (parallaxW > 0.05)
+            // The first glass hit is jittered too. Reproject that surface at
+            // pixel centers instead of repeatedly resampling subpixel offsets.
+            bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
+                                uFlags.y != 0u && uFlags.w == 1u;
+            if (parallaxW > 0.05 || glassHistory)
             {
                 vec4 vClip = PtPreviousReflection(specReprojPos, primaryHit, gBounce1Dist, gSpecRough);
                 if (vClip.w > 1e-4)

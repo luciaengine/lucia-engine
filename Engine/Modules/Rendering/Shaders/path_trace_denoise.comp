@@ -356,11 +356,14 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
             // The negative hit marker identifies glass. Its transmitted material
             // tint gates distant taps even when the Fresnel sample reflected.
             bool glass = uFlags.w != 0u && cRough < 0.06 && specHitMeta < 0.0;
+            // Once transmission history is usable, keep support inside the
+            // shared tile to preserve fine detail behind the glass.
+            bool compactGlass = glass && histLen >= 4.0;
             bool reconstruct = mirror || glass;
             if (reconstruct)
             {
                 range = max(range, uParams.x * (glass ? 0.26 : 0.18) * (cLum + 0.1));
-                falloff = mix(0.08, 0.24, confidence);
+                falloff = compactGlass ? mix(0.42, 0.95, confidence) : mix(0.08, 0.24, confidence);
             }
             // Estimate local moments before color weighting so an isolated
             // bright sample cannot reject every neighbor and preserve itself.
@@ -377,7 +380,7 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                         continue;
                     // Keep the inner ring for edge statistics. Spread the outer
                     // taps across independent reflected and refracted paths.
-                    bool wide = reconstruct && (abs(dx) == radius || abs(dy) == radius);
+                    bool wide = reconstruct && !compactGlass && (abs(dx) == radius || abs(dy) == radius);
                     ivec2 offset = ivec2(dx, dy) * (wide ? 2 : 1);
                     ivec2 q = p + offset;
                     bool localTap = tiled && !wide;
@@ -388,7 +391,7 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                     vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
                     vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
                     float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
-                    if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > (wide ? 0.08 : 0.25))
+                    if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > ((wide || compactGlass) ? 0.08 : 0.25))
                         continue;
                     if (uParams.z > 0.5 && cRough < 0.12 && specHitMeta >= 0.0 &&
                         abs(qHit - specHitT) > max(0.05, (mirror ? 0.16 : 0.1) * specHitT))
