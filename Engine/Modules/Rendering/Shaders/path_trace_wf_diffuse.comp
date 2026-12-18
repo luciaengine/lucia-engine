@@ -119,14 +119,15 @@ void main()
 
     bool terminateViaCache = false;
     bool isCacheUpdateRay = (((pxIdx + uTraceCfg.z + bounce + s) & 3u) == 0u);
-    if (useRadianceCache && bounce >= 2u && hs.TransWeight <= 0.01 &&
+    bool reuseDiffuse = useRadianceCache && PtReuseDiffuseBounce(hs, bounce, sampleTookPrimarySpec, pxIdx);
+    if (useRadianceCache && (bounce >= 2u || reuseDiffuse) && hs.TransWeight <= 0.01 &&
         hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)
     {
         vec3 cachedLout = vec3(0.0);
         uint cachedCnt = 0u;
         bool cacheHit = PtRadCacheQuery(hs.HitPos, hs.GeomN, cachedLout, cachedCnt);
         bool forceExtStop = (maxBounces == 2u) && !isCacheUpdateRay && (uFlags.y != 0u);
-        if (cacheHit && (cachedCnt >= 6u || forceExtStop) && !isCacheUpdateRay)
+        if (cacheHit && (reuseDiffuse ? cachedCnt >= 32u : ((cachedCnt >= 6u || forceExtStop) && !isCacheUpdateRay)))
         {
             vec3 cacheAdd = throughput * cachedLout;
             if (sampleTookPrimarySpec)
@@ -182,7 +183,7 @@ void main()
                     sampleDiff += ambAdd;
             }
             EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-            EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+            EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
         }
 
         bool isDeltaSurface = (hs.TransWeight > 0.01) || (hs.Surf.Roughness < 0.15);
@@ -194,9 +195,12 @@ void main()
             if (hs.TransWeight <= 0.01 && !hs.HasSss && hs.CoatProb <= 1e-4 && hs.SpecProb <= 0.25)
                 needNext = PtSampleDiffuseBounce(hs, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, nextQ);
             else
-                needNext = SampleNextBounceCoord(hs, bounce, ivec2(0), seed, ro, rd, throughput, prevBsdfPdf,
+            {
+                ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
+                needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,
                                                  prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                                  sampleDiff, sampleSpec, nextQ);
+            }
         }
 
         if (needNext && bounce >= 2u)

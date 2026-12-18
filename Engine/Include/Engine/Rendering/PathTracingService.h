@@ -187,6 +187,8 @@ class PathTracingService
         uint32_t UpscalerOutW = 0;
         uint32_t UpscalerOutH = 0;
         bool UpscalerProbed = false;
+        uint32_t MotionBlend = 0;
+        bool PredictedCameraFrame = false;
         // Captured with the encoder so resized views cannot inherit an old submission.
         std::shared_ptr<std::atomic_bool> UpscalerHasHistory;
         uint32_t AccumulatedSamples = 0;
@@ -288,6 +290,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_WfRayGenPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfRayGenMeta;
     Rendering::DescriptorSetLayoutDesc m_WfRayGenSet0Layout{};
+    Rendering::ComputePipelineId m_WfDirectPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfDirectMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfDirectSet0Layout{};
     Rendering::ComputePipelineId m_WfPrepPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfPrepMeta;
     Rendering::DescriptorSetLayoutDesc m_WfPrepSet0Layout{};
@@ -306,6 +311,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_DeformPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_DeformMeta;
     Rendering::DescriptorSetLayoutDesc m_DeformSet0Layout{};
+    Rendering::ComputePipelineId m_PredictPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_PredictMeta;
+    Rendering::DescriptorSetLayoutDesc m_PredictSet0Layout{};
     Rendering::ComputePipelineId m_GuidePackPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_GuidePackMeta;
     Rendering::DescriptorSetLayoutDesc m_GuidePackSet0Layout{};
@@ -322,6 +330,8 @@ class PathTracingService
     size_t m_EnvCdfBytes = 0;
     Rendering::BufferHandle m_RadianceCacheBuf{};
     size_t m_RadianceCacheBytes = 0;
+    uint64_t m_LightingHash = 0;
+    uint32_t m_CacheIndex = 0;
     bool m_RadianceCacheInitialized = false;
     uint64_t m_LastEnvCdfBakeCount = ~0ull;
     uint64_t m_LastEnvCdfDigest = 0;

@@ -141,6 +141,8 @@ Engine/Modules/Rendering/Include/Rendering/Sky/SkyRenderer.h:raw_array:1  # GPU 
 Engine/Modules/Rendering/Source/Core/GPUScene.cpp:create_buffer:5  # GPUScene owns the scene's per-slot instance buffers and its mesh table
 Engine/Modules/Rendering/Source/Core/GPUScene.cpp:destroy_resource:5   # GPUScene owns the scene's per-slot instance buffers and its mesh table
 Engine/Modules/Rendering/Source/Metal/MetalClearTexel.h:raw_array:5  # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
+Engine/Modules/Rendering/Source/Metal/MetalSubmitQueue.cpp:native_thread:1  # Core Animation nextDrawable can block on the display. Submit copies in FIFO order outside the engine job pool.
+Engine/Modules/Rendering/Source/Metal/MetalSwapchain.cpp:native_thread:1  # One serial dispatch queue per swapchain owns the blocking Core Animation drawable wait.
 Engine/Modules/Rendering/Source/Passes/OutlineRenderer.cpp:raw_array:8  # GPU upload struct: the shader's layout
 Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:create_command_list:1  # SkyRenderer owns precomputed sky/aerial LUT generation
 Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:create_texture:6  # SkyRenderer owns precomputed sky LUT textures

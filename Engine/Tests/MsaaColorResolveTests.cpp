@@ -92,6 +92,7 @@ enum class Look : int32_t
     Filmic = static_cast<int32_t>(Components::Look::Filmic),
     Photographic = static_cast<int32_t>(Components::Look::Photographic),
     GT7 = static_cast<int32_t>(Components::Look::GT7),
+    ACES1 = static_cast<int32_t>(Components::Look::ACES1),
     None = Passes::kTonemapNoLookArm,
 };
 
@@ -558,7 +559,7 @@ TEST_P(MsaaColorResolveTest, EachPixelShowsTheMeanLightOfItsSamplesUnderTheViews
     constexpr ColorLinear kColored(100.0f, 50.0f, 20.0f);
     constexpr float kGrey = 4.0f;
     constexpr float kScale = kMeteredExposure / kPreExposure;
-    constexpr Look kLooks[] = {Look::Neutral, Look::Filmic, Look::Photographic, Look::GT7, Look::None};
+    constexpr Look kLooks[] = {Look::Neutral, Look::Filmic, Look::Photographic, Look::GT7, Look::ACES1, Look::None};
     // In sRGB-encoded 8-bit levels; the fitted curve's error adds to the half-float rounding.
     constexpr float kLevelTolerance = 0.5f;
     constexpr float kFittedLevelTolerance = 1.5f;
@@ -613,11 +614,18 @@ TEST_P(MsaaColorResolveTest, EachPixelShowsTheMeanLightOfItsSamplesUnderTheViews
         const ColorLinear resolved(ChannelAt(image, kEdgeX, kEdgeY, 0), ChannelAt(image, kEdgeX, kEdgeY, 1),
                                    ChannelAt(image, kEdgeX, kEdgeY, 2));
         const float luma = Luma(resolved);
-        const float coloredLight = LookTonemap(look, kScale * coloredLuma);
-        const float greyLight = LookTonemap(look, kScale * kGrey);
+        // OpenColorIO 2.5.2 SDR-VIDEO_1.0, sampled at the two exposed luminances above.
+        const float coloredLight = look == Look::ACES1 ? 0.99623835f : LookTonemap(look, kScale * coloredLuma);
+        const float greyLight = look == Look::ACES1 ? 0.62432051f : LookTonemap(look, kScale * kGrey);
         const float idealLight = (coloredLight + (samples - 1.0f) * greyLight) / samples;
         const float shownLight = LookTonemap(look, kScale * luma);
-        if (look == Look::None)
+        if (look == Look::ACES1)
+        {
+            // Invert the mean light with the reference CPU processor at 2x, 4x and 8x.
+            const float expected = m_Samples == 2 ? 2.171701f : (m_Samples == 4 ? 1.396771f : 1.172116f);
+            EXPECT_NEAR(kScale * luma, expected, kRelativeTolerance * expected);
+        }
+        else if (look == Look::None)
             EXPECT_NEAR(shownLight, idealLight, kRelativeTolerance * idealLight)
                 << m_Samples << "x, no look: the plain mean";
         else

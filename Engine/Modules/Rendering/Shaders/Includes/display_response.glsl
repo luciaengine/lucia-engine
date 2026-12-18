@@ -6,6 +6,7 @@
 
 #include "tonemap_aces2_tables.glsl"
 #include "tonemap_look.glsl"
+#include "tonemap_aces1.glsl"
 #include "tonemap_gt7.glsl"
 
 // The largest y an inverse accepts, so that each inverse returns a finite x. Neutral reaches 1.0 only at
@@ -90,6 +91,7 @@ float GE_DisplayResponse(int look, float x)
         case kLookFilmic: return GE_TonescaleResponse(x, Aces2SdrTonescale());
         case kLookPhotographic: return GE_TonescaleResponse(x, kAgxFitTonescale);
         case kLookGT7: return min(GT7Curve(x) / kGT7Peak, 1.0);
+        case kLookACES1: return min(pow(Aces1Scale(x), 0.9811), 1.0);
         case kNoLookArm: return x;
         default: return GE_NeutralResponse(x);
     }
@@ -106,6 +108,7 @@ float GE_DisplayResponseInverse(int look, float y)
         case kLookFilmic: return GE_TonescaleResponseInverse(y, Aces2SdrTonescale());
         case kLookPhotographic: return GE_TonescaleResponseInverse(y, kAgxFitTonescale);
         case kLookGT7: return GE_GT7ResponseInverse(y);
+        case kLookACES1: return Aces1ResponseInverse(y);
         default: return GE_NeutralResponseInverse(y);
     }
 }

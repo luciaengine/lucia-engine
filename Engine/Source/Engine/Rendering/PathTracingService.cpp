@@ -65,7 +65,8 @@ struct alignas(16) TraceParamsUBO
 {
     float InvProj[16]{};
     float InvView[16]{};
-    float CameraPos[4]{};
+    float CameraPos[3]{};
+    uint32_t CacheIndex{};
     float PrevViewProj[16]{};
     float PrevCameraPos[4]{};
     float ScalarParams[4]{};      // x = skyIntensity, y = radianceClamp, z = hasSkyCube, w = totalEmissiveWeight
@@ -653,6 +654,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_EnvCdfPipeline = {};
     m_CacheDecayPipeline = {};
     m_WfRayGenPipeline = {};
+    m_WfDirectPipeline = {};
     m_WfPrepPipeline = {};
     m_WfDiffusePipeline = {};
     m_WfGlossyPipeline = {};
@@ -663,6 +665,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_EnvCdfMeta.reset();
     m_CacheDecayMeta.reset();
     m_WfRayGenMeta.reset();
+    m_WfDirectMeta.reset();
     m_WfPrepMeta.reset();
     m_WfDiffuseMeta.reset();
     m_WfGlossyMeta.reset();
@@ -670,6 +673,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfResolveMeta.reset();
     m_CacheDecaySet0Layout = {};
     m_WfRayGenSet0Layout = {};
+    m_WfDirectSet0Layout = {};
     m_WfPrepSet0Layout = {};
     m_WfDiffuseSet0Layout = {};
     m_WfGlossySet0Layout = {};
@@ -678,6 +682,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_DeformPipeline = {};
     m_DeformMeta.reset();
     m_DeformSet0Layout = {};
+    m_PredictPipeline = {};
+    m_PredictMeta.reset();
+    m_PredictSet0Layout = {};
     m_GuidePackPipeline = {};
     m_GuidePackMeta.reset();
     m_GuidePackSet0Layout = {};
@@ -1031,6 +1038,8 @@ void PathTracingService::LoadShaders()
                 m_CacheDecayMeta, m_CacheDecaySet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen.shaderpkg", "PathTracing.WF.RayGen", m_WfRayGenPipeline, m_WfRayGenMeta,
                 m_WfRayGenSet0Layout);
+    loadCompute("Shaders/path_trace_wf_raygen_direct.shaderpkg", "PathTracing.WF.RayGen.Direct",
+                m_WfDirectPipeline, m_WfDirectMeta, m_WfDirectSet0Layout);
     loadCompute("Shaders/path_trace_wf_prep.shaderpkg", "PathTracing.WF.Prep", m_WfPrepPipeline, m_WfPrepMeta,
                 m_WfPrepSet0Layout);
     loadCompute("Shaders/path_trace_wf_diffuse.shaderpkg", "PathTracing.WF.Diffuse", m_WfDiffusePipeline,
@@ -1043,6 +1052,8 @@ void PathTracingService::LoadShaders()
                 m_WfResolveMeta, m_WfResolveSet0Layout);
     loadCompute("Shaders/pt_deform_positions.shaderpkg", "PathTracing.DeformPositions", m_DeformPipeline,
                 m_DeformMeta, m_DeformSet0Layout);
+    loadCompute("Shaders/pt_predict.shaderpkg", "PathTracing.Predict", m_PredictPipeline,
+                m_PredictMeta, m_PredictSet0Layout);
     loadCompute("Shaders/pt_guide_pack.shaderpkg", "PathTracing.GuidePack", m_GuidePackPipeline,
                 m_GuidePackMeta, m_GuidePackSet0Layout);
 
@@ -1807,7 +1818,8 @@ bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width,
                                  Rendering::BufferMemoryUsage::DeviceLocal, Rendering::BufferCreateFlags::None, name);
     };
     return alloc(vb.WfCountersBuf, vb.WfCountersBytes, 8u * 16u, counterUsage, "PathTracing.WF.Counters") &&
-           alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * 13u * 16u, storageUsage, "PathTracing.WF.State") &&
+           alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * 13u * 16u,
+                 storageUsage | static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc), "PathTracing.WF.State") &&
            alloc(vb.WfRayPoolBuf, vb.WfRayPoolBytes, totalPx * 4u * 16u, storageUsage, "PathTracing.WF.RayPool") &&
            alloc(vb.WfQueuesBuf, vb.WfQueuesBytes, totalPx * 6u * sizeof(uint32_t), storageUsage,
                  "PathTracing.WF.Queues");
@@ -1824,6 +1836,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
         m_Device->RequestComputePipeline(m_DenoisePipeline);
     if (m_EnvCdfPipeline.IsValid())
         m_Device->RequestComputePipeline(m_EnvCdfPipeline);
+    if (settings.TemporalUpscale && m_PredictPipeline.IsValid())
+        m_Device->RequestComputePipeline(m_PredictPipeline);
     if (settings.TemporalUpscale && m_GuidePackPipeline.IsValid())
         m_Device->RequestComputePipeline(m_GuidePackPipeline);
     if (settings.TemporalUpscale && m_RestorePipeline.IsValid())
@@ -1833,8 +1847,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         for (Rendering::ComputePipelineId pid :
-             {m_WfRayGenPipeline, m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline,
-              m_WfResolvePipeline})
+             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline,
+              m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
                 m_Device->RequestComputePipeline(pid);
@@ -1970,7 +1984,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     // Keep the original light order for ReSTIR keys and random sample sequences.
     Mathematics::Vector3 ambient{};
     uint32_t nonAmbientCount = 0;
-    bool localLightsOnly = true;
+    bool canCompactLights = true;
     auto* packedLights = reinterpret_cast<PathTraceLightGPU*>(lightAlloc.Ptr);
     std::memset(lightAlloc.Ptr, 0, static_cast<size_t>(uploadLightSlots) * sizeof(PathTraceLightGPU));
     for (uint32_t i = 0; i < lightCount; ++i)
@@ -2012,7 +2026,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
         else
             ++nonAmbientCount;
-        localLightsOnly &= in.type == Components::LightType::Point || in.type == Components::LightType::Spot;
+        // Compaction can advance the sample sequence up front only for
+        // lights whose positions do not depend on the sampled UV.
+        canCompactLights &= in.type == Components::LightType::Point || in.type == Components::LightType::Spot ||
+                            in.type == Components::LightType::Directional || in.type == Components::LightType::Ambient;
 
         const float inner = std::clamp(in.innerAngle, 0.0f, 3.1415926f);
         const float outer = std::clamp(in.outerAngle, 0.0f, 3.1415926f);
@@ -2183,8 +2200,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                    (settings.WavefrontSorting ? 32u : 0u);
 
     uint64_t sceneHash = 14695981039346656037ull;
-    sceneHash = FnvMix(sceneHash, &width, sizeof(width));
-    sceneHash = FnvMix(sceneHash, &height, sizeof(height));
+    sceneHash = FnvMix(sceneHash, &worldId, sizeof(worldId));
+    sceneHash = FnvMix(sceneHash, &skyCube.id, sizeof(skyCube.id));
     sceneHash = FnvMix(sceneHash, &m_LastInstanceCount, sizeof(m_LastInstanceCount));
     sceneHash = FnvMix(sceneHash, packedLights, static_cast<size_t>(lightCount) * sizeof(PathTraceLightGPU));
     sceneHash = FnvMix(sceneHash, &maxBounces, sizeof(maxBounces));
@@ -2206,6 +2223,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     cameraHash = FnvMix(cameraHash, unjitteredProj.Data(), sizeof(float) * 16u);
 
     const uint64_t activeInstanceHash = m_TlasBuildExecuted ? m_PendingTlasHash : m_BuiltInstanceHash;
+    // A view starting or resizing loses screen history only. Surface lighting belongs
+    // to the world, and even a newly allocated camera must see scene edits.
+    const uint64_t materialEpoch = Material::GetGlobalContentEpoch();
+    uint64_t lightingHash = FnvMix(sceneHash, &materialEpoch, sizeof(materialEpoch));
+    lightingHash = FnvMix(lightingHash, &activeInstanceHash, sizeof(activeInstanceHash));
+    sceneHash = FnvMix(sceneHash, &width, sizeof(width));
+    sceneHash = FnvMix(sceneHash, &height, sizeof(height));
     const bool instancesChanged = (activeInstanceHash != vb->LastInstanceHash);
     const bool hardReset = !settings.Accumulate || buffersResized || !vb->HasPrevCamera ||
                            vb->AccumulatedSamples == 0u || sceneHash != vb->LastSceneHash ||
@@ -2252,7 +2276,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (!m_EnvCdfBuf.IsValid())
         return sourceHdr;
 
-    constexpr size_t kRadCacheByteSize = static_cast<size_t>(kRadianceCacheEntries) * kRadianceCacheEntryBytes;
+    // Separate banks for outgoing bounce radiance and incident diffuse lighting.
+    constexpr uint32_t kTotalEntries = 2u * kRadianceCacheEntries;
+    constexpr size_t kRadCacheByteSize = static_cast<size_t>(kTotalEntries) * kRadianceCacheEntryBytes;
     if (!m_RadianceCacheBuf.IsValid())
     {
         Rendering::BufferDesc rcd{};
@@ -2335,7 +2361,19 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t outHdrUsage = frame.Graph().ResourceDesc(outputHdr.Id).Usage;
     const bool outHasRt = (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget)) != 0u;
     const bool outCanCopy = (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::TransferDst)) != 0u;
-    const bool canUseDevice = runDenoise && useSubRes && settings.TemporalUpscale &&
+    // Keep reconstruction warm across brief pauses. Stationary rays start
+    // converging immediately, even while the two current-pose filters crossfade.
+    constexpr uint32_t kSettleFrames = 20u;
+    const bool nativeMotion = !useSubRes && anyMoved && width >= 64u && height >= 64u;
+    const bool canPredict = !useSubRes && !hardReset && !objectsMoved && runDenoise && settings.TemporalUpscale &&
+                            width >= 64u && height >= 64u && m_PredictPipeline.IsValid() && m_PredictMeta &&
+                            (outHdrUsage & static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess)) != 0u;
+    const uint32_t blend = !canPredict ? 0u : cameraMoved ? std::min(vb->MotionBlend + 4u, kSettleFrames)
+                                                        : (vb->MotionBlend > 0u ? vb->MotionBlend - 1u : 0u);
+    const bool hadPrediction = vb->PredictedCameraFrame;
+    vb->PredictedCameraFrame = false;
+    vb->MotionBlend = 0u;
+    const bool canUseDevice = runDenoise && (useSubRes || nativeMotion || blend != 0u) && settings.TemporalUpscale &&
                               m_GuidePackPipeline.IsValid() && m_GuidePackMeta && (outHasRt || outCanCopy) &&
                               m_RestorePipeline.IsValid() && m_RestoreMeta && m_LinearSampler.IsValid();
     if (canUseDevice)
@@ -2364,7 +2402,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             {
                 vb->MetalFXDenoised = std::shared_ptr<Rendering::ITemporalDenoisedUpscaler>(std::move(denoised));
             }
-            else
+            else if (useSubRes)
             {
                 Rendering::TemporalUpscalerDesc uDesc{};
                 uDesc.InputWidth = traceW;
@@ -2379,12 +2417,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
     }
     const bool useMetalFXDenoised = canUseDevice && vb->MetalFXDenoised != nullptr;
-    const bool useDeviceTemporal = canUseDevice && !useMetalFXDenoised && vb->DeviceUpscaler != nullptr;
+    const bool useDeviceTemporal = useSubRes && canUseDevice && !useMetalFXDenoised && vb->DeviceUpscaler != nullptr;
     if (!useMetalFXDenoised && !useDeviceTemporal && vb->UpscalerHasHistory)
         vb->UpscalerHasHistory->store(false);
     const bool useTsrUpscale =
-        runDenoise && useSubRes && settings.TemporalUpscale &&
-        (useMetalFXDenoised || useDeviceTemporal || (sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device)));
+        useMetalFXDenoised || useDeviceTemporal ||
+        (runDenoise && useSubRes && settings.TemporalUpscale && sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device));
 
     const bool hasHeightFog = heightFogParams.IsValid();
     const bool hasSkyBackdrop = hasHeightFog && skyBackdrop.IsValid();
@@ -2414,7 +2452,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.CameraPos[0] = eye.x;
     ubo.CameraPos[1] = eye.y;
     ubo.CameraPos[2] = eye.z;
-    ubo.CameraPos[3] = 1.0f;
+    ubo.CacheIndex = ++m_CacheIndex;
     const Mathematics::Matrix4x4& prevVp = vb->HasPrevCamera ? vb->PrevViewProj : curViewProjM;
     const Mathematics::Vector3& prevEye = vb->HasPrevCamera ? vb->PrevCameraPos : eye;
     std::memcpy(ubo.PrevViewProj, prevVp.Data(), sizeof(ubo.PrevViewProj));
@@ -2443,12 +2481,17 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
+    // With one analytic source and up to one box worth of triangles, sample each type directly
+    // during camera motion. The general kernel can use the same path on fallback.
+    const bool directLights = nonAmbientCount + emissiveTriCount < 3u ||
+        (cameraMoved && !objectsMoved && spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
+         emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f);
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
                    (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
-                   (localLightsOnly && lightCount >= 8u ? 1024u : 0u);
+                   (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
@@ -2488,13 +2531,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         auto decayUb = frame.AllocUpload<CacheDecayParamsUBO>();
         if (!decayUb.Valid())
             return sourceHdr;
-        const bool cacheHardReset = hardReset || !m_RadianceCacheInitialized;
+        const bool cacheHardReset = !settings.Accumulate || !m_RadianceCacheInitialized ||
+                                    lightingHash != m_LightingHash;
+        m_LightingHash = lightingHash;
         m_RadianceCacheInitialized = true;
         CacheDecayParamsUBO decay{};
-        decay.Params[0] = kRadianceCacheEntries;
-        decay.Params[1] = ubo.TraceCfg[2];
+        decay.Params[0] = kTotalEntries;
+        decay.Params[1] = ubo.CacheIndex;
         decay.Params[2] = cacheHardReset ? 1u : 0u;
-        decay.Params[3] = anyMoved ? 1u : 0u;
+        decay.Params[3] = objectsMoved ? 1u : 0u;
         *decayUb.Ptr = decay;
 
         frame.AddComputePass(
@@ -2536,7 +2581,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     return;
                 cl->SetPipeline(pipe);
                 cl->BindDescriptorSet(0, ds, pipe);
-                cl->Dispatch((kRadianceCacheEntries + 63u) / 64u, 1u, 1u);
+                cl->Dispatch((kTotalEntries + 63u) / 64u, 1u, 1u);
             });
     }
 
@@ -2813,15 +2858,22 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         FormatViewName(prepInitName, "PathTracing.WF.PrepInit.View", viewId, "");
         addPrepPass(prepInitName, WfPushConstants{0u, 0u, 0u, 0u});
 
+        // A separate shader keeps the reservoir loops and their live registers
+        // out of simple lighting passes. The full pipeline is always available.
+        const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
+        const auto rayGen = direct ? m_WfDirectPipeline : m_WfRayGenPipeline;
+        const auto* rayGenMeta = direct ? m_WfDirectMeta.get() : m_WfRayGenMeta.get();
+        const auto* rayGenLayout = direct ? &m_WfDirectSet0Layout : &m_WfRayGenSet0Layout;
+        const char* rayGenName = direct ? "PathTracing.WF.RayGen.Direct.S" : "PathTracing.WF.RayGen.S";
         for (uint32_t s = 0u; s < spp; ++s)
         {
             char rgPassName[kRenderViewNameCapacity];
-            FormatIndexedViewName(rgPassName, "PathTracing.WF.RayGen.S", s, ".View", viewId);
+            FormatIndexedViewName(rgPassName, rayGenName, s, ".View", viewId);
             const WfPushConstants rgPush{s, 0u, 0u, 0u};
             frame.AddComputePass(
                 rgPassName, Rendering::PassPhase::kPostProcess,
                 [&](RG::RGPassBuilder& p) {
-                    p.UsePipeline(m_WfRayGenPipeline);
+                    p.UsePipeline(rayGen);
                     declareCommonReads(p, true, false);
                     p.Write(guideRG, RG::RGBufferWrite::Storage);
                     p.Write(resRG, RG::RGBufferWrite::Storage);
@@ -2830,19 +2882,19 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     p.Write(wfRayPoolRG, RG::RGBufferWrite::Storage);
                     p.Write(wfQueuesRG, RG::RGBufferWrite::Storage);
                 },
-                [this, commonArgs, rgPush, gxTrace, gyTrace](RG::RGContext& ctx) {
+                [commonArgs, rgPush, gxTrace, gyTrace, rayGen, rayGenMeta, rayGenLayout](RG::RGContext& ctx) {
                     auto* dev = ctx.GetDevice();
                     auto* cl = ctx.Cmd;
-                    if (!dev || !cl || !m_WfRayGenMeta)
+                    if (!dev || !cl || !rayGenMeta)
                         return;
                     Rendering::DescriptorSetDesc dsDesc{};
-                    dsDesc.layout = m_WfRayGenSet0Layout;
+                    dsDesc.layout = *rayGenLayout;
                     dsDesc.transient = true;
                     dsDesc.debugName = "PathTracing.WF.RayGen.Set0";
                     auto ds = dev->CreateDescriptorSet(dsDesc);
-                    if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *m_WfRayGenMeta, commonArgs, ctx, false))
+                    if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *rayGenMeta, commonArgs, ctx, false))
                         return;
-                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_WfRayGenPipeline);
+                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(rayGen);
                     if (!pipe.IsValid())
                         return;
                     cl->SetPipeline(pipe);
@@ -2994,7 +3046,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (runDenoise)
     {
         const bool fullNetwork = neuralDenoise && DeclareRayDenoiser(frame, viewId, traceW, traceH, accumRG, guideRG, pongRG);
-        const uint32_t passCount = fullNetwork ? 1u : static_cast<uint32_t>(
+        // Native motion already has a second, guided reconstruction in MetalFX.
+        // Keep the unit-stride pass for reflections and skip the coarse wavelets.
+        const bool singlePass = fullNetwork || (nativeMotion && useMetalFXDenoised);
+        const uint32_t passCount = singlePass ? 1u : static_cast<uint32_t>(
             std::clamp(settings.DenoiseIterations, Components::PathTracingEffect::kDenoiseIterationsMin,
                        static_cast<int32>(kMaxDenoisePasses)));
         const float denoiseStrength =
@@ -3303,8 +3358,30 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             *guidesReady = true;
                         });
 
+                    RG::RGTexture previousForecast{};
+                    RG::RGTexture nextForecast{};
+                    bool freshForecast = false;
+                    if (blend != 0u && useMetalFXDenoised)
+                    {
+                        Rendering::TextureDesc desc{};
+                        desc.width = width;
+                        desc.height = height;
+                        desc.depth = desc.mipLevels = desc.arrayLayers = desc.sampleCount = 1u;
+                        desc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+                        desc.usage = static_cast<uint32_t>(Rendering::TextureUsage::UnorderedAccess |
+                                                           Rendering::TextureUsage::ShaderResource |
+                                                           Rendering::TextureUsage::TransferSrc);
+                        desc.persistent = true;
+                        desc.debugName = "PathTracing.Forecast";
+                        char names[2][kRenderViewNameCapacity];
+                        FormatViewName(names[0], "PathTracing.Forecast0.View", viewId, "");
+                        FormatViewName(names[1], "PathTracing.Forecast1.View", viewId, "");
+                        nextForecast = frame.ImportPersistentTexture(names[curSlot], desc);
+                        previousForecast = frame.ImportPersistentTexture(names[prevSlot], desc, &freshForecast);
+                    }
+                    const bool predict = nextForecast.IsValid() && previousForecast.IsValid();
                     const RG::RGTexture upscaleTargetRG =
-                        outHasRt ? outputHdr
+                        outHasRt && !predict ? outputHdr
                                  : makeGuideTex("PathTracing.MetalFXOut.View",
                                                 Rendering::TextureFormat::R16G16B16A16_FLOAT, width, height,
                                                 static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
@@ -3422,7 +3499,68 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             ctx.Cmd->Dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1u);
                         });
 
-                    if (!outHasRt)
+                    if (predict)
+                    {
+                        vb->MotionBlend = blend;
+                        vb->PredictedCameraFrame = cameraMoved;
+                        const bool reuse = cameraMoved && hadPrediction && !freshForecast && !resetHistory;
+                        char name[kRenderViewNameCapacity];
+                        FormatViewName(name, "PathTracing.Predict.View", viewId, "");
+                        frame.AddComputePass(
+                            name, Rendering::PassPhase::kPostProcess,
+                            [&](RG::RGPassBuilder& p) {
+                                p.UsePipeline(m_PredictPipeline);
+                                p.Read(tsrColorInputRG, RG::RGTextureRead::Sampled);
+                                p.Read(upscaleTargetRG, RG::RGTextureRead::Sampled);
+                                p.Read(ptMotionRG, RG::RGTextureRead::Sampled);
+                                if (reuse)
+                                    p.Read(previousForecast, RG::RGTextureRead::Sampled);
+                                p.Read(guideRG, RG::RGBufferRead::Storage);
+                                p.Read(prevGuideRG, RG::RGBufferRead::Storage);
+                                p.Write(nextForecast, RG::RGTextureWrite::Storage);
+                                p.Write(outputHdr, RG::RGTextureWrite::Storage);
+                            },
+                            [this, tsrColorInputRG, upscaleTargetRG, ptMotionRG, previousForecast, nextForecast,
+                             outputHdr, guideRG, prevGuideRG, width, height, blend, cameraMoved, reuse, history,
+                             gpGx, gpGy](RG::RGContext& ctx) {
+                                auto* dev = ctx.GetDevice();
+                                const auto pipe = ctx.GetOrCreatePipelineVariant(m_PredictPipeline);
+                                if (!dev || !ctx.Cmd || !pipe.IsValid())
+                                    return;
+                                Rendering::DescriptorSetDesc desc{};
+                                desc.layout = m_PredictSet0Layout;
+                                desc.transient = true;
+                                desc.debugName = "PathTracing.Predict.Set0";
+                                const auto set = dev->CreateDescriptorSet(desc);
+                                if (!set.IsValid())
+                                    return;
+                                dev->UpdateStorageImageBinding(set, 0, ctx.GetTexture(outputHdr));
+                                dev->UpdateStorageImageBinding(set, 1, ctx.GetTexture(nextForecast));
+                                Rendering::NamedDescriptorWriter writer(dev, set, *m_PredictMeta, 0);
+                                writer.AddCombinedImageSampler("uNative", ctx.GetTexture(tsrColorInputRG), m_PointSampler);
+                                writer.AddCombinedImageSampler("uReconstructed", ctx.GetTexture(upscaleTargetRG), m_LinearSampler);
+                                writer.AddCombinedImageSampler("uMotion", ctx.GetTexture(ptMotionRG), m_PointSampler);
+                                writer.AddCombinedImageSampler("uForecast", ctx.GetTexture(reuse ? previousForecast : tsrColorInputRG),
+                                                               m_PointSampler);
+                                const size_t bytes = size_t(width) * height * 3u * sizeof(Mathematics::Vector4);
+                                writer.AddStorageBuffer("CurrentGuide", ctx.GetBuffer(guideRG), 0, bytes);
+                                writer.AddStorageBuffer("PreviousGuide", ctx.GetBuffer(prevGuideRG), 0, bytes);
+                                writer.Flush();
+                                struct PredictParams
+                                {
+                                    uint32_t Width, Height;
+                                    float Blend;
+                                    uint32_t Flags;
+                                };
+                                const uint32_t flags = cameraMoved && history->load() ? (reuse ? 3u : 1u) : 0u;
+                                const PredictParams params{width, height, float(blend) / kSettleFrames, flags};
+                                ctx.Cmd->SetPipeline(pipe);
+                                ctx.Cmd->BindDescriptorSet(0, set, pipe);
+                                ctx.Cmd->SetPushConstants(params);
+                                ctx.Cmd->Dispatch(gpGx, gpGy, 1u);
+                            });
+                    }
+                    else if (!outHasRt)
                     {
                         char copyPassName[kRenderViewNameCapacity];
                         FormatViewName(copyPassName, "PathTracing.MetalFXCopy.View", viewId, "");

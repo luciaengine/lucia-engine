@@ -44,6 +44,7 @@ using Components::PostProcessVolumeShape;
 
 static constexpr EnumEntry<Look> kTonemappers[] = {
     {Look::Neutral,      Components::TonemapperName(Look::Neutral).data()},
+    {Look::ACES1,        Components::TonemapperName(Look::ACES1).data()},
     {Look::Filmic,       Components::TonemapperName(Look::Filmic).data()},
     {Look::Photographic, Components::TonemapperName(Look::Photographic).data()},
     {Look::GT7,          Components::TonemapperName(Look::GT7).data()},

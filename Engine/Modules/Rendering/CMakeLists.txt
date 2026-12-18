@@ -841,6 +841,12 @@ if(GLSLC_EXECUTABLE)
             ge_compile_shader(VULKAN13
                 OUTPUT ${SHADER_OUTPUT_DIR}/${_pt_rq_shader}.spv SOURCE ${_PT_RQ_SRC}
                 COMMENT "Compiling compute shader (vulkan1.3): ${_pt_rq_shader}")
+            if(_pt_rq_shader STREQUAL "path_trace_wf_raygen.comp")
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_direct.comp.spv SOURCE ${_PT_RQ_SRC}
+                    DEFINES -DGE_PT_DIRECT_LIGHTS
+                    COMMENT "Compiling direct-light wavefront ray generation")
+            endif()
         endif()
     endforeach()
 
@@ -2005,6 +2011,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(path_trace path_trace.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_raygen path_trace_wf_raygen.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen_direct path_trace_wf_raygen_direct.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_prep path_trace_wf_prep.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_diffuse path_trace_wf_diffuse.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_glossy path_trace_wf_glossy.comp)
@@ -2016,6 +2023,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(pt_deform_positions pt_deform_positions.comp)
     _ge_add_shaderpkg_compute(pt_guide_pack pt_guide_pack.comp)
+    _ge_add_shaderpkg_compute(pt_predict pt_predict.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)

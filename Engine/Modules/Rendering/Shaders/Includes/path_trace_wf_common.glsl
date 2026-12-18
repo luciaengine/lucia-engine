@@ -3,6 +3,32 @@
 #ifndef GE_PATH_TRACE_WF_COMMON_GLSL
 #define GE_PATH_TRACE_WF_COMMON_GLSL
 
+#include "octahedral_normal.glsl"
+
+// Glass uses negative hit metadata. A moving transmitted ray can store its
+// receiver in the mantissa of a finite value between -2 and -4. Keep five
+// bits per octahedral axis and the high 13 bits of a positive hit distance.
+const float kGlassHit = -1.0;
+const float kGlassMotionHit = -2.0;
+
+float WfGlassReceiver(vec3 normal, float distanceToHit)
+{
+    uvec2 oct = uvec2(round(GE_OctEncode(normal) * 31.0));
+    uint depth = floatBitsToUint(distanceToHit) >> 18u;
+    return uintBitsToFloat(floatBitsToUint(kGlassMotionHit) | (depth << 10u) | (oct.y << 5u) | oct.x);
+}
+
+vec3 WfReceiverNormal(float guide)
+{
+    uint bits = floatBitsToUint(guide);
+    return GE_OctDecode(vec2(bits & 31u, (bits >> 5u) & 31u) / 31.0);
+}
+
+float WfReceiverDistance(float guide)
+{
+    return uintBitsToFloat(((floatBitsToUint(guide) >> 10u) & 8191u) << 18u);
+}
+
 const uint kWfQueueDiffuse = 0u;
 const uint kWfQueueGlossy  = 1u;
 const uint kWfQueueDelta   = 2u;
@@ -19,21 +45,25 @@ const uint kWfStateSampleUsedGi   = 1u << 8;
 const uint kWfStateB1Sky          = 1u << 9;
 const uint kWfStatePrimaryRestir  = 1u << 10;
 
+const uint kWfStateSurfaceReuse   = 1u << 11;
+const uint kWfStateSurfaceUpdate  = 1u << 12;
+
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;
 const uint kWfRayInWater          = 1u << 2;
+const uint kWfRayThroughGlass     = 1u << 3;
 
 struct GE_PTWfState
 {
     vec4 SampleDiff;      // rgb = sampleDiff, w = gBounce1Dist
-    vec4 SampleSpec;      // rgb = sampleSpec, w = 0
-    vec4 FrameDiff;       // rgb = frameDiff, w = outReservoirM
-    vec4 FrameSpec;       // rgb = frameSpec, w = 0
+    vec4 SampleSpec;      // rgb = sampleSpec, w = first primary hit x
+    vec4 FrameDiff;       // rgb = frameDiff, w = first primary hit y
+    vec4 FrameSpec;       // rgb = frameSpec, w = first primary hit z
     vec4 PrevHitAndFlags; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
     vec4 B0StartDiff;     // xyz = b0StartDiff, w = 0
     vec4 B0AfterTp;       // xyz = b0AfterTp, w = 0
-    vec4 B1Pos;           // xyz = b1FirstPos, w = 0
-    vec4 B1Norm;          // xyz = b1FirstNorm, w = 0
+    vec4 B1Pos;           // xyz = b1FirstPos, w = moving glass receiver or zero
+    vec4 B1Norm;          // xyz = b1FirstNorm, w = packed path tint or zero
     vec4 CachePos;        // xyz = b1CachePos, w = 0
     vec4 CacheNorm;       // xyz = b1CacheNorm, w = 0
     vec4 CacheTp;         // xyz = b1CacheTp, w = 0
@@ -65,6 +95,13 @@ layout(std430, set = 0, binding = 33) buffer PTWfStateBuffer
 {
     GE_PTWfState ge_wfState[];
 };
+
+// Keep the exact jittered sample position across bounces without expanding
+// the per-pixel ge_wfState[pixel]. Bounce kernels accumulate into the RGB lanes only.
+vec3 WfPrimaryHit(uint pixel)
+{
+    return vec3(ge_wfState[pixel].SampleSpec.w, ge_wfState[pixel].FrameDiff.w, ge_wfState[pixel].FrameSpec.w);
+}
 
 layout(std430, set = 0, binding = 34) buffer PTWfRayPoolBuffer
 {

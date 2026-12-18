@@ -230,3 +230,8 @@ The standalone Three.js physics export can bundle [JoltPhysics.js](https://githu
 ## Recast Navigation JS, Recast Navigation, and Detour
 
 The standalone Three.js navigation export can bundle [Recast Navigation JS](https://github.com/isaac-mason/recast-navigation-js) (Copyright 2025 Isaac Mason, MIT) and [Recast Navigation and Detour](https://github.com/recastnavigation/recastnavigation) (Copyright 2009 Mikko Mononen, zlib). See [RECAST-LICENSE.txt](Tools/Web/StandaloneThree/RECAST-LICENSE.txt) for both notices.
+
+## OpenColorIO
+
+The ACES 1 and ACES 2 shader transforms derive from [OpenColorIO 2.5.2](https://github.com/AcademySoftwareFoundation/OpenColorIO/tree/v2.5.2).
+The [BSD-3-Clause license](ThirdParty/OpenColorIO/LICENSE.txt) and [transform details](ThirdParty/OpenColorIO/UPSTREAM.md) are bundled with the source.

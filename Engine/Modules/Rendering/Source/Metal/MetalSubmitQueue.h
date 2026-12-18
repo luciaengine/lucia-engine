@@ -48,8 +48,13 @@ class MetalSubmitQueue
         InlineVector<EventSignal, 8> Waits;                 // retained
         std::vector<std::shared_ptr<TrackedBuffer>> Buffers; // retained, uncommitted
         InlineVector<EventSignal, 8> Signals;               // retained
-        // Metal 4 only. The queue waits for the drawable before the buffers, and signals and
-        // presents it after them.
+        // For a copy on the presentation queue, the retained command buffer owns this event.
+        dispatch_queue_t PresentWorker = nullptr;
+        NS::SharedPtr<CA::MetalLayer> PresentLayer;
+        NS::SharedPtr<MTL::Texture> PresentSource;
+        MTL::Event* PresentReady = nullptr;
+        uint64_t PresentValue = 0;
+        // Direct Metal 4 presentation waits before rendering and signals after it.
         CA::MetalDrawable* DrawableWait = nullptr;    // retained
         CA::MetalDrawable* DrawablePresent = nullptr; // retained
         // False for a frame-end buffer (present or finalize): it takes no timeline value, as Vulkan's offscreen frame end.
