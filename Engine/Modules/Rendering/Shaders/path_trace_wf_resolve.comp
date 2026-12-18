@@ -594,7 +594,7 @@ void main()
             if (parallaxW > 0.05 || glassHistory)
             {
                 float imageDistance = gBounce1Dist;
-                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.06 && gBounce1Dist > 0.0 &&
+                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.14 && gBounce1Dist > 0.0 &&
                     uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
                 {
@@ -602,9 +602,19 @@ void main()
                     float ky = WfConvexCurvature(pxIdx, 2u * uDims.x, primaryHit, gNormal, gDepth);
                     if (min(kx, ky) > 0.7 * max(kx, ky))
                     {
-                        // The paraxial mirror equation uses twice the mean curvature.
-                        imageDistance = 1.0 / (1.0 / gBounce1Dist + kx + ky);
-                        specReprojPos = primaryHit + normalize(primaryHit - uCameraPos.xyz) * imageDistance;
+                        // A convex mirror has different tangential and sagittal
+                        // focal lengths at oblique incidence. Project the eye
+                        // translation onto the two axes of the reflected image.
+                        vec3 ray = normalize(primaryHit - uCameraPos.xyz);
+                        float cosine = clamp(-dot(ray, gNormal), 0.15, 1.0);
+                        float power = kx + ky;
+                        float tangential = 1.0 / (1.0 / gBounce1Dist + power / cosine);
+                        imageDistance = 1.0 / (1.0 / gBounce1Dist + power * cosine);
+                        vec3 axis = gNormal - ray * dot(ray, gNormal);
+                        vec3 travel = uCameraPos.xyz - uPrevCameraPos.xyz;
+                        float shift = (imageDistance - tangential) / (gDepth + tangential);
+                        specReprojPos = primaryHit + ray * imageDistance +
+                            axis * (dot(axis, travel) * shift / max(dot(axis, axis), 1e-5));
                     }
                 }
                 vec4 vClip = PtPreviousReflection(specReprojPos, primaryHit, imageDistance, gSpecRough);
