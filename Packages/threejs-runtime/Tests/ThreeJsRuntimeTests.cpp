@@ -1708,6 +1708,19 @@ cam.position.set(12, 3, 2);
 cam.lookAt(12, 3, -5);
 scene.add(cam);
 
+const extraNodes = new THREE.Group();
+extraNodes.name = 'ExtraNodes';
+globalThis.__addMirrorNodes = () => {
+    for (let i = 0; i < 80; ++i) {
+        const node = new THREE.Object3D();
+        node.name = `ExtraNode${i}`;
+        node.position.set(i, 2, -3);
+        extraNodes.add(node);
+    }
+    scene.add(extraNodes);
+};
+globalThis.__removeMirrorNodes = () => scene.remove(extraNodes);
+
 globalThis.__mirrorProbe = () => ({
     worldX: hullGroup.matrixWorld.elements[12],
     groupX: hullGroup.position.x,
@@ -1841,6 +1854,27 @@ animate();
         const size_t idx = (64u * outW + 64u) * 4u;
         EXPECT_LT(rgba[idx + 1], 20u); // hidden mesh reveals black clear
     }
+
+    // Grow the scene past the initial packet capacity and then shrink it.
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("__addMirrorNodes();", "<grow-mirror>", error)) << error;
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 85u);
+    const auto extraParent = findByName("ExtraNodes");
+    const auto lastExtra = findByName("ExtraNode79");
+    ASSERT_TRUE(world.IsValid(extraParent));
+    ASSERT_TRUE(world.IsValid(lastExtra));
+    const auto* parent = world.GetComponent<Components::Parent>(lastExtra);
+    const auto* transform = world.GetComponent<Components::Transform>(lastExtra);
+    ASSERT_NE(parent, nullptr);
+    ASSERT_NE(transform, nullptr);
+    EXPECT_EQ(parent->Entity, extraParent);
+    EXPECT_NEAR(transform->Position.X, 79.0, 1e-4);
+    EXPECT_NEAR(transform->Position.Z, 3.0, 1e-4);
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("__removeMirrorNodes();", "<shrink-mirror>", error)) << error;
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 4u);
+    EXPECT_FALSE(world.IsValid(lastExtra));
 
     session.Stop();
     EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 0u);
