@@ -107,6 +107,15 @@ std::optional<PlayerBenchmarkPlan> ParsePlayerBenchmarkPlan(const nlohmann::json
         return std::nullopt;
     }
     PlayerBenchmarkPlan plan;
+    if (const auto option = document.find("offscreen"); option != document.end())
+    {
+        if (!option->is_boolean())
+        {
+            error = "'offscreen' must be true or false";
+            return std::nullopt;
+        }
+        plan.Offscreen = option->get<bool>();
+    }
     if (!ReadFrameCount(document, "warmupFrames", 0, plan.WarmupFrames, error) ||
         !ReadFrameCount(document, "timingFrames", 2, plan.TimingFrames, error) ||
         !ReadFrameCount(document, "profiledFrames", 1, plan.ProfiledFrames, error))

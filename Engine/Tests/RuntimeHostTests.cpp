@@ -170,8 +170,9 @@ protected:
         if (!m_RenderPipelineJson.empty())
             Testing::WriteTextFile(m_Root / "Assets" / m_RenderPipeline, m_RenderPipelineJson);
 
-        m_Application =
-            std::make_unique<HostTestApplication>(Testing::ConfigureRuntimeHostTestEngine("RuntimeHostTest", m_Root));
+        auto config = Testing::ConfigureRuntimeHostTestEngine("RuntimeHostTest", m_Root);
+        config.Offscreen = m_Offscreen;
+        m_Application = std::make_unique<HostTestApplication>(config);
 
         RuntimeHostDesc desc = Testing::MakeRuntimeHostTestDesc("RuntimeHostTest", m_RenderPipeline);
         desc.RenderQuality.DrawWorldAtFullDensity = m_ShipFullDensity;
@@ -269,6 +270,7 @@ protected:
     bool m_BeginDeviceAtEngineStart = false;
     // False: SetUp stops after the engine and the mounts, before InitWindow and InitRendering.
     bool m_BringUpHost = true;
+    bool m_Offscreen = false;
     // Set by a derived fixture's constructor: the game ships full-density drawing on.
     bool m_ShipFullDensity = false;
     // Cleared by a derived fixture's constructor: the host does not let its device read fault injection
@@ -324,6 +326,36 @@ TEST_F(RuntimeHostFrame, FocusOnShowFalseReachesTheWindow)
         << "this test's GLFW does not see the host's window";
     EXPECT_EQ(glfwGetWindowAttrib(m_Host->GetWindow()->GetGLFWHandle(), GLFW_FOCUS_ON_SHOW), GLFW_FALSE)
         << "RuntimeHostDesc::FocusOnShow = false did not reach the window";
+}
+
+class OffscreenRuntimeFrame : public RuntimeHostFrame
+{
+protected:
+    OffscreenRuntimeFrame() { m_Offscreen = true; }
+};
+
+TEST_F(OffscreenRuntimeFrame, RendersAndRecyclesFramesWithoutAcquiringAWindowImage)
+{
+    ASSERT_EQ(m_Host->GetWindow(), nullptr);
+    ASSERT_EQ(m_Host->LoadRenderPipeline(), Engine::Renderer::PipelineResolveFailure::None);
+    ASSERT_TRUE(PrepareWorld());
+    for (int frame = 0; frame < 5; ++frame)
+    {
+        ASSERT_TRUE(RenderAFrame());
+        EXPECT_FALSE(m_Probe.ImportsBackbuffer);
+        const auto& graph = m_Host->GetRenderGraphFrame()->Graph();
+        bool encoded = false;
+        for (Rendering::RenderGraph::RGPassId pass = 0; pass < graph.PassCount(); ++pass)
+            encoded |= !graph.IsCulled(pass) && std::string_view(graph.PassName(pass)) == "FinalSRGBEncode";
+        EXPECT_TRUE(encoded);
+    }
+    m_Host->GetRenderDeviceContext()->GetDevice()->WaitForIdle();
+    EXPECT_EQ(m_Probe.Calls, 5);
+    ASSERT_TRUE(m_Probe.Ticket);
+    Rendering::ViewReadbackResult image{};
+    ASSERT_TRUE(m_Probe.Ticket->TryGet(image));
+    EXPECT_GT(image.width, 0u);
+    EXPECT_GT(image.height, 0u);
 }
 
 TEST_F(RuntimeHostFrame, OneFrameCallsTheCompositeHookOnceAndItsReadbackResolves)

@@ -1862,7 +1862,7 @@ bool VulkanDevice::CreateInstance(const DeviceDesc& desc)
 #if defined(GE_PLATFORM_MOBILE)
     const char* const* glfwExtensions = SDL_Vulkan_GetInstanceExtensions(&glfwExtensionCount);
 #else
-    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    const char** glfwExtensions = m_UseSwapchain ? glfwGetRequiredInstanceExtensions(&glfwExtensionCount) : nullptr;
 #endif
     if (glfwExtensions && glfwExtensionCount > 0)
     {
