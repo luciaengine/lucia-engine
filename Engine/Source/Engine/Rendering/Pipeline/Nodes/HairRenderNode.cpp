@@ -31,6 +31,7 @@ bool HairRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::s
     try
     {
         const nlohmann::json j = nlohmann::json::parse(nodeJson);
+        m_DeepOpacity = j.value("deepOpacity", false);
         if (j.contains("input") && j["input"].is_string())
             m_InputKey = j["input"].get<std::string>();
         if (j.contains("depth") && j["depth"].is_string())
@@ -245,6 +246,8 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
 
     HairShadeInputs shadeIn{};
     shadeIn.SceneColor = sceneColor;
+    if (m_DeepOpacity)
+        shadeIn.OpacityBounds = groom->OpacityBounds;
     shadeIn.SceneDepth = m_DepthKey.empty() ? d.ViewDepthResolved : d.ResolveTexture(m_DepthKey);
     if (!shadeIn.SceneDepth.IsValid())
         shadeIn.SceneDepth = d.ViewDepthResolved;
