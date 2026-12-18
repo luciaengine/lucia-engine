@@ -5,53 +5,24 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-struct HairStrandVertexGPU
-{
-    vec4 positionInvMass;
-    vec4 prevPositionRestLen;
-    vec4 velocityThickness;
-    vec4 tangentAndCoord;
-};
-
-struct HairStrandHeaderGPU
-{
-    uint firstVertex;
-    uint vertexCount;
-    uint materialIndex;
-    uint flags;
-};
-
-struct HairMaterialParamsGPU
-{
-    vec4 baseColorAlpha;
-    vec4 absorptionAndRoughnessM;  // xyz = melanin absorption, w = longitudinal beta_M
-    vec4 azimuthalTiltIorScatter;  // x = beta_N, y = cuticleTilt, z = ior, w = dualScatterWeight
-    vec4 sunColorAndIntensity;
-};
-
-layout(set = 0, binding = 0, std140) uniform ShadeParamsBlock
-{
-    mat4 uViewProj;
-    vec4 uCameraPosAndNear;    // xyz = cameraPos, w = nearPlane
-    vec4 uSunDirAndIntensity;  // xyz = sunDir, w = intensity
-    vec4 uAmbientAndFlags;     // rgb = ambientColor, w = hasDepth
-    uvec4 uViewportAndCounts;  // x = width, y = height, z = strandCount, w = materialCount
-};
+#include "Includes/hair_lighting.glsl"
 
 layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 2) uniform sampler2D uSceneDepth;
-layout(std430, set = 0, binding = 3) readonly buffer HeadersBlock
+layout(set = 0, binding = 7) uniform sampler2D uDeepOpacity;
+
+float HairTransmittance(vec3 position)
 {
-    HairStrandHeaderGPU headers[];
-} uHeaders;
-layout(std430, set = 0, binding = 4) readonly buffer VerticesBlock
-{
-    HairStrandVertexGPU vertices[];
-} uVertices;
-layout(std430, set = 0, binding = 5) readonly buffer MaterialsBlock
-{
-    HairMaterialParamsGPU materials[];
-} uMaterials;
+    if (uOpacityBounds.w <= 0.0)
+        return 1.0;
+    vec3 uvw = HairLightCoordinates(position);
+    if (any(lessThan(uvw, vec3(0.0))) || any(greaterThanEqual(uvw, vec3(1.0))))
+        return 1.0;
+    // Only completed depth intervals cast onto the receiver. Its own interval is excluded.
+    vec4 layers = textureLod(uDeepOpacity, uvw.xy, 0.0);
+    return exp(-dot(layers, step(vec4(1, 2, 3, 4), vec4(uvw.z * 4.0))));
+}
+
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D oOutputColor;
 
 const float kPi = 3.14159265;
@@ -70,7 +41,7 @@ float FresnelSchlickDielectric(float cosTheta, float ior)
     return r0 + (1.0 - r0) * pow(clamp(1.0 - abs(cosTheta), 0.0, 1.0), 5.0);
 }
 
-vec3 EvaluateMarschnerHair(vec3 T, vec3 L, vec3 V, HairMaterialParamsGPU mat)
+vec3 EvaluateMarschnerHair(vec3 T, vec3 L, vec3 V, HairMaterialParamsGPU mat, float transmittance)
 {
     const float sinThetaI = clamp(dot(T, L), -0.99, 0.99);
     const float sinThetaO = clamp(dot(T, V), -0.99, 0.99);
@@ -113,7 +84,7 @@ vec3 EvaluateMarschnerHair(vec3 T, vec3 L, vec3 V, HairMaterialParamsGPU mat)
     const vec3 TT = (1.0 - F) * (1.0 - F) * T_TT * (M_TT * N_TT);
     const vec3 TRT = F * (1.0 - F) * (1.0 - F) * T_TRT * (M_TRT * N_TRT) * mat.baseColorAlpha.rgb;
 
-    const vec3 sunRad = mat.sunColorAndIntensity.rgb * mat.sunColorAndIntensity.w;
+    const vec3 sunRad = mat.sunColorAndIntensity.rgb * mat.sunColorAndIntensity.w * transmittance;
     const float dualScatter = mat.azimuthalTiltIorScatter.w * (0.35 + 0.65 * cosThetaD);
     const vec3 diffuseScatter = mat.baseColorAlpha.rgb * uAmbientAndFlags.rgb + mat.baseColorAlpha.rgb * sunRad * (dualScatter * 0.12);
     return (R + TT + TRT) * sunRad + diffuseScatter;
@@ -188,7 +159,7 @@ void main()
             const vec3 worldPos = mix(v0.positionInvMass.xyz, v1.positionInvMass.xyz, t);
             const vec3 T = normalize(mix(v0.tangentAndCoord.xyz, v1.tangentAndCoord.xyz, t) + vec3(0.0, -1e-5, 0.0));
             const vec3 V = normalize(uCameraPosAndNear.xyz - worldPos + vec3(0.0, 0.0, 1e-5));
-            const vec3 hairRad = EvaluateMarschnerHair(T, L, V, mat);
+            const vec3 hairRad = EvaluateMarschnerHair(T, L, V, mat, HairTransmittance(worldPos));
 
             const float weight = (1.0 - accumAlpha) * cov;
             accumColor += hairRad * weight;

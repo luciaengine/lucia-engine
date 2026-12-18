@@ -1820,6 +1820,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(visbuffer_decal visbuffer_decal.comp)
     _ge_add_shaderpkg_compute(hair_simulate hair_simulate.comp)
     _ge_add_shaderpkg_compute(hair_shade hair_shade.comp)
+    _ge_add_shaderpkg_compute(hair_opacity hair_opacity.comp)
     _ge_add_shaderpkg_compute(froxel_inject_lights froxel_inject_lights.comp)
     _ge_add_shaderpkg_compute(froxel_scatter froxel_scatter.comp)
     _ge_add_shaderpkg_compute(froxel_apply froxel_apply.comp)
