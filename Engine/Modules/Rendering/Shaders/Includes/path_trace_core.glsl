@@ -785,17 +785,25 @@ vec3 SampleCosineHemisphere(vec3 n, float u1, float u2)
     return normalize(t * local.x + b * local.y + n * local.z);
 }
 
+// Match the material minimum of 0.04 in perceptual roughness. GGX uses
+// its square as alpha for both sampling and the distribution used by MIS.
+float PtGgxAlpha(float roughness)
+{
+    return max(0.0016, roughness * roughness);
+}
+
 vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 {
     // Match the delta classification used for emissive hits and MIS. A
     // stochastic half vector here broadens polished reflections during motion.
     if (roughness <= 0.045)
         return n;
-    float a = max(0.02, roughness * roughness);
+    float a = PtGgxAlpha(roughness);
     float a2 = a * a;
     float phi = 2.0 * kPi * u2;
-    float cosTheta = sqrt((1.0 - u1) / max(1e-5, 1.0 + (a2 - 1.0) * u1));
-    float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+    float invDenom = 1.0 / ((1.0 - u1) + a2 * u1);
+    float cosTheta = sqrt((1.0 - u1) * invDenom);
+    float sinTheta = sqrt(a2 * u1 * invDenom);
     vec3 local = vec3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
     vec3 t, b;
     BuildOrthonormalBasis(n, t, b);
@@ -804,10 +812,13 @@ vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 
 float DistributionGgx(float nDotH, float roughness)
 {
-    float a = max(0.02, roughness * roughness);
+    float a = PtGgxAlpha(roughness);
     float a2 = a * a;
-    float d = nDotH * nDotH * (a2 - 1.0) + 1.0;
-    return a2 / max(1e-5, kPi * d * d);
+    // Keep the alpha term near normal incidence. Clamping the squared
+    // denominator flattens the highlight and breaks PDF normalization.
+    float cos2 = min(nDotH * nDotH, 1.0);
+    float d = (1.0 - cos2) + a2 * cos2;
+    return a2 / (kPi * d * d);
 }
 
 float PtBaseDistribution(GE_SurfacePbr s, vec3 H, float nDotH)
