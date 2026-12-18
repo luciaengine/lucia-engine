@@ -17,6 +17,9 @@ struct RuntimeVirtualTextureSlot
     bool Resident = false;
     bool Dirty = false;
     bool Pinned = false;
+    bool Wanted = false;
+
+    bool Published() const { return Resident && Wanted && !Dirty; }
 };
 
 /// CPU-side page residency for one runtime virtual texture volume. It owns physical-layer
@@ -50,18 +53,17 @@ class RuntimeVirtualTexturePageCache
                                const Mathematics::Vector3& boundsMax);
     void InvalidateAll();
 
-    /// Allocates missing pages covering the projected bounds, coarsest mip first down to
-    /// `desiredMip`, and appends each allocation to `outRequests` until `maxRequests` is reached.
-    uint32 RequestPagesForWorldBounds(const Mathematics::Vector3& boundsMin,
-                                      const Mathematics::Vector3& boundsMax, uint32 desiredMip,
-                                      uint32 frameIndex, uint32 maxRequests,
-                                      std::vector<RuntimeVirtualTexturePageRequest>& outRequests);
+    /// Reserve the ordered working set before replacing pages. Old table readers
+    /// retain their pins, but new tables stop referencing pages outside the set.
+    uint32 RequestPages(std::span<const RuntimeVirtualTexturePageKey> demand, uint32 frameIndex,
+                        uint32 maxRequests, std::vector<RuntimeVirtualTexturePageRequest>& outRequests);
 
     /// Packs the GPU page table: a 16-word header, a three-word directory per mip, then one word
     /// per page with the physical layer or 0xffffffff for a missing or dirty page.
     bool PackPageTableWords(uint32 version, std::vector<uint32>& outWords) const;
 
   private:
+    int32 Allocate(const RuntimeVirtualTexturePageKey& key, uint32 frameIndex, bool protectDemand);
     void MarkDirty(RuntimeVirtualTextureSlot& slot);
 
     RuntimeVirtualTextureMapping m_Mapping{};

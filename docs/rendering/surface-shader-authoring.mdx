@@ -99,14 +99,16 @@ RuntimeVirtualTextureVolume.Layer0 = [path="Textures/Grass.png"]
 RuntimeVirtualTextureVolume.Layer0Tiling = 0.5
 ```
 
-Choose XZ, XY, or YZ. Each view uses the nearest ready volume.
+Choose XZ, XY, or YZ. Each view uses the nearest ready volume that intersects its camera frustum.
 Layers 0 through 3 repeat in world space. Tiling sets repeats per world unit.
 Each layer has a constant weight of 1 by default. To paint the blend, assign a texture to
 `RuntimeVirtualTextureVolume.WeightMap` and set `Layer0WeightChannel` to 0, 1, 2, or 3 for red, green, blue, or alpha.
 Use -1 for a constant weight. The shader normalizes the weights before blending.
 
 `PageCountX` and `PageCountY` default to 4 pages of 128 texels each. `MaxMipLevels` defaults to 8.
-`PhysicalPages` limits the resident cache to 32 pages by default. Coarse pages take priority.
+`PhysicalPages` limits the resident cache to 32 pages by default. The camera requests pages inside its frustum based on projected texel size and viewport height.
+The cache keeps a coarse fallback while finer pages near the center of the view arrive.
+Views sharing a volume take turns requesting detail. A camera cut can show coarse color until the new pages finish projecting.
 For a 4 by 4 grid, 21 physical pages hold the full pyramid.
 
 ## 4 · Parameters

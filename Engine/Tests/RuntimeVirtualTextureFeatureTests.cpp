@@ -8,6 +8,7 @@
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Mathematics/MatrixOps.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
@@ -617,4 +618,66 @@ TEST_F(RuntimeVirtualTextureFeatureGpuFixture, AbortedProjectionKeepsThePageDirt
     device->WaitForIdle();
     device->DestroyTexture(red);
     device->DestroyTexture(white);
+}
+
+TEST_F(RuntimeVirtualTextureFeatureGpuFixture, CameraMotionMovesFinePagesAndPreservesCoarseCoverage)
+{
+    feature = std::make_unique<Engine::Renderer::RuntimeVirtualTextureFeature>();
+    feature->Initialize(device.get());
+    auto& textures = services.Textures();
+    const GUID layer = GUID::Generate();
+    textures.PublishExternalTexture(layer, textures.GetDefaultWhiteTexture(),
+                                    Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
+    ECS::World world;
+    const auto entity = world.CreateEntity();
+    Components::RuntimeVirtualTextureVolume volume{};
+    volume.Projection = Components::RuntimeVirtualTextureProjection::XY;
+    volume.PageCountX = 8u;
+    volume.PageCountY = 1u;
+    volume.PhysicalPages = 2u;
+    volume.Layers[0].Set(layer);
+    world.AddComponentImmediate(entity, volume);
+    Components::WorldTransform transform{};
+    transform.Basis[0].x = 8.0f;
+    transform.Basis[1].y = 1.0f;
+    transform.Basis[2].z = 1.0f;
+    world.AddComponentImmediate(entity, transform);
+    const auto camera = services.Views().AllocateCamera("RvtFeedback.Camera");
+    const auto view = services.Views().AllocateView("RvtFeedback.View", camera);
+    services.Views().SetViewRenderLayerMask(view, Rendering::RenderLayerMask::Default());
+    services.Views().SetViewWorldId(view, 42u);
+    feature->ExtractVolumes(world, textures, 42u);
+
+    uint64 index = 0u;
+    for (uint32 target : {7u, 0u, 4u})
+    {
+        const Mathematics::Vector3 eye{static_cast<float>(target) - 3.5f, 0.0f, -5.0f};
+        Rendering::CameraData data{};
+        data.cameraPos = Mathematics::Vector4(eye, 0.0f);
+        data.view = Mathematics::MakeLookAtLH(eye, eye + Mathematics::Vector3{0, 0, 1}, {0, 1, 0});
+        data.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-0.4f, 0.4f, -0.4f, 0.4f, 0.1f, 50.0f);
+        data.viewProj = data.proj * data.view;
+        services.Views().SetCameraData(camera, Tests::TestCameraWithEye(data), {0.1f, 50.0f});
+        for (uint32 step = 0; step < 2u; ++step)
+        {
+            frame->BeginFrame(++index);
+            feature->DeclareFrameStage(*frame, services);
+            Engine::Renderer::RuntimeVirtualTextureViewBinding binding{};
+            ASSERT_TRUE(feature->AcquireViewResources(*frame, view, services, binding));
+            if (step == 1u)
+            {
+                const auto* bytes = static_cast<const uint8_t*>(device->MapBuffer(binding.TableBuffer));
+                ASSERT_NE(bytes, nullptr);
+                const auto* table = reinterpret_cast<const uint32*>(bytes + binding.TableByteOffset);
+                const uint32 directory = Engine::Renderer::kRuntimeVirtualTextureTableHeaderWords;
+                const uint32 fine = table[directory + 2u];
+                const uint32 tail = table[directory + 3u * (table[5] - 1u) + 2u];
+                EXPECT_LT(table[tail], volume.PhysicalPages);
+                EXPECT_LT(table[fine + target], volume.PhysicalPages) << target;
+                device->UnmapBuffer(binding.TableBuffer);
+            }
+            SubmitAndRetire(index, *frame);
+        }
+    }
+    textures.WithdrawExternalTexture(layer);
 }

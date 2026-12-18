@@ -1,5 +1,6 @@
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 
+#include "RuntimeVirtualTextureFeedback.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.h"
@@ -8,6 +9,7 @@
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Common/Frustum.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/PassPhase.h"
 
@@ -88,6 +90,38 @@ struct VolumeRuntime
     RuntimeVirtualTextureGpuTableSlice SyncedSlice{};
     std::vector<std::shared_ptr<ProjectionBatch>> Batches{};
     std::vector<TableUse> Uses{};
+    std::vector<RuntimeVirtualTextureFeedback> Views;
+    size_t ViewCount = 0u;
+    std::vector<RuntimeVirtualTexturePageKey> Demand;
+
+    void CollectDemand()
+    {
+        Demand.clear();
+        if (ViewCount == 1u)
+        {
+            Demand = Views.front().Pages();
+            return;
+        }
+        // Alternate views at each rank so a second camera can displace detail
+        // from the first without duplicating their shared fallback.
+        for (size_t rank = 0; rank < Desc.PhysicalPages; ++rank)
+        {
+            bool any = false;
+            for (size_t i = 0; i < ViewCount; ++i)
+            {
+                const auto& pages = Views[i].Pages();
+                if (rank >= pages.size())
+                    continue;
+                any = true;
+                if (std::find(Demand.begin(), Demand.end(), pages[rank]) == Demand.end())
+                    Demand.push_back(pages[rank]);
+                if (Demand.size() == Desc.PhysicalPages)
+                    return;
+            }
+            if (!any)
+                break;
+        }
+    }
 };
 
 bool SameDesc(const RuntimeVirtualTextureDesc& a, const RuntimeVirtualTextureDesc& b)
@@ -310,6 +344,7 @@ struct RuntimeVirtualTextureFeature::Impl
                 if (descChanged)
                 {
                     ReleaseVolumeGpu(volume);
+                    volume.Views.clear();
                     volume.Desc = desired;
                     volume.Cache.reset();
                     if (desired.IsValid())
@@ -369,20 +404,23 @@ struct RuntimeVirtualTextureFeature::Impl
     VolumeRuntime* SelectVolume(Rendering::ViewId viewId, RenderServices& services)
     {
         const Rendering::ViewDesc* view = services.Views().FindViewDesc(viewId);
-        if (!view || !view->DrawsWorld())
+        if (!view || !view->DrawsWorld() || Volumes.empty())
         {
             return nullptr;
         }
         const Rendering::CameraData camera = services.Views().ResolveCameraData(viewId);
         const Rendering::CameraRanges ranges = services.Views().ResolveCameraRanges(viewId);
         const Mathematics::Vector3 eye(camera.cameraPos.x, camera.cameraPos.y, camera.cameraPos.z);
+        std::array<Mathematics::Vector4, 6> planes{};
+        Rendering::ExtractFrustumPlanes(camera.viewProj, planes.data());
         VolumeRuntime* best = nullptr;
         float bestDistance = std::numeric_limits<float>::max();
         for (VolumeRuntime& volume : Volumes)
         {
             if (!volume.Valid || !volume.SourcesReady || !volume.GpuReady || !volume.Cache)
                 continue;
-            if (!view->DrawsWorldId(volume.WorldId))
+            if (!view->DrawsWorldId(volume.WorldId) ||
+                !Rendering::TestAabbFrustum(volume.Desc.WorldMin, volume.Desc.WorldMax, planes.data()))
                 continue;
             const float distance = DistanceSquaredToBounds(eye, volume.Desc.WorldMin, volume.Desc.WorldMax);
             if (ranges.CullingRange > 0.0f && distance > ranges.CullingRange * ranges.CullingRange)
@@ -425,7 +463,7 @@ struct RuntimeVirtualTextureFeature::Impl
             const auto slots = selected->Cache->Slots();
             for (uint32 layer = 0u; layer < static_cast<uint32>(slots.size()); ++layer)
             {
-                if (slots[layer].Resident && !slots[layer].Dirty)
+                if (slots[layer].Published())
                     use.Layers.push_back(layer);
             }
             RecomputePins(*selected);
@@ -470,12 +508,23 @@ struct RuntimeVirtualTextureFeature::Impl
         PollCompleted(false, nullptr);
         Reconcile();
 
+        if (Volumes.empty())
+            return;
+        for (auto& volume : Volumes)
+            volume.ViewCount = 0u;
         std::vector<VolumeRuntime*> active{};
         for (const Rendering::ViewDesc& view : services.Views().GetViews())
         {
             if (VolumeRuntime* selected = SelectVolume(view.id, services))
             {
-                active.push_back(selected);
+                if (selected->ViewCount == 0u)
+                    active.push_back(selected);
+                if (selected->ViewCount == selected->Views.size())
+                    selected->Views.emplace_back();
+                selected->Views[selected->ViewCount++].Update(
+                    selected->Cache->Mapping(), services.Views().ResolveCameraData(view.id),
+                    services.Views().GetViewWorldViewportHeight(view.id),
+                    services.Views().ResolveCameraRanges(view.id).CullingRange);
             }
         }
         std::sort(active.begin(), active.end(), [](const VolumeRuntime* a, const VolumeRuntime* b)
@@ -484,32 +533,19 @@ struct RuntimeVirtualTextureFeature::Impl
                 return a->WorldId < b->WorldId;
             return a->EntityKey < b->EntityKey;
         });
-        active.erase(std::unique(active.begin(), active.end()), active.end());
+        // Rotate the first claim on the shared dispatch budget between active volumes.
+        if (active.size() > 1u)
+            std::rotate(active.begin(), active.begin() + frame.FrameIndex() % active.size(), active.end());
 
         uint32 remaining = kProjectionPagesPerFrame;
         for (VolumeRuntime* selected : active)
         {
-            if (remaining == 0u)
-                break;
             VolumeRuntime& volume = *selected;
-            if (!volume.Valid || !volume.GpuReady || !volume.Gpu || !volume.Cache)
-                continue;
-            std::vector<RuntimeVirtualTexturePageRequest> candidates{};
-            candidates.reserve(remaining);
-            const uint32 requested = volume.Cache->RequestPagesForWorldBounds(
-                volume.Desc.WorldMin, volume.Desc.WorldMax, 0u, static_cast<uint32>(frame.FrameIndex()),
-                remaining, candidates);
-            remaining -= std::min(remaining, requested);
-            std::vector<RuntimeVirtualTexturePageRequest> pages{};
-            pages.reserve(candidates.size());
-            for (const RuntimeVirtualTexturePageRequest& request : candidates)
-            {
-                const RuntimeVirtualTextureSlot* slot = volume.Cache->Slot(request.PhysicalLayer);
-                if (!slot || !slot->Resident || !slot->Dirty || slot->Generation != request.Generation ||
-                    slot->Pinned)
-                    continue;
-                pages.push_back(request);
-            }
+            volume.CollectDemand();
+            std::vector<RuntimeVirtualTexturePageRequest> pages;
+            pages.reserve(remaining);
+            remaining -= volume.Cache->RequestPages(volume.Demand, static_cast<uint32>(frame.FrameIndex()),
+                                                     remaining, pages);
             if (pages.empty())
                 continue;
 
