@@ -10892,6 +10892,14 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
         ASSERT_TRUE(registry.Register(
             "DepthResolve", [] { return std::make_unique<Nodes::DepthResolveNode>(); }, true));
 
+        LateDepthProbeNode* probe = nullptr;
+        ASSERT_TRUE(registry.Register("LateDepthProbe", [&probe]
+        {
+            auto node = std::make_unique<LateDepthProbeNode>();
+            probe = node.get();
+            return node;
+        }, true));
+
         RenderPipelineBlueprint bp;
         bp.pipelineName = "DrTest";
         {
@@ -10901,6 +10909,12 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
             p.enabled = true;
             p.perView = true;
             p.passJson = R"({"id":"DepthResolve","type":"DepthResolve"})";
+            bp.passes.push_back(p);
+
+            // Without a reader the pipeline intentionally elides the resolve.
+            p.id = "Probe";
+            p.type = "LateDepthProbe";
+            p.passJson = R"({"id":"Probe","type":"LateDepthProbe"})";
             bp.passes.push_back(p);
         }
 
@@ -10927,14 +10941,15 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
 
         // MSAA depth: the resolve variant declares + publishes.
         const RenderGraph::RGTexture depthMS = declareWith(0, 4);
-        if (frame.Graph().PassCount() == 0)
-            GTEST_SKIP() << "depth_resolve shaders unavailable in this environment";
-        EXPECT_EQ(frame.Graph().PassCount(), 1u);
+        ASSERT_EQ(frame.Graph().PassCount(), 1u) << "the MSAA resolve must publish the requested depth";
         {
             const auto* fr = instance.FrameResourcesFor(&frame);
             ASSERT_NE(fr, nullptr);
             const auto it = fr->Textures.find({viewId, "View.DepthResolved"});
             ASSERT_NE(it, fr->Textures.end()) << "F7: View.DepthResolved must be PUBLISHED";
+            ASSERT_NE(probe, nullptr);
+            EXPECT_EQ(probe->Field.Id, it->second.Id);
+            EXPECT_EQ(probe->ByName.Id, it->second.Id);
             EXPECT_NE(it->second.Id, depthMS.Id) << "published texture, not the raw alias";
             const auto& rd = frame.Graph().ResourceDesc(it->second.Id);
             EXPECT_EQ(rd.SampleCount, 1u) << "F8: the resolved depth is single-sample";
@@ -10957,6 +10972,9 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
             ASSERT_NE(fr, nullptr);
             const auto it = fr->Textures.find({viewId, "View.DepthResolved"});
             ASSERT_NE(it, fr->Textures.end());
+            ASSERT_NE(probe, nullptr);
+            EXPECT_EQ(probe->Field.Id, it->second.Id);
+            EXPECT_EQ(probe->ByName.Id, it->second.Id);
             EXPECT_NE(it->second.Id, depth1.Id);
             EXPECT_EQ(frame.Graph().ResourceDesc(it->second.Id).SampleCount, 1u);
         }

@@ -590,7 +590,6 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
                                      "Remote file exceeds the read byte limit"};
         if (remaining == 0)
             return HttpRangeResponse{HttpRangeResultStatus::Complete, 206, knownTotal, ByteBuffer{}, {}};
-        return ReadRange(offset, remaining);
     }
 
     const uint64 step = std::max<uint64>(1ull, chunkBytes);
@@ -602,7 +601,7 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
         const uint64 remainingBudget = maxBytes - static_cast<uint64>(combined.size());
         const uint64 known = KnownTotalSize();
         const uint64 askBytes =
-            (known > 0 && known > cursor) ? std::min(step, known - cursor) : step;
+            (known > 0 && known > cursor) ? (knownTotal ? known - cursor : std::min(step, known - cursor)) : step;
         const uint64 probeBytes = maxBytes == std::numeric_limits<uint64>::max()
                                       ? askBytes
                                       : std::min<uint64>(askBytes, AddSaturating(remainingBudget, uint64{1}));
@@ -611,6 +610,9 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
         if (part.Status == HttpRangeResultStatus::OutOfRange)
         {
             const uint64 totalAfter = KnownTotalSize();
+            if (totalAfter > cursor)
+                return HttpRangeResponse{HttpRangeResultStatus::Failed, 416, totalAfter, ByteBuffer{},
+                                         "Range refused before the declared end of the file"};
             if (cursor == offset && (totalAfter == 0 || offset > totalAfter))
                 return part;
             break;
@@ -626,11 +628,23 @@ HttpRangeResponse ProgressiveHttpRangeReader::ReadToEnd(uint64 offset, uint64 ma
         }
         if (part.HttpStatus == 200 && combined.empty())
             return part;
+        if (part.Bytes.Size() == 0)
+            return HttpRangeResponse{HttpRangeResultStatus::Failed, lastHttpStatus, KnownTotalSize(), ByteBuffer{},
+                                     "Empty response before the end of the file"};
+        const uint64 totalNow = KnownTotalSize();
+        if (totalNow > cursor && totalNow - cursor > remainingBudget)
+            return HttpRangeResponse{HttpRangeResultStatus::Failed, lastHttpStatus, totalNow, ByteBuffer{},
+                                     "Remote file exceeds the read byte limit"};
+        if (combined.empty() && totalNow > cursor && part.Bytes.Size() == totalNow - cursor)
+        {
+            part.TotalSize = totalNow;
+            return part;
+        }
         combined.insert(combined.end(), part.Bytes.Data(), part.Bytes.Data() + part.Bytes.Size());
         cursor += part.Bytes.Size();
 
-        const uint64 totalNow = KnownTotalSize();
-        if (part.HttpStatus == 200 || (totalNow > 0 && cursor >= totalNow) || part.Bytes.Size() < probeBytes)
+        // A server can cap each partial response independently of the requested range.
+        if (part.HttpStatus == 200 || (totalNow > 0 && cursor >= totalNow))
             break;
     }
 
@@ -689,8 +703,9 @@ std::vector<HttpRangeResponse> ProgressiveHttpRangeReader::ReadBatch(std::span<c
     const std::vector<CoalescedHttpRange> batches =
         CoalesceHttpRanges(missRequests, maxGapBytes, maxBatchBytes);
 
-    for (const CoalescedHttpRange& batch : batches)
+    for (std::size_t i = 0; i < batches.size(); ++i)
     {
+        const auto& batch = batches[i];
         HttpRangeResponse fetched = m_Transport->FetchRange(m_Url, batch.Offset, batch.Bytes);
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
@@ -722,12 +737,19 @@ std::vector<HttpRangeResponse> ProgressiveHttpRangeReader::ReadBatch(std::span<c
         }
 
         const std::span<const uint8> span(fetched.Bytes.Data(), fetched.Bytes.Size());
-        for (std::size_t missIdx : batch.RequestIndices)
+        // A server ignoring Range already returned every remaining batch, even with no cache.
+        const std::size_t end = fetched.HttpStatus == 200 ? batches.size() : i + 1;
+        for (std::size_t j = i; j < end; ++j)
         {
-            const std::size_t origIdx = missOriginalIndices[missIdx];
-            const HttpRangeRequest& req = requests[origIdx];
-            results[origIdx] = SliceFromBuffer(span, chunkBase, req.Offset, req.Bytes, total, fetched.HttpStatus);
+            for (std::size_t missIdx : batches[j].RequestIndices)
+            {
+                const std::size_t origIdx = missOriginalIndices[missIdx];
+                const HttpRangeRequest& req = requests[origIdx];
+                results[origIdx] = SliceFromBuffer(span, chunkBase, req.Offset, req.Bytes, total, fetched.HttpStatus);
+            }
         }
+        if (fetched.HttpStatus == 200)
+            break;
     }
 
     return results;

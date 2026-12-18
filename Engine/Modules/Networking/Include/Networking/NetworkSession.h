@@ -11,9 +11,9 @@
 #include "Networking/SimRecorder.h"
 #include "Networking/SteamLobby.h"
 #include "Types/FlatMap.h"
-#include "Types/FlatSet.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -175,9 +175,21 @@ class NetworkSession
         uint32 NextSequence = 1;
         uint32 PendingReliableSequence = 0;
         uint32 LatestReceivedInputTick = 0;
-        FlatSet<uint64> KnownNetIds;
-        FlatMap<uint64, ReplicatedEntityRecord> BaselineEntities;
-        FlatMap<uint32, FlatMap<uint64, ReplicatedEntityRecord>> SentHistory;
+        struct Identity
+        {
+            uint32 OwnerPeerId;
+            uint32 ArchetypeHash;
+            bool AlwaysRelevant;
+            bool operator==(const Identity&) const = default;
+        };
+        FlatMap<uint64, Identity> KnownIdentities;
+
+        struct SentEntity
+        {
+            ReplicatedEntityRecord Value;
+            std::array<uint32, 5> ChangedAt{};
+        };
+        FlatMap<uint64, SentEntity> SentEntities;
     };
 
     std::unique_ptr<INetTransport> BuildTransport(const NetworkSessionConfig& config,
@@ -186,7 +198,7 @@ class NetworkSession
     void HandleReliableMessage(ConnectionId conn, uint8 channel, std::span<const uint8> data);
     void HandleDatagram(ConnectionId conn, std::span<const uint8> data);
     void SendWelcome(PeerState& peer);
-    void SendSpawnMessage(ConnectionId conn, const ReplicatedEntityRecord& entity);
+    bool SyncEntityIdentity(PeerState& peer, const ReplicatedEntityRecord& entity);
     void SendDespawnMessage(ConnectionId conn, uint64 netId);
     void BroadcastHostSnapshots();
     void SendClientInputAndAck();
