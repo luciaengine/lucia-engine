@@ -70,6 +70,10 @@ class RuntimeVirtualTextureFeature final : public IRenderFeature
     bool AcquireViewResources(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
                               RenderServices& services, RuntimeVirtualTextureViewBinding& out);
 
+    // Schedule asynchronous page requests from single-sample world depth.
+    void RecordDepthFeedback(Rendering::RenderGraph::RGFrame&, Rendering::ViewId, RenderServices&,
+                             Rendering::RenderGraph::RGTexture);
+
     void DeclareFrameStage(Rendering::RenderGraph::RGFrame& frame, RenderServices& services) override;
     void OnFrameSubmittedRG(Rendering::RenderGraph::RGFrame& frame,
                             const Rendering::IDevice::GpuSyncToken& token) override;

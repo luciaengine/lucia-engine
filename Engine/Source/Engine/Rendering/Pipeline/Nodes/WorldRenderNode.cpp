@@ -180,6 +180,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
         if (feedbackDepth.IsValid() && virtualMaterials->HasAdmittedBundles(d.View.id))
             virtualMaterials->RecordTileFeedbackPass(d.Frame, d.View.id, d.Services, feedbackDepth);
     }
+    if (auto* rvt = d.Services.GetFeature<Engine::Renderer::RuntimeVirtualTextureFeature>())
+        rvt->RecordDepthFeedback(d.Frame, d.View.id, d.Services,
+                                 d.ViewDepthResolved.IsValid() ? d.ViewDepthResolved : d.ViewDepth);
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;

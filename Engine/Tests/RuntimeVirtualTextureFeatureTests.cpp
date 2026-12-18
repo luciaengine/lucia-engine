@@ -681,3 +681,73 @@ TEST_F(RuntimeVirtualTextureFeatureGpuFixture, CameraMotionMovesFinePagesAndPres
     }
     textures.WithdrawExternalTexture(layer);
 }
+
+TEST_F(RuntimeVirtualTextureFeatureGpuFixture, DepthFeedbackSelectsVisiblePageBehindEmptySpace)
+{
+    feature = std::make_unique<Engine::Renderer::RuntimeVirtualTextureFeature>();
+    feature->Initialize(device.get());
+    auto& textures = services.Textures();
+    const GUID layer = GUID::Generate();
+    textures.PublishExternalTexture(layer, textures.GetDefaultWhiteTexture(),
+                                    Engine::Renderer::TextureService::ExternalTextureView::Texture2D);
+    ECS::World world;
+    const auto entity = world.CreateEntity();
+    Components::RuntimeVirtualTextureVolume volume{};
+    volume.Projection = Components::RuntimeVirtualTextureProjection::XZ;
+    volume.PageCountX = 1u;
+    volume.PageCountY = 8u;
+    volume.PhysicalPages = 2u;
+    volume.Layers[0].Set(layer);
+    world.AddComponentImmediate(entity, volume);
+    Components::WorldTransform transform{};
+    transform.Basis[0].x = 1.0f;
+    transform.Basis[1].y = 1.0f;
+    transform.Basis[2].z = 8.0f;
+    world.AddComponentImmediate(entity, transform);
+    const auto camera = services.Views().AllocateCamera("RvtFeedback.Camera");
+    const auto view = services.Views().AllocateView("RvtFeedback.View", camera);
+    services.Views().SetViewRenderLayerMask(view, Rendering::RenderLayerMask::Default());
+    services.Views().SetViewWorldId(view, 42u);
+    feature->ExtractVolumes(world, textures, 42u);
+
+    // CPU prediction favors the near edge. The depth plane is 8.15 m
+    // from the camera, in the last Z page. Only the tail and one tile fit.
+    const auto depth = CreateSolidRgba8(*device, 126u, 0u, 0u, 255u);
+    ASSERT_TRUE(depth.IsValid());
+    const Mathematics::Vector3 eye{0.0f, 0.0f, -5.0f};
+    Rendering::CameraData data{};
+    data.cameraPos = Mathematics::Vector4(eye, 0.0f);
+    data.view = Mathematics::MakeLookAtLH(eye, eye + Mathematics::Vector3{0, 0, 1}, {0, 1, 0});
+    data.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-0.02f, 0.02f, -0.02f, 0.02f, 0.1f, 16.0f);
+    data.viewProj = data.proj * data.view;
+    services.Views().SetCameraData(camera, Tests::TestCameraWithEye(data), {0.1f, 16.0f});
+    for (uint32 step = 1; step <= 12; ++step)
+    {
+        frame->BeginFrame(step);
+        feature->DeclareFrameStage(*frame, services);
+        const auto input = frame->ImportExternalTexture("Rvt.Depth", depth, Rendering::ResourceState::ShaderResource,
+                                                        Rendering::TextureFormat::RGBA8_UNORM, 1u, 1u);
+        if (step <= 4u)
+            feature->RecordDepthFeedback(*frame, view, services, input);
+        Engine::Renderer::RuntimeVirtualTextureViewBinding binding{};
+        ASSERT_TRUE(feature->AcquireViewResources(*frame, view, services, binding));
+        if (step == 4u || step == 12u)
+        {
+            const auto* bytes = static_cast<const uint8_t*>(device->MapBuffer(binding.TableBuffer));
+            ASSERT_NE(bytes, nullptr);
+            const auto* table = reinterpret_cast<const uint32*>(bytes + binding.TableByteOffset);
+            const uint32 directory = Engine::Renderer::kRuntimeVirtualTextureTableHeaderWords;
+            const auto visible = table[table[directory + 2u] + 7u];
+            if (step == 4u)
+                EXPECT_LT(visible, volume.PhysicalPages);
+            else
+                EXPECT_EQ(visible, Engine::Renderer::kRuntimeVirtualTextureInvalidLayer);
+            EXPECT_LT(table[table[directory + 3u * (table[5] - 1u) + 2u]], volume.PhysicalPages);
+            device->UnmapBuffer(binding.TableBuffer);
+        }
+        SubmitAndRetire(step, *frame);
+        device->WaitForIdle();
+    }
+    device->DestroyTexture(depth);
+    textures.WithdrawExternalTexture(layer);
+}
