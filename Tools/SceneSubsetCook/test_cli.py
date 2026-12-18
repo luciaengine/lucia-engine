@@ -356,6 +356,26 @@ class SceneSubsetCookTests(unittest.TestCase):
         for record in report.values():
             self.assertEqual((self.output/record['file']).stat().st_size, record['bytes'])
 
+    def test_baked_world_is_bound_to_disjoint_group_snapshots(self):
+        groups = self.root/'groups.json'
+        boxes = self.root/'boxes.json'
+        groups.write_text(json.dumps({'village': ['child'], 'hill': ['unused']}))
+        boxes.write_text(json.dumps({'village': [-4, 0, -4, 4, 5, 4], 'hill': [20, 0, -4, 28, 5, 4]}))
+        command = [TOOL, '--scene', str(self.scene), '--groups', str(groups), '--world-bounds', str(boxes)]
+        result = subprocess.run(command + ['--output', str(self.output)], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        cells = json.loads((self.output/'world.json').read_text())['cells']
+        self.assertEqual(cells['village']['entities'], 3)
+        for name, cell in cells.items():
+            data = (self.output/(name + '.scene.snapshot')).read_bytes()
+            self.assertEqual(bytes(cell['sha256']), hashlib.sha256(data).digest())
+        groups.write_text(json.dumps({'village': ['child'], 'hill': ['root']}))
+        rejected = self.root/'rejected'
+        result = subprocess.run(command + ['--output', str(rejected)], capture_output=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((rejected/'complete.json').exists())
+        self.assertFalse((rejected/'world.json').exists())
+
     def test_invalid_batch_rejected_without_output(self):
         groups = self.root/'groups.json'
         for data in ({'ok': ['child'], 'bad': ['missing']}, {'../escape': ['child']},

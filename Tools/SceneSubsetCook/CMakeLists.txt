@@ -4,6 +4,7 @@ add_executable(SceneSubsetCook
     SceneRenderPreview.cpp
     PreviewGltfAsset.cpp
     ScenePreviewRasterizer.cpp
+    WorldCells.cpp
 )
 target_compile_features(SceneSubsetCook PRIVATE cxx_std_20)
 target_link_libraries(SceneSubsetCook PRIVATE Engine)

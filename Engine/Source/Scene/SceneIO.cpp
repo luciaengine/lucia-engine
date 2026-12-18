@@ -3756,6 +3756,17 @@ struct PreparedScene
     SceneReadTimings Timings;
 };
 
+std::shared_ptr<const PreparedScene> PrepareBakedCell(const std::filesystem::path& path,
+                                                       std::span<const uint8> digest)
+{
+    auto prepared = std::make_shared<PreparedScene>();
+    prepared->Source = path;
+    std::string error;
+    if (!ReadBakedCell(path, digest, prepared->Document) || !ValidateDocument(prepared->Document, &error))
+        return {};
+    return prepared;
+}
+
 static bool IsFlatRuntimeDocument(const PreparedScene& prepared)
 {
     const auto& doc = prepared.Document;

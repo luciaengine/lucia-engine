@@ -2,6 +2,7 @@
 // ECS entities, a graphics device, or project-specific grouping rules.
 #include "FramingPreview.h"
 #include "SceneRenderPreview.h"
+#include "WorldCells.h"
 
 #include "Scene/SceneIO.h"
 #include "Types/StringUtils.h"
@@ -58,7 +59,7 @@ int main(int argc, char** argv)
     namespace fs = std::filesystem;
     try
     {
-        fs::path source, output, selection, groupFile, framingFile, renderFile, assetRoot;
+        fs::path source, output, selection, groupFile, framingFile, renderFile, assetRoot, worldBounds;
         bool includeProperties = false;
         bool binarySnapshot = false;
         for (int i = 1; i < argc; ++i)
@@ -77,18 +78,18 @@ int main(int argc, char** argv)
             fs::path* destination = argument == "--scene" ? &source : argument == "--output" ? &output :
                 argument == "--selection" ? &selection : argument == "--groups" ? &groupFile :
                 argument == "--framing" ? &framingFile : argument == "--render" ? &renderFile :
-                argument == "--asset-root" ? &assetRoot : nullptr;
+                argument == "--asset-root" ? &assetRoot : argument == "--world-bounds" ? &worldBounds : nullptr;
             if (!destination || i + 1 >= argc || !destination->empty())
                 throw std::runtime_error("Usage: SceneSubsetCook --scene FILE --binary-snapshot or "
                                          "SceneSubsetCook --scene FILE --output NEW_DIRECTORY "
-                                         "[--selection IDS_JSON | --groups GROUPS_JSON] "
+                                         "[--selection IDS_JSON | --groups GROUPS_JSON [--world-bounds BOUNDS_JSON]] "
                                          "[--properties] [--framing CAMERA_JSON] [--render CAMERA_JSON [--asset-root DIRECTORY]]");
             *destination = argv[++i];
         }
         if (binarySnapshot)
         {
             if (source.empty() || !output.empty() || !selection.empty() || !groupFile.empty() ||
-                !framingFile.empty() || !renderFile.empty() || !assetRoot.empty() || includeProperties)
+                !framingFile.empty() || !renderFile.empty() || !assetRoot.empty() || !worldBounds.empty() || includeProperties)
                 throw std::runtime_error("--binary-snapshot requires --scene FILE and takes no subset arguments");
             const auto result = Scene::WriteSceneBinarySnapshot(source);
             if (!result)
@@ -100,6 +101,8 @@ int main(int argc, char** argv)
             throw std::runtime_error("Scene and new output directory are required");
         if (!groupFile.empty() && (includeProperties || !framingFile.empty() || !renderFile.empty()))
             throw std::runtime_error("--properties, --framing, and --render require catalog output");
+        if (!worldBounds.empty() && groupFile.empty())
+            throw std::runtime_error("--world-bounds requires --groups");
         if (!assetRoot.empty() && renderFile.empty())
             throw std::runtime_error("--asset-root requires --render");
         if (!selection.empty() && !groupFile.empty())
@@ -166,6 +169,8 @@ int main(int argc, char** argv)
                 for (const auto& entity : *info) ids.push_back(entity.Id);
                 result[names[i]] = {{"file", filename}, {"entity_ids", ids}, {"bytes", documents[i].size()}};
             }
+            if (!worldBounds.empty())
+                Tools::WriteWorldCells(output, worldBounds, source);
             std::ofstream marker(output/"complete.json", std::ios::binary);
             marker << nlohmann::json{{"format", 1}, {"groups", result}, {"source", source.generic_string()}}.dump(2) << '\n';
             marker.close();
