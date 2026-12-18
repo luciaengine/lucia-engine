@@ -24,7 +24,7 @@
 namespace GameEngine::TerrainGrass
 {
 
-// Cell edge in metres. One compute workgroup per cell, so this trades per-cell overhead (frustum
+// Cell edge in metres. The cell size trades per-cell overhead (frustum
 // test + terrain resolve) against how finely density tracks distance. A cell holds 1344 slots at
 // the shipped 21 blades/m². Density is constant across a cell, so the near field steps by
 // 1-(1-CellSize/FarRadius)^Falloff per cell. FarRadius here is the FITTED radius the compute runs
@@ -64,7 +64,7 @@ inline constexpr float32 kGrassLod1RadiusFraction = 0.18f;
 
 inline constexpr uint32 kGrassLodCount = 2u;
 
-// Vulkan guarantees only 65535 workgroups in a dimension, and placement dispatches one per cell of
+// Vulkan guarantees only 65535 workgroups in a dimension, and placement uses one X index per cell of
 // a CellSpan x CellSpan window. 255 cells a side is 65025 workgroups, the largest square inside the
 // guarantee; a longer authored range is shortened to fit by the same policy the instance budget
 // uses. Without this an authored 2000 m range at a low density asks for 251001 workgroups.
@@ -91,8 +91,8 @@ static_assert(sizeof(GrassCellPlanGPU) == 16);
 // aligned). The CPU clears the histogram each frame, which is why it needs the size.
 inline constexpr uint32 kGrassMaxRings = kGrassMaxCellHalfSpan + 2u;
 inline constexpr uint32 kGrassRingHistogramWords = 132u;
-static_assert(kGrassRingHistogramWords > kGrassMaxRings,
-              "the word after the rings holds the ground under the camera (kGrassCameraGroundWord)");
+static_assert(kGrassRingHistogramWords >= kGrassMaxRings + 2u,
+              "the rings are followed by the camera ground and visibility change words");
 static_assert(kGrassRingHistogramWords * sizeof(uint32) % 16u == 0u,
               "the cell array that follows the histogram must stay 16-byte aligned");
 inline constexpr uint32 kGrassCellPlanBytes =

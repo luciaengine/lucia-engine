@@ -16049,10 +16049,10 @@ TEST(RenderPipelineDeclareTests, GrassRechecksOccludersAtAStationaryCamera)
         FramePools pools(f.Device);
         RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
         uint32 openCount = 0;
-        for (uint32 i = 0; i < 7; ++i)
+        for (uint32 i = 0; i < 13; ++i)
         {
-            depth = i > 0 && i < 6 ? 1.0f : 0.0f;
-            UploadTerrainRow(terrain, FlatGrassParams(1.0f), GameEngine::Terrain::kDefaultTerrainMaterials,
+            depth = i > 1 && i < 6 ? 1.0f : 0.0f;
+            UploadTerrainRow(terrain, FlatGrassParams(64.0f), GameEngine::Terrain::kDefaultTerrainMaterials,
                              GameEngine::Terrain::kTerrainLayerRoleCount, i);
             const auto color = DeclareGrassViewFrame(f, instance, frame, v, i);
             const auto buffer = GrassWorldReadArgs(*f.Rs, frame, v);
@@ -16060,14 +16060,25 @@ TEST(RenderPipelineDeclareTests, GrassRechecksOccludersAtAStationaryCamera)
             auto ticket = Rendering::RequestBufferReadbackRG(f.Device, frame, buffer, 0, sizeof(args), "GrassDepth.Args");
             ExecuteGrassViewFrame(f, frame, color);
             ASSERT_TRUE(CopyResolvedReadback(ticket, &args, sizeof(args)));
+            // The first world draw establishes the viewport height for density thinning.
             if (i == 0)
+                continue;
+            if (i == 1)
             {
                 openCount = args.AcceptedBlades;
                 EXPECT_GT(openCount, 0u);
+                if (!f.Rs->GetProfile().IsCompat())
+                    EXPECT_GT(args.PlaceGroupCountY, 1u) << "dense cells should split their slot ranges";
             }
             const bool hidden = depth > 0.0f && !f.Rs->GetProfile().IsCompat();
             EXPECT_EQ(args.AcceptedBlades, hidden ? 0u : openCount) << i;
-            EXPECT_EQ(args.CellsPlaced, args.PlaceGroupCountX);
+            if (i == 12 && !f.Rs->GetProfile().IsCompat())
+            {
+                EXPECT_GT(args.CellsPlaced, 0u);
+                EXPECT_EQ(args.PlaceGroupCountX, 0u) << "unchanged visible cells should retain their blades";
+            }
+            else if (i <= 6)
+                EXPECT_EQ(args.CellsPlaced, args.PlaceGroupCountX);
         }
     }
     f.Down();

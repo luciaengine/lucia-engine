@@ -192,7 +192,8 @@ public:
         // camera first. 0 for Blend, which keeps the world's row-major order.
         uint32 CellsNearestFirst = 0;
         uint32 UseOcclusion = 0;
-        uint32 Padding[2] = {};
+        uint32 CompareVisibility = 0;
+        uint32 Padding = 0;
         float ViewProjectionRel[16] = {};
     };
     static_assert(sizeof(GrassPlaceParamsGPU) == 320);
@@ -378,6 +379,7 @@ private:
         Rendering::RecomputeElisionGate Gate;
         uint64 VisitStamp = 0;
         bool GateLogState = false;
+        bool OccludedPlacementRecorded = false;
         // The input record of each visit. Evaluate copies it and does not take it, so it keeps its storage.
         Rendering::ElisionInputBlob GateInputs;
         // Hoisted so the per-frame blob build does not allocate.

@@ -5,7 +5,7 @@
 
 // Deterministic camera-relative grass placement.
 //
-// ONE WORKGROUP PER CELL of a world-anchored lattice (grass_placement.glsl).
+// One or more workgroups per cell of a world-anchored lattice (grass_placement.glsl).
 // terrain_grass_plan.comp has already decided, for every cell, whether it is visible, which terrain
 // it stands on, how many slots it reserves, which LOD it draws with and WHERE those slots sit in
 // the pool. This kernel reads that plan and fills the range: slot `s` lands at `Base + s`, always.
@@ -518,7 +518,8 @@ uint emitCellSlots()
 
     uint acceptedByLane = 0u;
     uint iterations = (slotCount + gl_WorkGroupSize.x - 1u) / gl_WorkGroupSize.x;
-    for (uint iter = 0u; iter < iterations; ++iter)
+    // Each Y group takes disjoint stripes of the same deterministic slot range.
+    for (uint iter = gl_WorkGroupID.y; iter < iterations; iter += gl_NumWorkGroups.y)
     {
         uint slot = iter * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
 
@@ -708,7 +709,7 @@ void main()
 {
     uint acceptedByLane = emitCellSlots();
 
-    // One atomic per CELL, not per blade: the tally only feeds the instrument that reports how much
+    // One atomic per workgroup: the tally only feeds the instrument that reports how much
     // of the pool the mask left standing.
     sAccepted[gl_LocalInvocationID.x] = acceptedByLane;
     barrier();

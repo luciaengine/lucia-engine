@@ -170,6 +170,8 @@ layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
     float BladeReach; // read by the classify kernel
     float MaxBladeHeight; // read by the classify kernel
     uint CellsNearestFirst; // 1 when the view's grass writes depth; 0 for Blend
+    uint UseOcclusion;
+    uint CompareVisibility;
 } Place;
 
 shared uint sRingCells[kGrassMaxRings];
@@ -287,6 +289,16 @@ uint cellAtVisit(uint visit, uint span)
 void main()
 {
     uint lane = gl_LocalInvocationID.x;
+#if !defined(GE_COMPAT_PROFILE)
+    // Uniform across the workgroup. Retain the draw ranges, wind command and
+    // counters. Classify has already refreshed every cell's visibility bit.
+    if (Place.CompareVisibility != 0u && CellPlan.RingCells[kGrassVisibilityChangedWord] == 0u)
+    {
+        if (lane == 0u)
+            Args.PlaceGroupCountX = 0u;
+        return;
+    }
+#endif
     int span = Place.CellWindow.z;
     uint cellCount = span <= 0 ? 0u : min(uint(span) * uint(span), kGrassMaxCells);
     uint capacity = Args.Capacity;
@@ -326,14 +338,17 @@ void main()
     // from an analytic guess settles on a scale that depends on the guess, so one cell entering the
     // window could move the field edge in either direction.
     //
-    // It runs UNCONDITIONALLY, including for a view whose cells already fit. Every step carries
-    // workgroup barriers, and the predicate that would skip them is the pool capacity read out of a
-    // storage buffer: a barrier only part of the workgroup reaches is undefined in GLSL, and WGSL's
-    // uniformity analysis cannot see through such a predicate at all.
+    // The full-range total and capacity are workgroup-uniform. WGSL cannot
+    // prove this for barriers inside the loop, so keep its fixed step count.
     uint wantedAtFullRange = reservedAtScale(1.0, lane);
     float lo = 0.0;
     float hi = 1.0;
-    for (uint step = 0u; step < kGrassFitRefineSteps; ++step)
+    uint steps = kGrassFitRefineSteps;
+#if !defined(GE_COMPAT_PROFILE)
+    if (wantedAtFullRange <= capacity)
+        steps = 0u;
+#endif
+    for (uint step = 0u; step < steps; ++step)
     {
         float mid = (lo + hi) * 0.5;
         if (reservedAtScale(mid, lane) <= capacity)
@@ -376,8 +391,8 @@ void main()
         // holding the slot count and base it had when it last was.
         CellPlan.Cells[cell].Slots = slots;
         CellPlan.Cells[cell].SlotsWantedBits = floatBitsToUint(slotsWanted);
-        CellPlan.Cells[cell].LodAndTerrain =
-            slots > 0u ? (kGrassCellValidBit | (lod << kGrassCellLodShift) | terrainIdx) : 0u;
+        // Preserve the classification even for visible cells that round to zero slots.
+        CellPlan.Cells[cell].LodAndTerrain = packed | (lod << kGrassCellLodShift);
         if (slots > 0u)
         {
             mine[lod] += slots;
@@ -447,7 +462,8 @@ void main()
         Args.CellsCounted = sCountedCells;
         Args.CellsPlaced = sPlacedCells;
         Args.PlaceGroupCountX = sPlacedCells;
-        Args.PlaceGroupCountY = 1u;
+        // Spread dense cells across waves. Sparse fields keep the single group.
+        Args.PlaceGroupCountY = totals.x + totals.y > sPlacedCells * 128u ? 16u : 1u;
         Args.PlaceGroupCountZ = 1u;
         // Zeroed here rather than by a CPU fill: the emit kernel accumulates into it immediately
         // after this dispatch, and the plan already owns every other counter in the block.

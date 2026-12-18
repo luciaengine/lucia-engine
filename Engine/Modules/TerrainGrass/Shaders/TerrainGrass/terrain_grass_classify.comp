@@ -123,6 +123,7 @@ layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
     float MaxBladeHeight; // meters: the tallest authored blade; this kernel reads it
     uint CellsNearestFirst; // read by the plan kernel
     uint UseOcclusion;
+    uint CompareVisibility;
     mat4 ViewProjectionRel;
 } Place;
 
@@ -271,6 +272,13 @@ void main()
             CellPlan.Cells[cell].SlotsWantedBits = floatBitsToUint(centerY);
         }
     }
+#if !defined(GE_COMPAT_PROFILE)
+    // All non-depth inputs matched this slot. Compare each verdict, not just
+    // the total count: two cells can swap visibility through a moving doorway.
+    if (Place.CompareVisibility != 0u &&
+        ((CellPlan.Cells[cell].LodAndTerrain ^ packed) & kGrassCellValidBit) != 0u)
+        atomicOr(CellPlan.RingCells[kGrassVisibilityChangedWord], 1u);
+#endif
     CellPlan.Cells[cell].LodAndTerrain = packed;
     // The window's center cell holds the camera.
     if (ix == halfSpan && iz == halfSpan)

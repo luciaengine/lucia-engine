@@ -1579,7 +1579,12 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
     // has not had its private buffers rewritten by anyone else in the meantime.
     ++buffers.VisitStamp;
     const Rendering::RecomputeElisionGate::Decision decision =
-        buffers.Gate.Evaluate(buffers.VisitStamp, blob, kAllowElision && !usesOcclusion, 1u);
+        buffers.Gate.Evaluate(buffers.VisitStamp, blob, kAllowElision, 1u);
+
+    // Reclassify against current depth even on a match. Only a recorded placement in
+    // this frame slot can supply reusable instances. A dropped pass invalidates it.
+    buffers.Place.CompareVisibility = usesOcclusion && decision.Skip && buffers.OccludedPlacementRecorded ? 1u : 0u;
+    buffers.OccludedPlacementRecorded = false;
 
     if (buffers.Gate.ShouldReportWindow(600) && Rendering::IdleElisionLoggingEnabled())
     {
@@ -1598,7 +1603,7 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
     if (Rendering::IdleElisionLoggingEnabled() && decision.Skip != buffers.GateLogState)
     {
         if (decision.Skip)
-            Logger::Log::Info("[IdleElision] Grass engaged: view {} slot {} elided (inputs settled "
+            Logger::Log::Info("[IdleElision] Grass engaged: view {} slot {} eligible for reuse (inputs settled "
                               "{} frames)",
                               static_cast<uint32>(viewId), frameIndex,
                               buffers.Gate.ConsecutiveMatches());
@@ -1608,7 +1613,7 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
                               Rendering::ElisionDisengageReason(decision.Cause, decision.Skip));
         buffers.GateLogState = decision.Skip;
     }
-    return decision.Skip;
+    return decision.Skip && !usesOcclusion;
 }
 
 void TerrainGrassRenderFeature::DispatchPlacementForView(
@@ -1835,7 +1840,10 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
         if (occlusion.IsValid() && camera)
             std::memcpy(place.ViewProjectionRel, camera->viewProjRel.Data(), sizeof(place.ViewProjectionRel));
         else
+        {
             place.UseOcclusion = 0;
+            place.CompareVisibility = 0;
+        }
     }
     m_Device->UpdateBuffer(buffers->PlaceParamsUBO, 0, sizeof(place), &place);
 
@@ -1973,6 +1981,7 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
     else
         cmd->DispatchIndirect(buffers->IndirectArgs, offsetof(GrassIndirectBlockGPU, PlaceGroupCountX));
     cmd->Barrier(MakeGrassPlaceReadyBarrier());
+    buffers->OccludedPlacementRecorded = place.UseOcclusion != 0u;
 }
 
 void TerrainGrassRenderFeature::DeclarePlacementReads(Rendering::RenderGraph::RGFrame& frame,
