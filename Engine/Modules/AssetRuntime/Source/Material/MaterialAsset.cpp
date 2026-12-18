@@ -194,7 +194,8 @@ static void ParseTextures(const nlohmann::json& j, MaterialDocument& outDoc,
                 ReadTextureTransformArray(obj, "tiling", {0, 5}, st, reader);
             if (obj.contains("offset") && obj["offset"].is_array() && obj["offset"].size() >= 2)
                 ReadTextureTransformArray(obj, "offset", {2, 6}, st, reader);
-            if (st[0] != 1.0f || st[1] != 0.0f || st[2] != 0.0f ||
+            reader.Read(obj, "texCoord", st[3]);
+            if (st[0] != 1.0f || st[1] != 0.0f || st[2] != 0.0f || st[3] != 0.0f ||
                 st[4] != 0.0f || st[5] != 1.0f || st[6] != 0.0f)
                 outDoc.textureTransforms[k] = st;
         }
@@ -865,6 +866,7 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
                 (stIt->second[0] != 1.0f || stIt->second[1] != 0.0f ||
                  stIt->second[2] != 0.0f || stIt->second[4] != 0.0f ||
                  stIt->second[5] != 1.0f || stIt->second[6] != 0.0f);
+            const bool hasTexCoord = stIt != doc.textureTransforms.end() && stIt->second[3] != 0.0f;
 
             // A path companion is only meaningful alongside a real GUID; never emit
             // {guid:"", path:...} for a cleared slot — keep its bare null form.
@@ -872,7 +874,7 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
             const bool hasPath = pIt != doc.texturePaths.end() && !pIt->second.empty() &&
                                  !kv.second.empty();
 
-            if (!hasTransform && !hasPath)
+            if (!hasTransform && !hasTexCoord && !hasPath)
             {
                 // Bare form: guid-only (or path-only legacy) slot with no companions.
                 if (kv.second.empty())
@@ -888,6 +890,8 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
                 obj["guid"] = kv.second;
                 if (hasPath)
                     obj["path"] = pIt->second;
+                if (hasTexCoord)
+                    obj["texCoord"] = stIt->second[3];
                 if (hasTransform)
                 {
                     obj["uvMatrix"] = {

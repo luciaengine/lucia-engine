@@ -11,17 +11,7 @@
 #define GE_EXPOSURE_HISTORY_NAME uExposure
 #include "Includes/exposure_history.glsl"
 
-struct GE_MeshGeometryDesc
-{
-    uint64_t VertexAddress;
-    uint64_t IndexAddress;
-    uint VertexStrideBytes;
-    uint FirstVertex;
-    uint FirstIndex;
-    uint IndexKind;         // 0 = uint16, 1 = uint32
-    uint UV0OffsetBytes;    // 0xFFFFFFFFu when absent
-    uint NormalOffsetBytes; // 0xFFFFFFFFu when absent
-};
+#include "Includes/ray_mesh_geometry.glsl"
 
 struct GE_PTInstance
 {
@@ -317,6 +307,7 @@ const uint kMatFlagSubsurface   = 1u << 6;
 const uint kMatFlagGltfPhysical = 1u << 7;
 const uint kMatFlagAnisotropy   = 1u << 8;
 const uint kMatFlagTransmissionThick = 1u << 9;
+const uint kMatFlagGltfUV1 = 1u << 10;
 const uint kInvalidLightKey     = 0xFFFFFFFFu;
 const uint kEmissiveLightBit    = 0x80000000u;
 const uint kRadCacheEntries     = 65536u;
@@ -926,20 +917,29 @@ mat3 PtInstanceNormalMatrix(uint index)
                 ge_ptInstances[index].normalMatrixCol2.xyz);
 }
 
-bool PtHasGltfMap(uint row, uint slot, bool hasUV0)
+bool PtHasGltfMap(uint row, uint slot, bool hasUV0, bool hasUV1)
 {
 #ifdef GE_NO_BINDLESS_TEXTURES
     return false;
 #else
-    // The ray geometry row only carries UV0. Never sample a UV1 map using UV0.
-    return hasUV0 && slot != 0u && slot < 12u && ge_ptMaterials[row].TextureST[slot].w != 1.0 &&
-           ge_ptMaterials[row].TextureIndices[slot] != 0u && uExtraCounts.y != 0u;
+    return slot != 0u && slot < 12u && uExtraCounts.y != 0u &&
+           ge_ptMaterials[row].TextureIndices[slot] != 0u &&
+           (ge_ptMaterials[row].TextureST[slot].w == 1.0 ? hasUV1 : hasUV0);
 #endif
 }
 
-vec4 PtSampleGltfMap(uint row, uint slot, vec2 uv0, bool hasUV0)
+vec4 PtSampleGltfMap(uint row, uint slot, vec2 uv0, vec2 uv1, bool hasUV0, bool hasUV1)
 {
-    return PtHasGltfMap(row, slot, hasUV0) ? SampleMatSlot(row, slot, uv0, vec4(1.0)) : vec4(1.0);
+    if (!PtHasGltfMap(row, slot, hasUV0, hasUV1))
+        return vec4(1.0);
+    vec2 uv = ge_ptMaterials[row].TextureST[slot].w == 1.0 ? uv1 : uv0;
+    return SampleMatSlot(row, slot, uv, vec4(1.0));
+}
+
+vec2 FetchUV1(GE_PTFloats stream, uint localVertexIndex)
+{
+    uint base = localVertexIndex * 2u;
+    return vec2(stream.values[base], stream.values[base + 1u]);
 }
 
 bool TestAlphaCutoutCandidate(rayQueryEXT rq)
@@ -1539,8 +1539,25 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
     uint gltfSlots0 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.x) : 0u;
     uint gltfSlots1 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.y) : 0u;
+    bool hasUV1 = false;
+    vec2 uv1 = vec2(0.0);
+    vec2 edgeUV1A = vec2(0.0);
+    vec2 edgeUV1B = vec2(0.0);
+    if ((matFlags & kMatFlagGltfUV1) != 0u && uExtraCounts.y != 0u)
+    {
+        uint64_t uv1Address = mesh.UV1Address;
+        if (uv1Address != 0ul)
+        {
+            GE_PTFloats stream = GE_PTFloats(uv1Address);
+            vec2 firstUV = FetchUV1(stream, i0);
+            edgeUV1A = FetchUV1(stream, i1) - firstUV;
+            edgeUV1B = FetchUV1(stream, i2) - firstUV;
+            uv1 = firstUV + edgeUV1A * bary.x + edgeUV1B * bary.y;
+            hasUV1 = true;
+        }
+    }
     bool sampleCoatNormal = (matFlags & kMatFlagCoatNormal) != 0u &&
-        (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV) : ge_ptMaterials[row].TextureIndices[5] != 0u);
+        (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV, hasUV1) : ge_ptMaterials[row].TextureIndices[5] != 0u);
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
     vec3 tangentB = vec3(0.0);
@@ -1583,14 +1600,39 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     }
 
     vec3 coatN = N;
-    if (sampleCoatNormal && hasTangentFrame)
+    if (sampleCoatNormal)
     {
-        vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(row, 5u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
-        if (gltfPhysical)
-            ctsN.xy *= ge_ptMaterials[row].uUser0.w;
-        vec3 mappedCN = normalize(tangentT * ctsN.x + tangentB * ctsN.y + baseN * ctsN.z);
-        if (dot(mappedCN, hs.GeomN) > 0.0)
-            coatN = mappedCN;
+        bool coatUsesUV1 = gltfPhysical && ge_ptMaterials[row].TextureST[5].w == 1.0;
+        bool hasCoatFrame = hasTangentFrame;
+        vec3 coatT = tangentT;
+        vec3 coatB = tangentB;
+        if (coatUsesUV1)
+        {
+            // Match the raster UV1 gradient and preserve the mesh tangent sign.
+            vec3 e1W = mat3(ge_ptInstances[instIdx].transform) * (p1 - p0);
+            vec3 e2W = mat3(ge_ptInstances[instIdx].transform) * (p2 - p0);
+            float determinant = dot(baseN, cross(e1W, e2W));
+            vec3 uv1T = (cross(e2W, baseN) * edgeUV1A.x + cross(baseN, e1W) * edgeUV1B.x) *
+                        (determinant < 0.0 ? -1.0 : 1.0);
+            uv1T -= baseN * dot(baseN, uv1T);
+            if (dot(uv1T, uv1T) > 1e-20)
+            {
+                float handedness = dot(cross(baseN, tangentT), tangentB) < 0.0 ? -1.0 : 1.0;
+                coatT = normalize(uv1T);
+                coatB = cross(baseN, coatT) * handedness;
+                hasCoatFrame = true;
+            }
+        }
+        if (hasCoatFrame)
+        {
+            vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(row, 5u, coatUsesUV1 ? uv1 : uv0,
+                                                           vec4(0.5, 0.5, 1.0, 1.0)));
+            if (gltfPhysical)
+                ctsN.xy *= ge_ptMaterials[row].uUser0.w;
+            vec3 mappedCN = normalize(coatT * ctsN.x + coatB * ctsN.y + baseN * ctsN.z);
+            if (dot(mappedCN, hs.GeomN) > 0.0)
+                coatN = mappedCN;
+        }
     }
 
     vec4 albedoSample = hasUV ? SampleMatSlot(row, 0u, uv0, vec4(1.0)) : vec4(1.0);
@@ -1665,25 +1707,25 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     {
         if ((matFlags & kMatFlagSheen) != 0u)
         {
-            sheenColor *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 0u), uv0, hasUV).rgb;
+            sheenColor *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 0u), uv0, uv1, hasUV, hasUV1).rgb;
             sheenWeight = max(sheenColor.r, max(sheenColor.g, sheenColor.b)) > 1e-4 ? 1.0 : 0.0;
             sheenRough = clamp(ge_ptMaterials[row].uParams[11].w *
-                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 1u), uv0, hasUV).a, 0.05, 1.0);
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 1u), uv0, uv1, hasUV, hasUV1).a, 0.05, 1.0);
         }
         if ((matFlags & kMatFlagClearCoat) != 0u)
         {
-            clearCoat *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 2u), uv0, hasUV).r;
+            clearCoat *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 2u), uv0, uv1, hasUV, hasUV1).r;
             coatRough = clamp(ge_ptMaterials[row].uParams[10].y *
-                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 3u), uv0, hasUV).g, 0.04, 1.0);
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 3u), uv0, uv1, hasUV, hasUV1).g, 0.04, 1.0);
         }
         if (gltfAnisotropy && hasTangentFrame)
         {
             uint slot = GE_GltfMapSlot(gltfSlots0, 4u);
             float strength = ge_ptMaterials[row].uParams[12].x;
             float rotation = ge_ptMaterials[row].uParams[12].y;
-            if (PtHasGltfMap(row, slot, hasUV))
+            if (PtHasGltfMap(row, slot, hasUV, hasUV1))
             {
-                vec3 aniso = PtSampleGltfMap(row, slot, uv0, hasUV).rgb;
+                vec3 aniso = PtSampleGltfMap(row, slot, uv0, uv1, hasUV, hasUV1).rgb;
                 vec2 direction = aniso.rg * 2.0 - 1.0;
                 strength *= aniso.b;
                 if (dot(direction, direction) > 1e-8)
@@ -1703,15 +1745,15 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
         }
         if ((matFlags & kMatFlagIridescence) != 0u)
         {
-            iridWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 0u), uv0, hasUV).r;
+            iridWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 0u), uv0, uv1, hasUV, hasUV1).r;
             iridThickness = mix(ge_ptMaterials[row].uUser0.z, iridThickness,
-                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 1u), uv0, hasUV).g);
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 1u), uv0, uv1, hasUV, hasUV1).g);
         }
         if (allowTransmission)
-            hs.TransWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 2u), uv0, hasUV).r;
+            hs.TransWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 2u), uv0, uv1, hasUV, hasUV1).r;
         if ((matFlags & kMatFlagTransmissionThick) != 0u)
             hs.AbsorptionLimit = max(0.0, ge_ptMaterials[row].uParams[17].x *
-                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 3u), uv0, hasUV).g);
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 3u), uv0, uv1, hasUV, hasUV1).g);
     }
 
     hs.Surf.N = N;

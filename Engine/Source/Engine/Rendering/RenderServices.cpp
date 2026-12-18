@@ -518,10 +518,11 @@ void RenderServices::CreateFallbackBuffers()
                          sizeof(lightIndex0), "RenderServices.Fallback.LightIndexBuffer", &lightIndex0);
         registerFallback("LightBuffer", Rendering::BufferUsage::Storage,
                          sizeof(lightBuffer), "RenderServices.Fallback.LightBuffer", lightBuffer.data());
-        // LightProfiles: zero profile count keeps GE_HasLightProfile false; one float satisfies the runtime array minimum size.
-        const float lightProfilesFallback[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+        // A zero profile count keeps GE_HasLightProfile false. WebGPU's minimum
+        // binding size rounds the uvec4 header and the first sample up to 32 bytes.
+        const std::array<float, 8> lightProfilesFallback{};
         registerFallback("LightProfiles", Rendering::BufferUsage::Storage,
-                         sizeof(lightProfilesFallback), "RenderServices.Fallback.LightProfiles", lightProfilesFallback);
+                         sizeof(lightProfilesFallback), "RenderServices.Fallback.LightProfiles", lightProfilesFallback.data());
         registerFallback("ClusterParams", Rendering::BufferUsage::Uniform,
                          sizeof(clusterParams), "RenderServices.Fallback.ClusterParams", clusterParams.data());
         const Mathematics::Vector4 emptyCapture{};

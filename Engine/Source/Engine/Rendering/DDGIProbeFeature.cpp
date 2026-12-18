@@ -3671,17 +3671,18 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
         // No skinned rows this tick: bind a 1-element no-override map and one
         // zero row so the kernel's declared bindings stay valid.
         auto dummyMap = frame.AllocUpload(sizeof(uint32_t), 256); // storage binding: 256-align for WebGPU
-        auto dummyRow = frame.AllocUpload(40, 256); // storage binding: 256-align for WebGPU
+        constexpr auto kRowBytes = sizeof(DDGISkinnedGeometry::SkinnedGeomRowGPU);
+        auto dummyRow = frame.AllocUpload(kRowBytes, 256);
         if (dummyMap.Valid() && dummyRow.Valid())
         {
             *static_cast<uint32_t*>(dummyMap.Ptr) = 0xFFFFFFFFu;
-            std::memset(dummyRow.Ptr, 0, 40);
+            std::memset(dummyRow.Ptr, 0, kRowBytes);
             shared.SkinnedRowMapBuffer = dummyMap.Buffer;
             shared.SkinnedRowMapOffset = dummyMap.Offset;
             shared.SkinnedRowMapBytes = sizeof(uint32_t);
             shared.SkinnedGeomRowsBuffer = dummyRow.Buffer;
             shared.SkinnedGeomRowsOffset = dummyRow.Offset;
-            shared.SkinnedGeomRowsBytes = 40;
+            shared.SkinnedGeomRowsBytes = kRowBytes;
         }
     }
     shared.TickTimeMs = m_LastTickTimeMs;
