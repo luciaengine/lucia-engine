@@ -30,6 +30,7 @@ class World;
 namespace Engine::Renderer
 {
 class RenderServices;
+class Material;
 }
 } // namespace GameEngine
 
@@ -111,7 +112,7 @@ struct UserNodeOverride
 class ThreeJsSceneMirror
 {
 public:
-    ThreeJsSceneMirror() = default;
+    ThreeJsSceneMirror();
     ~ThreeJsSceneMirror();
 
     ThreeJsSceneMirror(const ThreeJsSceneMirror&) = delete;
@@ -174,6 +175,8 @@ private:
         Mathematics::BoundingBox MeshBounds{};
         Mathematics::AABB Bounds = Mathematics::AABB::Empty();
         Components::WorldTransform LastWorldPose{};
+        uint64_t LastMeshHandle = 0;
+        const Engine::Renderer::Material* LastDrawMaterial = nullptr;
         uint32_t LastMeshIndex = ~0u;
         uint32_t LastMaterialIndex = ~0u;
         uint32_t LastFlags = 0u;
@@ -241,6 +244,7 @@ private:
     void SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked);
     void ClearTrackedNodeNativeRenderables(TrackedNode& tracked);
     void DestroyNativePathTracingVolume();
+    struct InstanceSubmissionScratch;
     void SubmitInstancedMeshes();
     void ReleaseInstanceRows(TrackedNode& node);
     void TrimInstanceRows(TrackedNode& node, size_t count);
@@ -249,6 +253,7 @@ private:
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     ScopedSubscription m_InstanceSubmission;
+    std::unique_ptr<InstanceSubmissionScratch> m_InstanceScratch;
     std::weak_ptr<std::atomic<bool>> m_RenderServicesLifetime;
     uint64_t m_RendererGeneration = 0;
     uint64_t m_GeometryGeneration = 0;

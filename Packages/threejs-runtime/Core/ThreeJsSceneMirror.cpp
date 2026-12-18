@@ -15,6 +15,7 @@
 #include "Components/SceneEntityTag.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "ECSModules/Rendering/Systems/KeyedWorldSubmissions.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -188,6 +189,27 @@ std::atomic<uint64_t> s_NextMirrorSessionSalt{1};
 
 } // namespace
 
+struct ThreeJsSceneMirror::InstanceSubmissionScratch
+{
+    struct DrawBatch
+    {
+        std::span<const uint32_t> Rows;
+        Rendering::MeshGPUHandle Mesh;
+        const Engine::Renderer::Material* Material = nullptr;
+    };
+
+    std::vector<const Rendering::ViewDesc*> Views;
+    std::vector<Rendering::ViewId> LastSubmissionViews;
+    std::vector<DrawBatch> DrawBatches;
+    std::vector<Engine::Renderer::WorldSubmissionRecord> InstanceRecords;
+    Engine::Renderer::KeyedWorldSubmissions Submissions;
+    std::vector<Engine::Renderer::RenderServices::FrameMoverRecord> Movers;
+    std::vector<Rendering::GPUScene::InstanceWrite> Writes;
+    bool SubmissionsDirty = true;
+};
+
+ThreeJsSceneMirror::ThreeJsSceneMirror() = default;
+
 ThreeJsSceneMirror::~ThreeJsSceneMirror()
 {
     Shutdown();
@@ -217,6 +239,7 @@ void ThreeJsSceneMirror::Attach(ECS::World* world, Engine::Renderer::RenderServi
 void ThreeJsSceneMirror::Shutdown()
 {
     m_InstanceSubmission.Reset();
+    m_InstanceScratch.reset();
     for (auto& [mirrorId, node] : m_Nodes)
         ReleaseInstanceRows(node);
     const bool hadEntities = !m_Nodes.empty() || (m_OwnsRootEntity && m_RootEntity.IsValid());
@@ -615,40 +638,42 @@ void ThreeJsSceneMirror::InstanceBatch::Update(std::span<const uint8_t> bytes,
         if (!sourceChanged && !resized && !meshBoundsChanged)
             continue;
 
-        if (sourceChanged)
-        {
-            for (size_t index = first; index < end; ++index)
-            {
-                const uint8_t* incoming = bytes.data() + index * kMatrixBytes;
-                auto& source = Source[index];
-                if (index < previousCount && std::memcmp(source.data(), incoming, kMatrixBytes) == 0)
-                    continue;
-
-                std::memcpy(source.data(), incoming, kMatrixBytes);
-                range.DirtyMatrices |= uint64_t{1} << (index - first);
-                if (source[3] != 0.0f || source[7] != 0.0f || source[11] != 0.0f || source[15] != 1.0f ||
-                    !std::ranges::all_of(source, [](float value) { return std::isfinite(value); }))
-                {
-                    Matrices[index].reset();
-                    continue;
-                }
-
-                auto& matrix = Matrices[index].emplace(
-                    Mathematics::Matrix4x4::FromColumnMajor(source.data()));
-                // S * M * S converts a local matrix to Lucia handedness.
-                matrix[0][2] = -matrix[0][2];
-                matrix[1][2] = -matrix[1][2];
-                matrix[2][0] = -matrix[2][0];
-                matrix[2][1] = -matrix[2][1];
-                matrix[2][3] = -matrix[2][3];
-                matrix[3][2] = -matrix[3][2];
-            }
-        }
-
         range.Bounds = Mathematics::AABB::Empty();
         for (size_t index = first; index < end; ++index)
-            if (const auto& matrix = Matrices[index])
-                range.Bounds.Expand(meshBounds.TransformToAABB(matrix->Data()));
+        {
+            auto& current = Matrices[index];
+            if (sourceChanged)
+            {
+                const uint8_t* incoming = bytes.data() + index * kMatrixBytes;
+                if (index >= previousCount || std::memcmp(Source[index].data(), incoming, kMatrixBytes) != 0)
+                {
+                    range.DirtyMatrices |= uint64_t{1} << (index - first);
+                    Mathematics::Matrix4x4 matrix;
+                    float* elements = matrix.Data();
+                    std::memcpy(elements, incoming, kMatrixBytes);
+                    if (elements[3] != 0.0f || elements[7] != 0.0f || elements[11] != 0.0f || elements[15] != 1.0f ||
+                        !std::ranges::all_of(std::span(elements, 16), [](float value) { return std::isfinite(value); }))
+                    {
+                        current.reset();
+                        continue;
+                    }
+
+                    // S * M * S converts a local matrix to Lucia handedness.
+                    elements[2] = -elements[2];
+                    elements[6] = -elements[6];
+                    elements[8] = -elements[8];
+                    elements[9] = -elements[9];
+                    elements[11] = -elements[11];
+                    elements[14] = -elements[14];
+                    current = matrix;
+                }
+            }
+
+            if (current)
+                range.Bounds.Expand(meshBounds.TransformToAABB(current->Data()));
+        }
+        if (sourceChanged)
+            std::memcpy(Source.data() + first, beginBytes, (end - first) * kMatrixBytes);
 
         if (meshBoundsChanged)
             range.DirtyMatrices = ~uint64_t{0};
@@ -1018,7 +1043,10 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
     if (hasInstanceBatches && !m_InstanceSubmission && HasCurrentRenderer())
         m_InstanceSubmission = m_RenderServices->RegisterWorldInstanceEmit([this]() { SubmitInstancedMeshes(); });
     else if (!hasInstanceBatches)
+    {
         m_InstanceSubmission.Reset();
+        m_InstanceScratch.reset();
+    }
 
     // Pass 2: assign Parent & HierarchyOrder now that every mirrorId exists
     for (const MirrorNodeDesc& desc : nodes)
@@ -1347,6 +1375,7 @@ bool ThreeJsSceneMirror::RefreshRenderer()
     m_RendererGeneration = generation;
     ++m_GeometryGeneration;
     m_RegisteredMeshes.clear();
+    m_InstanceScratch.reset();
     for (auto& [mirrorId, node] : m_Nodes)
     {
         if (node.Instances)
@@ -1379,6 +1408,8 @@ void ThreeJsSceneMirror::TrimInstanceRows(TrackedNode& node, size_t count)
         const std::span removed(tail.begin(), live);
         if (!removed.empty())
         {
+            if (m_InstanceScratch)
+                m_InstanceScratch->SubmissionsDirty = true;
             const bool castsShadows = std::ranges::any_of(removed, [&scene](uint32_t slot) {
                 return (scene.GetInstances()[slot].flags & Rendering::kInstanceFlagCastsShadows) != 0;
             });
@@ -1404,17 +1435,32 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
 
     auto& scene = *m_RenderServices->GetGPUScene();
     const uint64_t worldId = m_World->GetWorldId();
-    std::vector<const Rendering::ViewDesc*> views;
+    if (!m_InstanceScratch)
+        m_InstanceScratch = std::make_unique<InstanceSubmissionScratch>();
+    auto& scratch = *m_InstanceScratch;
+    auto& views = scratch.Views;
+    auto& movers = scratch.Movers;
+    auto& writes = scratch.Writes;
+    views.clear();
+    scratch.DrawBatches.clear();
+    movers.clear();
+    writes.clear();
+    const auto layers = Rendering::RenderLayerMask::Default();
     for (const Rendering::ViewDesc& view : m_RenderServices->Views().GetViews())
-        if (ViewDrawsWorld(view, worldId))
+        if (ViewDrawsWorld(view, worldId) && layers.Intersects(view.ActiveRenderLayerMask()))
             views.push_back(&view);
 
-    std::vector<WorldSubmissionRecord> submissions;
-    std::vector<RenderServices::FrameMoverRecord> movers;
-    std::vector<GPUScene::InstanceWrite> writes;
+    const auto viewId = [](const Rendering::ViewDesc* view) { return view->id; };
+    if (!std::ranges::equal(views, scratch.LastSubmissionViews, std::ranges::equal_to{}, viewId))
+    {
+        scratch.SubmissionsDirty = true;
+        scratch.LastSubmissionViews.clear();
+        for (const auto* view : views)
+            scratch.LastSubmissionViews.push_back(view->id);
+    }
+
     bool contentChanged = false;
     bool casterChanged = false;
-    const auto layers = Rendering::RenderLayerMask::Default();
     for (auto& entry : m_Nodes)
     {
         TrackedNode& node = entry.second;
@@ -1452,10 +1498,12 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
             node.MeshCastsShadows, node.MeshReceivesShadows, materials.GetMaterialDepthClass(materialIndex),
             false, false, false, true, worldId);
 
+        scratch.SubmissionsDirty |= batch.LastMeshHandle != meshHandle.id || batch.LastDrawMaterial != material;
         const bool rebuildAll = std::memcmp(worldPose, &batch.LastWorldPose, Components::kTransformPoseBytes) != 0 ||
             batch.LastMeshIndex != meshEntry->gpuMeshIndex || batch.LastMaterialIndex != materialIndex ||
             batch.LastFlags != flags || node.InstanceMaterialChanged;
 
+        const float localBoundsRadius = batch.MeshBounds.Radius();
         for (size_t index = 0; index < count; ++index)
         {
             const auto& localMatrix = batch.Matrices[index];
@@ -1468,6 +1516,7 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                     casterChanged |= (scene.GetInstances()[slot].flags & Rendering::kInstanceFlagCastsShadows) != 0;
                     scene.RemoveInstance(slot);
                     slot = GPUScene::kInvalidInstanceIndex;
+                    scratch.SubmissionsDirty = true;
                 }
                 continue;
             }
@@ -1481,7 +1530,6 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                     auto& settled = writes.emplace_back(slot, row).Instance;
                     settled.prevTransform = settled.transform;
                 }
-                EmitSubmissions(submissions, views, meshHandle, material, slot, row.flags, layers);
                 continue;
             }
 
@@ -1504,9 +1552,10 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                                         previousSector.X, previousSector.Y, previousSector.Z);
                 previous = PreviousMatrixInSector(row.transform, previousSector, sector);
             }
-            Rendering::GPUInstance instance{};
+            Rendering::GPUInstance newInstance;
+            auto& instance = exists ? writes.emplace_back(slot).Instance : newInstance;
             BuildGpuInstancePayload(instance, matrix, previous, true, batch.MeshBounds.center,
-                                    batch.MeshBounds.Radius(), meshEntry->gpuMeshIndex, materialIndex, flags,
+                                    localBoundsRadius, meshEntry->gpuMeshIndex, materialIndex, flags,
                                     0.0f, 0u, 0u, sector.X, sector.Y, sector.Z, layers);
             uint32_t affectedFlags = instance.flags;
             bool changed = true;
@@ -1516,14 +1565,15 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                 const bool appearanceChanged = old.meshIndex != instance.meshIndex ||
                     old.materialIndex != instance.materialIndex || old.flags != instance.flags ||
                     node.InstanceMaterialChanged;
-                changed = appearanceChanged || previous != matrix ||
+                scratch.SubmissionsDirty |= old.flags != instance.flags;
+                const bool moved = previous != matrix;
+                changed = appearanceChanged || moved ||
                     (old.boundingCenter - instance.boundingCenter).LengthSquared() != 0.0f ||
                     old.boundingRadius != instance.boundingRadius;
                 affectedFlags |= old.flags;
                 if (appearanceChanged)
                     scene.BumpInstanceContinuityStamp(slot);
-                writes.push_back({slot, instance});
-                if (previous != matrix)
+                if (moved)
                     movers.push_back({slot, meshHandle, 0u, RenderServices::kNoPreviousSkinPalette});
             }
             else
@@ -1531,11 +1581,14 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                 slot = scene.AddInstance(instance);
                 if (slot == GPUScene::kInvalidInstanceIndex)
                     continue;
+                scratch.SubmissionsDirty = true;
             }
             contentChanged |= changed;
             casterChanged |= changed && (affectedFlags & Rendering::kInstanceFlagCastsShadows) != 0;
-            EmitSubmissions(submissions, views, meshHandle, material, slot, instance.flags, layers);
         }
+        scratch.DrawBatches.push_back({batch.Rows, meshHandle, material});
+        batch.LastMeshHandle = meshHandle.id;
+        batch.LastDrawMaterial = material;
         batch.LastWorldPose = *worldPose;
         batch.LastMeshIndex = meshEntry->gpuMeshIndex;
         batch.LastMaterialIndex = materialIndex;
@@ -1551,8 +1604,28 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
     // These are dynamic casters. Preserve the static layer while invalidating cached dynamic depth.
     if (casterChanged)
         m_RenderServices->NotifyShadowCasterContentChanged(worldId, {}, ShadowCasterChangeScope::DynamicUnbounded, false);
-    if (!submissions.empty())
-        m_RenderServices->SubmitWorldSubmissions(submissions);
+    if (scratch.SubmissionsDirty)
+    {
+        // Draw records carry row identity and flags. Matrix changes alone leave the set intact.
+        auto& records = scratch.InstanceRecords;
+        scratch.Submissions.Clear();
+        for (const auto& batch : scratch.DrawBatches)
+        {
+            for (const uint32_t slot : batch.Rows)
+            {
+                if (slot == GPUScene::kInvalidInstanceIndex)
+                    continue;
+                records.clear();
+                EmitSubmissions(records, views, batch.Mesh, batch.Material, slot,
+                                scene.GetInstances()[slot].flags, layers);
+                for (const auto& record : records)
+                    scratch.Submissions.Append(record);
+            }
+        }
+        scratch.SubmissionsDirty = false;
+    }
+    if (scratch.Submissions.Size() != 0)
+        m_RenderServices->SubmitWorldSubmissions(scratch.Submissions.Records(), scratch.Submissions.Revision());
 }
 
 void ThreeJsSceneMirror::EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const

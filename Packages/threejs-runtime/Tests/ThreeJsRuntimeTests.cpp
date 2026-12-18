@@ -57,6 +57,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDrawBuilder.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
@@ -8612,7 +8613,12 @@ renderer.render(scene, camera);
         renderServices.BuildWorldBatchKeys();
         return true;
     };
+    const auto batchCamera = renderServices.Views().AllocateCamera("Three.js batch camera");
+    const auto batchView = renderServices.Views().AllocateView("Three.js batch view", batchCamera);
+    renderServices.Views().SetViewWorldId(batchView, world.GetWorldId());
+    const auto submitted = [&]() { return renderServices.GetWorldDrawBuilder().GetSubmissions(batchView); };
     ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    ASSERT_EQ(submitted().size(), 3u);
     EXPECT_EQ(liveInstances(), previousInstances + 3u);
     EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), originalProxies + 1u);
     const auto& rows = renderServices.GetGPUScene()->GetInstances();
@@ -8624,6 +8630,7 @@ renderer.render(scene, camera);
     const auto contentVersion = renderServices.RenderContentVersion(worldId);
     const auto casterVersion = renderServices.ReadShadowCasterContentVersion(worldId);
     ASSERT_TRUE(drawBatch("setFirstInstance(8); drawBatch(3)")) << error;
+    EXPECT_EQ(submitted().size(), 3u);
     EXPECT_GT(renderServices.RenderContentVersion(worldId), contentVersion);
     EXPECT_GT(renderServices.ReadShadowCasterContentVersion(worldId), casterVersion);
     const auto steadyContentVersion = renderServices.RenderContentVersion(worldId);
@@ -8631,6 +8638,13 @@ renderer.render(scene, camera);
     ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
     EXPECT_EQ(renderServices.RenderContentVersion(worldId), steadyContentVersion);
     EXPECT_EQ(renderServices.ReadShadowCasterContentVersion(worldId), steadyCasterVersion);
+
+    renderServices.Views().SetViewRenderLayerMask(batchView, Rendering::RenderLayerMask::FromLayer(1));
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_TRUE(submitted().empty());
+    renderServices.Views().SetViewRenderLayerMask(batchView, Rendering::RenderLayerMask::Default());
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_EQ(submitted().size(), 3u);
 
     const uint32_t secondSlot = static_cast<uint32_t>(rows.size() - 2u);
     const auto secondStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(secondSlot);
@@ -8677,8 +8691,10 @@ renderer.render(scene, camera);
     EXPECT_EQ(liveInstances(), previousInstances + 1u);
     ASSERT_TRUE(drawBatch("drawBatch(1, false)")) << error;
     EXPECT_EQ(liveInstances(), previousInstances);
+    EXPECT_TRUE(submitted().empty());
     ASSERT_TRUE(drawBatch("drawBatch(2)")) << error;
     EXPECT_EQ(liveInstances(), previousInstances + 2u);
+    EXPECT_EQ(submitted().size(), 2u);
     ASSERT_TRUE(drawBatch("drawBatch(0)")) << error;
     ECS::EntityHandle batchProxy{};
     world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
