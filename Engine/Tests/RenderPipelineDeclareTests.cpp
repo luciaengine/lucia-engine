@@ -48803,21 +48803,21 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const ViewReadbackResult wfImg = runMode(true, viewId, 1u);
         // Identical sample sequences on fresh views. A zero-energy directional
         // light selects the general loop without changing the visible result.
-        // Leave the first mask empty and exercise both ends of a second mask.
+        // Leave the first 64 lights out of range and cover both halves of the next mask.
         const ViewId localView = rs.Views().AllocateView("PTLocal", camId);
         const ViewId mixedView = rs.Views().AllocateView("PTMixed", camId);
         rs.Views().SetViewWorldId(localView, 2u);
         rs.Views().SetViewWorldId(mixedView, 3u);
-        for (uint32_t i = 0; i < 65; ++i)
+        for (uint32_t i = 0; i < 129; ++i)
         {
             ExtractedLight light = sun;
             light.type = Components::LightType::Point;
             light.positionWS = Mathematics::WorldPosition(0.0, 0.6, -1.6);
-            light.range = (i >= 32 && i < 64) ? 10.0f : 0.01f;
-            light.intensity = i == 64 ? 0.0f : 2.0f;
+            light.range = (i >= 64 && i < 128) ? 10.0f : 0.01f;
+            light.intensity = i == 128 ? 0.0f : 2.0f;
             light.castsShadows = 0u;
             rs.SubmitLight(2u, light);
-            if (i == 64)
+            if (i == 128)
                 light.type = Components::LightType::Directional;
             rs.SubmitLight(3u, light);
         }

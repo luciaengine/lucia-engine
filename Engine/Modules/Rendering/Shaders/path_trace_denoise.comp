@@ -134,10 +134,10 @@ vec3 SuppressIsolatedFireflies(
     bool isSpecular)
 {
     float cLum = Luminance(cColor);
-    if (cLum <= 1e-4)
-        return cColor;
-
     bool smoothSpec = isSpecular && (cRough < 0.08);
+    // Both caps below have a nonnegative peak term, even in a black neighborhood.
+    if (cLum <= (smoothSpec ? 0.5 : 0.25))
+        return cColor;
     float sumLum = 0.0;
     float max1 = 0.0;
     float max2 = 0.0;

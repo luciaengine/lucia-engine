@@ -1637,7 +1637,9 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
     // Point and spot lights ignore UV, but consume the same two random draws as
     // the general loop, including for rejected lights, to preserve later bounces.
     bool compactLocal = (uFlags.z & 1024u) != 0u;
-    uint candidates = 0u;
+    // A single mask keeps up to 64 lights in the same scan even when adjacent
+    // rays hit different halves of the list. Larger lists use successive masks.
+    uint64_t candidates = 0ul;
     uint base = 0u;
     uint next = 0u;
     while (next < uDims.w || candidates != 0u)
@@ -1649,19 +1651,22 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
             if (candidates == 0u)
             {
                 base = next;
-                uint end = min(base + 32u, uDims.w);
+                uint end = min(base + 64u, uDims.w);
                 for (; next < end; ++next)
                 {
                     vec4 light = ge_ptLights[next].PosAndRange;
-                    if (length(light.xyz - hs.HitPos) <= light.w)
-                        candidates |= 1u << (next - base);
+                    vec3 delta = light.xyz - hs.HitPos;
+                    float dist = length(delta);
+                    if (dist >= 1e-4 && dist <= light.w && dot(hs.Surf.N, delta / dist) > 0.0)
+                        candidates |= 1ul << (next - base);
                     seed = PcgHash(PcgHash(seed));
                 }
                 if (candidates == 0u)
                     continue;
             }
-            li = base + uint(findLSB(candidates));
-            candidates &= candidates - 1u;
+            uint lo = uint(candidates);
+            li = base + (lo != 0u ? uint(findLSB(lo)) : 32u + uint(findLSB(uint(candidates >> 32u))));
+            candidates &= candidates - 1ul;
         }
         else
         {
