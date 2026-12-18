@@ -4,6 +4,7 @@
 
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
+#include <dispatch/dispatch.h>
 
 namespace GameEngine
 {
@@ -57,6 +58,12 @@ class MetalSwapchain
     TextureFormat GetFormat() const { return m_Format; }
 
   private:
+    // Only the layer call runs off-thread. The device and slot table stay
+    // on the render thread, synchronized by the single pending acquisition.
+    void PrefetchDrawable();
+    CA::MetalDrawable* FinishPrefetch();
+    void DiscardPrefetch();
+
     // Resizes the drawable to match the layer bounds when they drift (display
     // move / HDR settle). Drains in-flight GPU work first so command buffers
     // referencing the old-size drawable textures can't fault when the slots
@@ -65,6 +72,9 @@ class MetalSwapchain
 
     CA::MetalLayer* m_Layer = nullptr;          // owned (+1)
     CA::MetalDrawable* m_CurrentDrawable = nullptr; // owned (+1) until present
+    dispatch_group_t m_AcquireGroup = nullptr;
+    CA::MetalDrawable* m_PrefetchedDrawable = nullptr;
+    bool m_AcquirePending = false;
     void* m_GlfwWindow = nullptr;
     TextureHandle m_SlotTextures[kImageCount]{};
     uint32_t m_CurrentSlot = 0;

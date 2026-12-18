@@ -26,6 +26,9 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
         return false;
     }
     m_Layer = layer;
+#if !defined(GE_PLATFORM_IOS)
+    m_AcquireGroup = dispatch_group_create();
+#endif
 
     m_Layer->setDevice(device.GetMTLDevice());
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
@@ -68,6 +71,12 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
 
 void MetalSwapchain::Shutdown(MetalDevice& device)
 {
+    DiscardPrefetch();
+    if (m_AcquireGroup != nullptr)
+    {
+        dispatch_release(m_AcquireGroup);
+        m_AcquireGroup = nullptr;
+    }
     if (m_CurrentDrawable != nullptr)
     {
         m_CurrentDrawable->release();
@@ -113,6 +122,7 @@ void MetalSwapchain::SetScRGBOutput(MetalDevice& device, bool enabled)
     {
         return;
     }
+    DiscardPrefetch();
     m_Format = format;
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
     MetalLayerBridge::SetLayerExtendedDynamicRange(m_Layer, enabled);
@@ -139,6 +149,7 @@ bool MetalSwapchain::Resize(MetalDevice& device, uint32_t width, uint32_t height
     }
     // In-flight command buffers reference the current-size drawable textures;
     // reallocating them under those CBs faults the GPU. Drain first.
+    DiscardPrefetch();
     device.WaitForIdle();
     m_Width = width;
     m_Height = height;
@@ -168,6 +179,7 @@ void MetalSwapchain::SyncDrawableSizeToLayerBounds(MetalDevice* device)
     }
     Logger::Log::Info("MetalSwapchain: drawable {}x{} out of date vs layer bounds {}x{}; resizing",
                       m_Width, m_Height, boundsWidth, boundsHeight);
+    DiscardPrefetch();
     // In-flight command buffers from the other frames still bind the old-size
     // drawable textures; reallocating the slots under them faults the GPU
     // (seen as a page-fault storm when uncapped). Drain before resizing.
@@ -178,6 +190,43 @@ void MetalSwapchain::SyncDrawableSizeToLayerBounds(MetalDevice* device)
     m_Width = boundsWidth;
     m_Height = boundsHeight;
     m_Layer->setDrawableSize(CGSize{static_cast<double>(boundsWidth), static_cast<double>(boundsHeight)});
+}
+
+void MetalSwapchain::PrefetchDrawable()
+{
+    if (m_AcquireGroup == nullptr || m_AcquirePending)
+        return;
+
+    // Overlap Core Animation backpressure with the frame fence and next
+    // update. There is only one request per present, even on a stalled layer.
+    m_AcquirePending = true;
+    dispatch_group_async_f(m_AcquireGroup, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), this,
+                           [](void* context) {
+                               auto& swapchain = *static_cast<MetalSwapchain*>(context);
+                               const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+                               if (auto* drawable = swapchain.m_Layer->nextDrawable())
+                               {
+                                   drawable->retain();
+                                   swapchain.m_PrefetchedDrawable = drawable;
+                               }
+                           });
+}
+
+CA::MetalDrawable* MetalSwapchain::FinishPrefetch()
+{
+    if (!m_AcquirePending)
+        return nullptr;
+    dispatch_group_wait(m_AcquireGroup, DISPATCH_TIME_FOREVER);
+    m_AcquirePending = false;
+    auto* drawable = m_PrefetchedDrawable;
+    m_PrefetchedDrawable = nullptr;
+    return drawable;
+}
+
+void MetalSwapchain::DiscardPrefetch()
+{
+    if (auto* drawable = FinishPrefetch())
+        drawable->release();
 }
 
 bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
@@ -195,13 +244,16 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
 
     SyncDrawableSizeToLayerBounds(&device);
 
-    CA::MetalDrawable* drawable = m_Layer->nextDrawable(); // autoreleased
+    CA::MetalDrawable* drawable = nullptr;
+    if (m_AcquirePending)
+        drawable = FinishPrefetch();
+    else if ((drawable = m_Layer->nextDrawable()) != nullptr)
+        drawable->retain();
     if (drawable == nullptr)
     {
         Logger::Log::Warning("MetalSwapchain: nextDrawable returned null (window occluded or layer detached)");
         return false;
     }
-    drawable->retain();
     m_CurrentDrawable = drawable;
     if (device.UsesMetal4())
     {
@@ -234,6 +286,7 @@ bool MetalSwapchain::Present(MTL::CommandBuffer* commandBuffer)
     commandBuffer->presentDrawable(m_CurrentDrawable);
     m_CurrentDrawable->release();
     m_CurrentDrawable = nullptr;
+    PrefetchDrawable();
     return true;
 }
 
@@ -241,6 +294,7 @@ CA::MetalDrawable* MetalSwapchain::TakeDrawableForPresent()
 {
     CA::MetalDrawable* drawable = m_CurrentDrawable;
     m_CurrentDrawable = nullptr;
+    PrefetchDrawable();
     return drawable;
 }
 
