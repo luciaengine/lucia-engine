@@ -1529,6 +1529,23 @@ TEST(GltfImport, RequiredExtensionsTheEngineLacksAreRefusedByName)
     EXPECT_EQ(refusal.find("KHR_mesh_quantization"), std::string::npos) << refusal;
 }
 
+TEST(GltfImport, RequiredMaterialExtensionWithoutCompleteRuntimeSupportIsRefused)
+{
+    std::string source = TriangleWithMaterial(R"({
+        "extensions": {"KHR_materials_transmission": {"transmissionFactor": 0.7},
+                       "KHR_materials_volume": {"thicknessFactor": 2, "attenuationDistance": 4}}
+    })");
+    const auto extensionList = source.find(R"("extensionsUsed": ["KHR_materials_emissive_strength"])");
+    ASSERT_NE(extensionList, std::string::npos);
+    source.replace(extensionList, std::string_view(R"("extensionsUsed": ["KHR_materials_emissive_strength"])").size(),
+                   R"("extensionsUsed": ["KHR_materials_transmission", "KHR_materials_volume"],
+                      "extensionsRequired": ["KHR_materials_volume"])");
+    const auto load = LoadModel(source, "requires_advanced_volume.gltf");
+    EXPECT_FALSE(load.Loaded);
+    EXPECT_NE(TestLog::FirstLineContaining(load.Lines, "requires_advanced_volume.gltf").find("KHR_materials_volume"),
+              std::string::npos);
+}
+
 TEST(GltfImport, RequiredMeshQuantizationLoads)
 {
     ModelAsset asset(GUID::Generate(), "quantized.gltf");
@@ -2000,6 +2017,27 @@ TEST(GltfImport, GeneratedTangentsAgreeWithTheAuthoredTangentsOfTheSameMesh)
     EXPECT_GT(directionDotSum / count, 0.95) << "mean cosine between the generated and authored tangent";
 }
 
+TEST(GltfImport, AnisotropyAndClearcoatNormalMapsGenerateMissingTangents)
+{
+    const std::string_view materials[] = {
+        R"({"extensions": {"KHR_materials_anisotropy": {"anisotropyStrength": 0.6}}})",
+        R"({"extensions": {"KHR_materials_clearcoat": {"clearcoatFactor": 0.7,
+                                                      "clearcoatNormalTexture": {"index": 0}}}})"
+    };
+    for (const auto material : materials)
+    {
+        const auto mesh = LoadOnlyMesh(TriangleWithoutTangents(material), "mapped_extension.gltf");
+        ASSERT_EQ(mesh.Vertices.size(), 3u);
+        for (const auto& vertex : mesh.Vertices)
+        {
+            EXPECT_NEAR(vertex.Tangent[0], -1.0f, 1e-5f);
+            EXPECT_NEAR(vertex.Tangent[1], 0.0f, 1e-5f);
+            EXPECT_NEAR(vertex.Tangent[2], 0.0f, 1e-5f);
+            EXPECT_FLOAT_EQ(vertex.Tangent[3], 1.0f);
+        }
+    }
+}
+
 TEST(GltfImport, APrimitiveWithoutANormalMapGetsNoTangents)
 {
     const Mesh mesh = LoadOnlyMesh(TriangleWithoutTangents(R"({"name": "Plain"})"), "plain.gltf");
@@ -2047,6 +2085,112 @@ TEST(GltfImport, MaterialWithoutEmissionImportsNone)
     const ImportedMaterialData material = ImportOnlyMaterial(R"({"name": "Plain"})");
     ExpectEmissiveColor(material, 0.0f, 0.0f, 0.0f);
     EXPECT_TRUE(material.EmissiveTexture.empty());
+}
+
+TEST(GltfImport, ImportsAdvancedMaterialFactorsAndTextureViews)
+{
+    const auto material = ImportOnlyMaterial(R"({
+        "extensions": {
+            "KHR_materials_sheen": {
+                "sheenColorFactor": [0.2, 0.4, 0.8], "sheenRoughnessFactor": 0.31,
+                "sheenColorTexture": {"index": 0}, "sheenRoughnessTexture": {"index": 0}
+            },
+            "KHR_materials_clearcoat": {
+                "clearcoatFactor": 0.42, "clearcoatRoughnessFactor": 0.24,
+                "clearcoatTexture": {"index": 0}, "clearcoatRoughnessTexture": {"index": 0, "texCoord": 1},
+                "clearcoatNormalTexture": {"index": 0, "scale": 0.7}
+            },
+            "KHR_materials_anisotropy": {
+                "anisotropyStrength": 0.65, "anisotropyRotation": 0.3,
+                "anisotropyTexture": {"index": 0, "texCoord": 1, "extensions": {
+                    "KHR_texture_transform": {"offset": [0.25, 0.5], "rotation": 1.57079632679,
+                                              "scale": [2,3], "texCoord": 2}
+                }}
+            },
+            "KHR_materials_iridescence": {
+                "iridescenceFactor": 0.44, "iridescenceIor": 1.7,
+                "iridescenceThicknessMinimum": 40, "iridescenceThicknessMaximum": 350,
+                "iridescenceTexture": {"index": 0}, "iridescenceThicknessTexture": {"index": 0}
+            },
+            "KHR_materials_transmission": {"transmissionFactor": 0.55, "transmissionTexture": {"index": 0}},
+            "KHR_materials_volume": {"thicknessFactor": 0.6, "thicknessTexture": {"index": 0},
+                                     "attenuationColor": [0.2, 0.4, 0.8], "attenuationDistance": 42}
+        }})");
+    ASSERT_TRUE(material.Sheen);
+    EXPECT_EQ(material.Sheen->ColorFactor, (ColorLinear{0.2f, 0.4f, 0.8f}));
+    EXPECT_FLOAT_EQ(material.Sheen->RoughnessFactor, 0.31f);
+    EXPECT_EQ(material.Sheen->ColorTexture.Reference, "__embedded:0");
+    EXPECT_EQ(material.Sheen->RoughnessTexture.Reference, "__embedded:0");
+
+    ASSERT_TRUE(material.Clearcoat);
+    EXPECT_FLOAT_EQ(material.Clearcoat->Factor, 0.42f);
+    EXPECT_FLOAT_EQ(material.Clearcoat->RoughnessFactor, 0.24f);
+    EXPECT_FLOAT_EQ(material.Clearcoat->NormalScale, 0.7f);
+    EXPECT_EQ(material.Clearcoat->Texture.Reference, "__embedded:0");
+    EXPECT_EQ(material.Clearcoat->RoughnessTexture.Reference, "__embedded:0");
+    EXPECT_EQ(material.Clearcoat->RoughnessTexture.TexCoord, 1);
+    EXPECT_EQ(material.Clearcoat->NormalTexture.Reference, "__embedded:0");
+
+    ASSERT_TRUE(material.Anisotropy);
+    EXPECT_FLOAT_EQ(material.Anisotropy->Strength, 0.65f);
+    EXPECT_FLOAT_EQ(material.Anisotropy->Rotation, 0.3f);
+    const auto& anisotropyMap = material.Anisotropy->Texture;
+    EXPECT_EQ(anisotropyMap.Reference, "__embedded:0");
+    EXPECT_EQ(anisotropyMap.TexCoord, 2);
+    EXPECT_NEAR(anisotropyMap.Transform[0], 0.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(anisotropyMap.Transform[1], -3.0f);
+    EXPECT_FLOAT_EQ(anisotropyMap.Transform[2], 0.25f);
+    EXPECT_FLOAT_EQ(anisotropyMap.Transform[4], 2.0f);
+    EXPECT_NEAR(anisotropyMap.Transform[5], 0.0f, 1e-6f);
+    EXPECT_FLOAT_EQ(anisotropyMap.Transform[6], 0.5f);
+
+    ASSERT_TRUE(material.Iridescence);
+    EXPECT_FLOAT_EQ(material.Iridescence->Factor, 0.44f);
+    EXPECT_FLOAT_EQ(material.Iridescence->Ior, 1.7f);
+    EXPECT_FLOAT_EQ(material.Iridescence->ThicknessMinimum, 40.0f);
+    EXPECT_FLOAT_EQ(material.Iridescence->ThicknessMaximum, 350.0f);
+    EXPECT_EQ(material.Iridescence->Texture.Reference, "__embedded:0");
+    EXPECT_EQ(material.Iridescence->ThicknessTexture.Reference, "__embedded:0");
+
+    ASSERT_TRUE(material.Transmission);
+    EXPECT_FLOAT_EQ(material.Transmission->Factor, 0.55f);
+    EXPECT_EQ(material.Transmission->Texture.Reference, "__embedded:0");
+
+    ASSERT_TRUE(material.Volume);
+    EXPECT_FLOAT_EQ(material.Volume->ThicknessFactor, 0.6f);
+    EXPECT_EQ(material.Volume->AttenuationColor, (ColorLinear{0.2f, 0.4f, 0.8f}));
+    EXPECT_FLOAT_EQ(material.Volume->AttenuationDistance, 42.0f);
+    EXPECT_EQ(material.Volume->ThicknessTexture.Reference, "__embedded:0");
+}
+
+TEST(GltfImport, DistinguishesAbsentMaterialExtensionsFromExtensionDefaults)
+{
+    const auto plain = ImportOnlyMaterial(R"({"name": "Plain"})");
+    EXPECT_FALSE(plain.Sheen || plain.Clearcoat || plain.Anisotropy || plain.Iridescence ||
+                 plain.Transmission || plain.Volume);
+    const auto defaults = ImportOnlyMaterial(R"({
+        "extensions": {
+            "KHR_materials_sheen": {}, "KHR_materials_clearcoat": {}, "KHR_materials_anisotropy": {},
+            "KHR_materials_iridescence": {}, "KHR_materials_transmission": {}, "KHR_materials_volume": {}
+        }})");
+    ASSERT_TRUE(defaults.Sheen && defaults.Clearcoat && defaults.Anisotropy && defaults.Iridescence &&
+                defaults.Transmission && defaults.Volume);
+    EXPECT_EQ(defaults.Sheen->ColorFactor, (ColorLinear{0.0f, 0.0f, 0.0f}));
+    EXPECT_FLOAT_EQ(defaults.Sheen->RoughnessFactor, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Clearcoat->Factor, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Clearcoat->RoughnessFactor, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Clearcoat->NormalScale, 1.0f);
+    EXPECT_FLOAT_EQ(defaults.Anisotropy->Strength, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Anisotropy->Rotation, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Iridescence->Factor, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Iridescence->Ior, 1.3f);
+    EXPECT_FLOAT_EQ(defaults.Iridescence->ThicknessMinimum, 100.0f);
+    EXPECT_FLOAT_EQ(defaults.Iridescence->ThicknessMaximum, 400.0f);
+    EXPECT_FLOAT_EQ(defaults.Transmission->Factor, 0.0f);
+    EXPECT_FLOAT_EQ(defaults.Volume->ThicknessFactor, 0.0f);
+    EXPECT_EQ(defaults.Volume->AttenuationColor, (ColorLinear{1.0f, 1.0f, 1.0f}));
+    EXPECT_EQ(defaults.Volume->AttenuationDistance, std::numeric_limits<float>::infinity());
+    EXPECT_TRUE(defaults.Volume->ThicknessTexture.Reference.empty());
 }
 
 TEST(GltfImport, EmissiveFactorImportsAsTheEmissiveColor)

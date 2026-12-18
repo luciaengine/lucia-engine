@@ -21,6 +21,21 @@ A submesh whose material is not in the model file draws nothing until it gets a 
 
 When you drop a model into a scene in the editor, the editor writes a `.material` file for each slot into a `Materials` folder beside the model. Each placed part gets the file of its slot as its own material, so you can edit the file and every part that uses it shows the change.
 
+## glTF physical textures
+
+Imported glTF materials can use sheen, clearcoat, anisotropy, iridescence, transmission, and volume textures in forward rendering. Each extension uses the channels below.
+
+| Extension | Texture channels |
+| --- | --- |
+| Sheen | Color uses sRGB RGB. Roughness uses alpha |
+| Clearcoat | Weight uses red. Roughness uses green. The coat normal uses a tangent-space normal map |
+| Anisotropy | Red and green encode the tangent direction. Blue scales the strength |
+| Iridescence | Weight uses red. Green interpolates between the film thickness limits |
+| Transmission | Weight uses red |
+| Volume | Thickness uses green |
+
+Extension maps support UV0, UV1, and affine texture transforms. Each material can bind six distinct extension images with their sampling transforms, plus its separate coat normal map. Maps that use the same image, UV set, transform, and compatible color interpretation share a slot. The engine reports unsupported texture assignments in the log and draws the material with its base textures and scalar extension factors. Path-traced shading uses the scalar extension factors.
+
 ## Give a part a material of its own
 
 Set the part's `material` field in the Inspector, or drop a material on the part. Clear the field to make the part follow its model again.

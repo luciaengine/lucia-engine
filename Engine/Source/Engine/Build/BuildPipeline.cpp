@@ -57,6 +57,7 @@
 #include "Assets/Parsers/SceneAssetParser.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
@@ -2182,6 +2183,8 @@ struct ShippedMaterialNamer
     FlatMap<GUID, const AssetManifestEntry*> Entries;
     FlatMap<GUID, std::optional<MeshLayoutMaterial>> Named;
     std::vector<std::string> Warnings;
+    FlatMap<GUID, MeshLayoutMaterial> Embedded;
+    std::vector<ImportedMaterialCookDocument> ImportedDocuments;
 };
 
 // `guid` as the cook names it: empty when it is no shipped material file the cook reads. A material the cook scans
@@ -2210,18 +2213,32 @@ std::optional<MeshLayoutMaterial> NameShippedMaterial(ShippedMaterialNamer& name
     return result;
 }
 
-// The material slot `slotIndex` of `model` draws: an embedded one by the stand-in of its alpha mode.
+// A slot uses its assigned asset, an imported standard stand-in, or its own physical document.
 std::optional<MeshLayoutMaterial> NameSlotMaterial(ShippedMaterialNamer& namer, const GUID& modelGuid,
                                                    const ModelAsset& model, const std::vector<GUID>& slots,
                                                    uint32 slotIndex)
 {
     if (slotIndex >= slots.size())
         return std::nullopt;
-    if (slots[slotIndex] != Engine::Renderer::ModelMaterialBridge::DeriveMaterialGuid(modelGuid, slotIndex))
-        return NameShippedMaterial(namer, slots[slotIndex]);
-    const MaterialDocument document =
-        Engine::Renderer::ModelMaterialBridge::Convert(modelGuid, slotIndex, model.GetMaterials()[slotIndex]).document;
-    return MeshLayoutMaterial{ImportedMeshMaterialName(document.alphaMode), document.ignoreVertexColor};
+    const auto& guid = slots[slotIndex];
+    if (guid != Engine::Renderer::ModelMaterialBridge::DeriveMaterialGuid(modelGuid, slotIndex))
+        return NameShippedMaterial(namer, guid);
+    if (const auto* named = namer.Embedded.Find(guid))
+        return *named;
+
+    auto document = Engine::Renderer::ModelMaterialBridge::Convert(modelGuid, slotIndex, model.GetMaterials()[slotIndex]).document;
+    constexpr auto physical = Rendering::MaterialKeyword::ClearCoat | Rendering::MaterialKeyword::Sheen |
+        Rendering::MaterialKeyword::Anisotropy | Rendering::MaterialKeyword::Iridescence |
+        Rendering::MaterialKeyword::Transmission;
+    const auto keywords = Engine::Renderer::DeriveBaseVariantKey(document).materialKeywords;
+    const bool ownDocument = (keywords & physical) != Rendering::MaterialKeyword::None ||
+        document.surfaceShader == "Surfaces/standard_pbr_gltf.glsl";
+    MeshLayoutMaterial named{ownDocument ? ImportedPhysicalMaterialName(guid) : ImportedMeshMaterialName(document.alphaMode),
+                             document.ignoreVertexColor};
+    if (ownDocument)
+        namer.ImportedDocuments.push_back({named.Material, std::move(document)});
+    namer.Embedded.InsertOrAssign(guid, named);
+    return named;
 }
 
 // The layout of the GPU entry the registry makes for `mesh`: None when it makes none.
@@ -2242,14 +2259,14 @@ size_t CountDistinct(const std::vector<MeshLayoutPair>& pairs, Select select)
 }
 } // namespace
 
-fs::path BuildPipeline::WriteExportMeshLayouts(const BuildSettings& s, const AssetManifest& manifest,
-                                               const ShipRules& shipRules, const DesktopMaterialCookInputs& inputs)
+bool BuildPipeline::WriteExportMeshMaterials(const BuildSettings& s, const AssetManifest& manifest,
+                                             const ShipRules& shipRules, DesktopMaterialCookInputs& inputs)
 {
     const auto start = std::chrono::steady_clock::now();
     const AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
     const fs::path assetRoot = EngineCore::GetInstance().GetResolvedAssetRoot();
     const fs::path contentRoot = inputs.ProjectAssets.parent_path();
-    ShippedMaterialNamer namer{contentRoot, {}, {}, {}, {}};
+    ShippedMaterialNamer namer{contentRoot, {}, {}, {}, {}, {}, {}};
     // The cook's own roots: the staged assets as the project, then each package it scans.
     namer.CookRoots.AssetSourceRoots = MaterialCookAssetSourceRoots(inputs.ProjectAssets, inputs.ScanRoots);
     for (const AssetManifestEntry& entry : manifest.entries)
@@ -2360,20 +2377,34 @@ fs::path BuildPipeline::WriteExportMeshLayouts(const BuildSettings& s, const Ass
                       pairs.size() - drawnPairs, modelsLoaded,
                       std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 
-    const fs::path file = s.projectRoot / ".Build" / "mesh-layouts.txt";
-    std::error_code ec;
+    const fs::path layoutFile = s.projectRoot / ".Build" / "mesh-layouts.txt";
+    std::string error;
     if (pairs.empty())
     {
-        fs::remove(file, ec);
-        return {};
+        std::error_code ec;
+        fs::remove(layoutFile, ec);
     }
-    std::string error;
-    if (!WriteMeshLayoutPairs(file, pairs, error))
-    {
+    else if (WriteMeshLayoutPairs(layoutFile, pairs, error))
+        inputs.MeshLayouts = layoutFile;
+    else if (namer.ImportedDocuments.empty())
         m_Progress.warnings.push_back(error);
-        return {};
+    else
+    {
+        m_Progress.errors.push_back(error);
+        return false;
     }
-    return file;
+
+    if (!namer.ImportedDocuments.empty())
+    {
+        const auto documentsFile = s.projectRoot / ".Build" / "imported-materials.json";
+        if (!WriteImportedMaterialCookDocuments(documentsFile, namer.ImportedDocuments, error))
+        {
+            m_Progress.errors.push_back(error);
+            return false;
+        }
+        inputs.ImportedMaterials = documentsFile;
+    }
+    return true;
 }
 
 bool BuildPipeline::CookMaterialVariants(const fs::path& contentRoot, const BuildSettings& s,
@@ -2394,7 +2425,8 @@ bool BuildPipeline::CookMaterialVariants(const fs::path& contentRoot, const Buil
         return true;
     }
     inputs.WorldPassReach = WriteExportWorldPassReach(s, manifest);
-    inputs.MeshLayouts = WriteExportMeshLayouts(s, manifest, shipRules, inputs);
+    if (!WriteExportMeshMaterials(s, manifest, shipRules, inputs))
+        return false;
 
     const ProcessLaunch launch{.Executable = PathToUtf8(tool), .Arguments = DesktopMaterialCookArguments(inputs)};
     Logger::Log::Info("Build: material variant cook: {}", CommandForLog(launch));
@@ -2414,6 +2446,22 @@ bool BuildPipeline::CookMaterialVariants(const fs::path& contentRoot, const Buil
     if (!cook.Warning.empty())
         m_Progress.warnings.push_back(cook.Warning);
     LogCookSummary(result.output);
+    if (!inputs.ImportedMaterials.empty())
+    {
+        if (!cook.Record || cook.Record->ImportedMaterials != inputs.ImportedMaterials)
+        {
+            m_Progress.errors.push_back("Material cook did not record the imported physical materials.");
+            return false;
+        }
+        for (const auto& failure : cook.Record->Failures)
+        {
+            if (IsImportedPhysicalMaterialName(failure.Material))
+            {
+                m_Progress.errors.push_back("Could not cook imported material " + failure.Material + ": " + failure.Reason);
+                return false;
+            }
+        }
+    }
     if (!cook.Record)
         return true;
 

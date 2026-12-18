@@ -2447,3 +2447,35 @@ TEST(ForwardAdapterVariantCompile, PrepassCoverageEqualCoversLodCrossfadeAndKeep
     checkEarlyZNoDiscard(opaqueFade, "opaqueFade");
     checkEarlyZNoDiscard(maskedFade, "maskedFade");
 }
+
+TEST(ForwardAdapterVariantCompile, ImportedGltfPhysicalMapsCompileInForwardAndDepthPasses)
+{
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = GameEngine::Rendering::Tests::GetAdapterShaderDir();
+    const TestUtils::ScopedTempDir cache{MakeTempCacheRoot()};
+    context.CacheRoot = cache.Path();
+    const fs::path surface = context.AdapterShaderDir / "Surfaces/standard_pbr_gltf.glsl";
+    ASSERT_TRUE(fs::is_regular_file(surface));
+
+    MaterialDocument document{};
+    document.materialName = "ImportedGltfPhysicalMapProbe";
+    document.lightingModel = "StandardPBR";
+    document.surfaceShader = surface.string();
+    document.alphaMode = MaterialAlphaMode::Mask;
+    constexpr MaterialKeyword kLobes = MaterialKeyword::ClearCoat | MaterialKeyword::CoatNormal |
+        MaterialKeyword::Sheen | MaterialKeyword::Anisotropy | MaterialKeyword::Iridescence |
+        MaterialKeyword::Transmission | MaterialKeyword::TransmissionThick;
+    constexpr MaterialKeyword kForward = kWorldDrawBase | MaterialKeyword::ForwardPlus |
+        MaterialKeyword::Shadows | MaterialKeyword::IBL | MaterialKeyword::SceneColorGrab;
+    for (const auto pass : {kForward, kWorldDrawBase | MaterialKeyword::DepthOnlyFragment,
+                            kWorldDrawBase | MaterialKeyword::DepthOnlyTransmissionColor})
+    {
+        SCOPED_TRACE(static_cast<uint64_t>(pass));
+        const auto result = BuildMaterialToShaderPackage(document,
+            context.CacheRoot / "ImportedGltfPhysicalMapProbe.material", document.materialName,
+            context, ShaderSourceKind::SpirV, pass | kLobes,
+            VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1);
+        SKIP_WITHOUT_SHADERC(result);
+        ExpectBuildSucceeded(result);
+    }
+}

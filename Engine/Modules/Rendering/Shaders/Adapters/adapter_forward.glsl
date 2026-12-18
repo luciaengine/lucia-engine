@@ -927,7 +927,19 @@ void main()
 #else
     float glassFocus = 1.0; // no normals -> flat (parity with the un-focused dapple)
 #endif
-    oColor = vec4(Props.transmissionColor * Props.transmissionWeight, glassFocus / kGlassCausticFocusMax);
+    float transmissionWeight = Props.transmissionWeight;
+#ifdef GE_GLTF_PHYSICAL_TEXTURES
+    vec2 transmissionUv0 = vec2(0.0);
+    vec2 transmissionUv1 = vec2(0.0);
+#if defined(HAS_UV0) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
+    transmissionUv0 = vUV0;
+#endif
+#ifdef HAS_UV1
+    transmissionUv1 = vUV1;
+#endif
+    transmissionWeight = GE_GltfGlassTransmission(transmissionUv0, transmissionUv1, transmissionWeight);
+#endif
+    oColor = vec4(Props.transmissionColor * transmissionWeight, glassFocus / kGlassCausticFocusMax);
     return;
 #endif
 
