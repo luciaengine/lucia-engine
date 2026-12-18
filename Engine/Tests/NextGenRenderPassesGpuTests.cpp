@@ -265,6 +265,56 @@ TEST(NextGenRenderPassesGpuTests, SubsurfaceScatteringBurleyBlurBleedsWarmRedAnd
     device->Shutdown();
 }
 
+TEST(NextGenRenderPassesGpuTests, TsrSharpeningRelaxesOnMovingAndReactiveDetail)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    constexpr uint32_t size = 16;
+    constexpr uint32_t center = 8 * size + 8;
+    std::vector<glm::vec4> color(size * size, glm::vec4(0.3f));
+    color[center] = glm::vec4(0.5f);
+    const std::vector<float> depth(size * size, 0.5f);
+    RenderGraph::RGResourcePool persistent(device.get());
+    RenderGraph::RGTransientPool transient(device.get());
+    RenderGraph::RGUploadRing ring(device.get(), 2, 2 * 1024 * 1024);
+    RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+    TemporalSuperResolutionFeature feature;
+    float samples[3]{};
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        frame.BeginFrame(i);
+        const std::vector<glm::vec4> motion(size * size, glm::vec4(i == 1 ? 0.25f : 0.0f, 0, 0, 0));
+        const std::vector<float> reactive(size * size, i == 2 ? 1.0f : 0.0f);
+        TemporalSuperResolutionInputs in{};
+        in.ColorInput = UploadRgba16fTexture(frame, *device, "Detail", size, size, color);
+        in.DepthInput = UploadR32fTexture(frame, *device, "Depth", size, size, depth);
+        in.MotionVectors = UploadRgba16fTexture(frame, *device, "Motion", size, size, motion);
+        in.ReactiveMask = UploadR32fTexture(frame, *device, "Reactive", size, size, reactive);
+        in.RenderWidth = in.RenderHeight = in.OutputWidth = in.OutputHeight = size;
+        TemporalSuperResolutionSettings settings{};
+        settings.Enabled = settings.EnableRcas = true;
+        settings.Sharpness = settings.ReactiveScale = 1.0f;
+        const auto out = feature.DeclarePasses(frame, *device, in, settings);
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, out.UpscaledColor, "DetailOut");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+        ViewReadbackResult result{};
+        ASSERT_TRUE(ticket->TryGet(result));
+        const auto pixels = UnpackRgba16fReadback(result);
+        ASSERT_EQ(pixels.size(), size * size);
+        samples[i] = pixels[center].r;
+        EXPECT_FLOAT_EQ(pixels[center].a, 1.0f);
+    }
+    EXPECT_GT(samples[0], 0.51f);
+    EXPECT_GT(samples[0], samples[1] + 0.01f);
+    EXPECT_GE(samples[1], 0.5f);
+    EXPECT_NEAR(samples[2], 0.5f, 0.001f);
+}
+
 TEST(NextGenRenderPassesGpuTests, TemporalSuperResolutionUpscalesWithRcasAndAccumulatesHistory)
 {
     auto device = CreateVulkanDeviceFast();
