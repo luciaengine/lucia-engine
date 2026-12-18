@@ -15,11 +15,6 @@ layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
-// A negative hit distance identifies glass. Only camera motion uses a
-// receiver tint for transmission at one sample per pixel.
-const float kGlassHit = -1.0;
-const float kGlassMotionHit = -2.0;
-
 // Change the demodulation basis without changing the displayed radiance.
 // Scale luminance moments by the ratio of the two RGB estimates.
 void WfConvertGlassHistory(vec3 factor, inout vec4 mean, inout vec4 moments)
@@ -56,6 +51,7 @@ void main()
     vec3 gPrevHitPos = vec3(0.0);
     float gBounce1Dist = -1.0;
     uint stateFlags = 0u;
+    float receiver = 0.0;
     bool movingTransmission = uFlags.w == 1u && spp == 1u && (uFlags.z & 16u) == 0u;
     if (inBounds)
     {
@@ -73,6 +69,8 @@ void main()
         {
             // A Fresnel reflection can replace the transmitted sample. Fill
             // just that guide from nearby transmitted rays on the same surface.
+            // A borrowed tint cannot establish which surface this path hit.
+            receiver = ge_wfState[pxIdx].B1Pos.w;
             float packedTint = ge_wfState[pxIdx].B1Norm.w;
             if (packedTint == 0.0)
             {
@@ -417,7 +415,7 @@ void main()
             // changing beneath a smooth interface is not a silhouette.
             vec3 coverageTint = gSpecAlbedo;
             if (gIsGlass && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-                ge_ptPrevGuide[pxIdx * 3u + 1u].w == kGlassMotionHit)
+                ge_ptPrevGuide[pxIdx * 3u + 1u].w <= kGlassMotionHit)
                 coverageTint = ge_ptPrevGuide[pxIdx * 3u + 2u].rgb;
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
             {
@@ -619,6 +617,17 @@ void main()
                         (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
                         abs(gSpecRough - pg2.w) >= 0.18)
                         continue;
+                    // A single pane may reveal different surfaces with identical tint.
+                    // Test only actual transmission hits and keep the fallback for
+                    // stochastic reflections with no receiver on one or both frames.
+                    if (receiver < kGlassMotionHit && pg1.w < kGlassMotionHit)
+                    {
+                        float hit = WfReceiverDistance(receiver);
+                        float oldHit = WfReceiverDistance(pg1.w);
+                        if (abs(hit - oldHit) > max(0.05, 0.12 * hit) ||
+                            dot(WfReceiverNormal(receiver), WfReceiverNormal(pg1.w)) < 0.85)
+                            continue;
+                    }
                     // A stationary glass guide has no receiver tint. Reuse it
                     // only for small camera steps on the same glass surface.
                     bool enteringMotion = movingTransmission && glassHistory && pg1.w == kGlassHit &&
@@ -848,7 +857,7 @@ void main()
     ge_ptMoments[pxIdx * 2u + 0u] = vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad);
     ge_ptMoments[pxIdx * 2u + 1u] = vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad);
 
-    float glassMeta = movingTransmission ? kGlassMotionHit : kGlassHit;
+    float glassMeta = movingTransmission ? min(receiver, kGlassMotionHit) : kGlassHit;
     float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
     ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
     ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);

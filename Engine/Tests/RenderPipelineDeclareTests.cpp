@@ -51518,6 +51518,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             ptService.Schedule(frame, 100u, &rs.Materials());
 
             std::shared_ptr<RGReadbackTicket> ticket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
+            constexpr uint32_t kStateWords = 13u * 4u;
+            constexpr uint32_t kRowWords = 256u * kStateWords;
+            constexpr uint32_t kGuideRows = 64u;
             if (ptService.CanDeclarePass())
             {
                 TextureDesc hdrDesc = ColorTargetDesc();
@@ -51571,6 +51575,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.SkyIntensity = 1.0f;
 
                 const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                if (executed == 183)
+                {
+                    char name[kRenderViewNameCapacity];
+                    FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
+                    const auto state = frame.FindBuffer(name);
+                    if (state.IsValid())
+                        receiverTicket = RequestBufferReadbackRG(device.get(), frame, state, 137u * kRowWords * 4u,
+                                                                  kGuideRows * kRowWords * 4u, "PTSC.Receivers");
+                }
                 frame.MarkOutput(outHdr);
                 ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSC.Readback");
             }
@@ -51583,6 +51596,35 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (ticket->TryGet(rb))
                 {
                     ++executed;
+                    if (executed == 184)
+                    {
+                        // B1Pos.w identifies the opaque receiver, even where the white floor
+                        // and the white back wall have the same tint through moving glass.
+                        std::vector<uint32_t> state(kGuideRows * kRowWords);
+                        ASSERT_TRUE(CopyResolvedReadback(receiverTicket, state.data(), state.size() * sizeof(uint32_t)));
+                        uint32_t receivers = 0;
+                        uint32_t firstNormal = 0;
+                        uint32_t differentNormals = 0;
+                        for (uint32_t y = 0; y < kGuideRows; ++y)
+                        {
+                            for (uint32_t x = 108; x < 148; ++x)
+                            {
+                                const uint32_t guide = state[y * kRowWords + x * kStateWords + 31u];
+                                if (std::bit_cast<float>(guide) >= -2.0f)
+                                    continue;
+                                const uint32_t normal = guide & 1023u;
+                                if (receivers == 0u)
+                                    firstNormal = normal;
+                                ++receivers;
+                                if (normal != firstNormal)
+                                    ++differentNormals;
+                            }
+                        }
+                        RecordProperty("GlassReceivers", static_cast<int>(receivers));
+                        RecordProperty("OtherReceiverNormals", static_cast<int>(differentNormals));
+                        EXPECT_GT(receivers, 1500u);
+                        EXPECT_GT(differentNormals, 400u);
+                    }
                     if (executed == 20)
                         frame20 = rb;
                     else if (executed == 24)

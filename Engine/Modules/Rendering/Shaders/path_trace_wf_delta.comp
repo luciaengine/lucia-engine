@@ -113,6 +113,7 @@ void main()
         // Separate conductors from similarly colored diffuse surfaces. This
         // guide divides out in resolve and is reapplied after denoising.
         vec3 tint = mix(hs.Surf.Albedo, hs.Surf.F0 * 0.3, hs.Surf.Metalness);
+        ge_wfState[pxIdx].B1Pos.w = WfGlassReceiver(hs.GeomN, hs.HitT);
         ge_wfState[pxIdx].B1Norm.w = uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25)));
     }
 
