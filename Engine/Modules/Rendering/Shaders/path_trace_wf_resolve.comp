@@ -293,6 +293,9 @@ void main()
         frameSpec /= float(spp);
         if (gDepth > 0.0 && traceThisPixel)
         {
+            // Later samples can hit diffuse geometry behind a glass or emissive first hit.
+            if (spp > 1u && any(greaterThan(frameDiff, vec3(0.0))) && all(equal(gDiffAlbedo, vec3(0.0))))
+                gDiffAlbedo = vec3(1.0);
             frameDiff = (gDiffAlbedo.r > 1e-4 || gDiffAlbedo.g > 1e-4 || gDiffAlbedo.b > 1e-4)
                 ? (frameDiff / max(gDiffAlbedo, vec3(0.04)))
                 : vec3(0.0);
@@ -338,7 +341,14 @@ void main()
             vec4 prevSpecM = ge_ptPrevMoments[pxIdx * 2u + 1u];
             cbHadHistory = true;
 
-            if (traceThisPixel)
+            if (traceThisPixel && PtMixedCoverage(pxIdx, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
+            {
+                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
+                                     outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
+                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, ge_ptPrevGuide[pxIdx * 3u + 2u].rgb,
+                                     outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
+            }
+            else if (traceThisPixel)
             {
                 outDiffGrad = 0.0;
                 outSpecGrad = 0.0;
@@ -410,6 +420,8 @@ void main()
                         float w = bWeights[ti];
                         vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
                         vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                        if (pmD.w < 0.0)
+                            continue;
                         histDiffRgb += paD.rgb * w;
                         histDiffCount += paD.a * w;
                         histDiffMom += pmD.xy * w;
@@ -439,6 +451,8 @@ void main()
                                     continue;
                                 vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
                                 vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                                if (pmD.w < 0.0)
+                                    continue;
                                 histDiffRgb += paD.rgb;
                                 histDiffCount += paD.a;
                                 histDiffMom += pmD.xy;
@@ -511,6 +525,8 @@ void main()
                     float w = sWeights[si];
                     vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                     vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                    if (pmS.w < 0.0)
+                        continue;
                     histSpecRgb += paS.rgb * w;
                     histSpecCount += paS.a * w;
                     histSpecMom += pmS.xy * w;
@@ -538,6 +554,8 @@ void main()
                                 continue;
                             vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                             vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                            if (pmS.w < 0.0)
+                                continue;
                             histSpecRgb += paS.rgb;
                             histSpecCount += paS.a;
                             histSpecMom += pmS.xy;

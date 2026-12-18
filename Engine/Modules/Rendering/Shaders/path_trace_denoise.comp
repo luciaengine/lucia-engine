@@ -217,6 +217,10 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
     uint bufIdx = pxIdx * 2u + lobe;
     vec3 cColor = ge_dnIn[bufIdx].rgb;
     vec4 mom = ge_dnMoments[bufIdx];
+    // Mixed coverage already contains both surfaces in radiance space.
+    // The current normal and depth only describe one of them.
+    if (mom.w < 0.0)
+        return vec4(cColor, 0.0);
     float histLen = max(1.0, mom.z);
 
     float cVar = 0.0;

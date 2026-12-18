@@ -51523,6 +51523,20 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         EXPECT_LT(wallRelDelta, 0.04f)
             << "wallRelDelta=" << wallRelDelta << " wallMed=" << wallMed;
 
+        // A jittered primary can alternate between glass and the wall or floor.
+        // Measure the worst change across the silhouette, including the sides.
+        float peakEdgeDelta = 0.0f;
+        for (uint32_t y = 21u; y < 58u; ++y)
+        {
+            for (uint32_t x = 14u; x < 50u; ++x)
+            {
+                const float a = pixelLum(frame20, x, y);
+                const float b = pixelLum(frame24, x, y);
+                peakEdgeDelta = std::max(peakEdgeDelta, std::abs(a - b) / (1.0f + std::max(a, b)));
+            }
+        }
+        EXPECT_LT(peakEdgeDelta, 0.35f);
+
         // Glass sphere center ROI: x in [27,37], y in [36,46]
         float glassMed = 0.0f, glassP99 = 0.0f, glassRelDelta = 0.0f, glassMean = 0.0f;
         roiStats(27u, 37u, 36u, 46u, glassMed, glassP99, glassRelDelta, glassMean);

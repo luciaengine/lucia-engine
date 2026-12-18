@@ -2312,6 +2312,33 @@ float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float
     return pdfNee / max(1e-6, pdfNee + pdfSpecCoat);
 }
 
+// A jittered pixel can sample several surfaces. Once coverage is mixed,
+// average reflected radiance instead of applying the latest hit's albedo
+// to the whole history. Negative gradient marks this until reprojection.
+bool PtMixedCoverage(uint pixel, float depth, vec3 diffuse, vec3 specular, float previousGradient)
+{
+    if ((uFlags.z & 16u) != 0u)
+        return false; // Inactive checkerboard guides can be raster proxies.
+    if (previousGradient < 0.0)
+        return true;
+    vec4 previous = ge_ptPrevGuide[pixel * 3u];
+    return previous.w > 0.0 &&
+           (abs(previous.w - depth) > 0.05 * depth ||
+            distance(ge_ptPrevGuide[pixel * 3u + 1u].rgb, diffuse) > 0.35 ||
+            distance(ge_ptPrevGuide[pixel * 3u + 2u].rgb, specular) > 0.35);
+}
+
+void PtAccumulateCoverage(vec3 current, inout vec3 albedo, vec4 previous, vec3 previousAlbedo,
+                          out vec3 mean, out float count, out float m1, out float m2, out float gradient)
+{
+    count = previous.a + 1.0;
+    mean = mix(previous.rgb * previousAlbedo, current * albedo, 1.0 / count);
+    albedo = vec3(1.0);
+    m1 = Luminance(mean);
+    m2 = m1 * m1;
+    gradient = -1.0;
+}
+
 void PtAccumulateStaticLobe(
     vec3 frameVal,
     float curLum,
