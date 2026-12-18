@@ -382,7 +382,8 @@ bool BindPtCommonResources(Rendering::IDevice* dev,
                            const Rendering::ShaderMeta& meta,
                            const PtDispatchArgs& a,
                            Rendering::RenderGraph::RGContext& ctx,
-                           bool bindOutputImage)
+                           bool bindOutputImage,
+                           const Rendering::RenderGraph::RGTexture* primaryAlbedo = nullptr)
 {
     const auto srcTex = ctx.GetTexture(a.SourceHdr);
     const auto depthTex = a.HasSceneDepth ? ctx.GetTexture(a.SceneDepth) : a.FallbackBlack;
@@ -432,6 +433,11 @@ bool BindPtCommonResources(Rendering::IDevice* dev,
     wd.AddCombinedImageSampler("uSceneDepth", depthTex, a.PointSampler);
     wd.AddCombinedImageSampler("uMotionVectors", mvTex, a.PointSampler);
     wd.AddCombinedImageSampler("uNormalRoughness", nrTex, a.PointSampler);
+    if (primaryAlbedo)
+    {
+        const auto color = primaryAlbedo->IsValid() ? ctx.GetTexture(*primaryAlbedo) : a.FallbackBlack;
+        ok &= wd.TryAddCombinedImageSampler("uPrimaryAlbedo", color, a.PointSampler);
+    }
     wd.AddUniformBuffer("HeightFogParams", a.FogBuf, a.FogOffset, a.FogBytes);
     wd.AddCombinedImageSampler("ge_ptSkyBackdrop", backdropTex, a.PointSampler);
     if (a.WfCountersBuf.IsValid())
@@ -1931,7 +1937,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     Rendering::RenderGraph::RGTexture* outReactiveMask,
     Pipeline::PipelineBufferBindingRG heightFogParams,
     Rendering::RenderGraph::RGTexture skyBackdrop,
-    const PathTracingOutdoorDesc* outdoorDesc)
+    const PathTracingOutdoorDesc* outdoorDesc,
+    Rendering::RenderGraph::RGTexture primaryAlbedo)
 {
     namespace RG = Rendering::RenderGraph;
 
@@ -2874,6 +2881,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 rgPassName, Rendering::PassPhase::kPostProcess,
                 [&](RG::RGPassBuilder& p) {
                     p.UsePipeline(rayGen);
+                    if (primaryAlbedo.IsValid())
+                        p.Read(primaryAlbedo, RG::RGTextureRead::Sampled);
                     declareCommonReads(p, true, false);
                     p.Write(guideRG, RG::RGBufferWrite::Storage);
                     p.Write(resRG, RG::RGBufferWrite::Storage);
@@ -2882,7 +2891,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     p.Write(wfRayPoolRG, RG::RGBufferWrite::Storage);
                     p.Write(wfQueuesRG, RG::RGBufferWrite::Storage);
                 },
-                [commonArgs, rgPush, gxTrace, gyTrace, rayGen, rayGenMeta, rayGenLayout](RG::RGContext& ctx) {
+                [commonArgs, primaryAlbedo, rgPush, gxTrace, gyTrace, rayGen, rayGenMeta, rayGenLayout](RG::RGContext& ctx) {
                     auto* dev = ctx.GetDevice();
                     auto* cl = ctx.Cmd;
                     if (!dev || !cl || !rayGenMeta)
@@ -2892,7 +2901,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     dsDesc.transient = true;
                     dsDesc.debugName = "PathTracing.WF.RayGen.Set0";
                     auto ds = dev->CreateDescriptorSet(dsDesc);
-                    if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *rayGenMeta, commonArgs, ctx, false))
+                    if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *rayGenMeta, commonArgs, ctx, false, &primaryAlbedo))
                         return;
                     const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(rayGen);
                     if (!pipe.IsValid())

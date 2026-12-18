@@ -63,9 +63,24 @@ void AttachWrittenSlices(const WrittenSlices& slices, RenderServices::WorldPassT
 }
 } // namespace
 
+bool ReflectionsProvider::UsesPathTracingAlbedo(ViewDeclare& d)
+{
+    const auto& pt = d.Services.GetWorldPathTracingSettings(d.View.worldId);
+    if (!pt.Enabled || !pt.HybridGBufferPrimary || !pt.WavefrontSorting || !pt.Accumulate ||
+        !pt.Denoise || pt.SamplesPerPixel != 1 || pt.CheckerboardTracing ||
+        d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsSSSRActive() ||
+        ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive())
+        return false;
+    const auto color = d.ViewColor.IsValid() ? d.ViewColor : d.ViewResolve;
+    if (!color.IsValid() || d.Frame.Graph().ResourceDesc(color.Id).SampleCount != kSliceSampleCount)
+        return false;
+    const auto* planar = d.Services.GetFeature<PlanarReflectionFeature>();
+    return !planar || !planar->HasPlanes(d.View);
+}
+
 Rendering::MaterialKeyword ReflectionsProvider::WorldPassKeyword(ViewDeclare& d)
 {
-    const bool needsGbuffer =
+    const bool needsGbuffer = UsesPathTracingAlbedo(d) ||
         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsSSSRActive() ||
         ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive();
     if (!needsGbuffer)
@@ -113,7 +128,8 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     const bool planarActive = planar && planar->HasPlanes(d.View);
     const bool nextGenActive = ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive();
     const bool reflectionConsumer = settings.IsSSSRActive() || planarActive;
-    if (!reflectionConsumer && !nextGenActive && !normalTarget.IsValid())
+    const bool pathAlbedo = UsesPathTracingAlbedo(d);
+    if (!reflectionConsumer && !nextGenActive && !pathAlbedo && !normalTarget.IsValid())
         return Rendering::MaterialKeyword::None;
 
     // A consumer-owned normal target wins over the blueprint's: the SSR node,
@@ -239,7 +255,10 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
                        ? Rendering::RenderGraph::RGStoreOp::Store
                        : Rendering::RenderGraph::RGStoreOp::DontCare;
         al.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 0.0f);
-        targets.AddExtraColor(kSpecularWeightAttachment, specularWeight, al, specularWeightResolve);
+        auto weightOps = al;
+        if (pathAlbedo)
+            weightOps.Store = Rendering::RenderGraph::RGStoreOp::Store;
+        targets.AddExtraColor(kSpecularWeightAttachment, specularWeight, weightOps, specularWeightResolve);
         targets.AddExtraColor(kSpecularRadianceAttachment, specularRadiance, al, specularRadianceResolve);
     }
 
@@ -256,8 +275,13 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
             specularRadiance = specularRadianceResolve;
         }
         d.PublishTexture(Names::View::NormalRoughnessWritten, normalRoughness);
-        d.PublishTexture(Names::View::SSRSpecularWeightWritten, specularWeight);
-        d.PublishTexture(Names::View::SSRSpecularRadianceWritten, specularRadiance);
+        if (pathAlbedo)
+            d.PublishTexture(Names::View::PathTracingAlbedoWritten, specularWeight);
+        else
+        {
+            d.PublishTexture(Names::View::SSRSpecularWeightWritten, specularWeight);
+            d.PublishTexture(Names::View::SSRSpecularRadianceWritten, specularRadiance);
+        }
     }
     return Rendering::MaterialKeyword::SSSRNormalRoughness;
 }

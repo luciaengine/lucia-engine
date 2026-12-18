@@ -9972,7 +9972,8 @@ struct SssrGateRig
         return true;
     }
 
-    void DeclareFrame(Rendering::IDevice* device, uint64_t frameIndex)
+    void DeclareFrame(Rendering::IDevice* device, uint64_t frameIndex,
+                      const Engine::Renderer::ResolvedPathTracingSettings* pt = nullptr)
     {
         // The deforming-motion producer differences against the last submitted
         // frame, which only a frame stream that outlives one frame counts: with
@@ -9988,6 +9989,8 @@ struct SssrGateRig
             Frame->ImportPersistentTexture("SssrGate.Depth", DepthTargetDesc(Samples));
 
         Services.BeginWorldDrawFrame();
+        if (pt)
+            Services.SetWorldPathTracingSettings(0u, *pt);
         if (Deforming != nullptr)
         {
             WorldSubmissionRecord rec{};
@@ -10380,6 +10383,39 @@ TEST(RenderPipelineDeclareTests, SssrMsaaWithholdsWorldMrtAndWrittenSignalAndNod
 
         rig.Finish(device);
     }
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingHybridPrimaryOwnsAlbedoOnlyWithoutScreenReflections)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No graphics device available";
+    SssrGateRig rig;
+    ASSERT_TRUE(rig.Init(device, 1));
+    rig.ExecuteFrame(device);
+    Engine::Renderer::ResolvedPathTracingSettings pt{};
+    pt.Enabled = true;
+    rig.SetReflectionsActive(false);
+    rig.DeclareFrame(device, 1, &pt);
+    const auto albedo = rig.Tex("View.PathTracingAlbedo.Written");
+    EXPECT_TRUE(albedo.IsValid());
+    if (albedo.IsValid())
+        EXPECT_TRUE(rig.Attached(albedo));
+    EXPECT_TRUE(rig.Tex("View.NormalRoughness.Written").IsValid());
+    EXPECT_FALSE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    rig.SetReflectionsActive(true);
+    rig.DeclareFrame(device, 2, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    EXPECT_TRUE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    rig.SetReflectionsActive(false);
+    pt.HybridGBufferPrimary = false;
+    rig.DeclareFrame(device, 3, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    rig.Finish(device);
 }
 
 // Single-sample control for the gate above: the provider attaches both slices

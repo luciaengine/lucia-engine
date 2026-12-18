@@ -131,7 +131,8 @@ class PathTracingService
         Rendering::RenderGraph::RGTexture* outReactiveMask = nullptr,
         Pipeline::PipelineBufferBindingRG heightFogParams = {},
         Rendering::RenderGraph::RGTexture skyBackdrop = {},
-        const PathTracingOutdoorDesc* outdoorDesc = nullptr);
+        const PathTracingOutdoorDesc* outdoorDesc = nullptr,
+        Rendering::RenderGraph::RGTexture primaryAlbedo = {});
 
   private:
     struct RetiredInstanceBuffer

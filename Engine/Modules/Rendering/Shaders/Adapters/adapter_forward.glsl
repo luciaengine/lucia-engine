@@ -1622,5 +1622,20 @@ void main()
 
     // finalColor is absolute scene-linear radiance; scene colour stores it at P.
     oColor = vec4(finalColor * GE_PreExposure(), alpha);
+#ifdef GE_SSSR_NORMAL_ROUGHNESS
+    // Negative alpha distinguishes a matte receiver from clear pixels and
+    // reflection directions. All other surfaces need the full ray material.
+    if (ge_mipBiasParams.z > 0.5)
+    {
+        oSpecularWeight = vec4(0.0);
+    #if defined(LIGHTING_MODEL_STANDARD_PBR) && !defined(GE_TRANSMISSION_ENABLED) && !defined(GE_SCENECOLOR_GRAB) \
+        && !defined(GE_CLEARCOAT_ENABLED) && !defined(GE_SHEEN_ENABLED) && !defined(GE_FUZZ_ENABLED) \
+        && !defined(GE_SUBSURFACE_ENABLED) && !defined(GE_IRIDESCENCE_ENABLED) && !defined(GE_ANISOTROPY_ENABLED) \
+        && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) && !defined(ALPHA_TEST)
+        if (so.metallic <= 0.05 && all(lessThanEqual(so.emissive, vec3(0.0))))
+            oSpecularWeight = vec4(so.baseColor * (1.0 - so.metallic), -1.0);
+    #endif
+    }
+#endif
 #endif // GE_DEPTH_ONLY_FRAGMENT || GE_MOTION_VECTORS, GE_SURFACE_CAPTURE, the shading path
 }

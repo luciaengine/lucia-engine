@@ -2705,42 +2705,49 @@ bool PtUseLightReservoirs()
 #endif
 }
 
+// The history stores lighting divided by the surface tint. Allow small texture
+// differences on rough dielectrics and apply the current primary tint at resolve.
 // Keep primary visibility current. Only defer secondary work on mature matte
 // surfaces. Rotate 8x4 workgroups across eight phases for coherent tracing.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
-bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
         (((uint(p.x) >> 3u) & 3u) | (uint(p.y) & 4u)) == ((uTraceCfg.z * 5u) & 7u))
         return false;
-    if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
-        hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
-        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0)
-        return false;
-
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
     vec2 prevUv;
-    if (!ComputePrevUv(uv, hit.PrevHitPos, prevUv))
+    if (!ComputePrevUv(uv, previousHit, prevUv))
         return false;
     vec2 prevPixel = prevUv * vec2(uDims.xy);
     if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
-        distance(prevPixel, vec2(p) + 0.5) > 24.0)
+        distance(prevPixel, vec2(p) + 0.5) > 48.0)
         return false;
     uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
     vec4 surface = ge_ptPrevGuide[q * 3u];
-    float depth = length(hit.PrevHitPos - uPrevCameraPos.xyz);
-    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.995 ||
+    float depth = length(previousHit - uPrevCameraPos.xyz);
+    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.96 ||
         abs(surface.w - depth) > 0.01 * depth ||
-        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.03 ||
-        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.03)
+        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.20 ||
+        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.09)
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
     // Force a refresh within eight frames, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 4.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+    return min(d.z, s.z) >= 3.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
            ge_ptPrevReservoirs[q].Meta.z < 7.0;
+}
+
+bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+{
+    if (roughness < 0.58 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
+        hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
+        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0)
+        return false;
+
+    return PtReuseMatteHistory(p, hit.PrevHitPos, normal, diffuse, specular, roughness);
 }
 
 void PtBoxClampMotionHistory(

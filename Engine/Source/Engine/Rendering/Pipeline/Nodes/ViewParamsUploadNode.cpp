@@ -4,6 +4,7 @@
 #include "Engine/Rendering/CameraUtils.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
+#include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -113,6 +114,7 @@ void ViewParamsUploadNode::DeclareForView(ViewDeclare& d)
     ViewParamsUBO ubo{};
     if (!Build(d.Frame, d.Services, d.View.id, d.RenderWidth, d.RenderHeight, d.OutputWidth, post, ubo))
         return;
+    ubo.ge_mipBiasParams[2] = ReflectionsProvider::UsesPathTracingAlbedo(d) ? 1.0f : 0.0f;
     ubo.ge_skyLight[0] = DecideViewSkyLightShare(d.Services, d.View.id);
     auto alloc = d.Frame.AllocUpload<ViewParamsUBO>();
     if (!alloc.Valid())

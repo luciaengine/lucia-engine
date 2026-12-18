@@ -14,6 +14,8 @@ layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 #include "Includes/path_trace_caustics.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
+layout(set = 0, binding = 36) uniform sampler2D uPrimaryAlbedo;
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -146,7 +148,42 @@ void main()
                 }
             }
 
-            if (!traceThisPixel && !skipPrimaryRayForSky && hasNormalRoughness && dC > 1e-6)
+            // A stable rough dielectric can reuse lighting without first tracing
+            // the same surface. Keep fresh visibility at depth edges and on the
+            // rotating refresh phase. Reconstruct the raster sample at its center.
+            if (traceThisPixel && uFlags.w == 1u && hasNormalRoughness && !useCheckerboard &&
+                all(equal(uDims.xy, uPrevDims.zw)) && dC > 1e-6 && maxD - minD < 0.01 * dC &&
+                (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && !PtSubmerged())
+            {
+                vec4 base = textureLod(uPrimaryAlbedo, centerUv, 0.0);
+                vec4 nr = textureLod(uNormalRoughness, centerUv, 0.0);
+                if (base.a < -0.5 && nr.b >= 0.58)
+                {
+                    vec4 viewHit = uInvProj * vec4(centerUv.x * 2.0 - 1.0, 1.0 - centerUv.y * 2.0, dC, 1.0);
+                    if (abs(viewHit.w) > 1e-6)
+                    {
+                        vec3 world = (uInvView * vec4(viewHit.xyz / viewHit.w, 1.0)).xyz;
+                        vec3 normal = normalize(mat3(uInvView) * PtOctDecode(nr.rg));
+                        vec3 diffuse = max(base.rgb, vec3(0.04));
+                        vec3 specular = mix(vec3(0.04), vec3(1.0), 0.35);
+                        if (PtReuseMatteHistory(p, world, normal, diffuse, specular, nr.b))
+                        {
+                            gHitPos = world;
+                            gPrevHitPos = world;
+                            gNormal = normal;
+                            gDepth = length(world - uCameraPos.xyz);
+                            gSpecRough = nr.b;
+                            gDiffAlbedo = diffuse;
+                            gSpecAlbedo = specular;
+                            stateFlags &= ~kWfStateTracePixel;
+                            traceThisPixel = false;
+                            skipPrimaryViaGBuffer = true;
+                        }
+                    }
+                }
+            }
+
+            if (!traceThisPixel && !skipPrimaryViaGBuffer && !skipPrimaryRayForSky && hasNormalRoughness && dC > 1e-6)
             {
                 vec4 nr = textureLod(uNormalRoughness, centerUv, 0.0);
                 if ((uFlags.z & 128u) == 0u || nr.b > 0.25)
