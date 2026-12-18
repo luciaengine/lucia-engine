@@ -64,9 +64,7 @@ void main()
     vMid.xyz  /= vMid.w;
     vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
     vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
-    // gDepth is measured from the camera, not the near plane. Rebuilding
-    // from a pixel-center ray also mistook subpixel jitter for object motion.
-    vec3 gHitPos = (inBounds && gDepth > 0.0) ? WfPrimaryHit(st) : vec3(0.0);
+    vec3 gHitPos = (gDepth > 0.0) ? (ro + rd * gDepth) : vec3(0.0);
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
     GE_PTGiReservoir outGiReservoir;
@@ -384,7 +382,10 @@ void main()
             float totalSpecW = 0.0;
 
             float expectedPrevSurfDepth = length(gPrevHitPos - uPrevCameraPos.xyz);
-            bool surfaceMovedSelf = length(gPrevHitPos - gHitPos) > 1e-4;
+            // Match the exact jittered primary sample for reflection motion.
+            // Keep the diffuse cache on its existing pixel-center grid.
+            vec3 primaryHit = WfPrimaryHit(st);
+            bool surfaceMovedSelf = length(gPrevHitPos - primaryHit) > 1e-4;
 
             vec2 prevUv;
             if (ComputePrevUv(curFullUv, gPrevHitPos, prevUv))
@@ -487,13 +488,13 @@ void main()
             float parallaxW = (!surfaceMovedSelf && gBounce1Dist > 0.0)
                 ? clamp((1.0 - gSpecRough) * (1.0 - gSpecRough), 0.0, 1.0)
                 : 0.0;
-            vec3 virtualPos = uCameraPos.xyz + normalize(gHitPos - uCameraPos.xyz) * (gDepth + max(0.0, gBounce1Dist));
+            vec3 virtualPos = uCameraPos.xyz + normalize(primaryHit - uCameraPos.xyz) * (gDepth + max(0.0, gBounce1Dist));
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
             if (parallaxW > 0.05)
             {
-                vec4 vClip = PtPreviousReflection(specReprojPos, gHitPos, gBounce1Dist, gSpecRough);
+                vec4 vClip = PtPreviousReflection(specReprojPos, primaryHit, gBounce1Dist, gSpecRough);
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
@@ -616,7 +617,7 @@ void main()
                                             hasBoxStats, boxMeanDLum, boxMeanSLum);
                 }
 
-                vec3 curV = normalize(uCameraPos.xyz - gHitPos);
+                vec3 curV = normalize(uCameraPos.xyz - primaryHit);
                 vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
                 float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
                 float baseMaxSpecHist = mix(16.0, 24.0, smoothstep(0.05, 0.35, gSpecRough));
