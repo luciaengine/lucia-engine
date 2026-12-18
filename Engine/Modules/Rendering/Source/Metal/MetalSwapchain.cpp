@@ -43,7 +43,8 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
         m_PresentQueue = NS::TransferPtr(device.GetMTLDevice()->newCommandQueue());
         m_PresentEvent = NS::TransferPtr(device.GetMTLDevice()->newEvent());
         if (m_PresentQueue && m_PresentEvent)
-            m_AcquireGroup = dispatch_group_create();
+            m_PresentWorker = dispatch_queue_create("Lucia.Metal.Present",
+                dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     }
 #endif
     m_Layer->setDrawableSize(CGSize{static_cast<double>(width), static_cast<double>(height)});
@@ -79,11 +80,11 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
 
 void MetalSwapchain::Shutdown(MetalDevice& device)
 {
-    DiscardPrefetch();
-    if (m_AcquireGroup != nullptr)
+    m_CopyPending = false;
+    if (m_PresentWorker != nullptr)
     {
-        dispatch_release(m_AcquireGroup);
-        m_AcquireGroup = nullptr;
+        dispatch_release(m_PresentWorker);
+        m_PresentWorker = nullptr;
     }
     if (m_CurrentDrawable != nullptr)
     {
@@ -136,7 +137,7 @@ void MetalSwapchain::SetScRGBOutput(MetalDevice& device, bool enabled)
     {
         return;
     }
-    DiscardPrefetch();
+    m_CopyPending = false;
     m_Format = format;
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
     MetalLayerBridge::SetLayerExtendedDynamicRange(m_Layer, enabled);
@@ -163,7 +164,7 @@ bool MetalSwapchain::Resize(MetalDevice& device, uint32_t width, uint32_t height
     }
     // In-flight command buffers reference the current-size drawable textures;
     // reallocating them under those CBs faults the GPU. Drain first.
-    DiscardPrefetch();
+    m_CopyPending = false;
     device.WaitForIdle();
     m_Width = width;
     m_Height = height;
@@ -193,7 +194,7 @@ void MetalSwapchain::SyncDrawableSizeToLayerBounds(MetalDevice* device)
     }
     Logger::Log::Info("MetalSwapchain: drawable {}x{} out of date vs layer bounds {}x{}; resizing",
                       m_Width, m_Height, boundsWidth, boundsHeight);
-    DiscardPrefetch();
+    m_CopyPending = false;
     // In-flight command buffers from the other frames still bind the old-size
     // drawable textures; reallocating the slots under them faults the GPU
     // (seen as a page-fault storm when uncapped). Drain before resizing.
@@ -204,42 +205,6 @@ void MetalSwapchain::SyncDrawableSizeToLayerBounds(MetalDevice* device)
     m_Width = boundsWidth;
     m_Height = boundsHeight;
     m_Layer->setDrawableSize(CGSize{static_cast<double>(boundsWidth), static_cast<double>(boundsHeight)});
-}
-
-void MetalSwapchain::PrefetchDrawable()
-{
-    if (m_AcquireGroup == nullptr || m_AcquirePending)
-        return;
-
-    // The layer can block while the render thread records the frame.
-    m_AcquirePending = true;
-    dispatch_group_async_f(m_AcquireGroup, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), this,
-                           [](void* context) {
-                               auto& swapchain = *static_cast<MetalSwapchain*>(context);
-                               const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-                               if (auto* drawable = swapchain.m_Layer->nextDrawable())
-                               {
-                                   drawable->retain();
-                                   swapchain.m_PrefetchedDrawable = drawable;
-                               }
-                           });
-}
-
-CA::MetalDrawable* MetalSwapchain::FinishPrefetch()
-{
-    if (!m_AcquirePending)
-        return nullptr;
-    dispatch_group_wait(m_AcquireGroup, DISPATCH_TIME_FOREVER);
-    m_AcquirePending = false;
-    auto* drawable = m_PrefetchedDrawable;
-    m_PrefetchedDrawable = nullptr;
-    return drawable;
-}
-
-void MetalSwapchain::DiscardPrefetch()
-{
-    if (auto* drawable = FinishPrefetch())
-        drawable->release();
 }
 
 bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
@@ -284,7 +249,7 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
         if (!existing || !existing->texture)
             return false;
         texture = existing->texture;
-        PrefetchDrawable();
+        m_CopyPending = true;
     }
     else
     {
@@ -330,8 +295,6 @@ bool MetalSwapchain::Present(MTL::CommandBuffer* commandBuffer)
 
 CA::MetalDrawable* MetalSwapchain::TakeDrawableForPresent()
 {
-    if (m_AcquirePending)
-        return FinishPrefetch();
     CA::MetalDrawable* drawable = m_CurrentDrawable;
     m_CurrentDrawable = nullptr;
     return drawable;

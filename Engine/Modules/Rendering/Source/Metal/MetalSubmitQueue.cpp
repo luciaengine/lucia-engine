@@ -269,8 +269,27 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
             // The FIFO orders this signal after the scene, even behind deferred waits.
             Metal4Queue->signalEvent(submit.PresentReady, submit.PresentValue);
             auto* copy = submit.Buffers.front()->Buffer;
-            copy->commit();
-            copy->release();
+            // The serial worker preserves presentation order. The tracked copy
+            // still retires the frame slot and semaphore, including on occlusion.
+            auto layer = submit.PresentLayer;
+            auto source = submit.PresentSource;
+            dispatch_async(submit.PresentWorker, ^{
+                const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+                auto* drawable = layer->nextDrawable();
+                auto* target = drawable ? drawable->texture() : nullptr;
+                if (target && source->width() == target->width() && source->height() == target->height() &&
+                    source->pixelFormat() == target->pixelFormat())
+                {
+                    if (auto* blit = copy->blitCommandEncoder())
+                    {
+                        blit->copyFromTexture(source.get(), target);
+                        blit->endEncoding();
+                        copy->presentDrawable(drawable);
+                    }
+                }
+                copy->commit();
+                copy->release();
+            });
             submit.Buffers.clear();
             return;
         }

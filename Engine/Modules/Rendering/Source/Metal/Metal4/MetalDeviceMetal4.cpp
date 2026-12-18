@@ -195,46 +195,27 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
     static NS::String* const kPresentLabel = NS::String::string("GE Present", NS::UTF8StringEncoding)->retain();
     MetalSubmitQueue::Submit submit;
     submit.AdvancesTimeline = false;
-    const auto start = std::chrono::steady_clock::now();
-    auto* drawable = swapchain.TakeDrawableForPresent();
     if (swapchain.UsesPresentCopy())
     {
-        const auto elapsed = std::chrono::steady_clock::now() - start;
-        {
-            std::lock_guard lock(m_FrameTimingMutex);
-            m_LastFrameSync.acquireMs += std::chrono::duration<double, std::milli>(elapsed).count();
-        }
+        swapchain.m_CopyPending = false;
         MTL::Texture* source = nullptr;
         {
             std::lock_guard lock(m_ResourceMutex);
             const auto* slot = GetMetalTexture(swapchain.GetSlotTexture(swapchain.GetCurrentSlot()));
             source = slot ? slot->texture : nullptr;
         }
-        if (!drawable || !source || source->width() != drawable->texture()->width() ||
-            source->height() != drawable->texture()->height() || source->pixelFormat() != drawable->texture()->pixelFormat())
+        auto* copy = source ? swapchain.m_PresentQueue->commandBuffer() : nullptr;
+        if (!copy)
         {
-            if (drawable)
-                drawable->release();
             FinalizeFrameMetal4();
             return;
         }
-
-        auto* copy = swapchain.m_PresentQueue->commandBuffer();
         auto* ready = swapchain.m_PresentEvent.get();
-        if (copy)
-            copy->encodeWait(ready, ++swapchain.m_PresentValue);
-        auto* blit = copy ? copy->blitCommandEncoder() : nullptr;
-        if (!blit)
-        {
-            drawable->release();
-            FinalizeFrameMetal4();
-            return;
-        }
         copy->setLabel(kPresentLabel);
-        blit->copyFromTexture(source, drawable->texture());
-        blit->endEncoding();
-        copy->presentDrawable(drawable);
-        drawable->release();
+        copy->encodeWait(ready, ++swapchain.m_PresentValue);
+        submit.PresentWorker = swapchain.m_PresentWorker;
+        submit.PresentLayer = NS::RetainPtr(swapchain.m_Layer);
+        submit.PresentSource = NS::RetainPtr(source);
         submit.PresentReady = ready;
         submit.PresentValue = swapchain.m_PresentValue;
         submit.Buffers.push_back(TrackFrameCommandBuffer(copy, m_FrameSemaphore));
@@ -246,7 +227,7 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
             submit.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, m_FrameSemaphore));
         else
             dispatch_semaphore_signal(m_FrameSemaphore);
-        submit.DrawablePresent = drawable;
+        submit.DrawablePresent = swapchain.TakeDrawableForPresent();
     }
     m_GraphicsSubmitQueue.Enqueue(std::move(submit));
 
