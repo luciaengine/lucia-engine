@@ -9,6 +9,7 @@
 #include "TerrainECS/Planet/PlanetChart.h"
 #include "TerrainECS/Planet/PlanetPageRequester.h"
 #include "TerrainECS/TerrainSurface/TerrainSurfacePages.h"
+#include "TerrainECS/TerrainPage/TerrainPagePrediction.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
 #include "CBTTerrain/CBTSphereFaceMap.h"
 #include "CBTTerrain/HeightChangeCells.h"
@@ -20,6 +21,7 @@
 #include "Types/Types.h"
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,6 +62,7 @@ struct HeightPageProfile
     uint32 CpuSyncFetchPages = 0;
     uint32 TableMidBlocks = 0;
     uint32 TableLeafBlocks = 0;
+    bool PredictiveStreaming = false; ///< warm one page along single-view movement when the CPU budget has room
 };
 
 /// Desktop: 512 slots (33 MiB); a page table is one dense tier while it fits 2^21 words (8 MiB a
@@ -439,6 +442,8 @@ private:
         std::string Label;        ///< how the log lines name it: the entity's name, or its render index
         PageRequestTerrain Shape; ///< the placement its requester is configured with
         PageRequester Requester;
+        std::optional<Mathematics::WorldPosition> PredictionEye;
+        TerrainPagePrediction Prediction;
         PageTable Table;
         std::shared_ptr<const PageStreaming::HeightPageLayer> Overlay;
         uint64 OverlayVersion = 0;
@@ -519,6 +524,7 @@ private:
     static void ApplyPlanetLayers(const PagedPlanet& planet, const PageStreaming::PageAddress& address,
                                   std::span<float32> heights);
     void AppendPlanetTable(const PagedPlanet& planet, PageStreamCounts& out) const;
+    void WarmPredictedPage(float32 deltaSeconds, bool teleport);
     void RequestCpuWindows(PagedTerrain& terrain, std::span<const Mathematics::WorldPosition> cameras);
     void AppendPointWindows(PagedTerrain& terrain, std::span<const Mathematics::WorldPosition> cameras);
     std::size_t AppendSourceWindowPages(const PagedTerrain& terrain, uint32 source, float32 radius);

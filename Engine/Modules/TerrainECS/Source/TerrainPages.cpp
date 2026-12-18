@@ -404,6 +404,7 @@ void TerrainPages::Configure(PagedTerrain& terrain, const PagedTerrainRequest& r
     terrain.Identity = request.SourceIdentity;
     terrain.Label = request.Name.empty() ? std::format("terrain {}", request.Terrain) : std::string(request.Name);
     terrain.Shape = request.Shape;
+    terrain.Prediction.Reset();
     terrain.Shape.CacheSlots = m_SlotCount;
     terrain.Requester.Configure(terrain.Shape, PageRequestArea::Disc);
     const PageRequestTerrain& shape = terrain.Shape;
@@ -475,6 +476,7 @@ void TerrainPages::Request(const PagedTerrainRequest& request, std::span<const M
         // requester asks for the pages under the cameras at the new placement, and every bisector's
         // world corners move with it.
         terrain.Shape = request.Shape;
+        terrain.Prediction.Reset();
         terrain.Shape.CacheSlots = m_SlotCount;
         terrain.Requester.Configure(terrain.Shape, PageRequestArea::Disc);
         AddWholeTerrainDirty(request.Terrain, terrain);
@@ -499,6 +501,12 @@ void TerrainPages::Request(const PagedTerrainRequest& request, std::span<const M
     terrain.OriginY = request.OriginY;
     terrain.HeightScale = request.HeightScale;
     RequestCpuWindows(terrain, cameras);
+    if (m_Profile.PredictiveStreaming)
+    {
+        terrain.PredictionEye.reset();
+        if (terrain.GpuPages && cameras.size() == 1)
+            terrain.PredictionEye = cameras.front();
+    }
     m_Wants.clear();
     if (terrain.GpuPages)
     {
@@ -1191,6 +1199,27 @@ void LogPageResidencyChange(std::string_view label, std::string_view stream, con
     logged = std::move(line);
 }
 
+void TerrainPages::WarmPredictedPage(float32 deltaSeconds, bool teleport)
+{
+    bool warmed = false;
+    for (auto& [key, terrain] : m_Terrains)
+    {
+        const auto prediction = terrain.Prediction.Advance(terrain.PredictionEye, deltaSeconds, teleport);
+        terrain.PredictionEye.reset();
+        if (warmed || !prediction)
+            continue;
+
+        m_WindowPages.clear();
+        AppendWindowPages(terrain.Shape, terrain.Table.Levels().front(), *prediction, m_WindowPages);
+        for (const auto& address : m_WindowPages)
+            if (m_Residency.WarmCpuPage(terrain.Stream, address))
+            {
+                warmed = true;
+                break;
+            }
+    }
+}
+
 void TerrainPages::Update(uint64 frameIndex, float32 deltaSeconds, bool teleport, uint32 framesInFlight)
 {
     m_Uploads.clear();
@@ -1244,6 +1273,8 @@ void TerrainPages::Update(uint64 frameIndex, float32 deltaSeconds, bool teleport
     {
         GE_CPU_PROFILE_SCOPE("Terrain.HeightPages.Residency");
         m_Residency.Update(frameIndex, deltaSeconds, teleport);
+        if (m_Profile.PredictiveStreaming)
+            WarmPredictedPage(deltaSeconds, teleport);
     }
     m_ReaderWindowCenters.clear(); // a reader still waiting asks again
     for (auto& [key, terrain] : m_Terrains)
