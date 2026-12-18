@@ -875,17 +875,22 @@ vec4 SampleMatSlot(uint row, uint slot, vec2 uv0, vec4 fallback)
 #endif
 }
 
+mat3 PtInstanceNormalMatrix(uint index)
+{
+    return mat3(ge_ptInstances[index].normalMatrixCol0.xyz, ge_ptInstances[index].normalMatrixCol1.xyz,
+                ge_ptInstances[index].normalMatrixCol2.xyz);
+}
+
 bool TestAlphaCutoutCandidate(rayQueryEXT rq)
 {
     uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
     uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
 
-    GE_PTInstance inst = ge_ptInstances[instIdx];
-    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex);
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, ge_ptInstances[instIdx].materialIndex);
     float cutoff = clamp(ge_ptMaterials[row].uParams[4].y, 0.01, 0.99);
 
-    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
+    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
     bool hasUV = (mesh.UV0OffsetBytes != kNoAttrOffset) && (mesh.UV0OffsetBytes + 8u <= mesh.VertexStrideBytes);
     float alpha = ge_ptMaterials[row].uParams[0].a;
     if (hasUV && uExtraCounts.y != 0u && ge_ptMaterials[row].TextureIndices[0] != 0u)
@@ -1084,9 +1089,8 @@ bool RunSubsurfaceWalk(vec3 entryPos, vec3 entryGeomN, vec3 inNormal, vec3 sssCo
             float hitDist = rayQueryGetIntersectionTEXT(wrq, true);
             uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(wrq, true));
             uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(wrq, true));
-            GE_PTInstance inst = ge_ptInstances[instIdx];
-            GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
-            mat3 nMat = mat3(inst.normalMatrixCol0.xyz, inst.normalMatrixCol1.xyz, inst.normalMatrixCol2.xyz);
+            GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
+            mat3 nMat = PtInstanceNormalMatrix(instIdx);
             uint v0 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 0u);
             uint v1 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 1u);
             uint v2 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 2u);
@@ -1368,9 +1372,8 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
 
-    GE_PTInstance inst = ge_ptInstances[instIdx];
-    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
-    mat3 normalMat = mat3(inst.normalMatrixCol0.xyz, inst.normalMatrixCol1.xyz, inst.normalMatrixCol2.xyz);
+    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
+    mat3 normalMat = PtInstanceNormalMatrix(instIdx);
 
     uint i0 = FetchIndex(mesh, primIdx * 3u + 0u);
     uint i1 = FetchIndex(mesh, primIdx * 3u + 1u);
@@ -1435,22 +1438,24 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
             pPrevLocal = pp0 * b0 + pp1 * bary.x + pp2 * bary.y;
         }
     }
-    bool hasPrevXform = (inst.sectorPacked0 == 0u && inst.sectorPacked1 == 0u &&
-                         dot(inst.prevTransform[0].xyz, inst.prevTransform[0].xyz) > 1e-8);
+    mat4 prevTransform = ge_ptInstances[instIdx].prevTransform;
+    bool hasPrevXform = (ge_ptInstances[instIdx].sectorPacked0 == 0u && ge_ptInstances[instIdx].sectorPacked1 == 0u &&
+                         dot(prevTransform[0].xyz, prevTransform[0].xyz) > 1e-8);
     if (skinnedRow != 0xFFFFFFFFu)
     {
-        hs.PrevHitPos = hasPrevXform ? (inst.prevTransform * vec4(pPrevLocal, 1.0)).xyz
-                                     : (inst.transform * vec4(pPrevLocal, 1.0)).xyz;
+        hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pPrevLocal, 1.0)).xyz
+                                     : (ge_ptInstances[instIdx].transform * vec4(pPrevLocal, 1.0)).xyz;
     }
     else
     {
-        hs.PrevHitPos = hasPrevXform ? (inst.prevTransform * vec4(pLocal, 1.0)).xyz
+        hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pLocal, 1.0)).xyz
                                      : hs.HitPos;
     }
     hs.V = -rd;
 
-    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex);
-    uint matFlags = (inst.materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[inst.materialIndex] : 0u;
+    uint materialIndex = ge_ptInstances[instIdx].materialIndex;
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
+    uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
 
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
@@ -1469,8 +1474,8 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
         float det = dUV1.x * dUV2.y - dUV1.y * dUV2.x;
         if (abs(det) > 1e-8)
         {
-            vec3 e1W = mat3(inst.transform) * (p1 - p0);
-            vec3 e2W = mat3(inst.transform) * (p2 - p0);
+            vec3 e1W = mat3(ge_ptInstances[instIdx].transform) * (p1 - p0);
+            vec3 e2W = mat3(ge_ptInstances[instIdx].transform) * (p2 - p0);
             float invDet = 1.0 / det;
             vec3 T = (e1W * dUV2.y - e2W * dUV1.y) * invDet;
             vec3 B = (e2W * dUV1.x - e1W * dUV2.x) * invDet;

@@ -41,13 +41,6 @@ struct GE_PTWfState
     vec4 CacheStart;      // xyz = b1CacheStartSum, w = 0
 };
 
-// Keep the exact jittered sample position across bounces without expanding
-// the per-pixel state. Bounce kernels accumulate into the RGB lanes only.
-vec3 WfPrimaryHit(GE_PTWfState state)
-{
-    return vec3(state.SampleSpec.w, state.FrameDiff.w, state.FrameSpec.w);
-}
-
 struct GE_PTWfRay
 {
     vec4 OrigAndTMin;      // xyz = ro, w = tMin
@@ -73,6 +66,13 @@ layout(std430, set = 0, binding = 33) buffer PTWfStateBuffer
 {
     GE_PTWfState ge_wfState[];
 };
+
+// Keep the exact jittered sample position across bounces without expanding
+// the per-pixel ge_wfState[pixel]. Bounce kernels accumulate into the RGB lanes only.
+vec3 WfPrimaryHit(uint pixel)
+{
+    return vec3(ge_wfState[pixel].SampleSpec.w, ge_wfState[pixel].FrameDiff.w, ge_wfState[pixel].FrameSpec.w);
+}
 
 layout(std430, set = 0, binding = 34) buffer PTWfRayPoolBuffer
 {

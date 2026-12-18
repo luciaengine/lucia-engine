@@ -36,7 +36,6 @@ void main()
     vec3 gSpecAlbedo = cg2.xyz;
     float gSpecRough = cg2.w;
 
-    GE_PTWfState st;
     vec3 frameDiff = vec3(0.0);
     vec3 frameSpec = vec3(0.0);
     vec3 gPrevHitPos = vec3(0.0);
@@ -44,18 +43,21 @@ void main()
     uint stateFlags = 0u;
     if (inBounds)
     {
-        st = ge_wfState[pxIdx];
-        frameDiff = st.FrameDiff.rgb;
-        frameSpec = st.FrameSpec.rgb;
-        gPrevHitPos = st.PrevHitAndFlags.xyz;
-        gBounce1Dist = st.SampleDiff.w;
-        stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
+        vec4 prevHitAndFlags = ge_wfState[pxIdx].PrevHitAndFlags;
+        gPrevHitPos = prevHitAndFlags.xyz;
+        stateFlags = floatBitsToUint(prevHitAndFlags.w);
+        if ((stateFlags & kWfStateTracePixel) != 0u || (uFlags.z & 16u) != 0u)
+        {
+            frameDiff = ge_wfState[pxIdx].FrameDiff.rgb;
+            frameSpec = ge_wfState[pxIdx].FrameSpec.rgb;
+            gBounce1Dist = ge_wfState[pxIdx].SampleDiff.w;
+        }
         // Stationary accumulation must not remodulate history with jittered receiver colors.
         if (uFlags.w == 1u && (stateFlags & kWfStateIsGlass) != 0u && spp == 1u && (uFlags.z & 16u) == 0u)
         {
             // A Fresnel reflection can replace the transmitted sample. Fill
             // just that guide from nearby transmitted rays on the same surface.
-            float packedTint = st.B1Norm.w;
+            float packedTint = ge_wfState[pxIdx].B1Norm.w;
             if (packedTint == 0.0)
             {
                 for (int i = 0; i < 4; ++i)
@@ -77,9 +79,9 @@ void main()
             if (packedTint != 0.0)
                 gSpecAlbedo = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
         }
-        else if (gSpecRough <= 0.045 && st.B1Norm.w != 0.0)
+        else if (gSpecRough <= 0.045 && ge_wfState[pxIdx].B1Norm.w != 0.0)
         {
-            vec3 tint = unpackUnorm4x8(floatBitsToUint(st.B1Norm.w)).rgb;
+            vec3 tint = unpackUnorm4x8(floatBitsToUint(ge_wfState[pxIdx].B1Norm.w)).rgb;
             gSpecAlbedo = max(vec3(0.04), gSpecAlbedo * max(tint, vec3(0.12)));
         }
     }
@@ -123,13 +125,17 @@ void main()
         bool spSpec = ((stateFlags & kWfStatePrimarySpSpec) != 0u);
         if (primaryOpaque && !spSpec && (b1Valid || b1Sky))
         {
-            vec3 gDir0 = b1Valid ? (st.B1Pos.xyz - gHitPos) : st.B1Pos.xyz;
+            vec3 gDir0 = ge_wfState[pxIdx].B1Pos.xyz;
+            if (b1Valid)
+                gDir0 -= gHitPos;
             float gDirLen = length(gDir0);
             if (gDirLen > 1e-4)
             {
                 gDir0 /= gDirLen;
-                float b0Pdf = (st.B0StartDiff.w > 1e-5) ? st.B0StartDiff.w : (max(1e-4, dot(gNormal, gDir0)) / kPi);
-                vec3 gLin = max(vec3(0.0), st.SampleDiff.rgb - st.B0StartDiff.rgb) / max(st.B0AfterTp.rgb, vec3(1e-4));
+                vec4 start = ge_wfState[pxIdx].B0StartDiff;
+                float b0Pdf = start.w > 1e-5 ? start.w : (max(1e-4, dot(gNormal, gDir0)) / kPi);
+                vec3 gLin = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb) /
+                            max(ge_wfState[pxIdx].B0AfterTp.rgb, vec3(1e-4));
                 PtRadCacheSplatGuide(gHitPos, gNormal, gDir0, gLin, b0Pdf);
             }
         }
@@ -142,21 +148,22 @@ void main()
         bool spSpec = ((stateFlags & kWfStatePrimarySpSpec) != 0u);
         if (traceThisPixel && primaryOpaque && !spSpec && !gIsGlass && b1Valid && gDepth > 0.0)
         {
-            vec3 b1Pos = st.B1Pos.xyz;
-            vec3 b1Norm = st.B1Norm.xyz;
+            vec3 b1Pos = ge_wfState[pxIdx].B1Pos.xyz;
+            vec3 b1Norm = ge_wfState[pxIdx].B1Norm.xyz;
             vec3 giDir0 = b1Pos - gHitPos;
             float giDist0 = length(giDir0);
             if (giDist0 > 0.004)
             {
                 giDir0 /= giDist0;
                 float cos0 = max(1e-4, dot(gNormal, giDir0));
-                vec3 dDelta = max(vec3(0.0), st.SampleDiff.rgb - st.B0StartDiff.rgb);
-                vec3 b0Tp = max(st.B0AfterTp.rgb, vec3(1e-4));
+                vec4 start = ge_wfState[pxIdx].B0StartDiff;
+                vec3 dDelta = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb);
+                vec3 b0Tp = max(ge_wfState[pxIdx].B0AfterTp.rgb, vec3(1e-4));
                 vec3 giLi0 = clamp(dDelta / b0Tp, vec3(0.0), vec3(max(1.0, uScalarParams.y)));
                 float cosPdf0 = cos0 / kPi;
-                float giPdf0 = (st.B0StartDiff.w > 1e-5) ? st.B0StartDiff.w : cosPdf0;
+                float giPdf0 = start.w > 1e-5 ? start.w : cosPdf0;
                 s0HasGiCandidate = true;
-                s0AfterTp = st.B0AfterTp.rgb * (giPdf0 / max(1e-4, cosPdf0));
+                s0AfterTp = ge_wfState[pxIdx].B0AfterTp.rgb * (giPdf0 / max(1e-4, cosPdf0));
                 s0DiffDelta = dDelta;
                 s0GiPos = b1Pos;
                 s0GiNorm = b1Norm;
@@ -417,7 +424,7 @@ void main()
             float expectedPrevSurfDepth = length(gPrevHitPos - uPrevCameraPos.xyz);
             // Match the exact jittered primary sample for reflection motion.
             // Keep the diffuse cache on its existing pixel-center grid.
-            vec3 primaryHit = WfPrimaryHit(st);
+            vec3 primaryHit = traceThisPixel || (uFlags.z & 16u) != 0u ? WfPrimaryHit(pxIdx) : gPrevHitPos;
             bool surfaceMovedSelf = length(gPrevHitPos - primaryHit) > 1e-4;
 
             vec2 prevUv;

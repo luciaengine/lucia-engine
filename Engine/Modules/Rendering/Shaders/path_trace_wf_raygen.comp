@@ -59,12 +59,11 @@ void main()
 
     if (s > 0u && inBounds)
     {
-        GE_PTWfState prevS = ge_wfState[pxIdx];
-        frameDiffAcc = prevS.FrameDiff.rgb;
-        frameSpecAcc = prevS.FrameSpec.rgb;
-        gHitPos = WfPrimaryHit(prevS);
-        gPrevHitPos = prevS.PrevHitAndFlags.xyz;
-        gBounce1Dist = prevS.SampleDiff.w;
+        frameDiffAcc = ge_wfState[pxIdx].FrameDiff.rgb;
+        frameSpecAcc = ge_wfState[pxIdx].FrameSpec.rgb;
+        gHitPos = WfPrimaryHit(pxIdx);
+        gPrevHitPos = ge_wfState[pxIdx].PrevHitAndFlags.xyz;
+        gBounce1Dist = ge_wfState[pxIdx].SampleDiff.w;
         vec4 pg0 = ge_ptGuide[pxIdx * 3u + 0u];
         vec4 pg1 = ge_ptGuide[pxIdx * 3u + 1u];
         vec4 pg2 = ge_ptGuide[pxIdx * 3u + 2u];
@@ -73,7 +72,7 @@ void main()
         gDiffAlbedo = pg1.xyz;
         gSpecAlbedo = pg2.xyz;
         gSpecRough = pg2.w;
-        uint pf = floatBitsToUint(prevS.PrevHitAndFlags.w);
+        uint pf = floatBitsToUint(ge_wfState[pxIdx].PrevHitAndFlags.w);
         stateFlags |= (pf & (kWfStateIsGlass | kWfStateGbufferProxy));
     }
 
@@ -484,22 +483,20 @@ void main()
     if (s + 1u == spp)
         ge_ptReservoirs[pxIdx] = outRes;
 
-    ge_wfState[pxIdx].SampleDiff = vec4(sampleDiff, gBounce1Dist);
-    ge_wfState[pxIdx].SampleSpec = vec4(sampleSpec, gHitPos.x);
-    ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
-    ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, gHitPos.z);
+    // Deferred matte pixels only need the reprojected position and flags.
     ge_wfState[pxIdx].PrevHitAndFlags = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
     if (!traceThisPixel && !useCheckerboard)
         return;
 
+    ge_wfState[pxIdx].SampleDiff = vec4(sampleDiff, gBounce1Dist);
+    ge_wfState[pxIdx].SampleSpec = vec4(sampleSpec, gHitPos.x);
+    ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
+    ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, gHitPos.z);
     ge_wfState[pxIdx].B0StartDiff = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
     ge_wfState[pxIdx].B0AfterTp = vec4(throughput, 0.0);
     ge_wfState[pxIdx].B1Pos = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
     ge_wfState[pxIdx].B1Norm = vec4(0.0, 1.0, 0.0, 0.0);
-    ge_wfState[pxIdx].CachePos = vec4(0.0);
-    ge_wfState[pxIdx].CacheNorm = vec4(0.0);
-    ge_wfState[pxIdx].CacheTp = vec4(1.0);
-    ge_wfState[pxIdx].CacheStart = vec4(0.0);
+    // The diffuse bounce initializes cache fields when it sets kWfStateHasB1Cache.
 
     if (needNextBounce)
     {
