@@ -1,0 +1,71 @@
+---
+title: Preview and validate scene placement
+description: Inspect mesh bounds, preview constraints and repeated assemblies, and apply a group of edits with one undo step.
+---
+
+Open a scene in Edit mode. Use `get_scene_hierarchy` to find entity handles. Call `lint_scene` to check enabled meshes and lights. The report lists candidate overlaps, unsupported bounds, and asset reference issues. It also reports missing bounds, truncation, and whether the asset registry was available.
+
+## Preview a repair
+
+Pass a `preview` request to `place_scene_objects`. Replace the handles with two roots in your scene. This example rests a box on a pinned table and keeps a doorway clear. Half extents are the distances from the pivot to the faces of the oriented box in meters, after scale. Use centered pivots and include every dependency in the object list.
+
+```json title="Place a box on a table"
+{
+  "action": "preview",
+  "objects": [
+    {"entityId": "10:1", "halfExtents": [0.25, 0.25, 0.25]},
+    {"entityId": "12:1", "halfExtents": [1.5, 0.5, 0.8], "pinned": true}
+  ],
+  "constraints": [{"object": "10:1", "relation": "on", "target": "12:1"}],
+  "exclusions": [{"id": "door", "min": [-1, 0, 3], "max": [1, 2, 4]}],
+  "camera": {"eye": [0, 3, -8], "target": [0, 1, 0]}
+}
+```
+
+With gizmos enabled, inspect the proposed boxes and offsets in Scene View. A preview keeps the live transforms intact. Each new preview replaces the previous one. Inspect `issues` before applying. A conflict blocks the whole proposal. To finish, send the returned `planId` and an `action` of `apply` or `discard`. Applying rechecks the input transforms. If they changed, preview again. Undo restores the whole operation. The resulting transforms are ordinary scene data. The constraints last only for the proposal.
+
+| Relation | Placement rule |
+|---|---|
+| `on` | Center on a target face, with an optional world-axis offset in `point`. The default face normal is +Y. |
+| `against` | Project onto a target support plane while preserving tangential position. The default normal is +Z. |
+| `ground` | Rest on a plane through `point` with the supplied normal, defaulting to the horizontal plane at zero. Set `sampleTerrain` to true and omit the plane to sample planar terrain instead. |
+| `facing` | Turn local +Z toward a target entity or a world point. |
+| `span` | Stretch local Z between `target` and `endTarget`. A gap shortens both ends. |
+| `clearance` | Separate the world-axis bounding boxes by at least the requested gap. |
+| `gearRatio` | Set the object's twist about a common world axis from its target's twist, a signed ratio, and a phase. |
+
+Gaps are nonnegative meters. Facing and gear ratio residuals are in radians. Other residuals are in meters. The solver checks the final pose and reports unresolved conflicts. A pinned object keeps its pose. A preview accepts at most 512 objects, 2048 constraints, 512 exclusion boxes and 64 terrain samples.
+
+## Set a gear pair's static pose
+
+Use `target` for the driving gear and `object` for the driven gear. Supply a finite, nonzero `ratio` and a nonzero world-space `axis`. The solver normalizes the axis. A negative ratio reverses the turn. Use `phaseRadians` to offset the driven gear from its zero twist. Phase defaults to zero.
+
+```json title="Set the driven gear's phase"
+{"relation": "gearRatio", "object": "10:1", "target": "12:1", "ratio": -2, "phaseRadians": 0.25, "axis": [0, 1, 0]}
+```
+
+The solver measures the driver's twist relative to the identity rotation in the range from −π inclusive to π exclusive. The driven twist equals the driver twist times the ratio plus the phase, wrapped to one turn. The solver preserves the driven gear's position, extents, and swing away from the axis. A perpendicular half-turn makes twist ambiguous and blocks the proposal. A pinned gear keeps its pose and reports any mismatch as the shortest angular distance.
+
+This is a static pose calculation. A fractional ratio uses the driver's principal angle each time you preview. The solver stores no turn count or runtime joint.
+
+## Repeat a subtree
+
+Use one unpinned root, an empty constraints array and an `assembly` object. The first copy starts at the specified world origin. Each subsequent copy follows the row and column steps. The prototype stays in place. The preview uses the supplied envelope for each whole subtree.
+
+```json title="Arrange six copies in two rows"
+{
+  "action": "preview",
+  "objects": [{"entityId": "10:1", "halfExtents": [0.5, 0.5, 0.5]}],
+  "constraints": [],
+  "assembly": {
+    "origin": [-3, 0.5, 3], "rows": 2, "columns": 3,
+    "columnStep": [2, 0, 0], "rowStep": [0, 0, 2]
+  }
+}
+```
+
+## Interpret framing and support
+
+The optional camera samples a 64 by 36 perspective view on the CPU. A projected count above zero with no visible samples indicates occlusion by another box. A zero projected count can also mean the object is too small to hit a sample. The preview uses just the submitted objects. Scene lint uses up to 8192 available world-axis mesh bounds. Neither check evaluates materials, detailed silhouettes or render layers.
+
+For scene lint, set `groundY` to the ground plane's height or disable `checkSupport` in scenes with varying terrain. Use `overlapTolerance` and `supportTolerance` to adjust the default 0.02 and 0.1 meter thresholds. Inspect findings before applying a repair. An intentional intersection or a hanging light can be valid.

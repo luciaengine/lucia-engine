@@ -26,6 +26,44 @@ struct EntityDuplicateResult
     std::vector<ECS::EntityHandle> NewRoots;
 };
 
+/// Owns the clones in a strict duplication until the caller records the undo command.
+class EntityDuplicateBatch
+{
+public:
+    explicit EntityDuplicateBatch(ECS::World& world) : m_World(world) {}
+    EntityDuplicateBatch(const EntityDuplicateBatch&) = delete;
+    EntityDuplicateBatch& operator=(const EntityDuplicateBatch&) = delete;
+
+    ~EntityDuplicateBatch()
+    {
+        if (m_Committed)
+            return;
+        for (auto it = m_Clones.rbegin(); it != m_Clones.rend(); ++it)
+            if (m_World.IsValid(*it))
+                m_World.DestroyEntityImmediate(*it);
+    }
+
+    ECS::EntityHandle Clone(ECS::EntityHandle source)
+    {
+        // Reserve the tracking slot before creating an entity.
+        m_Clones.emplace_back();
+        const auto clone = m_World.CloneEntity(source);
+        if (clone.IsValid())
+            m_Clones.back() = clone;
+        else
+            m_Clones.pop_back();
+        return clone;
+    }
+
+    const std::vector<ECS::EntityHandle>& Clones() const { return m_Clones; }
+    void Commit() { m_Committed = true; }
+
+private:
+    ECS::World& m_World;
+    std::vector<ECS::EntityHandle> m_Clones;
+    bool m_Committed = false;
+};
+
 inline Components::Name MakeDuplicateNameComponent(const std::string& text)
 {
     Components::Name n{};
@@ -78,7 +116,8 @@ inline std::string DuplicateNameStem(const std::string& name)
 }
 
 inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
-                                                         const std::vector<ECS::EntityHandle>& selected)
+                                                         const std::vector<ECS::EntityHandle>& selected,
+                                                         EntityDuplicateBatch* batch = nullptr)
 {
     EntityDuplicateResult result{};
     if (selected.empty())
@@ -89,7 +128,11 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
     for (ECS::EntityHandle h : selected)
     {
         if (!h.IsValid() || !world.IsValid(h))
+        {
+            if (batch)
+                return {};
             continue;
+        }
         roots.push_back(h);
     }
     if (roots.empty())
@@ -143,11 +186,13 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
         {
             auto [orig, newParent] = queue[idx++];
 
-            ECS::Entity entity(&world, orig);
-            ECS::Entity cloned = entity.Clone();
-            ECS::EntityHandle clonedH = cloned.GetHandle();
+            const ECS::EntityHandle clonedH = batch ? batch->Clone(orig) : world.CloneEntity(orig);
             if (!clonedH.IsValid())
+            {
+                if (batch)
+                    return {};
                 continue;
+            }
 
             if (idx == 1)
                 clonedRoot = clonedH;
@@ -160,6 +205,12 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
                 Components::Parent parentComp{};
                 parentComp.Entity = newParent;
                 world.AddComponentImmediate(clonedH, parentComp);
+                if (batch)
+                {
+                    const auto* actual = world.GetComponent<Components::Parent>(clonedH);
+                    if (!actual || actual->Entity != newParent)
+                        return {};
+                }
             }
 
             auto it = childMap.find(orig.Index);
@@ -175,7 +226,14 @@ inline EntityDuplicateResult DuplicateEntitySubtreeRoots(ECS::World& world,
             const auto* originalName = world.GetComponent<Components::Name>(root);
             const std::string baseName = originalName ? std::string(originalName->View()) : std::string{};
             const std::string copyName = MakeNumberedName(DuplicateNameStem(baseName), usedNames);
-            world.AddComponentImmediate(clonedRoot, MakeDuplicateNameComponent(copyName));
+            const auto name = MakeDuplicateNameComponent(copyName);
+            world.AddComponentImmediate(clonedRoot, name);
+            if (batch)
+            {
+                const auto* actual = world.GetComponent<Components::Name>(clonedRoot);
+                if (!actual || actual->View() != name.View())
+                    return {};
+            }
             result.NewRoots.push_back(clonedRoot);
         }
     }
