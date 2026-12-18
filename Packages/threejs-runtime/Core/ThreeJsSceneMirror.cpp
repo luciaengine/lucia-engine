@@ -591,7 +591,91 @@ void ThreeJsSceneMirror::PullUserEdits(std::vector<UserNodeOverride>& outOverrid
         m_OnRootComponentEdited(m_RootEntity);
 }
 
-void ThreeJsSceneMirror::SyncFromScene(std::vector<MirrorNodeDesc>&& nodes)
+void ThreeJsSceneMirror::InstanceBatch::Update(std::span<const uint8_t> bytes,
+                                             const Mathematics::BoundingBox& meshBounds)
+{
+    constexpr size_t kMatrixBytes = sizeof(SourceMatrix);
+    const size_t count = bytes.size() % kMatrixBytes == 0 ? bytes.size() / kMatrixBytes : 0;
+    const size_t previousCount = Source.size();
+    const bool meshBoundsChanged = MeshBounds.ToAABB() != meshBounds.ToAABB();
+    MeshBounds = meshBounds;
+    Source.resize(count);
+    Matrices.resize(count);
+    Ranges.resize((count + kMatricesPerRange - 1) / kMatricesPerRange);
+
+    bool boundsChanged = count != previousCount || meshBoundsChanged;
+    for (size_t first = 0; first < count; first += kMatricesPerRange)
+    {
+        auto& range = Ranges[first / kMatricesPerRange];
+        const size_t end = std::min(first + kMatricesPerRange, count);
+        const bool resized = end != std::min(first + kMatricesPerRange, previousCount);
+        const uint8_t* beginBytes = bytes.data() + first * kMatrixBytes;
+        const bool sourceChanged = end > previousCount ||
+            std::memcmp(Source.data() + first, beginBytes, (end - first) * kMatrixBytes) != 0;
+        if (!sourceChanged && !resized && !meshBoundsChanged)
+            continue;
+
+        if (sourceChanged)
+        {
+            for (size_t index = first; index < end; ++index)
+            {
+                const uint8_t* incoming = bytes.data() + index * kMatrixBytes;
+                auto& source = Source[index];
+                if (index < previousCount && std::memcmp(source.data(), incoming, kMatrixBytes) == 0)
+                    continue;
+
+                std::memcpy(source.data(), incoming, kMatrixBytes);
+                range.DirtyMatrices |= uint64_t{1} << (index - first);
+                if (source[3] != 0.0f || source[7] != 0.0f || source[11] != 0.0f || source[15] != 1.0f ||
+                    !std::ranges::all_of(source, [](float value) { return std::isfinite(value); }))
+                {
+                    Matrices[index].reset();
+                    continue;
+                }
+
+                auto& matrix = Matrices[index].emplace(
+                    Mathematics::Matrix4x4::FromColumnMajor(source.data()));
+                // S * M * S converts a local matrix to Lucia handedness.
+                matrix[0][2] = -matrix[0][2];
+                matrix[1][2] = -matrix[1][2];
+                matrix[2][0] = -matrix[2][0];
+                matrix[2][1] = -matrix[2][1];
+                matrix[2][3] = -matrix[2][3];
+                matrix[3][2] = -matrix[3][2];
+            }
+        }
+
+        range.Bounds = Mathematics::AABB::Empty();
+        for (size_t index = first; index < end; ++index)
+            if (const auto& matrix = Matrices[index])
+                range.Bounds.Expand(meshBounds.TransformToAABB(matrix->Data()));
+
+        if (meshBoundsChanged)
+            range.DirtyMatrices = ~uint64_t{0};
+        boundsChanged = true;
+    }
+
+    if (boundsChanged)
+    {
+        Bounds = Mathematics::AABB::Empty();
+        for (const auto& range : Ranges)
+            Bounds.Expand(range.Bounds);
+    }
+}
+
+bool ThreeJsSceneMirror::InstanceBatch::IsDirty(size_t index) const
+{
+    return (Ranges[index / kMatricesPerRange].DirtyMatrices & (uint64_t{1} << (index % kMatricesPerRange))) != 0;
+}
+
+void ThreeJsSceneMirror::InstanceBatch::ClearDirtyRanges()
+{
+    for (auto& range : Ranges)
+        range.DirtyMatrices = 0;
+}
+
+void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
+                                    ReadInstanceMatrices readInstanceMatrices)
 {
     if (!m_World)
         return;
@@ -676,7 +760,7 @@ void ThreeJsSceneMirror::SyncFromScene(std::vector<MirrorNodeDesc>&& nodes)
         ? Components::ComputeWorldPose(*m_World, m_RootEntity)
         : Components::WorldTransform{};
     // Pass 1: ensure entities exist and sync Transform / Name / LocalBounds / Camera / Visibility
-    for (MirrorNodeDesc& desc : nodes)
+    for (const MirrorNodeDesc& desc : nodes)
     {
         auto [it, inserted] = m_Nodes.try_emplace(desc.MirrorId);
         TrackedNode& tracked = it->second;
@@ -762,6 +846,15 @@ void ThreeJsSceneMirror::SyncFromScene(std::vector<MirrorNodeDesc>&& nodes)
                 wt->Basis = worldTf.Basis;
                 ++wt->Version;
             }
+        }
+
+        if (!desc.IsInstancedMesh && tracked.Instances)
+        {
+            ReleaseInstanceRows(tracked);
+            tracked.Instances.reset();
+            if (tracked.HasBounds)
+                m_World->RemoveComponentImmediate<Components::LocalBounds>(tracked.Entity);
+            tracked.HasBounds = false;
         }
 
         if (desc.HasBounds && !desc.IsInstancedMesh)
@@ -878,21 +971,24 @@ void ThreeJsSceneMirror::SyncFromScene(std::vector<MirrorNodeDesc>&& nodes)
         tracked.IsInstancedMesh = desc.IsInstancedMesh;
         if (desc.IsInstancedMesh)
         {
-            Mathematics::AABB groupBounds = Mathematics::AABB::Empty();
             if (m_SharedScene && desc.SupportsSharedScene && desc.HasBounds)
             {
                 const Mathematics::Vector3 minimum(desc.BoundsMin[0], desc.BoundsMin[1], -desc.BoundsMax[2]);
                 const Mathematics::Vector3 maximum(desc.BoundsMax[0], desc.BoundsMax[1], -desc.BoundsMin[2]);
-                tracked.InstanceMeshBounds = Mathematics::BoundingBox::FromMinMax(minimum, maximum);
-                tracked.InstanceMatrices = std::move(desc.InstanceMatrices);
-                for (const auto& local : tracked.InstanceMatrices)
-                    if (local)
-                        groupBounds.Expand(tracked.InstanceMeshBounds.TransformToAABB(local->Data()));
+                const auto meshBounds = Mathematics::BoundingBox::FromMinMax(minimum, maximum);
+                if (!tracked.Instances)
+                    tracked.Instances = std::make_unique<InstanceBatch>();
+                readInstanceMatrices(desc.InstanceArrayIndex, *tracked.Instances, meshBounds);
             }
-            if (groupBounds.IsEmpty())
+            else
             {
                 ReleaseInstanceRows(tracked);
-                tracked.InstanceMatrices.clear();
+                tracked.Instances.reset();
+            }
+
+            if (!tracked.Instances || tracked.Instances->Bounds.IsEmpty())
+            {
+                ReleaseInstanceRows(tracked);
                 if (tracked.HasBounds)
                     m_World->RemoveComponentImmediate<Components::LocalBounds>(tracked.Entity);
                 tracked.HasBounds = false;
@@ -901,6 +997,7 @@ void ThreeJsSceneMirror::SyncFromScene(std::vector<MirrorNodeDesc>&& nodes)
             {
                 hasInstanceBatches = true;
                 tracked.HasBounds = true;
+                const auto& groupBounds = tracked.Instances->Bounds;
                 const auto groupBox = Mathematics::BoundingBox::FromMinMax(groupBounds.min, groupBounds.max);
                 const auto* currentBounds = m_World->GetComponent<Components::LocalBounds>(tracked.Entity);
                 if (!currentBounds || (currentBounds->Box.center - groupBox.center).LengthSquared() > 1e-8f ||
@@ -987,7 +1084,7 @@ void ThreeJsSceneMirror::SetPresentation(bool sharedScene, const NativePathTraci
         for (auto& [mirrorId, tracked] : m_Nodes)
         {
             ReleaseInstanceRows(tracked);
-            tracked.InstanceMatrices.clear();
+            tracked.Instances.reset();
         }
     }
 
@@ -1208,7 +1305,7 @@ void ThreeJsSceneMirror::SyncTrackedNodeNativeRenderables(uint32_t mirrorId, Tra
 void ThreeJsSceneMirror::ClearTrackedNodeNativeRenderables(TrackedNode& tracked)
 {
     ReleaseInstanceRows(tracked);
-    tracked.InstanceMatrices.clear();
+    tracked.Instances.reset();
     if (m_World && tracked.Entity.IsValid() && m_World->IsValid(tracked.Entity))
     {
         if (m_World->HasComponent<Components::MeshRenderer>(tracked.Entity))
@@ -1252,7 +1349,8 @@ bool ThreeJsSceneMirror::RefreshRenderer()
     m_RegisteredMeshes.clear();
     for (auto& [mirrorId, node] : m_Nodes)
     {
-        node.InstanceRows.clear();
+        if (node.Instances)
+            node.Instances->Rows.clear();
         node.HasNativeMaterial = false;
         node.MeshRendererDirty = true;
         node.OutlineGeoId = 0;
@@ -1267,14 +1365,14 @@ void ThreeJsSceneMirror::ReleaseInstanceRows(TrackedNode& node)
 
 void ThreeJsSceneMirror::TrimInstanceRows(TrackedNode& node, size_t count)
 {
-    if (count >= node.InstanceRows.size())
+    if (!node.Instances || count >= node.Instances->Rows.size())
         return;
 
     if (HasCurrentRenderer())
     {
         using namespace Engine::Renderer;
         auto& scene = *m_RenderServices->GetGPUScene();
-        const auto tail = std::span(node.InstanceRows).subspan(count);
+        const auto tail = std::span(node.Instances->Rows).subspan(count);
         const auto live = std::partition(tail.begin(), tail.end(), [](uint32_t slot) {
             return slot != Rendering::GPUScene::kInvalidInstanceIndex;
         });
@@ -1291,7 +1389,7 @@ void ThreeJsSceneMirror::TrimInstanceRows(TrackedNode& node, size_t count)
                     ShadowCasterChangeScope::DynamicUnbounded, false);
         }
     }
-    node.InstanceRows.resize(count);
+    node.Instances->Rows.resize(count);
 }
 
 void ThreeJsSceneMirror::SubmitInstancedMeshes()
@@ -1320,10 +1418,11 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
     for (auto& entry : m_Nodes)
     {
         TrackedNode& node = entry.second;
-        if (!node.IsInstancedMesh)
+        if (!node.Instances)
             continue;
+        InstanceBatch& batch = *node.Instances;
         const auto* worldPose = m_World->GetComponent<Components::WorldTransform>(node.Entity);
-        if (!m_SharedScene || !worldPose || !node.SupportsSharedScene || node.InstanceMatrices.empty() ||
+        if (!m_SharedScene || !worldPose || !node.SupportsSharedScene || batch.Matrices.empty() ||
             !ECS::Entity(m_World, node.Entity).IsEnabledInHierarchy())
         {
             ReleaseInstanceRows(node);
@@ -1344,19 +1443,23 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
             continue;
         }
 
-        const size_t count = node.InstanceMatrices.size();
+        const size_t count = batch.Matrices.size();
         TrimInstanceRows(node, count);
-        node.InstanceRows.resize(count, GPUScene::kInvalidInstanceIndex);
+        batch.Rows.resize(count, GPUScene::kInvalidInstanceIndex);
         const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
         const uint32_t flags = ComputeInstanceFlags(
             node.MeshCastsShadows ? Components::ShadowCasting::On : Components::ShadowCasting::Off,
             node.MeshCastsShadows, node.MeshReceivesShadows, materials.GetMaterialDepthClass(materialIndex),
             false, false, false, true, worldId);
 
+        const bool rebuildAll = std::memcmp(worldPose, &batch.LastWorldPose, Components::kTransformPoseBytes) != 0 ||
+            batch.LastMeshIndex != meshEntry->gpuMeshIndex || batch.LastMaterialIndex != materialIndex ||
+            batch.LastFlags != flags || node.InstanceMaterialChanged;
+
         for (size_t index = 0; index < count; ++index)
         {
-            const auto& localMatrix = node.InstanceMatrices[index];
-            uint32_t& slot = node.InstanceRows[index];
+            const auto& localMatrix = batch.Matrices[index];
+            uint32_t& slot = batch.Rows[index];
             if (!localMatrix)
             {
                 if (slot != GPUScene::kInvalidInstanceIndex)
@@ -1366,6 +1469,19 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                     scene.RemoveInstance(slot);
                     slot = GPUScene::kInvalidInstanceIndex;
                 }
+                continue;
+            }
+
+            if (slot != GPUScene::kInvalidInstanceIndex && !rebuildAll && !batch.IsDirty(index))
+            {
+                const auto& row = scene.GetInstances()[slot];
+                // Settle motion history once when an instance stops, without reporting new motion.
+                if (row.prevTransform != row.transform)
+                {
+                    auto& settled = writes.emplace_back(slot, row).Instance;
+                    settled.prevTransform = settled.transform;
+                }
+                EmitSubmissions(submissions, views, meshHandle, material, slot, row.flags, layers);
                 continue;
             }
 
@@ -1389,8 +1505,8 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                 previous = PreviousMatrixInSector(row.transform, previousSector, sector);
             }
             Rendering::GPUInstance instance{};
-            BuildGpuInstancePayload(instance, matrix, previous, true, node.InstanceMeshBounds.center,
-                                    node.InstanceMeshBounds.Radius(), meshEntry->gpuMeshIndex, materialIndex, flags,
+            BuildGpuInstancePayload(instance, matrix, previous, true, batch.MeshBounds.center,
+                                    batch.MeshBounds.Radius(), meshEntry->gpuMeshIndex, materialIndex, flags,
                                     0.0f, 0u, 0u, sector.X, sector.Y, sector.Z, layers);
             uint32_t affectedFlags = instance.flags;
             bool changed = true;
@@ -1420,6 +1536,11 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
             casterChanged |= changed && (affectedFlags & Rendering::kInstanceFlagCastsShadows) != 0;
             EmitSubmissions(submissions, views, meshHandle, material, slot, instance.flags, layers);
         }
+        batch.LastWorldPose = *worldPose;
+        batch.LastMeshIndex = meshEntry->gpuMeshIndex;
+        batch.LastMaterialIndex = materialIndex;
+        batch.LastFlags = flags;
+        batch.ClearDirtyRanges();
         node.InstanceMaterialChanged = false;
     }
 

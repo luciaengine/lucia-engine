@@ -8465,13 +8465,19 @@ bulb.name = 'FillBulb';
 bulb.position.set(-2, 1.5, 1);
 scene.add(bulb);
 
-const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), mat, 3);
+const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), mat, 65);
 batch.name = 'ThreeJsBatch';
 batch.castShadow = true;
 batch.position.set(3, 0, 0);
 batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 0, -2));
 batch.setMatrixAt(1, new THREE.Matrix4().makeTranslation(4, 0, -3));
 batch.setMatrixAt(2, new THREE.Matrix4().makeTranslation(7, 0, -4));
+batch.setMatrixAt(64, new THREE.Matrix4().makeTranslation(100, 0, -4));
+globalThis.setBatchX = (x) => { batch.position.x = x; };
+globalThis.replaceFirstMatrix = (x) => {
+    batch.instanceMatrix.array = batch.instanceMatrix.array.slice();
+    batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
+};
 globalThis.setFirstInstance = (x) => batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
 globalThis.drawBatch = (count, visible = true) => {
     if (count < 0) {
@@ -8634,6 +8640,38 @@ renderer.render(scene, camera);
     EXPECT_NEAR(rows[secondSlot].transform[3][0], 7.0f, 1e-4f);
     ASSERT_TRUE(drawBatch("setFirstInstance(1); drawBatch(3)")) << error;
     EXPECT_EQ(liveInstances(), previousInstances + 3u);
+
+    ASSERT_TRUE(drawBatch("drawBatch(65)")) << error;
+    ASSERT_EQ(liveInstances(), previousInstances + 65u);
+    EXPECT_NEAR(rows.back().transform[3][0], 103.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    ASSERT_EQ(liveInstances(), previousInstances + 3u);
+    ECS::EntityHandle dirtyBatchProxy{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
+        if (name.View() == "ThreeJsBatch")
+            dirtyBatchProxy = entity;
+    });
+    const auto* dirtyBatchBounds = world.GetComponent<Components::LocalBounds>(dirtyBatchProxy);
+    ASSERT_NE(dirtyBatchBounds, nullptr);
+    EXPECT_NEAR(dirtyBatchBounds->Box.ToAABB().max.x, 7.5f, 1e-4f);
+
+    const uint32_t firstSlot = static_cast<uint32_t>(rows.size() - 3u);
+    ASSERT_TRUE(drawBatch("replaceFirstMatrix(2); drawBatch(3); drawBatch(3)")) << error;
+    EXPECT_NEAR(rows[firstSlot].transform[3][0], 5.0f, 1e-4f);
+    EXPECT_NEAR(rows[firstSlot].prevTransform[3][0], 4.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_EQ(rows[firstSlot].prevTransform, rows[firstSlot].transform);
+
+    // Batch pose changes reach retained rows even when their local matrices stay byte-identical.
+    ASSERT_TRUE(drawBatch("setBatchX(2048); drawBatch(3)")) << error;
+    Mathematics::Vector3Int sector;
+    Rendering::UnpackSector(rows[firstSlot].sectorPacked[0], rows[firstSlot].sectorPacked[1],
+                            sector.X, sector.Y, sector.Z);
+    EXPECT_GT(sector.X, 0);
+    const auto sectorOrigin = static_cast<float>(sector.X) * Mathematics::kWorldSectorSize;
+    EXPECT_NEAR(rows[firstSlot].transform[3][0] + sectorOrigin, 2050.0f, 1e-4f);
+    EXPECT_NEAR(rows[firstSlot].prevTransform[3][0] + sectorOrigin, 5.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("setBatchX(3); drawBatch(3)")) << error;
 
     ASSERT_TRUE(drawBatch("drawBatch(1)")) << error;
     EXPECT_EQ(liveInstances(), previousInstances + 1u);

@@ -2327,6 +2327,7 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         const double drawable = *field++;
         desc.IsDrawable = drawable != 0;
         desc.IsInstancedMesh = drawable == 2;
+        desc.InstanceArrayIndex = i;
         for (float& value : desc.LocalMatrix)
             value = static_cast<float>(*field++);
         for (float& value : desc.WorldMatrix)
@@ -2405,50 +2406,40 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         }
         JS_FreeValue(ctx, name);
     }
+    std::vector<JSValue> instanceViews;
     if (argc >= 3 && self->m_SceneMirror->IsSharedSceneActive() && JS_IsArrayCtx(ctx, argv[2]))
     {
-        for (uint32_t row = 0; row < count; ++row)
+        for (MirrorNodeDesc& desc : descs)
         {
-            MirrorNodeDesc& desc = descs[row];
-            if (!desc.IsInstancedMesh || !desc.SupportsSharedScene || desc.MirrorId == 0)
+            if (desc.MirrorId == 0 || !desc.IsInstancedMesh || !desc.SupportsSharedScene || !desc.HasBounds)
                 continue;
-
-            JSValue view = JS_GetPropertyUint32(ctx, argv[2], row);
-            if (JS_GetTypedArrayTypeCtx(ctx, view) == JS_TYPED_ARRAY_FLOAT32)
-            {
-                const uint8_t* matrixBytes = nullptr;
-                size_t matrixByteCount = 0;
-                JSValue buffer = JS_UNDEFINED;
-                constexpr size_t kMatrixBytes = 16 * sizeof(float);
-                if (ExtractRawBytes(ctx, view, matrixBytes, matrixByteCount, buffer) && matrixByteCount % kMatrixBytes == 0)
-                {
-                    const size_t matrixCount = matrixByteCount / kMatrixBytes;
-                    desc.InstanceMatrices.resize(matrixCount);
-                    for (size_t index = 0; index < matrixCount; ++index)
-                    {
-                        Mathematics::Matrix4x4 instance;
-                        float* matrix = instance.Data();
-                        std::memcpy(matrix, matrixBytes + index * kMatrixBytes, kMatrixBytes);
-                        if (matrix[3] != 0.0f || matrix[7] != 0.0f || matrix[11] != 0.0f || matrix[15] != 1.0f ||
-                            !std::ranges::all_of(std::span(matrix, 16), [](float value) { return std::isfinite(value); }))
-                            continue;
-                        // S * M * S converts a local instance matrix to Lucia handedness.
-                        matrix[2] = -matrix[2];
-                        matrix[6] = -matrix[6];
-                        matrix[8] = -matrix[8];
-                        matrix[9] = -matrix[9];
-                        matrix[11] = -matrix[11];
-                        matrix[14] = -matrix[14];
-                        desc.InstanceMatrices[index] = instance;
-                    }
-                }
-                JS_FreeValue(ctx, buffer);
-            }
-            JS_FreeValue(ctx, view);
+            JSValue view = JS_GetPropertyUint32(ctx, argv[2], desc.InstanceArrayIndex);
+            desc.InstanceArrayIndex = static_cast<uint32_t>(instanceViews.size());
+            instanceViews.push_back(view);
         }
     }
+
+    // Reading array properties can run a getter. Collect them before the ECS sync holds node references.
     std::erase_if(descs, [](const MirrorNodeDesc& desc) { return desc.MirrorId == 0; });
-    self->m_SceneMirror->SyncFromScene(std::move(descs));
+    self->m_SceneMirror->SyncFromScene(descs, [&](uint32_t row, ThreeJsSceneMirror::InstanceBatch& instances,
+                                                const Mathematics::BoundingBox& bounds) {
+        JSValueConst view = row < instanceViews.size() ? instanceViews[row] : JS_UNDEFINED;
+        const uint8_t* bytes = nullptr;
+        size_t length = 0;
+        JSValue buffer = JS_UNDEFINED;
+        if (JS_GetTypedArrayTypeCtx(ctx, view) == JS_TYPED_ARRAY_FLOAT32 &&
+            ExtractRawBytes(ctx, view, bytes, length, buffer))
+        {
+            instances.Update(std::span(bytes, length), bounds);
+        }
+        else
+        {
+            instances.Update({}, bounds);
+        }
+        JS_FreeValue(ctx, buffer);
+    });
+    for (JSValue view : instanceViews)
+        JS_FreeValue(ctx, view);
     return JS_UNDEFINED;
 }
 
