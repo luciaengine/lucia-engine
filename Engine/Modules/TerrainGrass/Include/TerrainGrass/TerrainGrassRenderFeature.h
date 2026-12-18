@@ -69,7 +69,7 @@ public:
                                   Engine::Renderer::RenderServices& rs,
                                   TerrainECS::TerrainRenderFeature& terrainFeature,
                                   Rendering::ViewId viewId,
-                                  uint32 frameIndex);
+                                  uint32 frameIndex, Rendering::RenderGraph::RGTexture occlusion);
     // Resolves the wind of every drawn blade of this (view, frame slot) at `timeSeconds`, the view's
     // animation clock, into the slot's wind records. Runs every frame, also when placement is elided.
     void DispatchBladeWindForView(Rendering::RenderGraph::RGContext& ctx, Engine::Renderer::RenderServices& rs,
@@ -138,7 +138,7 @@ public:
     // `pages` may be null (no page feature yet).
     bool ShouldSkipPlacement(TerrainECS::TerrainRenderFeature& terrainFeature,
                              const TerrainECS::TerrainPageFeature* pages, Rendering::ViewId viewId,
-                             uint32 frameIndex);
+                             uint32 frameIndex, bool usesOcclusion = false);
 
     /// Declare the committed terrain page textures sampled by placement on the graphics queue.
     static void DeclarePlacementReads(Rendering::RenderGraph::RGFrame& frame,
@@ -191,9 +191,11 @@ public:
         // 1 when this view's grass writes depth: the plan kernel then hands out the cells nearest the
         // camera first. 0 for Blend, which keeps the world's row-major order.
         uint32 CellsNearestFirst = 0;
-        uint32 Padding[3] = {};
+        uint32 UseOcclusion = 0;
+        uint32 Padding[2] = {};
+        float ViewProjectionRel[16] = {};
     };
-    static_assert(sizeof(GrassPlaceParamsGPU) == 256);
+    static_assert(sizeof(GrassPlaceParamsGPU) == 320);
 
     // std140 mirror of GrassDrawParamsBuffer in terrain_grass_vertex_modifier.glsl.
     //
@@ -262,7 +264,7 @@ private:
     void DispatchPlacementBody(Rendering::CommandList* cmd, Rendering::IDevice* device,
                                Engine::Renderer::RenderServices& rs,
                                TerrainECS::TerrainRenderFeature& terrainFeature,
-                               Rendering::ViewId viewId, uint32 frameIndex);
+                               Rendering::ViewId viewId, uint32 frameIndex, Rendering::TextureHandle occlusion);
     void DestroyGpuResources();
 
     // GPU-safe deferred buffer destruction: a placement buffer that grew may

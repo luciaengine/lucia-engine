@@ -186,6 +186,9 @@ layout(std430, set = 0, binding = 3) GE_COHERENT buffer TerrainGrassIndirectArgs
     uint WindGroupCountX;
     uint WindGroupCountY;
     uint WindGroupCountZ;
+    uint PlaceGroupCountX;
+    uint PlaceGroupCountY;
+    uint PlaceGroupCountZ;
 } Args;
 
 // The per-cell plan terrain_grass_plan.comp produced for this dispatch. Not `readonly` even though
@@ -199,6 +202,7 @@ layout(std430, set = 0, binding = 1) buffer TerrainGrassCellPlanBuffer
     // would shift every cell read by the header's length.
     uint RingCells[kGrassRingHistogramWords];
     GrassCellPlan Cells[kGrassMaxCells];
+    uint ActiveCells[kGrassMaxCells];
 } CellPlan;
 
 // Per-workgroup accepted tally, reduced to ONE atomic per cell rather than one per blade.
@@ -447,10 +451,11 @@ float grassMaskFactor(TerrainParamsEntry tp, vec2 uv, GrassGround g)
 // a cell straddling a terrain edge has slots on both sides, and picking one terrain for the whole
 // cell would drop every slot that landed on the neighbour, leaving a cell-wide bald strip along
 // every seam.
-int resolveTerrainForPoint(vec2 p)
+// Classification already ruled out every row before the first overlap.
+int resolveTerrainForPoint(vec2 p, int firstOverlap)
 {
     int count = Place.CellWindow.w;
-    for (int i = 0; i < count; ++i)
+    for (int i = firstOverlap; i < count; ++i)
     {
         TerrainParamsEntry t = terrains[i];
         if ((t.GrassEnabled & 1u) == 0u)
@@ -471,7 +476,11 @@ int resolveTerrainForPoint(vec2 p)
 // because their terms come through a storage buffer. Returning here re-converges at the call site.
 uint emitCellSlots()
 {
+#if defined(GE_COMPAT_PROFILE)
     uint cellIndex = gl_WorkGroupID.x;
+#else
+    uint cellIndex = CellPlan.ActiveCells[gl_WorkGroupID.x];
+#endif
     int span = Place.CellWindow.z;
     if (span <= 0 || cellIndex >= uint(span * span) || cellIndex >= kGrassMaxCells)
         return 0u;
@@ -558,7 +567,7 @@ uint emitCellSlots()
 
                 // The terrain this blade actually stands on, which is not necessarily the one whose
                 // density curve the cell used.
-                int siteIdx = resolveTerrainForPoint(vec2(worldX, worldZ));
+                int siteIdx = resolveTerrainForPoint(vec2(worldX, worldZ), terrainIdx);
                 if (siteIdx >= 0)
                 {
                     TerrainParamsEntry stp = terrains[siteIdx];

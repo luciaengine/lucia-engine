@@ -63,8 +63,12 @@ struct GrassIndirectBlockGPU
     uint32 WindGroupCountX = 0;
     uint32 WindGroupCountY = 1;
     uint32 WindGroupCountZ = 1;
+    // The plan dispatches one placement workgroup per nonempty cell.
+    uint32 PlaceGroupCountX = 0;
+    uint32 PlaceGroupCountY = 1;
+    uint32 PlaceGroupCountZ = 1;
 };
-static_assert(sizeof(GrassIndirectBlockGPU) == 20 * kGrassLodCount + 36);
+static_assert(sizeof(GrassIndirectBlockGPU) == 20 * kGrassLodCount + 48);
 static_assert(offsetof(GrassIndirectBlockGPU, WindGroupCountX) % sizeof(uint32) == 0);
 
 class TerrainGrassPlacementStats

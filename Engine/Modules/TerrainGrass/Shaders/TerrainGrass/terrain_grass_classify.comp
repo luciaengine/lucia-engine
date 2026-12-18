@@ -101,6 +101,7 @@ layout(std430, set = 0, binding = 1) buffer TerrainGrassCellPlanBuffer
 {
     uint RingCells[kGrassRingHistogramWords];
     GrassCellPlan Cells[kGrassMaxCells];
+    uint ActiveCells[kGrassMaxCells];
 } CellPlan;
 
 // Binding 3 (the indirect args block) is in the shared descriptor set layout but not declared here:
@@ -121,7 +122,14 @@ layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
     float BladeReach;   // meters: the farthest any blade vertex lies from its root; this kernel reads it
     float MaxBladeHeight; // meters: the tallest authored blade; this kernel reads it
     uint CellsNearestFirst; // read by the plan kernel
+    uint UseOcclusion;
+    mat4 ViewProjectionRel;
 } Place;
+
+#if !defined(GE_COMPAT_PROFILE)
+#include "Includes/box_occlusion.glsl"
+layout(set = 0, binding = 26) uniform sampler2D grassOcclusionHZB;
+#endif
 
 #include "TerrainGrass/grass_ground_height.glsl"
 #include "Includes/frustum_tests.glsl"
@@ -187,11 +195,17 @@ bool cellGroundSampled(int row, vec2 cellMin, vec2 cellMax)
     return covered && readable;
 }
 
-// True when the cell's blade box (grass_placement.glsl) is outside one of the view's planes.
-bool cellBoxOutsideFrustum(vec2 cellMin, vec2 cellMax, vec2 groundRange)
+// True when the cell's blade box (grass_placement.glsl) is outside the view or hidden by prepass depth.
+bool cellBoxHidden(vec2 cellMin, vec2 cellMax, vec2 groundRange)
 {
     GrassCellBox box = GrassCellBladeBox(cellMin, cellMax, groundRange, Place.BladeReach);
-    return AabbOutsideFrustum(box.Min, box.Max, Place.FrustumPlanes);
+    if (AabbOutsideFrustum(box.Min, box.Max, Place.FrustumPlanes))
+        return true;
+#if !defined(GE_COMPAT_PROFILE)
+    if (Place.UseOcclusion != 0u)
+        return GE_BoxOccluded(grassOcclusionHZB, Place.ViewProjectionRel, box.Min, box.Max);
+#endif
+    return false;
 }
 
 // The range fit's view test: the cell's square, from the lowest ground of every grass terrain to the
@@ -206,7 +220,7 @@ bool cellBandOutsideFrustum(vec2 cellMin, vec2 cellMax)
 
 // The placement's view test: the ground under the cell with the slope pad. A cell whose ground is not
 // sampled takes the height band of every grass terrain.
-bool cellOutsideFrustum(int row, vec2 cellMin, vec2 cellMax, float centerY)
+bool cellHidden(int row, vec2 cellMin, vec2 cellMax, float centerY)
 {
     vec2 range = Place.Bounds.xy;
     vec2 worldMin = grassWorldXZ(cellMin);
@@ -216,7 +230,7 @@ bool cellOutsideFrustum(int row, vec2 cellMin, vec2 cellMax, float centerY)
         range = GrassCellGroundRange(groundYAt(row, worldMin), groundYAt(row, vec2(worldMax.x, worldMin.y)),
                                      groundYAt(row, vec2(worldMin.x, worldMax.y)), groundYAt(row, worldMax), centerY);
     }
-    return cellBoxOutsideFrustum(cellMin, cellMax, range);
+    return cellBoxHidden(cellMin, cellMax, range);
 }
 
 void main()
@@ -236,13 +250,13 @@ void main()
     float distanceToCamera = distance(cellMin + vec2(kGrassCellSize * 0.5), Place.CameraPos.xz);
 
     uint packed = 0u;
-    int terrainIdx = distanceToCamera <= Place.Bounds.w
+    int terrainIdx = distanceToCamera <= Place.Bounds.w && !cellBandOutsideFrustum(cellMin, cellMax)
                          ? resolveTerrainForCell(grassWorldXZ(cellMin), grassWorldXZ(cellMax))
                          : -1;
     // The count sets the field's range, so it takes the band box and the range does not depend on the
     // ground. The cull sets what is placed: a counted cell whose own box is outside gets no slots, so
     // the placed cells stay a subset of the counted cells and the plan's slot bound holds.
-    if (terrainIdx >= 0 && !cellBandOutsideFrustum(cellMin, cellMax))
+    if (terrainIdx >= 0)
     {
         // Clamped rather than trusted: the range test above bounds the distance, and a clamp keeps a
         // surprising one inside the histogram instead of corrupting a neighboring ring.
@@ -250,7 +264,7 @@ void main()
                                float(kGrassMaxRings - 1u)));
         atomicAdd(CellPlan.RingCells[ring], 1u);
         float centerY = groundYAt(terrainIdx, grassWorldXZ(cellMin + vec2(kGrassCellSize * 0.5)));
-        if (!cellOutsideFrustum(terrainIdx, cellMin, cellMax, centerY))
+        if (!cellHidden(terrainIdx, cellMin, cellMax, centerY))
         {
             packed = kGrassCellValidBit | uint(terrainIdx);
             // The plan reads this before it writes the cell's unrounded slot count here.

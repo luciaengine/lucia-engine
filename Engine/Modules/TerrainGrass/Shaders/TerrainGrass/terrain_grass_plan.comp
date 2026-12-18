@@ -121,6 +121,7 @@ layout(std430, set = 0, binding = 1) buffer TerrainGrassCellPlanBuffer
 {
     uint RingCells[kGrassRingHistogramWords];
     GrassCellPlan Cells[kGrassMaxCells];
+    uint ActiveCells[kGrassMaxCells];
 } CellPlan;
 
 // WGSL has no coherent attribute (naga emits one, tint rejects it). Nothing is lost: this kernel is
@@ -145,6 +146,9 @@ layout(std430, set = 0, binding = 3) GE_COHERENT buffer TerrainGrassIndirectArgs
     uint WindGroupCountX;
     uint WindGroupCountY;
     uint WindGroupCountZ;
+    uint PlaceGroupCountX;
+    uint PlaceGroupCountY;
+    uint PlaceGroupCountZ;
 } Args;
 
 layout(std140, set = 0, binding = 6) uniform GrassPlaceParamsBuffer
@@ -381,7 +385,9 @@ void main()
         }
     }
     // The scan's barriers below complete this sum before lane 0 writes it.
-    atomicAdd(sPlacedCells, placedCells);
+    // Reserve a disjoint list segment per lane. Its order affects only dispatch,
+    // never the slot bases assigned by the deterministic scan below.
+    uint activeOffset = atomicAdd(sPlacedCells, placedCells);
 
     sScan[lane] = mine;
     barrier();
@@ -406,6 +412,9 @@ void main()
             CellPlan.Cells[cell].Base = 0u;
             continue;
         }
+#if !defined(GE_COMPAT_PROFILE)
+        CellPlan.ActiveCells[activeOffset++] = cell;
+#endif
         if (((CellPlan.Cells[cell].LodAndTerrain >> kGrassCellLodShift) & 1u) == 0u)
         {
             CellPlan.Cells[cell].Base = runLod0;
@@ -437,6 +446,9 @@ void main()
         Args.WindGroupCountZ = 1u;
         Args.CellsCounted = sCountedCells;
         Args.CellsPlaced = sPlacedCells;
+        Args.PlaceGroupCountX = sPlacedCells;
+        Args.PlaceGroupCountY = 1u;
+        Args.PlaceGroupCountZ = 1u;
         // Zeroed here rather than by a CPU fill: the emit kernel accumulates into it immediately
         // after this dispatch, and the plan already owns every other counter in the block.
         Args.AcceptedBlades = 0u;

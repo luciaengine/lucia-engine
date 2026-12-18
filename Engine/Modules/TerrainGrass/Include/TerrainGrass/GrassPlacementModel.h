@@ -96,7 +96,7 @@ static_assert(kGrassRingHistogramWords > kGrassMaxRings,
 static_assert(kGrassRingHistogramWords * sizeof(uint32) % 16u == 0u,
               "the cell array that follows the histogram must stay 16-byte aligned");
 inline constexpr uint32 kGrassCellPlanBytes =
-    kGrassRingHistogramWords * sizeof(uint32) + kGrassMaxCells * sizeof(GrassCellPlanGPU);
+    kGrassRingHistogramWords * sizeof(uint32) + kGrassMaxCells * (sizeof(GrassCellPlanGPU) + sizeof(uint32));
 
 inline constexpr uint32 kGrassCellValidBit = 0x80000000u;
 inline constexpr uint32 kGrassCellLodShift = 30u;
