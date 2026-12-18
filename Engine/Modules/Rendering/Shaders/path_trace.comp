@@ -10,6 +10,7 @@
 layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 
 #include "Includes/path_trace_core.glsl"
+#include "Includes/path_trace_caustics.glsl"
 
 void main()
 {
@@ -17,6 +18,9 @@ void main()
     uint lid = gl_LocalInvocationIndex;
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     uint pxIdx = inBounds ? (uint(p.y) * uDims.x + uint(p.x)) : 0u;
+
+    if (inBounds)
+        PtEmitPhoton(pxIdx);
 
     uint seed = pxIdx * 1973u + uTraceCfg.z * 9277u + 26699u;
     uint spp = max(1u, uTraceCfg.y);
@@ -247,6 +251,7 @@ void main()
                     {
                         hasPrimaryOpaque = true;
 
+                        sampleDiff += throughput * PtReceiveFlux(primaryHs, seed);
                         uint lCount = uDims.w;
                         vec3 ambientAccum = uAmbient;
                         if (dot(ambientAccum, vec3(1.0)) > 0.0)
