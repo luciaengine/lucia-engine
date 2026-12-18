@@ -9830,7 +9830,7 @@ TEST(RenderPipelineDeclareTests, MsaaBloomSampleDeltaOnlyWithBloomOnAndWrittenBy
 // ── SSSR world-MRT gate: the *.Written positive signal ──────────────────────
 namespace
 {
-MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh);
+MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh, bool withUV1 = false);
 
 // The deforming-motion producer's declaration on one view: whether it declared
 // its pass, and how the mover pass that follows opens the shared motion target.
@@ -36111,7 +36111,7 @@ std::unique_ptr<IDevice> CreateRayQueryDevice()
 // One static triangle in the mesh registry: the pool's sweep creates exactly
 // one BLAS candidate for it. A retained CPU mesh survives a device rebuild
 // (re-uploaded in place); without it the rebuild tombstones the entry.
-MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh)
+MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh, bool withUV1)
 {
     Mesh mesh{};
     mesh.Name = "SceneAsTriangle";
@@ -36124,22 +36124,12 @@ MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh)
     v0.Normal[2] = v1.Normal[2] = v2.Normal[2] = 1.0f;
     mesh.Vertices = {v0, v1, v2};
     mesh.Indices = {0, 1, 2};
+    if (withUV1)
+        mesh.TexCoords1 = {0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     return rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, mesh, retainCpuMesh);
 }
 
-// The layout of one row of the published geometry buffer (SceneAccelerationStructureService::MeshGeometryDescGPU).
-struct SceneAsGeometryRow
-{
-    uint64_t VertexAddress = 0;
-    uint64_t IndexAddress = 0;
-    uint32_t VertexStrideBytes = 0;
-    uint32_t FirstVertex = 0;
-    uint32_t FirstIndex = 0;
-    uint32_t IndexKind = 0;
-    uint32_t UV0OffsetBytes = 0;
-    uint32_t NormalOffsetBytes = 0;
-};
-static_assert(sizeof(SceneAsGeometryRow) == 40, "a published geometry row is 40 bytes");
+using SceneAsGeometryRow = SceneAccelerationStructureService::MeshGeometryDescGPU;
 
 SceneAsGeometryRow ReadSceneAsGeometryRow(IDevice* device, Rendering::BufferHandle geometry, uint32_t meshIndex)
 {
@@ -37640,7 +37630,8 @@ TEST(RenderPipelineDeclareTests, SceneAsADerivedMeshRowReadsItsSourcesBlas)
         ASSERT_TRUE(rs.Initialize(device.get()));
         {
             SceneAccelerationStructureService scene(device.get(), &rs.GetMeshGPURegistry(), rs.GetGPUScene());
-            const MeshGPUHandle source = RegisterTestTriangle(rs, false);
+            RegisterTestTriangle(rs, false, /*withUV1=*/true);
+            const MeshGPUHandle source = RegisterTestTriangle(rs, false, /*withUV1=*/true);
             MeshGPURowOverride grouped;
             grouped.BoundingRadius = 4.0f;
             grouped.FarTerms = 1u;
@@ -37652,7 +37643,7 @@ TEST(RenderPipelineDeclareTests, SceneAsADerivedMeshRowReadsItsSourcesBlas)
             const TlasSlotHandle channel = scene.AcquireTlasChannel("Test.Consumer");
             ASSERT_TRUE(channel.IsValid());
             scene.BeginFrame();
-            EXPECT_EQ(scene.GetBlasCount(), 1u) << "the derived row built a BLAS of its own";
+            EXPECT_EQ(scene.GetBlasCount(), 2u) << "the derived row built a BLAS of its own";
             EXPECT_EQ(scene.IsBlasReady(derivedIndex), scene.IsBlasReady(sourceIndex));
             EXPECT_EQ(scene.GetBlasAddress(derivedIndex), scene.GetBlasAddress(sourceIndex));
 
@@ -37664,6 +37655,15 @@ TEST(RenderPipelineDeclareTests, SceneAsADerivedMeshRowReadsItsSourcesBlas)
             const SceneAsGeometryRow sourceRow = ReadSceneAsGeometryRow(device.get(), geometry, sourceIndex);
             const SceneAsGeometryRow derivedRow = ReadSceneAsGeometryRow(device.get(), geometry, derivedIndex);
             EXPECT_NE(sourceRow.VertexAddress, 0u);
+            const auto* sourceEntry = rs.GetMeshGPURegistry().Find(source);
+            ASSERT_NE(sourceEntry, nullptr);
+            MeshGPUEntryBindings bindings{};
+            ASSERT_TRUE(rs.GetMeshGPURegistry().TryGetDrawableBindings(*sourceEntry, bindings));
+            ASSERT_TRUE(bindings.uv1VB.IsValid());
+            const auto uv1Pool = device->GetBufferDeviceAddress(bindings.uv1VB);
+            ASSERT_NE(uv1Pool, 0u);
+            EXPECT_EQ(sourceRow.UV1Address, uv1Pool + sourceEntry->uv1SubAlloc.Offset);
+
             EXPECT_EQ(0, std::memcmp(&derivedRow, &sourceRow, sizeof(SceneAsGeometryRow)))
                 << "the derived row has no geometry row of its source";
             scene.ReleaseTlasChannel(channel);

@@ -47,26 +47,14 @@ const float GE_DDGI_PI = 3.14159265358979323846;
 #ifndef GE_DDGI_SOFTWARE_TRACE
 
 // Per-mesh geometry descriptor row — GLSL mirror of
-// SceneAccelerationStructureService::MeshGeometryDescGPU (std430, 32 B,
+// SceneAccelerationStructureService::MeshGeometryDescGPU (std430, 48 B,
 // C++-side static_assert-locked). VertexAddress/IndexAddress are raw
 // uint64_t device addresses, wrapped into buffer_reference pointers
 // (GE_DDGIPositionsF32 / GE_DDGIIndices16 / GE_DDGIIndices32 below) at the
 // point of use. Declared here (not ddgi_common.glsl) because uint64_t needs
 // GL_EXT_shader_explicit_arithmetic_types_int64, which only this file's
 // includers enable — see ddgi_common.glsl's note.
-struct GE_MeshGeometryDesc
-{
-    uint64_t VertexAddress;
-    uint64_t IndexAddress;
-    uint VertexStrideBytes;
-    uint FirstVertex;
-    uint FirstIndex;
-    uint IndexKind;         // 0 = uint16, 1 = uint32 (matches Rendering::IndexType)
-    uint UV0OffsetBytes;    // byte offset of UV0 inside the interleaved core vertex;
-                            // GE_DDGI_NO_UV0 when the mesh carries no UV0 stream
-    uint NormalOffsetBytes; // byte offset of Normal inside the interleaved core vertex;
-                            // 0xFFFFFFFFu when the mesh carries no Normal stream
-};
+#include "Includes/ray_mesh_geometry.glsl"
 
 // UV0OffsetBytes sentinel: the mesh has no UV0 in its core stream, so a hit on
 // it shades with the flat base-colour factor whatever its material's map says.

@@ -63,10 +63,8 @@ A script reads the part's own material in `MeshRenderer.MaterialAssetGuid`. For 
 
 ## Path-traced glTF material textures
 
-The path tracer samples the same imported extension maps and channels on hit surfaces when the mesh has UV0 and bindless textures are available. Each map keeps its UV0 affine transform. Path tracing samples the base mip. Forward rendering chooses mips from the pixel footprint.
+The path tracer samples the same imported extension maps and channels on hit surfaces when bindless textures and the map’s UV set are available. Each extension map uses its selected UV0 or UV1 stream and its affine transform. A map with a missing UV stream uses the material factor. Path tracing samples the base mip. Forward rendering chooses mips from the pixel footprint.
 
-Path tracing reconstructs its tangent frame from each hit triangle and its UV0 coordinates. Clearcoat normal maps and anisotropy need a nondegenerate UV0 frame. The reconstructed frame can differ from smoothed or custom authored tangents. The path tracer uses the authored anisotropy angle plus the texture direction when sampling the anisotropic reflection lobe.
+Path tracing reconstructs its tangent frame from each hit triangle and its UV0 coordinates. Clearcoat normals use the selected UV set to orient the tangent-space normal. Anisotropy uses a nondegenerate UV0 frame even when its direction and strength map uses UV1. The reconstructed frame can differ from smoothed or custom authored tangents. The path tracer uses the authored anisotropy angle plus the texture direction when sampling the anisotropic reflection lobe.
 
 The path tracer uses the transmission map for the chance of a transmissive bounce. On exit from a thick transmissive surface, it limits Beer–Lambert absorption to the mapped thickness or the distance traveled, whichever is shorter. Thin transmission and shadow rays retain the path tracer's existing approximations.
-
-The ray geometry input carries UV0. A glTF extension map that selects UV1 uses the material factor without the map, and the renderer reports it in the log. It also reports factor-only mode when bindless textures are unavailable.
