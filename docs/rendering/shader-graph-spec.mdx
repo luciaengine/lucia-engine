@@ -9,7 +9,7 @@ A shader graph is a self-describing `.glsl` file and can use a library of helper
 
 Open a graph in **Shader Graph** and add **Compute Image Output** or **Compute Buffer Output** from the **Compute** category. Remove any surface or vertex output. Build the graph from the Compute nodes and **Math Expression**, then connect the result to the output.
 
-Save the graph under the project's `Assets` directory and click **Compile** to build the adjacent `.compute.shaderpkg`. Reference it from a **ComputeShader** pass using a project asset URL. For example, a graph at `Assets/Materials/Graph/Gradient.glsl` builds `project:/Materials/Graph/Gradient.compute.shaderpkg`. Rebuild after changing the graph, then reload the pipeline that uses the package. Image and per-element buffer packages carry SPIR-V and WGSL compute stages. Whole-buffer operation packages carry SPIR-V.
+Save the graph under the project's `Assets` directory and click **Compile** to build the adjacent `.compute.shaderpkg`. Reference it from a **ComputeShader** pass using a project asset URL. For example, a graph at `Assets/Materials/Graph/Gradient.glsl` builds `project:/Materials/Graph/Gradient.compute.shaderpkg`. Rebuild after changing the graph, then reload the pipeline that uses the package. Image, per-element buffer, and whole-buffer operation packages carry SPIR-V and WGSL compute stages.
 
 ### Image output
 

@@ -1590,6 +1590,12 @@ TEST(MaterialGraphCompilerTest, EmitsBoundedCollectiveShaders)
         EXPECT_NE(result.computeSource.find(test.Binding), std::string::npos);
         EXPECT_NE(result.computeSource.find("count > kCapacity"), std::string::npos);
         EXPECT_NE(result.computeSource.find(test.Algorithm), std::string::npos);
+        EXPECT_NE(result.computeWgsl.find("@group(0) @binding(1) var<storage, read> geSource"), std::string::npos);
+        EXPECT_NE(result.computeWgsl.find("@compute @workgroup_size(128)"), std::string::npos);
+        EXPECT_NE(result.computeWgsl.find("arrayLength(&geSource)"), std::string::npos);
+        EXPECT_NE(result.computeWgsl.find("workgroup_id"), std::string::npos);
+        const char* algorithm = std::string_view(test.Node) == "ComputeSort" ? "SortSharedBitonic(lane)" : test.Algorithm;
+        EXPECT_NE(result.computeWgsl.find(algorithm), std::string::npos);
     }
 }
 
