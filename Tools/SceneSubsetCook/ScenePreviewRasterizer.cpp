@@ -1,6 +1,10 @@
 #include "ScenePreviewRasterizer.h"
 #include "PreviewInputs.h"
 
+#include "Mathematics/Matrix4x4.h"
+
+#include <glm/gtc/type_ptr.hpp>
+
 #include "Assets/ModelAsset.h"
 #include "Image/Encode.h"
 
@@ -24,6 +28,19 @@ constexpr ColorLinear kBackground(0.010f, 0.016f, 0.026f);
 float Edge(const Vector3& a, const Vector3& b, float x, float y)
 {
     return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+}
+
+void AccumulateSkinInfluences(Mathematics::Matrix4x4& blend, std::span<const float> palette,
+                              std::span<const uint16> joints, std::span<const float> weights)
+{
+    constexpr std::size_t kMatrixElements = 16;
+    for (std::size_t index = 0; index < joints.size(); ++index)
+    {
+        const auto offset = static_cast<std::size_t>(joints[index]) * kMatrixElements;
+        const float weight = weights[index];
+        if (offset < palette.size() && weight > 0.0f && std::isfinite(weight))
+            blend.GetGLM() += weight * glm::make_mat4(palette.data() + offset);
+    }
 }
 
 float NormalizeUv(float value, ScenePreviewWrap mode)
@@ -112,12 +129,22 @@ Vector3 ScenePreviewRasterizer::CameraSpace(const Vector3& offset) const
 
 std::size_t ScenePreviewRasterizer::ClipTriangle(const Triangle& input, Polygon& output) const
 {
+    std::copy(input.begin(), input.end(), output.begin());
+    // An interior triangle survives every clipping plane with its attributes unchanged.
+    const auto inside = [this](const Vertex& vertex) {
+        const auto& position = vertex.Position;
+        return position.z >= m_Camera.Near && position.z <= m_Camera.Far &&
+               std::abs(position.x) <= position.z * m_Camera.HalfTanX &&
+               std::abs(position.y) <= position.z * m_Camera.HalfTanY;
+    };
+    if (std::ranges::all_of(input, inside))
+        return input.size();
+
     const Vector3 planes[] = {
         {0, 0, 1}, {0, 0, -1}, {1, 0, m_Camera.HalfTanX}, {-1, 0, m_Camera.HalfTanX},
         {0, 1, m_Camera.HalfTanY}, {0, -1, m_Camera.HalfTanY}
     };
     const float offsets[] = {-m_Camera.Near, m_Camera.Far, 0, 0, 0, 0};
-    std::copy(input.begin(), input.end(), output.begin());
     std::size_t count = input.size();
     Polygon clipped;
     for (std::size_t plane = 0; plane < std::size(planes) && count != 0; ++plane)
@@ -235,7 +262,8 @@ bool ScenePreviewRasterizer::RasterizeTriangle(const Triangle& vertices, const S
 
 ScenePreviewDrawStats ScenePreviewRasterizer::Draw(const Mesh& mesh, const Mathematics::Matrix3x3& basis,
                                                    const Vector3& relativePosition, const ScenePreviewMaterial& material,
-                                                   std::size_t owner)
+                                                   std::size_t owner, std::span<const float> skinPalette,
+                                                   std::span<const float> morphWeights)
 {
     ScenePreviewDrawStats stats;
     const auto count = mesh.Indices.empty() ? mesh.Vertices.size() : mesh.Indices.size();
@@ -250,10 +278,47 @@ ScenePreviewDrawStats ScenePreviewRasterizer::Draw(const Mesh& mesh, const Mathe
             ? &mesh.ExtraTexCoords[static_cast<std::size_t>(uvSet - 2)] : nullptr);
     std::vector<Vertex> vertices;
     vertices.reserve(mesh.Vertices.size());
+    const bool skinned = !skinPalette.empty();
+    const bool extraInfluences = skinned && mesh.HasSkinning1();
+    Vector<GameEngine::Vertex> morphedVertices;
+    if (!morphWeights.empty())
+        ApplyMorphTargets(mesh, morphWeights.data(), morphWeights.size(), morphedVertices);
+    const auto& meshVertices = morphedVertices.empty() ? mesh.Vertices : morphedVertices;
+    const bool useVertexNormals = skinned || !morphedVertices.empty();
+    std::vector<Vector3> normals;
+    Mathematics::Matrix3x3 normalBasis;
+    if (useVertexNormals)
+    {
+        normals.reserve(mesh.Vertices.size());
+        normalBasis = Mathematics::Matrix3x3(glm::transpose(glm::inverse(basis.GetGLM())));
+    }
     for (std::size_t index = 0; index < mesh.Vertices.size(); ++index)
     {
-        const auto& position = mesh.Vertices[index].Position;
-        const Vector3 offset = relativePosition + basis.Transform({position[0], position[1], position[2]});
+        const auto& vertexData = meshVertices[index];
+        Vector3 position{vertexData.Position[0], vertexData.Position[1], vertexData.Position[2]};
+        Vector3 normal{vertexData.Normal[0], vertexData.Normal[1], vertexData.Normal[2]};
+        if (skinned)
+        {
+            constexpr std::size_t kInfluences = 4;
+            const auto start = index * kInfluences;
+            Mathematics::Matrix4x4 blend(glm::mat4(0.0f));
+            AccumulateSkinInfluences(blend, skinPalette, {mesh.Joints0.data() + start, kInfluences},
+                                     {mesh.Weights0.data() + start, kInfluences});
+            if (extraInfluences)
+                AccumulateSkinInfluences(blend, skinPalette, {mesh.Joints1.data() + start, kInfluences},
+                                         {mesh.Weights1.data() + start, kInfluences});
+            if (blend.GetGLM()[3][3] > 0.0f)
+            {
+                position = blend.TransformPoint(position);
+                normal = Mathematics::Matrix3x3(glm::mat3(blend.GetGLM())).Transform(normal);
+            }
+        }
+        if (useVertexNormals)
+        {
+            const auto cameraNormal = CameraSpace(normalBasis.Transform(normal));
+            normals.push_back(IsFinitePreviewVector(cameraNormal) ? cameraNormal.NormalizeOrZero() : Vector3{});
+        }
+        const Vector3 offset = relativePosition + basis.Transform(position);
         Vertex vertex{CameraSpace(offset), {1, 1, 1}, {}, 1};
         if (material.Albedo)
         {
@@ -295,7 +360,14 @@ ScenePreviewDrawStats ScenePreviewRasterizer::Draw(const Mesh& mesh, const Mathe
             ++stats.InvalidTriangles;
             continue;
         }
-        const Vector3 facing = Vector3::Dot(normal, a) <= 0.0f ? normal : normal * -1.0f;
+        Vector3 shadingNormal = normal;
+        if (useVertexNormals)
+        {
+            const auto average = (normals[ia] + normals[ib] + normals[ic]).NormalizeOrZero();
+            if (average.LengthSquared() > 0.0f)
+                shadingNormal = average;
+        }
+        const Vector3 facing = Vector3::Dot(shadingNormal, a) <= 0.0f ? shadingNormal : shadingNormal * -1.0f;
         const float shade = material.Unlit ? 1.0f :
             0.25f + 0.75f * std::clamp(Vector3::Dot(facing, light), 0.0f, 1.0f);
         Polygon polygon;
