@@ -148,9 +148,10 @@ bool CompileSampleProbe(std::vector<uint8_t>& outSpv, std::string& outError)
     return true;
 }
 
-TextureHandle CreateSolidTexture(IDevice& device, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
-                                 uint32 size = 8u)
+TextureHandle CreateTestTexture(IDevice& device, uint8_t r, uint8_t g, uint8_t b, uint8_t a,
+                                 bool greenRamp = false)
 {
+    constexpr uint32 size = 8u;
     TextureDesc textureDesc{};
     textureDesc.width = size;
     textureDesc.height = size;
@@ -169,7 +170,7 @@ TextureHandle CreateSolidTexture(IDevice& device, uint8_t r, uint8_t g, uint8_t 
     for (size_t i = 0u; i < pixels.size(); i += 4u)
     {
         pixels[i + 0u] = r;
-        pixels[i + 1u] = g;
+        pixels[i + 1u] = greenRamp ? static_cast<uint8_t>(16u + 32u * ((i / 4u) % size)) : g;
         pixels[i + 2u] = b;
         pixels[i + 3u] = a;
     }
@@ -543,6 +544,8 @@ TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackT
     RuntimeVirtualTextureDesc desc = MakeTestDesc(4u);
     // Mip 1 has 192 texels. The second page starts at 2/3 of the width.
     desc.PageCountX = 3u;
+    desc.Projection = RuntimeVirtualTextureProjection::YZ;
+    desc.WorldMax = Mathematics::Vector3(1.0f, 1.0f, 1.0f);
     RuntimeVirtualTexturePageCache cpuCache(desc);
     const RuntimeVirtualTexturePageKey fineKey{1u, 0u, 0u};
     const RuntimeVirtualTexturePageKey coarseKey{2u, 0u, 0u};
@@ -556,9 +559,9 @@ TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackT
     RuntimeVirtualTextureProjector projector;
     ASSERT_TRUE(projector.Initialize(*device));
 
-    const TextureHandle red = CreateSolidTexture(*device, 255u, 0u, 0u, 255u);
-    const TextureHandle blue = CreateSolidTexture(*device, 0u, 0u, 255u, 255u);
-    const TextureHandle white = CreateSolidTexture(*device, 255u, 255u, 255u, 255u);
+    const TextureHandle red = CreateTestTexture(*device, 255u, 0u, 0u, 255u, true);
+    const TextureHandle blue = CreateTestTexture(*device, 0u, 0u, 255u, 255u);
+    const TextureHandle white = CreateTestTexture(*device, 255u, 255u, 255u, 255u);
     ASSERT_TRUE(red.IsValid());
     ASSERT_TRUE(blue.IsValid());
     ASSERT_TRUE(white.IsValid());
@@ -679,7 +682,7 @@ TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackT
     EXPECT_EQ(1u, outputs[0].Meta[2]);
     EXPECT_EQ(0u, outputs[0].Meta[3]);
     EXPECT_NEAR(0.5f, outputs[0].Color[0], 0.02f);
-    EXPECT_NEAR(0.0f, outputs[0].Color[1], 0.02f);
+    EXPECT_NEAR(0.30f, outputs[0].Color[1], 0.005f);
     EXPECT_NEAR(0.5f, outputs[0].Color[2], 0.02f);
 
     EXPECT_EQ(1u, outputs[1].Meta[0]);
@@ -687,7 +690,7 @@ TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackT
     EXPECT_EQ(1u, outputs[1].Meta[2]);
     EXPECT_EQ(1u, outputs[1].Meta[3]);
     EXPECT_NEAR(0.5f, outputs[1].Color[0], 0.02f);
-    EXPECT_NEAR(0.0f, outputs[1].Color[1], 0.02f);
+    EXPECT_NEAR(0.45f, outputs[1].Color[1], 0.005f);
     EXPECT_NEAR(0.5f, outputs[1].Color[2], 0.02f);
 
     device->DestroyDescriptorSet(set);
