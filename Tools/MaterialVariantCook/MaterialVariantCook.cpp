@@ -366,6 +366,23 @@ std::vector<VertexAttributeFlags> TargetMeshLayouts(const CookTarget& target, co
     return layouts;
 }
 
+// The Web cook keeps its pass table and adds the actual layout of each shipped physical material.
+void AddWebImportedMeshLayouts(std::vector<VariantRequest>& rows, std::span<const VertexAttributeFlags> layouts)
+{
+    const size_t declaredCount = rows.size();
+    for (const VertexAttributeFlags layout : layouts)
+    {
+        for (size_t index = 0; index < declaredCount; ++index)
+        {
+            const MaterialKeyword pass = rows[index].PassKeywords;
+            if (std::none_of(rows.begin(), rows.end(), [pass, layout](const VariantRequest& row) {
+                    return row.PassKeywords == pass && row.VertexFlags == layout;
+                }))
+                rows.push_back({rows[index].Name + GameEngine::Tools::MaterialCook::MeshLayoutSuffix(layout), pass, layout});
+        }
+    }
+}
+
 // `meshLayouts` are the layouts beyond the table's four that shipped meshes draw `target` with (TargetMeshLayouts):
 // the prewarm makes the target's keys on them too, by the run time's own rule. `passesWithoutPrepass` is
 // PrewarmedPassesWithoutPrepass of `worldPassReach`.
@@ -410,8 +427,9 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
         rows.push_back({"depth-mask+fade+owner", fadeOwner, VertexAttributeFlags::StandardMesh});
         rows.push_back({"depth-mask+tangent+fade+owner", fadeOwner, VertexAttributeFlags::StandardMeshWithTangent});
     }
-    // A web cook keeps its declared rows: a browser's cook translates every row to WGSL.
-    if (!web && target.Prewarmed)
+    if (web && IsImportedPhysicalMaterialName(target.Name))
+        AddWebImportedMeshLayouts(rows, meshLayouts);
+    else if (!web && target.Prewarmed)
         AddPrewarmVariants(rows, target, context, worldPasses, passesWithoutPrepass, meshLayouts);
     // Last, so every colour row gets its vertex-colour twin: the declared rows, the grab and relief rows,
     // and the prewarm's crossfade tails, which a mesh with a COLOR_0 stream draws with it too.

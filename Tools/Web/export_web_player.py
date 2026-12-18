@@ -227,7 +227,8 @@ def CopyEngineRuntimeAssets(engineShaders: Path, font: Path, staging: Path) -> N
 
 
 def CookMaterialVariants(materialCook: Path, project: Path, engineShaders: Path,
-                         shaderCook: Path, staging: Path) -> None:
+                         shaderCook: Path, staging: Path, meshLayouts: Path | None = None,
+                         importedMaterials: Path | None = None) -> None:
     command = [str(materialCook),
                "--project", str(project.resolve()),
                "--engine-shaders", str(engineShaders.resolve()),
@@ -236,6 +237,10 @@ def CookMaterialVariants(materialCook: Path, project: Path, engineShaders: Path,
                "--verify"]
     for root in kPackageShaderRoots:
         command.extend(["--package-shaders", str(root.resolve())])
+    if meshLayouts is not None:
+        command.extend(["--mesh-layouts", str(meshLayouts.resolve())])
+    if importedMaterials is not None:
+        command.extend(["--imported-materials", str(importedMaterials.resolve())])
     print(f"export: {' '.join(command)}")
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode != 0:
@@ -393,7 +398,7 @@ def Export(args: argparse.Namespace) -> None:
         raise ExportError(f"{len(failures)} built-in shader(s) failed to cook")
 
     CookMaterialVariants(args.material_cook, args.project, args.engine_shaders,
-                         args.shadercook, staging)
+                         args.shadercook, staging, args.mesh_layouts, args.imported_materials)
     if not (staging / kVariantCacheDir).is_dir():
         raise ExportError("material variant cook produced no shader cache")
     # The shader pack keeps the program index; the Player fetches each program when a material first needs it.
@@ -466,6 +471,10 @@ def main() -> int:
     parser.add_argument("--material-cook", type=Path, required=True,
                         help="path to the built MaterialVariantCook; its folder also holds the "
                              "ContentArchiveTool that writes the packs")
+    parser.add_argument("--mesh-layouts", type=Path,
+                        help="shipped mesh layout pairs prepared by the engine export")
+    parser.add_argument("--imported-materials", type=Path,
+                        help="embedded physical material documents prepared by the engine export")
     parser.add_argument("--game-config", type=Path,
                         help="game.config to ship instead of the project's own; the editor "
                              "supplies one derived from its build settings")
