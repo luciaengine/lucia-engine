@@ -170,10 +170,22 @@ void main()
             bool primaryHit = PtTraceClosestHit(ro, rd, primaryTMin, primaryTMax, primaryHs, primaryIsWater);
             if (!primaryHit && (primaryTMin > 0.003 || primaryTMax < 9999.0))
                 primaryHit = PtTraceClosestHit(ro, rd, 0.002, 10000.0, primaryHs, primaryIsWater);
+            if (!primaryHit && PtSubmerged())
+            {
+                PtIntegrateSegment(ro, rd, 10000.0, pxIdx, true, false, throughput, sampleDiff, sampleSpec);
+                if (s == 0u)
+                {
+                    gDepth = 10000.0;
+                    gPrevHitPos = ro + rd * gDepth;
+                    gNormal = -rd;
+                }
+            }
             if (primaryHit)
             {
                 if (primaryIsWater)
                     inWaterMedium = (rd.y < 0.0);
+                PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
+                                   throughput, sampleDiff, sampleSpec);
                 if (s == 0u)
                 {
                     gPrevHitPos = primaryHs.PrevHitPos;
@@ -190,7 +202,8 @@ void main()
                     vec3 baseSpecTint = (primaryHs.Surf.Metalness > 0.5)
                         ? max(primaryHs.Surf.Albedo, vec3(0.04))
                         : max(mix(primaryHs.Surf.F0, vec3(1.0), 0.35), vec3(0.04));
-                    gSpecAlbedo = noDemod ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
+                    // Water in-scattering travels in the specular lobe independently of the hit material.
+                    gSpecAlbedo = (noDemod || PtSubmerged()) ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
                     gSpecRough = isGlassPx ? 0.0 : ((primaryHs.EmissivePeak > 0.05) ? 0.0 : mix(primaryHs.Surf.Roughness, primaryHs.Surf.CoatRough, clamp(primaryHs.Surf.ClearCoat, 0.0, 1.0)));
                 }
 
@@ -206,23 +219,15 @@ void main()
                 {
                     hasPrimaryOpaque = true;
                     uint lCount = uDims.w;
-                    vec3 ambientAccum = vec3(0.0);
-                    uint nonAmbientCount = 0u;
-                    for (uint li = 0u; li < lCount; ++li)
-                    {
-                        if (uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0)) == 3u)
-                            ambientAccum += ge_ptLights[li].ColorAndFalloff.rgb;
-                        else
-                            nonAmbientCount++;
-                    }
+                    vec3 ambientAccum = uAmbient;
                     if (dot(ambientAccum, vec3(1.0)) > 0.0)
                         sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
                     EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
-                    primaryUseRestir = (nonAmbientCount + uTraceCfg.w) >= 3u;
+                    primaryUseRestir = (uNonAmbientCount + uTraceCfg.w) >= 3u;
                     if (primaryUseRestir)
                     {
-                        float pAnalytic = (nonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
+                        float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
                         const uint candCount = 8u;
                         for (uint ri = 0u; ri < candCount; ++ri)
                         {

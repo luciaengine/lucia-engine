@@ -188,6 +188,7 @@ Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_arr
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:create_texture:2  # a render target outlives every frame, as a material binds its stable handle; one site makes the target, one its per-mip views
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:destroy_resource:2  # a render target outlives every frame, as a material binds its stable handle; one site frees the target, one its per-mip views
+Engine/Source/Engine/Rendering/RayDenoiser.cpp:create_buffer:1  # PathTracingService owns the immutable network weights shared across views and graph frames until device shutdown
 Engine/Source/Engine/Rendering/SceneAccelerationStructureService.cpp:create_buffer:3  # RT acceleration structure service owns persistent BLAS/TLAS/material buffers
 Engine/Source/Engine/Rendering/TextureService.cpp:create_command_list:1  # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:create_texture:4  # TextureService owns texture creation and upload

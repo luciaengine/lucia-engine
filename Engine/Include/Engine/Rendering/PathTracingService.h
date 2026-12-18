@@ -268,6 +268,13 @@ class PathTracingService
     Rendering::ComputePipelineId m_TracePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_TraceMeta;
     Rendering::DescriptorSetLayoutDesc m_TraceSet0Layout{};
+    bool DeclareRayDenoiser(Rendering::RenderGraph::RGFrame& frame, uint32_t viewId, uint32_t width, uint32_t height,
+                            Rendering::RenderGraph::RGBuffer signal, Rendering::RenderGraph::RGBuffer guide,
+                            Rendering::RenderGraph::RGBuffer output);
+    Rendering::ComputePipelineId m_NetworkPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_NetworkMeta;
+    Rendering::DescriptorSetLayoutDesc m_NetworkSet0Layout{};
+    Rendering::BufferHandle m_NetworkWeights{};
     Rendering::ComputePipelineId m_DenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
     Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};

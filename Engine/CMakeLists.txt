@@ -481,6 +481,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/SceneAccelerationStructureService.cpp
 	Source/Engine/Rendering/RTShadowMaskService.cpp
 	Source/Engine/Rendering/PathTracingService.cpp
+	Source/Engine/Rendering/RayDenoiser.cpp
 	Source/Engine/Rendering/FarRepresentation/FarCapturePass.cpp
 	Source/Engine/Rendering/FarRepresentation/FarDrawGroups.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormFinish.cpp
@@ -1287,6 +1288,20 @@ add_custom_command(
     COMMENT "Extracting the level scan from lod_select.glsl"
     VERBATIM)
 target_sources(RenderServices PRIVATE ${_GE_LEVEL_SCAN_HEADER})
+
+# Offsets in RayDenoiser.cpp are for this exact FP16 network.
+set(_ge_rdnn "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Rendering/Models/net8rq.rdnn")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ge_rdnn}")
+file(SHA256 "${_ge_rdnn}" _ge_rdnn_hash)
+if(NOT _ge_rdnn_hash STREQUAL "aa4056238461e7699507176c2f633d442759af4239ce2801c59ea50ac7949835")
+    message(FATAL_ERROR "Unexpected RayDenoiser model. Restore the pinned net8rq.rdnn.")
+endif()
+set(_ge_rdnn_header "${CMAKE_CURRENT_BINARY_DIR}/shader_blocks/RayDenoiserWeights.h")
+add_custom_command(OUTPUT "${_ge_rdnn_header}"
+    COMMAND ${CMAKE_COMMAND} -DSRC=${_ge_rdnn} -DOUT=${_ge_rdnn_header} -DSYMBOL=kRayDenoiserWeights
+            -P "${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake"
+    DEPENDS "${_ge_rdnn}" "${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake" VERBATIM)
+target_sources(RenderServices PRIVATE "${_ge_rdnn_header}")
 target_include_directories(RenderServices PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shader_blocks")
 
 # The diffuse share of a normal distribution in Shaders/Includes/standard_pbr.glsl, lifted out the same way and

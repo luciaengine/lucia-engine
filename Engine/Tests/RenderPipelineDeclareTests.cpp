@@ -40737,6 +40737,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
+                    // Partial workgroups on both axes at wavelet strides two and four.
+                    hdrDesc.width = 67;
+                    hdrDesc.height = 67;
                     hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                     hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                           TextureUsage::UnorderedAccess);
@@ -40825,7 +40828,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         ASSERT_EQ(rawImg.format, TextureFormat::R16G16B16A16_FLOAT);
         ASSERT_EQ(denoiseImg.format, TextureFormat::R16G16B16A16_FLOAT);
 
-        // Center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
+        // Near center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
         const auto rawHit = readPixel(rawImg, 32u, 32u);
         const auto dnHit = readPixel(denoiseImg, 32u, 32u);
         EXPECT_GT(rawHit[0], 0.1f);
@@ -40840,6 +40843,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         EXPECT_NEAR(rawMiss[0], 0.05f, 0.02f);
         EXPECT_NEAR(dnMiss[2], 0.35f, 0.02f);
         EXPECT_NEAR(dnMiss[0], 0.05f, 0.02f);
+
+        ASSERT_EQ(denoiseImg.width, 67u);
+        ASSERT_EQ(denoiseImg.height, 67u);
+        const auto lastMiss = readPixel(denoiseImg, 66u, 0u);
+        EXPECT_NEAR(lastMiss[2], 0.35f, 0.02f);
+        EXPECT_NEAR(lastMiss[0], 0.05f, 0.02f);
+        const auto lastHit = readPixel(denoiseImg, 33u, 66u);
+        EXPECT_GT(lastHit[0], 0.1f);
+        EXPECT_GT(lastHit[0], lastHit[2]);
 
         rs.Shutdown();
     }
@@ -48696,6 +48708,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, 0.0f);
         addInst(wallEntry->gpuMeshIndex, glassMat->GetGpuSceneMaterialIndex(), 0.8f, -1.0f);
 
+        // Return secondary rays to a lit diffuse surface behind the camera.
+        addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, -4.0f);
+
         ExtractedLight sun{};
         sun.type = Components::LightType::Directional;
         sun.directionWS[0] = 0.25f;
@@ -48715,7 +48730,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         FramePools pools(device.get());
         uint64_t frameIndex = 1;
 
-        auto runMode = [&](bool wavefront) -> ViewReadbackResult {
+        auto runMode = [&](bool wavefront, ViewId targetView, uint64_t world) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 3; ++iter)
@@ -48780,12 +48795,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                     cfg.Accumulate = true;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
-                    cfg.InternalResolutionScale = 0.75f;
+                    cfg.InternalResolutionScale = world == 1u ? 0.75f : 1.0f;
+                    if (world != 1u)
+                        cfg.RadianceCache = false;
                     cfg.TemporalUpscale = true;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, targetView, world, srcHdr, dstHdr, exposure, cam,
                                                                   cfg, depthTex);
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
@@ -48811,9 +48828,35 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         };
 
         ptService.ResetAccumulation();
-        const ViewReadbackResult megaImg = runMode(false);
+        const ViewReadbackResult megaImg = runMode(false, viewId, 1u);
         ptService.ResetAccumulation();
-        const ViewReadbackResult wfImg = runMode(true);
+        const ViewReadbackResult wfImg = runMode(true, viewId, 1u);
+        // Identical sample sequences on fresh views. A zero-energy directional
+        // light selects the general loop without changing the visible result.
+        // Leave the first 64 lights out of range and cover both halves of the next mask.
+        const ViewId localView = rs.Views().AllocateView("PTLocal", camId);
+        const ViewId mixedView = rs.Views().AllocateView("PTMixed", camId);
+        rs.Views().SetViewWorldId(localView, 2u);
+        rs.Views().SetViewWorldId(mixedView, 3u);
+        for (uint32_t i = 0; i < 129; ++i)
+        {
+            ExtractedLight light = sun;
+            light.type = Components::LightType::Point;
+            light.positionWS = Mathematics::WorldPosition(0.0, 0.6, -1.6);
+            light.range = (i >= 64 && i < 128) ? 10.0f : 0.01f;
+            light.intensity = i == 128 ? 0.0f : 2.0f;
+            light.castsShadows = 0u;
+            rs.SubmitLight(2u, light);
+            if (i == 128)
+                light.type = Components::LightType::Directional;
+            rs.SubmitLight(3u, light);
+        }
+        const auto localImg = runMode(true, localView, 2u);
+        const auto mixedImg = runMode(true, mixedView, 3u);
+        ASSERT_EQ(localImg.width, 64u);
+        ASSERT_EQ(mixedImg.width, 64u);
+        ASSERT_EQ(localImg.height, 64u);
+        ASSERT_EQ(mixedImg.height, 64u);
         Logger::Log::Flush();
 
         ASSERT_EQ(megaImg.width, 64u);
@@ -48835,6 +48878,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const float megaCenter = readLum(megaImg, 24u, 32u);
         const float wfCenter = readLum(wfImg, 24u, 32u);
         const float wfGlass = readLum(wfImg, 48u, 32u);
+        EXPECT_GT(readLum(localImg, 24u, 32u), 0.05f);
+        for (uint32_t y = 0; y < 64; ++y)
+            for (uint32_t x = 0; x < 64; ++x)
+                ASSERT_NEAR(readLum(localImg, x, y), readLum(mixedImg, x, y), 0.005f) << x << ", " << y;
         EXPECT_GT(megaCenter, 0.05f);
         EXPECT_GT(wfCenter, 0.05f);
         EXPECT_GT(wfGlass, 0.03f);
@@ -48945,7 +48992,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         auto renderScenario = [&](const Engine::Renderer::PathTracingOutdoorDesc& outdoor,
                                   const std::vector<Rendering::GPUInstance>& extraInst,
-                                  bool enableFog) -> ViewReadbackResult {
+                                  bool enableFog, bool wavefront = true) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 2; ++iter)
@@ -49021,7 +49068,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     cfg.Accumulate = false;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
-                    cfg.WavefrontSorting = true;
+                    cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
@@ -49069,6 +49116,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         terrainAndWater.WaterY = 0.5f;
         const ViewReadbackResult waterImg = renderScenario(terrainAndWater, {}, false);
 
+        // Below the surface, even a primary ray missing the finite seabed must see water.
+        Engine::Renderer::PathTracingOutdoorDesc openWater{};
+        openWater.HasWater = true;
+        openWater.WaterY = 8.0f;
+        openWater.WaterScatter = Mathematics::Vector3(0.01f, 0.9f, 0.2f);
+        const auto submerged = renderScenario(openWater, {}, false);
+        const auto submergedFog = renderScenario(openWater, {}, true);
+        const auto submergedSingle = renderScenario(openWater, {}, false, false);
+
         // 3. Terrain + Forest extra instance + HeightFog
         const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);
         const ViewReadbackResult forestFogImg = renderScenario(terrainOnly, {forestInst}, true);
@@ -49093,6 +49149,17 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         ASSERT_EQ(waterImg.width, 64u);
         ASSERT_EQ(forestClearImg.width, 64u);
         ASSERT_EQ(forestFogImg.width, 64u);
+
+        for (const auto* image : {&submerged, &submergedSingle})
+        {
+            ASSERT_EQ(image->width, 64u);
+            const auto deep = readPixel(*image, 32u, 44u);
+            EXPECT_GT(deep[1], deep[2]); // The source HDR clear is blue, the medium is green.
+        }
+
+        // The camera-to-hit segment is in water. Air fog must not tint its horizon.
+        for (size_t c = 0; c < 3; ++c)
+            EXPECT_NEAR(readPixel(submerged, 32u, 44u)[c], readPixel(submergedFog, 32u, 44u)[c], 0.002f);
 
         const auto tPx = readPixel(terrImg, 32u, 44u);
         const auto wPx = readPixel(waterImg, 32u, 44u);
