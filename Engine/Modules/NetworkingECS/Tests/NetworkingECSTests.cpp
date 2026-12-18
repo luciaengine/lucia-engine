@@ -123,6 +123,11 @@ TEST(NetworkingECSTest, HostToClientReplicationAndDespawn)
     EXPECT_EQ(77u, clientState->Payload[1]);
     EXPECT_EQ(55u, clientState->Payload[2]);
 
+    auto* hostState = hostWorld.GetComponentForWrite<ReplicatedState>(hostEntity);
+    ASSERT_NE(hostState, nullptr);
+    ASSERT_TRUE(hostState->SetBytes({}));
+    const uint32 clearedVersion = hostState->Version;
+
     // Move entity on Host and verify Client interpolates to updated coordinates.
     if (auto* hostTx = hostWorld.GetComponentForWrite<Components::Transform>(hostEntity))
         hostTx->Position = Mathematics::WorldPosition{14.5, 6.0, 1.5};
@@ -139,6 +144,12 @@ TEST(NetworkingECSTest, HostToClientReplicationAndDespawn)
     ASSERT_NE(clientTx, nullptr);
     EXPECT_NEAR(14.5, clientTx->Position.X, 1e-2);
     EXPECT_NEAR(6.0, clientTx->Position.Y, 1e-2);
+
+    clientState = clientWorld.GetComponent<ReplicatedState>(clientProxy);
+    ASSERT_NE(clientState, nullptr);
+    EXPECT_TRUE(clientState->Bytes().empty());
+    EXPECT_EQ(clientState->Version, clearedVersion);
+    EXPECT_FALSE(clientState->Dirty);
 
     // Destroy on Host and verify Client tears down proxy entity.
     hostWorld.DestroyEntityImmediate(hostEntity);

@@ -181,23 +181,20 @@ void NetworkReplicationSystem::StepClient(ECS::World& world, Networking::Network
                 Mathematics::WorldPosition::FromVector3(blendedPos), blendedRot, currentScale);
         }
 
-        if (!rec.CustomState.empty())
+        auto* state = world.GetComponentForWrite<ReplicatedState>(entity);
+        if (!state && !rec.CustomState.empty())
         {
-            auto* state = world.GetComponentForWrite<ReplicatedState>(entity);
-            if (!state)
-            {
-                ReplicatedState newState{};
-                newState.SetBytes(rec.CustomState);
-                newState.Version = rec.StateVersion;
-                newState.Dirty = false;
-                world.AddComponentImmediate<ReplicatedState>(entity, newState);
-            }
-            else if (rec.StateVersion != state->Version || state->PayloadSize != rec.CustomState.size())
-            {
-                state->SetBytes(rec.CustomState);
-                state->Version = rec.StateVersion;
-                state->Dirty = false;
-            }
+            ReplicatedState newState{};
+            newState.SetBytes(rec.CustomState);
+            newState.Version = rec.StateVersion;
+            newState.Dirty = false;
+            world.AddComponentImmediate<ReplicatedState>(entity, newState);
+        }
+        else if (state && (rec.StateVersion != state->Version || state->PayloadSize != rec.CustomState.size()))
+        {
+            state->SetBytes(rec.CustomState);
+            state->Version = rec.StateVersion;
+            state->Dirty = false;
         }
     });
 
