@@ -1732,6 +1732,18 @@ TEST(RenderPipelineCompilerFleet, AllRepoBlueprintsCompileWithoutErrors)
                 const auto bp = compiler.Compile(asset, reg, sourceKind);
                 const char* kindName = sourceKind == Rendering::ShaderSourceKind::Wgsl ? "wgsl" : "spirv";
 
+                if (rel.generic_string() == "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph")
+                {
+                    bool sawGrass = false;
+                    for (const auto& pass : bp.passes)
+                    {
+                        if (pass.enabled && pass.type == "DepthPrepass")
+                            EXPECT_TRUE(sawGrass) << "Default grass placement must precede the camera prepass";
+                        if (pass.enabled && pass.type == "TerrainGrass")
+                            sawGrass = true;
+                    }
+                    EXPECT_TRUE(sawGrass);
+                }
                 const int errs = CountSeverity(bp, PipelineIssueSeverity::Error);
                 const int warns = CountSeverity(bp, PipelineIssueSeverity::Warning);
                 totalWarnings += warns;
@@ -1776,9 +1788,9 @@ TEST(RenderPipelineCompilerFleet, AllRepoBlueprintsCompileWithoutErrors)
     // count here means a blueprint has a genuine undeclared-name collision to fix.
     EXPECT_EQ(duplicatePublishWarnings, 0)
         << duplicatePublishWarnings << " blueprint(s) publish an undeclared name from >1 enabled pass";
-    // Every blueprint that builds an occlusion HZB pyramid pairs it with an enabled OcclusionCullP2 reader.
+    // Every occlusion pyramid needs a reader.
     EXPECT_EQ(unreadOcclusionHzbWarnings, 0)
-        << unreadOcclusionHzbWarnings << " blueprint(s) build an occlusion HZB pyramid with no OcclusionCullP2 reader";
+        << unreadOcclusionHzbWarnings << " blueprint(s) build an occlusion HZB pyramid with no enabled reader";
 #endif
 }
 
