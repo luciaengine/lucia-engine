@@ -134,7 +134,7 @@ void main()
                 sampleDiff += ambAdd;
         }
         EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
     }
 
     bool isDeltaSurface = (hs.TransWeight > 0.01) || (hs.Surf.Roughness < 0.15);

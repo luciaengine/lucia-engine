@@ -356,7 +356,7 @@ void main()
                     }
                     else
                     {
-                        EvalExactNee(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+                        EvalExactNee(primaryHs, throughput, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
                     }
                 }
             }

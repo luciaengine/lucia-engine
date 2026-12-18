@@ -135,7 +135,7 @@ void main()
                 sampleDiff += ambAdd;
         }
         EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
     }
 
     uint nextQ = kWfQueueDelta;

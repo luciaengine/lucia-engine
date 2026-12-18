@@ -366,7 +366,7 @@ void main()
                         }
                         else
                         {
-                            EvalExactNee(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+                            EvalExactNee(primaryHs, throughput, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
                         }
                     }
                 }
@@ -609,7 +609,7 @@ void main()
                             sampleDiff += ambAdd;
                     }
                     EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-                    EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+                    EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
                 }
 
                 const bool isDeltaSurface = (hs.TransWeight > 0.01) || (hs.Surf.Roughness < 0.15);

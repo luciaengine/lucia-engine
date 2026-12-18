@@ -1629,7 +1629,7 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     }
 }
 
-void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
+void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec, float prevRoughness,
                   inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
     // Different rays see different subsets of local lights. Compact each lane's
@@ -1699,43 +1699,52 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
 
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
-        uint triIdx = SelectEmissiveTriIndex(Rand01(seed), uTraceCfg.w);
-        vec2 tUv = vec2(Rand01(seed), Rand01(seed));
-        vec3 eDir, eDiff, eSpec;
-        float eDist;
-        if (EvaluateLightSample(kEmissiveLightBit | triIdx, tUv, hs.HitPos, hs.Surf, hs.V, eDir, eDist, eDiff, eSpec) > 0.0)
+        // Pair opposite halves of the emitter CDF on the first sharp reflection.
+        // Average the same MIS estimator without shifting later random draws.
+        bool pair = bounce == 1u && sampleTookPrimarySpec && prevRoughness < 0.06 &&
+                    uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
+        float pick = Rand01(seed);
+        vec2 uv = vec2(Rand01(seed), Rand01(seed));
+        for (uint i = 0u; i < (pair ? 2u : 1u); ++i)
         {
-            if (eDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, eDir, eDist))
+            uint triIdx = SelectEmissiveTriIndex(i == 0u ? pick : fract(pick + 0.5), uTraceCfg.w);
+            vec2 tUv = i == 0u ? uv : fract(uv + 0.5);
+            vec3 eDir, eDiff, eSpec;
+            float eDist;
+            if (EvaluateLightSample(kEmissiveLightBit | triIdx, tUv, hs.HitPos, hs.Surf, hs.V, eDir, eDist, eDiff, eSpec) > 0.0)
             {
-                GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
-                float triA = max(tri.V0AndArea.w, 1e-6);
-                float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
-                float absCosL = max(1e-4, abs(dot(normalize(cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz)), -eDir)));
-                float distSq = max((eDist + 0.006) * (eDist + 0.006), 1e-4);
-                float pdfNee = (lumE / uScalarParams.w) * (distSq / absCosL);
-                vec3 H = normalize(hs.V + eDir);
-                float nDotL = max(1e-4, dot(hs.Surf.N, eDir));
-                float nDotH = max(0.0, dot(hs.Surf.N, H));
-                float vDotH = max(1e-4, dot(hs.V, H));
-                float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
-                float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
-                float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
-                float pdfDiff = nDotL / kPi;
-                float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
-                float wMis = pdfNee / max(1e-6, pdfNee + pdfBsdf);
-                float scale = wMis * (uScalarParams.w / (triA * lumE));
-                if (bounce == 0u)
+                if (eDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, eDir, eDist))
                 {
-                    sampleDiff += throughput * eDiff * scale;
-                    sampleSpec += throughput * eSpec * scale;
-                }
-                else if (sampleTookPrimarySpec)
-                {
-                    sampleSpec += throughput * (eDiff + eSpec) * scale;
-                }
-                else
-                {
-                    sampleDiff += throughput * (eDiff + eSpec) * scale;
+                    GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
+                    float triA = max(tri.V0AndArea.w, 1e-6);
+                    float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
+                    float absCosL = max(1e-4, abs(dot(normalize(cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz)), -eDir)));
+                    float distSq = max((eDist + 0.006) * (eDist + 0.006), 1e-4);
+                    float pdfNee = (lumE / uScalarParams.w) * (distSq / absCosL);
+                    vec3 H = normalize(hs.V + eDir);
+                    float nDotL = max(1e-4, dot(hs.Surf.N, eDir));
+                    float nDotH = max(0.0, dot(hs.Surf.N, H));
+                    float vDotH = max(1e-4, dot(hs.V, H));
+                    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+                    float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
+                    float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
+                    float pdfDiff = nDotL / kPi;
+                    float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
+                    float wMis = pdfNee / max(1e-6, pdfNee + pdfBsdf);
+                    float scale = (pair ? 0.5 : 1.0) * wMis * (uScalarParams.w / (triA * lumE));
+                    if (bounce == 0u)
+                    {
+                        sampleDiff += throughput * eDiff * scale;
+                        sampleSpec += throughput * eSpec * scale;
+                    }
+                    else if (sampleTookPrimarySpec)
+                    {
+                        sampleSpec += throughput * (eDiff + eSpec) * scale;
+                    }
+                    else
+                    {
+                        sampleDiff += throughput * (eDiff + eSpec) * scale;
+                    }
                 }
             }
         }
@@ -2075,7 +2084,7 @@ bool SampleNextBounceCoordWithDiffPdf(
             exitHs.V = exitN;
             exitHs.AoFactor = 1.0;
             EvalEnvNeeMis(exitHs, walkT, 1u, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-            EvalExactNee(exitHs, walkT, 1u, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+            EvalExactNee(exitHs, walkT, 1u, sampleTookPrimarySpec, 1.0, seed, sampleDiff, sampleSpec);
 
             ro = exitPos + exitN * 0.004;
             rd = SampleCosineHemisphere(exitN, Rand01(seed), Rand01(seed));
@@ -2534,7 +2543,7 @@ void PtAccumulateMotionLobe(
     float noise = histCount >= 3.0 ? min(hStd * (hasBox ? 0.35 : 0.75), 0.30 * scale) : 0.0;
     outGrad = clamp((abs(gradRefLum - histMom.x) - noise) / (scale - noise), 0.0, 1.0);
     outCount = clamp(histCount + 1.0, 1.0, maxHist);
-    float minAlpha = isSpec ? 1.0 / maxHist : 0.03125;
+    float minAlpha = isSpec && maxHist <= 24.0 ? 0.0625 : 0.03125;
     float maxAlpha = isSpec ? 0.28 : 0.22;
     float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
     outMean = mix(histRgb, frameVal, alpha);
