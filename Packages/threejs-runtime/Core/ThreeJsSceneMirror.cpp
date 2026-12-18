@@ -624,14 +624,14 @@ void ThreeJsSceneMirror::InstanceBatch::Update(std::span<const uint8_t> bytes,
     MeshBounds = meshBounds;
     Source.resize(count);
     Matrices.resize(count);
-    Ranges.resize((count + kMatricesPerRange - 1) / kMatricesPerRange);
+    Ranges.resize((count + kInstancesPerRange - 1) / kInstancesPerRange);
 
     bool boundsChanged = count != previousCount || meshBoundsChanged;
-    for (size_t first = 0; first < count; first += kMatricesPerRange)
+    for (size_t first = 0; first < count; first += kInstancesPerRange)
     {
-        auto& range = Ranges[first / kMatricesPerRange];
-        const size_t end = std::min(first + kMatricesPerRange, count);
-        const bool resized = end != std::min(first + kMatricesPerRange, previousCount);
+        auto& range = Ranges[first / kInstancesPerRange];
+        const size_t end = std::min(first + kInstancesPerRange, count);
+        const bool resized = end != std::min(first + kInstancesPerRange, previousCount);
         const uint8_t* beginBytes = bytes.data() + first * kMatrixBytes;
         const bool sourceChanged = end > previousCount ||
             std::memcmp(Source.data() + first, beginBytes, (end - first) * kMatrixBytes) != 0;
@@ -688,19 +688,71 @@ void ThreeJsSceneMirror::InstanceBatch::Update(std::span<const uint8_t> bytes,
     }
 }
 
+void ThreeJsSceneMirror::InstanceBatch::UpdateColors(std::span<const uint8_t> bytes)
+{
+    constexpr size_t kColorBytes = sizeof(SourceColor);
+    const size_t count = bytes.size() % kColorBytes == 0 ? std::min(Matrices.size(), bytes.size() / kColorBytes) : 0;
+    const size_t previousCount = Colors.size();
+    Colors.resize(count);
+
+    const size_t sharedCount = std::min(count, previousCount);
+    for (size_t first = 0; first < sharedCount; first += kInstancesPerRange)
+    {
+        const size_t end = std::min(first + kInstancesPerRange, sharedCount);
+        const uint8_t* incoming = bytes.data() + first * kColorBytes;
+        const size_t byteCount = (end - first) * kColorBytes;
+        if (std::memcmp(Colors.data() + first, incoming, byteCount) == 0)
+            continue;
+
+        auto& range = Ranges[first / kInstancesPerRange];
+        for (size_t index = first; index < end; ++index)
+        {
+            if (std::memcmp(Colors[index].data(), bytes.data() + index * kColorBytes, kColorBytes) != 0)
+                range.DirtyColors |= uint64_t{1} << (index - first);
+        }
+        std::memcpy(Colors.data() + first, incoming, byteCount);
+    }
+
+    // New colors and colors that revert to white can change a retained GPU row.
+    const size_t activeEnd = std::min(std::max(count, previousCount), Matrices.size());
+    for (size_t index = sharedCount; index < activeEnd; ++index)
+        Ranges[index / kInstancesPerRange].DirtyColors |= uint64_t{1} << (index % kInstancesPerRange);
+    if (count > sharedCount)
+        std::memcpy(Colors.data() + sharedCount, bytes.data() + sharedCount * kColorBytes, (count - sharedCount) * kColorBytes);
+}
+
+Mathematics::Vector4 ThreeJsSceneMirror::InstanceBatch::ColorPayload(size_t index) const
+{
+    if (index < Colors.size())
+    {
+        const auto& color = Colors[index];
+        if (std::ranges::all_of(color, [](float value) { return std::isfinite(value); }))
+            return {color[0], color[1], color[2], 1.0f};
+    }
+    return {1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+bool ThreeJsSceneMirror::InstanceBatch::IsColorDirty(size_t index) const
+{
+    return (Ranges[index / kInstancesPerRange].DirtyColors & (uint64_t{1} << (index % kInstancesPerRange))) != 0;
+}
+
 bool ThreeJsSceneMirror::InstanceBatch::IsDirty(size_t index) const
 {
-    return (Ranges[index / kMatricesPerRange].DirtyMatrices & (uint64_t{1} << (index % kMatricesPerRange))) != 0;
+    return (Ranges[index / kInstancesPerRange].DirtyMatrices & (uint64_t{1} << (index % kInstancesPerRange))) != 0;
 }
 
 void ThreeJsSceneMirror::InstanceBatch::ClearDirtyRanges()
 {
     for (auto& range : Ranges)
+    {
         range.DirtyMatrices = 0;
+        range.DirtyColors = 0;
+    }
 }
 
 void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
-                                    ReadInstanceMatrices readInstanceMatrices)
+                                    ReadInstanceAttributes readInstanceAttributes)
 {
     if (!m_World)
         return;
@@ -1003,7 +1055,7 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
                 const auto meshBounds = Mathematics::BoundingBox::FromMinMax(minimum, maximum);
                 if (!tracked.Instances)
                     tracked.Instances = std::make_unique<InstanceBatch>();
-                readInstanceMatrices(desc.InstanceArrayIndex, *tracked.Instances, meshBounds);
+                readInstanceAttributes(desc.InstanceArrayIndex, *tracked.Instances, meshBounds);
             }
             else
             {
@@ -1524,11 +1576,19 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
             if (slot != GPUScene::kInvalidInstanceIndex && !rebuildAll && !batch.IsDirty(index))
             {
                 const auto& row = scene.GetInstances()[slot];
-                // Settle motion history once when an instance stops, without reporting new motion.
-                if (row.prevTransform != row.transform)
+                const auto color = batch.IsColorDirty(index) ? batch.ColorPayload(index) : row.custom0;
+                const bool colorChanged = std::memcmp(&color, &row.custom0, sizeof(color)) != 0;
+                // Settle motion history even when an RGB edit shares the settling write.
+                if (colorChanged || row.prevTransform != row.transform)
                 {
-                    auto& settled = writes.emplace_back(slot, row).Instance;
-                    settled.prevTransform = settled.transform;
+                    auto& updated = writes.emplace_back(slot, row).Instance;
+                    updated.prevTransform = updated.transform;
+                    updated.custom0 = color;
+                }
+                if (colorChanged)
+                {
+                    scene.BumpInstanceContinuityStamp(slot);
+                    contentChanged = true;
                 }
                 continue;
             }
@@ -1557,6 +1617,7 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
             BuildGpuInstancePayload(instance, matrix, previous, true, batch.MeshBounds.center,
                                     localBoundsRadius, meshEntry->gpuMeshIndex, materialIndex, flags,
                                     0.0f, 0u, 0u, sector.X, sector.Y, sector.Z, layers);
+            instance.custom0 = batch.ColorPayload(index);
             uint32_t affectedFlags = instance.flags;
             bool changed = true;
             if (exists)
@@ -1571,7 +1632,9 @@ void ThreeJsSceneMirror::SubmitInstancedMeshes()
                     (old.boundingCenter - instance.boundingCenter).LengthSquared() != 0.0f ||
                     old.boundingRadius != instance.boundingRadius;
                 affectedFlags |= old.flags;
-                if (appearanceChanged)
+                const bool colorChanged = std::memcmp(&old.custom0, &instance.custom0, sizeof(instance.custom0)) != 0;
+                contentChanged |= colorChanged;
+                if (appearanceChanged || colorChanged)
                     scene.BumpInstanceContinuityStamp(slot);
                 if (moved)
                     movers.push_back({slot, meshHandle, 0u, RenderServices::kNoPreviousSkinPalette});

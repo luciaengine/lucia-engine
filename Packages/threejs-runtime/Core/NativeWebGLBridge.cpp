@@ -3,6 +3,7 @@
 #include "NativeWebGLRenderer.h"
 #include "QuickJsRuntime.h"
 #include "ThreeJsSceneMirror.h"
+#include "Types/FunctionRef.h"
 
 #include <nlohmann/json.hpp>
 
@@ -75,6 +76,23 @@ bool ExtractRawBytes(JSContext* ctx, JSValueConst val, const uint8_t*& outPtr, s
         return true;
     }
     return false;
+}
+
+void ReadFloat32View(JSContext* context, JSValueConst view, FunctionRef<void(std::span<const uint8_t>)> read)
+{
+    const uint8_t* bytes = nullptr;
+    size_t length = 0;
+    JSValue buffer = JS_UNDEFINED;
+    if (JS_GetTypedArrayTypeCtx(context, view) == JS_TYPED_ARRAY_FLOAT32 &&
+        ExtractRawBytes(context, view, bytes, length, buffer))
+    {
+        read(std::span(bytes, length));
+    }
+    else
+    {
+        read({});
+    }
+    JS_FreeValue(context, buffer);
 }
 
 std::string GetStringProp(JSContext* ctx, JSValueConst obj, const char* name)
@@ -474,6 +492,7 @@ const char* kWebGLShimScript = R"JS(
         rows = rows || new Float64Array(0);
         const names = [];
         const instances = [];
+        let instanceColors;
         const geometryGeneration = __luciaMirrorGeometryGeneration();
         let seenCamera = false;
         let poseIndexReady = false;
@@ -570,7 +589,9 @@ const char* kWebGLShimScript = R"JS(
                     rec.supportsSharedScene = !Array.isArray(node.material) && mat.isMeshStandardMaterial &&
                         !mat.isMeshPhysicalMaterial && !node.isSkinnedMesh &&
                         !(node.morphTargetInfluences && node.morphTargetInfluences.length) &&
-                        (!node.isInstancedMesh || (!node.instanceColor && !node.morphTexture)) &&
+                        (!node.isInstancedMesh || (!node.morphTexture && (!node.instanceColor ||
+                            (node.instanceColor.array instanceof Float32Array && node.instanceColor.itemSize === 3 &&
+                             node.instanceColor.meshPerAttribute === 1 && !node.instanceColor.normalized)))) &&
                         !mat.transparent && !mat.wireframe && !mat.alphaTest && !mat.alphaHash &&
                         mat.visible !== false && mat.colorWrite !== false && mat.blending === 1 &&
                         !mat.vertexColors && !mat.flatShading && !hasCustomMaterialHook(mat, 'onBeforeCompile') &&
@@ -632,7 +653,12 @@ const char* kWebGLShimScript = R"JS(
             }
             writeMirrorNode(rows, offset, rec);
             if (rec.isInstancedMesh && rec.supportsSharedScene && node.instanceMatrix?.array instanceof Float32Array) {
-                instances[names.length] = node.instanceMatrix.array.subarray(0, Math.max(0, Math.trunc(node.count)) * 16);
+                const count = Math.max(0, Math.trunc(node.count));
+                instances[names.length] = node.instanceMatrix.array.subarray(0, count * 16);
+                if (node.instanceColor) {
+                    instanceColors ??= [];
+                    instanceColors[names.length] = node.instanceColor.array.subarray(0, count * 3);
+                }
             }
             names.push(rec.name);
 
@@ -651,7 +677,7 @@ const char* kWebGLShimScript = R"JS(
             if (camera && !seenCamera) {
                 pushNode(camera, 0, scene.children ? scene.children.length : 0);
             }
-            __luciaSyncSceneMirror(rows.buffer, names, instances);
+            __luciaSyncSceneMirror(rows.buffer, names, instances, instanceColors);
         } finally {
             if (!mirrorRows || rows.length > mirrorRows.length) mirrorRows = rows;
         }
@@ -1511,7 +1537,7 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsReadAuthoredPose, "__luciaReadAuthoredPose", 2));
     JS_SetPropertyStr(m_Context, global, "__luciaMirrorRowWidth", JS_NewInt32(m_Context, kMirrorRowWidth));
     JS_SetPropertyStr(m_Context, global, "__luciaSyncSceneMirror",
-                      JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 3));
+                      JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 4));
     JS_SetPropertyStr(m_Context, global, "__luciaReportAppCamera",
                       JS_NewCFunction(m_Context, JsReportAppCamera, "__luciaReportAppCamera", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaFillEditCamera",
@@ -2406,16 +2432,26 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         }
         JS_FreeValue(ctx, name);
     }
-    std::vector<JSValue> instanceViews;
+    struct InstanceViews
+    {
+        JSValue Matrices = JS_UNDEFINED;
+        JSValue Colors = JS_UNDEFINED;
+    };
+    std::vector<InstanceViews> instanceViews;
     if (argc >= 3 && self->m_SceneMirror->IsSharedSceneActive() && JS_IsArrayCtx(ctx, argv[2]))
     {
+        const bool hasColors = argc >= 4 && JS_IsArrayCtx(ctx, argv[3]);
         for (MirrorNodeDesc& desc : descs)
         {
             if (desc.MirrorId == 0 || !desc.IsInstancedMesh || !desc.SupportsSharedScene || !desc.HasBounds)
                 continue;
-            JSValue view = JS_GetPropertyUint32(ctx, argv[2], desc.InstanceArrayIndex);
+            const uint32_t row = desc.InstanceArrayIndex;
+            InstanceViews views;
+            views.Matrices = JS_GetPropertyUint32(ctx, argv[2], row);
+            if (hasColors)
+                views.Colors = JS_GetPropertyUint32(ctx, argv[3], row);
             desc.InstanceArrayIndex = static_cast<uint32_t>(instanceViews.size());
-            instanceViews.push_back(view);
+            instanceViews.push_back(views);
         }
     }
 
@@ -2424,23 +2460,19 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
     self->m_SceneMirror->SyncFromScene(descs, [ctx, &instanceViews](uint32_t row,
                                                                ThreeJsSceneMirror::InstanceBatch& instances,
                                                                const Mathematics::BoundingBox& bounds) {
-        JSValueConst view = row < instanceViews.size() ? instanceViews[row] : JS_UNDEFINED;
-        const uint8_t* bytes = nullptr;
-        size_t length = 0;
-        JSValue buffer = JS_UNDEFINED;
-        if (JS_GetTypedArrayTypeCtx(ctx, view) == JS_TYPED_ARRAY_FLOAT32 &&
-            ExtractRawBytes(ctx, view, bytes, length, buffer))
-        {
-            instances.Update(std::span(bytes, length), bounds);
-        }
-        else
-        {
-            instances.Update({}, bounds);
-        }
-        JS_FreeValue(ctx, buffer);
+        const InstanceViews views = row < instanceViews.size() ? instanceViews[row] : InstanceViews{};
+        ReadFloat32View(ctx, views.Matrices, [&instances, &bounds](std::span<const uint8_t> bytes) {
+            instances.Update(bytes, bounds);
+        });
+        ReadFloat32View(ctx, views.Colors, [&instances](std::span<const uint8_t> bytes) {
+            instances.UpdateColors(bytes);
+        });
     });
-    for (JSValue view : instanceViews)
-        JS_FreeValue(ctx, view);
+    for (const InstanceViews& views : instanceViews)
+    {
+        JS_FreeValue(ctx, views.Matrices);
+        JS_FreeValue(ctx, views.Colors);
+    }
     return JS_UNDEFINED;
 }
 
