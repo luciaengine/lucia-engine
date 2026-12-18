@@ -1992,6 +1992,12 @@ bool SampleNextBounceCoordWithDiffPdf(
 {
     outPureDiffPdf = 0.0;
     float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 4u) : Rand01(seed);
+    // At one sample per pixel, distribute rare glass exit events across neighbors.
+    // Rotate the pixel grid and advance by sqrt(2)-1 to decorrelate from the
+    // entry sample. Keep the RNG draws so later bounces use the same stream.
+    bool smoothInterface = bounce == 1u && hs.TransWeight > 0.01 && hs.Surf.Roughness < 0.05 && uTraceCfg.y == 1u;
+    if (smoothInterface)
+        uTrans = fract(PtIgNoise(vec2(bnCoord.y, -bnCoord.x)) + fract(0.41421356 * float(uTraceCfg.z & 4095u)));
     if (hs.TransWeight > 0.01 && uTrans < hs.TransWeight)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
@@ -2006,6 +2012,10 @@ bool SampleNextBounceCoordWithDiffPdf(
         float Fr = r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
         vec3 refrDir = refract(rd, H, eta);
         float uFr = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 5u) : Rand01(seed);
+        // Within [0, TransWeight), reserve the upper Fresnel fraction for
+        // reflection. This groups reflection and opaque paths in one tail.
+        if (smoothInterface)
+            uFr = 1.0 - uTrans / hs.TransWeight;
         if (length(refrDir) < 1e-4 || uFr < Fr)
         {
             rd = normalize(reflect(-hs.V, H));

@@ -153,7 +153,8 @@ void main()
     bool needNext = false;
     if (!isFinalBounce)
     {
-        needNext = SampleNextBounceCoord(hs, bounce, ivec2(0), seed, ro, rd, throughput, prevBsdfPdf,
+        ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
+        needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,
                                          prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                          sampleDiff, sampleSpec, nextQ);
     }
