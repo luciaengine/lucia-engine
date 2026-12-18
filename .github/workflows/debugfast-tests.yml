@@ -89,16 +89,17 @@ jobs:
           key: linux-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
           restore-keys: linux-archives-${{ runner.os }}-${{ runner.arch }}-
 
-      # ccache keeps repeat builds incremental across runs.
+      # Keep source lines for stack traces without caching full local variable
+      # information. Start a fresh cache when changing the debug format.
       - name: Restore ccache
         id: ccache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/ccache
-          key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: linux-ccache-g1-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
-            linux-ccache-${{ runner.os }}-
+            linux-ccache-g1-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
+            linux-ccache-g1-${{ runner.os }}-
 
       - name: Install pinned Three.js test dependencies
         working-directory: Apps/WebLibrary/ts
@@ -112,6 +113,8 @@ jobs:
           cmake --preset linux-x64-local \
             -DCMAKE_BUILD_TYPE=DebugFast \
             -DBUILD_TESTING=ON \
+            -DCMAKE_C_FLAGS_DEBUGFAST=-g1 \
+            -DCMAKE_CXX_FLAGS_DEBUGFAST=-g1 \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           rm -rf dependencies/vcpkg/buildtrees dependencies/vcpkg/packages
@@ -133,6 +136,7 @@ jobs:
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
+          ccache --zero-stats
           cmake --build --preset linux-x64-local --parallel 4
           ccache -s || true
 
@@ -141,7 +145,7 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/ccache
-          key: linux-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: linux-ccache-g1-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The hosted runner has no GPU (Vulkan is Mesa lavapipe), no sound card and no window
       # manager, so the suites below cannot pass here; they stay registered and run on a
@@ -180,13 +184,15 @@ jobs:
           retention-days: 7
 
   windows:
-    name: vs-x64-local DebugFast build and ctest
+    name: MSVC Ninja DebugFast build and ctest
     runs-on: windows-latest
     # Non-blocking until the job is green once: the Windows runner image,
     # the Visual Studio edition on it and a Vulkan device are unverified here.
     continue-on-error: true
     timeout-minutes: 360
     env:
+      PRESET: ninja-x64-sccache
+      SCCACHE_CACHE_SIZE: 4G
       VCPKG_MAX_CONCURRENCY: '4'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
@@ -194,19 +200,24 @@ jobs:
         with:
           persist-credentials: false
 
-      # The repo prefers the vs2026 presets and accepts vs2022; pick by what
-      # the image holds, so the job follows the preset the owner builds with.
-      - name: Pick the Visual Studio preset
+      # Ninja uses the compiler launcher. The preset embeds MSVC debug data
+      # in each object so a cached compile does not depend on a shared PDB.
+      - name: Locate MSVC and install sccache
         shell: pwsh
         run: |
           $vswhere = "${Env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $edition = & $vswhere -latest -property displayName
-          Write-Host "Newest Visual Studio on the runner: $edition"
-          if ($edition -match '2026') {
-            'PRESET=vs2026-x64-local' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          } else {
-            'PRESET=vs2022-x64-local' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC x64 tools are missing' }
+          "VSDEVCMD=$vs\Common7\Tools\VsDevCmd.bat" >> $env:GITHUB_ENV
+          $name = 'sccache-v0.21.0-x86_64-pc-windows-msvc'
+          $zip = "$env:RUNNER_TEMP\sccache.zip"
+          Invoke-WebRequest "https://github.com/mozilla/sccache/releases/download/v0.21.0/$name.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '1a2b19e68170ce500784a9d252c2a63eeca37fe5649bccb6a6bc681072241a34') {
+            throw 'Unexpected sccache archive digest'
           }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\$name" >> $env:GITHUB_PATH
+          "SCCACHE_DIR=$env:RUNNER_TEMP\sccache" >> $env:GITHUB_ENV
 
       # The engine hosts .NET 10; configure stops and names the fix without it.
       - name: Install the .NET 10 SDK when the image lacks one
@@ -252,16 +263,15 @@ jobs:
           key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
           restore-keys: windows-archives-${{ runner.os }}-${{ runner.arch }}-
 
-      # ccache when the image holds it; the Configure step checks for it.
-      - name: Restore ccache
-        id: ccache
+      - name: Restore sccache
+        id: sccache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ runner.temp }}\ccache
-          key: windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}\sccache
+          key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
-            windows-ccache-${{ runner.os }}-
+            windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
+            windows-sccache-${{ runner.os }}-
 
       - name: Install pinned Three.js test dependencies
         working-directory: Apps/WebLibrary/ts
@@ -269,17 +279,15 @@ jobs:
 
       - name: Configure
         id: configure
-        shell: pwsh
+        shell: cmd
         env:
           VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
-          CCACHE_DIR: ${{ runner.temp }}\ccache
         run: |
-          $launcher = @()
-          if (Get-Command ccache -ErrorAction SilentlyContinue) {
-            $launcher = @('-DCMAKE_C_COMPILER_LAUNCHER=ccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache')
-          }
-          cmake --preset $env:PRESET -DBUILD_TESTING=ON @launcher
-          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue dependencies\vcpkg\buildtrees, dependencies\vcpkg\packages
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          cmake --preset %PRESET% -DBUILD_TESTING=ON -DRENDERING_ENABLE_GPU_CULLING=OFF || exit /b 1
+          if exist dependencies\vcpkg\buildtrees rmdir /s /q dependencies\vcpkg\buildtrees
+          if exist dependencies\vcpkg\packages rmdir /s /q dependencies\vcpkg\packages
 
       - name: Save vcpkg binary cache
         if: "!cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true'"
@@ -293,21 +301,24 @@ jobs:
       # 16 GB of memory.
       - name: Build the whole tree
         id: build
-        shell: pwsh
+        shell: cmd
         env:
-          CCACHE_DIR: ${{ runner.temp }}\ccache
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
         run: |
-          cmake --build --preset $env:PRESET --parallel 4
-          $buildExit = $LASTEXITCODE
-          if (Get-Command ccache -ErrorAction SilentlyContinue) { ccache -s }
-          exit $buildExit
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          cmake --build --preset %PRESET% --parallel 4
+          set "buildExit=%ERRORLEVEL%"
+          sccache --show-stats
+          sccache --stop-server
+          exit /b %buildExit%
 
-      - name: Save ccache
+      - name: Save sccache
         if: "!cancelled() && steps.configure.outcome == 'success'"
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ runner.temp }}\ccache
-          key: windows-ccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}\sccache
+          key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Run ctest
         shell: pwsh
