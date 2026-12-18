@@ -191,7 +191,6 @@ class PathTracingService
         // Captured with the encoder so resized views cannot inherit an old submission.
         std::shared_ptr<std::atomic_bool> UpscalerHasHistory;
         uint32_t AccumulatedSamples = 0;
-        uint32_t FrameIndex = 0;
     };
 
     struct alignas(16) EmissiveTriGPU
@@ -329,6 +328,8 @@ class PathTracingService
     size_t m_EnvCdfBytes = 0;
     Rendering::BufferHandle m_RadianceCacheBuf{};
     size_t m_RadianceCacheBytes = 0;
+    uint64_t m_LightingHash = 0;
+    uint32_t m_TraceIndex = 0;
     bool m_RadianceCacheInitialized = false;
     uint64_t m_LastEnvCdfBakeCount = ~0ull;
     uint64_t m_LastEnvCdfDigest = 0;

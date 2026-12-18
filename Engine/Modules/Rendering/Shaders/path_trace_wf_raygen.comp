@@ -459,6 +459,23 @@ void main()
         if (sampleTookPrimarySpec)
             stateFlags |= kWfStatePrimarySpSpec;
 
+        // Preserve the sampled specular lobe. Refresh at least a quarter of
+        // diffuse paths during motion and all paths while converging.
+        if (needNextBounce && !sampleTookPrimarySpec && useRadianceCache && spp == 1u &&
+            uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
+        {
+            vec3 indirect;
+            if ((uFlags.w == 1u || uFlags.x != 0u) && ((pxIdx + uTraceCfg.z) & 3u) != 0u &&
+                PtReadSurface(primaryHs, indirect))
+            {
+                sampleDiff += indirect;
+                stateFlags |= kWfStateSurfaceReuse;
+                needNextBounce = false;
+            }
+            else
+                stateFlags |= kWfStateSurfaceUpdate;
+        }
+
         if (needNextBounce)
         {
             if (primaryIsWater && dot(rd, primaryHs.GeomN) < 0.0)

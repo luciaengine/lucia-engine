@@ -137,6 +137,14 @@ void main()
                 vec3 gLin = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb) /
                             max(ge_wfState[pxIdx].B0AfterTp.rgb, vec3(1e-4));
                 PtRadCacheSplatGuide(gHitPos, gNormal, gDir0, gLin, b0Pdf);
+                if ((stateFlags & kWfStateSurfaceUpdate) != 0u)
+                {
+                    // Deposit only fresh paths, before any temporal or spatial filtering.
+                    vec3 indirect = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb) / gDiffAlbedo;
+                    uint key = PtSurfaceKey(WfPrimaryHit(pxIdx), gNormal);
+                    if (!any(isnan(indirect)) && !any(isinf(indirect)))
+                        PtInsertLighting(kRadCacheEntries, key >> 1u, key, min(indirect, vec3(uScalarParams.y)));
+                }
             }
         }
     }

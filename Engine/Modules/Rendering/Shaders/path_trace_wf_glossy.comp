@@ -150,6 +150,14 @@ void main()
     bool canContinue = !isFinalBounce && (isDeltaSurface || !(maxBounces == 2u && bounce >= 2u));
     uint nextQ = kWfQueueGlossy;
     bool needNext = false;
+    vec3 indirect;
+    if (canContinue && useRadianceCache && uFlags.w == 1u && uTraceCfg.y == 1u &&
+        bounce == 1u && sampleTookPrimarySpec && prevWasDelta && !isGlass &&
+        PtSurfaceReceiver(hs) && PtReadSurface(hs, indirect))
+    {
+        sampleSpec += throughput * indirect;
+        canContinue = false;
+    }
     if (canContinue)
     {
         needNext = SampleNextBounceCoord(hs, bounce, ivec2(0), seed, ro, rd, throughput, prevBsdfPdf,

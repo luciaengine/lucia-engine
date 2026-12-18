@@ -1799,7 +1799,8 @@ bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width,
                                  Rendering::BufferMemoryUsage::DeviceLocal, Rendering::BufferCreateFlags::None, name);
     };
     return alloc(vb.WfCountersBuf, vb.WfCountersBytes, 8u * 16u, counterUsage, "PathTracing.WF.Counters") &&
-           alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * 13u * 16u, storageUsage, "PathTracing.WF.State") &&
+           alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * 13u * 16u,
+                 storageUsage | static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc), "PathTracing.WF.State") &&
            alloc(vb.WfRayPoolBuf, vb.WfRayPoolBytes, totalPx * 4u * 16u, storageUsage, "PathTracing.WF.RayPool") &&
            alloc(vb.WfQueuesBuf, vb.WfQueuesBytes, totalPx * 6u * sizeof(uint32_t), storageUsage,
                  "PathTracing.WF.Queues");
@@ -2171,8 +2172,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                    (settings.WavefrontSorting ? 32u : 0u);
 
     uint64_t sceneHash = 14695981039346656037ull;
-    sceneHash = FnvMix(sceneHash, &width, sizeof(width));
-    sceneHash = FnvMix(sceneHash, &height, sizeof(height));
+    sceneHash = FnvMix(sceneHash, &worldId, sizeof(worldId));
+    sceneHash = FnvMix(sceneHash, &skyCube.id, sizeof(skyCube.id));
     sceneHash = FnvMix(sceneHash, &m_LastInstanceCount, sizeof(m_LastInstanceCount));
     sceneHash = FnvMix(sceneHash, packedLights, static_cast<size_t>(lightCount) * sizeof(PathTraceLightGPU));
     sceneHash = FnvMix(sceneHash, &maxBounces, sizeof(maxBounces));
@@ -2194,6 +2195,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     cameraHash = FnvMix(cameraHash, unjitteredProj.Data(), sizeof(float) * 16u);
 
     const uint64_t activeInstanceHash = m_TlasBuildExecuted ? m_PendingTlasHash : m_BuiltInstanceHash;
+    // A view starting or resizing loses screen history only. Surface lighting belongs
+    // to the world, and even a newly allocated camera must see scene edits.
+    const uint64_t materialEpoch = Material::GetGlobalContentEpoch();
+    uint64_t lightingHash = FnvMix(sceneHash, &materialEpoch, sizeof(materialEpoch));
+    lightingHash = FnvMix(lightingHash, &activeInstanceHash, sizeof(activeInstanceHash));
+    sceneHash = FnvMix(sceneHash, &width, sizeof(width));
+    sceneHash = FnvMix(sceneHash, &height, sizeof(height));
     const bool instancesChanged = (activeInstanceHash != vb->LastInstanceHash);
     const bool hardReset = !settings.Accumulate || buffersResized || !vb->HasPrevCamera ||
                            vb->AccumulatedSamples == 0u || sceneHash != vb->LastSceneHash ||
@@ -2240,7 +2248,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (!m_EnvCdfBuf.IsValid())
         return sourceHdr;
 
-    constexpr size_t kRadCacheByteSize = static_cast<size_t>(kRadianceCacheEntries) * kRadianceCacheEntryBytes;
+    // Separate banks for outgoing bounce radiance and incident diffuse lighting.
+    constexpr uint32_t kTotalEntries = 2u * kRadianceCacheEntries;
+    constexpr size_t kRadCacheByteSize = static_cast<size_t>(kTotalEntries) * kRadianceCacheEntryBytes;
     if (!m_RadianceCacheBuf.IsValid())
     {
         Rendering::BufferDesc rcd{};
@@ -2434,7 +2444,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.NonAmbientCount = nonAmbientCount;
     ubo.TraceCfg[0] = maxBounces;
     ubo.TraceCfg[1] = spp;
-    ubo.TraceCfg[2] = ++vb->FrameIndex;
+    ubo.TraceCfg[2] = ++m_TraceIndex;
     ubo.TraceCfg[3] = emissiveTriCount;
     static const bool segmentLighting = Platform::EnvironmentSwitchEnabled("GE_PT_SEGMENT_LIGHTING", true);
     static const bool neuralDenoise = [] {
@@ -2493,13 +2503,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         auto decayUb = frame.AllocUpload<CacheDecayParamsUBO>();
         if (!decayUb.Valid())
             return sourceHdr;
-        const bool cacheHardReset = hardReset || !m_RadianceCacheInitialized;
+        const bool cacheHardReset = !settings.Accumulate || !m_RadianceCacheInitialized ||
+                                    lightingHash != m_LightingHash;
+        m_LightingHash = lightingHash;
         m_RadianceCacheInitialized = true;
         CacheDecayParamsUBO decay{};
-        decay.Params[0] = kRadianceCacheEntries;
+        decay.Params[0] = kTotalEntries;
         decay.Params[1] = ubo.TraceCfg[2];
         decay.Params[2] = cacheHardReset ? 1u : 0u;
-        decay.Params[3] = anyMoved ? 1u : 0u;
+        decay.Params[3] = objectsMoved ? 1u : 0u;
         *decayUb.Ptr = decay;
 
         frame.AddComputePass(
@@ -2541,7 +2553,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     return;
                 cl->SetPipeline(pipe);
                 cl->BindDescriptorSet(0, ds, pipe);
-                cl->Dispatch((kRadianceCacheEntries + 63u) / 64u, 1u, 1u);
+                cl->Dispatch((kTotalEntries + 63u) / 64u, 1u, 1u);
             });
     }
 

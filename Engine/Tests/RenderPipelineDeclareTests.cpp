@@ -51035,7 +51035,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         FramePools pools(device.get());
         uint64_t frameIndex = 1;
 
-        auto runFrames = [&](bool wavefront, int targetFrames, float sunIntensity) -> ViewReadbackResult {
+        ViewId activeView = viewId;
+        int reusedPixels = -1;
+        auto runFrames = [&](bool wavefront, int targetFrames, float sunIntensity, bool checkSurface = false) -> ViewReadbackResult {
             setSunIntensity(sunIntensity);
             ViewReadbackResult outImg{};
             int executed = 0;
@@ -51051,6 +51053,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                 ptService.Schedule(frame, 100u, &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
+                std::shared_ptr<Rendering::RGBufferReadbackTicket> stateTicket;
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
@@ -51087,16 +51090,25 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     Engine::Renderer::ResolvedPathTracingSettings cfg{};
                     cfg.Enabled = true;
                     cfg.MaxBounces = 3;
-                    cfg.SamplesPerPixel = 2;
-                    cfg.Accumulate = false;
+                    cfg.SamplesPerPixel = checkSurface ? 1 : 2;
+                    cfg.Accumulate = checkSurface;
                     cfg.Denoise = false;
                     cfg.RadianceCache = true;
-                    cfg.RestirGi = true;
+                    cfg.RestirGi = !checkSurface;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
                     cfg.SkyIntensity = 0.02f;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, activeView, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    if (checkSurface && executed + 1 == targetFrames)
+                    {
+                        char name[kRenderViewNameCapacity];
+                        FormatViewName(name, "PathTracing.WF.State.View", activeView, "");
+                        const auto state = frame.FindBuffer(name);
+                        if (state.IsValid())
+                            stateTicket = RequestBufferReadbackRG(device.get(), frame, state, 0u,
+                                                                  64u * 64u * 13u * 16u, "PTG.Surface");
+                    }
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTG.Readback");
                 }
@@ -51108,6 +51120,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     ViewReadbackResult rb{};
                     if (ticket->TryGet(rb))
                     {
+                        if (checkSurface && executed + 1 == targetFrames)
+                        {
+                            // GE_PTWfState.PrevHitAndFlags.w records paths terminated by surface reuse.
+                            std::vector<uint32_t> state(64u * 64u * 52u);
+                            reusedPixels = -1;
+                            if (CopyResolvedReadback(stateTicket, state.data(), state.size() * sizeof(uint32_t)))
+                            {
+                                reusedPixels = 0;
+                                for (size_t i = 19; i < state.size(); i += 52)
+                                    if (state[i] & (1u << 11))
+                                        ++reusedPixels;
+                            }
+                        }
                         outImg = rb;
                         ++executed;
                     }
@@ -51147,6 +51172,25 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         ptService.ResetAccumulation();
         const ViewReadbackResult wfLit = runFrames(true, 8, 25.0f);
         const ViewReadbackResult wfDark = runFrames(true, 6, 0.0f);
+        // Warm a matte room, then move to a new camera with no screen history.
+        ptService.ResetAccumulation();
+        runFrames(true, 18, 25.0f, true);
+        const CameraId secondCamera = rs.Views().AllocateCamera("PTGuideSecondCam");
+        activeView = rs.Views().AllocateView("PTGuideSecondView", secondCamera);
+        rs.Views().SetViewWorldId(activeView, 1u);
+        cam.view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.1f, 0.5f, -2.5f), Mathematics::Vector3(0.0f, 0.0f, 1.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        cam.viewRel = cam.view;
+        cam.viewProj = cam.viewProjRel = proj * cam.view;
+        cam.cameraPos.x = 0.1f;
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(secondCamera, cam, {0.1f, 100.0f});
+        ASSERT_EQ(runFrames(true, 1, 25.0f, true).width, 64u);
+        RecordProperty("secondViewSurfaceHits", reusedPixels);
+        EXPECT_GT(reusedPixels, 0);
+        ASSERT_EQ(runFrames(true, 1, 0.0f, true).width, 64u);
+        EXPECT_EQ(reusedPixels, 0);
         Logger::Log::Flush();
 
         ASSERT_EQ(megaLit.width, 64u);

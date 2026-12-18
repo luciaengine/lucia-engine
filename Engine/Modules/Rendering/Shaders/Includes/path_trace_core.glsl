@@ -608,13 +608,11 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
     return false;
 }
 
-void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
+void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
 {
-    uint slot0, tag, nFace;
-    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
     for (uint probe = 0u; probe < 2u; ++probe)
     {
-        uint slot = (slot0 + probe) & kRadCacheMask;
+        uint slot = base + ((slot0 + probe) & kRadCacheMask);
         uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
         if (existing == 0u || existing == tag)
         {
@@ -630,6 +628,13 @@ void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
             return;
         }
     }
+}
+
+void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
+{
+    uint slot0, tag, nFace;
+    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
+    PtInsertLighting(0u, slot0, tag, clampedRad);
 }
 
 void PtRadCacheInsert(vec3 posWS, vec3 geomN, vec3 radLout)
@@ -2451,6 +2456,36 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
 
     uint lane = (pixel % uDims.x & 1u) | ((pixel / uDims.x & 1u) << 1u);
     return lane != ((uTraceCfg.z >> 2u) & 3u);
+}
+
+// A fixed 10 cm footprint keeps the same address across camera distances.
+// Only the indirect diffuse term is shared. Direct visibility stays per ray.
+uint PtSurfaceKey(vec3 pos, vec3 normal)
+{
+    ivec3 cell = ivec3(floor(pos * 10.0 + normal * 0.04));
+    return PtRadCacheHash(cell, packSnorm4x8(vec4(round(normal * 16.0) / 16.0, 0.0)), 0);
+}
+
+bool PtSurfaceReceiver(GE_HitSurface hit)
+{
+    return hit.Surf.Roughness >= 0.8 && hit.Surf.Metalness <= 0.05 && hit.Surf.ClearCoat <= 0.0 &&
+           hit.TransWeight <= 0.0 && hit.EmissivePeak <= 0.0 && !hit.HasSss && !PtSubmerged() &&
+           hit.Surf.SheenWeight <= 0.0 && hit.Surf.FuzzWeight <= 0.0;
+}
+
+bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
+{
+    uint key = PtSurfaceKey(hit.HitPos, hit.Surf.N);
+    for (uint probe = 0u; probe < 2u; ++probe)
+    {
+        uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
+        if (ge_ptRadCache[slot].KeyAndFrameRgb.x == key && ge_ptRadCache[slot].FrameCountMeta.z >= 16u)
+        {
+            indirect = ge_ptRadCache[slot].MeanAndShortR.rgb * hit.Surf.Albedo * (1.0 - hit.Surf.Metalness);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool PtUseLightReservoirs()
