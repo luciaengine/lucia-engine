@@ -9,6 +9,8 @@ file(GLOB_RECURSE LEVEL_DESIGN_PUBLIC_HEADERS
 set(LEVEL_DESIGN_SOURCES
     Source/PolyMesh.cpp
     Source/GeometryAttributes.cpp
+    Source/SdfModel.cpp
+    Source/SdfMeshExtraction.cpp
     Source/MeshOps.cpp
     Source/LevelWalls.cpp
     Source/LevelRoofs.cpp
@@ -54,6 +56,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     add_executable(LevelDesignTests
         Tests/LevelDesignTests.cpp
         Tests/GeometryAttributeTests.cpp
+        Tests/SdfModelTests.cpp
         Tests/PlacementTests.cpp
         Tests/PlacementViewTests.cpp
         Tests/SceneBoundsLintTests.cpp
