@@ -2427,11 +2427,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
-    // With one analytic source and a small emitter set, sample each type directly
+    // With one analytic source and up to one box worth of triangles, sample each type directly
     // during camera motion. The general kernel can use the same path on fallback.
     const bool directLights = nonAmbientCount + emissiveTriCount < 3u ||
         (cameraMoved && !objectsMoved && spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
-         emissiveTriCount <= 8u && m_EmissiveTotalWeight > 1e-6f);
+         emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f);
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
