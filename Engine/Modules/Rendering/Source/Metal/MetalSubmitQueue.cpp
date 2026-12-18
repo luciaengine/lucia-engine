@@ -264,6 +264,16 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
     }
     if (Metal4Queue != nullptr)
     {
+        if (submit.PresentReady != nullptr)
+        {
+            // The FIFO orders this signal after the scene, even behind deferred waits.
+            Metal4Queue->signalEvent(submit.PresentReady, submit.PresentValue);
+            auto* copy = submit.Buffers.front()->Buffer;
+            copy->commit();
+            copy->release();
+            submit.Buffers.clear();
+            return;
+        }
         bool skipTimelineSignal = false;
         if (submit.TimelineValue != 0u && Timeline != nullptr)
         {

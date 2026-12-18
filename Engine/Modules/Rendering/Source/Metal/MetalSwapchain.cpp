@@ -26,9 +26,6 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
         return false;
     }
     m_Layer = layer;
-#if !defined(GE_PLATFORM_IOS)
-    m_AcquireGroup = dispatch_group_create();
-#endif
 
     m_Layer->setDevice(device.GetMTLDevice());
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
@@ -38,6 +35,17 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
     // compression) — readback paths will fail while set.
     static const bool kFramebufferOnly = Platform::EnvironmentSwitchEnabled("GE_METAL_FBO_ONLY", false);
     m_Layer->setFramebufferOnly(kFramebufferOnly);
+#if !defined(GE_PLATFORM_IOS)
+    // Metal 4 queue waits gate every subsequent encoder. Render into private
+    // storage and make only the final copy wait for Core Animation.
+    if (device.UsesMetal4() && !kFramebufferOnly)
+    {
+        m_PresentQueue = NS::TransferPtr(device.GetMTLDevice()->newCommandQueue());
+        m_PresentEvent = NS::TransferPtr(device.GetMTLDevice()->newEvent());
+        if (m_PresentQueue && m_PresentEvent)
+            m_AcquireGroup = dispatch_group_create();
+    }
+#endif
     m_Layer->setDrawableSize(CGSize{static_cast<double>(width), static_cast<double>(height)});
     MetalLayerBridge::SetLayerDisplaySyncEnabled(m_Layer, vsync);
     MetalLayerBridge::SetLayerMaximumDrawableCount(m_Layer, kImageCount);
@@ -83,6 +91,12 @@ void MetalSwapchain::Shutdown(MetalDevice& device)
         m_CurrentDrawable = nullptr;
     }
     std::lock_guard<std::recursive_mutex> lock(device.m_ResourceMutex);
+    for (auto& handle : m_PresentTextures)
+    {
+        if (handle.IsValid())
+            device.DestroyTexture(handle);
+        handle = {};
+    }
     for (auto& handle : m_SlotTextures)
     {
         if (handle.IsValid() && device.m_Textures.IsValid(ToGeneric(handle)))
@@ -197,8 +211,7 @@ void MetalSwapchain::PrefetchDrawable()
     if (m_AcquireGroup == nullptr || m_AcquirePending)
         return;
 
-    // Overlap Core Animation backpressure with the frame fence and next
-    // update. There is only one request per present, even on a stalled layer.
+    // The layer can block while the render thread records the frame.
     m_AcquirePending = true;
     dispatch_group_async_f(m_AcquireGroup, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), this,
                            [](void* context) {
@@ -235,7 +248,7 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
     {
         return false;
     }
-    if (m_CurrentDrawable != nullptr)
+    if (HasCurrentDrawable())
     {
         // Acquire without an intervening present: reuse the current drawable.
         outImageIndex = m_CurrentSlot;
@@ -244,23 +257,50 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
 
     SyncDrawableSizeToLayerBounds(&device);
 
-    CA::MetalDrawable* drawable = nullptr;
-    if (m_AcquirePending)
-        drawable = FinishPrefetch();
-    else if ((drawable = m_Layer->nextDrawable()) != nullptr)
+    const uint32_t nextSlot = (m_CurrentSlot + 1) % kImageCount;
+    MTL::Texture* texture = nullptr;
+    if (UsesPresentCopy())
+    {
+        std::lock_guard<std::recursive_mutex> lock(device.m_ResourceMutex);
+        TextureHandle& target = m_PresentTextures[nextSlot];
+        const MetalTexture* existing = target.IsValid() ? device.GetMetalTexture(target) : nullptr;
+        if (existing == nullptr || existing->width != m_Width || existing->height != m_Height ||
+            existing->format != m_Format)
+        {
+            TextureDesc desc{};
+            desc.width = m_Width;
+            desc.height = m_Height;
+            desc.format = static_cast<uint32_t>(m_Format);
+            desc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::TransferSrc);
+            desc.debugName = "Metal.PresentColor";
+            TextureHandle replacement = device.CreateTexture(desc);
+            if (!replacement.IsValid())
+                return false;
+            if (target.IsValid())
+                device.DestroyTexture(target);
+            target = replacement;
+            existing = device.GetMetalTexture(target);
+        }
+        if (!existing || !existing->texture)
+            return false;
+        texture = existing->texture;
+        PrefetchDrawable();
+    }
+    else
+    {
+        CA::MetalDrawable* drawable = m_Layer->nextDrawable();
+        if (drawable == nullptr)
+        {
+            Logger::Log::Warning("MetalSwapchain: nextDrawable returned null (window occluded or layer detached)");
+            return false;
+        }
         drawable->retain();
-    if (drawable == nullptr)
-    {
-        Logger::Log::Warning("MetalSwapchain: nextDrawable returned null (window occluded or layer detached)");
-        return false;
+        m_CurrentDrawable = drawable;
+        if (device.UsesMetal4())
+            device.EnqueueDrawableWait(drawable);
+        texture = drawable->texture();
     }
-    m_CurrentDrawable = drawable;
-    if (device.UsesMetal4())
-    {
-        device.EnqueueDrawableWait(drawable);
-    }
-
-    m_CurrentSlot = (m_CurrentSlot + 1) % kImageCount;
+    m_CurrentSlot = nextSlot;
 
     std::lock_guard<std::recursive_mutex> lock(device.m_ResourceMutex);
     MetalTexture* slot = device.m_Textures.Get(ToGeneric(m_SlotTextures[m_CurrentSlot]));
@@ -268,8 +308,7 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
     {
         return false;
     }
-    MTL::Texture* texture = drawable->texture();
-    slot->texture = texture; // borrowed from the drawable; never released by the slot
+    slot->texture = texture; // Borrowed from the drawable or the private presentation target.
     slot->width = static_cast<uint32_t>(texture->width());
     slot->height = static_cast<uint32_t>(texture->height());
 
@@ -286,15 +325,15 @@ bool MetalSwapchain::Present(MTL::CommandBuffer* commandBuffer)
     commandBuffer->presentDrawable(m_CurrentDrawable);
     m_CurrentDrawable->release();
     m_CurrentDrawable = nullptr;
-    PrefetchDrawable();
     return true;
 }
 
 CA::MetalDrawable* MetalSwapchain::TakeDrawableForPresent()
 {
+    if (m_AcquirePending)
+        return FinishPrefetch();
     CA::MetalDrawable* drawable = m_CurrentDrawable;
     m_CurrentDrawable = nullptr;
-    PrefetchDrawable();
     return drawable;
 }
 

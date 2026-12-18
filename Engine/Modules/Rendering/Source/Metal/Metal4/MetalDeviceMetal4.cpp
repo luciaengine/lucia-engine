@@ -193,14 +193,61 @@ std::unique_ptr<Metal4Recording> MetalDevice::CreateEmptyRecording(NS::String* l
 void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
 {
     static NS::String* const kPresentLabel = NS::String::string("GE Present", NS::UTF8StringEncoding)->retain();
-    // The frame permit returns when the present's (empty) command buffer completes, which is after
-    // every earlier command buffer of the graphics queue.
     MetalSubmitQueue::Submit submit;
-    if (std::unique_ptr<Metal4Recording> recording = CreateEmptyRecording(kPresentLabel))
-        submit.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, m_FrameSemaphore));
+    submit.AdvancesTimeline = false;
+    const auto start = std::chrono::steady_clock::now();
+    auto* drawable = swapchain.TakeDrawableForPresent();
+    if (swapchain.UsesPresentCopy())
+    {
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        {
+            std::lock_guard lock(m_FrameTimingMutex);
+            m_LastFrameSync.acquireMs += std::chrono::duration<double, std::milli>(elapsed).count();
+        }
+        MTL::Texture* source = nullptr;
+        {
+            std::lock_guard lock(m_ResourceMutex);
+            const auto* slot = GetMetalTexture(swapchain.GetSlotTexture(swapchain.GetCurrentSlot()));
+            source = slot ? slot->texture : nullptr;
+        }
+        if (!drawable || !source || source->width() != drawable->texture()->width() ||
+            source->height() != drawable->texture()->height() || source->pixelFormat() != drawable->texture()->pixelFormat())
+        {
+            if (drawable)
+                drawable->release();
+            FinalizeFrameMetal4();
+            return;
+        }
+
+        auto* copy = swapchain.m_PresentQueue->commandBuffer();
+        auto* ready = swapchain.m_PresentEvent.get();
+        if (copy)
+            copy->encodeWait(ready, ++swapchain.m_PresentValue);
+        auto* blit = copy ? copy->blitCommandEncoder() : nullptr;
+        if (!blit)
+        {
+            drawable->release();
+            FinalizeFrameMetal4();
+            return;
+        }
+        copy->setLabel(kPresentLabel);
+        blit->copyFromTexture(source, drawable->texture());
+        blit->endEncoding();
+        copy->presentDrawable(drawable);
+        drawable->release();
+        submit.PresentReady = ready;
+        submit.PresentValue = swapchain.m_PresentValue;
+        submit.Buffers.push_back(TrackFrameCommandBuffer(copy, m_FrameSemaphore));
+        copy->retain();
+    }
     else
-        dispatch_semaphore_signal(m_FrameSemaphore);
-    submit.DrawablePresent = swapchain.TakeDrawableForPresent();
+    {
+        if (auto recording = CreateEmptyRecording(kPresentLabel))
+            submit.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, m_FrameSemaphore));
+        else
+            dispatch_semaphore_signal(m_FrameSemaphore);
+        submit.DrawablePresent = drawable;
+    }
     m_GraphicsSubmitQueue.Enqueue(std::move(submit));
 
     SignalFrameCompletion();
