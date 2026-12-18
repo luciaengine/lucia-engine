@@ -14,6 +14,7 @@
 #include "Types/FlatSet.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -176,8 +177,12 @@ class NetworkSession
         uint32 PendingReliableSequence = 0;
         uint32 LatestReceivedInputTick = 0;
         FlatSet<uint64> KnownNetIds;
-        FlatMap<uint64, ReplicatedEntityRecord> BaselineEntities;
-        FlatMap<uint32, FlatMap<uint64, ReplicatedEntityRecord>> SentHistory;
+        struct SentEntity
+        {
+            ReplicatedEntityRecord Value;
+            std::array<uint32, 5> ChangedAt{};
+        };
+        FlatMap<uint64, SentEntity> SentEntities;
     };
 
     std::unique_ptr<INetTransport> BuildTransport(const NetworkSessionConfig& config,

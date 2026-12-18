@@ -37,7 +37,6 @@ constexpr uint8 kDirtyLinearVel = 1u << 2;
 constexpr uint8 kDirtyAngularVel = 1u << 3;
 constexpr uint8 kDirtyCustomState = 1u << 4;
 
-constexpr size_t kMaxSentSnapshots = 64u;
 constexpr size_t kMaxRedundantInputFrames = 4u;
 constexpr float32 kDeltaEps = 1.0e-4f;
 
@@ -172,7 +171,7 @@ uint8 ComputeEntityDirtyMask(const ReplicatedEntityRecord& current,
     if (!baseline)
     {
         return kDirtyPosition | kDirtyRotation | kDirtyLinearVel | kDirtyAngularVel |
-               (current.CustomState.empty() ? 0u : kDirtyCustomState);
+               (current.CustomState.empty() && current.StateVersion == 0u ? 0u : kDirtyCustomState);
     }
 
     uint8 mask = 0u;
@@ -616,7 +615,7 @@ bool NetworkSession::UnregisterReplicatedEntity(uint64 netId)
     for (auto& [peerId, peer] : m_Peers)
     {
         (void)peerId;
-        peer.BaselineEntities.Erase(netId);
+        peer.SentEntities.Erase(netId);
         if (IsHost() && m_Transport && peer.KnownNetIds.Erase(netId))
             SendDespawnMessage(peer.Connection, netId);
     }
@@ -1171,23 +1170,11 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
 
         if (PeerState* peer = m_Peers.Find(peerId))
         {
-            if (ackSequence > peer->LastAckedSequence && peer->SentHistory.Contains(ackSequence))
+            if (ackSequence > peer->LastAckedSequence && ackSequence < peer->NextSequence)
             {
                 peer->LastAckedSequence = ackSequence;
                 if (peer->PendingReliableSequence == ackSequence)
                     peer->PendingReliableSequence = 0;
-                if (const auto* ackedSnapshot = peer->SentHistory.Find(ackSequence))
-                    peer->BaselineEntities = *ackedSnapshot;
-
-                std::vector<uint32> expired;
-                for (const auto& [sequence, snapMap] : peer->SentHistory)
-                {
-                    (void)snapMap;
-                    if (sequence < ackSequence)
-                        expired.push_back(sequence);
-                }
-                for (const uint32 t : expired)
-                    peer->SentHistory.Erase(t);
             }
 
             for (uint8 i = 0u; i < inputCount; ++i)
@@ -1255,19 +1242,19 @@ void NetworkSession::BroadcastHostSnapshots()
         {
             uint64 NetId = 0ull;
             uint8 DirtyMask = 0u;
+            uint8 ChangedMask = 0u;
             const ReplicatedEntityRecord* Entity = nullptr;
         };
         std::vector<PackedDelta> deltas;
         deltas.reserve(m_Entities.Size());
 
-        FlatMap<uint64, ReplicatedEntityRecord> currentVisibleSnapshot;
         for (const auto& [netId, entity] : m_Entities)
         {
             if (!IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, entity))
             {
                 if (peer.KnownNetIds.Erase(netId))
                 {
-                    peer.BaselineEntities.Erase(netId);
+                    peer.SentEntities.Erase(netId);
                     SendDespawnMessage(peer.Connection, netId);
                 }
                 ++m_EntitiesInterestCulled;
@@ -1280,21 +1267,30 @@ void NetworkSession::BroadcastHostSnapshots()
                 peer.KnownNetIds.Insert(netId);
             }
 
-            currentVisibleSnapshot.InsertOrAssign(netId, entity);
-            const ReplicatedEntityRecord* baseline = peer.BaselineEntities.Find(netId);
-            const uint8 mask = ComputeEntityDirtyMask(entity, baseline);
+            const auto* previous = peer.SentEntities.Find(netId);
+            const uint8 changed = ComputeEntityDirtyMask(entity, previous ? &previous->Value : nullptr);
+            uint8 mask = changed;
+            // Each snapshot must cover changes since the ACK, including a return to the ACKed value.
+            if (previous)
+            {
+                for (size_t field = 0; field < previous->ChangedAt.size(); ++field)
+                {
+                    if (previous->ChangedAt[field] > peer.LastAckedSequence)
+                        mask |= static_cast<uint8>(1u << field);
+                }
+            }
             if (mask == 0u)
             {
                 ++m_EntitiesDeltaCulled;
                 continue;
             }
-            deltas.push_back(PackedDelta{netId, mask, &entity});
+            deltas.push_back(PackedDelta{netId, mask, changed, &entity});
         }
 
         if (deltas.empty())
             continue;
 
-        const uint32 sequence = peer.NextSequence++;
+        const uint32 sequence = peer.NextSequence;
         constexpr size_t kHeaderBytes = 1 + 2 * sizeof(uint32);
         std::vector<uint8> payload;
         payload.reserve(kNetDefaultDatagramBytes);
@@ -1359,18 +1355,31 @@ void NetworkSession::BroadcastHostSnapshots()
         if (split)
             peer.PendingReliableSequence = sequence;
 
-        if (peer.SentHistory.Size() >= kMaxSentSnapshots)
+        ++peer.NextSequence;
+        for (const PackedDelta& item : deltas)
         {
-            uint32 oldestSequence = UINT32_MAX;
-            for (const auto& [t, snap] : peer.SentHistory)
+            auto& history = peer.SentEntities.GetOrInsert(item.NetId);
+            // Retries keep the original sequence so a delayed ACK can retire them.
+            for (size_t field = 0; field < history.ChangedAt.size(); ++field)
             {
-                (void)snap;
-                oldestSequence = std::min(oldestSequence, t);
+                if ((item.ChangedMask & (1u << field)) != 0u)
+                    history.ChangedAt[field] = sequence;
             }
-            if (oldestSequence != UINT32_MAX)
-                peer.SentHistory.Erase(oldestSequence);
+            const auto& entity = *item.Entity;
+            if (item.DirtyMask & kDirtyPosition)
+                history.Value.Position = entity.Position;
+            if (item.DirtyMask & kDirtyRotation)
+                history.Value.Rotation = entity.Rotation;
+            if (item.DirtyMask & kDirtyLinearVel)
+                history.Value.LinearVelocity = entity.LinearVelocity;
+            if (item.DirtyMask & kDirtyAngularVel)
+                history.Value.AngularVelocity = entity.AngularVelocity;
+            if (item.DirtyMask & kDirtyCustomState)
+            {
+                history.Value.StateVersion = entity.StateVersion;
+                history.Value.CustomState = entity.CustomState;
+            }
         }
-        peer.SentHistory.InsertOrAssign(sequence, std::move(currentVisibleSnapshot));
     }
 }
 

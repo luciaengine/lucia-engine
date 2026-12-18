@@ -1201,3 +1201,31 @@ TEST(NetTransportTest, ReliableReceiveBoundsAssemblyAndExpiresStalledChannels)
     EXPECT_EQ(message.back(), 8);
     EXPECT_FALSE(receiver.Expired(now + Receiver::kTimeout));
 }
+
+TEST(NetworkSessionTest, UnacknowledgedMovementCanReturnToTheBaseline)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28927u));
+    ReplicatedEntityRecord record{};
+    const uint64 id = cluster.Host().RegisterReplicatedEntity(record);
+    cluster.StepAllTicks(8);
+    ASSERT_NE(cluster.Client(0).FindEntity(id), nullptr);
+
+    // Both updates leave the host before the client can acknowledge either.
+    record.Position.x = 9.0f;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.Host().StepNetworkTick();
+    record.Position.x = 0.0f;
+    record.LinearVelocity.x = 3.0f;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.Host().StepNetworkTick();
+    cluster.StepAllTicks(8);
+
+    const auto* received = cluster.Client(0).FindEntity(id);
+    ASSERT_NE(received, nullptr);
+    EXPECT_EQ(received->Position.x, 0.0f);
+    EXPECT_EQ(received->LinearVelocity.x, 3.0f);
+    const auto sent = cluster.Host().Stats().SnapshotPacketsSent;
+    cluster.StepAllTicks(4);
+    EXPECT_EQ(cluster.Host().Stats().SnapshotPacketsSent, sent);
+}
