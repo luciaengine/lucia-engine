@@ -1049,7 +1049,7 @@ void main()
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
-                    specPrevUv = vec2(vNdc.x * 0.5 + 0.5, 0.5 - vNdc.y * 0.5);
+                    specPrevUv = PtReflectionHistoryUv(vNdc, p);
                     hasSpecUv = (specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0);
                 }
             }
@@ -1141,6 +1141,10 @@ void main()
 
             if (totalDiffW > 1e-4 || totalSpecW > 1e-4)
             {
+                // Allow a longer history only on validated mirror paths. The
+                // view-angle cap below still cuts it back during fast turns.
+                bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
+                float historyLimit = mirror ? 32.0 : 16.0;
                 if (totalDiffW > 1e-4)
                 {
                     histDiffRgb /= totalDiffW;
@@ -1153,7 +1157,7 @@ void main()
                     histSpecCount /= totalSpecW;
                     // Sparse support at a reflection boundary must not carry a long trail.
                     if (gSpecRough < 0.22)
-                        histSpecCount = min(histSpecCount, mix(1.0, 16.0, smoothstep(0.1, 0.85, totalSpecW)));
+                        histSpecCount = min(histSpecCount, mix(1.0, historyLimit, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }
                 cbHadHistory = (totalDiffW > 1e-4);
@@ -1173,7 +1177,7 @@ void main()
                 vec3 curV = normalize(uCameraPos.xyz - gHitPos);
                 vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
                 float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
-                float baseMaxSpecHist = mix(16.0, 24.0, smoothstep(0.05, 0.35, gSpecRough));
+                float baseMaxSpecHist = mix(historyLimit, 24.0, smoothstep(0.05, 0.35, gSpecRough));
                 float antiLagSpecHist = max(3.0, 10.0 / (1.0 + viewAngleDelta * 35.0 * (1.0 - gSpecRough)));
                 float maxSpecHist = mix(baseMaxSpecHist, min(baseMaxSpecHist, antiLagSpecHist),
                                         smoothstep(0.001, 0.012, viewAngleDelta));

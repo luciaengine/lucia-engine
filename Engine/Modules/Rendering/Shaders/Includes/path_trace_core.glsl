@@ -2371,6 +2371,14 @@ void PtAccumulateStaticLobe(
     outM2 = mix(prevM.y, curLum * curLum, mAlpha);
 }
 
+// The virtual hit was projected from the jittered first ray. History is
+// indexed by pixel centers, so remove that offset before gathering it.
+vec2 PtReflectionHistoryUv(vec2 ndc, ivec2 pixel)
+{
+    vec2 jitter = PtBlueNoise2D(pixel, uTraceCfg.z, 0u) - 0.5;
+    return ndc * vec2(0.5, -0.5) + 0.5 - jitter / vec2(uDims.xy);
+}
+
 // A smooth surface can move across a reflected silhouette while its own
 // depth stays constant. Reject unrelated paths before normalizing the gather.
 float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
@@ -2386,7 +2394,8 @@ float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
     // A broad glossy lobe samples different reflectors even on a static surface.
     if (!glass && roughness < 0.06 && hitT > 0.0 && PtSegmentLighting())
     {
-        float tolerance = max(0.04, hitT * (0.035 + roughness));
+        // Curved mirrors can see a steep depth slope across adjacent rays.
+        float tolerance = max(0.04, hitT * (0.06 + roughness));
         weight *= 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(oldDiffuse.w - hitT));
     }
     return weight;
@@ -2525,7 +2534,7 @@ void PtAccumulateMotionLobe(
     float noise = histCount >= 3.0 ? min(hStd * (hasBox ? 0.35 : 0.75), 0.30 * scale) : 0.0;
     outGrad = clamp((abs(gradRefLum - histMom.x) - noise) / (scale - noise), 0.0, 1.0);
     outCount = clamp(histCount + 1.0, 1.0, maxHist);
-    float minAlpha = isSpec ? 0.0625 : 0.03125;
+    float minAlpha = isSpec ? 1.0 / maxHist : 0.03125;
     float maxAlpha = isSpec ? 0.28 : 0.22;
     float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
     outMean = mix(histRgb, frameVal, alpha);
