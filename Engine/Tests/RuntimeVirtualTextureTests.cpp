@@ -8,6 +8,7 @@
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "StagedTestPaths.h"
 #include "TestDeviceHelper.h"
 #include "TestTempDir.h"
 
@@ -97,8 +98,7 @@ void main()
 
 bool CompileSampleProbe(std::vector<uint8_t>& outSpv, std::string& outError)
 {
-    const std::filesystem::path shaderRoot =
-        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine" / "Modules" / "Rendering" / "Shaders";
+    const std::filesystem::path shaderRoot = TestPaths::StagedRenderingShadersDir();
     std::ifstream includeFile(shaderRoot / "Includes" / "runtime_virtual_texture_sample.glsl");
     if (!includeFile)
     {
@@ -449,6 +449,17 @@ TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackT
     std::vector<uint8_t> probeSpv;
     std::string error;
     ASSERT_TRUE(CompileSampleProbe(probeSpv, error)) << error;
+
+    // A non-power-of-two table above the minimum slot size needs alignment padding.
+    RuntimeVirtualTextureDesc large = MakeTestDesc(2u);
+    large.PageCountX = 17u;
+    large.PageCountY = 17u;
+    RuntimeVirtualTextureGpuCache largeCache;
+    ASSERT_TRUE(largeCache.Initialize(*device, large));
+    const auto alignment = device->GetCapabilities().minStorageBufferOffsetAlignment;
+    if (alignment > 0u)
+        EXPECT_EQ(0u, largeCache.TableSliceForSlot(1u).ByteOffset % alignment);
+    largeCache.Release(device.get());
 
     RuntimeVirtualTextureDesc desc = MakeTestDesc(4u);
     // Mip 1 has 192 texels. The second page starts at 2/3 of the width.
