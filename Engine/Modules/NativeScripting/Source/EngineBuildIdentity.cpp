@@ -255,17 +255,14 @@ std::string FindGnuBuildId(const unsigned char* cursor, const unsigned char* end
 
 struct BuildIdSearch
 {
-    const void* Anchor;
+    const void* ModuleBase;
     std::string Result;
 };
 
 int VisitObject(struct dl_phdr_info* info, std::size_t, void* userData)
 {
     auto& search = *static_cast<BuildIdSearch*>(userData);
-    Dl_info anchorInfo{};
-    if (!::dladdr(search.Anchor, &anchorInfo) || !anchorInfo.dli_fbase)
-        return 1; // stop: nothing to match against
-    if (reinterpret_cast<const void*>(info->dlpi_addr) != anchorInfo.dli_fbase)
+    if (reinterpret_cast<const void*>(info->dlpi_addr) != search.ModuleBase)
         return 0; // keep looking
 
     for (int i = 0; i < info->dlpi_phnum; ++i)
@@ -283,7 +280,12 @@ int VisitObject(struct dl_phdr_info* info, std::size_t, void* userData)
 
 std::string ReadImageStamp()
 {
-    BuildIdSearch search{reinterpret_cast<const void*>(&IdentityAnchor), {}};
+    // Resolve the module before iteration. Calling dladdr under the program-header
+    // lock can deadlock with a concurrent driver unload during device creation.
+    Dl_info anchorInfo{};
+    if (!::dladdr(reinterpret_cast<const void*>(&IdentityAnchor), &anchorInfo) || !anchorInfo.dli_fbase)
+        return {};
+    BuildIdSearch search{anchorInfo.dli_fbase, {}};
     ::dl_iterate_phdr(&VisitObject, &search);
     return search.Result;
 }
