@@ -257,6 +257,7 @@ bool RenderServices::Initialize(Rendering::IDevice* device)
     m_Textures->Initialize(m_Device, m_MaterialSystem.Registry(), m_Profile);
 
     m_GpuScene = std::make_unique<Rendering::GPUScene>(m_Device);
+    ++m_GPUSceneGeneration;
 
     // GPU mesh registry: owns deduplicated GPU buffers for model submeshes.
     m_MeshGPURegistry.Initialize(m_Device);

@@ -447,6 +447,9 @@ class RenderServices
     {
         return m_GpuScene.get();
     }
+    // Changes when the instance table is replaced. In-place device recovery preserves its rows.
+    uint64_t GPUSceneGeneration() const { return m_GPUSceneGeneration; }
+
     Rendering::IDevice* GetDevice() const
     {
         return m_Device;
@@ -2147,6 +2150,7 @@ class RenderServices
 
     std::unique_ptr<TextureService> m_Textures;
     std::unique_ptr<Rendering::GPUScene> m_GpuScene;
+    uint64_t m_GPUSceneGeneration = 0;
     std::unique_ptr<Rendering::GPUCullingPipeline> m_GpuCullingPipeline;
     // Bucketer host driver -- owns per-(stream-key) indirect cmd / count /
     // indirection buffers for the Phase 4 indirect-draw path.

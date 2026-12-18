@@ -474,6 +474,7 @@ const char* kWebGLShimScript = R"JS(
         rows = rows || new Float64Array(0);
         const names = [];
         const instances = [];
+        const geometryGeneration = __luciaMirrorGeometryGeneration();
         let seenCamera = false;
         let poseIndexReady = false;
         const readPose = (id) => {
@@ -492,8 +493,9 @@ const char* kWebGLShimScript = R"JS(
             let bMin = null, bMax = null;
             if (node.isMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
                 const g = node.geometry;
-                if (!g.__luciaBoundsChecked) {
-                    g.__luciaBoundsChecked = true;
+                if (g.__luciaGeometryGeneration !== geometryGeneration) {
+                    g.__luciaGeometryGeneration = geometryGeneration;
+                    g.__luciaOutlineGeoId = 0;
                     try {
                         if (!g.boundingBox) g.computeBoundingBox();
                         const bb = g.boundingBox;
@@ -1501,6 +1503,8 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsRegisterMirrorGeometry, "__luciaRegisterMirrorGeometry", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaPullMirrorEdits",
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaMirrorGeometryGeneration",
+                      JS_NewCFunction(m_Context, JsMirrorGeometryGeneration, "__luciaMirrorGeometryGeneration", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaUsesNativePresentation",
                       JS_NewCFunction(m_Context, JsUsesNativePresentation, "__luciaUsesNativePresentation", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaReadAuthoredPose",
@@ -2246,6 +2250,15 @@ JSValue NativeWebGLBridge::JsPullMirrorEdits(JSContext* ctx, JSValueConst /*this
     return JS_NewString(ctx, dumped.c_str());
 }
 
+JSValue NativeWebGLBridge::JsMirrorGeometryGeneration(JSContext* ctx, JSValueConst, int, JSValueConst*)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    if (!self || !self->m_SceneMirror)
+        return JS_UNDEFINED;
+    self->m_SceneMirror->RefreshRenderer();
+    return JS_NewFloat64(ctx, static_cast<double>(self->m_SceneMirror->GeometryGeneration()));
+}
+
 JSValue NativeWebGLBridge::JsUsesNativePresentation(JSContext* ctx, JSValueConst, int, JSValueConst*)
 {
     const NativeWebGLBridge* self = FromContext(ctx);
@@ -2410,17 +2423,15 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
                 if (ExtractRawBytes(ctx, view, matrixBytes, matrixByteCount, buffer) && matrixByteCount % kMatrixBytes == 0)
                 {
                     const size_t matrixCount = matrixByteCount / kMatrixBytes;
-                    desc.InstanceMatrices.reserve(matrixCount);
+                    desc.InstanceMatrices.resize(matrixCount);
                     for (size_t index = 0; index < matrixCount; ++index)
                     {
-                        auto& instance = desc.InstanceMatrices.emplace_back();
+                        Mathematics::Matrix4x4 instance;
                         float* matrix = instance.Data();
                         std::memcpy(matrix, matrixBytes + index * kMatrixBytes, kMatrixBytes);
-                        if (!std::ranges::all_of(std::span(matrix, 16), [](float value) { return std::isfinite(value); }))
-                        {
-                            desc.InstanceMatrices.pop_back();
+                        if (matrix[3] != 0.0f || matrix[7] != 0.0f || matrix[11] != 0.0f || matrix[15] != 1.0f ||
+                            !std::ranges::all_of(std::span(matrix, 16), [](float value) { return std::isfinite(value); }))
                             continue;
-                        }
                         // S * M * S converts a local instance matrix to Lucia handedness.
                         matrix[2] = -matrix[2];
                         matrix[6] = -matrix[6];
@@ -2428,6 +2439,7 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
                         matrix[9] = -matrix[9];
                         matrix[11] = -matrix[11];
                         matrix[14] = -matrix[14];
+                        desc.InstanceMatrices[index] = instance;
                     }
                 }
                 JS_FreeValue(ctx, buffer);
@@ -2436,7 +2448,7 @@ JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*this
         }
     }
     std::erase_if(descs, [](const MirrorNodeDesc& desc) { return desc.MirrorId == 0; });
-    self->m_SceneMirror->SyncFromScene(descs);
+    self->m_SceneMirror->SyncFromScene(std::move(descs));
     return JS_UNDEFINED;
 }
 
