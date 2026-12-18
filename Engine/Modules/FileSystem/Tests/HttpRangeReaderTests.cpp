@@ -25,6 +25,7 @@ class MockHttpRangeTransport final : public IHttpRangeTransport
   public:
     std::vector<uint8> Backing;
     bool Force200FullBody = false;
+    uint64 MaxResponseBytes = UINT64_MAX;
     std::vector<HttpRangeRequest> RecordedFetches;
 
     HttpRangeResponse FetchRange(const std::string& /*url*/, uint64 offset, uint64 bytes) override
@@ -46,7 +47,7 @@ class MockHttpRangeTransport final : public IHttpRangeTransport
             resp.Error = "Past EOF";
             return resp;
         }
-        const uint64 count = std::min<uint64>(bytes, Backing.size() - offset);
+        const uint64 count = std::min<uint64>({bytes, Backing.size() - offset, MaxResponseBytes});
         resp.Status = HttpRangeResultStatus::Complete;
         resp.HttpStatus = 206;
         resp.Bytes = ByteBuffer::CopyOf(
@@ -311,4 +312,21 @@ TEST(HttpRangeReaderTests, ColdFullBodyFallbackReadsEntireTailAndChecksLimit)
     EXPECT_EQ(whole.ReadToEnd(0, 200, 64).Bytes.Size(), 200u);
     ProgressiveHttpRangeReader limited("mock", transport, 0);
     EXPECT_EQ(limited.ReadToEnd(10, 189, 64).Status, HttpRangeResultStatus::Failed);
+}
+
+TEST(HttpRangeReaderTests, ShortPartialResponsesContinueToTheDeclaredEnd)
+{
+    for (bool known : {false, true})
+    {
+        auto transport = std::make_shared<MockHttpRangeTransport>();
+        transport->Backing = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        transport->MaxResponseBytes = 4;
+        ProgressiveHttpRangeReader reader("mock", transport);
+        if (known)
+            ASSERT_EQ(reader.ReadRange(0, 1).TotalSize, 12u);
+        const auto result = reader.ReadToEnd(0, 12, 8);
+        ASSERT_EQ(result.Status, HttpRangeResultStatus::Complete);
+        ASSERT_EQ(result.Bytes.Size(), 12u);
+        EXPECT_EQ(std::memcmp(result.Bytes.Data(), transport->Backing.data(), 12), 0);
+    }
 }
