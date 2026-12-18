@@ -17,6 +17,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -463,6 +464,31 @@ TEST(RuntimeVirtualTextureTests, FeedbackRespondsToRangeResolutionAndDirection)
     camera.viewProj = camera.proj * camera.view;
     feedback.Update(mapping, camera, 1080u, 100.0f);
     EXPECT_TRUE(feedback.Pages().empty());
+}
+
+TEST(RuntimeVirtualTextureTests, FeedbackKeepsDetailAcrossTheCenterOfLargeParentTiles)
+{
+    auto desc = MakeTestDesc(32u);
+    desc.Projection = RuntimeVirtualTextureProjection::XY;
+    desc.WorldMin = {-32.0f, -32.0f, -1.5f};
+    desc.WorldMax = {32.0f, 32.0f, 1.5f};
+    desc.PageCountX = desc.PageCountY = 64u;
+    RuntimeVirtualTextureMapping mapping(desc);
+    RuntimeVirtualTextureFeedback feedback;
+    CameraData camera{};
+    const Mathematics::Vector3 eye{-20.0f, 1.0f, -3.3f};
+    camera.cameraPos = Mathematics::Vector4(eye, 0.0f);
+    camera.view = Mathematics::MakeLookAtLH(eye, {-20.0f, 0.71f, 0.0f}, {0, 1, 0});
+    camera.proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0472f, 1.4821f, 0.1f, 100.0f);
+    camera.viewProj = camera.proj * camera.view;
+    feedback.Update(mapping, camera, 1033u, 100.0f);
+    const auto& pages = feedback.Pages();
+    ASSERT_EQ(32u, pages.size());
+    EXPECT_EQ(6u, pages.front().Mip);
+    for (uint32 x : {11u, 12u})
+        for (uint32 y : {31u, 32u, 33u})
+            EXPECT_NE(std::find(pages.begin(), pages.end(), (RuntimeVirtualTexturePageKey{0u, x, y})),
+                      pages.end()) << x << ", " << y;
 }
 
 TEST(RuntimeVirtualTextureTests, OldReaderDrainsBeforeFineLayerIsReassigned)

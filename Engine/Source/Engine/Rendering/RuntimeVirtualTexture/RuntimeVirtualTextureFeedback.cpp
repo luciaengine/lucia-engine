@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -34,8 +35,18 @@ void RuntimeVirtualTextureFeedback::Enqueue(const View& view, RuntimeVirtualText
         : static_cast<float>(1u << key.Mip) * 2.0f;
     const auto center = (lo + hi) * 0.5f;
     const auto clip = m_ViewProjection.Transform(Mathematics::Vector4(center, 1.0f));
-    const float w2 = std::max(clip.w * clip.w, 1.0e-8f);
-    const float priority = pixels * w2 / ((1u << key.Mip) * (w2 + clip.x * clip.x + clip.y * clip.y));
+    // A parent can straddle the screen center with its own center far off screen.
+    // Rank the closest point of the clip bounds so its children get considered.
+    const auto half = (hi - lo) * 0.5f;
+    const auto radius = [&](int row)
+    {
+        return std::abs(m_ViewProjection[0][row]) * half.x + std::abs(m_ViewProjection[1][row]) * half.y +
+               std::abs(m_ViewProjection[2][row]) * half.z;
+    };
+    const float x = std::max(0.0f, std::abs(clip.x) - radius(0));
+    const float y = std::max(0.0f, std::abs(clip.y) - radius(1));
+    const float w = std::max(1.0e-4f, clip.w + radius(3));
+    const float priority = pixels * w * w / ((1u << key.Mip) * (w * w + x * x + y * y));
     m_Queue.push_back({key, priority, pixels});
     std::push_heap(m_Queue.begin(), m_Queue.end());
 }
@@ -85,6 +96,11 @@ void RuntimeVirtualTextureFeedback::Update(const RuntimeVirtualTextureMapping& m
             for (uint32 x = 0; x < 2; ++x)
                 Enqueue(view, {key.Mip - 1u, key.X * 2u + x, key.Y * 2u + y});
     }
+    // Reserve up to a quarter of a full cache for intermediate mips. A grazing
+    // surface can sample a coarser mip than its bounding box predicts.
+    const size_t reserve = std::min<size_t>(capacity / 4u, m_Parents.size());
+    if (m_Pages.size() + reserve > capacity)
+        m_Pages.resize(capacity - reserve);
     for (const auto& parent : m_Parents)
     {
         if (m_Pages.size() == capacity)
