@@ -138,7 +138,7 @@
 	min-height: 24px;
 	padding: 0;
 	border-radius: var(--ui_radius_sm);
-	background-image: url("editor:Icons/SettingsPerformance.svg");
+	background-image: url("editor:Icons/performance-budget.svg");
 	background-size: 15px 15px;
 	background-position: center;
 	background-repeat: no-repeat;

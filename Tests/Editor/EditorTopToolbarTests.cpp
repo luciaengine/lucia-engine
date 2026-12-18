@@ -10,6 +10,12 @@
 #include "Platform/Process.h"
 #include "PlayMode/PlayButtonMenu.h"
 #include "UI/Controls/Button.h"
+#include "UI/Parsers/XMLParser.h"
+#include "UI/Registration/ElementRegistration.h"
+#include "StagedTestPaths.h"
+
+#include <fstream>
+#include <iterator>
 
 #include <algorithm>
 #include <cstdlib>
@@ -98,6 +104,46 @@ class EditorTopToolbarTest : public ::testing::Test
     bool m_HadAudioSystem = false;
     bool m_PreviousMuted = false;
 };
+
+TEST_F(EditorTopToolbarTest, BudgetFollowsSearchAndOpensItsPanelOnce)
+{
+    std::ifstream in(GameEngine::TestPaths::ExecutableDirectory() / "Assets/UI/controls/EditorTopToolbar.uxml");
+    ASSERT_TRUE(in);
+    const std::string xml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    GameEngine::UIRegistration::RegisterBuiltInControls();
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(xml, root));
+
+    EditorTopToolbar toolbar;
+    EditorTopToolbar::Callbacks callbacks;
+    callbacks.getPanelMenuEntries = [] {
+        return std::vector<EditorTopToolbar::PanelMenuEntry>{
+            {"Assistant", "Assistant", {}, {}, true, {}},
+            {"PerformanceBudget", "Performance Budget", {}, "dock-performance-budget-icon", false, {}}};
+    };
+    std::vector<std::string> opened;
+    callbacks.onPanelMenuEntryClicked = [&](const std::string& id) { opened.push_back(id); };
+    toolbar.WireControls(root.get(), nullptr, callbacks);
+    toolbar.SyncPanelButtons(root.get());
+    toolbar.SyncPanelButtons(root.get());
+    auto* search = root->FindById(GameEngine::HashStringId("TopToolbarUniversalSearch"));
+    ASSERT_NE(search, nullptr);
+    std::vector<std::string> ids;
+    for (const auto& child : search->GetParent()->GetChildren())
+        ids.push_back(child->GetId());
+    EXPECT_EQ(ids, (std::vector<std::string>{
+        "TopToolbarLeft1", "TopToolbarLeft2", "TopToolbarPackages", "TopToolbarLeft3",
+        "TopToolbarTodos", "TopToolbarBookmarks", "TopToolbarBuild", "TopToolbarSettings",
+        "TopToolbarLog", "TopToolbarMixer", "TopToolbarRight1", "TopToolbarHelp",
+        "TopToolbarPanel.Assistant", "TopToolbarUniversalSearch", "TopToolbarPanel.PerformanceBudget"}));
+
+    auto* budget = dynamic_cast<Button*>(root->FindById(GameEngine::HashStringId("TopToolbarPanel.PerformanceBudget")));
+    ASSERT_NE(budget, nullptr);
+    EXPECT_FALSE(budget->HasClass("hidden"));
+    EXPECT_TRUE(budget->HasClass("dock-performance-budget-icon"));
+    budget->TriggerClick();
+    EXPECT_EQ(opened, (std::vector<std::string>{"PerformanceBudget"}));
+}
 
 TEST_F(EditorTopToolbarTest, PlayButtonTooltipMatchesAudioMuteState)
 {
