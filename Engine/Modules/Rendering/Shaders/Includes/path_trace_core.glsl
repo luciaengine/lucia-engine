@@ -1256,20 +1256,24 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
 
     if (key >= uDims.w)
         return 0.0;
-    GE_PTLight lt = ge_ptLights[key];
-    uint type = uint(clamp(floor(lt.DirAndType.w + 0.5), 0.0, 4.0));
+    // Reservoirs can test the same light at many different surfaces.
+    // Reject out-of-range and back-facing samples before reading shading data.
+    vec4 direction = ge_ptLights[key].DirAndType;
+    uint type = uint(clamp(floor(direction.w + 0.5), 0.0, 4.0));
     if (type == 3u)
         return 0.0;
 
     if (type == 4u)
     {
-        vec3 lightPos = lt.PosAndRange.xyz;
-        vec3 right = lt.RightAndWidth.xyz;
-        vec3 up = lt.UpAndHeight.xyz;
+        vec3 lightPos = ge_ptLights[key].PosAndRange.xyz;
+        vec4 rightAndWidth = ge_ptLights[key].RightAndWidth;
+        vec4 upAndHeight = ge_ptLights[key].UpAndHeight;
+        vec3 right = rightAndWidth.xyz;
+        vec3 up = upAndHeight.xyz;
         float area = 1.0;
-        if (lt.UpAndHeight.w < 0.0)
+        if (upAndHeight.w < 0.0)
         {
-            float r = max(0.01, lt.RightAndWidth.w);
+            float r = max(0.01, rightAndWidth.w);
             float rad = r * sqrt(clamp(surfUv.x, 0.0, 1.0));
             float ang = 2.0 * kPi * clamp(surfUv.y, 0.0, 1.0);
             lightPos += right * (rad * cos(ang)) + up * (rad * sin(ang));
@@ -1277,8 +1281,8 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         }
         else
         {
-            float w = max(0.01, lt.RightAndWidth.w);
-            float h = max(0.01, lt.UpAndHeight.w);
+            float w = max(0.01, rightAndWidth.w);
+            float h = max(0.01, upAndHeight.w);
             lightPos += right * ((surfUv.x - 0.5) * w) + up * ((surfUv.y - 0.5) * h);
             area = w * h;
         }
@@ -1287,7 +1291,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         if (dist <= 0.01)
             return 0.0;
         vec3 L = delta / dist;
-        float cosLight = dot(normalize(lt.DirAndType.xyz), -L);
+        float cosLight = dot(normalize(direction.xyz), -L);
         float nDotL = dot(surf.N, L);
         if (cosLight <= 0.0 || nDotL <= 0.0)
             return 0.0;
@@ -1296,8 +1300,9 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         vec3 brdfDiff, brdfSpec;
         EvaluateBrdfSplit(surf, V, L, brdfDiff, brdfSpec, nDotH, vDotH);
         float geom = (area * cosLight) / max(dist * dist, 0.02);
-        outDiff = brdfDiff * lt.ColorAndFalloff.rgb * nDotL * geom;
-        outSpec = brdfSpec * lt.ColorAndFalloff.rgb * nDotL * geom;
+        vec3 color = ge_ptLights[key].ColorAndFalloff.rgb;
+        outDiff = brdfDiff * color * nDotL * geom;
+        outSpec = brdfSpec * color * nDotL * geom;
         outDir = L;
         outMaxDist = dist - 0.005;
         return Luminance(outDiff + outSpec);
@@ -1305,40 +1310,50 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
 
     vec3 L;
     float maxDist = 10000.0;
-    float atten = 1.0;
+    float dist = 0.0;
+    float radius = 0.0;
     if (type == 0u)
     {
-        L = normalize(-lt.DirAndType.xyz);
+        L = normalize(-direction.xyz);
     }
     else
     {
-        vec3 delta = lt.PosAndRange.xyz - hitPos;
-        float dist = length(delta);
-        if (dist < 1e-4 || dist > lt.PosAndRange.w)
+        vec4 posAndRange = ge_ptLights[key].PosAndRange;
+        vec3 delta = posAndRange.xyz - hitPos;
+        radius = posAndRange.w;
+        dist = length(delta);
+        if (dist < 1e-4 || dist > radius)
             return 0.0;
         L = delta / dist;
         maxDist = dist - 0.004;
-        atten = LocalLightAttenuation(dist, lt.PosAndRange.w, lt.SpotAndShadow.z, lt.ColorAndFalloff.w);
-        if (type == 2u)
-        {
-            float cosAngle = dot(normalize(lt.DirAndType.xyz), -L);
-            atten *= smoothstep(lt.SpotAndShadow.y, max(lt.SpotAndShadow.x, lt.SpotAndShadow.y + 1e-4), cosAngle);
-        }
-        if (atten <= 1e-5)
-            return 0.0;
     }
 
     float nDotL = dot(surf.N, L);
     if (nDotL <= 0.0)
         return 0.0;
 
+    vec4 colorAndFalloff = ge_ptLights[key].ColorAndFalloff;
+    vec4 spotAndShadow = ge_ptLights[key].SpotAndShadow;
+    float atten = 1.0;
+    if (type != 0u)
+    {
+        atten = LocalLightAttenuation(dist, radius, spotAndShadow.z, colorAndFalloff.w);
+        if (type == 2u)
+        {
+            float cosAngle = dot(normalize(direction.xyz), -L);
+            atten *= smoothstep(spotAndShadow.y, max(spotAndShadow.x, spotAndShadow.y + 1e-4), cosAngle);
+        }
+        if (atten <= 1e-5)
+            return 0.0;
+    }
+
     float nDotH, vDotH;
     vec3 brdfDiff, brdfSpec;
     EvaluateBrdfSplit(surf, V, L, brdfDiff, brdfSpec, nDotH, vDotH);
-    outDiff = brdfDiff * lt.ColorAndFalloff.rgb * nDotL * atten;
-    outSpec = brdfSpec * lt.ColorAndFalloff.rgb * nDotL * atten;
+    outDiff = brdfDiff * colorAndFalloff.rgb * nDotL * atten;
+    outSpec = brdfSpec * colorAndFalloff.rgb * nDotL * atten;
     outDir = L;
-    outMaxDist = (lt.SpotAndShadow.w > 0.5) ? maxDist : 0.0;
+    outMaxDist = (spotAndShadow.w > 0.5) ? maxDist : 0.0;
     return Luminance(outDiff + outSpec);
 }
 
