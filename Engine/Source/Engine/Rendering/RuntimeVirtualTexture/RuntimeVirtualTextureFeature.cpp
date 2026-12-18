@@ -1,5 +1,6 @@
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 
+#include "RuntimeVirtualTextureDepthFeedback.h"
 #include "RuntimeVirtualTextureFeedback.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.h"
@@ -68,6 +69,16 @@ struct TableUse : FrameUse
     std::vector<uint32> Layers{};
 };
 
+struct FeedbackView
+{
+    RuntimeVirtualTextureFeedback Camera;
+    RuntimeVirtualTextureDepthFeedback Depth;
+    RuntimeVirtualTextureDepthFeedback::Stamp Stamp{};
+    bool UseDepth = false;
+
+    const auto& Pages() const { return UseDepth ? Depth.Pages : Camera.Pages(); }
+};
+
 struct VolumeRuntime
 {
     uint64 WorldId = 0u;
@@ -90,16 +101,25 @@ struct VolumeRuntime
     RuntimeVirtualTextureGpuTableSlice SyncedSlice{};
     std::vector<std::shared_ptr<ProjectionBatch>> Batches{};
     std::vector<TableUse> Uses{};
-    std::vector<RuntimeVirtualTextureFeedback> Views;
+    std::vector<std::unique_ptr<FeedbackView>> Views;
+
     size_t ViewCount = 0u;
     std::vector<RuntimeVirtualTexturePageKey> Demand;
+
+    void ReleaseViews(Rendering::IDevice* device)
+    {
+        for (auto& view : Views)
+            view->Depth.Ring.Destroy(device);
+        Views.clear();
+        ViewCount = 0u;
+    }
 
     void CollectDemand()
     {
         Demand.clear();
         if (ViewCount == 1u)
         {
-            Demand = Views.front().Pages();
+            Demand = Views.front()->Pages();
             return;
         }
         // Alternate views at each rank so a second camera can displace detail
@@ -109,7 +129,7 @@ struct VolumeRuntime
             bool any = false;
             for (size_t i = 0; i < ViewCount; ++i)
             {
-                const auto& pages = Views[i].Pages();
+                const auto& pages = Views[i]->Pages();
                 if (rank >= pages.size())
                     continue;
                 any = true;
@@ -181,6 +201,8 @@ struct RuntimeVirtualTextureFeature::Impl
 {
     Rendering::IDevice* Device = nullptr;
     RuntimeVirtualTextureProjector Projector{};
+    RuntimeVirtualTextureDepthPipeline DepthPipeline{};
+    uint64 Sequence = 0u;
     bool ProjectorReady = false;
     bool ProjectorAttempted = false;
     std::mutex AuthoredMutex{};
@@ -209,11 +231,13 @@ struct RuntimeVirtualTextureFeature::Impl
 
     void ReleaseResources(Rendering::IDevice* device)
     {
+        DepthPipeline.Release(device);
         Projector.Release(device);
         ProjectorReady = false;
         ProjectorAttempted = false;
         for (VolumeRuntime& volume : Volumes)
         {
+            volume.ReleaseViews(device);
             if (volume.Gpu)
             {
                 if (device)
@@ -235,6 +259,7 @@ struct RuntimeVirtualTextureFeature::Impl
 
     void ReleaseVolumeGpu(VolumeRuntime& volume)
     {
+        volume.ReleaseViews(Device);
         if (!volume.Gpu)
             return;
         if (Device)
@@ -344,7 +369,6 @@ struct RuntimeVirtualTextureFeature::Impl
                 if (descChanged)
                 {
                     ReleaseVolumeGpu(volume);
-                    volume.Views.clear();
                     volume.Desc = desired;
                     volume.Cache.reset();
                     if (desired.IsValid())
@@ -507,6 +531,7 @@ struct RuntimeVirtualTextureFeature::Impl
             return;
         PollCompleted(false, nullptr);
         Reconcile();
+        ++Sequence;
 
         if (Volumes.empty())
             return;
@@ -520,11 +545,16 @@ struct RuntimeVirtualTextureFeature::Impl
                 if (selected->ViewCount == 0u)
                     active.push_back(selected);
                 if (selected->ViewCount == selected->Views.size())
-                    selected->Views.emplace_back();
-                selected->Views[selected->ViewCount++].Update(
-                    selected->Cache->Mapping(), services.Views().ResolveCameraData(view.id),
-                    services.Views().GetViewWorldViewportHeight(view.id),
-                    services.Views().ResolveCameraRanges(view.id).CullingRange);
+                    selected->Views.push_back(std::make_unique<FeedbackView>());
+                auto& feedback = *selected->Views[selected->ViewCount++];
+                const auto camera = services.Views().ResolveCameraData(view.id);
+                feedback.Stamp = {view.id, Sequence, camera.cameraPos,
+                                  {camera.view[0][2], camera.view[1][2], camera.view[2][2]}};
+                feedback.UseDepth = feedback.Depth.Update(*Device, selected->Cache->Mapping(), feedback.Stamp);
+                if (!feedback.UseDepth)
+                    feedback.Camera.Update(selected->Cache->Mapping(), camera,
+                                           services.Views().GetViewWorldViewportHeight(view.id),
+                                           services.Views().ResolveCameraRanges(view.id).CullingRange);
             }
         }
         std::sort(active.begin(), active.end(), [](const VolumeRuntime* a, const VolumeRuntime* b)
@@ -601,6 +631,8 @@ struct RuntimeVirtualTextureFeature::Impl
         const bool noGpuWork = frame.Stats().SubmissionsMade == 0u;
         for (VolumeRuntime& volume : Volumes)
         {
+            for (auto& view : volume.Views)
+                view->Depth.Ring.OnFrameSubmitted(frame, token);
             for (const auto& batch : volume.Batches)
             {
                 if (batch->Frame != &frame || batch->Submitted)
@@ -620,6 +652,8 @@ struct RuntimeVirtualTextureFeature::Impl
     {
         for (VolumeRuntime& volume : Volumes)
         {
+            for (auto& view : volume.Views)
+                view->Depth.Ring.CancelUnsubmitted(frame);
             std::erase_if(volume.Batches, [&](const std::shared_ptr<ProjectionBatch>& batch)
             { return batch->Frame == &frame; });
             std::erase_if(volume.Uses, [&](const TableUse& use)
@@ -631,17 +665,22 @@ struct RuntimeVirtualTextureFeature::Impl
     void OnRetired(Rendering::RenderGraph::RGFrame& frame)
     {
         frame.WaitForPendingWork();
+        for (auto& volume : Volumes)
+            for (auto& view : volume.Views)
+                view->Depth.Ring.OnFrameStreamRetired(frame);
         PollCompleted(true, &frame);
     }
 
     void OnDeviceRebuilt(Rendering::IDevice* device)
     {
+        DepthPipeline.Release(nullptr);
         Projector.Release(nullptr);
         ProjectorReady = false;
         ProjectorAttempted = false;
         Device = device;
         for (VolumeRuntime& volume : Volumes)
         {
+            volume.ReleaseViews(nullptr);
             if (volume.Gpu)
                 volume.Gpu->ForgetHandlesForDeviceRebuild();
             volume.GpuReady = false;
@@ -692,6 +731,24 @@ bool RuntimeVirtualTextureFeature::AcquireViewResources(Rendering::RenderGraph::
                                                         RuntimeVirtualTextureViewBinding& out)
 {
     return m_Impl->Acquire(frame, viewId, services, out);
+}
+
+void RuntimeVirtualTextureFeature::RecordDepthFeedback(Rendering::RenderGraph::RGFrame& frame,
+                                                        Rendering::ViewId viewId, RenderServices& services,
+                                                        Rendering::RenderGraph::RGTexture depth)
+{
+    for (auto& volume : m_Impl->Volumes)
+    {
+        for (size_t i = 0; i < volume.ViewCount; ++i)
+        {
+            auto& view = *volume.Views[i];
+            if (view.Stamp.View != viewId)
+                continue;
+            m_Impl->DepthPipeline.Record(*m_Impl->Device, frame, depth, services.Views().ResolveCameraData(viewId),
+                                         volume.Cache->Mapping(), view.Depth, view.Stamp);
+            return;
+        }
+    }
 }
 
 void RuntimeVirtualTextureFeature::DeclareFrameStage(Rendering::RenderGraph::RGFrame& frame, RenderServices& services)

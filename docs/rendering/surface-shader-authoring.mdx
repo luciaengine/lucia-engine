@@ -106,8 +106,10 @@ Each layer has a constant weight of 1 by default. To paint the blend, assign a t
 Use -1 for a constant weight. The shader normalizes the weights before blending.
 
 `PageCountX` and `PageCountY` default to 4 pages of 128 texels each. `MaxMipLevels` defaults to 8.
-`PhysicalPages` limits the resident cache to 32 pages by default. The camera requests pages inside its frustum based on projected texel size and viewport height.
-The cache keeps a coarse fallback while finer pages near the center of the view arrive.
+`PhysicalPages` limits the resident cache to 32 pages by default. The GPU samples a 64 by 40 grid of world depth and estimates the mip needed at each point from neighboring pixels.
+The cache prioritizes pages covering more samples and keeps a coarse fallback. Depth includes opaque surfaces inside the volume, even those without an RVT material. Thin objects and transparent surfaces can be missed.
+Until depth feedback arrives, or when it is unavailable or stale, the camera predicts page demand from projected texel size and viewport height.
+To compare against camera prediction alone, launch with `GE_RVT_GPU_FEEDBACK=0`.
 Views sharing a volume take turns requesting detail. A camera cut can show coarse color until the new pages finish projecting.
 For a 4 by 4 grid, 21 physical pages hold the full pyramid.
 

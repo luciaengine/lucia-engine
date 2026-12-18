@@ -1,0 +1,64 @@
+#version 460
+
+#include "Includes/screen_position.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D uDepth;
+layout(std430, set = 0, binding = 1) writeonly buffer Requests
+{
+    uint pages[];
+};
+
+layout(push_constant) uniform Feedback
+{
+    mat4 invViewProj;
+    vec4 origin;
+    vec4 extent;
+    uvec4 grid; // page counts, last mip, projection axis
+    uvec4 config; // page size, reverse Z
+} pc;
+
+bool reconstruct(ivec2 pixel, ivec2 size, out vec3 relative)
+{
+    float depth = texelFetch(uDepth, pixel, 0).r;
+    if (pc.config.y != 0u ? depth <= 0.0 : depth >= 1.0)
+        return false;
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    vec4 h = pc.invViewProj * vec4(GE_ViewportUVToYUpNdc(uv), depth, 1.0);
+    if (abs(h.w) < 1e-7)
+        return false;
+    relative = (h.xyz / h.w - pc.origin.xyz) / pc.extent.xyz;
+    return true;
+}
+
+vec2 projectUV(vec3 p)
+{
+    return pc.grid.w == 0u ? p.xz : (pc.grid.w == 1u ? p.xy : p.yz);
+}
+
+void main()
+{
+    // One writer per sample, including sky. No atomics or clear pass.
+    uvec2 samples = gl_NumWorkGroups.xy * gl_WorkGroupSize.xy;
+    uint index = gl_GlobalInvocationID.y * samples.x + gl_GlobalInvocationID.x;
+    pages[index] = 0xffffffffu;
+    ivec2 size = textureSize(uDepth, 0);
+    ivec2 pixel = ivec2((vec2(gl_GlobalInvocationID.xy) + 0.5) * vec2(size) / vec2(samples));
+    vec3 p;
+    if (!reconstruct(pixel, size, p) || !all(greaterThanEqual(p, vec3(0))) || !all(lessThanEqual(p, vec3(1))))
+        return;
+
+    // Match the footprint and partial edge pages in runtime_virtual_texture_sample.glsl.
+    vec3 px, py;
+    if (!reconstruct(min(pixel + ivec2(1, 0), size - 1), size, px))
+        px = p;
+    if (!reconstruct(min(pixel + ivec2(0, 1), size - 1), size, py))
+        py = p;
+    uvec2 texels = pc.grid.xy * pc.config.x;
+    vec2 footprint = max(abs(projectUV(px - p)), abs(projectUV(py - p))) * vec2(texels);
+    float rho = max(1.0, max(footprint.x, footprint.y));
+    uint mip = min(uint(floor(log2(rho) + 0.5)), pc.grid.z);
+    uvec2 dims = (texels + (1u << mip) - 1u) >> mip;
+    uvec2 tile = min(uvec2(projectUV(p) * vec2(dims)), dims - 1u) / pc.config.x;
+    pages[index] = (mip << 12u) | (tile.y << 6u) | tile.x;
+}
