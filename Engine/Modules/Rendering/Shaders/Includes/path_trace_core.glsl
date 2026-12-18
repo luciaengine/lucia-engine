@@ -2031,10 +2031,14 @@ bool SampleNextBounceCoordWithDiffPdf(
         if (dot(hs.V, H) < 0.0)
             H = -H;
         float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
-        float r0 = (1.0 - hs.Ior) / (1.0 + hs.Ior);
-        r0 *= r0;
-        float Fr = r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
         vec3 refrDir = refract(rd, H, eta);
+        // Average the s and p power reflectances. Reuse the transmitted angle
+        // from Snell's law so reflectance rises continuously at the critical angle.
+        float cosT = max(0.0, -dot(refrDir, H));
+        vec2 incident = vec2(eta * cosI, cosI);
+        vec2 transmitted = vec2(cosT, eta * cosT);
+        vec2 amplitude = (incident - transmitted) / max(incident + transmitted, vec2(1e-6));
+        float Fr = 0.5 * dot(amplitude, amplitude);
         // The primary blue-noise dimensions share a temporal shift. Reusing the
         // accepted interval gives reflection its full probability TransWeight * Fr.
         float uFr = (bounce == 0u) ? uTrans / hs.TransWeight : Rand01(seed);
@@ -2042,7 +2046,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         // reflection. This groups reflection and opaque paths in one tail.
         if (smoothInterface)
             uFr = 1.0 - uTrans / hs.TransWeight;
-        if (length(refrDir) < 1e-4 || uFr < Fr)
+        if (cosT == 0.0 || uFr < Fr)
         {
             rd = normalize(reflect(-hs.V, H));
             ro = hs.HitPos + hs.GeomN * 0.003;

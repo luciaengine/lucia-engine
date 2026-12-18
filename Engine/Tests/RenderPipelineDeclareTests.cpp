@@ -44836,6 +44836,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             rs.GetGPUScene()->AddInstance(inst);
         }
 
+        // The second station looks through the back face of a dielectric into
+        // a nearby emitter. Reversing the X endpoints reverses the winding.
+        addQuad("PT.GlassExit", 23.0f, 17.0f, -3.0f, 3.0f, -1.0f, glassMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PT.ExitEmitter", 17.0f, 23.0f, -3.0f, 3.0f, -0.98f, emitMat->GetGpuSceneMaterialIndex(), false);
+
         rs.Materials().BeginFrame();
         rs.Materials().FinalizeFrameBuffers();
         rs.GetGPUScene()->BeginFrame();
@@ -44846,12 +44851,13 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
 
         FramePools pools(device.get());
         uint64_t frameIndex = 0;
-        ViewReadbackResult img{}, mixed{};
+        ViewReadbackResult img{}, mixed{}, exiting{};
+        ViewReadbackResult* images[] = {&img, &mixed, &exiting};
         std::vector<std::string> errors;
         uint32_t executed = 0;
         {
             GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
-            for (int step = 0; step < 9 && executed < 2u; ++step)
+            for (int step = 0; step < 10 && executed < 3u; ++step)
             {
                 RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
                 frame.BeginFrame(frameIndex++);
@@ -44865,6 +44871,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
+                    if (executed == 2u)
+                        hdrDesc.width = hdrDesc.height = 128u;
                     hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                     hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                           TextureUsage::UnorderedAccess);
@@ -44912,12 +44920,28 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                 {
                     OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                     device->WaitForIdle();
-                    if (ticket->TryGet(executed == 0u ? img : mixed))
+                    if (ticket->TryGet(*images[executed]))
                         ++executed;
                     if (executed == 1u)
                     {
                         glassMat->SetFloat(HashStringId("transmissionWeight"), 0.5f);
                         glassMat->SetFloat(HashStringId("specularIor"), 2.5f);
+                    }
+                    else if (executed == 2u)
+                    {
+                        glassMat->SetFloat(HashStringId("transmissionWeight"), 1.0f);
+                        glassMat->SetFloat(HashStringId("specularIor"), 1.5f);
+                        cam.view = Mathematics::MakeLookAtLH(
+                            Mathematics::Vector3(20.0f, 0.0f, -3.0f), Mathematics::Vector3(20.0f, 0.0f, 0.0f),
+                            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                        cam.proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+                            Mathematics::ToRadians(90.0f), 1.0f, 0.1f, 100.0f);
+                        cam.viewRel = cam.view;
+                        cam.viewProj = cam.viewProjRel = cam.proj * cam.view;
+                        cam.cameraPos.x = 20.0f;
+                        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+                        ptService.ResetAccumulation();
                     }
                 }
                 else
@@ -44928,7 +44952,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             Logger::Log::Flush();
         }
 
-        ASSERT_EQ(executed, 2u);
+        ASSERT_EQ(executed, 3u);
         for (const auto& e : errors)
             EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
 
@@ -44957,6 +44981,37 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                 if (readPixel(mixed, x, y)[1] > 2.0f)
                     ++transmitted;
         EXPECT_NEAR(static_cast<float>(transmitted) / (18.0f * 32.0f), 20.0f / 49.0f, 0.03f);
+
+        // At a 90 degree field of view, radius 64 * tan(40 degrees) is 53.7 pixels.
+        // Unpolarized glass-to-air Fresnel reflects 24.5% there and 100% above 41.81 degrees.
+        ASSERT_EQ(exiting.width, 128u);
+        ASSERT_EQ(exiting.height, 128u);
+        uint32_t reflected = 0;
+        uint32_t samples = 0;
+        uint32_t leaked = 0;
+        for (uint32_t y = 0; y < exiting.height; ++y)
+        {
+            for (uint32_t x = 0; x < exiting.width; ++x)
+            {
+                const float dx = static_cast<float>(x) - 63.5f;
+                const float dy = static_cast<float>(y) - 63.5f;
+                const float r2 = dx * dx + dy * dy;
+                if (r2 >= 52.5f * 52.5f && r2 < 55.0f * 55.0f)
+                {
+                    ++samples;
+                    if (readPixel(exiting, x, y)[1] < 2.0f)
+                        ++reflected;
+                }
+                else if (r2 > 60.0f * 60.0f && readPixel(exiting, x, y)[1] > 2.0f)
+                    ++leaked;
+            }
+        }
+        ASSERT_GT(samples, 700u);
+        RecordProperty("NearCriticalSamples", static_cast<int>(samples));
+        RecordProperty("NearCriticalReflections", static_cast<int>(reflected));
+        RecordProperty("TotalInternalReflectionLeaks", static_cast<int>(leaked));
+        EXPECT_NEAR(static_cast<float>(reflected) / static_cast<float>(samples), 0.245f, 0.05f);
+        EXPECT_EQ(leaked, 0u);
 
         // Right pixel (48,32) hits the diffuse receiver illuminated solely by emissive triangle MIS (no punctual lights).
         const auto recvPx = readPixel(img, 48u, 32u);
