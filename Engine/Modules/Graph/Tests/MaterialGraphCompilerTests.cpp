@@ -1592,3 +1592,30 @@ TEST(MaterialGraphCompilerTest, EmitsBoundedCollectiveShaders)
         EXPECT_NE(result.computeSource.find(test.Algorithm), std::string::npos);
     }
 }
+
+TEST(MaterialGraphCompilerTest, LowersFormulaControlFlowInBothComputeDialects)
+{
+    Graph::Model model{};
+    model.KindId.assign(Graph::kKindIdMaterial);
+    Graph::Node formula{};
+    formula.Id = "formula";
+    formula.TypeId = "MathExpression";
+    formula.Parameters["formula"] =
+        "let sum = 0; repeat 4 { sum = sum + u * v; } if (u >= v) { sum = sum / 2; } else { sum = sin(sum); } return sum;";
+    Graph::Node output{};
+    output.Id = "output";
+    output.TypeId = "ComputeBufferOutput";
+    model.Nodes = {formula, output};
+    model.Links = {{"link", "formula", "du", "output", "value"}};
+
+    const auto result = MaterialGraphCompiler::Compile(model);
+    ASSERT_TRUE(result.success);
+    ASSERT_TRUE(result.isCompute);
+    EXPECT_NE(result.computeSource.find("for (uint geCompute0_loop"), std::string::npos);
+    EXPECT_NE(result.computeSource.find("floatBitsToUint("), std::string::npos);
+    EXPECT_NE(result.computeWgsl.find("@compute @workgroup_size(64)"), std::string::npos);
+    EXPECT_NE(result.computeWgsl.find("for (var geCompute0_loop"), std::string::npos);
+    EXPECT_NE(result.computeWgsl.find("bitcast<vec3<u32>>("), std::string::npos);
+    EXPECT_NE(result.computeWgsl.find("geTarget[geIndex] = geCompute0_result.y;"), std::string::npos);
+    EXPECT_NE(result.computeWgsl.find("} else {"), std::string::npos);
+}

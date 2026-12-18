@@ -235,6 +235,8 @@ using SceneBlockCheck = bool (*)(std::span<const std::pair<std::string_view, std
 // The block check of a built-in component, or null. A plain function: safe on a job worker, with no lock.
 SceneBlockCheck FindBuiltInBlockCheck(std::string_view componentName);
 // A cache miss leaves the document intact.
+bool ReadBakedCell(const std::filesystem::path& path, std::span<const uint8> digest, SceneDoc& document);
+std::shared_ptr<const PreparedScene> PrepareBakedCell(const std::filesystem::path& path, std::span<const uint8> digest);
 bool TryReadSceneBinarySnapshot(const std::filesystem::path& path, std::string_view text, SceneDoc& document);
 bool ReadTextFile(const std::filesystem::path& p, std::string& out);
 // Writes `text` to a temporary file beside `p`, then puts it in place of `p`.

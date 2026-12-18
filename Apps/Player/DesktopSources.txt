@@ -13,6 +13,8 @@ PlayerLog.h
 
 PlayerStartupReadiness.cpp
 PlayerStartupReadiness.h
+PlayerWorldStream.cpp
+PlayerWorldStream.h
 
 PlayerRunOptions.cpp
 PlayerRunOptions.h

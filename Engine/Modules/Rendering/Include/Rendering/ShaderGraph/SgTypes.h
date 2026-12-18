@@ -151,6 +151,7 @@ struct SgCompileResult
     bool Success = false;
     bool IsCompute = false;
     std::string Body;
+    std::string ComputeWgsl;
     std::vector<std::string> Includes;
     std::vector<std::string> VariantDefines;
     std::vector<SgGraphProperty> Properties;

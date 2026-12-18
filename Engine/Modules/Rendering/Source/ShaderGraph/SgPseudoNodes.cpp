@@ -74,7 +74,7 @@ void RegisterPseudoNodes(SgNodeLibraryIndex& index)
                                   {MakePort("value", "float", "float", "Value"),
                                    MakePort("du", "float", "float", "dU"),
                                    MakePort("dv", "float", "float", "dV")});
-        def.Tooltip = "Evaluate a formula in u and v. Supports arithmetic, sin, cos, and exp.";
+        def.Tooltip = "Evaluate a formula in u and v. Programs support let, if, repeat, and return.";
         def.Overloads.front().Inputs.push_back(MakePort("uv", "vec2", "float2", "UV"));
         index.NodesByType.emplace(def.TypeId, std::move(def));
     }

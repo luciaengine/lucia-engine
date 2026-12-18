@@ -125,6 +125,7 @@ set(ENGINE_SOURCES
     Source/Components/Rendering/SkySunPath.cpp
     Source/Scene/SceneIO.cpp
     Source/Scene/SceneBinarySnapshot.cpp
+    Source/Scene/WorldStreamer.cpp
     Source/Scene/AssetManagerSceneResolver.cpp
     Source/Gameplay/GameplayTagMessages.cpp
     Source/Scene/PrefabLibrary.cpp
@@ -4603,6 +4604,7 @@ endif()
             Tests/WeatherManagerTests.cpp
 	        Tests/SceneIOTests.cpp
 	        Tests/SceneBinarySnapshotTests.cpp
+            Tests/WorldStreamerTests.cpp
 	        Tests/SceneParseCopiesTests.cpp
 	        Tests/EmbeddedAnimationPersistenceTests.cpp
 	        Tests/PrefabLibraryTests.cpp

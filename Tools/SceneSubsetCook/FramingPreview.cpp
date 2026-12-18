@@ -1,4 +1,5 @@
 #include "FramingPreview.h"
+#include "PreviewInputs.h"
 
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "LevelDesign/PlacementView.h"
@@ -33,40 +34,12 @@ constexpr std::array<Rgb, 8> kPalette{{
     {166, 207, 106}, {192, 149, 239}, {244, 209, 113}, {118, 202, 235},
 }};
 
-template <std::size_t Count>
-std::array<double, Count> ReadTuple(const json& values, std::string_view field)
-{
-    if (!values.is_array() || values.size() != Count)
-        throw std::invalid_argument(std::string(field) + " must contain " + std::to_string(Count) + " numbers");
-    std::array<double, Count> result{};
-    for (std::size_t index = 0; index < result.size(); ++index)
-    {
-        if (!values[index].is_number())
-            throw std::invalid_argument(std::string(field) + " must contain only numbers");
-        result[index] = values[index].get<double>();
-        if (!std::isfinite(result[index]))
-            throw std::invalid_argument(std::string(field) + " requires finite numbers");
-    }
-    return result;
-}
-
-WorldPosition ReadWorldPoint(const json& values, std::string_view field)
-{
-    const auto [x, y, z] = ReadTuple<3>(values, field);
-    return {x, y, z};
-}
-
-bool IsFinite(const Vector3& value)
-{
-    return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
-}
-
 PlacementObject ExplicitBounds(const std::string& id, const json& bounds, const WorldPosition& anchor)
 {
-    const auto low = ReadWorldPoint(bounds.at("min"), "bounds.min") - anchor;
-    const auto high = ReadWorldPoint(bounds.at("max"), "bounds.max") - anchor;
+    const auto low = ReadPreviewWorldPoint(bounds.at("min"), "bounds.min") - anchor;
+    const auto high = ReadPreviewWorldPoint(bounds.at("max"), "bounds.max") - anchor;
     const auto halfExtents = (high - low) * 0.5f;
-    if (!IsFinite(halfExtents) || halfExtents.x <= 0.0f || halfExtents.y <= 0.0f || halfExtents.z <= 0.0f)
+    if (!IsFinitePreviewVector(halfExtents) || halfExtents.x <= 0.0f || halfExtents.y <= 0.0f || halfExtents.z <= 0.0f)
         throw std::invalid_argument("Explicit bounds for " + id + " need finite, positive size on every axis");
     return {id, low + halfExtents, {}, halfExtents, true};
 }
@@ -103,9 +76,9 @@ std::optional<PlacementObject> ReadPrimitiveCube(const json& entity, const World
         reason = "transformBasisNeedsExplicitBounds";
         return {};
     }
-    const auto position = ReadWorldPoint(transform.value("position", json::array({0, 0, 0})), "Transform.position") - anchor;
-    const auto [sx, sy, sz] = ReadTuple<3>(transform.value("scale", json::array({1, 1, 1})), "Transform.scale");
-    const auto [rx, ry, rz, rw] = ReadTuple<4>(transform.value("rotation", json::array({0, 0, 0, 1})), "Transform.rotation");
+    const auto position = ReadPreviewWorldPoint(transform.value("position", json::array({0, 0, 0})), "Transform.position") - anchor;
+    const auto [sx, sy, sz] = ReadPreviewTuple<3>(transform.value("scale", json::array({1, 1, 1})), "Transform.scale");
+    const auto [rx, ry, rz, rw] = ReadPreviewTuple<4>(transform.value("rotation", json::array({0, 0, 0, 1})), "Transform.rotation");
     const auto unit = PrimitiveGenerator::MakePrimitiveLocalBounds(nullptr, PrimitiveGenerator::CubeGuid()).Box.halfExtents;
     const Vector3 extents{unit.x * static_cast<float>(std::abs(sx)),
                           unit.y * static_cast<float>(std::abs(sy)),
@@ -113,7 +86,7 @@ std::optional<PlacementObject> ReadPrimitiveCube(const json& entity, const World
     const Quaternion rotation{static_cast<float>(rw), static_cast<float>(rx),
                               static_cast<float>(ry), static_cast<float>(rz)};
     const float length = glm::dot(rotation.GetGLM(), rotation.GetGLM());
-    if (!IsFinite(position) || !IsFinite(extents) || extents.x <= 0.0f || extents.y <= 0.0f || extents.z <= 0.0f ||
+    if (!IsFinitePreviewVector(position) || !IsFinitePreviewVector(extents) || extents.x <= 0.0f || extents.y <= 0.0f || extents.z <= 0.0f ||
         !std::isfinite(length) || length <= 0.0f)
     {
         reason = "invalidCubeTransform";
@@ -144,9 +117,9 @@ FramingPreview MakeFramingPreview(const std::filesystem::path& cameraPath, const
         throw std::runtime_error("Could not open framing camera file");
     json request;
     input >> request;
-    const auto eye = ReadWorldPoint(request.at("eye"), "eye");
-    const auto target = ReadWorldPoint(request.at("target"), "target") - eye;
-    if (!IsFinite(target) || !std::isfinite(target.LengthSquared()))
+    const auto eye = ReadPreviewWorldPoint(request.at("eye"), "eye");
+    const auto target = ReadPreviewWorldPoint(request.at("target"), "target") - eye;
+    if (!IsFinitePreviewVector(target) || !std::isfinite(target.LengthSquared()))
         throw std::invalid_argument("Use a camera target within the finite framing range");
 
     const auto overrides = request.value("bounds", json::object());

@@ -36,6 +36,7 @@ if(EMSCRIPTEN)
         Source/WebDistLoader.cpp
         Source/WebDistLoader.h
         Source/PlayerApplication.cpp
+        Source/PlayerWorldStream.cpp
         Source/PlayerApplication.h
         Source/PlayerRunOptions.cpp
         Source/Benchmark/PlayerBenchmark.cpp

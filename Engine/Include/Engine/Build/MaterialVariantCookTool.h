@@ -21,6 +21,9 @@ struct WorldPassViewReach;
 enum class VertexAttributeFlags : uint32_t;
 }
 enum class MaterialAlphaMode : uint32_t;
+class AssetRegistry;
+class ShipRules;
+struct AssetManifest;
 
 /// MaterialVariantCook beside this executable, or empty when it is missing. The Editor build
 /// stages it into `<bin>/Tools` (ge_set_output_tools), a sibling of the Apps/ tree the Editor is
@@ -68,6 +71,12 @@ struct DesktopMaterialCookInputs
     /// The actual documents of shipped embedded physical materials, if any.
     std::filesystem::path ImportedMaterials;
 };
+
+/// Write the shipped geometry's mesh layouts and embedded physical material documents into the cook inputs.
+bool WriteExportMeshMaterials(const AssetRegistry& registry, const std::filesystem::path& assetRoot,
+                              const AssetManifest& manifest, const ShipRules& shipRules,
+                              const std::filesystem::path& scratchRoot, DesktopMaterialCookInputs& inputs,
+                              std::vector<std::string>& warnings, std::string& error);
 
 /// The enabled world passes of the render graph `graphJson`, each with the effects that the staged scenes and
 /// prefabs can turn on in its views. `components` are the component names of those scenes and prefabs

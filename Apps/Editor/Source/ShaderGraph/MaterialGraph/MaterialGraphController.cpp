@@ -21,13 +21,13 @@
 #include "ShaderGraph/GraphNodePreviewBinding.h"
 #include "ShaderGraph/MaterialGraph/MaterialGraphPreviewModel.h"
 #include "ShaderGraph/MaterialGraph/MaterialGraphPreviews.h"
+#include "Types/FlatMap.h"
 #include "UI/Controls/Button.h"
 #include "UI/StyleProperties.h"
 
 #include <algorithm>
 #include <chrono>
 #include <memory>
-#include <unordered_map>
 #include <utility>
 
 namespace GameEngine {
@@ -38,7 +38,8 @@ namespace {
 constexpr const char* kNoRuntimeShaderCompilerNotice =
     "This build has no runtime shader compiler; graph preview needs a cooked variant";
 
-bool BuildComputePackage(const std::filesystem::path& graphPath, const std::string& source, std::string& error)
+bool BuildComputePackage(const std::filesystem::path& graphPath, const MaterialGraphCompileResult& graph,
+                         std::string& error)
 {
     if (graphPath.empty())
     {
@@ -66,7 +67,7 @@ bool BuildComputePackage(const std::filesystem::path& graphPath, const std::stri
     Rendering::ShaderStageCompileSpec stage;
     stage.stage = "cs";
     stage.sourcePath = std::move(sourcePath);
-    stage.inlineSource = source;
+    stage.inlineSource = graph.computeSource;
     request.stages.push_back(std::move(stage));
 
     Rendering::ShaderProgramCompileResult compiled;
@@ -77,7 +78,11 @@ bool BuildComputePackage(const std::filesystem::path& graphPath, const std::stri
             error = "The generated compute shader failed to compile.";
         return false;
     }
-    if (!Rendering::SaveShaderPkg(packagePath, compiled.meta, compiled.stageBytes, compiled.cacheInfoJson, &error))
+    Rendering::ShaderPackage wgslPayload;
+    if (!graph.computeWgsl.empty())
+        wgslPayload.stageBytes.emplace("cs", std::vector<uint8_t>{graph.computeWgsl.begin(), graph.computeWgsl.end()});
+    if (!Rendering::SaveShaderPkg(packagePath, compiled.meta, compiled.stageBytes, compiled.cacheInfoJson, &error,
+                                  wgslPayload.stageBytes))
     {
         if (error.empty())
             error = "Could not write the compute shader package.";
@@ -467,7 +472,7 @@ MaterialGraphController::CompileOutcome MaterialGraphController::Compile(const C
         if (result.success && ctx.BuildComputePackage)
         {
             std::string error;
-            result.success = BuildComputePackage(ctx.Path, result.computeSource, error);
+            result.success = BuildComputePackage(ctx.Path, result, error);
             if (!result.success)
                 result.errors.push_back({std::move(error), {}});
         }
@@ -700,12 +705,12 @@ std::filesystem::path MaterialGraphController::DefaultSaveDirectory(
 
 void MaterialGraphController::SyncGraphVariables(Graph::Model& model)
 {
-    std::unordered_map<std::string, size_t> indexByName;
+    FlatMap<std::string, size_t> indexByName;
     for (size_t i = 0; i < model.Variables.size(); ++i)
     {
         const std::string name = Trimmed(model.Variables[i].Name);
         if (!name.empty())
-            indexByName[name] = i;
+            indexByName.InsertOrAssign(name, i);
     }
 
     std::uint64_t nextCreatedOrder = 0;
@@ -724,11 +729,11 @@ void MaterialGraphController::SyncGraphVariables(Graph::Model& model)
             continue;
 
         const std::string nodeType = MaterialGraphVariables::TypeFromNode(node);
-        if (auto existing = indexByName.find(name); existing != indexByName.end())
+        if (const auto* existing = indexByName.Find(name))
         {
             // An existing declaration keeps its type; only an untyped one takes
             // the node's, so renaming a node cannot retype a variable in use.
-            Graph::Variable& declared = model.Variables[existing->second];
+            Graph::Variable& declared = model.Variables[*existing];
             if (declared.Type.empty())
                 declared.Type = nodeType;
             continue;
@@ -739,7 +744,7 @@ void MaterialGraphController::SyncGraphVariables(Graph::Model& model)
         variable.Type = nodeType;
         variable.Value = MaterialGraphVariables::DefaultValueForType(variable.Type);
         variable.CreatedOrder = nextCreatedOrder++;
-        indexByName[name] = model.Variables.size();
+        indexByName.InsertOrAssign(name, model.Variables.size());
         model.Variables.push_back(std::move(variable));
     }
 }

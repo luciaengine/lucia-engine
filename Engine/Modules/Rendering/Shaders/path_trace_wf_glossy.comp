@@ -90,7 +90,7 @@ void main()
         vec3 attenC = inWaterMedium ? clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99)) : hs.AttenColor;
         float attenD = inWaterMedium ? max(1.0 / max(uWaterScatter.w, 1e-4), 0.1) : hs.AttenDist;
         vec3 sigmaA = -log(attenC) / attenD;
-        throughput *= exp(-sigmaA * hs.HitT);
+        throughput *= exp(-sigmaA * (inWaterMedium ? hs.HitT : min(hs.HitT, hs.AbsorptionLimit)));
     }
     if (bIsWater)
         inWaterMedium = (dot(rd, hs.GeomN) < 0.0) ? !inWaterMedium : inWaterMedium;

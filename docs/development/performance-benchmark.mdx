@@ -69,9 +69,9 @@ This option requires the stock ForwardPlus graph. Rockfield uses a sun and sky. 
 | GPU time | The sum of the distinct GPU measurements of the frame's render graph passes |
 | Pass time | The GPU time of one pass |
 
-The result keeps the median, the 99th percentile, the mean, the minimum and the maximum of each value. The timing frames give the frame and CPU times; the profiled frames give the GPU and pass times, so the profiling cost is not in the frame time.
+The result keeps the median, the 95th and 99th percentiles, the mean, the minimum, and the maximum of each value. The timing frames give the frame and CPU times; the profiled frames give the GPU and pass times, so the profiling cost is not in the frame time.
 
-The runner refuses a scene, and marks it not valid, when the Player exits with an error, the swapchain is not the manifest's resolution, the swapchain presents with FIFO, a pose has no resolved GPU timings, a pass that the scene must run is absent, or the log says that scene content or a feature did not load (an unknown component type, a missing asset, cluster LOD pages off). A scene whose feature did not run cannot give a fast number.
+The runner refuses a scene, and marks it not valid, when the Player exits with an error, the swapchain is not the manifest's resolution, the log does not confirm unpaced presentation, a pose has no resolved GPU timings, a pass that the scene must run is absent, or the log says that scene content or a feature did not load (an unknown component type, a missing asset, cluster LOD pages off). A scene whose feature did not run cannot give a fast number.
 
 ### Custom camera paths
 
@@ -133,11 +133,25 @@ The comparison prints the median and 99th-percentile frame time, the median CPU 
 
 Compare only results from the same GPU, driver and resolution; the comparison prints a warning when they differ.
 
+## Publish a cross-device matrix
+
+Build the Release Player from the same commit on each device. Run the same scene selection and benchmark manifest. Set `--device` to a unique publication label, such as `mac-studio` or `steam-machine`. Use a label to distinguish machines that share identical hardware and software identifiers.
+
+```bash title="Publish validated Release results"
+python3 Tools/Benchmarks/Scenes/benchmark.py matrix results/mac-studio.json results/steam-machine.json --out results/matrix.md
+```
+
+The matrix requires two or more devices with validated Release results. It checks the full build SHA, manifest hash, resolution, frame counts, scene path, pipeline, environment settings, presentation mode, and ordered camera poses. Invalid scenes, failed Steam telemetry, missing GPU timings, and missing hardware identifiers block publication. Run the current runner to record the exact p95 values and manifest hash. An older JSON summary with only p99 cannot supply p95.
+
+The Markdown report lists the CPU, GPU, driver, operating system, Player render backend, and run date for each device. It reports frame and GPU median and p95 in milliseconds for every pose. GPU samples come from the separate profiled frames. Device rows use a stable sort, and the report includes each result file's SHA-256. Keep the JSON files with the report so another reader can reproduce it.
+
+On macOS, the native GPU probe uses `system_profiler` and identifies the bundled Metal driver by the macOS build. The Player log distinguishes the native Metal swapchain from the Vulkan swapchain used by MoltenVK. Both paths must report an unpaced present mode. MoltenVK uses the logged driver version or the hash of the bundled library the Player selected.
+
 ## The result file
 
 One JSON file per run:
 
 - `buildSha`, `configuration`, `date`, `label`.
-- `machine`: the GPU name, driver and driver version from `vulkaninfo`, the CPU, the core count and the operating system.
-- `resolution` and `run` (the frame counts).
-- `scenes.<name>`: the swapchain the Player made, the load average before and after, `valid` and `problems`, and for each pose the pose itself, `frameMs`, `cpuMs`, `waitMs`, `gpuMs` and `passes` (each pass's median GPU time).
+- `machine`: the optional publication label, GPU, driver identifier, CPU, core count, and operating system. Vulkan hosts use `vulkaninfo`. Native macOS uses `system_profiler` and the OS build.
+- `resolution`, `run` (the frame counts), and `profileSha256` (the benchmark manifest hash).
+- `scenes.<name>`: the Player backend and swapchain, the load average before and after, `valid` and `problems`, and for each pose the pose itself, `frameMs`, `cpuMs`, `waitMs`, `gpuMs` and `passes` (each pass's median GPU time).

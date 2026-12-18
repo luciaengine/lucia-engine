@@ -811,7 +811,7 @@ void CompileFunctionCall(CompileContext& ctx, const SgGraphNode& call, const SgM
 }
 
 std::string EmitMathExpression(CompileContext& ctx, const SgGraphNode& node, const std::string& uv,
-                               const std::string& prefix)
+                               const std::string& prefix, bool wgsl = false)
 {
     const auto formula = node.PortDefaults.find("formula");
     std::string error;
@@ -822,7 +822,8 @@ std::string EmitMathExpression(CompileContext& ctx, const SgGraphNode& node, con
         ctx.result.Errors.push_back({std::move(error), node.Id});
         return "vec3(0.0)";
     }
-    return expression->EmitGlsl(*ctx.nodeBody, prefix, uv);
+    return wgsl ? expression->EmitWgsl(*ctx.nodeBody, prefix, uv)
+                : expression->EmitGlsl(*ctx.nodeBody, prefix, uv);
 }
 
 void CompileMathExpression(CompileContext& ctx, const SgGraphNode& node, bool vertexStage)
@@ -1184,7 +1185,7 @@ bool IsComputeOperation(std::string_view type, bool bufferTarget)
 }
 
 std::string ResolveComputeInput(CompileContext& ctx, const SgGraphNode& node, const SgNodeOverload& operation,
-                                const char* name, const char* fallback)
+                                const char* name, const std::string& fallback, bool wgsl)
 {
     const auto port = std::find_if(operation.Inputs.begin(), operation.Inputs.end(),
                                   [name](const SgPortMeta& input) { return input.Name == name; });
@@ -1225,7 +1226,8 @@ std::string ResolveComputeInput(CompileContext& ctx, const SgGraphNode& node, co
                 if (output.GlslType == port->GlslType)
                     return *expression;
                 if (output.GlslType == "float" && port->GlslType == "vec4")
-                    return "vec4(vec3(" + *expression + "), 1.0)";
+                    return wgsl ? "vec4<f32>(vec3<f32>(" + *expression + "), 1.0)"
+                                : "vec4(vec3(" + *expression + "), 1.0)";
             }
         }
     }
@@ -1233,7 +1235,17 @@ std::string ResolveComputeInput(CompileContext& ctx, const SgGraphNode& node, co
     return fallback;
 }
 
-void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_t index, bool bufferTarget, bool& usesInput)
+void DefineComputeValue(std::string& body, const std::string& target, const char* glslType,
+                        const std::string& expression, bool wgsl)
+{
+    if (wgsl)
+        body += "let " + target + " = " + expression + ";\n";
+    else
+        body += std::string(glslType) + " " + target + " = " + expression + ";\n";
+}
+
+void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_t index,
+                             bool bufferTarget, bool wgsl, bool& usesInput)
 {
     const auto* definition = FindDefinition(ctx.library, node.TypeId);
     if (!IsComputeOperation(node.TypeId, bufferTarget) || !definition || definition->Overloads.empty())
@@ -1252,15 +1264,18 @@ void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_
         if (&edge != FindEdgeTo(ctx.doc, node.Id, edge.TargetPortId))
             ctx.result.Errors.push_back({"Connect only one source to '" + edge.TargetPortId + "'.", node.Id});
     }
-    const auto input = [&](const char* port, const char* fallback) {
-        return ResolveComputeInput(ctx, node, operation, port, fallback);
+    const auto input = [&ctx, &node, &operation, wgsl](const char* port, const std::string& fallback) {
+        return ResolveComputeInput(ctx, node, operation, port, fallback, wgsl);
     };
+    const std::string vec2 = wgsl ? "vec2<f32>" : "vec2";
+    const std::string vec4 = wgsl ? "vec4<f32>" : "vec4";
     const std::string target = "geCompute" + std::to_string(index);
     if (node.TypeId == "ComputeImageOutput")
     {
         if (FindEdgeTo(ctx.doc, node.Id, "color") == nullptr)
             ctx.result.Errors.push_back({"Connect a color to Compute Image Output.", node.Id});
-        *ctx.nodeBody += "imageStore(TargetTexture, gePixel, " + input("color", "vec4(0.0)") + ");\n";
+        const std::string store = wgsl ? "textureStore" : "imageStore";
+        *ctx.nodeBody += store + "(TargetTexture, gePixel, " + input("color", vec4 + "(0.0)") + ");\n";
     }
     else if (node.TypeId == "ComputeBufferOutput")
     {
@@ -1271,22 +1286,28 @@ void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_
     else if (node.TypeId == "ComputeBufferRead")
     {
         usesInput = true;
-        *ctx.nodeBody += "float " + target + " = 0.0;\n"
-                         "if (geIndex < uint(geSource.length())) " + target + " = geSource[geIndex];\n";
+        if (wgsl)
+            *ctx.nodeBody += "var " + target + ": f32 = 0.0;\n"
+                             "if (geIndex < arrayLength(&geSource)) { " + target + " = geSource[geIndex]; }\n";
+        else
+            *ctx.nodeBody += "float " + target + " = 0.0;\n"
+                             "if (geIndex < uint(geSource.length())) " + target + " = geSource[geIndex];\n";
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), target);
     }
     else if (node.TypeId == "ComputePair")
     {
         const auto u = input("u", "0.0");
         const auto v = input("v", "0.0");
-        *ctx.nodeBody += "vec2 " + target + " = vec2(" + u + ", " + v + ");\n";
+        DefineComputeValue(*ctx.nodeBody, target, "vec2", vec2 + "(" + u + ", " + v + ")", wgsl);
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "uv"), target);
     }
     else if (node.TypeId == "ComputeMask")
     {
         const auto value = input("value", "0.0");
         const auto threshold = input("threshold", "0.5");
-        *ctx.nodeBody += "float " + target + " = " + value + " >= " + threshold + " ? 1.0 : 0.0;\n";
+        const std::string predicate = value + " >= " + threshold;
+        DefineComputeValue(*ctx.nodeBody, target, "float",
+                           wgsl ? "select(0.0, 1.0, " + predicate + ")" : predicate + " ? 1.0 : 0.0", wgsl);
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), target);
     }
     else if (node.TypeId == "ComputeUV")
@@ -1295,7 +1316,7 @@ void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_
     }
     else if (node.TypeId == "MathExpression")
     {
-        const auto expression = EmitMathExpression(ctx, node, input("uv", "geUV"), target);
+        const auto expression = EmitMathExpression(ctx, node, input("uv", "geUV"), target, wgsl);
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "value"), expression + ".x");
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "du"), expression + ".y");
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "dv"), expression + ".z");
@@ -1306,7 +1327,9 @@ void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_
         if (node.TypeId == "ComputeSample")
         {
             usesInput = true;
-            expression = "textureLod(SourceTexture, " + input("uv", "geUV") + ", 0.0)";
+            const auto uv = input("uv", "geUV");
+            expression = wgsl ? "textureSampleLevel(SourceTexture, SourceSampler, " + uv + ", 0.0)"
+                              : "textureLod(SourceTexture, " + uv + ", 0.0)";
         }
         else if (node.TypeId == "ComputeColor")
         {
@@ -1314,16 +1337,17 @@ void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_
             const auto green = input("g", "0.0");
             const auto blue = input("b", "0.0");
             const auto alpha = input("a", "1.0");
-            expression = "vec4(" + red + ", " + green + ", " + blue + ", " + alpha + ")";
+            expression = vec4 + "(" + red + ", " + green + ", " + blue + ", " + alpha + ")";
         }
         else
         {
-            const auto first = input("a", "vec4(0.0, 0.0, 0.0, 1.0)");
-            const auto second = input("b", "vec4(1.0)");
+            const auto first = input("a", vec4 + "(0.0, 0.0, 0.0, 1.0)");
+            const auto second = input("b", vec4 + "(1.0)");
             const auto factor = input("factor", "0.5");
-            expression = "mix(" + first + ", " + second + ", clamp(" + factor + ", 0.0, 1.0))";
+            const auto clamped = "clamp(" + factor + ", 0.0, 1.0)";
+            expression = "mix(" + first + ", " + second + ", " + (wgsl ? vec4 + "(" + clamped + ")" : clamped) + ")";
         }
-        *ctx.nodeBody += "vec4 " + target + " = " + expression + ";\n";
+        DefineComputeValue(*ctx.nodeBody, target, "vec4", expression, wgsl);
         ctx.portExprs.InsertOrAssign(PortKey(node.Id, "color"), target);
     }
 }
@@ -1433,6 +1457,40 @@ SgCompileResult CompileCollective(const SgGraphDocument& doc, const SgGraphNode&
     return result;
 }
 
+std::string ComputeWgslKernel(const std::string& body, bool bufferTarget, bool usesInput)
+{
+    std::string source;
+    if (bufferTarget)
+    {
+        source = "@group(0) @binding(0) var<storage, read_write> geTarget: array<f32>;\n";
+        if (usesInput)
+            source += "@group(0) @binding(1) var<storage, read> geSource: array<f32>;\n";
+        source += "@compute @workgroup_size(64)\n"
+                  "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n"
+                  "let geIndex = id.x;\n"
+                  "let geCount = arrayLength(&geTarget);\n"
+                  "if (geIndex >= geCount || any(id.yz != vec2<u32>(0u))) { return; }\n"
+                  "let geUV = vec2<f32>((f32(geIndex) + 0.5) / f32(geCount), 0.0);\n";
+    }
+    else
+    {
+        source = "@group(0) @binding(0) var TargetTexture: texture_storage_2d<rgba16float, write>;\n";
+        if (usesInput)
+        {
+            // The WebGPU descriptor layout splits a combined sampler at binding + 64.
+            source += "@group(0) @binding(1) var SourceTexture: texture_2d<f32>;\n"
+                      "@group(0) @binding(65) var SourceSampler: sampler;\n";
+        }
+        source += "@compute @workgroup_size(8, 8, 1)\n"
+                  "fn main(@builtin(global_invocation_id) id: vec3<u32>) {\n"
+                  "let gePixel = vec2<i32>(id.xy);\n"
+                  "let geSize = vec2<i32>(textureDimensions(TargetTexture));\n"
+                  "if (id.z != 0u || any(gePixel >= geSize)) { return; }\n"
+                  "let geUV = (vec2<f32>(gePixel) + vec2<f32>(0.5)) / vec2<f32>(geSize);\n";
+    }
+    return source + body + "}\n";
+}
+
 SgCompileResult CompileCompute(const SgGraphDocument& doc, const SgNodeLibraryIndex& library,
                                     const SgGraphNode& sink)
 {
@@ -1472,17 +1530,25 @@ SgCompileResult CompileCompute(const SgGraphDocument& doc, const SgNodeLibraryIn
     }
 
     std::string body;
-    CompileContext ctx{doc, library, result, &body, {}, {}, {}, nullptr, {}, {}, {}, false, nullptr};
+    std::string wgslBody;
+    CompileContext glsl{doc, library, result, &body, {}, {}, {}, nullptr, {}, {}, {}, false, nullptr};
+    CompileContext wgsl{doc, library, result, &wgslBody, {}, {}, {}, nullptr, {}, {}, {}, false, nullptr};
     bool usesInput = false;
     for (size_t index = 0; index < order.size(); ++index)
     {
         if (const auto* node = FindNode(doc, order[index]))
-            CompileComputeOperation(ctx, *node, index, bufferTarget, usesInput);
+        {
+            CompileComputeOperation(glsl, *node, index, bufferTarget, false, usesInput);
+            if (result.Errors.empty())
+                CompileComputeOperation(wgsl, *node, index, bufferTarget, true, usesInput);
+        }
         else
             result.Errors.push_back({"Unknown compute node '" + order[index] + "'.", order[index]});
     }
     if (!result.Errors.empty())
         return result;
+
+    result.ComputeWgsl = ComputeWgslKernel(wgslBody, bufferTarget, usesInput);
 
     if (bufferTarget)
     {
