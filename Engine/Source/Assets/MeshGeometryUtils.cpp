@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <numeric>
@@ -992,6 +993,12 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
     out.Name = "Decal";
     if (target.Vertices.empty() || target.Indices.size() < 3)
         return out;
+    if (!std::isfinite(halfExtents.x) || !std::isfinite(halfExtents.y) || !std::isfinite(halfExtents.z) ||
+        halfExtents.x <= 0.0f || halfExtents.y <= 0.0f || halfExtents.z <= 0.0f)
+        return out;
+    const float32 determinant = glm::determinant(projectorWorldToLocal.GetGLM());
+    if (!std::isfinite(determinant) || std::abs(determinant) <= 1.0e-12f)
+        return out;
 
     const glm::mat4 invMat = glm::inverse(projectorWorldToLocal.GetGLM());
     const Matrix4x4 localToWorld(invMat);
@@ -1008,20 +1015,35 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
         {2, 1.0f, halfExtents.z},  {2, -1.0f, halfExtents.z},
     };
 
-    auto clipPolyAgainstPlane = [](const std::vector<Vector3>& poly, const PlaneClip& pl)
+    // Every clipped vertex keeps its source-triangle barycentrics so normals,
+    // tangents and skin influences interpolate with the clipped position.
+    struct ClipVertex
     {
-        std::vector<Vector3> clipped;
+        Vector3 local;
+        Vector3 bary;
+    };
+
+    auto clipPolyAgainstPlane = [](const std::vector<ClipVertex>& poly, const PlaneClip& pl)
+    {
+        std::vector<ClipVertex> clipped;
         if (poly.empty())
             return clipped;
-        auto eval = [&](const Vector3& p)
+        auto eval = [&](const ClipVertex& p)
         {
-            const float32 coord = pl.axis == 0 ? p.x : (pl.axis == 1 ? p.y : p.z);
+            const float32 coord = pl.axis == 0 ? p.local.x : (pl.axis == 1 ? p.local.y : p.local.z);
             return pl.limit - pl.sign * coord;
+        };
+        auto interpolate = [&](const ClipVertex& a, const ClipVertex& b, float32 t)
+        {
+            ClipVertex result{};
+            result.local = Mathematics::Lerp(a.local, b.local, t);
+            result.bary = a.bary + (b.bary - a.bary) * t;
+            return result;
         };
         for (size_t i = 0; i < poly.size(); ++i)
         {
-            const Vector3& cur = poly[i];
-            const Vector3& nxt = poly[(i + 1) % poly.size()];
+            const ClipVertex& cur = poly[i];
+            const ClipVertex& nxt = poly[(i + 1) % poly.size()];
             const float32 dc = eval(cur);
             const float32 dn = eval(nxt);
             if (dc >= 0.0f)
@@ -1029,14 +1051,29 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
             if ((dc >= 0.0f) != (dn >= 0.0f))
             {
                 const float32 t = dc / (dc - dn);
-                clipped.push_back(Mathematics::Lerp(cur, nxt, t));
+                clipped.push_back(interpolate(cur, nxt, t));
             }
         }
         return clipped;
     };
 
     const float32 invW = 0.5f / std::max(halfExtents.x, 1.0e-5f);
-    const float32 invH = 0.5f / std::max(halfExtents.y, 1.0e-5f);
+    const float32 invH = 0.5f / std::max(halfExtents.z, 1.0e-5f);
+    const bool sourceSkinned = target.IsSkinned();
+    const bool sourceSkin1 = target.HasSkinning1();
+
+    auto pushZeroSkin = [&]()
+    {
+        if (!sourceSkinned)
+            return;
+        for (int k = 0; k < 4; ++k)
+        {
+            out.Joints0.push_back(0u);
+            out.Weights0.push_back(0.0f);
+            out.Joints1.push_back(0u);
+            out.Weights1.push_back(0.0f);
+        }
+    };
 
     for (size_t i = 0; i + 2 < target.Indices.size(); i += 3)
     {
@@ -1046,10 +1083,17 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
         if (i0 >= target.Vertices.size() || i1 >= target.Vertices.size() || i2 >= target.Vertices.size())
             continue;
 
-        std::vector<Vector3> poly = {
-            projectorWorldToLocal.TransformPoint(VertexPos(target.Vertices[i0])),
-            projectorWorldToLocal.TransformPoint(VertexPos(target.Vertices[i1])),
-            projectorWorldToLocal.TransformPoint(VertexPos(target.Vertices[i2])),
+        const Vector3 local0 = projectorWorldToLocal.TransformPoint(VertexPos(target.Vertices[i0]));
+        const Vector3 local1 = projectorWorldToLocal.TransformPoint(VertexPos(target.Vertices[i1]));
+        const Vector3 local2 = projectorWorldToLocal.TransformPoint(VertexPos(target.Vertices[i2]));
+        if (!std::isfinite(local0.x) || !std::isfinite(local0.y) || !std::isfinite(local0.z) ||
+            !std::isfinite(local1.x) || !std::isfinite(local1.y) || !std::isfinite(local1.z) ||
+            !std::isfinite(local2.x) || !std::isfinite(local2.y) || !std::isfinite(local2.z))
+            continue;
+        std::vector<ClipVertex> poly = {
+            ClipVertex{local0, {1.0f, 0.0f, 0.0f}},
+            ClipVertex{local1, {0.0f, 1.0f, 0.0f}},
+            ClipVertex{local2, {0.0f, 0.0f, 1.0f}},
         };
 
         for (const PlaneClip& pl : planes)
@@ -1061,17 +1105,107 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
         if (poly.size() < 3)
             continue;
 
-        const Vector3 worldA = localToWorld.TransformPoint(poly[0]);
-        const Vector3 worldB = localToWorld.TransformPoint(poly[1]);
-        const Vector3 worldC = localToWorld.TransformPoint(poly[2]);
+        const Vector3 worldA = localToWorld.TransformPoint(poly[0].local);
+        const Vector3 worldB = localToWorld.TransformPoint(poly[1].local);
+        const Vector3 worldC = localToWorld.TransformPoint(poly[2].local);
         const Vector3 faceNorm = Vector3::Cross(worldB - worldA, worldC - worldA).NormalizeOr(Vector3{0.0f, 1.0f, 0.0f});
 
+        const uint32 sourceIndices[3] = {i0, i1, i2};
         const uint32 base = static_cast<uint32>(out.Vertices.size());
-        for (const Vector3& lp : poly)
+        for (const ClipVertex& cv : poly)
         {
-            const Vector3 wp = localToWorld.TransformPoint(lp);
-            const Vector2 uv{lp.x * invW + 0.5f, lp.y * invH + 0.5f};
-            out.Vertices.push_back(MakeMeshVertex(wp, faceNorm, uv));
+            const uint32 vertexIndex = static_cast<uint32>(out.Vertices.size());
+            const Vector3 wp = localToWorld.TransformPoint(cv.local);
+            const Vector2 uv{cv.local.x * invW + 0.5f, -cv.local.z * invH + 0.5f};
+
+            Vector3 normal{0.0f, 0.0f, 0.0f};
+            Vector3 tangent{0.0f, 0.0f, 0.0f};
+            float32 tangentHandedness = 0.0f;
+            for (int k = 0; k < 3; ++k)
+            {
+                const Vertex& source = target.Vertices[sourceIndices[k]];
+                normal = normal + VertexNorm(source) * cv.bary[k];
+                const Vector3 sourceTangent{source.Tangent[0], source.Tangent[1], source.Tangent[2]};
+                if (sourceTangent.Length() > 1.0e-8f && cv.bary[k] > 1.0e-6f)
+                    tangentHandedness = source.Tangent[3];
+                tangent = tangent + sourceTangent * cv.bary[k];
+            }
+            normal = normal.NormalizeOr(faceNorm);
+            if (tangent.Length() > 1.0e-8f)
+                tangent = tangent.NormalizeOr(Vector3{0.0f, 0.0f, 0.0f});
+
+            Vertex vertex = MakeMeshVertex(wp, normal, uv);
+            vertex.Tangent[0] = tangent.x;
+            vertex.Tangent[1] = tangent.y;
+            vertex.Tangent[2] = tangent.z;
+            vertex.Tangent[3] = tangentHandedness;
+            out.Vertices.push_back(vertex);
+            pushZeroSkin();
+
+            if (!sourceSkinned)
+                continue;
+            struct Influence
+            {
+                uint32 joint;
+                float32 weight;
+            };
+            std::array<Influence, 24> influences{};
+            size_t influenceCount = 0;
+            auto addInfluence = [&](uint32 joint, float32 weight)
+            {
+                if (weight <= 1.0e-7f)
+                    return;
+                for (size_t existing = 0; existing < influenceCount; ++existing)
+                {
+                    if (influences[existing].joint == joint)
+                    {
+                        influences[existing].weight += weight;
+                        return;
+                    }
+                }
+                if (influenceCount < influences.size())
+                    influences[influenceCount++] = Influence{joint, weight};
+            };
+            for (int k = 0; k < 3; ++k)
+            {
+                const uint32 sourceIndex = sourceIndices[k] * 4u;
+                for (uint32 influence = 0; influence < 4u; ++influence)
+                {
+                    addInfluence(target.Joints0[sourceIndex + influence],
+                                 target.Weights0[sourceIndex + influence] * cv.bary[k]);
+                    if (sourceSkin1)
+                        addInfluence(target.Joints1[sourceIndex + influence],
+                                     target.Weights1[sourceIndex + influence] * cv.bary[k]);
+                }
+            }
+            std::sort(influences.begin(), influences.begin() + static_cast<std::ptrdiff_t>(influenceCount),
+                      [](const Influence& a, const Influence& b) { return a.weight > b.weight; });
+            float32 totalWeight = 0.0f;
+            for (size_t k = 0; k < influenceCount && k < 8; ++k)
+                totalWeight += influences[k].weight;
+            if (totalWeight <= 1.0e-7f)
+            {
+                // An unweighted source vertex has no bone to interpolate; keep
+                // it at bone 0 with full weight instead of collapsing to zero.
+                out.Joints0[vertexIndex * 4u] = 0u;
+                out.Weights0[vertexIndex * 4u] = 1.0f;
+                continue;
+            }
+            const float32 inverseTotal = 1.0f / totalWeight;
+            for (size_t k = 0; k < influenceCount && k < 8; ++k)
+            {
+                const uint32 slot = vertexIndex * 4u + static_cast<uint32>(k < 4 ? k : k - 4);
+                if (k < 4)
+                {
+                    out.Joints0[slot] = influences[k].joint;
+                    out.Weights0[slot] = influences[k].weight * inverseTotal;
+                }
+                else
+                {
+                    out.Joints1[slot] = influences[k].joint;
+                    out.Weights1[slot] = influences[k].weight * inverseTotal;
+                }
+            }
         }
         for (size_t k = 1; k + 1 < poly.size(); ++k)
         {
@@ -1081,8 +1215,13 @@ Mesh ClipMeshDecal(const Mesh& target, const Matrix4x4& projectorWorldToLocal, c
         }
     }
 
-    if (!out.Vertices.empty())
-        ComputeTangents(out);
+    if (sourceSkinned && !out.Vertices.empty())
+    {
+        out.Skinned = true;
+        if (out.Joints0.size() != out.Vertices.size() * 4u || out.Weights0.size() != out.Vertices.size() * 4u ||
+            out.Joints1.size() != out.Vertices.size() * 4u || out.Weights1.size() != out.Vertices.size() * 4u)
+            return Mesh{};
+    }
     UpdateMeshBounds(out);
     return out;
 }

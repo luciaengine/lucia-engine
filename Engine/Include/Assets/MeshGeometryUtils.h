@@ -71,6 +71,7 @@ std::vector<uint32> TriangulatePolygon2D(std::span<const Mathematics::Vector2> o
 Mesh BuildConvexHull3D(std::span<const Mathematics::Vector3> points);
 
 /// Clips `target` triangles against the projector OBB [-halfExtents, +halfExtents] in projector local space.
+/// Interpolates normals, tangents and skin influences; TexCoords[0] receives projector decal UVs on the local XZ plane.
 Mesh ClipMeshDecal(const Mesh& target,
                    const Mathematics::Matrix4x4& projectorWorldToLocal,
                    const Mathematics::Vector3& halfExtents);
