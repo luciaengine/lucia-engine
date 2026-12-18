@@ -51577,11 +51577,12 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
         };
 
-        // A firefly is bright relative to both its current neighborhood and the
-        // settled reflection. Preserve the light glint throughout startup.
+        // Detect isolated bright and dark pixels against both the local median and
+        // the settled reflection. Preserve the light glint throughout startup.
         ASSERT_EQ(settled.width, 256u);
         ASSERT_EQ(settled.height, 256u);
         uint32_t spikes = 0;
+        uint32_t holes = 0;
         double glint = 0.0;
         double reference = 0.0;
         for (const auto& early : startup)
@@ -51601,18 +51602,32 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         reference += target;
                         glint += value;
                     }
-                    if (value <= 1.6f * target + 0.5f)
+                    const bool bright = value > 1.6f * target + 0.5f;
+                    const bool dark = target > 1.6f * value + 0.5f;
+                    if (!bright && !dark)
                         continue;
-                    int darker = 0;
+                    int support = 0;
                     for (int dy = -1; dy <= 1; ++dy)
+                    {
                         for (int dx = -1; dx <= 1; ++dx)
-                            darker += value > 1.5f * pixelLum(early, x + dx, y + dy) + 0.5f ? 1 : 0;
-                    if (darker >= 5)
-                        ++spikes;
+                        {
+                            const float neighbor = pixelLum(early, x + dx, y + dy);
+                            if (bright ? value > 1.5f * neighbor + 0.5f : neighbor > 1.5f * value + 0.5f)
+                                ++support;
+                        }
+                    }
+                    if (support >= 5)
+                    {
+                        if (bright)
+                            ++spikes;
+                        else
+                            ++holes;
+                    }
                 }
             }
         }
         EXPECT_LT(spikes, 120u);
+        EXPECT_LT(holes, 450u);
         EXPECT_GT(reference, 0.0);
         EXPECT_GT(glint, 0.90 * reference);
 

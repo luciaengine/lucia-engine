@@ -137,12 +137,14 @@ vec3 SuppressIsolatedFireflies(
     float cLum = Luminance(cColor);
     bool smoothSpec = isSpecular && (cRough < 0.08);
     // Both caps below have a nonnegative peak term, even in a black neighborhood.
-    if (cLum <= (smoothSpec ? 0.5 : 0.25))
+    if (glassStartup <= 0.0 && cLum <= (smoothSpec ? 0.5 : 0.25))
         return cColor;
     float sumLum = 0.0;
     float max1 = 0.0;
     float max2 = 0.0;
     float max3 = 0.0;
+    vec3 glassSum = vec3(0.0);
+    uint brighter = 0u;
     uint validCnt = 0u;
 
     for (int dy = -1; dy <= 1; ++dy)
@@ -170,7 +172,14 @@ vec3 SuppressIsolatedFireflies(
                 if (length(cAlbedo - qgAl.xyz) >= 0.35)
                     continue;
             }
-            float qLum = Luminance(ge_dnIn[qIdx * 2u + lobe].rgb);
+            vec3 qColor = ge_dnIn[qIdx * 2u + lobe].rgb;
+            float qLum = Luminance(qColor);
+            if (glassStartup > 0.0)
+            {
+                glassSum += qColor;
+                if (qLum > 1.6 * cLum + 0.08)
+                    ++brighter;
+            }
             sumLum += qLum;
             max3 = max(max3, min(qLum, max2));
             if (qLum > max1)
@@ -202,6 +211,14 @@ vec3 SuppressIsolatedFireflies(
             // Exclude the two brightest neighbors from the background estimate.
             // A coherent glint still has support from several nearby glass paths.
             float background = max(0.0, sumLum - max1 - max2) / float(validCnt - 2u);
+            // A failed transmission can also leave a dark hole. Require a
+            // supermajority of brighter paths so a real shadow edge survives.
+            if (brighter + 2u >= validCnt && cLum < 0.65 * background)
+            {
+                vec3 estimate = glassSum * (background / max(sumLum, 1e-5));
+                float support = 1.0 - smoothstep(0.25 * background, 0.65 * background, cLum);
+                return mix(cColor, estimate, glassStartup * support);
+            }
             float ceiling = max(1.35 * background + 0.08, 1.1 * max3 + 0.05);
             maxAllowed = mix(min(maxAllowed, cLum), min(maxAllowed, ceiling), glassStartup);
         }
