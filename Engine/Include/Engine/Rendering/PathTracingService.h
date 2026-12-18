@@ -186,6 +186,8 @@ class PathTracingService
         uint32_t UpscalerOutW = 0;
         uint32_t UpscalerOutH = 0;
         bool UpscalerProbed = false;
+        uint32_t MotionBlend = 0;
+        bool PredictedCameraFrame = false;
         // Captured with the encoder so resized views cannot inherit an old submission.
         std::shared_ptr<std::atomic_bool> UpscalerHasHistory;
         uint32_t AccumulatedSamples = 0;
@@ -308,6 +310,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_DeformPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_DeformMeta;
     Rendering::DescriptorSetLayoutDesc m_DeformSet0Layout{};
+    Rendering::ComputePipelineId m_PredictPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_PredictMeta;
+    Rendering::DescriptorSetLayoutDesc m_PredictSet0Layout{};
     Rendering::ComputePipelineId m_GuidePackPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_GuidePackMeta;
     Rendering::DescriptorSetLayoutDesc m_GuidePackSet0Layout{};

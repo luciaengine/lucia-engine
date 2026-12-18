@@ -53129,7 +53129,7 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
         matDoc.lightingModel = "StandardPBR";
         matDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
         matDoc.properties["baseColor"] = std::vector<float>{0.90f, 0.70f, 0.28f, 1.0f};
-        matDoc.properties["roughness"] = 0.4f;
+        matDoc.properties["roughness"] = 0.9f;
         Material* boxMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), matDoc);
         ASSERT_NE(boxMat, nullptr);
 
@@ -53196,11 +53196,13 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
         FramePools pools(device.get());
 
         auto runUpscaleSequence = [&](std::vector<std::string>& outPassNames, ViewReadbackResult& outRb,
-                                      bool nativeMotion = false) {
+                                      int nativeFrames = 0) {
             Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+            const bool nativeMotion = nativeFrames > 0;
+            const int frameCount = nativeMotion ? nativeFrames : 3;
             int declaredCount = 0;
             static uint64_t sFrame = 1;
-            for (int iter = 0; iter < 16 && declaredCount < 3; ++iter)
+            for (int iter = 0; iter < frameCount + 13 && declaredCount < frameCount; ++iter)
             {
                 rs.Materials().BeginFrame();
                 rs.Materials().FinalizeFrameBuffers();
@@ -53212,6 +53214,7 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                 ptService.Schedule(frame, rs.GetGPUScene()->GetContentEpoch(), &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
+                std::shared_ptr<RGReadbackTicket> forecast;
                 outPassNames.clear();
                 if (ptService.CanDeclarePass())
                 {
@@ -53281,7 +53284,7 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     cfg.InternalResolutionScale = nativeMotion ? 1.0f : 0.5f;
                     cfg.AdaptiveResolution = false;
                     CameraData frameCam = cam;
-                    if (nativeMotion && declaredCount == 2)
+                    if (nativeMotion && declaredCount >= 2)
                     {
                         const Mathematics::Vector3 eye(0.1f, 1.5f, -4.5f);
                         frameCam.view = Mathematics::MakeLookAtLH(eye, Mathematics::Vector3(0.0f, 1.2f, 0.0f),
@@ -53302,6 +53305,25 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     frame.MarkOutput(outHdr);
                     for (RenderGraph::RGPassId p = 0; p < frame.Graph().PassCount(); ++p)
                         outPassNames.emplace_back(frame.Graph().PassName(p));
+                    if (nativeMotion && (declaredCount == 2 || declaredCount == 3))
+                    {
+                        RenderGraph::RGTexture prediction{};
+                        for (const auto& access : frame.Graph().Accesses())
+                        {
+                            const char* name = frame.Graph().ResourceName(access.Resource);
+                            if (name && RenderGraph::IsWrite(access.Access) &&
+                                std::string_view(name).starts_with("PathTracing.Forecast"))
+                                prediction.Id = access.Resource;
+                        }
+                        if (std::any_of(outPassNames.begin(), outPassNames.end(), [](const std::string& pass) {
+                                return pass.starts_with("PathTracing.Predict.View");
+                            }))
+                        {
+                            ASSERT_TRUE(prediction.IsValid());
+                            forecast = RequestTextureReadbackRG(device.get(), frame, prediction, "PTMetalFX.Forecast");
+                            ASSERT_TRUE(forecast);
+                        }
+                    }
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTMetalFX.Readback");
                     ++declaredCount;
                 }
@@ -53311,13 +53333,30 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                     device->WaitForIdle();
                     EXPECT_TRUE(ticket->TryGet(outRb));
+                    if (forecast)
+                    {
+                        ViewReadbackResult cache{};
+                        ASSERT_TRUE(forecast->TryGet(cache));
+                        ASSERT_EQ(cache.pixels.size(), 128u * 128u * 8u);
+                        size_t valid = 0;
+                        for (size_t i = 6; i + 2 <= cache.pixels.size(); i += 8)
+                        {
+                            uint16_t bits = 0;
+                            std::memcpy(&bits, cache.pixels.data() + i, sizeof(bits));
+                            valid += Mathematics::HalfToFloat(bits) > 0.0f ? 1u : 0u;
+                        }
+                        if (declaredCount == 3)
+                            EXPECT_GT(valid, 100u);
+                        else
+                            EXPECT_EQ(valid, 0u);
+                    }
                 }
                 else
                 {
                     device->WaitForIdle();
                 }
             }
-            ASSERT_GE(declaredCount, 3);
+            ASSERT_EQ(declaredCount, frameCount);
         };
 
         auto hasPassPrefix = [](const std::vector<std::string>& names, std::string_view prefix) {
@@ -53400,12 +53439,25 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                 dProbe.InputWidth = dProbe.OutputWidth;
                 dProbe.InputHeight = dProbe.OutputHeight;
                 const bool nativeSupported = device->CreateTemporalDenoisedUpscaler(dProbe) != nullptr;
-                runUpscaleSequence(passNames, rb, true);
+                runUpscaleSequence(passNames, rb, 3);
                 verifyFiniteNonZero(rb);
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"), nativeSupported);
                 EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise0.View"));
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Denoise1.View"), !nativeSupported);
                 EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.S0."));
+                EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Predict.View"), nativeSupported);
+                if (nativeSupported)
+                {
+                    // A single movement followed by a stop must ease back to stationary sampling.
+                    runUpscaleSequence(passNames, rb, 4);
+                    verifyFiniteNonZero(rb);
+                    EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Predict.View"));
+                    EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise1.View"));
+                    runUpscaleSequence(passNames, rb, 28);
+                    verifyFiniteNonZero(rb);
+                    EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.Predict.View"));
+                    EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"));
+                }
                 EXPECT_FALSE(hasPassPrefix(passNames, "TSR.Resolve"));
             }
         }
