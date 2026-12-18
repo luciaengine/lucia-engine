@@ -39,6 +39,7 @@ TEST(PlayerBenchmarkPlan, ReadsTheFrameCountsAndEveryPose)
         "poses": [{"name": "street", "position": [1, 2, 3], "yawDeg": 90, "pitchDeg": -10},
                   {"position": [0, 50, 0]}]})");
     ASSERT_TRUE(plan);
+    EXPECT_FALSE(plan->Offscreen);
     EXPECT_EQ(plan->WarmupFrames, 10u);
     EXPECT_EQ(plan->TimingFrames, 20u);
     EXPECT_EQ(plan->ProfiledFrames, 5u);
@@ -49,6 +50,14 @@ TEST(PlayerBenchmarkPlan, ReadsTheFrameCountsAndEveryPose)
     EXPECT_DOUBLE_EQ(plan->Poses[0].PitchDeg, -10.0);
     EXPECT_EQ(plan->Poses[1].Name, "pose1");
     EXPECT_DOUBLE_EQ(plan->Poses[1].Position.Y, 50.0);
+}
+
+TEST(PlayerBenchmarkPlan, OffscreenRenderingRequiresAnExplicitBoolean)
+{
+    const auto plan = Parse(R"({"offscreen":true,"poses":[{"position":[0,0,0]}]})");
+    ASSERT_TRUE(plan);
+    EXPECT_TRUE(plan->Offscreen);
+    EXPECT_FALSE(Parse(R"({"offscreen":"false","poses":[{"position":[0,0,0]}]})"));
 }
 
 TEST(PlayerBenchmarkPlan, RefusesAPlanThatCannotMeasure)

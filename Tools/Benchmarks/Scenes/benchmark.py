@@ -20,6 +20,7 @@ except ImportError:
     fcntl = None
 import argparse
 import base64
+import ctypes
 import datetime
 import hashlib
 import html
@@ -36,6 +37,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+from functools import lru_cache
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -60,7 +63,11 @@ TILE_PASS = re.compile(r"^(.*\.Tile)\d+$")
 NOISE_SIGMAS = 3.0
 # A scene is not valid when the 1-minute load average is above this when it ends. The Player's own
 # threads raise the load, so this limit is above --max-load; other work on the machine passes it.
+MAX_LOAD_BEFORE_RUN = 1.5
 MAX_LOAD_AFTER_SCENE = 6.0
+MAC_CPU_SAMPLE_SECONDS = 2.0
+MAC_MAX_ACTIVE_CORES_BEFORE = 1.5
+MAC_MAX_BACKGROUND_CORES_DURING = 2.0
 DEFAULT_LOCK_FILE = Path(tempfile.gettempdir()) / "lucia-benchmark.lock"
 # Compositor/background presentation stalls show up as frameMs.median sitting well above both CPU and GPU work.
 MAX_STALL_MS = 3.0
@@ -266,14 +273,15 @@ def native_macos_gpu():
                               capture_output=True, text=True, timeout=30, check=True)
     devices = json.loads(profiler.stdout).get("SPDisplaysDataType", [])
     gpu = next((device for device in devices
-                if device.get("spdisplays_device_type") == "spdisplays_gpu" or device.get("spdisplays_metal")), None)
+                if device.get("spdisplays_device_type") == "spdisplays_gpu" or
+                device.get("sppci_device_type") == "spdisplays_gpu" or device.get("spdisplays_metal")), None)
     if not gpu:
         return None
     os_build = subprocess.run(["/usr/bin/sw_vers", "-buildVersion"],
                               capture_output=True, text=True, timeout=10, check=True).stdout.strip()
-    return {"name": gpu.get("spdisplays_model") or gpu.get("_name"), "driver": "Apple Metal",
+    return {"name": gpu.get("spdisplays_model") or gpu.get("sppci_model") or gpu.get("_name"), "driver": "Apple Metal",
             "driverInfo": f"macOS build {os_build}", "apiVersion": None,
-            "gpuCores": gpu.get("spdisplays_cores"), "source": "system_profiler"}
+            "gpuCores": gpu.get("spdisplays_cores") or gpu.get("sppci_cores"), "source": "system_profiler"}
 
 
 def gpu_info():
@@ -342,6 +350,43 @@ def load_average():
         return None
 
 
+@lru_cache(maxsize=1)
+def mac_cpu_counter():
+    kernel = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    kernel.mach_host_self.restype = ctypes.c_uint
+    host = kernel.mach_host_self()
+    counter = kernel.host_statistics
+    counter.argtypes = (ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint))
+    counter.restype = ctypes.c_int
+    return host, counter
+
+
+def mac_cpu_snapshot():
+    import resource
+
+    host, counter = mac_cpu_counter()
+    # HOST_CPU_LOAD_INFO has four natural_t counters: user, system, idle, and nice.
+    ticks = (ctypes.c_uint * 4)()
+    count = ctypes.c_uint(len(ticks))
+    status = counter(host, 3, ctypes.cast(ticks, ctypes.POINTER(ctypes.c_int)), ctypes.byref(count))
+    if status != 0 or count.value != len(ticks):
+        raise OSError(f"Mach host CPU query failed ({status}, {count.value} counters)")
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return time.monotonic(), tuple(ticks), children.ru_utime + children.ru_stime
+
+
+def mac_cpu_load(before, after, cores, exclude_player=False):
+    seconds = after[0] - before[0]
+    ticks = [end - start for start, end in zip(before[1], after[1])]
+    total = sum(ticks)
+    player_seconds = after[2] - before[2] if exclude_player else 0.0
+    if not cores or seconds <= 0 or total <= 0 or min(ticks) < 0 or player_seconds < 0:
+        raise OSError("the CPU counters did not provide a valid interval")
+    busy_cores = cores * (total - ticks[2]) / total
+    return {"seconds": seconds, "logicalCores": cores, "busyCores": busy_cores,
+            "playerCpuSeconds": player_seconds, "backgroundCores": max(0.0, busy_cores - player_seconds / seconds)}
+
+
 # ---------------------------------------------------------------- run
 
 def feature_failures(log_text):
@@ -371,16 +416,24 @@ def bundled_moltenvk_digest(player, icd_path):
 
 
 def swapchain_details(log_text, player=None):
-    """Read the actual window size and render backend from the Player log."""
+    """Read the actual output size, presentation mode and backend from the Player log."""
     result = None
     molten_version = None
     metal_device = None
     molten_icd = None
     for line in log_text.splitlines():
+        output = re.search(r"Runtime: Offscreen output (\d+)x(\d+) backend=(Metal|Vulkan) format=BGRA8_UNORM\b", line)
+        if output:
+            if result is not None:
+                return None
+            result = {"width": int(output[1]), "height": int(output[2]), "backend": output[3],
+                      "presentMode": "OFFSCREEN", "displayPaced": False}
         # Vulkan emits the extent and the present mode on successive lines. Metal
         # logs both at creation and can log a later display-sync change.
         created = re.search(r"(MetalSwapchain|VulkanDevice): Created window swapchain (\d+)x(\d+)\b", line)
         if created:
+            if result and result["presentMode"] == "OFFSCREEN":
+                return None
             device, width, height = created.groups()
             result = {"width": int(width), "height": int(height),
                       "backend": "Metal" if device == "MetalSwapchain" else "Vulkan",
@@ -416,7 +469,7 @@ def parse_swapchain(log_text):
     return (details["width"], details["height"], details["presentMode"]) if details else None
 
 
-def run_scene(name, settings, manifest, project, player, out_dir, timeout, check_load):
+def run_scene(name, settings, manifest, project, player, out_dir, timeout, check_load, check_mac_cpu=False):
     width, height = manifest["resolution"]
     config = {"gameName": f"LuciaBenchmark{name}", "startupScene": settings["scene"],
               "window": {"width": width, "height": height, "vsync": False}}
@@ -437,35 +490,75 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
                "--silent-audio", "--benchmark", str(plan_path), "--benchmark-output", str(raw_path)]
     print(f"[{name}] {' '.join(command)}", flush=True)
     load_before = load_average()
+    result = {"scene": settings["scene"], "description": settings.get("description"),
+              "environment": settings.get("environment", {}), "pipeline": settings.get("pipeline"),
+              "backend": None, "swapchain": None, "loadBefore": load_before, "loadAfter": None, "poses": []}
+    cpu_problem = None
     with open(log_path, "w", encoding="utf-8") as log:
+        if check_mac_cpu:
+            cpu = {"beforeLimitCores": MAC_MAX_ACTIVE_CORES_BEFORE,
+                   "duringLimitCores": MAC_MAX_BACKGROUND_CORES_DURING}
+            result["cpuLoad"] = cpu
+            try:
+                cores = os.cpu_count()
+                before = mac_cpu_snapshot()
+                time.sleep(MAC_CPU_SAMPLE_SECONDS)
+                start = mac_cpu_snapshot()
+                cpu["before"] = mac_cpu_load(before, start, cores)
+                active = cpu["before"]["backgroundCores"]
+                if active > MAC_MAX_ACTIVE_CORES_BEFORE:
+                    cpu_problem = f"background CPU averaged {active:.2f} active cores before launch, above {MAC_MAX_ACTIVE_CORES_BEFORE}"
+            except OSError as error:
+                cpu_problem = f"could not measure macOS CPU load before launch: {error}"
+            if cpu_problem:
+                result.update(valid=False, problems=[cpu_problem])
+                return result
         try:
             exit_code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=player.parent,
                                        timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             exit_code = "timeout"
+        if check_mac_cpu:
+            try:
+                # The synchronous Player is the only child reaped during this interval.
+                cpu["during"] = mac_cpu_load(start, mac_cpu_snapshot(), cores, exclude_player=True)
+                active = cpu["during"]["backgroundCores"]
+                if active > MAC_MAX_BACKGROUND_CORES_DURING:
+                    cpu_problem = f"background CPU averaged {active:.2f} active cores during the scene, above {MAC_MAX_BACKGROUND_CORES_DURING}"
+            except OSError as error:
+                cpu_problem = f"could not measure macOS CPU load during the scene: {error}"
     log_text = log_path.read_text(encoding="utf-8", errors="replace")
     problems = []
     if exit_code != 0:
         problems.append(f"the Player exited with {exit_code}; see {log_path}")
+    offscreen = plan.get("offscreen", False)
     swapchain = swapchain_details(log_text, player)
     if not swapchain:
-        problems.append("the log has no swapchain line, so the resolution and present mode are unknown")
+        problems.append("the log does not identify a consistent output target and resolution")
     else:
         if (swapchain["width"], swapchain["height"]) != (width, height):
-            problems.append(f"the swapchain is {swapchain['width']}x{swapchain['height']}, not {width}x{height}")
-        if swapchain["displayPaced"] or (swapchain["presentMode"] or "").startswith("FIFO"):
+            problems.append(f"the output is {swapchain['width']}x{swapchain['height']}, not {width}x{height}")
+        if offscreen != (swapchain["presentMode"] == "OFFSCREEN"):
+            problems.append("the actual output target differs from the requested presentation mode")
+        elif swapchain["displayPaced"] or (swapchain["presentMode"] or "").startswith("FIFO"):
             problems.append("the swapchain presents with FIFO (vsync), so the frame times are display-paced")
-        elif swapchain["presentMode"] not in ("IMMEDIATE", "MAILBOX"):
+        elif not offscreen and swapchain["presentMode"] not in ("IMMEDIATE", "MAILBOX"):
             problems.append("the log does not confirm an unpaced swapchain present mode")
     problems += [f"the log says: {line}" for line in feature_failures(log_text)]
-    result = {"scene": settings["scene"], "description": settings.get("description"),
-              "environment": settings.get("environment", {}), "pipeline": settings.get("pipeline"),
-              "backend": swapchain["backend"] if swapchain else None,
-              "swapchain": swapchain, "loadBefore": load_before, "loadAfter": load_average(), "poses": []}
+    result.update(backend=swapchain["backend"] if swapchain else None, swapchain=swapchain, loadAfter=load_average())
+    if cpu_problem:
+        problems.append(cpu_problem)
     if raw_path.exists():
         raw = json.loads(raw_path.read_text(encoding="utf-8"))
-        for raw_pose in raw["poses"]:
+        if raw.get("offscreen", False) is not offscreen:
+            problems.append("the Player did not confirm the requested output mode")
+        if not raw.get("poses"):
+            problems.append("the Player recorded no poses")
+        for raw_pose in raw.get("poses", []):
             pose = reduce_pose(raw_pose, settings.get("requiredPasses", []))
+            if offscreen and any(not any(name == "FinalSRGBEncode" for name, _, _ in frame["passes"])
+                                 for frame in raw_pose["profiledFrames"]):
+                problems.append(f"pose '{pose['name']}' missed the terminal color encode in a profiled frame")
             if pose["missingPasses"]:
                 problems.append(f"pose '{pose['name']}' ran without the passes {pose['missingPasses']}")
             if not pose["gpuMs"]:
@@ -519,6 +612,8 @@ def acquire_benchmark_lock(lock_path, label=""):
 
 def command_run(args):
     manifest = json.loads((PROJECT / "benchmark.json").read_text(encoding="utf-8"))
+    if getattr(args, "offscreen", False):
+        manifest["run"]["offscreen"] = True
     player = Path(args.player).resolve()
     if not player.is_file():
         sys.exit(f"benchmark: no Player at {player}. Build the Player target in Release first.")
@@ -528,9 +623,11 @@ def command_run(args):
         sys.exit(f"benchmark: unknown scenes {unknown}; the manifest has {list(manifest['scenes'])}")
     lock_target = getattr(args, "lock_file", DEFAULT_LOCK_FILE)
     with acquire_benchmark_lock(lock_target, args.label):
+        check_mac_cpu = sys.platform == "darwin" and args.max_load is None
+        max_load = MAX_LOAD_BEFORE_RUN if args.max_load is None else args.max_load
         load = load_average()
-        if load is not None and args.max_load and load > args.max_load:
-            sys.exit(f"benchmark: the 1-minute load average is {load}, above --max-load {args.max_load}. "
+        if not check_mac_cpu and load is not None and max_load and load > max_load:
+            sys.exit(f"benchmark: the 1-minute load average is {load}, above --max-load {max_load}. "
                      "Stop the other work on this machine, or raise --max-load and say so with the result.")
         out_path = Path(args.out).resolve()
         work = Path(args.work).resolve() if args.work else out_path.parent / (out_path.stem + "-work")
@@ -553,7 +650,7 @@ def command_run(args):
             prepare(project, work, manifest, scenes, player)
             for name in scenes:
                 result["scenes"][name] = run_scene(name, manifest["scenes"][name], manifest, project, player, work,
-                                                   args.timeout, bool(args.max_load))
+                                                   args.timeout, bool(max_load) and not check_mac_cpu, check_mac_cpu)
                 scene = result["scenes"][name]
                 for pose in scene["poses"]:
                     frame, gpu = pose["frameMs"], pose["gpuMs"]
@@ -613,6 +710,9 @@ def command_noise(args):
     results = [read_result(p) for p in args.results]
     if len(results) < 2:
         sys.exit("benchmark: noise needs at least 2 results of one build; 5 separate runs are the norm.")
+    modes = {bool(r.get("run", {}).get("offscreen")) for r in results}
+    if len(modes) != 1:
+        sys.exit("benchmark: cannot estimate noise across windowed and offscreen runs")
     shas = {r["buildSha"] for r in results}
     if len(shas) != 1:
         sys.exit(f"benchmark: noise needs results of one build; these have {sorted(shas)}.")
@@ -632,7 +732,7 @@ def command_noise(args):
         relative = statistics.stdev(samples) / mean * 100.0
         thresholds["|".join(key)] = {"thresholdPct": max(DEFAULT_THRESHOLD_PCT, NOISE_SIGMAS * relative),
                                      "relativeStdevPct": relative, "mean": mean, "runs": len(samples)}
-    noise = {"buildSha": shas.pop(), "runs": len(results), "sigmas": NOISE_SIGMAS,
+    noise = {"offscreen": modes.pop(), "buildSha": shas.pop(), "runs": len(results), "sigmas": NOISE_SIGMAS,
              "floorPct": DEFAULT_THRESHOLD_PCT, "metrics": thresholds}
     Path(args.out).write_text(json.dumps(noise, indent=2) + "\n", encoding="utf-8")
     worst = sorted(thresholds.items(), key=lambda kv: -kv[1]["relativeStdevPct"])[:5]
@@ -671,7 +771,12 @@ def compare(base, head, noise):
 def command_compare(args):
     base = read_result(args.base)
     head = read_result(args.head)
+    offscreen = bool(base.get("run", {}).get("offscreen"))
+    if offscreen != bool(head.get("run", {}).get("offscreen")):
+        sys.exit("benchmark: cannot compare offscreen and windowed results")
     noise = json.loads(Path(args.noise).read_text(encoding="utf-8")) if args.noise else None
+    if noise and bool(noise.get("offscreen")) != offscreen:
+        sys.exit("benchmark: noise profile uses a different output mode")
     if base["machine"]["gpu"] != head["machine"]["gpu"] or base["resolution"] != head["resolution"]:
         print("WARNING: the two results come from different GPUs, drivers or resolutions; they do not compare.")
     rows, regressions, missing = compare(base, head, noise)
@@ -717,7 +822,8 @@ def matrix_scene_profile(path, name, scene, resolution, run):
     if not isinstance(swapchain, dict) or [swapchain.get("width"), swapchain.get("height")] != resolution:
         raise ValueError(f"{context}: swapchain resolution does not match the benchmark profile")
     mode = swapchain.get("presentMode")
-    if mode not in ("IMMEDIATE", "MAILBOX") or swapchain.get("displayPaced") is True:
+    modes = ("OFFSCREEN",) if run.get("offscreen") is True else ("IMMEDIATE", "MAILBOX")
+    if mode not in modes or swapchain.get("displayPaced") is True:
         raise ValueError(f"{context}: missing or display-paced presentation mode")
     if not text_value(scene.get("scene")) or not isinstance(scene.get("environment"), dict) or "pipeline" not in scene:
         raise ValueError(f"{context}: scene path, pipeline or environment profile is missing")
@@ -840,6 +946,8 @@ def matrix_markdown(entries):
     width, height = result["resolution"]
     run = result["run"]
     lines = ["# Release benchmark matrix", "", f"Build `{result['buildSha']}`. Resolution {width} × {height}.",
+             "Offscreen rendering with terminal SDR encode, excluding display presentation." if run.get("offscreen")
+             else "Windowed rendering with presentation.",
              f"Benchmark manifest SHA-256 `{result['profileSha256']}`.",
              f"Per pose, {run['warmupFrames']} warm-up frames, {run['timingFrames']} timing frames, "
              f"and {run['profiledFrames']} requested profiled frames.", "",
@@ -910,7 +1018,8 @@ def main():
     run.add_argument("--device", help="a publication label for this physical device")
     run.add_argument("--build-sha", help="the SHA of the build when the source is not a git checkout")
     run.add_argument("--configuration", default="Release", help="the build configuration, stored in the result")
-    run.add_argument("--max-load", type=float, default=1.5, help="refuse to start above this load average; 0 turns the check off")
+    run.add_argument("--offscreen", action="store_true", help="render without display presentation at the profile resolution")
+    run.add_argument("--max-load", type=float, help="use a specific 1-minute load limit in place of the platform default (0 disables load checks)")
     run.add_argument("--timeout", type=float, default=1800, help="seconds per scene before the Player is stopped")
     run.add_argument("--keep-project", action="store_true",
                      help="keep the run's project copy at <work>/project instead of deleting it")

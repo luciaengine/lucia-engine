@@ -33,6 +33,8 @@ struct PlayerBenchmarkPose
 /// profiling off, then frames with per-pass GPU timings.
 struct PlayerBenchmarkPlan
 {
+    /// Render to a fixed-size SDR target without a window or display synchronization.
+    bool Offscreen = false;
     uint32_t WarmupFrames = 300;
     uint32_t TimingFrames = 600;
     uint32_t ProfiledFrames = 120;

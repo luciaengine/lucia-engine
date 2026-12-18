@@ -205,9 +205,15 @@ TEST(WebExportContent, PublishesTheShippedModelsPhysicalDocumentsAndMeshLayouts)
     WriteTextFile(projectAssets / "Models" / "Lit.gltf", R"gltf({
         "asset":{"version":"2.0"},
         "scene":0, "scenes":[{"nodes":[0]}], "nodes":[{"mesh":0}],
-        "extensionsUsed":["KHR_materials_sheen"],
-        "materials":[{"name":"Fabric","extensions":{"KHR_materials_sheen":{
-            "sheenColorFactor":[1,0.5,0.25],"sheenRoughnessFactor":0.4}}}],
+        "extensionsUsed":["KHR_materials_sheen","KHR_materials_clearcoat","KHR_texture_transform"],
+        "materials":[{"name":"Fabric","extensions":{
+            "KHR_materials_sheen":{"sheenColorFactor":[1,0.5,0.25],"sheenRoughnessFactor":0.4,
+                "sheenColorTexture":{"index":0,"texCoord":1}},
+            "KHR_materials_clearcoat":{"clearcoatFactor":1,"clearcoatNormalTexture":{"index":1,"texCoord":1,
+                "extensions":{"KHR_texture_transform":{"offset":[0.25,0.5]}}}}
+        }}],
+        "images":[{"uri":"data:image/png;base64,AA=="},{"uri":"data:image/png;base64,AA=="}],
+        "textures":[{"source":0},{"source":1}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":1},
                                    "indices":2,"material":0}]}],
         "buffers":[{"byteLength":66,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAABAAIA"}],
@@ -254,6 +260,15 @@ TEST(WebExportContent, PublishesTheShippedModelsPhysicalDocumentsAndMeshLayouts)
     EXPECT_TRUE(IsImportedPhysicalMaterialName(documents.front().Name));
     EXPECT_EQ(documents.front().Document.materialName, "Fabric");
     EXPECT_FLOAT_EQ(std::get<float>(documents.front().Document.properties.at("sheenRoughness")), 0.4f);
+    const auto& transforms = documents.front().Document.textureTransforms;
+    const auto sheen = transforms.find("gltfSheenColorMap");
+    ASSERT_NE(sheen, transforms.end());
+    EXPECT_FLOAT_EQ(sheen->second[3], 1.0f);
+    const auto coatNormal = transforms.find("coatNormalMap");
+    ASSERT_NE(coatNormal, transforms.end());
+    EXPECT_FLOAT_EQ(coatNormal->second[2], 0.25f);
+    EXPECT_FLOAT_EQ(coatNormal->second[3], 1.0f);
+    EXPECT_FLOAT_EQ(coatNormal->second[6], 0.5f);
     const auto pairs = ReadMeshLayoutPairsFile(cookInputs.MeshLayouts, error);
     ASSERT_FALSE(pairs.empty()) << error;
     EXPECT_EQ(pairs.front().Material, documents.front().Name);

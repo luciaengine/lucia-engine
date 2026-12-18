@@ -94,6 +94,8 @@ struct ApplicationConfig {
     // time, so the fixed steps run as fast as the CPU allows. Each frame still
     // advances by the fixed step. Ignored without Headless.
     bool HeadlessUnpaced = false;
+    // Keep GPU rendering and the final SDR encode without a window, event pump or gamepad.
+    bool Offscreen = false;
     // Set only by the scripting ABI's bootstrap (DllBootstrap::EnsureEngineInitialized),
     // which initializes an engine for a host that has no frame loop of its own (a
     // `dotnet test` process): the caller is the only thread that drives the engine,

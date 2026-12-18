@@ -161,7 +161,7 @@ class SceneAccelerationStructureService
     // exactly the same {VertexAddress, IndexAddress, stride, first*, indexKind}
     // this service already computes host-side to build the BLAS — this only
     // republishes it as an SSBO. GLSL mirror: GE_MeshGeometryDesc in
-    // Includes/ddgi_hit_shade.glsl (std430, 32 B, locked by the static_assert below).
+    // Includes/ray_mesh_geometry.glsl (std430, 48 B).
     // Sentinel UV0 byte offset: the mesh carries no UV0 stream.
     static constexpr uint32_t kNoUV0Offset = 0xFFFFFFFFu;
     static constexpr uint32_t kNoNormalOffset = 0xFFFFFFFFu;
@@ -181,9 +181,10 @@ class SceneAccelerationStructureService
         // Byte offset of Normal within the interleaved core vertex (12 when HasNormal,
         // else kNoNormalOffset).
         uint32_t NormalOffsetBytes = kNoNormalOffset;
+        uint64_t UV1Address = 0;
     };
-    static_assert(sizeof(MeshGeometryDescGPU) == 40,
-                 "MeshGeometryDescGPU must match Includes/ddgi_hit_shade.glsl's GE_MeshGeometryDesc (std430, 40 B)");
+    static_assert(sizeof(MeshGeometryDescGPU) == 48,
+                 "MeshGeometryDescGPU must match GE_MeshGeometryDesc (std430, 48 B)");
 
     // Uploads a row for every BLAS that became Ready since the last call and
     // was not yet published (host-visible persistently-mapped buffer; growth
@@ -267,9 +268,11 @@ class SceneAccelerationStructureService
         uint64_t ContentHash      = 0;
         uint64_t CoreOffsetBytes  = 0;
         uint64_t IndexOffsetBytes = 0;
+        uint64_t UV1OffsetBytes = 0;
         uint32_t BucketKey        = 0;
         uint32_t CorePoolIndex    = 0;
         uint32_t IndexPoolIndex   = 0;
+        uint32_t UV1PoolIndex = 0;
         uint32_t VertexOffset     = 0;
         uint32_t FirstIndex       = 0;
         uint32_t IndexCount       = 0;
@@ -299,6 +302,7 @@ class SceneAccelerationStructureService
         // not have to go back to the registry entry.
         uint32_t UV0OffsetBytes    = kNoUV0Offset;
         uint32_t NormalOffsetBytes = kNoNormalOffset;
+        uint64_t UV1Address = 0;
         BlasSourceKey Source;
     };
 

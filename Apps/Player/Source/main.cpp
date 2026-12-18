@@ -368,6 +368,15 @@ static int PlayerMainImpl(int argc, char** argv)
     appConfig.Headless = runOptions->Headless;
     appConfig.HeadlessUnpaced = runOptions->Unpaced;
     appConfig.AudioOutput = runOptions->AudioOutput;
+    std::unique_ptr<GameEngine::PlayerBenchmark> benchmark;
+    if (!runOptions->BenchmarkPlanPath.empty())
+    {
+        auto plan = GameEngine::LoadPlayerBenchmarkPlan(runOptions->BenchmarkPlanPath);
+        if (!plan)
+            return kCaptureFailedExitCode;
+        appConfig.Offscreen = plan->Offscreen;
+        benchmark = std::make_unique<GameEngine::PlayerBenchmark>(std::move(*plan), runOptions->BenchmarkOutputPath);
+    }
     // Resolve the asset root to an absolute path. A relative value from the
     // command line resolves against the LAUNCH cwd (where the user ran the
     // command); without one, the root is the Assets/ the build staged.
@@ -533,15 +542,8 @@ static int PlayerMainImpl(int argc, char** argv)
 #endif
         runOptions->QuitAfterFrames, allowRuntimeHdrToggle, runOptions->ScreenshotPath,
         runOptions->TextureListPath, runOptions->StartUnfocused);
-    if (!runOptions->BenchmarkPlanPath.empty())
-    {
-        std::optional<GameEngine::PlayerBenchmarkPlan> plan =
-            GameEngine::LoadPlayerBenchmarkPlan(runOptions->BenchmarkPlanPath);
-        if (!plan)
-            return kCaptureFailedExitCode;
-        app.SetBenchmark(
-            std::make_unique<GameEngine::PlayerBenchmark>(std::move(*plan), runOptions->BenchmarkOutputPath));
-    }
+    if (benchmark)
+        app.SetBenchmark(std::move(benchmark));
     if (runOptions->Headless)
     {
         app.SetFixedFrameRate(runOptions->HeadlessFps);

@@ -213,7 +213,8 @@ void PlayerBenchmark::WriteResult()
                          {"monitorPeaks", std::move(monitorPeaks)},
                          {"profiledFrames", std::move(profiled)}});
     }
-    nlohmann::json result = {{"warmupFrames", m_Plan.WarmupFrames},
+    nlohmann::json result = {{"offscreen", m_Plan.Offscreen},
+                             {"warmupFrames", m_Plan.WarmupFrames},
                              {"timingFrames", m_Plan.TimingFrames},
                              {"profiledFrames", m_Plan.ProfiledFrames},
                              {"poses", std::move(poses)}};

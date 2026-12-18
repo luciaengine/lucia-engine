@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -79,7 +80,8 @@ public:
 
     ScenePreviewDrawStats Draw(const Mesh& mesh, const Mathematics::Matrix3x3& basis,
                                const Mathematics::Vector3& relativePosition, const ScenePreviewMaterial& material,
-                               std::size_t owner);
+                               std::size_t owner, std::span<const float> skinPalette,
+                               std::span<const float> morphWeights);
     std::vector<std::size_t> VisiblePixels(std::size_t ownerCount) const;
     ScenePreviewImages EncodeImages() const;
 

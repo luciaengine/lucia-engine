@@ -1,0 +1,46 @@
+[scene name="ImportedExtensionMapParity" version=1]
+[resource id="panels" path="Models/ExtensionMaps.gltf"]
+
+[entity id="left"]
+Name.value = "Left imported panel"
+MeshRenderer.meshAsset = #panels
+MeshRenderer.meshId = 0
+MeshRenderer.enabled = true
+Transform.position = (-0.9, 0, 0)
+
+[entity id="right"]
+Name.value = "Right imported panel"
+MeshRenderer.meshAsset = #panels
+MeshRenderer.meshId = 1
+MeshRenderer.enabled = true
+Transform.position = (0.9, 0, 0)
+
+[entity id="camera"]
+Name.value = "Camera"
+Camera.enabled = true
+Camera.exposureControl = 1
+Camera.manualExposureEV = 0
+Camera.exposure = 1
+Camera.msaaSamples = 0
+Camera.perspective = true
+Camera.fovY = 44
+Camera.nearZ = 0.1
+Camera.farZ = 100
+Camera.antiAliasing = 0
+Transform.position = (0, 0, -4.5)
+Transform.rotation = (0, 0, 0, 1)
+
+[entity id="key"]
+Name.value = "Neutral key"
+Light.enabled = true
+Light.type = 1
+Light.color = (1, 1, 1)
+Light.intensity = 140
+Light.intensityUnit = Candela
+Light.range = 12
+Light.falloff = 0
+Light.castsLight = true
+Light.castsShadows = false
+Transform.position = (0, 0.6, -2.5)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)

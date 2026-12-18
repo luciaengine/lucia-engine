@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -20,7 +21,6 @@ struct ShaderMeta;
 
 namespace GameEngine::Engine::Renderer
 {
-class SceneAccelerationStructureService;
 
 // Per-INSTANCE BLAS cache for skinned meshes, feeding DDGI's TLAS. The shared
 // mesh-keyed BLAS pool (SceneAccelerationStructureService) deliberately
@@ -64,18 +64,7 @@ class DDGISkinnedGeometry
     // the per-instance BLAS to reference. Only entries whose BLAS content has
     // an exec-confirmed build are returned — a never-built BLAS must not
     // reach the TLAS.
-    struct SkinnedGeomRowGPU
-    {
-        uint64_t VertexAddress = 0;
-        uint64_t IndexAddress = 0;
-        uint32_t VertexStrideBytes = 0;
-        uint32_t FirstVertex = 0;
-        uint32_t FirstIndex = 0;
-        uint32_t IndexKind = 0;
-        uint32_t UV0OffsetBytes = 0xFFFFFFFFu;
-        uint32_t NormalOffsetBytes = 0xFFFFFFFFu;
-    };
-    static_assert(sizeof(SkinnedGeomRowGPU) == 40, "must match GE_MeshGeometryDesc (std430)");
+    using SkinnedGeomRowGPU = SceneAccelerationStructureService::MeshGeometryDescGPU;
 
     struct SkinnedTlasRow
     {
@@ -188,6 +177,7 @@ class DDGISkinnedGeometry
         Rendering::BufferHandle WeightsVB{};
         Rendering::BufferHandle Joints1VB{};
         Rendering::BufferHandle Weights1VB{};
+        uint64_t UV1Address = 0;
         uint64_t IndexAddress = 0;
         uint32_t CoreStrideBytes = 0;
         uint32_t VertexOffset = 0;

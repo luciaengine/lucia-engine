@@ -125,13 +125,6 @@ struct alignas(16) PathTraceLightGPU
 };
 static_assert(sizeof(PathTraceLightGPU) == 96, "Must match GE_PTLight in path_trace.comp");
 
-struct DummySkinnedGeomRowGPU
-{
-    uint64_t Addresses[2]{};
-    uint32_t Fields[6]{};
-};
-static_assert(sizeof(DummySkinnedGeomRowGPU) == 40, "Must match GE_MeshGeometryDesc in path_trace.comp");
-
 struct alignas(16) DeformParamsUBO
 {
     uint32_t Params[4]{};      // x = vertexCount, y = coreStrideFloats, z = mode (1=wind, 2=height), w = vertexOffset
@@ -979,14 +972,12 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
             if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::TransmissionThick))
                 flags |= (1u << 9);
 
-            // The ray geometry row provides the interleaved UV0 stream only.
             const auto& transforms = mat.GetTextureTransforms();
             bool needsUv1 = false;
             for (size_t textureSlot = 5; textureSlot < 12; ++textureSlot)
                 needsUv1 |= transforms[textureSlot * 8 + 3] == 1.0f;
-            if (needsUv1 && m_ReportedGltfUv1Materials.Insert(mat.GetGuid()))
-                Logger::Log::Warning("Path tracing material '{}': glTF extension maps on UV1 use their factors only. "
-                                     "Path tracing reads UV0 for extension textures.", mat.GetName());
+            if (needsUv1)
+                flags |= (1u << 10);
         }
         if (slot >= m_MaterialFlags.size())
             m_MaterialFlags.resize(slot + 1u, 0u);
@@ -1414,6 +1405,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
                 drow.GeomRow.IndexKind = entry->IndexKind;
                 drow.GeomRow.UV0OffsetBytes = entry->HasUv0 ? kDeformUv0OffsetBytes : 0xFFFFFFFFu;
                 drow.GeomRow.NormalOffsetBytes = entry->HasNormal ? 12u : 0xFFFFFFFFu;
+                drow.GeomRow.UV1Address = m_MeshRegistry->GetEntryUV1Address(*meshEntry, bindings);
                 drow.PrevVertexAddress =
                     entry->HasPrevPose ? entry->DeformedPositionsAddress[prevSlot] : entry->DeformedPositionsAddress[curSlot];
                 deformTlasRows.push_back(drow);
@@ -2140,15 +2132,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     Rendering::BufferHandle skinnedGeomRowsBuf = m_TickSkinnedGeomRowsBuffer;
     uint64_t skinnedGeomRowsOffset = m_TickSkinnedGeomRowsOffset;
     uint64_t skinnedGeomRowsBytes = m_TickSkinnedGeomRowsBytes;
-    if (!skinnedGeomRowsBuf.IsValid() || skinnedGeomRowsBytes < sizeof(DummySkinnedGeomRowGPU))
+    if (!skinnedGeomRowsBuf.IsValid() || skinnedGeomRowsBytes < sizeof(DDGISkinnedGeometry::SkinnedGeomRowGPU))
     {
-        auto geomRowFallback = frame.AllocUpload<DummySkinnedGeomRowGPU>();
+        auto geomRowFallback = frame.AllocUpload<DDGISkinnedGeometry::SkinnedGeomRowGPU>();
         if (!geomRowFallback.Valid())
             return sourceHdr;
-        *geomRowFallback.Ptr = DummySkinnedGeomRowGPU{};
+        *geomRowFallback.Ptr = DDGISkinnedGeometry::SkinnedGeomRowGPU{};
         skinnedGeomRowsBuf = geomRowFallback.Buffer;
         skinnedGeomRowsOffset = geomRowFallback.Offset;
-        skinnedGeomRowsBytes = sizeof(DummySkinnedGeomRowGPU);
+        skinnedGeomRowsBytes = sizeof(DDGISkinnedGeometry::SkinnedGeomRowGPU);
     }
 
     Rendering::BufferHandle skinnedPrevAddrBuf = m_TickSkinnedPrevAddrBuffer;

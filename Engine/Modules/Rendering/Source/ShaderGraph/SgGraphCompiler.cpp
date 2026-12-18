@@ -1352,6 +1352,110 @@ void CompileComputeOperation(CompileContext& ctx, const SgGraphNode& node, size_
     }
 }
 
+std::string CollectiveWgsl(const SgComputeCollectiveSpec& spec, const std::string& threshold)
+{
+    const auto capacity = std::to_string(kSgComputeCollectiveCapacity);
+    std::string source = "@group(0) @binding(0) var<storage, read_write> geTarget: array<f32>;\n"
+                         "@group(0) @binding(1) var<storage, read> geSource: array<f32>;\n"
+                         "const kCapacity: u32 = " + capacity + "u;\n";
+    if (spec.Operation == SgComputeCollective::Sort)
+    {
+        // Match sorted_transparent_sort_network.glsl, including the original index as tie breaker.
+        source += R"(
+var<workgroup> sKeys: array<vec2<u32>, kCapacity>;
+var<workgroup> sVals: array<u32, kCapacity>;
+fn SortSharedBitonic(lane: u32) {
+    workgroupBarrier();
+    for (var k = 2u; k <= kCapacity; k *= 2u) {
+        for (var j = k / 2u; j > 0u; j /= 2u) {
+            let other = lane ^ j;
+            if (other > lane) {
+                let a = sKeys[lane];
+                let b = sKeys[other];
+                let ascending = (lane & k) == 0u;
+                let outOfOrder = b.y < a.y || (b.y == a.y && b.x < a.x);
+                if (ascending == outOfOrder) {
+                    sKeys[lane] = b;
+                    sKeys[other] = a;
+                    let temp = sVals[lane];
+                    sVals[lane] = sVals[other];
+                    sVals[other] = temp;
+                }
+            }
+            workgroupBarrier();
+        }
+    }
+}
+)";
+    }
+    else
+    {
+        source += spec.Operation == SgComputeCollective::Compact ? "alias ScanValue = u32;\n" : "alias ScanValue = f32;\n";
+        source += R"(
+var<workgroup> sScan: array<ScanValue, kCapacity>;
+fn ScanSharedInclusive(lane: u32) {
+    workgroupBarrier();
+    for (var offset = 1u; offset < kCapacity; offset *= 2u) {
+        var addend: ScanValue;
+        if (lane >= offset) { addend = sScan[lane - offset]; }
+        workgroupBarrier();
+        sScan[lane] += addend;
+        workgroupBarrier();
+    }
+}
+)";
+    }
+    source += "@compute @workgroup_size(" + capacity + ")\n";
+    source += R"(fn main(@builtin(local_invocation_index) lane: u32, @builtin(workgroup_id) group: vec3<u32>) {
+    if (any(group != vec3<u32>(0u))) { return; }
+    let count = arrayLength(&geSource);
+    if (count == 0u || count > kCapacity) { return; }
+    var value = 0.0;
+    if (lane < count) { value = geSource[lane]; }
+)";
+    switch (spec.Operation)
+    {
+    case SgComputeCollective::PrefixSum:
+        source += R"(    if (arrayLength(&geTarget) != count) { return; }
+    sScan[lane] = value;
+    ScanSharedInclusive(lane);
+    if (lane < count) { geTarget[lane] = sScan[lane]; }
+)";
+        break;
+    case SgComputeCollective::ReduceSum:
+        source += R"(    if (arrayLength(&geTarget) != 1u) { return; }
+    sScan[lane] = value;
+    ScanSharedInclusive(lane);
+    if (lane == 0u) { geTarget[0] = sScan[kCapacity - 1u]; }
+)";
+        break;
+    case SgComputeCollective::Compact:
+        source += "    if (arrayLength(&geTarget) != count + 1u) { return; }\n"
+                  "    let keep = lane < count && value >= " + threshold + ";\n";
+        source += R"(    sScan[lane] = select(0u, 1u, keep);
+    ScanSharedInclusive(lane);
+    let kept = sScan[kCapacity - 1u];
+    if (keep) { geTarget[sScan[lane]] = value; }
+    if (lane >= kept && lane < count) { geTarget[lane + 1u] = 0.0; }
+    if (lane == 0u) { geTarget[0] = f32(kept); }
+)";
+        break;
+    case SgComputeCollective::Sort:
+        source += R"(    if (arrayLength(&geTarget) != count) { return; }
+    let bits = bitcast<u32>(value);
+    let key = bits ^ select(0x80000000u, 0xFFFFFFFFu, (bits & 0x80000000u) != 0u);
+    let nanKey = select(key, 0xFFFFFFFEu, (bits & 0x7FFFFFFFu) > 0x7F800000u);
+    sKeys[lane] = vec2<u32>(lane, select(nanKey, 0xFFFFFFFFu, lane >= count));
+    sVals[lane] = bits;
+    SortSharedBitonic(lane);
+    if (lane < count) { geTarget[lane] = bitcast<f32>(sVals[lane]); }
+)";
+        break;
+    }
+    source += "}\n";
+    return source;
+}
+
 SgCompileResult CompileCollective(const SgGraphDocument& doc, const SgGraphNode& node,
                                   const SgGraphNode& sink, const SgComputeCollectiveSpec& spec)
 {
@@ -1453,6 +1557,7 @@ SgCompileResult CompileCollective(const SgGraphDocument& doc, const SgGraphNode&
         break;
     }
     result.Body += "}\n";
+    result.ComputeWgsl = CollectiveWgsl(spec, threshold);
     result.Success = true;
     return result;
 }
