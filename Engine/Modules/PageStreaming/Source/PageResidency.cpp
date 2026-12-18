@@ -508,6 +508,28 @@ bool PageResidencyManager::FetchCpuPage(uint32 streamId, const PageAddress& addr
     return stream.Loaded.Contains(address);
 }
 
+bool PageResidencyManager::WarmCpuPage(uint32 streamId, const PageAddress& address)
+{
+    if (m_SyncFetchesThisFrame >= m_Budget.CpuSyncFetchPages || m_CpuBytes >= m_Budget.CpuBytes)
+        return false;
+    const auto now = m_Clock();
+    const auto lastCost = m_SyncFetchesThisFrame == 0 ? std::chrono::steady_clock::duration::zero()
+                                                     : now - m_LastSyncFetchStart;
+    if (now - m_FrameStart + lastCost >= kCpuSyncFetchDeadline)
+        return false;
+    const auto* found = m_Streams.Find(streamId);
+    if (!found)
+        return false;
+    Stream& stream = **found;
+    if (stream.CpuPinnedLevel == ~0u || FaceCountOf(stream.Source) != 1u ||
+        stream.PageBytes > m_Budget.CpuBytes - m_CpuBytes || !NeedsLoad(stream, address, m_FrameIndex))
+        return false;
+    FetchNow(stream, m_FrameIndex, address);
+    ++m_SyncFetchesThisFrame;
+    m_LastSyncFetchStart = now;
+    return true;
+}
+
 void PageResidencyManager::FetchCpuNow(uint64 frameIndex, std::chrono::steady_clock::time_point start)
 {
     // The top pages of every stream with CPU readers, whatever the clock says: every walk ends on one.
@@ -549,9 +571,11 @@ void PageResidencyManager::FetchCpuNow(uint64 frameIndex, std::chrono::steady_cl
                 fetched == 0 ? std::chrono::steady_clock::duration::zero() : now - lastStart;
             if (fetched >= m_Budget.CpuSyncFetchPages || now - start + lastCost >= kCpuSyncFetchDeadline)
                 return;
+            m_LastSyncFetchStart = now;
             lastStart = now;
             FetchNow(stream, frameIndex, stream.CpuWindow[rank]);
             ++fetched;
+            m_SyncFetchesThisFrame = fetched;
         }
 }
 
@@ -1136,6 +1160,8 @@ void PageResidencyManager::Update(uint64 frameIndex, float32 deltaSeconds, bool 
     m_FrameIndex = frameIndex;
     m_FrameStart = start;
     m_LoadsStarted = 0;
+    m_SyncFetchesThisFrame = 0;
+    m_LastSyncFetchStart = {};
     m_Visits = 0;
     RetryAbsentPages();
     DropUploadedPlaneBytes();
