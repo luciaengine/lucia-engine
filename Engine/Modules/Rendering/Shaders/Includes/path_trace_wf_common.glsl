@@ -26,9 +26,9 @@ const uint kWfRayInWater          = 1u << 2;
 struct GE_PTWfState
 {
     vec4 SampleDiff;      // rgb = sampleDiff, w = gBounce1Dist
-    vec4 SampleSpec;      // rgb = sampleSpec, w = 0
-    vec4 FrameDiff;       // rgb = frameDiff, w = outReservoirM
-    vec4 FrameSpec;       // rgb = frameSpec, w = 0
+    vec4 SampleSpec;      // rgb = sampleSpec, w = first primary hit x
+    vec4 FrameDiff;       // rgb = frameDiff, w = first primary hit y
+    vec4 FrameSpec;       // rgb = frameSpec, w = first primary hit z
     vec4 PrevHitAndFlags; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
     vec4 B0StartDiff;     // xyz = b0StartDiff, w = 0
     vec4 B0AfterTp;       // xyz = b0AfterTp, w = 0
@@ -39,6 +39,13 @@ struct GE_PTWfState
     vec4 CacheTp;         // xyz = b1CacheTp, w = 0
     vec4 CacheStart;      // xyz = b1CacheStartSum, w = 0
 };
+
+// Keep the exact jittered sample position across bounces without expanding
+// the per-pixel state. Bounce kernels accumulate into the RGB lanes only.
+vec3 WfPrimaryHit(GE_PTWfState state)
+{
+    return vec3(state.SampleSpec.w, state.FrameDiff.w, state.FrameSpec.w);
+}
 
 struct GE_PTWfRay
 {

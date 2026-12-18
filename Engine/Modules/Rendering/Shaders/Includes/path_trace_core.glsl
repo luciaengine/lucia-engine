@@ -2383,7 +2383,8 @@ float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
 
     float bend = max(0.0, 1.0 - dot(normal, oldSurface.xyz));
     float weight = exp(-bend / (0.0015 + roughness * roughness));
-    if (!glass && hitT > 0.0 && PtSegmentLighting())
+    // A broad glossy lobe samples different reflectors even on a static surface.
+    if (!glass && roughness < 0.06 && hitT > 0.0 && PtSegmentLighting())
     {
         float tolerance = max(0.04, hitT * (0.035 + roughness));
         weight *= 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(oldDiffuse.w - hitT));

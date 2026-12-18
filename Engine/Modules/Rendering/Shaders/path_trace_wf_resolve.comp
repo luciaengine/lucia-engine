@@ -64,7 +64,9 @@ void main()
     vMid.xyz  /= vMid.w;
     vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
     vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
-    vec3 gHitPos = (gDepth > 0.0) ? (ro + rd * gDepth) : vec3(0.0);
+    // gDepth is measured from the camera, not the near plane. Rebuilding
+    // from a pixel-center ray also mistook subpixel jitter for object motion.
+    vec3 gHitPos = (inBounds && gDepth > 0.0) ? WfPrimaryHit(st) : vec3(0.0);
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
     GE_PTGiReservoir outGiReservoir;
