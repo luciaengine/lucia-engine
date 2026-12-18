@@ -29,6 +29,7 @@
 #include "Components/Hierarchy.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
+#include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Components/Weather/WeatherManager.h"
 #include "Components/Weather/SurfaceWeathering.h"
 #include "Engine/Weather/WeatherSystem.h"
@@ -2722,6 +2723,13 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         return;
 
     const uint64 worldId = world.GetWorldId();
+    if (Rendering::IDevice* device = rs->GetDevice())
+    {
+        RuntimeVirtualTextureFeature& runtimeVirtualTextures =
+            rs->EnsureFeature<RuntimeVirtualTextureFeature>();
+        runtimeVirtualTextures.Initialize(device);
+        runtimeVirtualTextures.ExtractVolumes(world, rs->Textures(), worldId);
+    }
     // The host declares its game view after extraction, so the camera's pause reaches the view here,
     // before the view fingerprints and the submissions read it.
     ApplyActiveCameraWorldPause(rs->Views(), world);

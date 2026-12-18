@@ -966,6 +966,36 @@ TEST(ShippedSurfaceCompose, LitSpriteComposesWithoutVertexTangents)
     }
 }
 
+TEST(ShippedSurfaceCompose, RuntimeVirtualTextureOptInCompilesColorDepthAndCaptureVariants)
+{
+    MaterialDocument doc{};
+    doc.materialName = "Runtime Virtual Texture";
+    doc.lightingModel = "StandardPBR";
+    doc.alphaMode = MaterialAlphaMode::Opaque;
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    doc.properties["baseColor"] = std::vector<float>{1, 1, 1, 1};
+    doc.properties["enableRuntimeVirtualTexture"] = true;
+    doc.properties["runtimeVirtualTextureBlend"] = 0.65f;
+    for (const auto keywords : {MaterialKeyword::RuntimeVirtualTexture,
+                                MaterialKeyword::RuntimeVirtualTexture | MaterialKeyword::DepthOnlyFragment,
+                                MaterialKeyword::RuntimeVirtualTexture | MaterialKeyword::SurfaceCapture})
+    {
+        MaterialBuildContext ctx{};
+        ctx.AdapterShaderDir = GameEngine::Rendering::Tests::GetAdapterShaderDir();
+        const auto cache = MakeTempCacheRoot();
+        ctx.CacheRoot = cache.Path();
+        const auto result = BuildMaterialToShaderPackage(doc, cache.Path() / "RuntimeVirtualTexture.material",
+                                                         "RuntimeVirtualTexture", ctx, ShaderSourceKind::SpirV, keywords);
+        std::error_code ec;
+        fs::remove_all(ctx.CacheRoot, ec);
+        for (const auto& error : result.errors)
+            ADD_FAILURE() << error;
+        ASSERT_TRUE(result.success);
+        ASSERT_NE(result.package, nullptr);
+        EXPECT_FALSE(result.package->stageBytes.at("fs").empty());
+    }
+}
+
 // Exercise the shipped GLSL expression itself with the shared scalar/vector shim.
 #include "../../CBTTerrain/Tests/GlslShim.h"
 namespace SpriteNormalHost

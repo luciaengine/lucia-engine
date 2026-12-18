@@ -46,7 +46,7 @@ constexpr uint32_t LegacyLaneByteSize(const LegacyMaterialLane& lane)
 // Lane placements of every legacy name, grouped by the surface family that owns
 // them. Families that no shipped surface uses together deliberately overlap:
 // each addresses the block privately, and a material only ever runs one of them.
-inline constexpr std::array<LegacyMaterialLane, 109> kLegacyMaterialLanes = {{
+inline constexpr std::array<LegacyMaterialLane, 110> kLegacyMaterialLanes = {{
     {"baseColor", 0, 0, 4},
     {"metallic", 1, 0, 1},
     {"roughness", 1, 1, 1},
@@ -177,6 +177,9 @@ inline constexpr std::array<LegacyMaterialLane, 109> kLegacyMaterialLanes = {{
     {"triplanarRoughnessSide", 25, 1, 1}, // uParams24.y
     {"triplanarRoughnessBottom", 25, 2, 1}, // uParams24.z
     {"triplanarNormalLayered", 25, 3, 1}, // uParams24.w
+
+    // Runtime virtual texture blend (uParams16.z), read only by standard_pbr.glsl. Clamped to [0, 1].
+    {"runtimeVirtualTextureBlend", 17, 2, 1}, // uParams16.z
 
 
     // The four generic lanes (uUser0..uUser3) a surface can address without
