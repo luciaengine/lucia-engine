@@ -8479,6 +8479,7 @@ globalThis.replaceFirstMatrix = (x) => {
     batch.instanceMatrix.array = batch.instanceMatrix.array.slice();
     batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
 };
+globalThis.tintFirstInstance = (r) => batch.setColorAt(0, new THREE.Color().setRGB(r, 0.375, 0.75));
 globalThis.setFirstInstance = (x) => batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
 globalThis.drawBatch = (count, visible = true) => {
     if (count < 0) {
@@ -8701,11 +8702,18 @@ renderer.render(scene, camera);
     EXPECT_NEAR(dirtyBatchBounds->Box.ToAABB().max.x, 7.5f, 1e-4f);
 
     const uint32_t firstSlot = static_cast<uint32_t>(rows.size() - 3u);
-    ASSERT_TRUE(drawBatch("replaceFirstMatrix(2); drawBatch(3); drawBatch(3)")) << error;
+    ASSERT_TRUE(drawBatch("tintFirstInstance(0.25); replaceFirstMatrix(2); drawBatch(3); drawBatch(3)")) << error;
     EXPECT_NEAR(rows[firstSlot].transform[3][0], 5.0f, 1e-4f);
     EXPECT_NEAR(rows[firstSlot].prevTransform[3][0], 4.0f, 1e-4f);
-    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_FLOAT_EQ(rows[firstSlot].custom0.x, 0.25f);
+    const auto firstMovedStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot);
+    const auto adjacentStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot + 1u);
+    ASSERT_TRUE(drawBatch("tintFirstInstance(0.5); drawBatch(3)")) << error;
     EXPECT_EQ(rows[firstSlot].prevTransform, rows[firstSlot].transform);
+    EXPECT_FLOAT_EQ(rows[firstSlot].custom0.x, 0.5f);
+    EXPECT_GT(renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot), firstMovedStamp);
+    EXPECT_EQ(renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot + 1u), adjacentStamp);
+    EXPECT_TRUE(renderServices.GetFrameMovers().empty());
 
     // Batch pose changes reach retained rows even when their local matrices stay byte-identical.
     ASSERT_TRUE(drawBatch("setBatchX(2048); drawBatch(3)")) << error;
