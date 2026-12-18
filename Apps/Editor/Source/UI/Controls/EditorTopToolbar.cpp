@@ -11,6 +11,7 @@
 #include "Input/InputSystem.h"
 #include "Platform/ContextMenu.h"
 #include "UI/EditorIcons.h"
+#include "PerformanceBudget/PerformanceBudgetModel.h"
 #include "Platform/Window.h"
 #include "PlayMode/PlayButtonMenu.h"
 #include "PlayMode/PlayButtonState.h"
@@ -49,6 +50,8 @@ struct ToolbarButtonInfo
 // The buttons declared in EditorTopToolbar.uxml (top-toolbar-left/center/right), with
 // their titles for the right-click "show/hide icon" menu.
 constexpr ToolbarButtonInfo kToolbarButtons[] = {
+    {"TopToolbarPanel.PerformanceBudget", "Performance Budget", "editor:Icons/performance-budget.svg",
+     Editor::kPerformanceBudgetPanelId},
     {"TopToolbarUniversalSearch", "Universal Search",    "editor:Icons/usearch.svg"},
     {"TopToolbarLeft1",          "Save Scene",          "editor:Icons/save.svg"},
     {"TopToolbarLeft2",          "Open Project Folder", "editor:Icons/folder_open.svg"},
@@ -311,6 +314,14 @@ void EditorTopToolbar::WireControls(UIElement* rootEl, Platform::Window* window,
 
     m_GetPanelMenuEntries = cb.getPanelMenuEntries;
     m_OpenPanel = cb.onPanelMenuEntryClicked;
+
+    if (auto* button = dynamic_cast<Button*>(rootEl->FindById(HashStringId("TopToolbarPanel.PerformanceBudget"))))
+    {
+        button->SetTooltip("Performance Budget");
+        if (m_OpenPanel)
+            button->RegisterEventHandler(kEventButtonClick,
+                [open = m_OpenPanel](UIEvent&) { open(Editor::kPerformanceBudgetPanelId); });
+    }
 
     // Panel launcher. Its contents are queried on every click so panels
     // contributed by packages after startup are included automatically.
