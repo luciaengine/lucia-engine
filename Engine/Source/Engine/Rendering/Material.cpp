@@ -49,8 +49,8 @@ namespace
 // (TextureSlotFromName) and the valid-key candidates that
 // ValidateDocumentTextureKey lists when a document names an unknown key.
 //
-// Triplanar entries are the triplanar_pbr front-end binding names. The 8
-// shared texture slots hold the 3-axis albedo + normal set, interleaved
+// Triplanar entries are the triplanar_pbr front-end binding names. The first 6
+// texture slots hold the 3-axis albedo + normal set, interleaved
 // (albedo/normal per axis) so the triset-collapse fast path — one albedo + one
 // normal when top==side==bottom — lands in slots 0-1 and leaves 2-5 unbound.
 // The 3 normal names are linear-tagged in IsLinearTextureSlot
@@ -70,6 +70,10 @@ constexpr WellKnownSlotName kWellKnownSlotNames[] = {
     {"coatNormalMap", "coatNormalMap"_sid, TextureSlot::kCoatNormal},
     {"roughnessMap", "roughnessMap"_sid, TextureSlot::kRoughness},
     {"metallicMap", "metallicMap"_sid, TextureSlot::kMetallic},
+    {"detailAlbedoMap", "detailAlbedoMap"_sid, TextureSlot::kDetailAlbedo},
+    {"detailNormalMap", "detailNormalMap"_sid, TextureSlot::kDetailNormal},
+    {"detailRoughnessMap", "detailRoughnessMap"_sid, TextureSlot::kDetailRoughness},
+    {"detailCavityMap", "detailCavityMap"_sid, TextureSlot::kDetailCavity},
     // Triplanar front-end: albedo top/side/bottom -> slots 0/2/4, normal top/side/bottom -> 1/3/5.
     {"triplanarAlbedoTop", "triplanarAlbedoTop"_sid, TextureSlot::kAlbedo},
     {"triplanarNormalTop", "triplanarNormalTop"_sid, TextureSlot::kNormal},

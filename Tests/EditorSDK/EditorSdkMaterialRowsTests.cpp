@@ -32,7 +32,9 @@ MaterialDocument LitDoc(MaterialAlphaMode mode)
 // The `// @texture` names of the engine's standard surface, and of a surface that declares none (the
 // fixed ladder, which has no height slot).
 const std::vector<std::string> kStandardSurfaceTextures = {"albedoMap", "normalMap",     "metallicRoughnessMap",
-                                                           "emissiveMap", "aoMap", "coatNormalMap", "heightMap"};
+                                                           "emissiveMap", "aoMap", "coatNormalMap", "heightMap",
+                                                           "detailAlbedoMap", "detailNormalMap",
+                                                           "detailRoughnessMap", "detailCavityMap"};
 const std::vector<std::string> kLadderSurfaceTextures = {};
 
 } // namespace
@@ -132,6 +134,28 @@ TEST(MaterialRowsVisibility, SixAxisBlockNeedsUnlitVolumetricSurface)
 // ---------------------------------------------------------------------------
 // Texture slot visibility
 // ---------------------------------------------------------------------------
+
+TEST(MaterialRowsTextures, StandardDetailMapsAndStrengthsFollowTheToggleAndSurface)
+{
+    MaterialDocument doc = LitDoc(MaterialAlphaMode::Opaque);
+    doc.surfaceShader = "Surfaces/standard_pbr.glsl";
+    EXPECT_TRUE(Rows::IsPropertyVisible("enableDetail", doc));
+    for (bool enabled : {false, true})
+    {
+        doc.properties["enableDetail"] = enabled;
+        for (const char* property : {"detailUVScale", "detailAlbedoStrength", "detailNormalStrength",
+                                     "detailRoughnessStrength", "detailCavityStrength"})
+            EXPECT_EQ(Rows::IsPropertyVisible(property, doc), enabled) << property;
+        for (const char* slot : {"detailAlbedoMap", "detailNormalMap", "detailRoughnessMap", "detailCavityMap"})
+        {
+            EXPECT_EQ(Rows::IsTextureVisible(slot, doc, kStandardSurfaceTextures), enabled) << slot;
+            EXPECT_FALSE(Rows::IsTextureVisible(slot, doc, kLadderSurfaceTextures)) << slot;
+        }
+    }
+    doc.surfaceShader = "Surfaces/custom.glsl";
+    EXPECT_FALSE(Rows::IsPropertyVisible("enableDetail", doc));
+    EXPECT_FALSE(Rows::IsPropertyVisible("detailUVScale", doc));
+}
 
 TEST(MaterialRowsTextures, CoatNormalMapGatesOnClearCoat)
 {

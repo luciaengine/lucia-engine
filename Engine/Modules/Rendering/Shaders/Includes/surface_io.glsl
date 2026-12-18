@@ -124,8 +124,8 @@ struct SurfaceInput
 #endif
 
     // Per-texture affine UV transform rows.
-    vec4 textureST[8];
-    vec4 textureST2[8];
+    vec4 textureST[12];
+    vec4 textureST2[12];
 
 #ifdef GE_SURFACE_UV_FOOTPRINT
     // The screen-space footprint, taken by the adapter at the top of main() in uniform control flow
@@ -461,12 +461,14 @@ SurfaceInput DefaultSurfaceInput()
     // Mali compiler keeps in memory: about half the forward pass on a Mali-G78.
     const vec4 kIdentityRow0 = vec4(1.0, 0.0, 0.0, 0.0);
     const vec4 kIdentityRow1 = vec4(0.0, 1.0, 0.0, 0.0);
-    si.textureST = vec4[8](kIdentityRow0, kIdentityRow0, kIdentityRow0, kIdentityRow0,
-                           kIdentityRow0, kIdentityRow0, kIdentityRow0, kIdentityRow0);
-    si.textureST2 = vec4[8](kIdentityRow1, kIdentityRow1, kIdentityRow1, kIdentityRow1,
-                            kIdentityRow1, kIdentityRow1, kIdentityRow1, kIdentityRow1);
+    si.textureST = vec4[12](kIdentityRow0, kIdentityRow0, kIdentityRow0, kIdentityRow0,
+                            kIdentityRow0, kIdentityRow0, kIdentityRow0, kIdentityRow0,
+                            kIdentityRow0, kIdentityRow0, kIdentityRow0, kIdentityRow0);
+    si.textureST2 = vec4[12](kIdentityRow1, kIdentityRow1, kIdentityRow1, kIdentityRow1,
+                             kIdentityRow1, kIdentityRow1, kIdentityRow1, kIdentityRow1,
+                             kIdentityRow1, kIdentityRow1, kIdentityRow1, kIdentityRow1);
 #else
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 12; ++i)
     {
         si.textureST[i] = vec4(1.0, 0.0, 0.0, 0.0);
         si.textureST2[i] = vec4(0.0, 1.0, 0.0, 0.0);

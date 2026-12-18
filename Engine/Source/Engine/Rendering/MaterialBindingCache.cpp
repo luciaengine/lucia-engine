@@ -15,10 +15,12 @@ namespace
 constexpr const char* kTextureBindingNames[kTextureSlotArraySize] = {
     "ge_MaterialTextures0", "ge_MaterialTextures1", "ge_MaterialTextures2", "ge_MaterialTextures3",
     "ge_MaterialTextures4", "ge_MaterialTextures5", "ge_MaterialTextures6", "ge_MaterialTextures7",
+    "ge_MaterialTextures8", "ge_MaterialTextures9", "ge_MaterialTextures10", "ge_MaterialTextures11",
 };
 constexpr const char* kSamplerBindingNames[kTextureSlotArraySize] = {
     "ge_MaterialSamplers0", "ge_MaterialSamplers1", "ge_MaterialSamplers2", "ge_MaterialSamplers3",
     "ge_MaterialSamplers4", "ge_MaterialSamplers5", "ge_MaterialSamplers6", "ge_MaterialSamplers7",
+    "ge_MaterialSamplers8", "ge_MaterialSamplers9", "ge_MaterialSamplers10", "ge_MaterialSamplers11",
 };
 
 // Terrain builds sampler2D in the vertex stage and grass compaction samples
@@ -29,9 +31,9 @@ constexpr uint32_t kMaterialSetStages = Rendering::kShaderStageVertex
                                       | Rendering::kShaderStageCompute;
 
 // Nibble `slot` of Material::GetPackedSamplerIndices.
-Rendering::SamplerPreset SlotSamplerPreset(uint32_t packedSamplerPresets, uint32_t slot)
+Rendering::SamplerPreset SlotSamplerPreset(uint64_t packedSamplerPresets, uint32_t slot)
 {
-    return static_cast<Rendering::SamplerPreset>((packedSamplerPresets >> (slot * 4u)) & 0xFu);
+    return static_cast<Rendering::SamplerPreset>((packedSamplerPresets >> (slot * 4u)) & 0xFull);
 }
 } // namespace
 
@@ -123,7 +125,7 @@ Rendering::DescriptorSetHandle MaterialBindingCache::GetOrBuild(const Material& 
     if (!m_Device)
         return {};
 
-    const uint32_t packedSamplerPresets = material.GetPackedSamplerIndices();
+    const uint64_t packedSamplerPresets = material.GetPackedSamplerIndices();
     auto& entry = m_Sets[material.GetGuid()];
     if (entry.Set.IsValid() && entry.PackedSamplerPresets == packedSamplerPresets)
         return entry.Set;
@@ -159,7 +161,7 @@ void MaterialBindingCache::Clear()
 }
 
 Rendering::DescriptorSetHandle MaterialBindingCache::CreateSetLocked(const Material* material,
-                                                                     uint32_t packedSamplerPresets,
+                                                                     uint64_t packedSamplerPresets,
                                                                      SamplerResolver resolveSampler,
                                                                      const char* debugName)
 {

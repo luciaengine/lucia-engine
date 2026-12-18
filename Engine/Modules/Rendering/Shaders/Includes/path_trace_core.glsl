@@ -30,10 +30,10 @@ struct GE_PTMaterialData
 #define GE_FIELD(type, name) type name;
 #include "Includes/material_params.glsl"
 #undef GE_FIELD
-    uint TextureIndices[8];
-    vec4 TextureST[8];
-    vec4 TextureST2[8];
-    uint SamplerIndices;
+    uint TextureIndices[12];
+    vec4 TextureST[12];
+    vec4 TextureST2[12];
+    uint SamplerIndices[2];
     uint NormalVarianceIndex;
     uint AlbedoCoverageKept;
     uint VirtualMaterialBundleId;
@@ -865,7 +865,7 @@ vec4 SampleMatSlot(GE_PTMaterialData mat, uint slot, vec2 uv0, vec4 fallback)
     if (uExtraCounts.y == 0u || mat.TextureIndices[slot] == 0u)
         return fallback;
     vec2 uv = GE_TransformUV(uv0, mat.TextureST[slot], mat.TextureST2[slot]);
-    uint smp = (mat.SamplerIndices >> (slot * 4u)) & 0xFu;
+    uint smp = (mat.SamplerIndices[(slot >> 3) & 1u] >> ((slot & 7u) * 4u)) & 0xFu;
     return textureLod(GE_BTEX(mat.TextureIndices[slot], smp), uv, 0.0);
 #endif
 }

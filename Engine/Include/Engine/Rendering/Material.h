@@ -85,7 +85,7 @@ struct ShaderMeta;
 namespace Engine::Renderer
 {
 // Ordinal indices for well-known texture slots in the bindless texture array.
-// The array is sized to kTextureSlotArraySize (8) to match the SSBO MaterialData
+// The array is sized to kTextureSlotArraySize to match the SSBO MaterialData
 // layout; only slots 0..kCount-1 have named semantics.
 enum class TextureSlot : uint8_t
 {
@@ -97,10 +97,14 @@ enum class TextureSlot : uint8_t
     kCoatNormal = 5,  // Clear-coat normal map (perturbs the coat lobe only; base keeps kNormal)
     kRoughness  = 6,  // Separate roughness (for Polyhaven-style assets)
     kMetallic   = 7,  // Separate metallic (for Polyhaven-style assets)
-    kCount      = 8
+    kDetailAlbedo    = 8,  // Secondary albedo detail layer (linear-masked, multiplied over base albedo)
+    kDetailNormal    = 9,  // Secondary tangent-space normal detail
+    kDetailRoughness = 10, // Secondary roughness detail (R channel, multiplicative identity at white)
+    kDetailCavity    = 11, // Secondary cavity/AO detail (R channel, multiplicative identity at white)
+    kCount           = 12
 };
 
-static constexpr uint32_t kTextureSlotArraySize = 8;
+static constexpr uint32_t kTextureSlotArraySize = 12;
 
 // The 1x1 texture a material slot samples when no texture of its own is resident.
 enum class SlotDefaultTexture : uint8_t
@@ -120,7 +124,8 @@ constexpr SlotDefaultTexture UnassignedSlotDefault(TextureSlot slot)
     switch (slot)
     {
     case TextureSlot::kNormal:
-    case TextureSlot::kCoatNormal: return SlotDefaultTexture::FlatNormal;
+    case TextureSlot::kCoatNormal:
+    case TextureSlot::kDetailNormal: return SlotDefaultTexture::FlatNormal;
     case TextureSlot::kMetallic:   return SlotDefaultTexture::Black;
     default:                       return SlotDefaultTexture::White;
     }
@@ -361,7 +366,7 @@ class Material
     void GetTextureTransform(TextureSlot slot, float& scaleX, float& scaleY, float& offsetX, float& offsetY) const;
     const float (&GetTextureTransforms() const)[kTextureSlotArraySize * 8];
 
-    // Bake default bindless indices into ALL 8 texture slots. Called once at
+    // Bake default bindless indices into ALL 12 texture slots. Called once at
     // material registration time so the shader's `ge_BindlessTextures[idx]`
     // sample never hits the bindless "not set" sentinel (index 0) for any slot
     // the adapter declares, regardless of which surface shader is in use.
@@ -387,18 +392,19 @@ class Material
 
     // One SamplerPreset index per texture slot, 4 bits each (slot i = bits [i*4, i*4+4)), for the
     // bindless sampler array and the Classic bind group. A slot holds the material's preset unless
-    // SetSlotSamplerOverride replaces its nibble.
-    uint32_t GetPackedSamplerIndices() const
+    // SetSlotSamplerOverride replaces its nibble. Twelve slots need 48 bits.
+    uint64_t GetPackedSamplerIndices() const
     {
         static_assert(static_cast<uint32_t>(Rendering::SamplerPreset::kCount) <= 16u,
                       "a 4-bit slot nibble holds the SamplerPreset index");
-        uint32_t packed = 0;
+        static_assert(kTextureSlotArraySize * 4u <= 64u, "packed sampler nibbles must fit in 64 bits");
+        uint64_t packed = 0;
         for (uint32_t slot = 0; slot < kTextureSlotArraySize; ++slot)
         {
             const uint8_t over = m_SlotSamplerOverride[slot];
-            const uint32_t preset = over != 0 ? static_cast<uint32_t>(over - 1)
-                                              : static_cast<uint32_t>(m_SamplerPreset);
-            packed |= (preset & 0xFu) << (slot * 4);
+            const uint64_t preset = over != 0 ? static_cast<uint64_t>(over - 1)
+                                              : static_cast<uint64_t>(m_SamplerPreset);
+            packed |= (preset & 0xFu) << (slot * 4u);
         }
         return packed;
     }
@@ -711,6 +717,8 @@ class Material
     // [m00, m01, offsetX, unused, m10, m11, offsetY, unused] per slot.
     // Packed contiguously for bulk memcpy into the MaterialParams SSBO.
     float m_TextureTransforms[kTextureSlotArraySize * 8] = {
+        1,0,0,0, 0,1,0,0, 1,0,0,0, 0,1,0,0,
+        1,0,0,0, 0,1,0,0, 1,0,0,0, 0,1,0,0,
         1,0,0,0, 0,1,0,0, 1,0,0,0, 0,1,0,0,
         1,0,0,0, 0,1,0,0, 1,0,0,0, 0,1,0,0,
         1,0,0,0, 0,1,0,0, 1,0,0,0, 0,1,0,0,

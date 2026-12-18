@@ -1616,6 +1616,19 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
                 const auto& arr = std::get<std::vector<float>>(val);
                 AddColorSwatchRow(content, Rendering::MaterialPropertyBinding::PropertyKeyLabel(key), arr, root, mat, key, openPicker, inlineEmbed, openAsset);
             }
+            else if (key == "enableDetail" && std::holds_alternative<bool>(val))
+            {
+                AddMaterialToggleRow(content, "Detail Layers", std::get<bool>(val), root, mat,
+                                     "enableDetail", openPicker, undo, inlineEmbed, openAsset);
+            }
+            else if (key == "detailUVScale")
+            {
+                float cur = 1.0f;
+                if (!TryGetScalarFromMaterialValue(val, cur))
+                    continue;
+                AddMaterialSliderRow(content, "Detail UV Scale", cur, 0.01f, 64.0f, root, mat, key, openPicker, undo,
+                                     inlineEmbed, openAsset);
+            }
             else if (key == "enableRuntimeVirtualTexture" && std::holds_alternative<bool>(val))
             {
                 AddMaterialToggleRow(content, "Runtime Virtual Texture", std::get<bool>(val), root, mat,

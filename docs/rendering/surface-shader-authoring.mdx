@@ -56,6 +56,8 @@ Declare the textures your surface samples with `@texture` comment tags at the to
 | `normalMap` | 1 | `coatNormalMap` | 5 |
 | `metallicRoughnessMap` | 2 | `roughnessMap` | 6 |
 | `emissiveMap` | 3 | `metallicMap` | 7 |
+| `detailAlbedoMap` | 8 | `detailRoughnessMap` | 10 |
+| `detailNormalMap` | 9 | `detailCavityMap` | 11 |
 
 **User names** (anything else) are packed into the lowest free slots automatically and sampled via `GE_USER_TEXTURE(name)`:
 
@@ -63,7 +65,7 @@ Declare the textures your surface samples with `@texture` comment tags at the to
 float mask = texture(GE_USER_TEXTURE(dissolveMask), uv).r;
 ```
 
-The .material assigns them by the same name, `"textures": { "dissolveMask": { ... } }`. Unassigned slots fall back to 1×1 defaults, so a surface renders before any texture is hooked up. The window is **8 slots total**.
+The .material assigns them by the same name, `"textures": { "dissolveMask": { ... } }`. Unassigned slots fall back to 1×1 defaults, so a surface renders before any texture is hooked up. Each surface can use **12 slots**.
 
 A surface that declares any `@texture` name owns its slot set: a name it does not declare, well-known or not, binds nothing, and a .material that assigns one gets an `unknown texture key` warning naming the valid keys. A surface with no declarations keeps the fixed slots in the table.
 
@@ -80,6 +82,17 @@ Per-slot tiling/offset authored on the material is applied with `GE_TransformUV`
 ```glsl title="Apply the slot's tiling and offset"
 vec2 uv = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
 ```
+
+### Detail layers
+
+Enable **Detail Layers** on a StandardPBR material to add fine surface variation.
+Set **Detail UV Scale** to 4 to repeat the detail pattern four times per base UV tile.
+Each texture keeps its own tiling and offset. A strength of 0 turns off that map's contribution.
+
+Use an sRGB albedo map and linear normal, roughness and cavity maps.
+Albedo multiplies the base color. The normal map adds tangent-space detail.
+Roughness and cavity use the red channel to multiply roughness and ambient occlusion, respectively.
+White is neutral for the three multipliers. Unassigned normals use a flat normal.
 
 ### Runtime virtual textures
 
