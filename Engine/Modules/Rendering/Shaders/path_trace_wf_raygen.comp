@@ -247,13 +247,24 @@ void main()
                     if (primaryUseRestir)
                     {
                         float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
-                        const uint candCount = 8u;
+                        // A short list of delta lights fits in roughly the usual eight draws.
+                        // Visit each source once, with equal mass over non-ambient lights,
+                        // so neither duplicate draws nor ambient slots change the estimate.
+                        bool enumerate = (uFlags.z & 1024u) != 0u && uTraceCfg.w == 0u && lCount <= 12u;
+                        uint candCount = enumerate ? lCount : 8u;
                         for (uint ri = 0u; ri < candCount; ++ri)
                         {
                             uint cKey = kInvalidLightKey;
                             vec2 cUv = vec2(0.5);
                             float srcPdf = 1.0;
-                            if (Rand01(seed) < pAnalytic && lCount > 0u)
+                            if (enumerate)
+                            {
+                                if (ge_ptLights[ri].DirAndType.w == 3.0)
+                                    continue;
+                                cKey = ri;
+                                srcPdf = 1.0 / float(uNonAmbientCount);
+                            }
+                            else if (Rand01(seed) < pAnalytic && lCount > 0u)
                             {
                                 uint li = min(uint(Rand01(seed) * float(lCount)), lCount - 1u);
                                 uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
