@@ -19,7 +19,7 @@
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderOrigin.h"
-#include "Engine/Rendering/WorldInstancePayload.h"
+#include "Engine/Rendering/Systems/WorldInstanceUtils.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialDocument.h"

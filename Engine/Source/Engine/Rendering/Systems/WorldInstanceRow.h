@@ -12,7 +12,7 @@
 #include "ECS/ChangeFilter.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
-#include "Engine/Rendering/WorldInstancePayload.h"
+#include "Engine/Rendering/Systems/WorldInstanceUtils.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector3Int.h"
