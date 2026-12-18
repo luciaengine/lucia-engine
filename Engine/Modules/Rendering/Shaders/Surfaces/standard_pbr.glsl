@@ -27,6 +27,14 @@
 // whatever the view's exposure (Adapters/adapter_forward.glsl).
 #define GE_SURFACE_EMISSIVE_EXPOSURE_WEIGHT Mat.uParams19.w
 
+// Runtime virtual texture cache: opt-in per material. The projected albedo is blended over
+// baseColor in the colour path only; depth and motion variants keep their minimal layout.
+#if defined(GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED) && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+#include "../Includes/frame_linear_clamp_sampler.glsl"
+layout(set = 0, binding = 82) uniform texture2DArray ge_runtimeVirtualTextureCacheTex;
+#include "../Includes/runtime_virtual_texture_sample.glsl"
+#endif
+
 #ifdef GE_SURFACE_UV_FOOTPRINT
 // The undisplaced uv0 footprint through a map's tiling: the transforms are affine, so the
 // gradients are exact.
@@ -431,6 +439,27 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
     o.roughness = mr.g * Mat.uParams0.y;
     o.metallic = mr.b * Mat.uParams0.x;
+
+#ifdef GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED
+    // Project the world position through the published runtime virtual texture bounds.
+    // Derivatives are taken in uniform control flow so quads crossing the volume edge stay valid.
+    vec2 runtimeVirtualTextureUv = vec2(0.0);
+    const bool runtimeVirtualTextureInside =
+        GE_RuntimeVirtualTextureWorldToUV(sIn.positionWS, runtimeVirtualTextureUv);
+    const vec2 runtimeVirtualTextureDx = dFdx(runtimeVirtualTextureUv);
+    const vec2 runtimeVirtualTextureDy = dFdy(runtimeVirtualTextureUv);
+    if (runtimeVirtualTextureInside)
+    {
+        const GE_RuntimeVirtualTextureSample runtimeVirtualTextureSample = GE_RuntimeVirtualTextureSampleGrad(
+            ge_runtimeVirtualTextureCacheTex, ge_linearClampSampler,
+            runtimeVirtualTextureUv, runtimeVirtualTextureDx, runtimeVirtualTextureDy, 0.0);
+        if (runtimeVirtualTextureSample.Valid)
+        {
+            const float runtimeVirtualTextureBlend = clamp(Mat.uParams16.z, 0.0, 1.0);
+            o.baseColor = mix(o.baseColor, runtimeVirtualTextureSample.Color.rgb, runtimeVirtualTextureBlend);
+        }
+    }
+#endif
 
     // OpenPBR base specular control: F0 from IOR, tinted + weighted (always-on;
     // neutral defaults white/1/1.5 reproduce the legacy fixed 0.04 dielectric).

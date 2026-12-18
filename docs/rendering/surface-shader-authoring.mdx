@@ -81,6 +81,34 @@ Per-slot tiling/offset authored on the material is applied with `GE_TransformUV`
 vec2 uv = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
 ```
 
+### Runtime virtual textures
+
+To project albedo across several meshes, enable **Runtime Virtual Texture** on each StandardPBR material.
+**Runtime Virtual Texture Blend** defaults to 0.65. At 1, the projected color replaces the base color inside the volume.
+The material keeps its own color outside the volume or while pages are unavailable.
+
+Add a volume to a scene entity. Its transformed unit cube sets the world-aligned bounds.
+This example projects along Y onto the XZ plane.
+
+```ini
+[entity id="ground-cover"]
+Transform.position = (0, 0, 0)
+Transform.scale = (64, 4, 64)
+RuntimeVirtualTextureVolume.Projection = XZ
+RuntimeVirtualTextureVolume.Layer0 = [path="Textures/Grass.png"]
+RuntimeVirtualTextureVolume.Layer0Tiling = 0.5
+```
+
+Choose XZ, XY, or YZ. Each view uses the nearest ready volume.
+Layers 0 through 3 repeat in world space. Tiling sets repeats per world unit.
+Each layer has a constant weight of 1 by default. To paint the blend, assign a texture to
+`RuntimeVirtualTextureVolume.WeightMap` and set `Layer0WeightChannel` to 0, 1, 2, or 3 for red, green, blue, or alpha.
+Use -1 for a constant weight. The shader normalizes the weights before blending.
+
+`PageCountX` and `PageCountY` default to 4 pages of 128 texels each. `MaxMipLevels` defaults to 8.
+`PhysicalPages` limits the resident cache to 32 pages by default. Coarse pages take priority.
+For a 4 by 4 grid, 21 physical pages hold the full pyramid.
+
 ## 4 · Parameters
 
 Declare each parameter your surface reads with a `@property` comment line at the top of the file. The name you declare is the GLSL spelling (`Props.<name>`), the `.material` key and the inspector row: one name, no mapping table, no engine edit:

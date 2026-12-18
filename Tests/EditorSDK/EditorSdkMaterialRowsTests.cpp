@@ -348,3 +348,31 @@ TEST(MaterialRowsVisibility, MicroshadowStrengthIsAUnitSliderForStandardPbr)
     standard.surfaceShader = "Surfaces/impostor.glsl";
     EXPECT_FALSE(Rows::IsPropertyVisible("microshadowStrength", standard));
 }
+
+TEST(MaterialRowsVisibility, RuntimeVirtualTextureRowsGateOnStandardPbrAndToggle)
+{
+    MaterialDocument standard = MaterialDocument::CreateDefaultPBR("Runtime virtual texture test");
+    EXPECT_FALSE(std::get<bool>(standard.properties.at("enableRuntimeVirtualTexture")));
+    EXPECT_FLOAT_EQ(std::get<float>(standard.properties.at("runtimeVirtualTextureBlend")), 0.65f);
+    EXPECT_TRUE(Rows::IsPropertyVisible("enableRuntimeVirtualTexture", standard));
+    EXPECT_FALSE(Rows::IsPropertyVisible("runtimeVirtualTextureBlend", standard));
+    EXPECT_TRUE(Rows::IsSlider01Property("runtimeVirtualTextureBlend"));
+
+    standard.properties["enableRuntimeVirtualTexture"] = true;
+    EXPECT_TRUE(Rows::IsPropertyVisible("runtimeVirtualTextureBlend", standard));
+
+    MaterialDocument unlit = standard;
+    unlit.lightingModel = "Unlit";
+    EXPECT_FALSE(Rows::IsPropertyVisible("enableRuntimeVirtualTexture", unlit));
+    EXPECT_FALSE(Rows::IsPropertyVisible("runtimeVirtualTextureBlend", unlit));
+
+    MaterialDocument shadowOnly = standard;
+    shadowOnly.lightingModel = "ShadowOnly";
+    EXPECT_FALSE(Rows::IsPropertyVisible("enableRuntimeVirtualTexture", shadowOnly));
+    EXPECT_FALSE(Rows::IsPropertyVisible("runtimeVirtualTextureBlend", shadowOnly));
+
+    MaterialDocument impostor = standard;
+    impostor.surfaceShader = "Surfaces/impostor.glsl";
+    EXPECT_FALSE(Rows::IsPropertyVisible("enableRuntimeVirtualTexture", impostor));
+    EXPECT_FALSE(Rows::IsPropertyVisible("runtimeVirtualTextureBlend", impostor));
+}

@@ -2464,6 +2464,7 @@ class RenderServices
         std::array<Rendering::RenderGraph::RGTexture, WaterRipplePoolGPU::kMaxWaterRipplePools> WaterRipplePoolTextures{};
         uint32_t WaterRipplePoolTextureCount = 0u;
         Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
+        Rendering::RenderGraph::RGTexture RuntimeVirtualTextureCache{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).
         struct UploadedBuffer

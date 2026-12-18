@@ -1993,6 +1993,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # depth reconstitution for overlay depth testing.
     _ge_add_shaderpkg_compute(taa_resolve taa_resolve.comp)
     _ge_add_shaderpkg_compute(virtual_material_feedback virtual_material_feedback.comp)
+    _ge_add_shaderpkg_compute(runtime_virtual_texture_project runtime_virtual_texture_project.comp)
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(path_trace path_trace.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_raygen path_trace_wf_raygen.comp)

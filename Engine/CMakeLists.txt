@@ -321,6 +321,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/FarRepresentation.h
     Include/Components/Rendering/PostProcessVolume.h
     Include/Components/Rendering/WindVolume.h
+    Include/Components/Rendering/RuntimeVirtualTextureVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
@@ -411,6 +412,13 @@ set(ENGINE_HEADERS
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureMapping.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureProjector.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureTypes.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
@@ -575,6 +583,13 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureMapping.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureProjector.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeSchema.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
@@ -2756,6 +2771,12 @@ endif()
             if(GLSLC_EXECUTABLE)
                 add_dependencies(EngineVirtualMaterialTests CompileShaderPkgs)
             endif()
+
+            # Runtime virtual textures: world/page mapping, residency and invalidation, GPU
+            # projection into the page cache, and page-table sampling with coarse fallback.
+            ge_add_render_services_test(EngineRuntimeVirtualTextureTests
+                Tests/RuntimeVirtualTextureTests.cpp
+                Tests/RuntimeVirtualTextureFeatureTests.cpp)
 
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)

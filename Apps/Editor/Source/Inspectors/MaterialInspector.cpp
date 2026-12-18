@@ -1616,6 +1616,19 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
                 const auto& arr = std::get<std::vector<float>>(val);
                 AddColorSwatchRow(content, Rendering::MaterialPropertyBinding::PropertyKeyLabel(key), arr, root, mat, key, openPicker, inlineEmbed, openAsset);
             }
+            else if (key == "enableRuntimeVirtualTexture" && std::holds_alternative<bool>(val))
+            {
+                AddMaterialToggleRow(content, "Runtime Virtual Texture", std::get<bool>(val), root, mat,
+                                     "enableRuntimeVirtualTexture", openPicker, undo, inlineEmbed, openAsset);
+            }
+            else if (key == "runtimeVirtualTextureBlend")
+            {
+                float cur = 0.65f;
+                if (!TryGetScalarFromMaterialValue(val, cur))
+                    continue;
+                AddMaterialSliderRow(content, "Runtime Virtual Texture Blend", cur, 0.0f, 1.0f, root, mat, key,
+                                     openPicker, undo, inlineEmbed, openAsset);
+            }
             else if (key == "enableClearCoat" && std::holds_alternative<bool>(val))
             {
                 // Toggle: writes the bool + rebuilds, which re-derives the ClearCoat
