@@ -519,7 +519,7 @@ void main()
             uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
         {
             vec3 indirect;
-            if ((uFlags.w == 1u || uFlags.x != 0u) && ((pxIdx + uTraceCfg.z) & 3u) != 0u &&
+            if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtReadSurface(primaryHs, indirect))
             {
                 sampleDiff += indirect;

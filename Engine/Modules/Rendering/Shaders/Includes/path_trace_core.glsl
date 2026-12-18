@@ -370,6 +370,16 @@ uint PcgHash(uint v)
     return (word >> 22u) ^ word;
 }
 
+// One refresh per 2x2 quad per frame. Rotate each quad independently so
+// aligned row strides cannot concentrate all updates in the same columns.
+uint PtRefreshPhase(uint pixel)
+{
+    uvec2 xy = uvec2(pixel % uDims.x, pixel / uDims.x);
+    uint quad = (xy.x >> 1u) + (xy.y >> 1u) * ((uDims.x + 1u) >> 1u);
+    uint lane = (xy.x & 1u) | ((xy.y & 1u) << 1u);
+    return lane ^ (PcgHash(quad) & 3u);
+}
+
 float Rand01(inout uint rng)
 {
     rng = PcgHash(rng);
@@ -386,6 +396,12 @@ vec2 PtBlueNoise2D(ivec2 p, uint frameIdx, uint sampleDim)
 {
     uint seqIdx = (frameIdx * 17u + sampleDim * 5u) & 4095u;
     vec2 r2 = fract(vec2(0.7548776662, 0.5698402909) * float(seqIdx + 1u));
+    // Independent subpixel offsets avoid a shared gradient across both axes.
+    if (sampleDim == 0u)
+    {
+        uint bits = PcgHash(uint(p.x) + uint(p.y) * uDims.x);
+        return fract(r2 + vec2(bits & 65535u, bits >> 16u) * (1.0 / 65536.0));
+    }
     vec2 shift = vec2(
         PtIgNoise(vec2(p) + float(sampleDim) * vec2(11.0, 17.0)),
         PtIgNoise(vec2(p) + float(sampleDim) * vec2(29.0, 7.0) + vec2(37.0, 13.0)));
@@ -2662,8 +2678,7 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
         hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0 || PtSubmerged())
         return false;
 
-    uint lane = (pixel % uDims.x & 1u) | ((pixel / uDims.x & 1u) << 1u);
-    return lane != ((uTraceCfg.z >> 2u) & 3u);
+    return PtRefreshPhase(pixel) != ((uTraceCfg.z >> 2u) & 3u);
 }
 
 // A fixed 10 cm footprint keeps the same address across camera distances.
@@ -2715,7 +2730,7 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (((uint(p.x) >> 3u) & 3u) | (uint(p.y) & 4u)) == ((uTraceCfg.z * 5u) & 7u))
+        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & 7u) == ((uTraceCfg.z * 5u) & 7u))
         return false;
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
     vec2 prevUv;
