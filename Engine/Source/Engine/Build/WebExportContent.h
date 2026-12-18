@@ -8,6 +8,7 @@ namespace GameEngine
 {
 class AssetManager;
 struct BuildSettings;
+struct DesktopMaterialCookInputs;
 
 /// The content list's file name under the export's scratch folder.
 inline constexpr const char* kWebExportContentListName = "content.json";
@@ -18,10 +19,12 @@ inline constexpr const char* kWebExportContentListName = "content.json";
 /// over `settings.scenes` and `settings.renderPipelinePath`, so source files and Editor/ folders
 /// never ship, and the scenes are staged under `scratchRoot` and stripped of their editor-only
 /// components (StripEditorOnlyComponentsFromStagedScenes) as the desktop export strips them.
+/// The same manifest publishes mesh layout pairs and embedded physical material documents for the Web cook.
 /// JSON: {"files": [{"source": "<absolute path>", "path": "<staged path>"}]}.
 /// False with `outError` set when the content cannot be collected, a scene cannot be staged or
 /// stripped, or the list cannot be written; `outWarnings` receives what ships incomplete.
 bool StageWebExportContent(AssetManager& assets, const BuildSettings& settings,
                            const std::filesystem::path& projectAssetRoot, const std::filesystem::path& scratchRoot,
+                           DesktopMaterialCookInputs& materialCookInputs,
                            std::vector<std::string>& outWarnings, std::string& outError);
 } // namespace GameEngine

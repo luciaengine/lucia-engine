@@ -262,9 +262,6 @@ private:
                                                      const BuildSettings& s) const;
     bool CookMaterialVariants(const std::filesystem::path& contentRoot, const BuildSettings& s,
                               const AssetManifest& manifest, const ShipRules& shipRules);
-    // Writes the shipped geometry's extra layout pairs and embedded physical documents into the cook inputs.
-    bool WriteExportMeshMaterials(const BuildSettings& s, const AssetManifest& manifest,
-                                  const ShipRules& shipRules, DesktopMaterialCookInputs& inputs);
     // Writes the world passes that the graph and the staged scenes and prefabs of `manifest` reach, for the
     // material cook. The file, or empty with a warning when the graph cannot be read.
     std::filesystem::path WriteExportWorldPassReach(const BuildSettings& s, const AssetManifest& manifest);
