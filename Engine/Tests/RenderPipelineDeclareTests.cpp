@@ -49200,6 +49200,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     device->Shutdown();
 }
 
+// The guide depth starts at the eye, while a primary ray starts on the
+// near plane. GI visibility must start at the stored jittered surface.
+TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
+    ASSERT_FALSE(resolve.empty());
+    EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
+    EXPECT_NE(resolve.find("hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u)"),
+              std::string::npos) << "deferred matte pixels have no current hit lanes";
+    EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
+              std::string::npos);
+    EXPECT_NE(resolve.find("PtSurfaceKey(gHitPos, gNormal)"), std::string::npos);
+    EXPECT_NE(resolve.find("TraceShadowRay(gHitPos + gNormal"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMegakernelAndDispatchesIndirect)
 {
     namespace fs = std::filesystem;
