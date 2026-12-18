@@ -37,7 +37,11 @@ Material MakeStandardSurfaceMaterial()
                                 {"emissiveMap", 3},
                                 {"aoMap", 4},
                                 {"coatNormalMap", 5},
-                                {"heightMap", 6}});
+                                {"heightMap", 6},
+                                {"detailAlbedoMap", 8},
+                                {"detailNormalMap", 9},
+                                {"detailRoughnessMap", 10},
+                                {"detailCavityMap", 11}});
     return material;
 }
 
@@ -59,12 +63,13 @@ TEST(MaterialRuntimeTextures, WriteBackAddsEverySurfaceSlotTheDocumentLeavesOut)
 
     const MaterialDocument bound = RuntimeTextures::WithEverySurfaceSlot(doc, material);
     EXPECT_EQ(bound.textures.at("albedoMap"), "albedo-guid") << "an authored binding is kept";
-    for (const char* slot : {"normalMap", "metallicRoughnessMap", "emissiveMap", "aoMap", "coatNormalMap", "heightMap"})
+    for (const char* slot : {"normalMap", "metallicRoughnessMap", "emissiveMap", "aoMap", "coatNormalMap", "heightMap",
+                             "detailAlbedoMap", "detailNormalMap", "detailRoughnessMap", "detailCavityMap"})
     {
         ASSERT_EQ(bound.textures.count(slot), 1u) << slot;
         EXPECT_TRUE(bound.textures.at(slot).empty()) << slot << " is written back empty, so a removed map clears";
     }
-    EXPECT_EQ(bound.textures.size(), 7u);
+    EXPECT_EQ(bound.textures.size(), 11u);
     EXPECT_EQ(bound.textures.count("roughnessMap"), 0u) << "a ladder name the surface lacks would warn as unknown";
     EXPECT_EQ(bound.textures.count("metallicMap"), 0u);
 }
@@ -73,7 +78,12 @@ TEST(MaterialRuntimeTextures, WriteBackOnALadderSurfaceWritesTheLadder)
 {
     const Material material = Material::TestFactory::Create(GUID::Generate(), "LadderSurfaceProbe", 64);
     const MaterialDocument bound = RuntimeTextures::WithEverySurfaceSlot(MaterialDocument{}, material);
-    EXPECT_EQ(bound.textures.size(), 8u);
+    EXPECT_EQ(bound.textures.size(), static_cast<size_t>(TextureSlot::kCount));
+    for (const char* slot : {"detailAlbedoMap", "detailNormalMap", "detailRoughnessMap", "detailCavityMap"})
+    {
+        ASSERT_EQ(bound.textures.count(slot), 1u) << slot;
+        EXPECT_TRUE(bound.textures.at(slot).empty()) << slot;
+    }
     EXPECT_EQ(bound.textures.count("roughnessMap"), 1u);
     EXPECT_EQ(bound.textures.count("heightMap"), 0u) << "no ladder surface has a height slot";
 }
