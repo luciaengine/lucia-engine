@@ -65,7 +65,8 @@ struct alignas(16) TraceParamsUBO
 {
     float InvProj[16]{};
     float InvView[16]{};
-    float CameraPos[4]{};
+    float CameraPos[3]{};
+    uint32_t CacheIndex{};
     float PrevViewProj[16]{};
     float PrevCameraPos[4]{};
     float ScalarParams[4]{};      // x = skyIntensity, y = radianceClamp, z = hasSkyCube, w = totalEmissiveWeight
@@ -2424,7 +2425,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.CameraPos[0] = eye.x;
     ubo.CameraPos[1] = eye.y;
     ubo.CameraPos[2] = eye.z;
-    ubo.CameraPos[3] = 1.0f;
+    ubo.CacheIndex = ++m_CacheIndex;
     const Mathematics::Matrix4x4& prevVp = vb->HasPrevCamera ? vb->PrevViewProj : curViewProjM;
     const Mathematics::Vector3& prevEye = vb->HasPrevCamera ? vb->PrevCameraPos : eye;
     std::memcpy(ubo.PrevViewProj, prevVp.Data(), sizeof(ubo.PrevViewProj));
@@ -2444,7 +2445,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.NonAmbientCount = nonAmbientCount;
     ubo.TraceCfg[0] = maxBounces;
     ubo.TraceCfg[1] = spp;
-    ubo.TraceCfg[2] = ++m_TraceIndex;
+    ubo.TraceCfg[2] = ++vb->FrameIndex;
     ubo.TraceCfg[3] = emissiveTriCount;
     static const bool segmentLighting = Platform::EnvironmentSwitchEnabled("GE_PT_SEGMENT_LIGHTING", true);
     static const bool neuralDenoise = [] {
@@ -2509,7 +2510,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         m_RadianceCacheInitialized = true;
         CacheDecayParamsUBO decay{};
         decay.Params[0] = kTotalEntries;
-        decay.Params[1] = ubo.TraceCfg[2];
+        decay.Params[1] = ubo.CacheIndex;
         decay.Params[2] = cacheHardReset ? 1u : 0u;
         decay.Params[3] = objectsMoved ? 1u : 0u;
         *decayUb.Ptr = decay;

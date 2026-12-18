@@ -35,7 +35,7 @@ void PtDepositFlux(vec3 pos, vec3 normal, vec3 flux)
         atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, q.y);
         atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, q.z);
         atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
-        atomicExchange(ge_ptRadCache[slot].FrameCountMeta.y, uTraceCfg.z);
+        atomicExchange(ge_ptRadCache[slot].FrameCountMeta.y, uCacheIndex);
         return;
     }
 }

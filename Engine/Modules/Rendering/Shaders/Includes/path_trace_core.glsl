@@ -64,7 +64,8 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
 {
     mat4 uInvProj;       // clip -> view (reverse-Z, LH)
     mat4 uInvView;       // view -> world
-    vec4 uCameraPos;     // xyz = world eye
+    vec3 uCameraPos;
+    uint uCacheIndex;    // shared cache age, independent of per-view sample sequences
     mat4 uPrevViewProj;  // previous world -> previous clip (reverse-Z, LH)
     vec4 uPrevCameraPos; // xyz = previous world eye
     vec4 uScalarParams;  // x = skyIntensity, y = radianceClamp, z = hasSkyCube (>0.5), w = totalEmissiveWeight
@@ -624,7 +625,7 @@ void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
             }
-            ge_ptRadCache[slot].FrameCountMeta.y = uTraceCfg.z;
+            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
             return;
         }
     }
@@ -682,7 +683,7 @@ void PtRadCacheSplatGuideLevel(vec3 posWS, vec3 geomN, int level, vec3 dirWS, ve
                 atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
             }
-            ge_ptRadCache[slot].FrameCountMeta.y = uTraceCfg.z;
+            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
             return;
         }
     }
