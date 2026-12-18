@@ -15,15 +15,19 @@ struct RuntimeVirtualTextureDepthFeedback
         uint64 Sequence;
         Mathematics::Vector4 Eye;
         Mathematics::Vector3 Forward;
+        Mathematics::Vector3 Up;
+        Mathematics::Vector2 ProjectionScale;
     };
 
     Rendering::RenderGraph::RGReadbackRing<Stamp> Ring;
     std::vector<RuntimeVirtualTexturePageKey> Pages;
     Stamp Last{};
+    Stamp Requested{};
     std::vector<uint32> PreviousSamples;
     std::vector<uint32> Keys;
     std::vector<uint16> Counts;
 
+    bool NeedsRefresh(const RuntimeVirtualTextureMapping& mapping, const Stamp& current) const;
     bool Update(Rendering::IDevice& device, const RuntimeVirtualTextureMapping& mapping, const Stamp& current);
 };
 

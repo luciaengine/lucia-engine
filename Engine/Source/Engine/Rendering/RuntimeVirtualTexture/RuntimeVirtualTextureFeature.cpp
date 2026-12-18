@@ -9,6 +9,8 @@
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/ViewRegistry.h"
+#include "Logger/Logger.h"
+#include "Platform/Environment.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Common/Frustum.h"
 #include "Rendering/Core/CommandList.h"
@@ -549,7 +551,9 @@ struct RuntimeVirtualTextureFeature::Impl
                 auto& feedback = *selected->Views[selected->ViewCount++];
                 const auto camera = services.Views().ResolveCameraData(view.id);
                 feedback.Stamp = {view.id, Sequence, camera.cameraPos,
-                                  {camera.view[0][2], camera.view[1][2], camera.view[2][2]}};
+                                  {camera.view[0][2], camera.view[1][2], camera.view[2][2]},
+                                  {camera.view[0][1], camera.view[1][1], camera.view[2][1]},
+                                  {camera.proj[0][0], camera.proj[1][1]}};
                 feedback.UseDepth = feedback.Depth.Update(*Device, selected->Cache->Mapping(), feedback.Stamp);
                 if (!feedback.UseDepth)
                     feedback.Camera.Update(selected->Cache->Mapping(), camera,
@@ -744,6 +748,13 @@ void RuntimeVirtualTextureFeature::RecordDepthFeedback(Rendering::RenderGraph::R
             auto& view = *volume.Views[i];
             if (view.Stamp.View != viewId)
                 continue;
+            const bool refresh = !view.UseDepth || view.Depth.NeedsRefresh(volume.Cache->Mapping(), view.Stamp);
+            static const bool trace = Platform::EnvironmentSwitchEnabled("GE_FRAME_TRACE", false);
+            if (trace)
+                Logger::Log::Debug("[FrameTrace] RVT view={} depth={} refresh={} pages={}",
+                                   viewId, view.UseDepth, refresh, view.Pages().size());
+            if (!refresh)
+                return;
             m_Impl->DepthPipeline.Record(*m_Impl->Device, frame, depth, services.Views().ResolveCameraData(viewId),
                                          volume.Cache->Mapping(), view.Depth, view.Stamp);
             return;

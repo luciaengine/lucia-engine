@@ -32,6 +32,27 @@ struct FeedbackPush
 static_assert(sizeof(FeedbackPush) == 128u);
 } // namespace
 
+bool RuntimeVirtualTextureDepthFeedback::NeedsRefresh(const RuntimeVirtualTextureMapping& mapping,
+                                                      const Stamp& current) const
+{
+    // Called only while a completed result is usable. Bound the time between
+    // probes even at rest so moving occluders still change the working set.
+    const uint64 elapsed = current.Sequence - Requested.Sequence;
+    if (elapsed >= 3u || current.View != Requested.View || current.ProjectionScale != Requested.ProjectionScale)
+        return true;
+    const auto delta = current.Eye - Requested.Eye;
+    const float distanceSquared = delta.x * delta.x + delta.y * delta.y + delta.z * delta.z;
+    const float turn = std::max((current.Forward - Requested.Forward).Length(), (current.Up - Requested.Up).Length());
+    if (distanceSquared == 0.0f && turn == 0.0f)
+        return false;
+
+    // Coalesce one small step. Keep sampling every frame during faster
+    // travel, and when the previous readback is already near expiry.
+    const float halfPage = 0.5f * mapping.TexelWorldSize(0u) * mapping.Desc().PageSize;
+    return elapsed >= 2u || distanceSquared >= halfPage * halfPage || turn >= 0.025f ||
+           current.Sequence - Last.Sequence >= Ring.Count() - 1u;
+}
+
 bool RuntimeVirtualTextureDepthFeedback::Update(Rendering::IDevice& device,
                                                 const RuntimeVirtualTextureMapping& mapping,
                                                 const Stamp& current)
@@ -92,7 +113,8 @@ bool RuntimeVirtualTextureDepthFeedback::Update(Rendering::IDevice& device,
     return !Pages.empty() && Last.View == current.View &&
            current.Sequence - Last.Sequence <= Ring.Count() &&
            delta.x * delta.x + delta.y * delta.y + delta.z * delta.z <= tolerance * tolerance &&
-           (current.Forward - Last.Forward).Length() < 0.25f;
+           (current.Forward - Last.Forward).Length() < 0.25f &&
+           (current.Up - Last.Up).Length() < 0.25f && current.ProjectionScale == Last.ProjectionScale;
 }
 
 void RuntimeVirtualTextureDepthPipeline::Release(Rendering::IDevice* device)
@@ -163,6 +185,7 @@ void RuntimeVirtualTextureDepthPipeline::Record(
     const auto output = frame.ImportExternalBuffer("RuntimeVirtualTexture.Requests", handle, ring.SlotBytes());
     if (!output.IsValid())
         return;
+    feedback.Requested = stamp;
     const auto& desc = mapping.Desc();
     const auto origin = desc.WorldMin - SectorToWorld(CameraRenderOriginSector(camera));
     const FeedbackPush push{Mathematics::Inverse(camera.viewProjRel), Mathematics::Vector4(origin, 0.0f),

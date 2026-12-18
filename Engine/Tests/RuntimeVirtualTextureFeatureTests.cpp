@@ -721,24 +721,45 @@ TEST_F(RuntimeVirtualTextureFeatureGpuFixture, DepthFeedbackSelectsVisiblePageBe
     data.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-0.02f, 0.02f, -0.02f, 0.02f, 0.1f, 16.0f);
     data.viewProj = data.proj * data.view;
     services.Views().SetCameraData(camera, Tests::TestCameraWithEye(data), {0.1f, 16.0f});
-    for (uint32 step = 1; step <= 12; ++step)
+    uint32 dispatches = 0u;
+    for (uint32 step = 1; step <= 22; ++step)
     {
+        // Resume after the expiry check. Zoom and cut on consecutive
+        // frames, then coalesce one small step after the cut.
+        if (step >= 20u)
+        {
+            const Mathematics::Vector3 moved{step == 22u ? 0.01f : 0.0f, 0.0f, step >= 21u ? -7.0f : -5.0f};
+            data.cameraPos = Mathematics::Vector4(moved, 0.0f);
+            data.view = Mathematics::MakeLookAtLH(moved, moved + Mathematics::Vector3{0, 0, 1}, {0, 1, 0});
+            if (step == 20u)
+                data.proj = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-0.01f, 0.01f, -0.01f, 0.01f, 0.1f, 16.0f);
+            data.viewProj = data.proj * data.view;
+            services.Views().SetCameraData(camera, Tests::TestCameraWithEye(data), {0.1f, 16.0f});
+        }
         frame->BeginFrame(step);
         feature->DeclareFrameStage(*frame, services);
         const auto input = frame->ImportExternalTexture("Rvt.Depth", depth, Rendering::ResourceState::ShaderResource,
                                                         Rendering::TextureFormat::RGBA8_UNORM, 1u, 1u);
-        if (step <= 4u)
+        if (step <= 10u || step >= 19u)
+        {
+            const auto before = frame->Graph().PassCount();
             feature->RecordDepthFeedback(*frame, view, services, input);
+            const auto added = static_cast<uint32>(frame->Graph().PassCount() - before);
+            if (step <= 10u)
+                dispatches += added;
+            else
+                EXPECT_EQ(added, step == 22u ? 0u : 1u) << step;
+        }
         Engine::Renderer::RuntimeVirtualTextureViewBinding binding{};
         ASSERT_TRUE(feature->AcquireViewResources(*frame, view, services, binding));
-        if (step == 4u || step == 12u)
+        if (step == 4u || step == 10u || step == 18u)
         {
             const auto* bytes = static_cast<const uint8_t*>(device->MapBuffer(binding.TableBuffer));
             ASSERT_NE(bytes, nullptr);
             const auto* table = reinterpret_cast<const uint32*>(bytes + binding.TableByteOffset);
             const uint32 directory = Engine::Renderer::kRuntimeVirtualTextureTableHeaderWords;
             const auto visible = table[table[directory + 2u] + 7u];
-            if (step == 4u)
+            if (step <= 10u)
                 EXPECT_LT(visible, volume.PhysicalPages);
             else
                 EXPECT_EQ(visible, Engine::Renderer::kRuntimeVirtualTextureInvalidLayer);
@@ -748,6 +769,10 @@ TEST_F(RuntimeVirtualTextureFeatureGpuFixture, DepthFeedbackSelectsVisiblePageBe
         SubmitAndRetire(step, *frame);
         device->WaitForIdle();
     }
+    // A stationary view still refreshes for moving occluders, without
+    // inserting a compute pass between depth and shading every frame.
+    EXPECT_GE(dispatches, 3u);
+    EXPECT_LE(dispatches, 5u);
     device->DestroyTexture(depth);
     textures.WithdrawExternalTexture(layer);
 }
