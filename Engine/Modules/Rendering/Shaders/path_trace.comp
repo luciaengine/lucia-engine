@@ -1189,14 +1189,14 @@ void main()
                     if (totalDiffW > 1e-4)
                     {
                         PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom,
-                                               32.0, false, hasBoxStats, boxMeanDLum,
+                                               32.0, false, false, hasBoxStats, boxMeanDLum,
                                                outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
                     }
 
                     if (totalSpecW > 1e-4)
                     {
                         PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom,
-                                               maxSpecHist, true, hasBoxStats, boxMeanSLum,
+                                               maxSpecHist, true, mirror && totalSpecW >= 0.85, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
                 }

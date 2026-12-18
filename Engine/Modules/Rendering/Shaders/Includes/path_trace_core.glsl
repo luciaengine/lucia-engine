@@ -2548,6 +2548,7 @@ void PtAccumulateMotionLobe(
     vec2 histMom,
     float maxHist,
     bool isSpec,
+    bool stableMirror,
     bool hasBox,
     float boxLum,
     out vec3 outMean,
@@ -2577,9 +2578,9 @@ void PtAccumulateMotionLobe(
     outCount = clamp(histCount + 1.0, 1.0, maxHist);
     float minAlpha = isSpec && maxHist <= 24.0 ? 0.0625 : 0.03125;
     // For camera-only motion a noisy indirect sample should not reset a
-    // validated diffuse history. Keep normal running averages during warmup.
+    // validated diffuse or well-supported mirror history. Keep normal running averages during warmup.
     float maxAlpha = isSpec ? 0.28 : 0.22;
-    if (!isSpec && uFlags.w == 1u && histCount >= 4.0)
+    if ((!isSpec || stableMirror) && uFlags.w == 1u && histCount >= 4.0)
         maxAlpha = max(1.0 / outCount, 0.08);
     float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
     outMean = mix(histRgb, frameVal, alpha);

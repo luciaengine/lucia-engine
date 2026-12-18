@@ -322,7 +322,7 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
             if (mirror)
             {
                 range = max(range, uParams.x * 0.18 * (cLum + 0.1));
-                falloff = mix(0.14, 0.48, confidence);
+                falloff = mix(0.08, 0.24, confidence);
             }
             // Estimate local moments before color weighting so an isolated
             // bright sample cannot reject every neighbor and preserve itself.
@@ -337,15 +337,20 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                 {
                     if (dx == 0 && dy == 0)
                         continue;
-                    ivec2 q = p + ivec2(dx, dy);
+                    // Keep the inner ring for edge statistics. Spread the outer
+                    // taps across independent reflected paths on moving mirrors.
+                    bool wide = mirror && (abs(dx) == radius || abs(dy) == radius);
+                    ivec2 offset = ivec2(dx, dy) * (wide ? 2 : 1);
+                    ivec2 q = p + offset;
+                    bool localTap = tiled && !wide;
                     if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
                     int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
-                    vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
-                    vec4 qg2 = tiled ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
-                    float qHit = tiled ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
-                    if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > 0.25)
+                    vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
+                    vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
+                    float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
+                    if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > (wide ? 0.08 : 0.25))
                         continue;
                     if (uParams.z > 0.5 && cRough < 0.12 && specHitMeta >= 0.0 &&
                         abs(qHit - specHitT) > max(0.05, (mirror ? 0.16 : 0.1) * specHitT))
@@ -353,9 +358,9 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                     float nDot = dot(cN, qg0.xyz);
                     if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg2.w) > 0.12)
                         continue;
-                    vec4 qIn = tiled ? tileColor[2 * tap + 1] : ge_dnIn[qIdx * 2u + 1u];
+                    vec4 qIn = localTap ? tileColor[2 * tap + 1] : ge_dnIn[qIdx * 2u + 1u];
                     float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
-                    float expectedDz = abs(float(dx)) * dZx + abs(float(dy)) * dZy + 0.01 * cDepth + 0.005;
+                    float expectedDz = abs(float(offset.x)) * dZx + abs(float(offset.y)) * dZy + 0.01 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
                     if (mirror && abs(dx) <= 1 && abs(dy) <= 1)
                     {
