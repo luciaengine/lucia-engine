@@ -59,6 +59,8 @@ const std::vector<std::string>& BuiltInPropertyOrder()
         "specularColor",
         "specularWeight",
         "specularIor",
+        "enableRuntimeVirtualTexture",
+        "runtimeVirtualTextureBlend",
         "enableClearCoat",
         "clearCoat",
         "clearCoatRoughness",
@@ -117,6 +119,8 @@ const std::unordered_set<std::string>& BuiltInPropertyNames()
         "hexBlend",
         "hexRotation",
         "enableClearCoat",
+        "enableRuntimeVirtualTexture",
+        "runtimeVirtualTextureBlend",
         "clearCoat",
         "clearCoatRoughness",
         "coatDarkening",
@@ -290,6 +294,12 @@ bool IsPropertyVisible(const std::string& key, const MaterialDocument& doc)
     if (key == "thinFilmThickness" || key == "thinFilmIor" || key == "thinFilmWeight")
         return !unlit && !shadowOnly && boolPropOn("enableIridescence");
 
+    if (key == "enableRuntimeVirtualTexture")
+        return !unlit && !shadowOnly && ToLowerAscii(doc.surfaceShader) == "surfaces/standard_pbr.glsl";
+    if (key == "runtimeVirtualTextureBlend")
+        return !unlit && !shadowOnly && ToLowerAscii(doc.surfaceShader) == "surfaces/standard_pbr.glsl" &&
+               boolPropOn("enableRuntimeVirtualTexture");
+
     return true;
 }
 
@@ -350,7 +360,8 @@ bool IsSlider01Property(const std::string& name)
            name == "clearCoat" || name == "clearCoatRoughness" || name == "coatDarkening" ||
            name == "sheenRoughness" || name == "fuzzRoughness" ||
            name == "thickness" || name == "specularWeight" || name == "diffuseRoughness" ||
-           name == "transmissionWeight" || name == "thinFilmWeight" || name == "microshadowStrength";
+           name == "transmissionWeight" || name == "thinFilmWeight" || name == "microshadowStrength" ||
+           name == "runtimeVirtualTextureBlend";
 }
 
 std::string TextureSlotLabel(const std::string& slot)

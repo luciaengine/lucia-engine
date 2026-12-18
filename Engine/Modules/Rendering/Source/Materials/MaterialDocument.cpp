@@ -1,5 +1,6 @@
 #include "Rendering/Materials/MaterialDocument.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -117,6 +118,13 @@ void MaterialDocument::FillMissingStandardPBRDefaults()
     }
 }
 
+void MaterialDocument::ClampRuntimeVirtualTextureBlend()
+{
+    if (const auto it = properties.find("runtimeVirtualTextureBlend"); it != properties.end())
+        if (float* value = std::get_if<float>(&it->second))
+            *value = Math::Clamp01(*value);
+}
+
 MaterialDocument MaterialDocument::CreateUnlitTextured(const std::string& name)
 {
     MaterialDocument doc{};
@@ -163,6 +171,8 @@ MaterialDocument MaterialDocument::CreateDefaultPBR(const std::string& name)
     doc.properties["clearCoatRoughness"] = 0.03f; // coat GGX roughness [0..1], sharp by default
     doc.properties["coatDarkening"] = 0.0f;       // OpenPBR coat_darkening [0..1]; 0 = inert (opt-in wet-look)
     doc.properties["enableCoatNormal"] = false;   // samples coatNormalMap (slot 5) so the coat lobe shades about its own normal; only meaningful with enableClearCoat
+    doc.properties["enableRuntimeVirtualTexture"] = false; // blends the projected runtime virtual texture cache albedo over baseColor when true
+    doc.properties["runtimeVirtualTextureBlend"] = 0.65f;  // [0..1] projected cache albedo blend over baseColor
     doc.properties["enableSheen"] = false;                                  // compiles the sheen lobe in when true
     doc.properties["sheenColor"] = std::vector<float>{0.5f, 0.5f, 0.5f};    // mid-grey = visible fuzz on enable (color IS strength)
     doc.properties["sheenRoughness"] = 0.3f;                                // soft fabric fuzz [0..1]

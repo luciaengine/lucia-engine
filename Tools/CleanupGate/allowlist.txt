@@ -194,6 +194,9 @@ Engine/Source/Engine/Rendering/TextureService.cpp:create_command_list:1  # Textu
 Engine/Source/Engine/Rendering/TextureService.cpp:create_texture:4  # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:destroy_resource:24  # TextureService owns texture creation and upload
 Engine/Source/Engine/Rendering/TextureService.cpp:manual_barrier:2  # TextureService owns texture creation and upload
+Engine/Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.cpp:create_buffer:1  # RVT owns the page table ring shared across view graphs
+Engine/Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.cpp:create_texture:3  # RVT owns the persistent physical cache and its sampled and storage array views
+Engine/Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.cpp:destroy_resource:4  # RVT releases the persistent cache, both views and the page table ring
 Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:create_buffer:2  # VirtualMaterialGpuPool owns persistent page-table ring and staging buffers
 Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:create_command_list:1  # VirtualMaterialGpuPool records immediate page uploads onto its transfer command list
 Engine/Source/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.cpp:create_texture:2  # VirtualMaterialGpuPool owns persistent physical page-pool array textures

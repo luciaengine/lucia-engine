@@ -39,6 +39,7 @@
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureTypes.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
@@ -620,6 +621,17 @@ void RenderServices::CreateFallbackBuffers()
                              &waterRippleFallback);
             m_FallbackBuffers[HashStringId("WaterRipplePoolUBO")] =
                 m_FallbackBuffers[HashStringId("WaterRipplePool")];
+        }
+
+        // A material compiled with GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED always has a descriptor for
+        // the page table. Without a resident volume the header is invalid and sampling returns
+        // no color, so the conventional material remains unchanged.
+        {
+            std::array<uint32_t, 256> invalidTable{};
+            invalidTable.fill(kRuntimeVirtualTextureInvalidLayer);
+            registerFallback("RuntimeVirtualTextureTableBuffer", Rendering::BufferUsage::Storage,
+                             sizeof(invalidTable), "RenderServices.Fallback.RuntimeVirtualTextureTable",
+                             invalidTable.data());
         }
 
         // MaterialParamsSSBO fallback: persistent zero-filled buffer so binding 13
