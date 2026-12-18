@@ -506,7 +506,8 @@ void main()
         uint rayFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                         (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                         (inWaterMedium ? kWfRayInWater : 0u);
-        if (primaryHs.TransWeight > 0.05 && !primaryIsWater && prevWasDelta && dot(rd, primaryHs.GeomN) < 0.0)
+        if (uFlags.w == 1u && primaryHs.TransWeight > 0.05 && !primaryIsWater &&
+            prevWasDelta && dot(rd, primaryHs.GeomN) < 0.0)
             rayFlags |= kWfRayThroughGlass;
         ge_wfRays[pxIdx].OrigAndTMin = vec4(ro, 0.002);
         ge_wfRays[pxIdx].DirAndPrevPdf = vec4(rd, prevBsdfPdf);

@@ -50,7 +50,8 @@ void main()
         gPrevHitPos = st.PrevHitAndFlags.xyz;
         gBounce1Dist = st.SampleDiff.w;
         stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
-        if ((stateFlags & kWfStateIsGlass) != 0u && spp == 1u && (uFlags.z & 16u) == 0u)
+        // Stationary accumulation must not remodulate history with jittered receiver colors.
+        if (uFlags.w == 1u && (stateFlags & kWfStateIsGlass) != 0u && spp == 1u && (uFlags.z & 16u) == 0u)
         {
             // A Fresnel reflection can replace the transmitted sample. Fill
             // just that guide from nearby transmitted rays on the same surface.
