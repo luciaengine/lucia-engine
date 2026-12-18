@@ -2765,15 +2765,17 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
     uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
     vec4 surface = ge_ptPrevGuide[q * 3u];
     float depth = length(previousHit - uPrevCameraPos.xyz);
-    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.96 ||
-        abs(surface.w - depth) > 0.01 * depth ||
-        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.20 ||
-        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.09)
+    // Stay inside both resolve lobes' acceptance bounds. The nearest tap
+    // must contribute to both histories when we defer direct shading.
+    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.93 ||
+        abs(surface.w - depth) > 0.018 * depth ||
+        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.25 ||
+        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.14)
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
     // Force a refresh within eight frames, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 3.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+    return min(d.z, s.z) >= 2.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
            ge_ptPrevReservoirs[q].Meta.z < 7.0;
 }
 

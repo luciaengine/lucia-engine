@@ -93,6 +93,7 @@ void main()
     bool inWaterMedium = false;
     GE_HitSurface primaryHs;
 
+#ifndef GE_PT_DIRECT_LIGHTS
     uint rSelKey = kInvalidLightKey;
     vec2 rSelUv = vec2(0.0);
     float rSelTargetPdf = 0.0;
@@ -101,9 +102,9 @@ void main()
     float rWSum = 0.0;
     float rM = 0.0;
     bool primaryUseRestir = false;
-
     uint prevW = max(1u, uPrevDims.x);
     uint prevH = max(1u, uPrevDims.y);
+#endif
 
     if (inBounds)
     {
@@ -268,7 +269,6 @@ void main()
                 if (traceThisPixel && primaryHs.TransWeight > 0.01)
                 {
                     hasPrimaryOpaque = true;
-                    primaryUseRestir = false;
                 }
                 else if (traceThisPixel)
                 {
@@ -280,6 +280,7 @@ void main()
                         sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
                     EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+#ifndef GE_PT_DIRECT_LIGHTS
                     primaryUseRestir = PtUseLightReservoirs();
                     if (primaryUseRestir)
                     {
@@ -407,6 +408,7 @@ void main()
                         s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
                     }
                     else
+#endif
                     {
 #ifdef GE_PT_ANALYTIC_RIS
                         // Visit every analytic source once. Select with probability
@@ -463,6 +465,7 @@ void main()
 
     if (traceThisPixel && hasPrimaryOpaque)
     {
+#ifndef GE_PT_DIRECT_LIGHTS
         if (primaryUseRestir)
         {
             ivec2 localP = ivec2(gl_LocalInvocationID.xy);
@@ -532,7 +535,7 @@ void main()
                 outRes.Meta = vec4(rSelUv, 0.0, 0.0);
             }
         }
-
+#endif
         stateFlags |= kWfStatePrimaryOpaque;
         b0StartDiff = sampleDiff;
 
