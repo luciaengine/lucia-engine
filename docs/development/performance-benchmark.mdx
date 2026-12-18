@@ -71,7 +71,7 @@ This option requires the stock ForwardPlus graph. Rockfield uses a sun and sky. 
 
 The result keeps the median, the 95th and 99th percentiles, the mean, the minimum, and the maximum of each value. The timing frames give the frame and CPU times; the profiled frames give the GPU and pass times, so the profiling cost is not in the frame time.
 
-The runner refuses a scene, and marks it not valid, when the Player exits with an error, the swapchain is not the manifest's resolution, the log does not confirm unpaced presentation, a pose has no resolved GPU timings, a pass that the scene must run is absent, or the log says that scene content or a feature did not load (an unknown component type, a missing asset, cluster LOD pages off). A scene whose feature did not run cannot give a fast number.
+The runner refuses a scene, and marks it not valid, when the Player exits with an error, the output differs from the manifest resolution, the log fails to confirm the requested output mode, a pose has no resolved GPU timings, a pass that the scene must run is absent, or the log says that scene content or a feature did not load (an unknown component type, a missing asset, cluster LOD pages off). A scene whose feature did not run cannot give a fast number.
 
 ### Custom camera paths
 
@@ -81,7 +81,11 @@ The Player applies one path entry per timed frame. It stops the run if a frame c
 
 ## Run the benchmark
 
-The reference machine is the Steam Machine (12 cores, RADV). Run nothing else on it during a run: the runner refuses to start above a 1-minute load average of 1.5, and marks a scene not valid when the load average is above 6 at its end.
+Use `run --offscreen` to measure rendering throughput when the window system limits presentation to the display refresh rate. The Player renders at the profile resolution into a BGRA8 target and runs the terminal SDR color encode. The result excludes drawable acquisition, presentation and compositor latency. GPU synchronization, stall detection and load checks remain active. Use the same mode for every device in a matrix. Omit the flag for windowed frame times.
+
+The reference machine is the Steam Machine (12 cores, RADV). Run nothing else on it during a run. The runner refuses to start above a 1-minute load average of 1.5 and marks a scene invalid when the load average is above 6 at its end.
+
+On macOS, the runner samples host CPU activity over two seconds before each scene. It refuses to launch above 1.5 active logical cores. It also checks host CPU activity over the Player's lifetime and subtracts the Player's CPU time. A scene is invalid if background work uses more than two logical cores on average or a CPU sample fails. A full core of CPU time over the sample interval counts as one active core. The macOS result records each sample and its limits in `cpuLoad`. An explicit `--max-load` selects the 1-minute load average checks on any platform.
 
 1. Build the Player and the cook tool in Release:
 
@@ -98,7 +102,7 @@ python3 Tools/Benchmarks/Scenes/benchmark.py run --player build/linux-x64-local/
 
 3. Pass `--scenes Forest,City` to run some scenes. Pass `--build-sha <sha>` when the source is not a git checkout. Pass `--keep-project` to keep the project copy at `<work>/project`, so the Player can be run against the benchmark scene directly after the run.
 
-The Player needs a display whose size is the manifest's resolution. A session compositor can size the window to the screen, so the runner then marks every scene not valid. On the Steam Machine, start the build container inside a headless gamescope of the manifest's size, and give the container its X display:
+A windowed run needs a display whose size is the manifest's resolution. A session compositor can size the window to the screen, so the runner then marks every scene not valid. On the Steam Machine, start the build container inside a headless gamescope of the manifest's size, and give the container its X display:
 
 ```bash title="Run the build container inside a headless 1920x1080 gamescope"
 gamescope --backend headless -w 1920 -h 1080 -W 1920 -H 1080 -- bash -c 'podman run --rm --device /dev/dri -v /tmp/.X11-unix:/tmp/.X11-unix -e DISPLAY=$DISPLAY <mounts> <image> <command>'

@@ -125,6 +125,31 @@ class ReduceTests(unittest.TestCase):
             self.assertTrue(active["valid"])
             self.assertEqual(active["poses"][1]["monitorPeaks"], {monitor: 12})
 
+    def test_offscreen_requires_the_actual_target_and_terminal_encode(self):
+        manifest = {"resolution": [1920, 1080], "run": {"offscreen": True}}
+        settings = {"scene": "Interior.scene", "poses": []}
+        pose = raw_pose([5.0], [[["FinalSRGBEncode", 4.0, True]] for _ in range(2)])
+        raw = {"poses": [pose], "offscreen": True}
+        line = "Runtime: Offscreen output 1920x1080 backend=Metal format=BGRA8_UNORM"
+
+        def run_player(command, stdout, **_):
+            stdout.write(line)
+            Path(command[-1]).write_text(json.dumps(raw))
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(benchmark.subprocess, "run", run_player):
+            work = Path(folder)
+            args = ("Interior", settings, manifest, work, work / "Player", work, 10, False)
+            self.assertTrue(benchmark.run_scene(*args)["valid"])
+            raw["offscreen"] = False
+            self.assertFalse(benchmark.run_scene(*args)["valid"])
+            raw["offscreen"] = True
+            pose["profiledFrames"][0]["passes"][0][0] = "Unrelated"
+            self.assertFalse(benchmark.run_scene(*args)["valid"])
+            pose["profiledFrames"][0]["passes"][0][0] = "FinalSRGBEncode"
+            line = "MetalSwapchain: Created window swapchain 1920x1080, presentMode=IMMEDIATE"
+            self.assertFalse(benchmark.run_scene(*args)["valid"])
+
     def test_stalled_pose_with_large_idle_wait_gap_marks_scene_invalid(self):
         pose = raw_pose([30.659], [[["World", 10.752, True]]])
         pose["cpuMs"] = [3.724]
@@ -145,6 +170,22 @@ class ReduceTests(unittest.TestCase):
             pose["frameMs"] = [11.2]
             clean = benchmark.run_scene("OpenWorld", settings, manifest, work, work / "Player", work, 10, False)
             self.assertTrue(clean["valid"])
+
+
+class MacCpuLoadTests(unittest.TestCase):
+    def test_removes_player_cpu_from_host_busy_time(self):
+        before = (5.0, (200, 300, 1000, 0), 40.0)
+        after = (7.0, (700, 500, 2290, 10), 46.5)
+        sample = benchmark.mac_cpu_load(before, after, 10, exclude_player=True)
+        self.assertAlmostEqual(sample["backgroundCores"], 0.3)
+        self.assertEqual(sample["playerCpuSeconds"], 6.5)
+        self.assertEqual(sample["seconds"], 2.0)
+
+    def test_rejects_missing_or_backwards_tick_counters(self):
+        before = (5.0, (200, 300, 1000, 0), 40.0)
+        for ticks in ((200, 300, 1000, 0), (199, 300, 2000, 0)):
+            with self.subTest(ticks=ticks), self.assertRaises(OSError):
+                benchmark.mac_cpu_load(before, (7.0, ticks, 40.0), 10)
 
 
 class LogTests(unittest.TestCase):
@@ -195,6 +236,16 @@ class LogTests(unittest.TestCase):
             self.assertEqual(details["driverSha256"], hashlib.sha256(fixture).hexdigest())
             different_icd = benchmark.swapchain_details(log.replace(str(icd), str(icd) + ".external"), player)
             self.assertIsNone(different_icd["driverSha256"])
+
+    def test_macos_gpu_discovery_supports_pci_keys_without_metal_capability(self):
+        profile = {"SPDisplaysDataType": [{"sppci_model": "Apple test chip",
+                   "sppci_device_type": "spdisplays_gpu", "sppci_cores": "64"}]}
+        with patch.object(benchmark.subprocess, "run", side_effect=[
+                SimpleNamespace(stdout=json.dumps(profile)), SimpleNamespace(stdout="26B131")]):
+            gpu = benchmark.native_macos_gpu()
+        self.assertEqual(gpu["name"], "Apple test chip")
+        self.assertEqual(gpu["gpuCores"], "64")
+        self.assertEqual(gpu["driverInfo"], "macOS build 26B131")
 
     def test_darwin_native_gpu_discovery_does_not_need_vulkaninfo(self):
         def probe(command, **_):
@@ -304,6 +355,17 @@ class MatrixTests(unittest.TestCase):
 
 
 class CompareTests(unittest.TestCase):
+    def test_comparison_and_noise_reject_mixed_output_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base.json"
+            head = Path(folder) / "head.json"
+            base.write_text(json.dumps(result("a", 10.0)))
+            head.write_text(json.dumps(dict(result("a", 10.0), run={"offscreen": True})))
+            with self.assertRaisesRegex(SystemExit, "offscreen"):
+                benchmark.command_compare(SimpleNamespace(base=base, head=head))
+            with self.assertRaisesRegex(SystemExit, "offscreen"):
+                benchmark.command_noise(SimpleNamespace(results=[base, head]))
+
     def test_an_invalid_steam_run_cannot_be_compared_or_used_for_noise(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "result.json"
