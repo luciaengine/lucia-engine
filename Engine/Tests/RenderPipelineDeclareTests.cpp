@@ -51533,6 +51533,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
         // The ceiling and back wall share a material but have perpendicular normals.
         // Check the crease away from the emitter and the two colored side walls.
+        float creaseMedian = 0.0f, creaseP99 = 0.0f, creaseEarlyDelta = 0.0f, creaseMean = 0.0f;
+        roiStats(10u, 54u, 7u, 8u, creaseMedian, creaseP99, creaseEarlyDelta, creaseMean);
+        EXPECT_GT(creaseMean, 0.05f);
+        EXPECT_LT(creaseEarlyDelta, 0.04f);
+
         double creaseDelta = 0.0;
         for (uint32_t x = 10u; x < 54u; ++x)
         {

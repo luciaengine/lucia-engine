@@ -206,6 +206,36 @@ float ComputeReactiveMaskValue(bool isGlassPx, float specRough, float gradMax)
     return clamp(max(glassR, max(specR, gradR)), 0.0, 1.0);
 }
 
+// Follow a one-pixel crease only where both sides of the tap pair have
+// mixed coverage. Ordinary face interiors and specular details stay separate.
+vec3 FilterMixedDiffuse(ivec2 p, ivec2 dims, vec3 center, float depth)
+{
+    const ivec2 axes[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+    vec3 sum = center * 3.0;
+    float weight = 3.0;
+    for (int axis = 0; axis < 4; ++axis)
+    {
+        for (int radius = 1; radius <= 2; ++radius)
+        {
+            ivec2 a = p - axes[axis] * radius;
+            ivec2 b = p + axes[axis] * radius;
+            if (any(lessThan(min(a, b), ivec2(0))) || any(greaterThanEqual(max(a, b), dims)))
+                break;
+            uint i = uint(a.y * dims.x + a.x);
+            uint j = uint(b.y * dims.x + b.x);
+            if (ge_dnMoments[i * 2u].w >= 0.0 || ge_dnMoments[j * 2u].w >= 0.0)
+                break;
+            vec2 depths = vec2(ge_dnGuide[i * 3u].w, ge_dnGuide[j * 3u].w);
+            if (any(greaterThan(abs(depths - depth), vec2(0.05 * depth))))
+                break;
+            float w = float(3 - radius);
+            sum += w * (ge_dnIn[i * 2u].rgb + ge_dnIn[j * 2u].rgb);
+            weight += 2.0 * w;
+        }
+    }
+    return sum / weight;
+}
+
 // Each 8x4 group shares a two-tap border at the current wavelet stride.
 shared vec4 tileDepth[96];
 shared vec4 tileAlbedo[192];
@@ -220,7 +250,11 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
     // Mixed coverage already contains both surfaces in radiance space.
     // The current normal and depth only describe one of them.
     if (mom.w < 0.0)
+    {
+        if (uFlags.x != 0u && !isSpecular && uParams.x > 1e-4)
+            cColor = mix(cColor, FilterMixedDiffuse(p, dims, cColor, cDepth), min(1.0, uParams.x));
         return vec4(cColor, 0.0);
+    }
     float histLen = max(1.0, mom.z);
 
     float cVar = 0.0;
