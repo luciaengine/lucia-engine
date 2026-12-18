@@ -662,6 +662,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfRayGenPipeline = {};
     m_WfDirectPipeline = {};
     m_WfOpaquePipeline = {};
+    m_WfAnalyticPipeline = {};
     m_WfPrepPipeline = {};
     m_WfDiffusePipeline = {};
     m_WfGlossyPipeline = {};
@@ -674,6 +675,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfRayGenMeta.reset();
     m_WfDirectMeta.reset();
     m_WfOpaqueMeta.reset();
+    m_WfAnalyticMeta.reset();
     m_WfPrepMeta.reset();
     m_WfDiffuseMeta.reset();
     m_WfGlossyMeta.reset();
@@ -683,6 +685,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfRayGenSet0Layout = {};
     m_WfDirectSet0Layout = {};
     m_WfOpaqueSet0Layout = {};
+    m_WfAnalyticSet0Layout = {};
     m_WfPrepSet0Layout = {};
     m_WfDiffuseSet0Layout = {};
     m_WfGlossySet0Layout = {};
@@ -1055,6 +1058,8 @@ void PathTracingService::LoadShaders()
                 m_WfDirectPipeline, m_WfDirectMeta, m_WfDirectSet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen_opaque.shaderpkg", "PathTracing.WF.RayGen.Opaque",
                 m_WfOpaquePipeline, m_WfOpaqueMeta, m_WfOpaqueSet0Layout);
+    loadCompute("Shaders/path_trace_wf_raygen_analytic.shaderpkg", "PathTracing.WF.RayGen.Analytic",
+                m_WfAnalyticPipeline, m_WfAnalyticMeta, m_WfAnalyticSet0Layout);
     loadCompute("Shaders/path_trace_wf_prep.shaderpkg", "PathTracing.WF.Prep", m_WfPrepPipeline, m_WfPrepMeta,
                 m_WfPrepSet0Layout);
     loadCompute("Shaders/path_trace_wf_diffuse.shaderpkg", "PathTracing.WF.Diffuse", m_WfDiffusePipeline,
@@ -1867,8 +1872,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         for (Rendering::ComputePipelineId pid :
-             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfPrepPipeline, m_WfDiffusePipeline,
-              m_WfGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
+             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline, m_WfPrepPipeline,
+              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
                 m_Device->RequestComputePipeline(pid);
@@ -2886,12 +2891,38 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         // any replacement must permit skipping triangle candidate callbacks.
         const bool opaque = !direct && m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque) &&
                             m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
-        const auto rayGen = direct ? m_WfDirectPipeline : opaque ? m_WfOpaquePipeline : m_WfRayGenPipeline;
-        const auto* rayGenMeta = direct ? m_WfDirectMeta.get() : opaque ? m_WfOpaqueMeta.get() : m_WfRayGenMeta.get();
-        const auto* rayGenLayout = direct ? &m_WfDirectSet0Layout :
-                                   opaque ? &m_WfOpaqueSet0Layout : &m_WfRayGenSet0Layout;
-        const char* rayGenName = direct ? "PathTracing.WF.RayGen.Direct.S" :
-                                 opaque ? "PathTracing.WF.RayGen.Opaque.S" : "PathTracing.WF.RayGen.S";
+        // A small fixed-position light list fits in a single weighted scan.
+        // Leave the full reservoir path intact for convergence and disocclusions
+        // from scene changes, and when the optional pipeline is unavailable.
+        const bool analytic = opaque && cameraMoved && !objectsMoved && runDenoise && settings.Accumulate &&
+                              spp == 1u && !useCheckerboard && canCompactLights && emissiveTriCount == 0u &&
+                              nonAmbientCount >= 8u && lightCount <= 12u &&
+                              m_WfAnalyticPipeline.IsValid() && m_WfAnalyticMeta;
+        auto rayGen = m_WfRayGenPipeline;
+        const auto* rayGenMeta = m_WfRayGenMeta.get();
+        const auto* rayGenLayout = &m_WfRayGenSet0Layout;
+        const char* rayGenName = "PathTracing.WF.RayGen.S";
+        if (analytic)
+        {
+            rayGen = m_WfAnalyticPipeline;
+            rayGenMeta = m_WfAnalyticMeta.get();
+            rayGenLayout = &m_WfAnalyticSet0Layout;
+            rayGenName = "PathTracing.WF.RayGen.Analytic.S";
+        }
+        else if (opaque)
+        {
+            rayGen = m_WfOpaquePipeline;
+            rayGenMeta = m_WfOpaqueMeta.get();
+            rayGenLayout = &m_WfOpaqueSet0Layout;
+            rayGenName = "PathTracing.WF.RayGen.Opaque.S";
+        }
+        else if (direct)
+        {
+            rayGen = m_WfDirectPipeline;
+            rayGenMeta = m_WfDirectMeta.get();
+            rayGenLayout = &m_WfDirectSet0Layout;
+            rayGenName = "PathTracing.WF.RayGen.Direct.S";
+        }
         for (uint32_t s = 0u; s < spp; ++s)
         {
             char rgPassName[kRenderViewNameCapacity];

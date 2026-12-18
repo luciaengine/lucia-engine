@@ -408,7 +408,38 @@ void main()
                     }
                     else
                     {
+#ifdef GE_PT_ANALYTIC_RIS
+                        // Visit every analytic source once. Select with probability
+                        // weight / sum and apply its reciprocal after visibility.
+                        // No emissive triangles or lights with random positions.
+                        float sum = 0.0;
+                        vec3 diffuse = vec3(0.0), specular = vec3(0.0);
+                        vec4 ray = vec4(0.0);
+                        for (uint li = 0u; li < lCount; ++li)
+                        {
+                            vec3 dir, df, sp;
+                            float dist;
+                            float weight = EvaluateLightSample(li, vec2(0.5), primaryHs.HitPos, primaryHs.Surf,
+                                                               primaryHs.V, dir, dist, df, sp);
+                            if (weight <= 0.0)
+                                continue;
+                            sum += weight;
+                            if (Rand01(seed) * sum < weight)
+                            {
+                                diffuse = df / weight;
+                                specular = sp / weight;
+                                ray = vec4(dir, dist);
+                            }
+                        }
+                        if (sum > 0.0 && (ray.w <= 0.004 ||
+                            !TraceShadowRay(primaryHs.HitPos + primaryHs.GeomN * 0.003, ray.xyz, ray.w)))
+                        {
+                            sampleDiff += throughput * diffuse * sum;
+                            sampleSpec += throughput * specular * sum;
+                        }
+#else
                         EvalExactNee(primaryHs, throughput, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
+#endif
                     }
                 }
             }

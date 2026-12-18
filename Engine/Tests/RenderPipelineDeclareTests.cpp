@@ -54290,6 +54290,15 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
             runUpscaleSequence(passNames, rb, 3);
             verifyFiniteNonZero(rb);
             EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+
+            for (int i = 0; i < 6; ++i)
+                rs.SubmitLight(1u, dirLight);
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
+            runUpscaleSequence(passNames, rb, 4);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
         }
 
         rs.Shutdown();

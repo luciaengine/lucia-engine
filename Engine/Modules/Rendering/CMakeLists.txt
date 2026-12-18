@@ -850,6 +850,10 @@ if(GLSLC_EXECUTABLE)
                     OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_opaque.comp.spv SOURCE ${_PT_RQ_SRC}
                     DEFINES -DGE_PT_OPAQUE_GEOMETRY
                     COMMENT "Compiling opaque wavefront ray generation")
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_analytic.comp.spv SOURCE ${_PT_RQ_SRC}
+                    DEFINES -DGE_PT_OPAQUE_GEOMETRY -DGE_PT_DIRECT_LIGHTS -DGE_PT_ANALYTIC_RIS
+                    COMMENT "Compiling analytic light wavefront ray generation")
             endif()
         endif()
     endforeach()
@@ -2017,6 +2021,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_wf_raygen path_trace_wf_raygen.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_raygen_direct path_trace_wf_raygen_direct.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_raygen_opaque path_trace_wf_raygen_opaque.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen_analytic path_trace_wf_raygen_analytic.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_prep path_trace_wf_prep.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_diffuse path_trace_wf_diffuse.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_glossy path_trace_wf_glossy.comp)
