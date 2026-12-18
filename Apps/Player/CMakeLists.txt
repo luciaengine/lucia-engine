@@ -366,6 +366,22 @@ add_custom_command(TARGET Player POST_BUILD
 option(GE_PLAYER_SKIP_SHADERPKG_DEP "Skip Player dependency on CompileShaderPkgs" OFF)
 if(TARGET CompileShaderPkgs AND NOT GE_PLAYER_SKIP_SHADERPKG_DEP)
     add_dependencies(Player CompileShaderPkgs)
+    # On Ninja and Make, rerun the signed bundle's POST_BUILD staging even
+    # when only a shader changed. The target dependency only orders the build.
+    get_property(_player_packages GLOBAL PROPERTY GE_SHADERPKG_OUTPUTS)
+    get_property(_player_stages GLOBAL PROPERTY GE_SHADER_SPV_OUTPUTS)
+    set_property(TARGET Player APPEND PROPERTY LINK_DEPENDS
+        ${_player_packages} ${_player_stages} "${CMAKE_SOURCE_DIR}/cmake/StageShaderPkgs.cmake")
+    if(BUILD_TESTING)
+        foreach(_shader IN ITEMS pt_predict.shaderpkg pt_predict.comp.spv)
+            set(_compiled "${CMAKE_BINARY_DIR}/Shaders/${_shader}")
+            if(_compiled IN_LIST _player_packages OR _compiled IN_LIST _player_stages)
+                add_test(NAME PlayerCompiledShaderStaging.${_shader}
+                    COMMAND ${CMAKE_COMMAND} -E compare_files
+                        "${_compiled}" "${_GE_PLAYER_CONTENT_DIR}/Assets/Shaders/${_shader}")
+            endif()
+        endforeach()
+    endif()
 endif()
 set(_GE_PLAYER_SHADER_STAGE_SCRIPT "${CMAKE_BINARY_DIR}/cmake/StagePlayerShaders.cmake")
 file(WRITE "${_GE_PLAYER_SHADER_STAGE_SCRIPT}" "\
