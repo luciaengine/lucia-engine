@@ -1480,6 +1480,25 @@ TEST(RenderPipelineCompiler, OrdersVersionWritersAfterResolvingScenePrerequisite
     EXPECT_EQ(order, expected);
 }
 
+TEST(RenderPipelineCompiler, GrassCanConsumeTheForestPyramidBeforeTheRegularResolve)
+{
+    const auto pipeline = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "GrassOcclusion",
+      "passes": [
+        { "id": "Camera", "type": "DepthPrepass" },
+        { "id": "FarDepth", "type": "DepthResolve", "resolve": "farthest", "output": "View.ForestOcclusionDepth" },
+        { "id": "Pyramid", "type": "HZBBuild", "input": "View.ForestOcclusionDepth",
+          "output": "View.ForestOcclusionHZB", "requiresPhaseB": false },
+        { "id": "Grass", "type": "TerrainGrass" },
+        { "id": "Resolve", "type": "DepthResolve" }
+      ]
+    })json");
+    ASSERT_EQ(CountSeverity(pipeline, PipelineIssueSeverity::Error), 0) << IssuesToString(pipeline);
+    ASSERT_EQ(pipeline.passes.size(), 5u);
+    EXPECT_EQ(pipeline.passes[3].id, "Grass");
+    EXPECT_FALSE(HasIssue(pipeline, PipelineIssueSeverity::Warning, "feeds the depth prepass"));
+}
+
 // The passes that feed the camera depth prepass (the terrain upload, CBT terrain and the grass, whose
 // depth-only heads the prepass draws from buffers they fill this frame) are declared ahead of the first
 // DepthPrepass wherever a blueprint lists them. A game pipeline that lists them after the prepass

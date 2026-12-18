@@ -501,6 +501,24 @@ void OrderPipelinePasses(RenderPipelineBlueprint& blueprint, const RenderPipelin
         const auto* type = registry.Find(pass.type);
         if (!type || !type->FeedsDepthPrepass || firstPrepass == passes.size() || firstPrepass == passIndex)
             continue;
+        // Grass heads join the later non-occluding pass. When explicitly placed behind the forest
+        // pyramid they need the camera depth first. Keep repairing ordinary misplaced feeders.
+        if (pass.type == "TerrainGrass" && passIndex > firstPrepass)
+        {
+            size_t previous = passIndex - 1;
+            while (previous > firstPrepass && !passes[previous].enabled)
+                --previous;
+            if (passes[previous].type == "HZBBuild")
+            {
+                const auto fields = nlohmann::json::parse(passes[previous].passJson, nullptr, false);
+                std::string output;
+                if (JsonTryGetString(fields, "output", output) && output == Names::View::ForestOcclusionHZB)
+                {
+                    prerequisites[passIndex].push_back(previous);
+                    continue;
+                }
+            }
+        }
         prerequisites[firstPrepass].push_back(passIndex);
         if (passIndex < firstPrepass)
             continue;
@@ -1192,6 +1210,12 @@ void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector
         for (size_t otherIndex = 0; otherIndex < bp.passes.size(); ++otherIndex)
         {
             const auto& other = bp.passes[otherIndex];
+            if (other.enabled && other.type == "TerrainGrass" && otherIndex > buildIndex &&
+                output == Names::View::ForestOcclusionHZB)
+            {
+                readAfter = true;
+                break;
+            }
             if (!other.enabled || other.type != "OcclusionCullP2")
                 continue;
             std::string input = Names::View::HZB;
