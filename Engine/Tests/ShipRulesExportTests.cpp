@@ -175,7 +175,7 @@ TEST_P(ShipRulesExport, AnAlwaysFolderShipsWhatNothingUses)
     EXPECT_FALSE(fs::exists(Output / "Assets/Old/units.json"));
     EXPECT_FALSE(fs::exists(Project / ".Build/mesh-layouts.txt"));
     // The cook gets the pairs only from a file this export wrote.
-    const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook");
+    const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook" / GetParam());
     ASSERT_TRUE(record.has_value()) << testing::PrintToString(progress.warnings);
     EXPECT_TRUE(record->MeshLayouts.empty()) << record->MeshLayouts;
 }
@@ -243,7 +243,7 @@ TEST_P(ShipRulesExport, TheExportWritesTheMaterialAndVertexLayoutPairsItsPrefabs
     EXPECT_EQ(pairs, expected);
 
     // The cook names the pairs file it was given, so a written file that never reaches the cook fails.
-    const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook");
+    const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook" / GetParam());
     ASSERT_TRUE(record.has_value()) << testing::PrintToString(progress.warnings);
     std::error_code ec;
     EXPECT_TRUE(fs::equivalent(record->MeshLayouts, Project / ".Build/mesh-layouts.txt", ec)) << record->MeshLayouts;
@@ -274,7 +274,7 @@ TEST_P(ShipRulesExport, AnExportThatCannotWriteItsMeshLayoutsWarnsAndHandsTheCoo
                                     }),
               1)
         << testing::PrintToString(progress.warnings);
-    const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook");
+    const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook" / GetParam());
     ASSERT_TRUE(record.has_value()) << testing::PrintToString(progress.warnings);
     EXPECT_TRUE(record->MeshLayouts.empty()) << record->MeshLayouts;
 }
@@ -421,7 +421,7 @@ TEST_P(ShipRulesExport, TheMaterialCookGetsTheWorldPassStatesTheShippedScenesRea
         // The cook names the reach file it was given, so a written file that never reaches the cook fails.
         EXPECT_FALSE(CookFailedBeforeItsRecord(progress))
             << testing::PrintToString(progress.warnings);
-        const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook");
+        const std::optional<MaterialCookRecord> record = ReadMaterialCookRecord(Project / ".Build/MaterialVariantCook" / GetParam());
         ASSERT_TRUE(record.has_value()) << testing::PrintToString(progress.warnings);
         std::error_code ec;
         EXPECT_TRUE(fs::equivalent(record->WorldPassReach, reachFile, ec)) << record->WorldPassReach;

@@ -5,13 +5,16 @@
 #include "Assets/FbxLoaderOptions.h"
 #include "Assets/ModelExtras.h"
 #include "Types/ByteBuffer.h"
+#include "Types/Color.h"
 #include "Types/Types.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -308,6 +311,63 @@ inline bool IsEmbeddedTextureRef(std::string_view ref)
     return ref.size() > kEmbeddedTexturePrefixLen && ref.starts_with(kEmbeddedTexturePrefix);
 }
 
+/// Imported image reference and affine transform from the selected UV set to texture coordinates.
+struct ImportedMaterialTexture
+{
+    String Reference;
+    std::array<float, 8> Transform{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    int32 TexCoord = 0;
+};
+
+struct ImportedMaterialSheen
+{
+    ColorLinear ColorFactor{};
+    float RoughnessFactor = 0.0f;
+    ImportedMaterialTexture ColorTexture;
+    ImportedMaterialTexture RoughnessTexture;
+};
+
+struct ImportedMaterialClearcoat
+{
+    float Factor = 0.0f;
+    float RoughnessFactor = 0.0f;
+    float NormalScale = 1.0f;
+    ImportedMaterialTexture Texture;
+    ImportedMaterialTexture RoughnessTexture;
+    ImportedMaterialTexture NormalTexture;
+};
+
+struct ImportedMaterialAnisotropy
+{
+    float Strength = 0.0f;
+    float Rotation = 0.0f;
+    ImportedMaterialTexture Texture;
+};
+
+struct ImportedMaterialIridescence
+{
+    float Factor = 0.0f;
+    float Ior = 1.3f;
+    float ThicknessMinimum = 100.0f;
+    float ThicknessMaximum = 400.0f;
+    ImportedMaterialTexture Texture;
+    ImportedMaterialTexture ThicknessTexture;
+};
+
+struct ImportedMaterialTransmission
+{
+    float Factor = 0.0f;
+    ImportedMaterialTexture Texture;
+};
+
+struct ImportedMaterialVolume
+{
+    float ThicknessFactor = 0.0f;
+    ColorLinear AttenuationColor{1.0f, 1.0f, 1.0f};
+    float AttenuationDistance = std::numeric_limits<float>::infinity();
+    ImportedMaterialTexture ThicknessTexture;
+};
+
 /**
  * @brief Import-time material data from model files (glTF, OBJ, FBX).
  *
@@ -353,6 +413,12 @@ struct ImportedMaterialData {
     // A packed forest overview canopy: the cooker pads each page tile's alpha mips through mip 3,
     // so the material uses the filtered alpha as coverage at distance.
     bool ForestCanopyCoverage = false;
+    std::optional<ImportedMaterialSheen> Sheen;
+    std::optional<ImportedMaterialClearcoat> Clearcoat;
+    std::optional<ImportedMaterialAnisotropy> Anisotropy;
+    std::optional<ImportedMaterialIridescence> Iridescence;
+    std::optional<ImportedMaterialTransmission> Transmission;
+    std::optional<ImportedMaterialVolume> Volume;
 };
 
 struct ImportedCameraData {

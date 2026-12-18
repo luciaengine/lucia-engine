@@ -1,6 +1,8 @@
 #pragma once
 
+#include "AssetCore/GUID.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
+#include "Rendering/Materials/MaterialDocument.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -63,6 +65,8 @@ struct DesktopMaterialCookInputs
     /// The (material, vertex layout) pairs the shipped meshes draw (ReadMeshLayoutPairsFile). The cook makes each
     /// pair's rows. Empty when the export wrote no pairs: the cook then cooks the fixed layouts only.
     std::filesystem::path MeshLayouts;
+    /// The actual documents of shipped embedded physical materials, if any.
+    std::filesystem::path ImportedMaterials;
 };
 
 /// The enabled world passes of the render graph `graphJson`, each with the effects that the staged scenes and
@@ -93,6 +97,22 @@ struct MeshLayoutPair
 /// "engine-default-pbr-mask" or "engine-default-pbr-blend". The export's pairs and the cook's targets both take it.
 /// No identity key has this form: each holds a '/'.
 std::string ImportedMeshMaterialName(MaterialAlphaMode alphaMode);
+
+/// The cook name of an embedded material whose physical lobes need its actual document.
+std::string ImportedPhysicalMaterialName(const GUID& materialGuid);
+bool IsImportedPhysicalMaterialName(std::string_view name);
+
+struct ImportedMaterialCookDocument
+{
+    std::string Name;
+    MaterialDocument Document;
+};
+
+/// Exchange the runtime bridge's documents between the export and the cook.
+bool WriteImportedMaterialCookDocuments(const std::filesystem::path& path,
+    std::span<const ImportedMaterialCookDocument> documents, std::string& error);
+std::vector<ImportedMaterialCookDocument> ReadImportedMaterialCookDocuments(
+    const std::filesystem::path& path, std::string& error);
 
 /// The pairs in `path`, one "<layout in hexadecimal>\t<material>" line for each, as the export writes them. Clears
 /// `error` first. Empty, with `error` naming the file, the line and the fix, when the file cannot be read or a line
@@ -128,7 +148,8 @@ struct MaterialCookFailure
 /// cache holds the record of the last cook into that cache. The cook writes it after its last row, also
 /// when rows failed. A record with no rows is a cook of no material; no file is a cook that stopped
 /// before its rows. Its first line is `material-cook-record`, then one tab-separated row per line:
-/// `package <path>`, `failed <material> <variant> <reason>`, `world-pass-reach <path>` or `mesh-layouts <path>`,
+/// `package <path>`, `failed <material> <variant> <reason>`, `world-pass-reach <path>`, `mesh-layouts <path>`,
+/// or `imported-materials <path>`,
 /// UTF-8.
 struct MaterialCookRecord
 {
@@ -139,6 +160,8 @@ struct MaterialCookRecord
     std::filesystem::path WorldPassReach;
     /// The mesh layout pairs file the cook was given (--mesh-layouts). Empty when it was given none.
     std::filesystem::path MeshLayouts;
+    /// The document list the cook was given (--imported-materials).
+    std::filesystem::path ImportedMaterials;
 };
 
 /// Writes `record` (`cook-record.txt`) into `cookCache`, each package once, through a

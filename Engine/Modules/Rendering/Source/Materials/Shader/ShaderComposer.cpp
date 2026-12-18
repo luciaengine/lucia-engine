@@ -51,7 +51,7 @@ struct WellKnownSlot
     const char* Name;
     uint8_t Ordinal;
 };
-constexpr std::array<WellKnownSlot, 18> kWellKnownSlots = {{
+constexpr std::array<WellKnownSlot, 25> kWellKnownSlots = {{
     {"albedoMap", 0},
     {"normalMap", 1},
     {"metallicRoughnessMap", 2},
@@ -64,6 +64,14 @@ constexpr std::array<WellKnownSlot, 18> kWellKnownSlots = {{
     {"detailNormalMap", 9},
     {"detailRoughnessMap", 10},
     {"detailCavityMap", 11},
+    // Imported glTF assigns physical map roles within the same six ordinals.
+    {"gltfSheenColorMap", 6},
+    {"gltfDataMap0", 6},
+    {"gltfDataMap1", 7},
+    {"gltfDataMap2", 8},
+    {"gltfDataMap3", 9},
+    {"gltfDataMap4", 10},
+    {"gltfDataMap5", 11},
     // triplanar front-end: albedo top/side/bottom -> 0/2/4, normal -> 1/3/5.
     {"triplanarAlbedoTop", 0},
     {"triplanarNormalTop", 1},
