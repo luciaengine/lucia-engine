@@ -11,7 +11,11 @@ bool PtTraceCaustics()
 
 uint PtFluxTag(ivec3 cell, uint face)
 {
-    return max(2u, PtRadCacheHash(cell, face, 0) & ~1u);
+    // Mix signed axes independently. Mirrored coordinates otherwise collide
+    // under successive xor/multiply steps, producing a second light patch.
+    uint key = PcgHash(uint(cell.x) ^ PcgHash(uint(cell.y)));
+    key = PcgHash(key ^ uint(cell.z));
+    return max(2u, PcgHash(key ^ face) & ~1u);
 }
 
 void PtDepositFlux(vec3 pos, vec3 normal, vec3 flux)
@@ -89,7 +93,7 @@ void PtEmitPhoton(uint index)
 
 vec3 PtReceiveFlux(GE_HitSurface h, uint seed)
 {
-    if (!PtTraceCaustics() || h.Surf.Metalness > 0.95 || h.EmissivePeak > 0.0)
+    if (!PtTraceCaustics() || (uFlags.w & 2u) != 0u || h.Surf.Metalness > 0.95 || h.EmissivePeak > 0.0)
         return vec3(0.0);
     uint face = PtDominantFace(h.GeomN);
     vec3 n, t, b;
@@ -105,7 +109,7 @@ vec3 PtReceiveFlux(GE_HitSurface h, uint seed)
     for (uint probe = 0u; probe < 4u; ++probe)
     {
         uint slot = (start + probe) & kRadCacheMask;
-        uint key = ge_ptRadCache[slot].KeyAndFrameRgb.x;
+        uint key = atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u);
         if (key == 0u)
             break;
         if (key == tag)
