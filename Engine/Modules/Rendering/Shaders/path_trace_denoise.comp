@@ -311,6 +311,11 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
             float range = max(1e-4, uParams.x * min(0.5 * (cLum + 0.1), 3.0 * error + 0.02 * cLum));
             // Smooth reflections skip the coarser wavelet passes. Use the
             // full shared tile here even when tracing at reduced resolution.
+            // Concentrate the kernel as temporal confidence grows. Keep a
+            // wider reconstruction for fresh, high-variance reflections.
+            float confidence = smoothstep(2.0, 12.0, histLen) *
+                               (1.0 - smoothstep(0.08, 0.35, error / (cLum + 0.1)));
+            float falloff = uFlags.w != 0u ? mix(0.30, 1.15, confidence) : 0.30;
             const int radius = 2;
             vec3 sumColor = cColor;
             float sumW = 1.0;
@@ -343,7 +348,7 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
                     vec3 delta = (cColor - qIn.rgb) / range;
                     float wL = exp(-dot(delta, delta) / 6.0);
-                    float w = wN * wZ * wL * exp(-0.3 * float(dx * dx + dy * dy));
+                    float w = wN * wZ * wL * exp(-falloff * float(dx * dx + dy * dy));
                     sumColor += qIn.rgb * w;
                     sumV += qIn.a * w * w;
                     sumW += w;

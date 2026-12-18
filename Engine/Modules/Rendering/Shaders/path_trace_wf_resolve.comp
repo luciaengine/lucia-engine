@@ -390,6 +390,18 @@ void main()
                 if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
                 {
                     vec2 prevPx = prevUv * vec2(prevW, prevH) - vec2(0.5);
+                    // Preserve the validated direct and indirect candidates on a
+                    // deferred pixel. Its next traced path re-evaluates visibility.
+                    if (!traceThisPixel && (uFlags.z & 16u) == 0u)
+                    {
+                        uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
+                        uint sourceIdx = source.y * prevW + source.x;
+                        GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
+                        retained.Meta.z = 1.0;
+                        ge_ptReservoirs[pxIdx] = retained;
+                        if (useRestirGi)
+                            outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
+                    }
                     ivec2 basePx = ivec2(floor(prevPx));
                     vec2 frac = fract(prevPx);
                     float bWeights[4] = float[4](
@@ -518,11 +530,12 @@ void main()
                         dot(gNormal, pg0.xyz) <= 0.90 ||
                         abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
                         (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                        abs(gSpecRough - pg2.w) >= 0.18 ||
-                        (PtSegmentLighting() && gSpecRough < 0.05 && gBounce1Dist > 0.0 &&
-                         abs(pg1.w - gBounce1Dist) > max(0.05, 0.1 * gBounce1Dist)))
+                        abs(gSpecRough - pg2.w) >= 0.18)
                         continue;
-                    float w = sWeights[si];
+                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, gNormal, gSpecAlbedo,
+                                                                gSpecRough, gBounce1Dist, gIsGlass);
+                    if (w <= 1e-5)
+                        continue;
                     vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                     vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
                     if (pmS.w < 0.0)
@@ -533,7 +546,7 @@ void main()
                     totalSpecW += w;
                 }
 
-                if (totalSpecW <= 1e-4)
+                if (totalSpecW <= 1e-4 && gSpecRough >= 0.22)
                 {
                     ivec2 sCenter = clamp(ivec2(round(sPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                     float sWideTol = max(0.12 * expectedPrevSurfDepth, 0.10);
@@ -584,6 +597,9 @@ void main()
                 {
                     histSpecRgb /= totalSpecW;
                     histSpecCount /= totalSpecW;
+                    // Sparse support at a reflection boundary must not carry a long trail.
+                    if (gSpecRough < 0.22)
+                        histSpecCount = min(histSpecCount, mix(1.0, 16.0, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }
                 cbHadHistory = (totalDiffW > 1e-4);

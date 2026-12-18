@@ -162,7 +162,7 @@ layout(std430, set = 0, binding = 19) readonly buffer PTMaterialFlagsBuffer
 struct GE_PTReservoir
 {
     vec4 Info; // x = uintBitsToFloat(lightKey), y = wSum, z = M, w = W
-    vec4 Meta; // xy = surface UV on area/emissive light, z = 0, w = 0
+    vec4 Meta; // xy = area/emissive UV, z = deferred last frame, w = 0
 };
 
 layout(std430, set = 0, binding = 20) readonly buffer PTPrevReservoirBuffer
@@ -2371,6 +2371,26 @@ void PtAccumulateStaticLobe(
     outM2 = mix(prevM.y, curLum * curLum, mAlpha);
 }
 
+// A smooth surface can move across a reflected silhouette while its own
+// depth stays constant. Reject unrelated paths before normalizing the gather.
+float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
+                         vec3 normal, vec3 tint, float roughness, float hitT, bool glass)
+{
+    if (roughness >= 0.22)
+        return 1.0;
+    if ((oldDiffuse.w < 0.0) != glass || distance(oldSpecular.rgb, tint) > 0.18)
+        return 0.0;
+
+    float bend = max(0.0, 1.0 - dot(normal, oldSurface.xyz));
+    float weight = exp(-bend / (0.0015 + roughness * roughness));
+    if (!glass && hitT > 0.0 && PtSegmentLighting())
+    {
+        float tolerance = max(0.04, hitT * (0.035 + roughness));
+        weight *= 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(oldDiffuse.w - hitT));
+    }
+    return weight;
+}
+
 // Keep primary visibility current. Only defer secondary work on mature matte
 // surfaces. Rotate one deferred pixel per 2x2 quad to keep fresh neighbors.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
@@ -2404,7 +2424,9 @@ bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse,
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
-    return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.25;
+    // Never carry an unrefreshed sample twice, even if motion tracks the rotating pattern.
+    return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.25 &&
+           ge_ptPrevReservoirs[q].Meta.z == 0.0;
 }
 
 void PtBoxClampMotionHistory(
