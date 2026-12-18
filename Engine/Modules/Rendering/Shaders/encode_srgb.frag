@@ -193,15 +193,9 @@ vec3 DebandEncoded(vec3 encCenter, vec2 uv)
     return res;
 }
 
-// Triangular-PDF dither from ONE uniform sample: remap IGN's [0, 1) output to
-// a triangular distribution in (-1, 1). Differencing two shifted IGN
-// evaluations does NOT produce a TPDF — IGN is a linear-gradient hash, so
-// IGN(p) - IGN(p + delta) collapses to a near-constant offset, i.e. no
-// band-breaking power at all. The delta that shipped here was 1.3247 (the
-// plastic number, not the golden ratio): the collapse magnitude is how close
-// 52.9829189 * dot(vec2(0.06711056, 0.00583715), vec2(delta, 1.0 - delta))
-// lands to an integer, and for 1.3247 that product is 4.99704 — 0.003 off, so
-// the difference degenerates to a ~0.003 spread.
+// A linear screen gradient imprints diagonal bands on moving flat surfaces.
+// Hash integer pixel coordinates with the PCG permutation, then map one
+// uniform sample to a triangular distribution with the same one-code budget.
 //
 // pc.ditherPhase advances the realisation per frame (Rendering::Passes::
 // TemporalDither owns the mapping). It shifts the UNIFORM sample and wraps,
@@ -213,7 +207,10 @@ vec3 DebandEncoded(vec3 encCenter, vec2 uv)
 // already in [0,1) returns it unchanged.
 float TriangularDither(vec2 screenPos, float phase)
 {
-    float u = fract(InterleavedGradientNoise(screenPos, 0.0) + phase);
+    uvec2 p = uvec2(screenPos);
+    uint state = (p.x + p.y * 65536u) * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    float u = fract(float(((word >> 22u) ^ word) >> 8u) * (1.0 / 16777216.0) + phase);
     float o = 2.0 * u - 1.0;
     return sign(o) * (1.0 - sqrt(max(0.0, 1.0 - abs(o))));
 }

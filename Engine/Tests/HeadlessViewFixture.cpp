@@ -5,7 +5,6 @@
 #include "Engine/Rendering/ViewFinalize.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
 #include "Mathematics/Vector2.h"
-#include "Noise/InterleavedGradientNoise.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/DeviceFormatting.h"
@@ -249,8 +248,9 @@ float LinearToSrgbRef(float c)
 
 float TriangularDitherRef(std::uint32_t x, std::uint32_t y)
 {
-    // gl_FragCoord.xy at a fully covered pixel is its CENTRE.
-    const float u = Noise::InterleavedGradientNoise({static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f});
+    const std::uint32_t state = (x + y * 65536u) * 747796405u + 2891336453u;
+    const std::uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    const float u = static_cast<float>(((word >> 22u) ^ word) >> 8u) * (1.0f / 16777216.0f);
     const float o = 2.0f * u - 1.0f;
     const float sign = o < 0.0f ? -1.0f : (o > 0.0f ? 1.0f : 0.0f);
     return sign * (1.0f - std::sqrt(std::max(0.0f, 1.0f - std::abs(o))));
