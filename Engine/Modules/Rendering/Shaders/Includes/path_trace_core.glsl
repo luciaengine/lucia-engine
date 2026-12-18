@@ -2789,6 +2789,24 @@ bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse,
     return PtReuseMatteHistory(p, hit.PrevHitPos, normal, diffuse, specular, roughness);
 }
 
+// The motion clamp reads only traced neighbors. Reuse the GI surface tile
+// while other lanes may still be sampling it. Its negative depth for inactive
+// lanes agrees with the validity flag on the lighting samples.
+void PtPublishMotionTile(uint lid, bool useRestirGi, bool traceThisPixel, vec3 hit, float depth,
+                         vec3 normal, float roughness, vec3 diffuse, vec3 specular)
+{
+    if (!useRestirGi)
+    {
+        s_WgPosD[lid] = vec4(hit, traceThisPixel ? depth : -1.0);
+        s_WgNormR[lid] = vec4(normal, roughness);
+    }
+    float valid = (traceThisPixel && depth > 0.0) ? 1.0 : -1.0;
+    s_WgDiffOut[lid] = vec4(diffuse, valid);
+    s_WgSpecOut[lid] = vec4(specular, valid);
+    memoryBarrierShared();
+    barrier();
+}
+
 void PtBoxClampMotionHistory(
     vec3 gNormal,
     float gDepth,

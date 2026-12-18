@@ -49217,6 +49217,33 @@ TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
     EXPECT_NE(resolve.find("TraceShadowRay(gHitPos + gNormal"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingProtectsSharedNeighborsAcrossResolvePhases)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto publish = core.find("void PtPublishMotionTile(");
+    ASSERT_NE(publish, std::string::npos);
+    const auto body = core.substr(publish, core.find("\n}", publish) - publish);
+    // GI can still be reading a slower neighbor's surface. Only initialize
+    // those lanes when GI did not publish them, and keep albedo untouched.
+    EXPECT_NE(body.find("if (!useRestirGi)"), std::string::npos);
+    EXPECT_EQ(body.find("s_WgDiffAl["), std::string::npos);
+    EXPECT_NE(body.find("barrier();"), std::string::npos);
+
+    for (const char* shader : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(shader);
+        const std::string source = GE::Tests::ReadSssrShaderSource(shader);
+        const auto read = source.find("GE_PTGiReservoir qGi = s_WgGiRes[nLid]");
+        const auto clamp = source.find("PtBoxClampMotionHistory(", read);
+        const auto fill = source.find("s_WgDiffOut[lid] = vec4(outDiffMean", clamp);
+        ASSERT_NE(fill, std::string::npos);
+        EXPECT_LT(source.find("PtPublishMotionTile(", read), clamp);
+        EXPECT_GT(source.find("s_WgPosD[lid] =", read), clamp);
+        EXPECT_LT(source.find("barrier();", clamp), fill)
+            << "checkerboard fill must wait for the last reader of motion samples";
+    }
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMegakernelAndDispatchesIndirect)
 {
     namespace fs = std::filesystem;

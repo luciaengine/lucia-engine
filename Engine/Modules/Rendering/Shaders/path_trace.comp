@@ -860,13 +860,10 @@ void main()
         }
     }
 
-    s_WgDiffOut[lid] = vec4(frameDiff, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgSpecOut[lid] = vec4(frameSpec, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
-    s_WgNormR[lid] = vec4(gNormal, gSpecRough);
-    s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
-    memoryBarrierShared();
-    barrier();
+    // Uniform across the group, including out-of-bounds lanes.
+    if ((uFlags.w & 3u) != 0u)
+        PtPublishMotionTile(lid, useRestirGi, traceThisPixel, gHitPos, gDepth,
+                            gNormal, gSpecRough, frameDiff, frameSpec);
 
     float curDiffLum = Luminance(frameDiff);
     float curSpecLum = Luminance(frameSpec);
@@ -1234,6 +1231,8 @@ void main()
 
     if (useCheckerboard)
     {
+        // Finish GI and motion reads before repurposing the tile for fill.
+        barrier();
         s_WgDiffOut[lid] = vec4(outDiffMean, (inBounds && traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
         s_WgSpecOut[lid] = vec4(outSpecMean, (inBounds && traceThisPixel && gDepth > 0.0) ? outDiffM1 : -1.0);
         s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
