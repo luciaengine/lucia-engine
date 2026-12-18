@@ -259,7 +259,7 @@ void main()
     // A tile is listed when ANY of its pixels is reflective, so a listed tile
     // still contains sky and roughness-rejected pixels. Their filtered value is
     // multiplied by zero downstream (the composite bypasses sky outright and its
-    // roughness fade reaches zero at kSssrMaxRoughness), so resolving them would
+    // roughness fade reaches zero at the trace limit), so resolving them would
     // produce a value nothing reads. sssr_classify.comp has already written zero
     // to every pixel of this target, so leaving without storing is what the
     // composite would see anyway.
