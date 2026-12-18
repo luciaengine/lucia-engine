@@ -48,6 +48,7 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
     }
 #endif
     m_Layer->setDrawableSize(CGSize{static_cast<double>(width), static_cast<double>(height)});
+    m_DisplaySync = vsync;
     MetalLayerBridge::SetLayerDisplaySyncEnabled(m_Layer, vsync);
     MetalLayerBridge::SetLayerMaximumDrawableCount(m_Layer, kImageCount);
     // Metal 4 command buffers do not make drawables resident; the layer's set holds them.
@@ -121,6 +122,7 @@ void MetalSwapchain::SetDisplaySync(bool enabled)
 {
     if (m_Layer != nullptr)
     {
+        m_DisplaySync = enabled;
         MetalLayerBridge::SetLayerDisplaySyncEnabled(m_Layer, enabled);
         Logger::Log::Info("MetalSwapchain: {}", MetalMappings::PresentModeLogField(enabled));
     }

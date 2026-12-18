@@ -218,7 +218,23 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
         submit.PresentSource = NS::RetainPtr(source);
         submit.PresentReady = ready;
         submit.PresentValue = swapchain.m_PresentValue;
-        submit.Buffers.push_back(TrackFrameCommandBuffer(copy, m_FrameSemaphore));
+        // In immediate mode pace input against scene completion. The copy
+        // still holds its frame slot until the presentation queue finishes,
+        // so reuse cannot overwrite a texture waiting for a drawable.
+        static_assert(MetalSwapchain::kImageCount >= kFramesInFlight);
+        auto frameSemaphore = m_FrameSemaphore;
+        if (!swapchain.m_DisplaySync)
+        {
+            if (auto recording = CreateEmptyRecording(kPresentLabel))
+            {
+                MetalSubmitQueue::Submit scene;
+                scene.AdvancesTimeline = false;
+                scene.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, frameSemaphore));
+                m_GraphicsSubmitQueue.Enqueue(std::move(scene));
+                frameSemaphore = nullptr;
+            }
+        }
+        submit.Buffers.push_back(TrackFrameCommandBuffer(copy, frameSemaphore));
         copy->retain();
     }
     else

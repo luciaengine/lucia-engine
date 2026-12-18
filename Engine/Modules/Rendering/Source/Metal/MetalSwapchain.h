@@ -74,6 +74,7 @@ class MetalSwapchain
     CA::MetalDrawable* m_CurrentDrawable = nullptr; // owned (+1) until present
     dispatch_queue_t m_PresentWorker = nullptr;
     bool m_CopyPending = false;
+    bool m_DisplaySync = true;
     TextureHandle m_PresentTextures[kImageCount]{};
     void* m_GlfwWindow = nullptr;
     TextureHandle m_SlotTextures[kImageCount]{};
