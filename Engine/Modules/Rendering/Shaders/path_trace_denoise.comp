@@ -368,6 +368,9 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
             // Estimate local moments before color weighting so an isolated
             // bright sample cannot reject every neighbor and preserve itself.
             vec3 moments = vec3(0.0);
+            vec3 coverage = vec3(0.0);
+            float support = 0.0;
+            float opposite = 0.0;
             const int radius = 2;
             vec3 sumColor = cColor;
             float sumW = 1.0;
@@ -391,6 +394,19 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                     vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
                     vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
                     float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
+                    // At a reflected silhouette, rejecting every sky/geometry pair
+                    // leaves a binary estimate of pixel coverage. Count only the
+                    // inner ring on the same smooth primary surface, in radiance
+                    // space since the reflected material changes the guide tint.
+                    if (mirror && cRough <= 0.045 && abs(dx) <= 1 && abs(dy) <= 1 && qHit > 0.0 &&
+                        abs(qg2.w - cRough) < 0.01 && dot(cN, qg0.xyz) > 0.998 &&
+                        abs(qg0.w - cDepth) < 0.01 * cDepth)
+                    {
+                        vec3 sampleRgb = localTap ? tileColor[2 * tap + 1].rgb : ge_dnIn[qIdx * 2u + 1u].rgb;
+                        coverage += sampleRgb * qg2.rgb;
+                        support += 1.0;
+                        opposite += (qHit > 10000.0) != (specHitT > 10000.0) ? 1.0 : 0.0;
+                    }
                     if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > ((wide || compactGlass) ? 0.08 : 0.25))
                         continue;
                     if (uParams.z > 0.5 && cRough < 0.12 && specHitMeta >= 0.0 &&
@@ -417,6 +433,12 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                 }
             }
             filtered = sumColor / sumW;
+            if (support >= 6.0 && opposite > 0.0)
+            {
+                float weight = smoothstep(0.10, 0.55, opposite / support) * support / (support + 1.0);
+                vec3 estimate = coverage / (support * max(cAlbedo, vec3(0.04)));
+                filtered = mix(filtered, estimate, weight * min(1.0, uParams.x));
+            }
             if (reconstruct && moments.z >= 5.0)
             {
                 float mean = moments.x / moments.z;
