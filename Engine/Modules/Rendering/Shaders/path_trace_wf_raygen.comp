@@ -244,13 +244,16 @@ void main()
                     if (primaryUseRestir)
                     {
                         float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
-                        const uint candCount = 8u;
+                        bool paired = PtPairLightCandidates();
+                        if (paired)
+                            pAnalytic = 0.5;
+                        uint candCount = paired ? 2u : 8u;
                         for (uint ri = 0u; ri < candCount; ++ri)
                         {
                             uint cKey = kInvalidLightKey;
                             vec2 cUv = vec2(0.5);
                             float srcPdf = 1.0;
-                            if (Rand01(seed) < pAnalytic && lCount > 0u)
+                            if (paired ? ri == 0u : (Rand01(seed) < pAnalytic && lCount > 0u))
                             {
                                 uint li = min(uint(Rand01(seed) * float(lCount)), lCount - 1u);
                                 uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));

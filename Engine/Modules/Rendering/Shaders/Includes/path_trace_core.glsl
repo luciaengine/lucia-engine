@@ -756,6 +756,10 @@ vec3 SampleCosineHemisphere(vec3 n, float u1, float u2)
 
 vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 {
+    // Match the delta classification used for emissive hits and MIS. A
+    // stochastic half vector here broadens polished reflections during motion.
+    if (roughness <= 0.045)
+        return n;
     float a = max(0.02, roughness * roughness);
     float a2 = a * a;
     float phi = 2.0 * kPi * u2;
@@ -1580,8 +1584,12 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     if (PtSegmentLighting() && clearCoat > 0.25 && coatRough < 0.05)
         hs.CoatProb = max(hs.CoatProb, 0.25 * clearCoat);
     float baseSpecProb = clamp(mix(0.15, 0.9, max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b))), 0.1, 0.95);
+    // Pure conductors have no diffuse lobe. Sampling it drops the reflected
+    // hit, corrupting both its radiance and the reconstruction guides.
+    if (metalness >= 1.0 && hs.Surf.SheenWeight <= 0.0 && hs.Surf.FuzzWeight <= 0.0)
+        baseSpecProb = 1.0;
     hs.SpecProb = (1.0 - hs.CoatProb) * baseSpecProb;
-    hs.DiffProb = max(1e-3, 1.0 - hs.CoatProb - hs.SpecProb);
+    hs.DiffProb = 1.0 - hs.CoatProb - hs.SpecProb;
 
     hs.SssColor = clamp(mat.uParams[13].rgb, vec3(0.0), vec3(1.0));
     hs.SssThickness = clamp(mat.uParams[13].w, 0.0, 10.0);
@@ -2422,18 +2430,26 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
         return false;
 
     uint lane = (pixel % uDims.x & 1u) | ((pixel / uDims.x & 1u) << 1u);
-    return lane != (uTraceCfg.z & 3u);
+    return lane != ((uTraceCfg.z >> 2u) & 3u);
+}
+
+// Stratify a small light set during camera motion. Each pair samples
+// both sources with the same mixture PDF used to weight the reservoir.
+bool PtPairLightCandidates()
+{
+    return uFlags.w == 1u && uFlags.x == 0u && uTraceCfg.y == 1u && uDims.w == 1u &&
+           uNonAmbientCount == 1u && uTraceCfg.w > 0u && uTraceCfg.w <= 8u && uScalarParams.w > 1e-6;
 }
 
 // Keep primary visibility current. Only defer secondary work on mature matte
-// surfaces. Alternate diagonals so every deferred pixel has fresh neighbors.
+// surfaces. Rotate 2x2 blocks within a 4x4 tile for coherent tracing.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (uint(p.x ^ p.y) & 1u) != (uTraceCfg.z & 1u))
+        (((uint(p.x) >> 1u) & 1u) | (uint(p.y) & 2u)) == (uTraceCfg.z & 3u))
         return false;
     if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
         hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
@@ -2446,7 +2462,7 @@ bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse,
         return false;
     vec2 prevPixel = prevUv * vec2(uDims.xy);
     if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
-        distance(prevPixel, vec2(p) + 0.5) > 8.0)
+        distance(prevPixel, vec2(p) + 0.5) > 24.0)
         return false;
     uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
     vec4 surface = ge_ptPrevGuide[q * 3u];
@@ -2458,9 +2474,9 @@ bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse,
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
-    // Never carry an unrefreshed sample twice, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.25 &&
-           ge_ptPrevReservoirs[q].Meta.z == 0.0;
+    // Force a refresh within four frames, even if motion tracks the rotating pattern.
+    return min(d.z, s.z) >= 4.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.25 &&
+           ge_ptPrevReservoirs[q].Meta.z < 3.0;
 }
 
 void PtBoxClampMotionHistory(

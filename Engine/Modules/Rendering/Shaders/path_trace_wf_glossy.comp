@@ -102,6 +102,15 @@ void main()
         stateFlags |= kWfStateB1Valid;
         ge_wfState[pxIdx].B1Pos.xyz = hs.HitPos;
         ge_wfState[pxIdx].B1Norm.xyz = hs.GeomN;
+        // A delta reflection has a repeatable first hit. Give the temporal
+        // reconstruction the material boundary inside the mirror.
+        if (sampleTookPrimarySpec && prevWasDelta && !isGlass && uTraceCfg.y == 1u &&
+            hs.EmissivePeak <= 0.0 && hs.TransWeight <= 0.01)
+        {
+            vec3 tint = mix(hs.Surf.Albedo, hs.Surf.F0, hs.Surf.Metalness);
+            // A nonzero high byte keeps the packed float finite and normalized.
+            ge_wfState[pxIdx].B1Norm.w = uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25)));
+        }
     }
 
     if (hs.EmissivePeak > 0.0)

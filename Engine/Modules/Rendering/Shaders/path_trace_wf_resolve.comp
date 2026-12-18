@@ -49,6 +49,11 @@ void main()
         frameSpec = st.FrameSpec.rgb;
         gPrevHitPos = st.PrevHitAndFlags.xyz;
         gBounce1Dist = st.SampleDiff.w;
+        if (gSpecRough <= 0.045 && st.B1Norm.w != 0.0)
+        {
+            vec3 tint = unpackUnorm4x8(floatBitsToUint(st.B1Norm.w)).rgb;
+            gSpecAlbedo = max(vec3(0.04), gSpecAlbedo * max(tint, vec3(0.12)));
+        }
         stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
     }
 
@@ -400,7 +405,7 @@ void main()
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
                         GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.Meta.z = 1.0;
+                        retained.Meta.z += 1.0;
                         ge_ptReservoirs[pxIdx] = retained;
                         if (useRestirGi)
                             outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];

@@ -33,7 +33,7 @@ struct GE_PTWfState
     vec4 B0StartDiff;     // xyz = b0StartDiff, w = 0
     vec4 B0AfterTp;       // xyz = b0AfterTp, w = 0
     vec4 B1Pos;           // xyz = b1FirstPos, w = 0
-    vec4 B1Norm;          // xyz = b1FirstNorm, w = 0
+    vec4 B1Norm;          // xyz = b1FirstNorm, w = packed reflected tint or zero
     vec4 CachePos;        // xyz = b1CachePos, w = 0
     vec4 CacheNorm;       // xyz = b1CacheNorm, w = 0
     vec4 CacheTp;         // xyz = b1CacheTp, w = 0

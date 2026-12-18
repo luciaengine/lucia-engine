@@ -324,6 +324,9 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                 range = max(range, uParams.x * 0.18 * (cLum + 0.1));
                 falloff = mix(0.14, 0.48, confidence);
             }
+            // Estimate local moments before color weighting so an isolated
+            // bright sample cannot reject every neighbor and preserve itself.
+            vec3 moments = vec3(0.0);
             const int radius = 2;
             vec3 sumColor = cColor;
             float sumW = 1.0;
@@ -354,6 +357,11 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                     float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
                     float expectedDz = abs(float(dx)) * dZx + abs(float(dy)) * dZy + 0.01 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
+                    if (mirror && abs(dx) <= 1 && abs(dy) <= 1)
+                    {
+                        float lum = Luminance(qIn.rgb);
+                        moments += vec3(lum, lum * lum, 1.0) * (wN * wZ);
+                    }
                     vec3 delta = (cColor - qIn.rgb) / range;
                     float wL = exp(-dot(delta, delta) / 6.0);
                     float w = wN * wZ * wL * exp(-falloff * float(dx * dx + dy * dy));
@@ -363,6 +371,13 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                 }
             }
             filtered = sumColor / sumW;
+            if (mirror && moments.z >= 5.0)
+            {
+                float mean = moments.x / moments.z;
+                float sigma = sqrt(max(0.0, moments.y / moments.z - mean * mean));
+                float limit = mean + max(3.0 * sigma, 0.12 * mean + 0.01);
+                filtered *= min(1.0, limit / max(1e-5, Luminance(filtered)));
+            }
             outVar = sumV / max(1e-6, sumW * sumW);
         }
         else if (cRough >= 0.12)

@@ -263,13 +263,16 @@ void main()
                         if (primaryUseRestir)
                         {
                             float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
-                            const uint candCount = 8u;
+                            bool paired = PtPairLightCandidates();
+                            if (paired)
+                                pAnalytic = 0.5;
+                            uint candCount = paired ? 2u : 8u;
                             for (uint ci = 0u; ci < candCount; ++ci)
                             {
                                 uint candKey = kInvalidLightKey;
                                 vec2 candUv = vec2(0.5);
                                 float candSourcePdf = 1.0;
-                                if (Rand01(seed) < pAnalytic && lCount > 0u)
+                                if (paired ? ci == 0u : (Rand01(seed) < pAnalytic && lCount > 0u))
                                 {
                                     uint li = min(uint(Rand01(seed) * float(lCount)), lCount - 1u);
                                     uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
@@ -951,7 +954,7 @@ void main()
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
                         GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.Meta.z = 1.0;
+                        retained.Meta.z += 1.0;
                         outReservoir = retained;
                         if (useRestirGi)
                             outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];

@@ -2973,7 +2973,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     if (runDenoise)
     {
         const bool fullNetwork = neuralDenoise && DeclareRayDenoiser(frame, viewId, traceW, traceH, accumRG, guideRG, pongRG);
-        const uint32_t passCount = fullNetwork ? 1u : static_cast<uint32_t>(
+        // Native motion already has a second, guided reconstruction in MetalFX.
+        // Keep the unit-stride pass for reflections and skip the coarse wavelets.
+        const bool singlePass = fullNetwork || (nativeMotion && useMetalFXDenoised);
+        const uint32_t passCount = singlePass ? 1u : static_cast<uint32_t>(
             std::clamp(settings.DenoiseIterations, Components::PathTracingEffect::kDenoiseIterationsMin,
                        static_cast<int32>(kMaxDenoisePasses)));
         const float denoiseStrength =
