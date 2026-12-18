@@ -21,12 +21,16 @@ class SceneSubsetCookTests(unittest.TestCase):
         self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
         self.output = self.root/'derived'
         self.selection = self.root/'roots.json'
+        self.camera = self.root/'camera.json'
 
-    def run_tool(self, roots=None, success=True, output=None):
+    def run_tool(self, roots=None, success=True, output=None, framing=None):
         command = [TOOL, '--scene', str(self.scene), '--output', str(output or self.output)]
         if roots is not None:
             self.selection.write_text(json.dumps(roots))
             command += ['--selection', str(self.selection)]
+        if framing is not None:
+            self.camera.write_text(json.dumps(framing))
+            command += ['--framing', str(self.camera)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         self.assertEqual(hashlib.sha256(self.scene.read_bytes()).hexdigest(), self.identity)
@@ -39,6 +43,70 @@ class SceneSubsetCookTests(unittest.TestCase):
         self.assertEqual(catalog['entities'][0]['dependency_ids'], ['root', 'sun'])
         self.assertFalse(catalog['semantic_dependencies_inferred'])
         self.assertFalse((self.output/'scene.scene').exists())
+
+    def test_binary_snapshot_preserves_source_and_refuses_subset_options(self):
+        command = [TOOL, '--scene', str(self.scene), '--binary-snapshot']
+        result = subprocess.run(command + ['--output', str(self.output)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        snapshot = self.scene.with_suffix('.scene.snapshot')
+        self.assertFalse(snapshot.exists())
+        self.assertFalse(self.output.exists())
+
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(snapshot.read_bytes()[:4], b'LSCN')
+        self.assertEqual(hashlib.sha256(self.scene.read_bytes()).hexdigest(), self.identity)
+
+    def test_headless_framing_projects_cubes_and_explicit_world_bounds(self):
+        self.scene.write_text(
+            '[scene name="Framing" version=1]\n'
+            '[entity id="front"]\nMeshRenderer.meshPrimitive=Cube\n'
+            'Transform.position=(1000000000, 0, 3)\nTransform.scale=(3, 3, 1)\n'
+            'Transform.rotation=(0, 0, 0, 1)\n'
+            '[entity id="behind"]\nMeshRenderer.meshPrimitive=Sphere\n'
+            '[entity id="child" parent="front"]\nMeshRenderer.meshPrimitive=Cube\n'
+            '[entity id="hidden"]\nMeshRenderer.meshPrimitive=Cube\nMeshRenderer.enabled=false\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        self.run_tool(framing={
+            'eye': [1000000000, 0, 0],
+            'target': [1000000000, 0, 1],
+            'bounds': {'behind': {'min': [999999999.5, -0.5, 5], 'max': [1000000000.5, 0.5, 6]}},
+        })
+        report = json.loads((self.output/'framing.json').read_text())
+        self.assertEqual((report['width'], report['height']), (64, 36))
+        self.assertEqual([item['entityId'] for item in report['coverage']], ['front', 'behind'])
+        front, behind = report['coverage']
+        self.assertEqual(front['source'], 'primitiveCube')
+        self.assertGreater(front['visible'], 0)
+        self.assertEqual(behind['source'], 'explicitBounds')
+        self.assertGreater(behind['projected'], 0)
+        self.assertEqual(behind['visible'], 0)
+        self.assertEqual(report['skipped'], [
+            {'entityId': 'child', 'reason': 'parentedTransformNeedsExplicitBounds'},
+            {'entityId': 'hidden', 'reason': 'meshHidden'},
+        ])
+        header = b'P6\n64 36\n255\n'
+        image = (self.output/'framing.ppm').read_bytes()
+        self.assertTrue(image.startswith(header))
+        pixels = image[len(header):]
+        self.assertEqual(len(pixels), 64*36*3)
+        color = bytes(front['rgb'])
+        self.assertEqual(sum(pixels[i:i+3] == color for i in range(0, len(pixels), 3)), front['visible'])
+        self.assertNotIn('properties', json.loads((self.output/'catalog.json').read_text())['entities'][0])
+        self.assertTrue((self.output/'complete.json').exists())
+
+    def test_invalid_framing_leaves_no_output(self):
+        camera = {'eye': [0, 0, 0], 'target': [0, 0, 1]}
+        for invalid in (
+            dict(camera, target=[0, 0, 0]),
+            dict(camera, near=5, far=1),
+            dict(camera, bounds={'absent': {'min': [0, 0, 0], 'max': [1, 1, 1]}}),
+            dict(camera, bounds={'root': {'min': [1, 0, 0], 'max': [0, 1, 1]}}),
+        ):
+            with self.subTest(camera=invalid):
+                self.run_tool(framing=invalid, success=False)
+                self.assertFalse(self.output.exists())
 
     def test_subset_closure_and_roundtrip(self):
         self.run_tool(['child'])

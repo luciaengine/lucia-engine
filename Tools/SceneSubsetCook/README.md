@@ -55,8 +55,8 @@ Limits and integration obligations:
 - The output is derived build data, not a replacement authored scene. Loading it
   does not by itself implement async presentation, resource readiness or transitions.
 
-Run `test_cli.py --tool /absolute/path/to/SceneSubsetCook` for nine headless
-CLI tests. SceneIO's `PreparedProjection_*` tests cover closure, references,
+Run `test_cli.py --tool /absolute/path/to/SceneSubsetCook` for the headless
+CLI suite. SceneIO's `PreparedProjection_*` tests cover closure, references,
 captured inputs, raw values, worker lifetime and staged publication.
 
 Pass `--properties` with catalog output to include parsed authored values on every
@@ -64,3 +64,58 @@ entity. Empty components are included. Tuple and array values are JSON arrays,
 and references retain a named kind such as `{ "entity": "id" }`. Light and camera
 defaults remain owned by the consumer's projection. Unread entity lines and
 nonfinite structured values are refused when exporting this catalog.
+
+
+## Binary startup scene snapshots
+
+Generate a snapshot beside the final scene file, after any cooking that edits the
+scene text.
+
+```sh
+SceneSubsetCook --scene /build/Assets/Scenes/Main.scene --binary-snapshot
+```
+
+This writes or replaces `Main.scene.snapshot`. Ship it beside `Main.scene` and set
+`"useStartupSceneBinarySnapshot": true` in the staged `game.config`. Native game
+code can set `SceneLoadRequest::UseBinarySnapshot` on a specific scene load.
+The Player logs when it uses a snapshot.
+
+Snapshots cover scenes without includes, prefab instances, subscenes or embeds.
+The Player still reads the source to verify its content, validates the decoded
+document, and resolves asset references. A missing, stale or invalid snapshot
+falls back to normal scene parsing.
+
+## Headless framing preview
+
+Pass a camera JSON file with catalog output to inspect framing from a proposed
+camera pose. This also works with `--selection` to frame a derived subset.
+
+```sh
+SceneSubsetCook --scene /project/Assets/Scenes/Main.scene \
+  --output /build/framing --framing /build/camera.json
+```
+
+The camera file gives world-space points in meters, a vertical field of view in
+degrees, and optional near and far clip distances in meters.
+
+```json
+{
+  "eye": [0, 2, -8],
+  "target": [0, 2, 0],
+  "verticalFovDegrees": 60,
+  "near": 0.1,
+  "far": 10000,
+  "bounds": {
+    "bridge": { "min": [-2, 0, -1], "max": [2, 3, 1] }
+  }
+}
+```
+
+The tool projects enabled root primitive cubes with position, quaternion rotation
+and scale. An optional `bounds` entry supplies a positive-size world-space box
+for an exact catalog entity ID and overrides automatic proxy selection.
+`framing.json` reports projected and visible sample counts, the image color for
+each proxy, and the reason each other entity was skipped. `framing.ppm` is a
+64 × 36 image of the closest proxy per pixel. It represents box coverage and
+occlusion. Mesh detail, materials, lights, and cameras' render layers are outside
+this preview. Framing supports up to 8192 proxies per catalog.

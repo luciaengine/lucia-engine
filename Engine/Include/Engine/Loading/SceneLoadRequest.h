@@ -44,5 +44,7 @@ struct SceneLoadRequest
     /// ready. Then the world draws unseen until Revealed. The load is ready after kReadyFramesAfterResume ready frames,
     /// or with one Error at kMaxSecondsToReadyAfterResume. The caller keeps no cover of its own to hide the world.
     bool PauseWorldDrawing = false;
+    /// Allow a generated binary parse snapshot bound to the current source text.
+    bool UseBinarySnapshot = false;
 };
 } // namespace GameEngine
