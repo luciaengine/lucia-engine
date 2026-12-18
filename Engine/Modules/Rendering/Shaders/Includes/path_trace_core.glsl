@@ -267,14 +267,14 @@ void GE_PTApplyVirtualMaterial(uint row, vec2 uv0, bool hasTangentFrame,
     }
 }
 
-vec3 PtApplyHeightFog(vec3 sceneLin, vec3 rd, float hitDepth, vec2 uv)
+vec3 PtApplyHeightFog(vec3 sceneLin, vec3 rd, float hitDepth, vec2 uv, float coverage)
 {
     if (uCameraPosRel.w > 0.5 && HeightFogParams.intensity > 1e-5 && hitDepth > 0.0)
     {
         vec3 fogScat = vec3(0.0);
         float fogTrans = 1.0;
         GE_HeightFogSurface(uCameraPosRel.xyz, rd, hitDepth, uv, fogScat, fogTrans);
-        return max(vec3(0.0), sceneLin * fogTrans + fogScat);
+        return max(vec3(0.0), sceneLin * fogTrans + fogScat * coverage);
     }
     return sceneLin;
 }
@@ -2382,6 +2382,40 @@ void PtAccumulateCoverage(vec3 current, inout vec3 albedo, vec4 previous, vec3 p
     m1 = Luminance(mean);
     m2 = m1 * m1;
     gradient = -1.0;
+}
+
+// A jittered ray that misses a silhouette still contributes a sample. Track
+// background coverage below the mixed-surface marker (-1). Keep the last
+// foreground guide for fog and composite the current backdrop after lighting.
+void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
+                            inout vec3 diffuse, inout vec3 specular,
+                            inout vec3 diffMean, inout vec3 specMean,
+                            inout float diffCount, inout float specCount,
+                            inout float diffGrad, inout float specGrad)
+{
+    vec4 oldSurface = ge_ptPrevGuide[pixel * 3u];
+    vec4 oldDiff = ge_ptPrevAccum[pixel * 2u];
+    bool miss = depth <= 0.0;
+    bool wasSky = oldSurface.w <= 0.0;
+    diffCount = oldDiff.a + 1.0;
+    specCount = diffCount;
+    if (miss && wasSky)
+        return;
+
+    float oldWeight = wasSky ? 1.0 : max(0.0, -ge_ptPrevMoments[pixel * 2u].w - 1.0);
+    float alpha = 1.0 / diffCount;
+    float sky = mix(oldWeight, miss ? 1.0 : 0.0, alpha);
+    vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * ge_ptPrevGuide[pixel * 3u + 1u].rgb;
+    vec3 oldS = wasSky ? vec3(0.0) : ge_ptPrevAccum[pixel * 2u + 1u].rgb * ge_ptPrevGuide[pixel * 3u + 2u].rgb;
+    diffMean = mix(oldD, miss ? vec3(0.0) : diffMean * diffuse, alpha);
+    specMean = mix(oldS, miss ? vec3(0.0) : specMean * specular, alpha);
+    diffuse = specular = vec3(1.0);
+    diffGrad = specGrad = -1.0 - sky;
+    if (miss)
+    {
+        depth = oldSurface.w;
+        normal = oldSurface.xyz;
+    }
 }
 
 void PtAccumulateStaticLobe(

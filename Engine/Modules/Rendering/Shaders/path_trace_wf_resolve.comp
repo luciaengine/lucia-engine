@@ -379,7 +379,14 @@ void main()
     bool cbHadHistory = false;
 
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
-    if (inBounds && uFlags.x == 0u && uFlags.y != 0u && gDepth > 0.0)
+    bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
+    if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || ge_ptPrevMoments[pxIdx * 2u].w < -1.0))
+    {
+        PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
+                               outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
+    }
+    else if (history && gDepth > 0.0)
     {
         if (sameResStatic)
         {
@@ -817,8 +824,12 @@ void main()
         else
         {
             vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
-            sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv);
-            imageStore(uOutputHdr, p, vec4(sceneLin * GE_PreExposure(), 1.0));
+            float sky = max(0.0, -outDiffGrad - 1.0);
+            sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv, 1.0 - sky);
+            vec3 hdr = sceneLin * GE_PreExposure();
+            if (sky > 0.0)
+                hdr += sky * textureLod(uSourceHdr, curFullUv, 0.0).rgb;
+            imageStore(uOutputHdr, p, vec4(hdr, 1.0));
         }
     }
 }

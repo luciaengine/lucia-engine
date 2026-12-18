@@ -51427,10 +51427,26 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         ViewReadbackResult frame24{};
         ViewReadbackResult frame64{};
         ViewReadbackResult frame68{};
+        ViewReadbackResult silhouette32{};
+        ViewReadbackResult silhouette36{};
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 84 && executed < 68; ++iter)
+        for (int iter = 0; iter < 120 && executed < 104; ++iter)
         {
+            if (executed == 68)
+            {
+                // Step outside the box so its top edge alternates between a
+                // foreground hit and a bright background under subpixel jitter.
+                cam.view = Mathematics::MakeLookAtLH(
+                    Mathematics::Vector3(0.0f, 1.5f, -10.0f), Mathematics::Vector3(0.0f, 1.5f, 0.0f),
+                    Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                cam.viewRel = cam.view;
+                cam.viewProj = cam.viewProjRel = proj * cam.view;
+                cam.cameraPos.z = -10.0f;
+                cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+                ptService.ResetAccumulation();
+            }
             rs.Materials().BeginFrame();
             rs.Materials().FinalizeFrameBuffers();
             rs.GetGPUScene()->BeginFrame();
@@ -51456,7 +51472,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         RenderGraph::RGAttachmentOps sOps{};
                         sOps.Load = RenderGraph::RGLoadOp::Clear;
                         sOps.Store = RenderGraph::RGStoreOp::Store;
-                        sOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        const float sky = executed >= 68 ? 12.0f : 0.0f;
+                        sOps.Clear.Color = ColorLinear(sky, sky, sky, 1.0f);
                         p.AttachColor(0, srcHdr, sOps);
                     },
                     [](RenderGraph::RGContext&) {});
@@ -51510,6 +51527,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         frame64 = rb;
                     else if (executed == 68)
                         frame68 = rb;
+                    else if (executed == 100)
+                        silhouette32 = rb;
+                    else if (executed == 104)
+                        silhouette36 = rb;
                 }
             }
             else
@@ -51519,7 +51540,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 68);
+        ASSERT_EQ(executed, 104);
         ASSERT_EQ(frame64.width, 64u);
         ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
@@ -51539,6 +51560,22 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             }
             return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
         };
+
+        ASSERT_EQ(silhouette32.width, 64u);
+        ASSERT_EQ(silhouette36.width, 64u);
+        EXPECT_GT(pixelLum(silhouette36, 32u, 0u), 11.9f);
+        EXPECT_LT(pixelLum(silhouette36, 32u, 10u), 8.0f);
+        float skyEdgeChange = 0.0f;
+        for (uint32_t x = 8; x < 56; ++x)
+        {
+            for (uint32_t y = 5; y <= 8; ++y)
+            {
+                skyEdgeChange = std::max(skyEdgeChange, std::abs(pixelLum(silhouette32, x, y) -
+                                                                 pixelLum(silhouette36, x, y)));
+            }
+        }
+        // Four new samples at 36 spp can change a 12-unit silhouette by at most about 1.33.
+        EXPECT_LT(skyEdgeChange, 1.6f);
 
         auto roiStats = [&](uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1,
                             float& outMedian24, float& outP99_24, float& outMeanRelDelta, float& outMean24) {
