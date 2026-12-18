@@ -51565,7 +51565,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         float glassMed = 0.0f, glassP99 = 0.0f, glassRelDelta = 0.0f, glassMean = 0.0f;
         roiStats(27u, 37u, 36u, 46u, glassMed, glassP99, glassRelDelta, glassMean);
         EXPECT_GT(glassMean, 0.05f);
-        EXPECT_LT(glassRelDelta, 0.08f)
+        EXPECT_LT(glassRelDelta, 0.04f)
             << "glassRelDelta=" << glassRelDelta << " glassMean=" << glassMean;
     }
     device->Shutdown();

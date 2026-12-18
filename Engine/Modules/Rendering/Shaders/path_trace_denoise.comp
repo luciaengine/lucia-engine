@@ -303,14 +303,19 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
 
     if (isSpecular && cRough < 0.22)
     {
-        if (uFlags.x != 0u && cRough >= 0.05 && histLen < 12.0)
+        if (uFlags.x != 0u && (cRough < 0.12 || histLen < 12.0))
         {
+            // A sharp BSDF still sees noisy indirect light. Filter at unit stride
+            // only and narrow the range as the estimate converges.
+            float error = stdDev * inversesqrt(histLen);
+            float range = max(1e-4, uParams.x * min(0.5 * (cLum + 0.1), 3.0 * error + 0.02 * cLum));
+            int radius = uFlags.w != 0u ? 1 : 2;
             vec3 sumColor = cColor;
             float sumW = 1.0;
             float sumV = cVar;
-            for (int dy = -1; dy <= 1; ++dy)
+            for (int dy = -radius; dy <= radius; ++dy)
             {
-                for (int dx = -1; dx <= 1; ++dx)
+                for (int dx = -radius; dx <= radius; ++dx)
                 {
                     if (dx == 0 && dy == 0)
                         continue;
@@ -318,21 +323,25 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                     if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
-                    vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
-                    vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
-                    if (uParams.z > 0.5 && specHitT > 0.0 && cRough < 0.12 &&
-                        abs(ge_dnGuide[qIdx * 3u + 1u].w - specHitT) > max(0.05, 0.1 * specHitT))
+                    int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+                    vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
+                    vec4 qg2 = tiled ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
+                    float qHit = tiled ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
+                    if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > 0.25)
+                        continue;
+                    if (uParams.z > 0.5 && cRough < 0.12 && specHitMeta >= 0.0 &&
+                        abs(qHit - specHitT) > max(0.05, 0.1 * specHitT))
                         continue;
                     float nDot = dot(cN, qg0.xyz);
                     if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg2.w) > 0.12)
                         continue;
-                    vec4 qIn = ge_dnIn[qIdx * 2u + 1u];
-                    float qLum = Luminance(qIn.rgb);
+                    vec4 qIn = tiled ? tileColor[2 * tap + 1] : ge_dnIn[qIdx * 2u + 1u];
                     float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
                     float expectedDz = abs(float(dx)) * dZx + abs(float(dy)) * dZy + 0.01 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
-                    float wL = exp(-abs(cLum - qLum) / max(0.08, sigmaL * 0.75));
-                    float w = wN * wZ * wL * 0.65;
+                    vec3 delta = (cColor - qIn.rgb) / range;
+                    float wL = exp(-dot(delta, delta) / 6.0);
+                    float w = wN * wZ * wL * exp(-0.3 * float(dx * dx + dy * dy));
                     sumColor += qIn.rgb * w;
                     sumV += qIn.a * w * w;
                     sumW += w;
@@ -392,9 +401,11 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
     float sumWeight = wCenter;
     float sumVar = cVar * wCenter * wCenter;
 
-    for (int dy = -2; dy <= 2; ++dy)
+    // Keep each wavelet scale during motion with a smaller spatial footprint.
+    int radius = uFlags.w != 0u ? 1 : 2;
+    for (int dy = -radius; dy <= radius; ++dy)
     {
-        for (int dx = -2; dx <= 2; ++dx)
+        for (int dx = -radius; dx <= radius; ++dx)
         {
             if (dx == 0 && dy == 0)
                 continue;
