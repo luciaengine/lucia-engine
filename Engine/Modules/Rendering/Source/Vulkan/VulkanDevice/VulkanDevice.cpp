@@ -2703,6 +2703,8 @@ bool VulkanDevice::CreateLogicalDevice()
         }
     }
 
+    // SPIR-V 1.6 compute stages can encode their workgroup size with LocalSizeId.
+    enabled13.maintenance4 = supported13.maintenance4;
     enabled13.synchronization2 = supported13.synchronization2;
     enabled13.dynamicRendering = supported13.dynamicRendering;
     // We compile shaders to SPIR-V 1.6, where glslang lowers `discard` to
