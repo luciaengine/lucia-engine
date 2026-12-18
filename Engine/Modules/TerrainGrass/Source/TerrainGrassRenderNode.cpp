@@ -5,6 +5,7 @@
 #include "TerrainGrass/TerrainGrassPlacementStats.h"
 #include "TerrainGrass/TerrainGrassRenderFeature.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
 #include "Core/Time.h"
@@ -184,21 +185,27 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     // readback below still happen — an elided frame's grass is drawn from retained buffers and the
     // instrument keeps reporting the numbers that describe them, rather than going dark.
     const auto* pages = rs.GetFeature<TerrainECS::TerrainPageFeature>();
-    if (!grass.ShouldSkipPlacement(*terrainFeature, pages, viewId, frameIndex))
+    // Only the dedicated farthest-depth pyramid is conservative at windows and MSAA edges.
+    const auto occlusion = rs.GetProfile().IsCompat() ? RenderGraph::RGTexture{} :
+        d.ResolveTexture(Engine::Renderer::Pipeline::Names::View::ForestOcclusionHZB);
+    const auto phase = occlusion.IsValid() ? Rendering::PassPhase::kDefault : Rendering::PassPhase::kEarlySetup;
+    if (!grass.ShouldSkipPlacement(*terrainFeature, pages, viewId, frameIndex, occlusion.IsValid()))
     {
         const RenderGraph::RGPass placePass = d.Frame.AddPass(
-            d.PassName("Place").c_str(), Rendering::PassPhase::kEarlySetup,
+            d.PassName("Place").c_str(), phase,
             [&](RenderGraph::RGPassBuilder& p)
             {
+                if (occlusion.IsValid())
+                    p.Read(occlusion, RenderGraph::RGTextureRead::SampledCompute);
                 TerrainGrassRenderFeature::DeclarePlacementReads(d.Frame, p, *terrainFeature, pages);
                 p.Write(instancesRG, RenderGraph::RGBufferWrite::Storage);
                 p.Write(argsRG, RenderGraph::RGBufferWrite::Storage);
                 p.Write(countRG, RenderGraph::RGBufferWrite::Storage);
             },
             [grassPtr = &grass, rsPtr = &rs, terrainFeature, viewId,
-             frameIndex](RenderGraph::RGContext& ctx)
+             frameIndex, occlusion](RenderGraph::RGContext& ctx)
             {
-                grassPtr->DispatchPlacementForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex);
+                grassPtr->DispatchPlacementForView(ctx, *rsPtr, *terrainFeature, viewId, frameIndex, occlusion);
             });
         if (uploadPass != RenderGraph::kInvalidId)
             d.Frame.AddOrderingEdge(RenderGraph::RGPass{uploadPass}, placePass);
@@ -232,7 +239,7 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
             rainIntensity = Math::Clamp01(pp.LensRainIntensity);
     }
     const RenderGraph::RGPass windPass = d.Frame.AddPass(
-        d.PassName("Wind").c_str(), Rendering::PassPhase::kEarlySetup,
+        d.PassName("Wind").c_str(), phase,
         [&](RenderGraph::RGPassBuilder& p)
         {
             p.Read(instancesRG, RenderGraph::RGBufferRead::Storage);

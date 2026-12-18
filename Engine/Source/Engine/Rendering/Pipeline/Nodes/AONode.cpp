@@ -404,16 +404,11 @@ void AONode::DeclareForView(ViewDeclare& d)
                 view.ChainValid = true;
                 if (commitsHistory) view.Committed = view.Pending; });
     };
-    addPass(Prepare, "GTAOPrepare", {{"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::StorageWrite}, {"uDepthOut", depthMips, Access::StorageWrite, 0}}, w, h);
+    addPass(Prepare, "GTAOPrepare", {{"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::StorageWrite}, {"uDepthOut", depthMips, Access::StorageWrite, 0}}, aoW, aoH);
     static_assert(GetGtaoQualitySettings(GtaoQuality::Medium).MaxDepthMip <= std::size(kDepthMipPassNames) &&
                       GetGtaoQualitySettings(GtaoQuality::High).MaxDepthMip <= std::size(kDepthMipPassNames) &&
                       GetGtaoQualitySettings(GtaoQuality::Ultra).MaxDepthMip <= std::size(kDepthMipPassNames),
                   "one pass name literal per producible depth mip");
-    for (uint32_t mip = 1; mip < levels; ++mip)
-        addPass(DepthMip, kDepthMipPassNames[mip - 1],
-                {{"uDepthIn", depthMips, Access::StorageRead, mip - 1}, {"uDepthOut", depthMips, Access::StorageWrite, mip}},
-                std::max(1u, w >> mip), std::max(1u, h >> mip));
-
     const IDevice* devPtr = d.Services.GetDevice();
     const bool wantsRtao = SelectMode(settings, devPtr) == EffectiveAOMode::RayTraced && m_RtaoPipeline.IsValid();
     bool dispatchedRtao = false;
@@ -505,7 +500,15 @@ void AONode::DeclareForView(ViewDeclare& d)
         }
     }
     if (!dispatchedRtao)
+    {
+        // Only the screen-space sweep samples the filtered hierarchy. Wait for
+        // the TLAS decision so the fallback still gets every level.
+        for (uint32_t mip = 1; mip < levels; ++mip)
+            addPass(DepthMip, kDepthMipPassNames[mip - 1],
+                    {{"uDepthIn", depthMips, Access::StorageRead, mip - 1}, {"uDepthOut", depthMips, Access::StorageWrite, mip}},
+                    std::max(1u, w >> mip), std::max(1u, h >> mip));
         addPass(Sweep, "GTAO", {{"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::Sampled}, {"uDepthMips", depthMips, Access::Sampled}, {"uAO", rawAO, Access::StorageWrite}}, aoW, aoH);
+    }
     addPass(Blur, "GTAOBlur", {{"uAOIn", rawAO, Access::Sampled}, {"uDepth", depth, Access::Sampled}, {"uGuide", guide, Access::Sampled}, {"uAOOut", denoised, Access::StorageWrite}}, aoW, aoH);
     if (m_Temporal)
     {

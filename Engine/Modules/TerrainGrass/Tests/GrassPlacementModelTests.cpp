@@ -2027,6 +2027,15 @@ TEST(GrassClumpModel, TheTerrainNormalLaneIsExactlyVerticalOnFlatGround)
     EXPECT_TRUE(std::isnormal(GrassPackedCustomAsFloat(GrassPackTerrainNormalBits(1.0f, 1.0f))));
 }
 
+TEST(GrassPlacementDispatch, EmissionUsesOnlyTheNonemptyCellsReservedByThePlan)
+{
+    const auto plan = StripWhitespace(ReadShaderSource("terrain_grass_plan.comp"));
+    const auto place = StripWhitespace(ReadShaderSource("terrain_grass_place.comp"));
+    EXPECT_NE(plan.find("Args.PlaceGroupCountX=sPlacedCells;"), std::string::npos);
+    EXPECT_NE(plan.find("CellPlan.ActiveCells[activeOffset++]=cell;"), std::string::npos);
+    EXPECT_NE(place.find("CellPlan.ActiveCells[gl_WorkGroupID.x]"), std::string::npos);
+}
+
 // The wind dispatch covers exactly the slots of the two draw ranges, each once: LOD 0 fills the pool up from
 // slot 0 and LOD 1 down from the top (terrain_grass_plan.comp). An empty view dispatches no workgroup.
 TEST(GrassWindDispatch, TheWindRunsOncePerSlotOfTheTwoDrawRangesAndOnNoOtherSlot)

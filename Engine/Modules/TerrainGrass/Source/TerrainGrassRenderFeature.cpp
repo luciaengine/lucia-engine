@@ -128,6 +128,7 @@ constexpr uint32 kGrassSurfaceParamsBinding = 4u;
 constexpr uint32 kGrassPageTableBinding = 5u;
 constexpr uint32 kGrassMaterialTableBinding = 20u;
 constexpr uint32 kGrassPageCacheBinding = 21u;
+constexpr uint32 kGrassOcclusionBinding = 26u;
 constexpr uint32 kGrassSurfacePlaneBinding0 = 22u;
 constexpr std::array<const char*, 4> kGrassSurfacePlaneNames = {"cbt_SurfaceSplat", "cbt_SurfaceNormal",
                                                                 "cbt_SurfaceGrass", "cbt_SurfaceColor"};
@@ -154,6 +155,8 @@ Rendering::DescriptorSetLayoutDesc MakeGrassPlaceDescriptorSetLayout(bool namedM
     };
     if (!namedMaps)
     {
+        layout.bindings.push_back({kGrassOcclusionBinding, Rendering::DescriptorType::CombinedImageSampler, 1,
+                                   Rendering::kShaderStageCompute, "grassOcclusionHZB"});
         layout.bindings.push_back({kGrassSurfaceParamsBinding, Rendering::DescriptorType::UniformBuffer, 1,
                                    Rendering::kShaderStageCompute, "GrassSurfaceParamsBuffer"});
         layout.bindings.push_back({kGrassPageTableBinding, Rendering::DescriptorType::StorageBuffer, 1,
@@ -1504,7 +1507,7 @@ bool TerrainGrassRenderFeature::ResolvePlaceParams(
 
 bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFeature& terrainFeature,
                                                     const TerrainECS::TerrainPageFeature* pages,
-                                                    Rendering::ViewId viewId, uint32 frameIndex)
+                                                    Rendering::ViewId viewId, uint32 frameIndex, bool usesOcclusion)
 {
     // Kill switches, read once (the house latch idiom the cull/scatter/cluster/SDSM families use):
     // GE_IDLE_ELISION=0 masters everything off, GE_IDLE_ELISION_GRASS=0 disables this family alone.
@@ -1524,6 +1527,9 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
         return false;
     PlacementBuffers& buffers = scratch->Frames[frameIndex];
 
+    // A moving occluder can expose grass even at a stationary camera. Also
+    // invalidate this slot when a later frame has no pyramid.
+    buffers.Place.UseOcclusion = usesOcclusion ? 1u : 0u;
     GrassPlacementElisionInputs inputs;
     inputs.PlaceParams = std::span<const uint8>(reinterpret_cast<const uint8*>(&buffers.Place),
                                                 sizeof(buffers.Place));
@@ -1575,6 +1581,11 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
     const Rendering::RecomputeElisionGate::Decision decision =
         buffers.Gate.Evaluate(buffers.VisitStamp, blob, kAllowElision, 1u);
 
+    // Reclassify against current depth even on a match. Only a recorded placement in
+    // this frame slot can supply reusable instances. A dropped pass invalidates it.
+    buffers.Place.CompareVisibility = usesOcclusion && decision.Skip && buffers.OccludedPlacementRecorded ? 1u : 0u;
+    buffers.OccludedPlacementRecorded = false;
+
     if (buffers.Gate.ShouldReportWindow(600) && Rendering::IdleElisionLoggingEnabled())
     {
         const Rendering::RecomputeElisionGate::Stats& st = buffers.Gate.GetStats();
@@ -1592,7 +1603,7 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
     if (Rendering::IdleElisionLoggingEnabled() && decision.Skip != buffers.GateLogState)
     {
         if (decision.Skip)
-            Logger::Log::Info("[IdleElision] Grass engaged: view {} slot {} elided (inputs settled "
+            Logger::Log::Info("[IdleElision] Grass engaged: view {} slot {} eligible for reuse (inputs settled "
                               "{} frames)",
                               static_cast<uint32>(viewId), frameIndex,
                               buffers.Gate.ConsecutiveMatches());
@@ -1602,7 +1613,7 @@ bool TerrainGrassRenderFeature::ShouldSkipPlacement(TerrainECS::TerrainRenderFea
                               Rendering::ElisionDisengageReason(decision.Cause, decision.Skip));
         buffers.GateLogState = decision.Skip;
     }
-    return decision.Skip;
+    return decision.Skip && !usesOcclusion;
 }
 
 void TerrainGrassRenderFeature::DispatchPlacementForView(
@@ -1610,9 +1621,10 @@ void TerrainGrassRenderFeature::DispatchPlacementForView(
     Engine::Renderer::RenderServices& rs,
     TerrainECS::TerrainRenderFeature& terrainFeature,
     Rendering::ViewId viewId,
-    uint32 frameIndex)
+    uint32 frameIndex, Rendering::RenderGraph::RGTexture occlusion)
 {
-    DispatchPlacementBody(ctx.Cmd, ctx.GetDevice(), rs, terrainFeature, viewId, frameIndex);
+    DispatchPlacementBody(ctx.Cmd, ctx.GetDevice(), rs, terrainFeature, viewId, frameIndex,
+                          occlusion.IsValid() ? ctx.GetTexture(occlusion) : Rendering::TextureHandle{});
 }
 
 bool TerrainGrassRenderFeature::BladeWindNeedsZero(Rendering::ViewId viewId, uint32 frameIndex) const
@@ -1714,7 +1726,7 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
     Engine::Renderer::RenderServices& rs,
     TerrainECS::TerrainRenderFeature& terrainFeature,
     Rendering::ViewId viewId,
-    uint32 frameIndex)
+    uint32 frameIndex, Rendering::TextureHandle occlusion)
 {
     // GE_TERRAIN_GRASS_DEBUG: trace where the placement dispatch stops. Each logs once.
     static const bool kDbg = std::getenv("GE_TERRAIN_GRASS_DEBUG") != nullptr;
@@ -1820,7 +1832,19 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
     // copy on the transfer queue is not ordered against this frame's graphics-queue compute.
     // Resolved at declaration (EnsurePlacementBuffersForViewRG), because the elision gate
     // compares these exact bytes before deciding whether this pass runs at all.
-    const GrassPlaceParamsGPU& place = buffers->Place;
+    GrassPlaceParamsGPU place = buffers->Place;
+    if (place.UseOcclusion)
+    {
+        const auto* view = rs.Views().FindViewDesc(viewId);
+        const auto* camera = view ? rs.Views().FindCameraData(view->cameraId) : nullptr;
+        if (occlusion.IsValid() && camera)
+            place.ViewProjectionRel = camera->viewProjRel;
+        else
+        {
+            place.UseOcclusion = 0;
+            place.CompareVisibility = 0;
+        }
+    }
     m_Device->UpdateBuffer(buffers->PlaceParamsUBO, 0, sizeof(place), &place);
 
     // The draw's copy of the same fit scale, written from the same plan in the same place, so the
@@ -1869,6 +1893,9 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
                                            bound.TableBytes);
         const Rendering::TextureHandle white = rs.Textures().GetDefaultWhiteTexture();
         const Rendering::SamplerHandle clamp = rs.Textures().GetSampler(Rendering::SamplerPreset::LinearClamp);
+        device->UpdateCombinedImageSamplerBinding(ds, kGrassOcclusionBinding,
+                                                  place.UseOcclusion ? occlusion : white,
+                                                  rs.Textures().GetSampler(Rendering::SamplerPreset::PointClamp));
         device->UpdateCombinedImageSamplerBinding(ds, kGrassPageCacheBinding,
                                                   bound.HeightCache.IsValid() ? bound.HeightCache : white, clamp);
         for (uint32 plane = 0; plane < bound.Planes.size(); ++plane)
@@ -1935,21 +1962,26 @@ void TerrainGrassRenderFeature::DispatchPlacementBody(
     if (bindlessSet.IsValid())
         cmd->BindDescriptorSet(1, bindlessSet, m_PlanPipeline);
     cmd->Dispatch(1, 1, 1);
-    // The emit reads every cell range the plan just wrote, and adds to the counter it just zeroed.
+    // The plan writes both the active cell list and its indirect command.
     cmd->Barrier(Rendering::ResourceBarrier::CreateMemoryBarrier(
         static_cast<uint64>(Rendering::PipelineStageMask::ComputeShader),
-        static_cast<uint64>(Rendering::PipelineStageMask::ComputeShader),
+        static_cast<uint64>(Rendering::PipelineStageMask::ComputeShader)
+            | static_cast<uint64>(Rendering::PipelineStageMask::DrawIndirect),
         static_cast<uint64>(Rendering::ResourceAccessMask::ShaderWrite),
         static_cast<uint64>(Rendering::ResourceAccessMask::ShaderRead)
-            | static_cast<uint64>(Rendering::ResourceAccessMask::ShaderWrite)));
-    // One workgroup per cell of the window: a cell the plan did not admit reads its own plan entry
-    // and returns, which is what a frustum-culled cell already cost before.
+            | static_cast<uint64>(Rendering::ResourceAccessMask::ShaderWrite)
+            | static_cast<uint64>(Rendering::ResourceAccessMask::IndirectCommandRead)));
     cmd->SetPipeline(m_ComputePipeline);
     cmd->BindDescriptorSet(0, ds, m_ComputePipeline);
     if (bindlessSet.IsValid())
         cmd->BindDescriptorSet(1, bindlessSet, m_ComputePipeline);
-    cmd->Dispatch(plan.CellCount, 1, 1);
+    // WebGPU cannot use the same buffer as writable storage and indirect input in one dispatch.
+    if (compat)
+        cmd->Dispatch(plan.CellCount, 1, 1);
+    else
+        cmd->DispatchIndirect(buffers->IndirectArgs, offsetof(GrassIndirectBlockGPU, PlaceGroupCountX));
     cmd->Barrier(MakeGrassPlaceReadyBarrier());
+    buffers->OccludedPlacementRecorded = place.UseOcclusion != 0u;
 }
 
 void TerrainGrassRenderFeature::DeclarePlacementReads(Rendering::RenderGraph::RGFrame& frame,

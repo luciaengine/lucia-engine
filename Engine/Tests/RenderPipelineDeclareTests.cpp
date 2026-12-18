@@ -16382,6 +16382,92 @@ bool GrassSlotIsDrawn(const TerrainGrass::GrassIndirectBlockGPU& args, uint32 sl
 }
 } // namespace
 
+// A one-texel farthest-depth pyramid. A reverse-Z clear sample (an opening)
+// must immediately restore a cell suppressed by a fully covered view.
+TEST(RenderPipelineDeclareTests, GrassRechecksOccludersAtAStationaryCamera)
+{
+    TerrainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        class DepthProbe final : public IRenderPipelineNode
+        {
+          public:
+            explicit DepthProbe(float& depth) : m_Depth(depth) {}
+            const char* GetTypeName() const override { return "GrassDepthProbe"; }
+            bool Initialize(std::string, std::string, std::string*) override { return true; }
+            void DeclareForView(ViewDeclare& d) override
+            {
+                auto desc = ColorTargetDesc();
+                desc.width = desc.height = 1;
+                desc.format = static_cast<uint32>(TextureFormat::R32_FLOAT);
+                const auto pyramid = d.Frame.CreateTexture("GrassDepth", desc);
+                d.Frame.AddPass("GrassDepth", 0,
+                    [&](RenderGraph::RGPassBuilder& pass)
+                    {
+                        pass.AttachColor(0, pyramid, {.Load = RenderGraph::RGLoadOp::Clear,
+                            .Clear = {.Color = ColorLinear(m_Depth, 0, 0, 0)}});
+                    }, [](RenderGraph::RGContext&) {});
+                d.PublishTexture("View.ForestOcclusionHZB", pyramid);
+            }
+
+          private:
+            float& m_Depth;
+        };
+        auto& terrain = f.Rs->EnsureFeature<TerrainECS::TerrainRenderFeature>();
+        ASSERT_TRUE(terrain.Initialize(f.Device));
+        LookDownAtFlatGrassCentre(f);
+        const ViewId v = f.AddView("GrassDepthView", 1u);
+        float depth = 0.0f;
+        ASSERT_TRUE(f.Registry.Register("GrassDepthProbe", [&] { return std::make_unique<DepthProbe>(depth); }, true));
+        ASSERT_TRUE(f.Registry.Register(
+            "TerrainGrass", [] { return std::make_unique<TerrainGrass::TerrainGrassRenderNode>(); }, true));
+        ASSERT_TRUE(f.Registry.Register("WorldRender", [] { return std::make_unique<Nodes::WorldRenderNode>(); }, true));
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        auto bp = GrassAndWorldBlueprint("GrassDepthTest");
+        auto probe = bp.passes.front();
+        probe.id = probe.type = "GrassDepthProbe";
+        probe.passJson = R"({"id":"GrassDepthProbe","type":"GrassDepthProbe"})";
+        bp.passes.insert(bp.passes.begin(), probe);
+        instance.SetBlueprint(bp);
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        uint32 openCount = 0;
+        for (uint32 i = 0; i < 13; ++i)
+        {
+            depth = i > 1 && i < 6 ? 1.0f : 0.0f;
+            UploadTerrainRow(terrain, FlatGrassParams(64.0f), GameEngine::Terrain::kDefaultTerrainMaterials,
+                             GameEngine::Terrain::kTerrainLayerRoleCount, i);
+            const auto color = DeclareGrassViewFrame(f, instance, frame, v, i);
+            const auto buffer = GrassWorldReadArgs(*f.Rs, frame, v);
+            TerrainGrass::GrassIndirectBlockGPU args{};
+            auto ticket = Rendering::RequestBufferReadbackRG(f.Device, frame, buffer, 0, sizeof(args), "GrassDepth.Args");
+            ExecuteGrassViewFrame(f, frame, color);
+            ASSERT_TRUE(CopyResolvedReadback(ticket, &args, sizeof(args)));
+            // The first world draw establishes the viewport height for density thinning.
+            if (i == 0)
+                continue;
+            if (i == 1)
+            {
+                openCount = args.AcceptedBlades;
+                EXPECT_GT(openCount, 0u);
+                if (!f.Rs->GetProfile().IsCompat())
+                    EXPECT_GT(args.PlaceGroupCountY, 1u) << "dense cells should split their slot ranges";
+            }
+            const bool hidden = depth > 0.0f && !f.Rs->GetProfile().IsCompat();
+            EXPECT_EQ(args.AcceptedBlades, hidden ? 0u : openCount) << i;
+            if (i == 12 && !f.Rs->GetProfile().IsCompat())
+            {
+                EXPECT_GT(args.CellsPlaced, 0u);
+                EXPECT_EQ(args.PlaceGroupCountX, 0u) << "unchanged visible cells should retain their blades";
+            }
+            else if (i <= 6)
+                EXPECT_EQ(args.CellsPlaced, args.PlaceGroupCountX);
+        }
+    }
+    f.Down();
+}
+
 // The wind follows the animation clock, so the grass resolves it every frame, also on a frame whose
 // placement the idle gate elides. The Wind pass reads the blades and the draw ranges that placement left
 // in the slot and writes the wind records, and the world draw reads the records as it reads the blades.
@@ -16468,6 +16554,10 @@ TEST(RenderPipelineDeclareTests, GrassResolvesTheWindEveryFrameAlsoWhenPlacement
                 EXPECT_EQ(args.WindGroupCountX, placedArgs.WindGroupCountX);
                 EXPECT_EQ(args.WindGroupCountY, 1u);
                 EXPECT_EQ(args.WindGroupCountZ, 1u);
+                EXPECT_GT(args.CellsPlaced, 0u);
+                EXPECT_EQ(args.PlaceGroupCountX, args.CellsPlaced);
+                EXPECT_EQ(args.PlaceGroupCountY, 1u);
+                EXPECT_EQ(args.PlaceGroupCountZ, 1u);
                 for (uint32 lod = 0; lod < TerrainGrass::kGrassLodCount; ++lod)
                 {
                     EXPECT_EQ(args.Draws[lod].InstanceCount, placedArgs.Draws[lod].InstanceCount) << "LOD " << lod;
