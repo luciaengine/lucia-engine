@@ -2035,8 +2035,10 @@ bool SampleNextBounceCoordWithDiffPdf(
         r0 *= r0;
         float Fr = r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
         vec3 refrDir = refract(rd, H, eta);
-        float uFr = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 5u) : Rand01(seed);
-        // Within [0, TransWeight), reserve the upper Fresnel fraction for
+        // The primary blue-noise dimensions share a temporal shift. Reusing the
+        // accepted interval gives reflection its full probability TransWeight * Fr.
+        float uFr = (bounce == 0u) ? uTrans / hs.TransWeight : Rand01(seed);
+        // At the smooth second hit, reserve the upper Fresnel fraction for
         // reflection. This groups reflection and opaque paths in one tail.
         if (smoothInterface)
             uFr = 1.0 - uTrans / hs.TransWeight;

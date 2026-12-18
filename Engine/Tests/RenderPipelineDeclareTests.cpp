@@ -44783,7 +44783,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             for (int k = 0; k < 4; ++k)
                 qv[k].Normal[2] = -1.0f;
             quad.Vertices = {qv[0], qv[1], qv[2], qv[3]};
-            quad.Indices = {0, 1, 2, 0, 2, 3};
+            // Face the camera so the ray enters glass from air.
+            quad.Indices = {0, 2, 1, 0, 3, 2};
             const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, quad, retainCpu);
             const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
             ASSERT_NE(entry, nullptr);
@@ -44844,12 +44845,12 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
 
         FramePools pools(device.get());
         uint64_t frameIndex = 0;
-        ViewReadbackResult img{};
+        ViewReadbackResult img{}, mixed{};
         std::vector<std::string> errors;
-        bool executed = false;
+        uint32_t executed = 0;
         {
             GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
-            for (int step = 0; step < 8 && !executed; ++step)
+            for (int step = 0; step < 9 && executed < 2u; ++step)
             {
                 RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
                 frame.BeginFrame(frameIndex++);
@@ -44896,7 +44897,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                     Engine::Renderer::ResolvedPathTracingSettings cfg{};
                     cfg.Enabled = true;
                     cfg.MaxBounces = 4;
-                    cfg.SamplesPerPixel = 4;
+                    cfg.SamplesPerPixel = executed == 0u ? 4u : 1u;
                     cfg.Accumulate = false;
                     cfg.Denoise = false;
 
@@ -44910,7 +44911,13 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                 {
                     OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                     device->WaitForIdle();
-                    executed = ticket->TryGet(img);
+                    if (ticket->TryGet(executed == 0u ? img : mixed))
+                        ++executed;
+                    if (executed == 1u)
+                    {
+                        glassMat->SetFloat(HashStringId("transmissionWeight"), 0.5f);
+                        glassMat->SetFloat(HashStringId("specularIor"), 2.5f);
+                    }
                 }
                 else
                 {
@@ -44920,7 +44927,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             Logger::Log::Flush();
         }
 
-        ASSERT_TRUE(executed);
+        ASSERT_EQ(executed, 2u);
         for (const auto& e : errors)
             EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
 
@@ -44940,6 +44947,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
         const auto glassPx = readPixel(img, 16u, 32u);
         EXPECT_GT(glassPx[1], 1.0f);
         EXPECT_GT(glassPx[2], 1.0f);
+
+        // Only transmitted paths see the emitter. At near-normal incidence the dielectric
+        // selects transmission with probability 0.5 * (1 - ((2.5 - 1) / (2.5 + 1))^2).
+        uint32_t transmitted = 0;
+        for (uint32_t y = 16u; y < 48u; ++y)
+            for (uint32_t x = 10u; x < 28u; ++x)
+                if (readPixel(mixed, x, y)[1] > 2.0f)
+                    ++transmitted;
+        EXPECT_NEAR(static_cast<float>(transmitted) / (18.0f * 32.0f), 20.0f / 49.0f, 0.03f);
 
         // Right pixel (48,32) hits the diffuse receiver illuminated solely by emissive triangle MIS (no punctual lights).
         const auto recvPx = readPixel(img, 48u, 32u);
