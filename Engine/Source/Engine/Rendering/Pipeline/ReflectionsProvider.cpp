@@ -66,7 +66,8 @@ void AttachWrittenSlices(const WrittenSlices& slices, RenderServices::WorldPassT
 bool ReflectionsProvider::UsesPathTracingAlbedo(ViewDeclare& d)
 {
     const auto& pt = d.Services.GetWorldPathTracingSettings(d.View.worldId);
-    if (!pt.Enabled || !pt.HybridGBufferPrimary || !pt.WavefrontSorting || !pt.Accumulate ||
+    if (!pt.Enabled || !pt.HybridGBufferPrimary || !pt.RasterAlbedoReuse ||
+        !pt.WavefrontSorting || !pt.Accumulate ||
         !pt.Denoise || pt.SamplesPerPixel != 1 || pt.CheckerboardTracing ||
         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsSSSRActive() ||
         ::GameEngine::Rendering::Passes::IsAnyNextGenGBufferConsumerActive())

@@ -10397,6 +10397,11 @@ TEST(RenderPipelineDeclareTests, PathTracingHybridPrimaryOwnsAlbedoOnlyWithoutSc
     pt.Enabled = true;
     rig.SetReflectionsActive(false);
     rig.DeclareFrame(device, 1, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    pt.RasterAlbedoReuse = true;
+    rig.DeclareFrame(device, 2, &pt);
     const auto albedo = rig.Tex("View.PathTracingAlbedo.Written");
     EXPECT_TRUE(albedo.IsValid());
     if (albedo.IsValid())
@@ -10406,14 +10411,14 @@ TEST(RenderPipelineDeclareTests, PathTracingHybridPrimaryOwnsAlbedoOnlyWithoutSc
     rig.ExecuteFrame(device);
 
     rig.SetReflectionsActive(true);
-    rig.DeclareFrame(device, 2, &pt);
+    rig.DeclareFrame(device, 3, &pt);
     EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
     EXPECT_TRUE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
     rig.ExecuteFrame(device);
 
     rig.SetReflectionsActive(false);
     pt.HybridGBufferPrimary = false;
-    rig.DeclareFrame(device, 3, &pt);
+    rig.DeclareFrame(device, 4, &pt);
     EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
     rig.Finish(device);
 }
@@ -41103,6 +41108,7 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         ptComp.RestirGi = false;
         ptComp.CheckerboardTracing = true;
         ptComp.HybridGBufferPrimary = false;
+        ptComp.RasterAlbedoReuse = true;
         ptComp.InternalResolutionScale = 0.72f;
         ptComp.TemporalUpscale = false;
         world.AddComponentImmediate(volEnt, ptComp);
@@ -41127,6 +41133,7 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         EXPECT_FALSE(extracted.PathTracing.RestirGi);
         EXPECT_TRUE(extracted.PathTracing.CheckerboardTracing);
         EXPECT_FALSE(extracted.PathTracing.HybridGBufferPrimary);
+        EXPECT_TRUE(extracted.PathTracing.RasterAlbedoReuse);
     }
     f.Down();
 }
