@@ -1966,7 +1966,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     // Keep the original light order for ReSTIR keys and random sample sequences.
     Mathematics::Vector3 ambient{};
     uint32_t nonAmbientCount = 0;
-    bool localLightsOnly = true;
+    bool canCompactLights = true;
     auto* packedLights = reinterpret_cast<PathTraceLightGPU*>(lightAlloc.Ptr);
     std::memset(lightAlloc.Ptr, 0, static_cast<size_t>(uploadLightSlots) * sizeof(PathTraceLightGPU));
     for (uint32_t i = 0; i < lightCount; ++i)
@@ -2008,7 +2008,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
         else
             ++nonAmbientCount;
-        localLightsOnly &= in.type == Components::LightType::Point || in.type == Components::LightType::Spot;
+        // Compaction can advance the sample sequence up front only for
+        // lights whose positions do not depend on the sampled UV.
+        canCompactLights &= in.type == Components::LightType::Point || in.type == Components::LightType::Spot ||
+                            in.type == Components::LightType::Directional || in.type == Components::LightType::Ambient;
 
         const float inner = std::clamp(in.innerAngle, 0.0f, 3.1415926f);
         const float outer = std::clamp(in.outerAngle, 0.0f, 3.1415926f);
@@ -2464,7 +2467,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
                    (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
-                   (localLightsOnly && lightCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u);
+                   (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;

@@ -45061,8 +45061,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
         (void)rs.GetGPUScene()->AddInstance(
             makeInst(rightMeshIdx, matteDiffMat->GetGpuSceneMaterialIndex()));
 
-        // Submit 6 local point lights + 1 directional light so Temporal ReSTIR DI activates (>= 3 lights).
-        for (int li = 0; li < 6; ++li)
+        // Exercise both temporal ReSTIR DI and compacted secondary light
+        // sampling with local lights and a directional fill.
+        for (int li = 0; li < 8; ++li)
         {
             ExtractedLight pt{};
             pt.type = Components::LightType::Point;

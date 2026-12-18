@@ -1668,9 +1668,9 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
 {
     // Different rays see different subsets of local lights. Compact each lane's
     // in-range lights in index order so a wave traces its first shadow rays together.
-    // Point and spot lights ignore UV, but consume the same two random draws as
-    // the general loop, including for rejected lights, to preserve later bounces.
-    bool compactLocal = (uFlags.z & 1024u) != 0u;
+    // Directional, point and spot lights ignore UV. Advance the random stream
+    // twice per non-ambient light, even when the candidate is rejected.
+    bool compactLights = (uFlags.z & 1024u) != 0u;
     // A single mask keeps up to 64 lights in the same scan even when adjacent
     // rays hit different halves of the list. Larger lists use successive masks.
     uint64_t candidates = 0ul;
@@ -1680,7 +1680,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
     {
         uint li;
         vec2 lUv = vec2(0.0);
-        if (compactLocal)
+        if (compactLights)
         {
             if (candidates == 0u)
             {
@@ -1688,12 +1688,21 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
                 uint end = min(base + 64u, uDims.w);
                 for (; next < end; ++next)
                 {
+                    vec4 direction = ge_ptLights[next].DirAndType;
+                    if (direction.w == 3.0)
+                        continue;
+                    seed = PcgHash(PcgHash(seed));
+                    if (direction.w == 0.0)
+                    {
+                        if (dot(hs.Surf.N, normalize(-direction.xyz)) > 0.0)
+                            candidates |= 1ul << (next - base);
+                        continue;
+                    }
                     vec4 light = ge_ptLights[next].PosAndRange;
                     vec3 delta = light.xyz - hs.HitPos;
                     float dist = length(delta);
                     if (dist >= 1e-4 && dist <= light.w && dot(hs.Surf.N, delta / dist) > 0.0)
                         candidates |= 1ul << (next - base);
-                    seed = PcgHash(PcgHash(seed));
                 }
                 if (candidates == 0u)
                     continue;
