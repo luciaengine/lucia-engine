@@ -42,10 +42,7 @@ vec4 GE_GltfSample(SurfaceInput sIn, GE_GltfUVFootprint footprint, uint slot)
                        vec2(dot(dy, st.xy), dot(dy, st2.xy)));
 }
 
-uint GE_GltfMapSlot(uint word, uint offset)
-{
-    return (word >> (offset * 4u)) & 15u;
-}
+#include "Includes/gltf_physical_map_slots.glsl"
 
 #ifdef GE_GLASS_SHADOW_COLOR
 float GE_GltfGlassTransmission(vec2 uv0, vec2 uv1, float weight)

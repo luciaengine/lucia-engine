@@ -467,6 +467,30 @@ TEST(VirtualMaterialFullStackTests, PathTraceShadersReflectVirtualMaterialBindin
     }
 }
 
+TEST(VirtualMaterialFullStackTests, PathTraceHitVariantsRetainTheSharedMaterialResourceBindings)
+{
+    for (const char* name : {"path_trace.shaderpkg", "path_trace_wf_diffuse.shaderpkg",
+                            "path_trace_wf_glossy.shaderpkg", "path_trace_wf_delta.shaderpkg"})
+    {
+        SCOPED_TRACE(name);
+        const auto packagePath = TestPaths::StagedRoot() / "Shaders" / name;
+        ShaderPackage package;
+        std::string error;
+        ASSERT_TRUE(LoadShaderPkg(packagePath.string(), ShaderSourceKind::SpirV, package, &error)) << error;
+        ASSERT_TRUE(package.stageBytes.contains("cs"));
+        EXPECT_FALSE(package.stageBytes.at("cs").empty());
+        const auto* materials = FindSet0Binding(package.meta, 3u);
+        const auto* geometry = FindSet0Binding(package.meta, 4u);
+        const auto* flags = FindSet0Binding(package.meta, 19u);
+        ASSERT_NE(materials, nullptr);
+        ASSERT_NE(geometry, nullptr);
+        ASSERT_NE(flags, nullptr);
+        EXPECT_EQ(materials->Name, "PTMaterialBuffer");
+        EXPECT_EQ(geometry->Name, "PTMeshGeometryBuffer");
+        EXPECT_EQ(flags->Name, "PTMaterialFlagsBuffer");
+    }
+}
+
 TEST(VirtualMaterialFullStackTests, ShaderGraphVirtualMaterialSampleNodeCompilesAndChecksStage)
 {
     const auto library = ShaderGraph::SgNodeReflector::BuildIndex({}, {});
