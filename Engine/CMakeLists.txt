@@ -4505,10 +4505,34 @@ endif()
 	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_wind_volumes.glsl
 	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
 	        VERBATIM)
+	    set(GRASS_INTERACTION_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/GrassInteractionVolumesExtracted.h")
+	    add_custom_command(OUTPUT "${GRASS_INTERACTION_TEST_HEADER}"
+	        COMMAND ${CMAKE_COMMAND}
+	            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            -DOUT=${GRASS_INTERACTION_TEST_HEADER}
+	            "-DBEGIN_MARKER=// GE_SHARED_GRASS_INTERACTION_VOLUMES_BEGIN"
+	            "-DEND_MARKER=// GE_SHARED_GRASS_INTERACTION_VOLUMES_END"
+	            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        VERBATIM)
+	    set(GRASS_INTERACTION_APPLY_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/GrassInteractionApplyExtracted.h")
+	    add_custom_command(OUTPUT "${GRASS_INTERACTION_APPLY_TEST_HEADER}"
+	        COMMAND ${CMAKE_COMMAND}
+	            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            -DOUT=${GRASS_INTERACTION_APPLY_TEST_HEADER}
+	            "-DBEGIN_MARKER=// GE_SHARED_GRASS_INTERACTION_APPLY_BEGIN"
+	            "-DEND_MARKER=// GE_SHARED_GRASS_INTERACTION_APPLY_END"
+	            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        VERBATIM)
 	    add_executable(GrassWindVolumeTests
 	        Modules/TerrainGrass/Tests/GrassWindVolumeTests.cpp
 	        Modules/TerrainGrass/Tests/GrassWindApplyTests.cpp
-	        "${GRASS_WIND_TEST_HEADER}" "${GRASS_WIND_APPLY_TEST_HEADER}")
+	        Modules/TerrainGrass/Tests/GrassInteractionTests.cpp
+	        "${GRASS_WIND_TEST_HEADER}" "${GRASS_WIND_APPLY_TEST_HEADER}"
+	        "${GRASS_INTERACTION_TEST_HEADER}" "${GRASS_INTERACTION_APPLY_TEST_HEADER}")
 	    target_link_libraries(GrassWindVolumeTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 	    target_include_directories(GrassWindVolumeTests PRIVATE
 	        Modules/CBTTerrain/Tests "${CMAKE_CURRENT_BINARY_DIR}/generated")

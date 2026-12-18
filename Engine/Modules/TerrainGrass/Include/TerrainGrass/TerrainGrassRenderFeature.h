@@ -140,6 +140,12 @@ public:
                              const TerrainECS::TerrainPageFeature* pages, Rendering::ViewId viewId,
                              uint32 frameIndex);
 
+    /// Declare the committed terrain page textures sampled by placement on the graphics queue.
+    static void DeclarePlacementReads(Rendering::RenderGraph::RGFrame& frame,
+                                      Rendering::RenderGraph::RGPassBuilder& pass,
+                                      const TerrainECS::TerrainRenderFeature& terrain,
+                                      const TerrainECS::TerrainPageFeature* pages);
+
     // Per-view instance ceiling. Placement is camera-relative, so this is a property of the VIEW,
     // not of how many terrains exist or how large they are: one budget buys one view's grass at
     // whatever density the author asked for, and over-subscription shortens range rather than
