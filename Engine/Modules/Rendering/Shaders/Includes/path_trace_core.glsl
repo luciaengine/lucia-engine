@@ -80,6 +80,8 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec4 uWaterPlane;         // x = waterY, y = roughness, z = ior, w = waterEnabled (>0.5)
     vec4 uWaterScatter;       // rgb = scatterTint, w = absorptionScale
     vec4 uWaterWaveParams;    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
+    vec3 uAmbient;
+    uint uNonAmbientCount;
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
@@ -949,6 +951,8 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     return PtOccludedByOutdoor(origin, dir, maxDist);
 }
 
+#include "path_trace_segments.glsl"
+
 vec3 EnvUvToDir(vec2 uv)
 {
     float phi = (uv.x - 0.5) * (2.0 * kPi);
@@ -1572,6 +1576,9 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     float cnDotV = max(1e-4, dot(coatN, hs.V));
     hs.FcV = FresnelSchlick(cnDotV, vec3(f0Coat)) * clearCoat;
     hs.CoatProb = (clearCoat > 1e-4) ? clamp(max(hs.FcV.r, max(hs.FcV.g, hs.FcV.b)), 0.05, 0.65) : 0.0;
+    // Reserve more paths for a sharp coat. The mixture PDFs and throughput use this same probability.
+    if (PtSegmentLighting() && clearCoat > 0.25 && coatRough < 0.05)
+        hs.CoatProb = max(hs.CoatProb, 0.25 * clearCoat);
     float baseSpecProb = clamp(mix(0.15, 0.9, max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b))), 0.1, 0.95);
     hs.SpecProb = (1.0 - hs.CoatProb) * baseSpecProb;
     hs.DiffProb = max(1e-3, 1.0 - hs.CoatProb - hs.SpecProb);
@@ -1625,13 +1632,49 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
 void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
                   inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
-    uint lCount = uDims.w;
-    for (uint li = 0u; li < lCount; ++li)
+    // Different rays see different subsets of local lights. Compact each lane's
+    // in-range lights in index order so a wave traces its first shadow rays together.
+    // Point and spot lights ignore UV, but consume the same two random draws as
+    // the general loop, including for rejected lights, to preserve later bounces.
+    bool compactLocal = (uFlags.z & 1024u) != 0u;
+    // A single mask keeps up to 64 lights in the same scan even when adjacent
+    // rays hit different halves of the list. Larger lists use successive masks.
+    uint64_t candidates = 0ul;
+    uint base = 0u;
+    uint next = 0u;
+    while (next < uDims.w || candidates != 0u)
     {
-        uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
-        if (ltype == 3u)
-            continue;
-        vec2 lUv = vec2(Rand01(seed), Rand01(seed));
+        uint li;
+        vec2 lUv = vec2(0.0);
+        if (compactLocal)
+        {
+            if (candidates == 0u)
+            {
+                base = next;
+                uint end = min(base + 64u, uDims.w);
+                for (; next < end; ++next)
+                {
+                    vec4 light = ge_ptLights[next].PosAndRange;
+                    vec3 delta = light.xyz - hs.HitPos;
+                    float dist = length(delta);
+                    if (dist >= 1e-4 && dist <= light.w && dot(hs.Surf.N, delta / dist) > 0.0)
+                        candidates |= 1ul << (next - base);
+                    seed = PcgHash(PcgHash(seed));
+                }
+                if (candidates == 0u)
+                    continue;
+            }
+            uint lo = uint(candidates);
+            li = base + (lo != 0u ? uint(findLSB(lo)) : 32u + uint(findLSB(uint(candidates >> 32u))));
+            candidates &= candidates - 1ul;
+        }
+        else
+        {
+            li = next++;
+            if (ge_ptLights[li].DirAndType.w == 3.0)
+                continue;
+            lUv = vec2(Rand01(seed), Rand01(seed));
+        }
         vec3 lDir, lDiff, lSpec;
         float lDist;
         float targetPdf = EvaluateLightSample(li, lUv, hs.HitPos, hs.Surf, hs.V, lDir, lDist, lDiff, lSpec);

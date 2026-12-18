@@ -210,6 +210,19 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## RayEngine
+
+The HDR benchmark and offline network runner in `Tools/Benchmarks/Rendering/path-tracing/` and the path tracer's
+water segment, reflected fog and sky reprojection math adapt ideas and formulas from
+[RayEngine](https://github.com/juggrnaute/rayengine/tree/7476e3333721c4bb4e0851bd291fdf3c0060ca99)
+(Copyright 2026 Tyler Ray and RayEngine contributors). The Lucia versions use render graph
+readbacks, NumPy inference and GLSL. See the [Apache License 2.0](Licenses/RayEngine/LICENSE.txt)
+and [upstream notice](Licenses/RayEngine/NOTICE.txt). The GPU runner adapts RayEngine's convolution and light encoding for Lucia's compute passes.
+The bundled [net8rq model](Engine/Modules/Rendering/Models/net8rq.rdnn) is the
+[unmodified RayDenoiser network](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn),
+trained by RayEngine from [Open Image Denoise weights](https://github.com/RenderKit/oidn-weights)
+(Copyright Intel Corporation, Apache License 2.0).
+
 ## JoltPhysics.js and Jolt Physics
 
 The standalone Three.js physics export can bundle [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (Copyright 2022–2024 Jorrit Rouwe, MIT) and [Jolt Physics](https://github.com/jrouwe/JoltPhysics) (Copyright 2021 Jorrit Rouwe, MIT). See [JOLT-LICENSE.txt](Tools/Web/StandaloneThree/JOLT-LICENSE.txt) for both notices.

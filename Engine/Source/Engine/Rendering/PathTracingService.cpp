@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "Assets/AssetManager.h"
@@ -27,6 +28,7 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h"
 #include "Logger/Logger.h"
+#include "Platform/Environment.h"
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Camera/CameraTypes.h"
@@ -79,8 +81,10 @@ struct alignas(16) TraceParamsUBO
     Mathematics::Vector4 WaterPlane{};         // x = waterY, y = roughness, z = ior, w = waterEnabled (>0.5)
     Mathematics::Vector4 WaterScatter{};       // rgb = scatterTint, w = absorptionScale
     Mathematics::Vector4 WaterWaveParams{};    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
+    Mathematics::Vector3 Ambient{};
+    uint32_t NonAmbientCount{};
 };
-static_assert(sizeof(TraceParamsUBO) == 432, "Must match PathTraceParams in path_trace_core.glsl");
+static_assert(sizeof(TraceParamsUBO) == 448, "Must match PathTraceParams in path_trace_core.glsl");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -542,6 +546,8 @@ PathTracingService::~PathTracingService()
             m_Device->DestroySampler(m_LinearSampler);
         if (m_PointSampler.IsValid())
             m_Device->DestroySampler(m_PointSampler);
+        if (m_NetworkWeights.IsValid())
+            m_Device->DestroyBuffer(m_NetworkWeights);
         if (m_EnvCdfBuf.IsValid())
             m_Device->DestroyBuffer(m_EnvCdfBuf);
         if (m_RadianceCacheBuf.IsValid())
@@ -640,6 +646,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_RetiredInstanceBuffers.clear();
     m_ViewBuffers.Clear(); // Old device already freed device resources
     m_TracePipeline = {};
+    m_NetworkPipeline = {};
+    m_NetworkMeta.reset();
+    m_NetworkWeights = {};
     m_DenoisePipeline = {};
     m_EnvCdfPipeline = {};
     m_CacheDecayPipeline = {};
@@ -995,6 +1004,9 @@ void PathTracingService::LoadShaders()
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
                 m_DenoiseSet0Layout);
+    if (const char* neural = std::getenv("GE_PT_NEURAL_DENOISE"); neural && std::strcmp(neural, "1") == 0)
+        loadCompute("Shaders/path_trace_rdnn.shaderpkg", "PathTracing.RayDenoiser", m_NetworkPipeline,
+                    m_NetworkMeta, m_NetworkSet0Layout);
     loadCompute("Shaders/path_trace_env_cdf.shaderpkg", "PathTracing.EnvCdf", m_EnvCdfPipeline, m_EnvCdfMeta,
                 m_EnvCdfSet0Layout);
     loadCompute("Shaders/path_trace_cache_decay.shaderpkg", "PathTracing.CacheDecay", m_CacheDecayPipeline,
@@ -1936,6 +1948,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     auto lightAlloc = frame.AllocUpload(static_cast<uint64_t>(uploadLightSlots) * sizeof(PathTraceLightGPU), 256u);
     if (!lightAlloc.Valid())
         return sourceHdr;
+    // Ambient irradiance and the analytic light count are identical at every hit.
+    // Keep the original light order for ReSTIR keys and random sample sequences.
+    Mathematics::Vector3 ambient{};
+    uint32_t nonAmbientCount = 0;
+    bool localLightsOnly = true;
     auto* packedLights = reinterpret_cast<PathTraceLightGPU*>(lightAlloc.Ptr);
     std::memset(lightAlloc.Ptr, 0, static_cast<size_t>(uploadLightSlots) * sizeof(PathTraceLightGPU));
     for (uint32_t i = 0; i < lightCount; ++i)
@@ -1969,6 +1986,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         dst.ColorAndFalloff[1] = in.color[1] * intensity;
         dst.ColorAndFalloff[2] = in.color[2] * intensity;
         dst.ColorAndFalloff[3] = static_cast<float>(static_cast<uint32_t>(in.falloff));
+
+        if (in.type == Components::LightType::Ambient)
+        {
+            for (size_t channel = 0; channel < 3; ++channel)
+                ambient[channel] += dst.ColorAndFalloff[channel];
+        }
+        else
+            ++nonAmbientCount;
+        localLightsOnly &= in.type == Components::LightType::Point || in.type == Components::LightType::Spot;
 
         const float inner = std::clamp(in.innerAngle, 0.0f, 3.1415926f);
         const float outer = std::clamp(in.outerAngle, 0.0f, 3.1415926f);
@@ -2380,17 +2406,25 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.Dims[1] = traceH;
     ubo.Dims[2] = m_LastInstanceCount;
     ubo.Dims[3] = lightCount;
+    ubo.Ambient = ambient;
+    ubo.NonAmbientCount = nonAmbientCount;
     ubo.TraceCfg[0] = maxBounces;
     ubo.TraceCfg[1] = spp;
     ubo.TraceCfg[2] = ++vb->FrameIndex;
     ubo.TraceCfg[3] = emissiveTriCount;
+    static const bool segmentLighting = Platform::EnvironmentSwitchEnabled("GE_PT_SEGMENT_LIGHTING", true);
+    static const bool neuralDenoise = [] {
+        const char* value = std::getenv("GE_PT_NEURAL_DENOISE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
-                   (hasNormalRoughness ? 256u : 0u);
+                   (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
+                   (localLightsOnly && lightCount >= 8u ? 1024u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
@@ -2400,8 +2434,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.PrevDims[1] = prevTraceH;
     ubo.PrevDims[2] = width;
     ubo.PrevDims[3] = height;
+    // The primary segment already integrated water extinction and scattering.
+    const bool applyAirFog = hasHeightFog && !(effectiveOutdoor.HasWater && eye.y < effectiveOutdoor.WaterY);
     ubo.CameraPosRel = Mathematics::Vector4(invViewRelM[3][0], invViewRelM[3][1], invViewRelM[3][2],
-                                            hasHeightFog ? 1.0f : 0.0f);
+                                            applyAirFog ? 1.0f : 0.0f);
     ubo.TerrainBoundsXZ = Mathematics::Vector4(effectiveOutdoor.TerrainCornerX, effectiveOutdoor.TerrainCornerZ,
                                                effectiveOutdoor.TerrainSizeX, effectiveOutdoor.TerrainSizeZ);
     ubo.TerrainHeightRange =
@@ -2933,7 +2969,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
     if (runDenoise)
     {
-        const uint32_t passCount = static_cast<uint32_t>(
+        const bool fullNetwork = neuralDenoise && DeclareRayDenoiser(frame, viewId, traceW, traceH, accumRG, guideRG, pongRG);
+        const uint32_t passCount = fullNetwork ? 1u : static_cast<uint32_t>(
             std::clamp(settings.DenoiseIterations, Components::PathTracingEffect::kDenoiseIterationsMin,
                        static_cast<int32>(kMaxDenoisePasses)));
         const float denoiseStrength =
@@ -2988,7 +3025,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
         for (uint32_t passIdx = 0; passIdx < passCount; ++passIdx)
         {
-            const bool isFirst = (passIdx == 0u);
+            const bool isFirst = !fullNetwork && (passIdx == 0u);
             const bool isFinal = (passIdx + 1u == passCount);
             const bool evenPass = (passIdx % 2u == 0u);
 
@@ -3016,7 +3053,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Flags[1] = isFinal ? 1u : 0u;
             dp.Flags[2] = passIdx;
             dp.Flags[3] = anyMoved ? 1u : 0u;
-            dp.Params[0] = denoiseStrength;
+            dp.Params[0] = fullNetwork ? 0.0f : denoiseStrength;
+            dp.Params[1] = neuralDenoise ? 1.0f : 0.0f;
+            dp.Params[2] = segmentLighting ? 1.0f : 0.0f;
             dp.OutDims[0] = finalOutW;
             dp.OutDims[1] = finalOutH;
             dp.OutDims[2] = traceW;
@@ -3024,7 +3063,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.InvProj = invProjM;
             dp.InvView = invViewM;
             dp.CameraPosRel = Mathematics::Vector4(invViewRelM[3][0], invViewRelM[3][1], invViewRelM[3][2],
-                                                   hasHeightFog ? 1.0f : 0.0f);
+                                                   applyAirFog ? 1.0f : 0.0f);
             *dpUb.Ptr = dp;
 
             char dnPassName[kRenderViewNameCapacity];
