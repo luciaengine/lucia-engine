@@ -5,10 +5,12 @@
 #include "Core/Engine.h"
 #include "Engine/Build/GameConfig.h"
 #include "Types/Fnv1a.h"
+#include "Types/ParseNumber.h"
 
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
@@ -136,6 +138,29 @@ void ReadProjectFbxBool(const nlohmann::json& doc, const char* key, bool& value)
         value = it->get<bool>();
 }
 
+void ReadProjectFbxFloat(const nlohmann::json& doc, const char* key, float& value) {
+    const auto it = doc.find(key);
+    if (it != doc.end() && it->is_number())
+    {
+        const float parsed = it->get<float>();
+        if (std::isfinite(parsed))
+            value = parsed;
+    }
+}
+
+void ReadFbxMetaFloat(const std::filesystem::path& assetPath, const char* key, float& value) {
+    if (assetPath.empty())
+        return;
+    AssetManager* assetManager = EngineCore::GetInstance().TryGetAssetManager();
+    if (!assetManager)
+        return;
+    std::string text;
+    if (!assetManager->GetRegistry().TryGetMetaValue(assetPath, key, text))
+        return;
+    if (const auto parsed = ParseFloat(text); parsed && std::isfinite(*parsed))
+        value = *parsed;
+}
+
 FbxLoaderOptions ParseProjectFbxLoaderOptions(const std::filesystem::path& settingsPath) {
     FbxLoaderOptions options{};
     std::ifstream in(settingsPath, std::ios::binary | std::ios::in);
@@ -151,6 +176,11 @@ FbxLoaderOptions ParseProjectFbxLoaderOptions(const std::filesystem::path& setti
     ReadProjectFbxBool(doc, FbxLoaderOptions::kAdjustPivotsKey, options.AdjustPivots);
     ReadProjectFbxBool(doc, FbxLoaderOptions::kPreserveGeometryTransformsKey, options.PreserveGeometryTransforms);
     ReadProjectFbxBool(doc, FbxLoaderOptions::kImportEmbeddedTexturesKey, options.ImportEmbeddedTextures);
+    ReadProjectFbxBool(doc, FbxLoaderOptions::kWeightedNormalsKey, options.WeightedNormals.Enabled);
+    ReadProjectFbxFloat(doc, FbxLoaderOptions::kWeightedNormalAreaExponentKey,
+                        options.WeightedNormals.AreaExponent);
+    ReadProjectFbxFloat(doc, FbxLoaderOptions::kWeightedNormalAngleDegreesKey,
+                        options.WeightedNormals.AngleThresholdDegrees);
     return options;
 }
 
@@ -233,6 +263,12 @@ FbxLoaderOptions ResolveFbxLoaderOptions(const std::filesystem::path& assetPath)
     ReadFbxMetaBakeRotationAxes(assetPath, options.Axis.BakeRotationAxisEnabled);
     ReadFbxMetaCsvBool3(assetPath, FbxLoaderOptions::kMirrorAxesKey,
                         options.Axis.MirrorAxis, true, false, false);
+    options.WeightedNormals.Enabled = ReadFbxMetaBool(
+        assetPath, FbxLoaderOptions::kWeightedNormalsKey, options.WeightedNormals.Enabled);
+    ReadFbxMetaFloat(assetPath, FbxLoaderOptions::kWeightedNormalAreaExponentKey,
+                     options.WeightedNormals.AreaExponent);
+    ReadFbxMetaFloat(assetPath, FbxLoaderOptions::kWeightedNormalAngleDegreesKey,
+                     options.WeightedNormals.AngleThresholdDegrees);
     return options;
 }
 
@@ -243,6 +279,13 @@ uint64 HashFbxLoaderOptions(const FbxLoaderOptions& options) {
     h = Hashing::Fnv1a64Value(h, static_cast<uint8>(options.AdjustPivots));
     h = Hashing::Fnv1a64Value(h, static_cast<uint8>(options.PreserveGeometryTransforms));
     h = Hashing::Fnv1a64Value(h, static_cast<uint8>(options.ImportEmbeddedTextures));
+    h = Hashing::Fnv1a64Value(h, static_cast<uint8>(options.WeightedNormals.Enabled));
+    uint32 areaExponentBits = 0;
+    std::memcpy(&areaExponentBits, &options.WeightedNormals.AreaExponent, sizeof(areaExponentBits));
+    h = Hashing::Fnv1a64Value(h, areaExponentBits);
+    uint32 angleBits = 0;
+    std::memcpy(&angleBits, &options.WeightedNormals.AngleThresholdDegrees, sizeof(angleBits));
+    h = Hashing::Fnv1a64Value(h, angleBits);
     const Mathematics::Vector3 bake = options.Axis.EffectiveBakeRotationDeg();
     for (int i = 0; i < 3; ++i)
     {

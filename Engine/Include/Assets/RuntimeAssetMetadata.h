@@ -41,6 +41,9 @@ namespace GameEngine
     ENTRY(kModelMaterialSlotsMetaKey, Model, "assets.model.materialSlots") \
     ENTRY(kModelRigKindMetaKey, Model, "assets.model.rigKind") \
     ENTRY(kModelHumanoidRigMetaKey, Model, "assets.model.humanoidRig") \
+    ENTRY(kModelBakeWeightedNormalsMetaKey, Model, "assets.model.bakeWeightedNormals") \
+    ENTRY(kModelWeightedNormalAreaExponentMetaKey, Model, "assets.model.weightedNormalAreaExponent") \
+    ENTRY(kModelWeightedNormalAngleDegreesMetaKey, Model, "assets.model.weightedNormalAngleDegrees") \
     ENTRY(kTextureAlphaCoverageMetaKey, Texture, "assets.texture.alphaCoverage") \
     ENTRY(kTextureAlphaCutoffMetaKey, Texture, "assets.texture.alphaCutoff") \
     ENTRY(kTextureColorSpaceMetaKey, Texture, "assets.texture.colorSpace") \

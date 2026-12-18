@@ -25,6 +25,7 @@
 #include "Assets/MeshLODCache.h"
 #include "Assets/MeshLODGenerator.h"
 #include "Assets/MeshUVUnwrap.h"
+#include "Assets/WeightedNormalBaker.h"
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
 #include "Types/FormatNumber.h"
@@ -155,6 +156,36 @@ void GenerateMeshTangents(Mesh& mesh, bool forceRegenerate)
     if (!forceRegenerate && VerticesHaveTangents(mesh.Vertices))
         return;
     GenerateVertexTangents(mesh.Vertices, mesh.Indices);
+}
+
+static void ApplyWeightedNormalBake(Vector<Mesh>& meshes, const FbxLoaderOptions& options,
+                                    ModelFormat format)
+{
+    if (!options.WeightedNormals.Enabled)
+        return;
+    const bool gltfConvention = format == ModelFormat::GLTF || format == ModelFormat::GLB;
+    for (Mesh& mesh : meshes)
+    {
+        if (!BakeWeightedNormals(mesh, options.WeightedNormals))
+            continue;
+        bool hasTexCoords = false;
+        for (const Vertex& vertex : mesh.Vertices)
+        {
+            if (vertex.TexCoords[0] != 0.0f || vertex.TexCoords[1] != 0.0f)
+            {
+                hasTexCoords = true;
+                break;
+            }
+        }
+        if (!hasTexCoords)
+            continue;
+        GenerateMeshTangents(mesh, true);
+        if (gltfConvention)
+        {
+            for (Vertex& vertex : mesh.Vertices)
+                vertex.Tangent[3] = -vertex.Tangent[3];
+        }
+    }
 }
 
 void ApplyMorphTargets(const Mesh& sourceMesh, const float* weights, size_t weightCount,
@@ -615,6 +646,7 @@ bool ModelAsset::LoadFromData(std::span<const uint8> data) {
         Engine::Renderer::SkeletonStore::Instance().SkeletonWritten(m_SkeletonId);
 
     if (success) {
+        ApplyWeightedNormalBake(m_Meshes, ResolveFbxLoaderOptions(GetPath()), m_Format);
         // Fold `_LOD<N>` submesh families into authored LOD chains before bounds /
         // counts so both reflect the consumed submesh array (format-agnostic — it
         // operates on the assembled submesh names every loader produced).

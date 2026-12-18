@@ -1401,6 +1401,13 @@ ge_stage_runtime_dependencies(MeshGeometryUtilsTests)
 add_test(NAME MeshGeometryUtilsTests COMMAND $<TARGET_FILE:MeshGeometryUtilsTests>)
 set_tests_properties(MeshGeometryUtilsTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
+add_executable(WeightedNormalBakerTests WeightedNormalBakerTests.cpp)
+target_link_libraries(WeightedNormalBakerTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+ge_set_output_tests(WeightedNormalBakerTests)
+ge_stage_runtime_dependencies(WeightedNormalBakerTests)
+add_test(NAME WeightedNormalBakerTests COMMAND $<TARGET_FILE:WeightedNormalBakerTests>)
+set_tests_properties(WeightedNormalBakerTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 add_executable(ModelAndVectorMeshTests ModelAndVectorMeshTests.cpp)
 target_link_libraries(ModelAndVectorMeshTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 target_compile_definitions(ModelAndVectorMeshTests PRIVATE GE_REPO_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
