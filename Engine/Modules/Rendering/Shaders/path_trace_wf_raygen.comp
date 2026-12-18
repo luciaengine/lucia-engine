@@ -376,6 +376,7 @@ void main()
         return;
 
     vec3 b0StartDiff = sampleDiff;
+    float frontFresnel = 0.0;
     bool needNextBounce = false;
     uint nextQueue = kWfQueueDiffuse;
     GE_PTReservoir outRes;
@@ -465,6 +466,17 @@ void main()
         if (sampleTookPrimarySpec)
             stateFlags |= kWfStatePrimarySpSpec;
 
+        // The delta queue can evaluate the front reflection even when the
+        // sampled path refracts. These fields are unused for specular paths.
+        if (uFlags.w == 1u && spp == 1u && needNextBounce && sampleTookPrimarySpec && prevWasDelta &&
+            primaryHs.TransWeight > 0.05 && primaryHs.FrontFace && primaryHs.Surf.Roughness < 0.05 &&
+            primaryHs.Surf.ClearCoat <= 0.25 && !primaryIsWater && !PtSubmerged() &&
+            PtBlueNoise1D(p, uTraceCfg.z, 4u) < primaryHs.TransWeight)
+        {
+            b0StartDiff = normalize(reflect(-primaryHs.V, primaryHs.Surf.N));
+            frontFresnel = PtDielectricFresnel(primaryHs.Ior, abs(dot(primaryHs.V, primaryHs.Surf.N)));
+        }
+
         // Preserve the sampled specular lobe. Refresh at least a quarter of
         // diffuse paths during motion and all paths while converging.
         if (needNextBounce && !sampleTookPrimarySpec && useRadianceCache && spp == 1u &&
@@ -516,7 +528,7 @@ void main()
     ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
     ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, gHitPos.z);
     ge_wfState[pxIdx].B0StartDiff = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
-    ge_wfState[pxIdx].B0AfterTp = vec4(throughput, 0.0);
+    ge_wfState[pxIdx].B0AfterTp = vec4(throughput, frontFresnel);
     ge_wfState[pxIdx].B1Pos = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
     ge_wfState[pxIdx].B1Norm = vec4(0.0, 1.0, 0.0, 0.0);
     // The diffuse bounce initializes cache fields when it sets kWfStateHasB1Cache.

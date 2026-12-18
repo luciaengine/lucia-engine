@@ -1973,6 +1973,13 @@ bool PtSampleGuidedDiffuse(
     return true;
 }
 
+float PtDielectricFresnel(float ior, float cosI)
+{
+    float r0 = (1.0 - ior) / (1.0 + ior);
+    r0 *= r0;
+    return r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
+}
+
 bool SampleNextBounceCoordWithDiffPdf(
     GE_HitSurface hs,
     uint bounce,
@@ -2007,9 +2014,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         if (dot(hs.V, H) < 0.0)
             H = -H;
         float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
-        float r0 = (1.0 - hs.Ior) / (1.0 + hs.Ior);
-        r0 *= r0;
-        float Fr = r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
+        float Fr = PtDielectricFresnel(hs.Ior, cosI);
         vec3 refrDir = refract(rd, H, eta);
         float uFr = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 5u) : Rand01(seed);
         // Within [0, TransWeight), reserve the upper Fresnel fraction for

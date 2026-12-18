@@ -13,6 +13,26 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
+// Sample direct lighting for both dielectric lobes, but continue just one
+// at its original probability so indirect paths retain their original weight.
+vec3 WfGlassReflection(vec3 origin, vec3 direction, float roughness, uint seed)
+{
+    GE_HitSurface surface;
+    bool water;
+    if (!PtTraceClosestHit(origin, direction, 0.002, 10000.0, surface, water))
+        return EvalBounceSky(direction, roughness);
+
+    vec3 light = surface.Emissive;
+    if (surface.TransWeight <= 0.01)
+    {
+        light += surface.Surf.Albedo * (1.0 - surface.Surf.Metalness) * uAmbient * (0.25 * surface.AoFactor);
+        vec3 unused = vec3(0.0);
+        EvalEnvNeeMis(surface, vec3(1.0), 1u, true, seed, unused, light);
+        EvalExactNee(surface, vec3(1.0), 1u, true, roughness, seed, unused, light);
+    }
+    return light;
+}
+
 void main()
 {
     uint idx = gl_GlobalInvocationID.x;
@@ -49,6 +69,23 @@ void main()
     uint deltaCap = max(effectiveMaxBounces, 4u);
     bool isFinalBounce = (bounce + 1u >= deltaCap);
 
+    float directWeight = 1.0;
+    if (bounce == 1u && isGlass)
+    {
+        float fresnel = ge_wfState[pxIdx].B0AfterTp.w;
+        if (fresnel > 0.0)
+        {
+            if ((rFlags & kWfRayThroughGlass) != 0u)
+            {
+                vec3 origin = 2.0 * WfPrimaryHit(pxIdx) - ro;
+                sampleSpec += fresnel * WfGlassReflection(origin, ge_wfState[pxIdx].B0StartDiff.xyz,
+                                                          prevLobeRoughness, PcgHash(seed));
+            }
+            else
+                directWeight = fresnel;
+        }
+    }
+
     GE_HitSurface hs;
     bool bIsWater = false;
     bool hit = PtTraceClosestHit(ro, rd, ray.OrigAndTMin.w, 10000.0, hs, bIsWater);
@@ -66,7 +103,7 @@ void main()
             if (pEnv > 1e-6)
                 wMisEnv = prevBsdfPdf / max(1e-6, prevBsdfPdf + pEnv);
         }
-        vec3 skyContrib = throughput * skyRad * wMisEnv;
+        vec3 skyContrib = throughput * skyRad * wMisEnv * directWeight;
         if (sampleTookPrimarySpec)
             sampleSpec += skyContrib;
         else
@@ -120,7 +157,7 @@ void main()
     {
         vec3 emAdd = vec3(0.0);
         if (prevWasDelta || uTraceCfg.w == 0u || uScalarParams.w <= 1e-6 || prevBsdfPdf <= 0.0)
-            emAdd = throughput * hs.Emissive;
+            emAdd = throughput * hs.Emissive * directWeight;
         else
         {
             float absCosHit = max(abs(dot(hs.GeomN, -rd)), 1e-4);
@@ -139,14 +176,14 @@ void main()
         vec3 ambientAccum = uAmbient;
         if (dot(ambientAccum, vec3(1.0)) > 0.0)
         {
-            vec3 ambAdd = throughput * hs.Surf.Albedo * (1.0 - hs.Surf.Metalness) * ambientAccum * (0.25 * hs.AoFactor);
+            vec3 ambAdd = throughput * directWeight * hs.Surf.Albedo * (1.0 - hs.Surf.Metalness) * ambientAccum * (0.25 * hs.AoFactor);
             if (sampleTookPrimarySpec)
                 sampleSpec += ambAdd;
             else
                 sampleDiff += ambAdd;
         }
-        EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
+        EvalEnvNeeMis(hs, throughput * directWeight, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+        EvalExactNee(hs, throughput * directWeight, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
     }
 
     uint nextQ = kWfQueueDelta;
