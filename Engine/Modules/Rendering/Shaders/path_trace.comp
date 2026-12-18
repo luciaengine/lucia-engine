@@ -884,7 +884,7 @@ void main()
             vec4 prevSpecM = ge_ptPrevMoments[pxIdx * 2u + 1u];
             cbHadHistory = true;
 
-            if (traceThisPixel && PtMixedCoverage(pxIdx, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
+            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
             {
                 PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);

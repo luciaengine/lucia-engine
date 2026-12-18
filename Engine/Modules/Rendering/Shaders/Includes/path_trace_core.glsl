@@ -2315,15 +2315,17 @@ float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float
 // A jittered pixel can sample several surfaces. Once coverage is mixed,
 // average reflected radiance instead of applying the latest hit's albedo
 // to the whole history. Negative gradient marks this until reprojection.
-bool PtMixedCoverage(uint pixel, float depth, vec3 diffuse, vec3 specular, float previousGradient)
+bool PtMixedCoverage(uint pixel, vec3 normal, float depth, vec3 diffuse, vec3 specular, float previousGradient)
 {
     if ((uFlags.z & 16u) != 0u)
         return false; // Inactive checkerboard guides can be raster proxies.
     if (previousGradient < 0.0)
         return true;
     vec4 previous = ge_ptPrevGuide[pixel * 3u];
+    // A crease can have continuous depth and identical albedo on both faces.
     return previous.w > 0.0 &&
-           (abs(previous.w - depth) > 0.05 * depth ||
+           (dot(previous.xyz, normal) < 0.88 ||
+            abs(previous.w - depth) > 0.05 * depth ||
             distance(ge_ptPrevGuide[pixel * 3u + 1u].rgb, diffuse) > 0.35 ||
             distance(ge_ptPrevGuide[pixel * 3u + 2u].rgb, specular) > 0.35);
 }

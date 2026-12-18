@@ -51381,9 +51381,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
         ViewReadbackResult frame20{};
         ViewReadbackResult frame24{};
+        ViewReadbackResult frame64{};
+        ViewReadbackResult frame68{};
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 40 && executed < 24; ++iter)
+        for (int iter = 0; iter < 84 && executed < 68; ++iter)
         {
             rs.Materials().BeginFrame();
             rs.Materials().FinalizeFrameBuffers();
@@ -51460,6 +51462,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         frame20 = rb;
                     else if (executed == 24)
                         frame24 = rb;
+                    else if (executed == 64)
+                        frame64 = rb;
+                    else if (executed == 68)
+                        frame68 = rb;
                 }
             }
             else
@@ -51469,7 +51475,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 24);
+        ASSERT_EQ(executed, 68);
+        ASSERT_EQ(frame64.width, 64u);
+        ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
         ASSERT_EQ(frame24.width, 64u);
         for (const auto& e : errors)
@@ -51522,6 +51530,17 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             << "wallMed=" << wallMed << " wallP99=" << wallP99;
         EXPECT_LT(wallRelDelta, 0.04f)
             << "wallRelDelta=" << wallRelDelta << " wallMed=" << wallMed;
+
+        // The ceiling and back wall share a material but have perpendicular normals.
+        // Check the crease away from the emitter and the two colored side walls.
+        double creaseDelta = 0.0;
+        for (uint32_t x = 10u; x < 54u; ++x)
+        {
+            const float a = pixelLum(frame64, x, 7u);
+            const float b = pixelLum(frame68, x, 7u);
+            creaseDelta += std::abs(a - b) / std::max(0.5f * (a + b), 1e-2f);
+        }
+        EXPECT_LT(creaseDelta / 44.0, 0.04);
 
         // A jittered primary can alternate between glass and the wall or floor.
         // Measure the worst change across the silhouette, including the sides.
