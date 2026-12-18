@@ -123,6 +123,12 @@ TEST(NetworkingECSTest, HostToClientReplicationAndDespawn)
     EXPECT_EQ(77u, clientState->Payload[1]);
     EXPECT_EQ(55u, clientState->Payload[2]);
 
+    auto* hostIdentity = hostWorld.GetComponentForWrite<NetIdentity>(hostEntity);
+    ASSERT_NE(hostIdentity, nullptr);
+    hostIdentity->OwnerPeerId = clientSession.LocalPeerId();
+    hostIdentity->ArchetypeHash = 22u;
+    hostIdentity->AlwaysRelevant = false;
+
     auto* hostState = hostWorld.GetComponentForWrite<ReplicatedState>(hostEntity);
     ASSERT_NE(hostState, nullptr);
     ASSERT_TRUE(hostState->SetBytes({}));
@@ -144,6 +150,13 @@ TEST(NetworkingECSTest, HostToClientReplicationAndDespawn)
     ASSERT_NE(clientTx, nullptr);
     EXPECT_NEAR(14.5, clientTx->Position.X, 1e-2);
     EXPECT_NEAR(6.0, clientTx->Position.Y, 1e-2);
+
+    const auto* clientIdentity = clientWorld.GetComponent<NetIdentity>(clientProxy);
+    ASSERT_NE(clientIdentity, nullptr);
+    EXPECT_EQ(clientIdentity->OwnerPeerId, clientSession.LocalPeerId());
+    EXPECT_TRUE(clientIdentity->IsLocallyOwned);
+    EXPECT_EQ(clientIdentity->ArchetypeHash, 22u);
+    EXPECT_FALSE(clientIdentity->AlwaysRelevant);
 
     clientState = clientWorld.GetComponent<ReplicatedState>(clientProxy);
     ASSERT_NE(clientState, nullptr);

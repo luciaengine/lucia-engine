@@ -153,6 +153,8 @@ void NetworkReplicationSystem::StepClient(ECS::World& world, Networking::Network
             return;
 
         id->OwnerPeerId = rec.OwnerPeerId;
+        id->ArchetypeHash = rec.ArchetypeHash;
+        id->AlwaysRelevant = rec.AlwaysRelevant;
         id->IsLocallyOwned = (rec.OwnerPeerId == session.LocalPeerId());
         id->RegisteredInSession = true;
 

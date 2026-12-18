@@ -28,6 +28,7 @@ constexpr uint8 kMsgDesyncReport = 8u;
 constexpr uint8 kMsgPeerInterest = 9u;
 
 constexpr uint8 kMsgSnapshotPart = 10u;
+constexpr uint8 kMsgEntityIdentity = 11u;
 constexpr uint8 kDgramSnapshotDelta = 20u;
 constexpr uint8 kDgramClientInputAck = 21u;
 
@@ -191,12 +192,17 @@ uint8 ComputeEntityDirtyMask(const ReplicatedEntityRecord& current,
     return mask;
 }
 
-void WriteEntityFull(std::vector<uint8>& out, const ReplicatedEntityRecord& e)
+void WriteEntityIdentity(std::vector<uint8>& out, const ReplicatedEntityRecord& e)
 {
     WriteU64(out, e.NetId);
     WriteU32(out, e.OwnerPeerId);
     WriteU32(out, e.ArchetypeHash);
     WriteU8(out, e.AlwaysRelevant ? 1u : 0u);
+}
+
+void WriteEntityFull(std::vector<uint8>& out, const ReplicatedEntityRecord& e)
+{
+    WriteEntityIdentity(out, e);
     WriteVec3(out, e.Position);
     WriteQuat(out, e.Rotation);
     WriteVec3(out, e.LinearVelocity);
@@ -209,19 +215,26 @@ void WriteEntityFull(std::vector<uint8>& out, const ReplicatedEntityRecord& e)
         out.insert(out.end(), e.CustomState.begin(), e.CustomState.begin() + customLen);
 }
 
-bool ReadEntityFull(std::span<const uint8> in, size_t& cursor, ReplicatedEntityRecord& out)
+bool ReadEntityIdentity(std::span<const uint8> in, size_t& cursor, ReplicatedEntityRecord& out)
 {
     uint8 alwaysRelevant = 0u;
-    uint16 customLen = 0u;
     if (!ReadU64(in, cursor, out.NetId) || !ReadU32(in, cursor, out.OwnerPeerId) ||
-        !ReadU32(in, cursor, out.ArchetypeHash) || !ReadU8(in, cursor, alwaysRelevant) ||
+        !ReadU32(in, cursor, out.ArchetypeHash) || !ReadU8(in, cursor, alwaysRelevant))
+        return false;
+    out.AlwaysRelevant = (alwaysRelevant != 0u);
+    return true;
+}
+
+bool ReadEntityFull(std::span<const uint8> in, size_t& cursor, ReplicatedEntityRecord& out)
+{
+    uint16 customLen = 0u;
+    if (!ReadEntityIdentity(in, cursor, out) ||
         !ReadVec3(in, cursor, out.Position) || !ReadQuat(in, cursor, out.Rotation) ||
         !ReadVec3(in, cursor, out.LinearVelocity) || !ReadVec3(in, cursor, out.AngularVelocity) ||
         !ReadU32(in, cursor, out.StateVersion) || !ReadU16(in, cursor, customLen))
     {
         return false;
     }
-    out.AlwaysRelevant = (alwaysRelevant != 0u);
     if (customLen > kMaxReplicatedCustomBytes || cursor + customLen > in.size())
         return false;
     out.CustomState.assign(in.begin() + static_cast<std::ptrdiff_t>(cursor),
@@ -600,8 +613,7 @@ uint64 NetworkSession::RegisterReplicatedEntity(const ReplicatedEntityRecord& in
             (void)peerId;
             if (IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, rec))
             {
-                SendSpawnMessage(peer.Connection, rec);
-                peer.KnownNetIds.Insert(rec.NetId);
+                SyncEntityIdentity(peer, rec);
             }
         }
     }
@@ -616,7 +628,7 @@ bool NetworkSession::UnregisterReplicatedEntity(uint64 netId)
     {
         (void)peerId;
         peer.SentEntities.Erase(netId);
-        if (IsHost() && m_Transport && peer.KnownNetIds.Erase(netId))
+        if (IsHost() && m_Transport && peer.KnownIdentities.Erase(netId))
             SendDespawnMessage(peer.Connection, netId);
     }
     return true;
@@ -902,7 +914,8 @@ void NetworkSession::PumpTransportEvents()
                 for (const auto& [netId, rec] : m_Entities)
                 {
                     (void)netId;
-                    SendSpawnMessage(peer.Connection, rec);
+                    if (IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, rec))
+                        SyncEntityIdentity(peer, rec);
                 }
             }
             else if (ev.Connection == m_ServerConnection)
@@ -985,6 +998,22 @@ void NetworkSession::HandleReliableMessage(ConnectionId conn, uint8 /*channel*/,
             ReplicatedEntityRecord rec{};
             if (ReadEntityFull(data, cursor, rec) && rec.NetId != 0ull)
                 m_Entities.InsertOrAssign(rec.NetId, std::move(rec));
+        }
+        break;
+
+    case kMsgEntityIdentity:
+        if (!IsHost() && conn == m_ServerConnection)
+        {
+            ReplicatedEntityRecord identity{};
+            if (ReadEntityIdentity(data, cursor, identity))
+            {
+                if (auto* entity = m_Entities.Find(identity.NetId))
+                {
+                    entity->OwnerPeerId = identity.OwnerPeerId;
+                    entity->ArchetypeHash = identity.ArchetypeHash;
+                    entity->AlwaysRelevant = identity.AlwaysRelevant;
+                }
+            }
         }
         break;
 
@@ -1205,14 +1234,24 @@ void NetworkSession::SendWelcome(PeerState& peer)
     (void)m_Transport->Send(peer.Connection, kChannelControl, msg);
 }
 
-void NetworkSession::SendSpawnMessage(ConnectionId conn, const ReplicatedEntityRecord& entity)
+bool NetworkSession::SyncEntityIdentity(PeerState& peer, const ReplicatedEntityRecord& entity)
 {
-    if (!m_Transport)
-        return;
+    const PeerState::Identity identity{entity.OwnerPeerId, entity.ArchetypeHash, entity.AlwaysRelevant};
+    const auto* known = peer.KnownIdentities.Find(entity.NetId);
+    if (known && *known == identity)
+        return true;
+
+    // Keep identity ordered with spawn/despawn without overwriting newer datagram state.
     std::vector<uint8> msg;
-    WriteU8(msg, kMsgSpawnEntity);
-    WriteEntityFull(msg, entity);
-    (void)m_Transport->Send(conn, kChannelControl, msg);
+    WriteU8(msg, known ? kMsgEntityIdentity : kMsgSpawnEntity);
+    if (known)
+        WriteEntityIdentity(msg, entity);
+    else
+        WriteEntityFull(msg, entity);
+    if (!m_Transport->Send(peer.Connection, kChannelControl, msg))
+        return false;
+    peer.KnownIdentities.InsertOrAssign(entity.NetId, identity);
+    return true;
 }
 
 void NetworkSession::SendDespawnMessage(ConnectionId conn, uint64 netId)
@@ -1252,7 +1291,7 @@ void NetworkSession::BroadcastHostSnapshots()
         {
             if (!IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, entity))
             {
-                if (peer.KnownNetIds.Erase(netId))
+                if (peer.KnownIdentities.Erase(netId))
                 {
                     peer.SentEntities.Erase(netId);
                     SendDespawnMessage(peer.Connection, netId);
@@ -1261,11 +1300,8 @@ void NetworkSession::BroadcastHostSnapshots()
                 continue;
             }
 
-            if (!peer.KnownNetIds.Contains(netId))
-            {
-                SendSpawnMessage(peer.Connection, entity);
-                peer.KnownNetIds.Insert(netId);
-            }
+            if (!SyncEntityIdentity(peer, entity))
+                continue;
 
             const auto* previous = peer.SentEntities.Find(netId);
             const uint8 changed = ComputeEntityDirtyMask(entity, previous ? &previous->Value : nullptr);

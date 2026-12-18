@@ -1229,3 +1229,26 @@ TEST(NetworkSessionTest, UnacknowledgedMovementCanReturnToTheBaseline)
     cluster.StepAllTicks(4);
     EXPECT_EQ(cluster.Host().Stats().SnapshotPacketsSent, sent);
 }
+
+TEST(NetworkSessionTest, ExistingEntityReceivesOwnershipAndArchetypeChanges)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28928u));
+    ReplicatedEntityRecord record{};
+    record.OwnerPeerId = 1u;
+    record.ArchetypeHash = 11u;
+    const uint64 id = cluster.Host().RegisterReplicatedEntity(record);
+    cluster.StepAllTicks(8);
+    ASSERT_NE(cluster.Client(0).FindEntity(id), nullptr);
+    record.OwnerPeerId = cluster.Client(0).LocalPeerId();
+    ASSERT_NE(record.OwnerPeerId, 1u);
+    record.ArchetypeHash = 22u;
+    record.AlwaysRelevant = true;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.StepAllTicks(8);
+    const auto* received = cluster.Client(0).FindEntity(id);
+    ASSERT_NE(received, nullptr);
+    EXPECT_EQ(received->OwnerPeerId, record.OwnerPeerId);
+    EXPECT_EQ(received->ArchetypeHash, record.ArchetypeHash);
+    EXPECT_TRUE(received->AlwaysRelevant);
+}
