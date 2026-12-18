@@ -34,6 +34,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -125,10 +126,7 @@ TEST(SssrPrefilterFootprint, WidestTapLandsInsideTheGroupsharedApron)
            "binding nothing reads is dead weight in the descriptor set";
 }
 
-// The tile is four uint arrays over (8 + 2*apron)^2 texels and a mask per row. Groupshared memory is
-// what caps how many of these groups a CU can hold, and Vulkan only guarantees
-// 16 KB, so the budget is pinned rather than left to whoever next widens the
-// apron.
+// Count the 32-bit tile planes and the row masks against Vulkan's shared memory floor.
 TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
 {
     const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
@@ -141,23 +139,42 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
         << "the tile span must be the workgroup plus two aprons, or taps read the wrong texels";
 
     const long long span = 8 + 2 * static_cast<long long>(*apron);
-    // Four packed uint arrays: radiance.rg, radiance.ba, the octahedral normal,
-    // and (roughness, rawDepth).
-    constexpr long long kArrays = 4;
     EXPECT_NE(prefilter.find("shared uint sConfidentTaps[kTileSpan];"), std::string::npos);
-    const long long bytes = (kArrays * span * span + span) * 4;
+
+    constexpr std::string_view kTilePlanes[] = {
+        "shared uint sTileRadianceRG[kTileTexels];",
+        "shared uint sTileRadianceBA[kTileTexels];",
+        "shared uint sTileRoughDepth[kTileTexels];",
+        "shared float sTileNormalX[kTileTexels];",
+        "shared float sTileNormalY[kTileTexels];",
+        "shared float sTileNormalZ[kTileTexels];",
+    };
+    for (const std::string_view plane : kTilePlanes)
+        EXPECT_NE(prefilter.find(plane), std::string::npos) << plane;
+
+    long long arrayCount = 0;
+    for (std::size_t at = prefilter.find("[kTileTexels]"); at != std::string::npos;
+         at = prefilter.find("[kTileTexels]", at + 1))
+        ++arrayCount;
+    EXPECT_EQ(arrayCount, 6);
+    const long long bytes = (arrayCount * span * span + span) * 4;
     // VkPhysicalDeviceLimits::maxComputeSharedMemorySize floor.
     constexpr long long kGuaranteedSharedMemory = 16384;
     EXPECT_LE(bytes, kGuaranteedSharedMemory)
         << "groupshared tile is " << bytes << " B for span " << span;
+}
 
-    std::size_t arrayCount = 0;
-    for (std::size_t at = prefilter.find("shared uint sTile"); at != std::string::npos;
-         at = prefilter.find("shared uint sTile", at + 1))
-        ++arrayCount;
-    EXPECT_EQ(arrayCount, static_cast<std::size_t>(kArrays))
-        << "the byte budget above counts " << kArrays << " arrays; the shader declares "
-        << arrayCount;
+TEST(SssrPrefilterFootprint, NeighborNormalsDecodeDuringTileLoad)
+{
+    const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
+    ASSERT_FALSE(prefilter.empty());
+
+    const std::size_t decode = prefilter.find("GE_OctDecode(");
+    ASSERT_NE(decode, std::string::npos);
+    EXPECT_EQ(prefilter.find("GE_OctDecode(", decode + 1), std::string::npos);
+    EXPECT_LT(prefilter.find("for (uint i = gl_LocalInvocationIndex;"), decode);
+    EXPECT_LT(decode, prefilter.find("barrier();"));
+    EXPECT_EQ(prefilter.find("GE_OctDecode(unpackHalf2x16(packHalf2x16(normalRoughness.rg)))"), decode);
 }
 
 TEST(SssrPrefilterFootprint, RowMasksVisitEveryContributingNeighborInOrder)
