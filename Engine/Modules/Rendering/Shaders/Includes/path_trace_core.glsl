@@ -235,21 +235,21 @@ layout(set = 0, binding = 31) uniform sampler2D ge_ptSkyBackdrop;
 #define GE_VIRTUAL_MATERIAL_SAMPLER_BINDING 44
 #include "Includes/virtual_material_lookup.glsl"
 
-void GE_PTApplyVirtualMaterial(GE_PTMaterialData mat, vec2 uv0, bool hasTangentFrame,
+void GE_PTApplyVirtualMaterial(uint row, vec2 uv0, bool hasTangentFrame,
                                vec3 tangentT, vec3 tangentB, vec3 baseN, vec3 geomN,
                                inout vec3 N, inout vec4 albedoSample, inout vec4 mrSample,
                                inout float aoFactor)
 {
-    if (mat.VirtualMaterialBundleId == 0u)
+    if (ge_ptMaterials[row].VirtualMaterialBundleId == 0u)
         return;
-    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(mat.VirtualMaterialBundleId);
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(ge_ptMaterials[row].VirtualMaterialBundleId);
     if (baseWord == kGE_VirtualMaterialNoPage)
         return;
     const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
     if (mipCount == 0u)
         return;
     const float tailLod = float(mipCount - 1u);
-    const vec2 vmUv = GE_TransformUV(uv0, mat.TextureST[0], mat.TextureST2[0]);
+    const vec2 vmUv = GE_TransformUV(uv0, ge_ptMaterials[row].TextureST[0], ge_ptMaterials[row].TextureST2[0]);
     const GE_VirtualMaterialSample sampled = GE_VirtualMaterialSampleBound(baseWord, vmUv, tailLod);
     if (sampled.FineLayer == kGE_VirtualMaterialNoPage)
         return;
@@ -861,16 +861,17 @@ GE_MeshGeometryDesc FetchMeshDesc(uint instIdx, uint meshIndex)
     return ge_ptMeshGeometry[meshIndex];
 }
 
-vec4 SampleMatSlot(GE_PTMaterialData mat, uint slot, vec2 uv0, vec4 fallback)
+// Pass the clamped row index so each hit reads only the fields it needs.
+vec4 SampleMatSlot(uint row, uint slot, vec2 uv0, vec4 fallback)
 {
 #ifdef GE_NO_BINDLESS_TEXTURES
     return fallback;
 #else
-    if (uExtraCounts.y == 0u || mat.TextureIndices[slot] == 0u)
+    if (uExtraCounts.y == 0u || ge_ptMaterials[row].TextureIndices[slot] == 0u)
         return fallback;
-    vec2 uv = GE_TransformUV(uv0, mat.TextureST[slot], mat.TextureST2[slot]);
-    uint smp = (mat.SamplerIndices[(slot >> 3) & 1u] >> ((slot & 7u) * 4u)) & 0xFu;
-    return textureLod(GE_BTEX(mat.TextureIndices[slot], smp), uv, 0.0);
+    vec2 uv = GE_TransformUV(uv0, ge_ptMaterials[row].TextureST[slot], ge_ptMaterials[row].TextureST2[slot]);
+    uint smp = (ge_ptMaterials[row].SamplerIndices[(slot >> 3) & 1u] >> ((slot & 7u) * 4u)) & 0xFu;
+    return textureLod(GE_BTEX(ge_ptMaterials[row].TextureIndices[slot], smp), uv, 0.0);
 #endif
 }
 
@@ -881,13 +882,13 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
 
     GE_PTInstance inst = ge_ptInstances[instIdx];
-    GE_PTMaterialData mat = ge_ptMaterials[GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex)];
-    float cutoff = clamp(mat.uParams[4].y, 0.01, 0.99);
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex);
+    float cutoff = clamp(ge_ptMaterials[row].uParams[4].y, 0.01, 0.99);
 
     GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
     bool hasUV = (mesh.UV0OffsetBytes != kNoAttrOffset) && (mesh.UV0OffsetBytes + 8u <= mesh.VertexStrideBytes);
-    float alpha = mat.uParams[0].a;
-    if (hasUV && uExtraCounts.y != 0u && mat.TextureIndices[0] != 0u)
+    float alpha = ge_ptMaterials[row].uParams[0].a;
+    if (hasUV && uExtraCounts.y != 0u && ge_ptMaterials[row].TextureIndices[0] != 0u)
     {
         uint i0 = FetchIndex(mesh, primIdx * 3u + 0u);
         uint i1 = FetchIndex(mesh, primIdx * 3u + 1u);
@@ -896,7 +897,7 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
         vec2 uv0 = FetchUV0(mesh, mesh.FirstVertex + i0) * b0 +
                    FetchUV0(mesh, mesh.FirstVertex + i1) * bary.x +
                    FetchUV0(mesh, mesh.FirstVertex + i2) * bary.y;
-        alpha *= SampleMatSlot(mat, 0u, uv0, vec4(1.0)).a;
+        alpha *= SampleMatSlot(row, 0u, uv0, vec4(1.0)).a;
     }
     return alpha >= cutoff;
 }
@@ -1448,19 +1449,21 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     }
     hs.V = -rd;
 
-    GE_PTMaterialData mat = ge_ptMaterials[GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex)];
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex);
     uint matFlags = (inst.materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[inst.materialIndex] : 0u;
 
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
     vec3 tangentB = vec3(0.0);
     bool hasTangentFrame = false;
-    if (hasUV && uExtraCounts.y != 0u && (mat.TextureIndices[1] != 0u || ((matFlags & kMatFlagCoatNormal) != 0u && mat.TextureIndices[5] != 0u)))
+    if (hasUV && uExtraCounts.y != 0u &&
+        (ge_ptMaterials[row].TextureIndices[1] != 0u ||
+         ((matFlags & kMatFlagCoatNormal) != 0u && ge_ptMaterials[row].TextureIndices[5] != 0u)))
     {
-        uint stSlot = (mat.TextureIndices[1] != 0u) ? 1u : 5u;
-        vec2 uvSt0 = GE_TransformUV(vertUv0, mat.TextureST[stSlot], mat.TextureST2[stSlot]);
-        vec2 uvSt1 = GE_TransformUV(vertUv1, mat.TextureST[stSlot], mat.TextureST2[stSlot]);
-        vec2 uvSt2 = GE_TransformUV(vertUv2, mat.TextureST[stSlot], mat.TextureST2[stSlot]);
+        uint stSlot = (ge_ptMaterials[row].TextureIndices[1] != 0u) ? 1u : 5u;
+        vec2 uvSt0 = GE_TransformUV(vertUv0, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        vec2 uvSt1 = GE_TransformUV(vertUv1, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        vec2 uvSt2 = GE_TransformUV(vertUv2, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
         vec2 dUV1 = uvSt1 - uvSt0;
         vec2 dUV2 = uvSt2 - uvSt0;
         float det = dUV1.x * dUV2.y - dUV1.y * dUV2.x;
@@ -1482,75 +1485,86 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
         }
     }
 
-    if (hasTangentFrame && mat.TextureIndices[1] != 0u)
+    if (hasTangentFrame && ge_ptMaterials[row].TextureIndices[1] != 0u)
     {
-        vec3 tsN = GE_DecodeTangentNormal(SampleMatSlot(mat, 1u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
+        vec3 tsN = GE_DecodeTangentNormal(SampleMatSlot(row, 1u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
         vec3 mappedN = normalize(tangentT * tsN.x + tangentB * tsN.y + baseN * tsN.z);
         if (dot(mappedN, hs.GeomN) > 0.0)
             N = mappedN;
     }
 
     vec3 coatN = N;
-    if ((matFlags & kMatFlagCoatNormal) != 0u && hasTangentFrame && mat.TextureIndices[5] != 0u)
+    if ((matFlags & kMatFlagCoatNormal) != 0u && hasTangentFrame && ge_ptMaterials[row].TextureIndices[5] != 0u)
     {
-        vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(mat, 5u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
+        vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(row, 5u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
         vec3 mappedCN = normalize(tangentT * ctsN.x + tangentB * ctsN.y + baseN * ctsN.z);
         if (dot(mappedCN, hs.GeomN) > 0.0)
             coatN = mappedCN;
     }
 
-    vec4 albedoSample = hasUV ? SampleMatSlot(mat, 0u, uv0, vec4(1.0)) : vec4(1.0);
-    vec4 mrSample = hasUV ? SampleMatSlot(mat, 2u, uv0, vec4(1.0)) : vec4(1.0);
-    vec4 emSample = hasUV ? SampleMatSlot(mat, 3u, uv0, vec4(1.0)) : vec4(1.0);
-    hs.AoFactor = hasUV ? clamp(SampleMatSlot(mat, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
+    vec4 albedoSample = hasUV ? SampleMatSlot(row, 0u, uv0, vec4(1.0)) : vec4(1.0);
+    vec4 mrSample = hasUV ? SampleMatSlot(row, 2u, uv0, vec4(1.0)) : vec4(1.0);
+    vec4 emSample = hasUV ? SampleMatSlot(row, 3u, uv0, vec4(1.0)) : vec4(1.0);
+    hs.AoFactor = hasUV ? clamp(SampleMatSlot(row, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
     if (hasUV)
     {
-        GE_PTApplyVirtualMaterial(mat, uv0, hasTangentFrame, tangentT, tangentB, baseN,
+        GE_PTApplyVirtualMaterial(row, uv0, hasTangentFrame, tangentT, tangentB, baseN,
                                   hs.GeomN, N, albedoSample, mrSample, hs.AoFactor);
     }
 
-    vec3 albedo = clamp(mat.uParams[0].rgb * albedoSample.rgb, vec3(0.0), vec3(1.0));
-    float metalness = clamp(mat.uParams[1].x * mrSample.b, 0.0, 1.0);
-    float roughness = clamp(mat.uParams[1].y * mrSample.g, 0.04, 1.0);
-    hs.Emissive = mat.uParams[19].rgb * emSample.rgb * (mat.uParams[19].w * (1.0 / GE_EMISSION_PAPERWHITE_NITS));
+    vec3 albedo = clamp(ge_ptMaterials[row].uParams[0].rgb * albedoSample.rgb, vec3(0.0), vec3(1.0));
+    vec4 metalRoughParams = ge_ptMaterials[row].uParams[1];
+    float metalness = clamp(metalRoughParams.x * mrSample.b, 0.0, 1.0);
+    float roughness = clamp(metalRoughParams.y * mrSample.g, 0.04, 1.0);
+    vec4 emissionParams = ge_ptMaterials[row].uParams[19];
+    hs.Emissive = emissionParams.rgb * emSample.rgb * (emissionParams.w * (1.0 / GE_EMISSION_PAPERWHITE_NITS));
     hs.EmissivePeak = max(hs.Emissive.r, max(hs.Emissive.g, hs.Emissive.b));
 
-    float ior = clamp(mat.uParams[15].x > 1.01 ? mat.uParams[15].x : 1.5, 1.01, 2.5);
+    vec4 iorsParams = ge_ptMaterials[row].uParams[15];
+    float ior = clamp(iorsParams.x > 1.01 ? iorsParams.x : 1.5, 1.01, 2.5);
     hs.Ior = ior;
     float f0Dielectric = ((ior - 1.0) / (ior + 1.0));
     f0Dielectric *= f0Dielectric;
-    bool hasOpenPbrSpec = (dot(mat.uParams[14].rgb, vec3(1.0)) > 1e-4) || (mat.uParams[14].w > 1e-4);
-    vec3 specTint = hasOpenPbrSpec ? clamp(mat.uParams[14].rgb, vec3(0.0), vec3(1.0)) : vec3(1.0);
-    float specWeight = hasOpenPbrSpec ? clamp(mat.uParams[14].w, 0.0, 1.0) : 1.0;
+    vec4 specularParams = ge_ptMaterials[row].uParams[14];
+    bool hasOpenPbrSpec = (dot(specularParams.rgb, vec3(1.0)) > 1e-4) || (specularParams.w > 1e-4);
+    vec3 specTint = hasOpenPbrSpec ? clamp(specularParams.rgb, vec3(0.0), vec3(1.0)) : vec3(1.0);
+    float specWeight = hasOpenPbrSpec ? clamp(specularParams.w, 0.0, 1.0) : 1.0;
     vec3 F0 = mix(clamp(specTint * f0Dielectric * specWeight, vec3(0.0), vec3(1.0)), albedo, metalness);
 
-    hs.TransColor = clamp(mat.uParams[16].rgb, vec3(0.0), vec3(1.0));
+    vec4 transmissionParams = ge_ptMaterials[row].uParams[16];
+    hs.TransColor = clamp(transmissionParams.rgb, vec3(0.0), vec3(1.0));
     bool allowTransmission = (matFlags & kMatFlagTransmission) != 0u;
-    hs.TransWeight = allowTransmission ? (clamp(mat.uParams[16].w, 0.0, 1.0) * (1.0 - metalness)) : 0.0;
-    hs.AttenColor = clamp(mat.uParams[22].rgb, vec3(0.001), vec3(1.0));
-    hs.AttenDist = mat.uParams[22].w;
+    hs.TransWeight = allowTransmission ? (clamp(transmissionParams.w, 0.0, 1.0) * (1.0 - metalness)) : 0.0;
+    vec4 attenuationParams = ge_ptMaterials[row].uParams[22];
+    hs.AttenColor = clamp(attenuationParams.rgb, vec3(0.001), vec3(1.0));
+    hs.AttenDist = attenuationParams.w;
 
-    float clearCoat = ((matFlags & kMatFlagClearCoat) != 0u) ? clamp(mat.uParams[10].x, 0.0, 1.0) : 0.0;
-    float coatRough = clamp(mat.uParams[10].y, 0.04, 1.0);
-    float coatDarkening = clamp(mat.uParams[10].z, 0.0, 1.0);
-    float coatIor = clamp(mat.uParams[15].y > 1.01 ? mat.uParams[15].y : 1.5, 1.01, 2.5);
+    vec4 coatParams = ge_ptMaterials[row].uParams[10];
+    float clearCoat = ((matFlags & kMatFlagClearCoat) != 0u) ? clamp(coatParams.x, 0.0, 1.0) : 0.0;
+    float coatRough = clamp(coatParams.y, 0.04, 1.0);
+    float coatDarkening = clamp(coatParams.z, 0.0, 1.0);
+    float coatIor = clamp(iorsParams.y > 1.01 ? iorsParams.y : 1.5, 1.01, 2.5);
     float f0Coat = ((coatIor - 1.0) / (coatIor + 1.0));
     f0Coat *= f0Coat;
-    vec3 coatColor = (dot(mat.uParams[20].rgb, vec3(1.0)) > 1e-4)
-        ? clamp(mat.uParams[20].rgb, vec3(0.0), vec3(1.0))
+    vec4 coatTintParams = ge_ptMaterials[row].uParams[20];
+    vec3 coatColor = (dot(coatTintParams.rgb, vec3(1.0)) > 1e-4)
+        ? clamp(coatTintParams.rgb, vec3(0.0), vec3(1.0))
         : vec3(1.0);
 
-    float sheenWeight = ((matFlags & kMatFlagSheen) != 0u && max(mat.uParams[11].r, max(mat.uParams[11].g, mat.uParams[11].b)) > 1e-4) ? 1.0 : 0.0;
-    vec3 sheenColor = clamp(mat.uParams[11].rgb, vec3(0.0), vec3(1.0));
-    float sheenRough = clamp(mat.uParams[11].w > 0.01 ? mat.uParams[11].w : 0.5, 0.05, 1.0);
+    vec4 sheenParams = ge_ptMaterials[row].uParams[11];
+    float sheenWeight = ((matFlags & kMatFlagSheen) != 0u && max(sheenParams.r, max(sheenParams.g, sheenParams.b)) > 1e-4) ? 1.0 : 0.0;
+    vec3 sheenColor = clamp(sheenParams.rgb, vec3(0.0), vec3(1.0));
+    float sheenRough = clamp(sheenParams.w > 0.01 ? sheenParams.w : 0.5, 0.05, 1.0);
 
-    float fuzzWeight = ((matFlags & kMatFlagFuzz) != 0u && max(mat.uParams[21].r, max(mat.uParams[21].g, mat.uParams[21].b)) > 1e-4) ? 1.0 : 0.0;
-    vec3 fuzzColor = clamp(mat.uParams[21].rgb, vec3(0.0), vec3(1.0));
-    float fuzzRough = clamp(mat.uParams[21].w > 0.01 ? mat.uParams[21].w : 0.5, 0.05, 1.0);
+    vec4 fuzzParams = ge_ptMaterials[row].uParams[21];
+    float fuzzWeight = ((matFlags & kMatFlagFuzz) != 0u && max(fuzzParams.r, max(fuzzParams.g, fuzzParams.b)) > 1e-4) ? 1.0 : 0.0;
+    vec3 fuzzColor = clamp(fuzzParams.rgb, vec3(0.0), vec3(1.0));
+    float fuzzRough = clamp(fuzzParams.w > 0.01 ? fuzzParams.w : 0.5, 0.05, 1.0);
 
-    float iridWeight = ((matFlags & kMatFlagIridescence) != 0u) ? clamp(mat.uParams[18].z, 0.0, 1.0) : 0.0;
-    float iridThickness = max(mat.uParams[18].x, 0.0);
-    float iridIor = clamp(mat.uParams[18].y > 1.0 ? mat.uParams[18].y : 1.3, 1.01, 2.5);
+    vec4 iridescenceParams = ge_ptMaterials[row].uParams[18];
+    float iridWeight = ((matFlags & kMatFlagIridescence) != 0u) ? clamp(iridescenceParams.z, 0.0, 1.0) : 0.0;
+    float iridThickness = max(iridescenceParams.x, 0.0);
+    float iridIor = clamp(iridescenceParams.y > 1.0 ? iridescenceParams.y : 1.3, 1.01, 2.5);
 
     hs.Surf.N = N;
     hs.Surf.CoatN = coatN;
@@ -1591,8 +1605,9 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     hs.SpecProb = (1.0 - hs.CoatProb) * baseSpecProb;
     hs.DiffProb = 1.0 - hs.CoatProb - hs.SpecProb;
 
-    hs.SssColor = clamp(mat.uParams[13].rgb, vec3(0.0), vec3(1.0));
-    hs.SssThickness = clamp(mat.uParams[13].w, 0.0, 10.0);
+    vec4 subsurfaceParams = ge_ptMaterials[row].uParams[13];
+    hs.SssColor = clamp(subsurfaceParams.rgb, vec3(0.0), vec3(1.0));
+    hs.SssThickness = clamp(subsurfaceParams.w, 0.0, 10.0);
     hs.HasSss = ((matFlags & kMatFlagSubsurface) != 0u) && (hs.SssThickness > 1e-4) && ((1.0 - metalness) > 0.05);
     return hs;
 }
