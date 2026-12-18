@@ -9,7 +9,7 @@
 #include "TerrainECS/Planet/PlanetChart.h"
 #include "TerrainECS/Planet/PlanetPageRequester.h"
 #include "TerrainECS/TerrainSurface/TerrainSurfacePages.h"
-#include "TerrainECS/TerrainPage/TerrainPagePrediction.h"
+#include "TerrainECS/Prediction/TerrainPagePrediction.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
 #include "CBTTerrain/CBTSphereFaceMap.h"
 #include "CBTTerrain/HeightChangeCells.h"
