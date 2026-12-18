@@ -75,11 +75,18 @@ int32 RuntimeVirtualTexturePageCache::RequestPage(const RuntimeVirtualTexturePag
         RuntimeVirtualTextureSlot& slot = m_Slots[layer];
         if (slot.Resident && slot.Key == key)
         {
+            slot.Wanted = true;
             slot.LastUsedFrame = frameIndex;
             return static_cast<int32>(layer);
         }
     }
 
+    return Allocate(key, frameIndex, false);
+}
+
+int32 RuntimeVirtualTexturePageCache::Allocate(const RuntimeVirtualTexturePageKey& key, uint32 frameIndex,
+                                              bool protectDemand)
+{
     uint32 chosen = kRuntimeVirtualTextureInvalidLayer;
     for (uint32 layer = 0u; layer < m_Slots.size(); ++layer)
     {
@@ -95,7 +102,7 @@ int32 RuntimeVirtualTexturePageCache::RequestPage(const RuntimeVirtualTexturePag
         for (uint32 layer = 0u; layer < m_Slots.size(); ++layer)
         {
             const RuntimeVirtualTextureSlot& slot = m_Slots[layer];
-            if (slot.Pinned)
+            if (slot.Pinned || (protectDemand && slot.Wanted))
                 continue;
             if (slot.LastUsedFrame < bestFrame)
             {
@@ -113,6 +120,7 @@ int32 RuntimeVirtualTexturePageCache::RequestPage(const RuntimeVirtualTexturePag
     slot.Generation = m_NextGeneration++;
     slot.LastUsedFrame = frameIndex;
     slot.Resident = true;
+    slot.Wanted = true;
     slot.Dirty = true;
     return static_cast<int32>(chosen);
 }
@@ -172,54 +180,45 @@ void RuntimeVirtualTexturePageCache::InvalidateAll()
         MarkDirty(slot);
 }
 
-uint32 RuntimeVirtualTexturePageCache::RequestPagesForWorldBounds(
-    const Mathematics::Vector3& boundsMin, const Mathematics::Vector3& boundsMax, uint32 desiredMip,
-    uint32 frameIndex, uint32 maxRequests, std::vector<RuntimeVirtualTexturePageRequest>& outRequests)
+uint32 RuntimeVirtualTexturePageCache::RequestPages(std::span<const RuntimeVirtualTexturePageKey> demand,
+                                                    uint32 frameIndex, uint32 maxRequests,
+                                                    std::vector<RuntimeVirtualTexturePageRequest>& outRequests)
 {
-    if (!IsValid() || maxRequests == 0u || m_Mapping.MipCount() == 0u)
-        return 0u;
-    const uint32 clampedDesired = std::min(desiredMip, m_Mapping.MipCount() - 1u);
-    // Stop at the working set that fits. Replacing an earlier request would
-    // invalidate its generation before dispatch and discard the coarse fallback.
-    uint32 remainingSlots = PhysicalPages();
-    uint32 added = 0u;
-    for (uint32 mip = m_Mapping.MipCount(); mip-- > clampedDesired && added < maxRequests;)
+    demand = demand.first(std::min(demand.size(), m_Slots.size()));
+    for (auto& slot : m_Slots)
+        slot.Wanted = false;
+    // Reserve all hits before the first miss can evict a later hit.
+    for (const auto& key : demand)
     {
-        uint32 x0 = 0u;
-        uint32 y0 = 0u;
-        uint32 x1 = 0u;
-        uint32 y1 = 0u;
-        if (!m_Mapping.PageRectForWorldBounds(boundsMin, boundsMax, mip, x0, y0, x1, y1))
-            continue;
-        for (uint32 y = y0; y <= y1 && added < maxRequests; ++y)
+        const uint32 layer = FindPhysicalLayer(key);
+        if (layer != kRuntimeVirtualTextureInvalidLayer)
         {
-            for (uint32 x = x0; x <= x1 && added < maxRequests; ++x)
-            {
-                if (remainingSlots == 0u)
-                    return added;
-                --remainingSlots;
-                const RuntimeVirtualTexturePageKey key{mip, x, y};
-                const uint32 existing = FindPhysicalLayer(key);
-                if (existing != kRuntimeVirtualTextureInvalidLayer)
-                {
-                    RuntimeVirtualTextureSlot& resident = m_Slots[existing];
-                    resident.LastUsedFrame = frameIndex;
-                    if (!resident.Dirty || resident.Pinned)
-                        continue;
-                    outRequests.push_back(RuntimeVirtualTexturePageRequest{key, existing,
-                                                                          resident.Generation});
-                    ++added;
-                    continue;
-                }
-                const int32 layer = RequestPage(key, frameIndex);
-                if (layer < 0)
-                    return added;
-                const RuntimeVirtualTextureSlot& slot = m_Slots[static_cast<uint32>(layer)];
-                outRequests.push_back(RuntimeVirtualTexturePageRequest{key, static_cast<uint32>(layer),
-                                                                      slot.Generation});
-                ++added;
-            }
+            m_Slots[layer].Wanted = true;
+            m_Slots[layer].LastUsedFrame = frameIndex;
         }
+    }
+
+    uint32 added = 0u;
+    for (const auto& key : demand)
+    {
+        if (added == maxRequests)
+            break;
+        uint32 layer = FindPhysicalLayer(key);
+        if (layer == kRuntimeVirtualTextureInvalidLayer)
+        {
+            if (key.Mip >= m_Mapping.MipCount() || key.X >= m_Mapping.PagesX(key.Mip) ||
+                key.Y >= m_Mapping.PagesY(key.Mip))
+                continue;
+            const int32 allocated = Allocate(key, frameIndex, true);
+            if (allocated < 0)
+                continue;
+            layer = static_cast<uint32>(allocated);
+        }
+        const auto& slot = m_Slots[layer];
+        if (!slot.Dirty || slot.Pinned)
+            continue;
+        outRequests.push_back({key, layer, slot.Generation});
+        ++added;
     }
     return added;
 }
@@ -263,7 +262,7 @@ bool RuntimeVirtualTexturePageCache::PackPageTableWords(uint32 version, std::vec
     for (uint32 layer = 0u; layer < m_Slots.size(); ++layer)
     {
         const auto& slot = m_Slots[layer];
-        if (!slot.Resident || slot.Dirty)
+        if (!slot.Published())
             continue;
         const uint32 directory = directoryBase + slot.Key.Mip * kRuntimeVirtualTextureMipDirectoryWords;
         const uint32 entry = outWords[directory + 2u] + slot.Key.Y * outWords[directory] + slot.Key.X;

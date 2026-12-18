@@ -588,6 +588,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.cpp
 	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureProjector.cpp
 	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeedback.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeedback.h
 	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.cpp
 	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeSchema.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp

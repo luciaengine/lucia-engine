@@ -3,6 +3,9 @@
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureProjector.h"
 
+#include "../Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeedback.h"
+#include "Mathematics/MatrixOps.h"
+#include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -385,13 +388,12 @@ TEST(RuntimeVirtualTextureTests, InvalidationDropsDirtyPagesFromTableUntilReproj
     EXPECT_EQ(kRuntimeVirtualTextureInvalidLayer, words[24]);
 }
 
-TEST(RuntimeVirtualTextureTests, PageRequestsCoverBoundsCoarseFirstWithinBudget)
+TEST(RuntimeVirtualTextureTests, PageRequestsRespectDemandOrderAndBudget)
 {
     RuntimeVirtualTexturePageCache cache(MakeTestDesc(4u));
+    const RuntimeVirtualTexturePageKey demand[] = {{1u, 0u, 0u}, {0u, 0u, 0u}, {0u, 1u, 0u}};
     std::vector<RuntimeVirtualTexturePageRequest> requests;
-    const uint32 added = cache.RequestPagesForWorldBounds(
-        Mathematics::Vector3(0.0f, 0.0f, 0.0f), Mathematics::Vector3(200.0f, 20.0f, 100.0f), 0u,
-        0u, 2u, requests);
+    const uint32 added = cache.RequestPages(demand, 0u, 2u, requests);
     ASSERT_EQ(2u, added);
     ASSERT_EQ(2u, requests.size());
     EXPECT_EQ((RuntimeVirtualTexturePageKey{1u, 0u, 0u}), requests[0].Key);
@@ -401,17 +403,13 @@ TEST(RuntimeVirtualTextureTests, PageRequestsCoverBoundsCoarseFirstWithinBudget)
         cache.MarkPageProjected(request.PhysicalLayer, request.Generation);
 
     std::vector<RuntimeVirtualTexturePageRequest> remaining;
-    EXPECT_EQ(1u, cache.RequestPagesForWorldBounds(Mathematics::Vector3(0.0f, 0.0f, 0.0f),
-                                                   Mathematics::Vector3(200.0f, 20.0f, 100.0f), 0u, 1u,
-                                                   4u, remaining));
+    EXPECT_EQ(1u, cache.RequestPages(demand, 1u, 4u, remaining));
     ASSERT_EQ(1u, remaining.size());
     EXPECT_EQ((RuntimeVirtualTexturePageKey{0u, 1u, 0u}), remaining[0].Key);
 
     cache.InvalidateAll();
     std::vector<RuntimeVirtualTexturePageRequest> reproject;
-    EXPECT_EQ(2u, cache.RequestPagesForWorldBounds(Mathematics::Vector3(0.0f, 0.0f, 0.0f),
-                                                   Mathematics::Vector3(200.0f, 20.0f, 100.0f), 0u, 2u,
-                                                   2u, reproject));
+    EXPECT_EQ(2u, cache.RequestPages(demand, 2u, 2u, reproject));
     ASSERT_EQ(2u, reproject.size());
     EXPECT_EQ((RuntimeVirtualTexturePageKey{1u, 0u, 0u}), reproject[0].Key);
     EXPECT_EQ((RuntimeVirtualTexturePageKey{0u, 0u, 0u}), reproject[1].Key);
@@ -423,19 +421,74 @@ TEST(RuntimeVirtualTextureTests, SmallCacheKeepsCoarseFallbackAndSkipsPinnedWork
 {
     const auto desc = MakeTestDesc(2u);
     RuntimeVirtualTexturePageCache cache(desc);
+    const RuntimeVirtualTexturePageKey demand[] = {{1u, 0u, 0u}, {0u, 0u, 0u}, {0u, 1u, 0u}};
     std::vector<RuntimeVirtualTexturePageRequest> requests;
-    ASSERT_EQ(2u, cache.RequestPagesForWorldBounds(desc.WorldMin, desc.WorldMax, 0u, 1u, 8u, requests));
+    ASSERT_EQ(2u, cache.RequestPages(demand, 1u, 8u, requests));
     ASSERT_EQ(1u, requests.front().Key.Mip);
     cache.SetPagePinned(requests.front().PhysicalLayer, true);
     requests.clear();
-    ASSERT_EQ(1u, cache.RequestPagesForWorldBounds(desc.WorldMin, desc.WorldMax, 0u, 2u, 8u, requests));
+    ASSERT_EQ(1u, cache.RequestPages(demand, 2u, 8u, requests));
     EXPECT_EQ(0u, requests.front().Key.Mip);
     cache.MarkPageProjected(requests.front().PhysicalLayer, requests.front().Generation);
     cache.SetPagePinned(0u, false);
     cache.MarkPageProjected(0u, cache.Slot(0u)->Generation);
     requests.clear();
-    EXPECT_EQ(0u, cache.RequestPagesForWorldBounds(desc.WorldMin, desc.WorldMax, 0u, 3u, 8u, requests));
+    EXPECT_EQ(0u, cache.RequestPages(demand, 3u, 8u, requests));
     EXPECT_EQ(0u, cache.EvictionCount());
+}
+
+TEST(RuntimeVirtualTextureTests, FeedbackRespondsToRangeResolutionAndDirection)
+{
+    auto desc = MakeTestDesc(32u);
+    desc.Projection = RuntimeVirtualTextureProjection::XY;
+    desc.WorldMin = {-4.0f, -4.0f, 0.0f};
+    desc.WorldMax = {4.0f, 4.0f, 0.1f};
+    desc.PageCountX = desc.PageCountY = 4u;
+    RuntimeVirtualTextureMapping mapping(desc);
+    RuntimeVirtualTextureFeedback feedback;
+    CameraData camera{};
+    camera.cameraPos = {0.0f, 0.0f, -10.0f, 0.0f};
+    const Mathematics::Vector3 eye{0.0f, 0.0f, -10.0f};
+    camera.view = Mathematics::MakeLookAtLH(eye, {0, 0, 0}, {0, 1, 0});
+    camera.proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.0f, 1.0f, 0.1f, 100.0f);
+    camera.viewProj = camera.proj * camera.view;
+    feedback.Update(mapping, camera, 128u, 100.0f);
+    ASSERT_EQ(1u, feedback.Pages().size());
+    EXPECT_EQ(2u, feedback.Pages().front().Mip);
+    feedback.Update(mapping, camera, 1080u, 100.0f);
+    EXPECT_EQ(21u, feedback.Pages().size());
+    feedback.Update(mapping, camera, 1080u, 5.0f);
+    EXPECT_TRUE(feedback.Pages().empty());
+    camera.view = Mathematics::MakeLookAtLH(eye, {0, 0, -20}, {0, 1, 0});
+    camera.viewProj = camera.proj * camera.view;
+    feedback.Update(mapping, camera, 1080u, 100.0f);
+    EXPECT_TRUE(feedback.Pages().empty());
+}
+
+TEST(RuntimeVirtualTextureTests, OldReaderDrainsBeforeFineLayerIsReassigned)
+{
+    RuntimeVirtualTexturePageCache cache(MakeTestDesc(2u));
+    const RuntimeVirtualTexturePageKey left[] = {{1u, 0u, 0u}, {0u, 0u, 0u}};
+    const RuntimeVirtualTexturePageKey right[] = {{0u, 1u, 0u}, {1u, 0u, 0u}};
+    std::vector<RuntimeVirtualTexturePageRequest> requests;
+    ASSERT_EQ(2u, cache.RequestPages(left, 1u, 2u, requests));
+    for (const auto& page : requests)
+        cache.MarkPageProjected(page.PhysicalLayer, page.Generation);
+    cache.SetPagePinned(1u, true);
+    requests.clear();
+    EXPECT_EQ(0u, cache.RequestPages(right, 2u, 2u, requests));
+    EXPECT_TRUE(cache.Slot(0u)->Published());
+    EXPECT_FALSE(cache.Slot(1u)->Published());
+    EXPECT_EQ(1u, cache.FindPhysicalLayer(left[1]));
+    std::vector<uint32> words;
+    ASSERT_TRUE(cache.PackPageTableWords(2u, words));
+    EXPECT_EQ(kRuntimeVirtualTextureInvalidLayer, words[22]);
+    EXPECT_EQ(0u, words[24]);
+    cache.SetPagePinned(1u, false);
+    ASSERT_EQ(1u, cache.RequestPages(right, 3u, 2u, requests));
+    EXPECT_EQ(1u, requests[0].PhysicalLayer);
+    EXPECT_EQ(right[0], requests[0].Key);
+    EXPECT_TRUE(cache.Slot(0u)->Published());
 }
 
 TEST(RuntimeVirtualTextureTests, ProjectionCompositesLayersAndSamplingFallsBackToCoarsePage)
