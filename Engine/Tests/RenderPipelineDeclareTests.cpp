@@ -48796,9 +48796,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
                     cfg.InternalResolutionScale = world == 1u ? 0.75f : 1.0f;
+                    // Compare the two exact light loops before history reuse and spatial filtering.
+                    // The megakernel and wavefront arms above still cover the full denoised path.
                     if (world != 1u)
+                    {
                         cfg.RadianceCache = false;
-                    cfg.TemporalUpscale = true;
+                        cfg.RestirGi = false;
+                        cfg.Denoise = false;
+                    }
+                    cfg.TemporalUpscale = world == 1u;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
@@ -48851,8 +48857,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                 light.type = Components::LightType::Directional;
             rs.SubmitLight(3u, light);
         }
-        const auto localImg = runMode(true, localView, 2u);
-        const auto mixedImg = runMode(true, mixedView, 3u);
+        const auto localImg = runMode(false, localView, 2u);
+        const auto mixedImg = runMode(false, mixedView, 3u);
+        const ViewId localSplitView = rs.Views().AllocateView("PTLocalSplit", camId);
+        const ViewId mixedSplitView = rs.Views().AllocateView("PTMixedSplit", camId);
+        rs.Views().SetViewWorldId(localSplitView, 2u);
+        rs.Views().SetViewWorldId(mixedSplitView, 3u);
+        const auto localSplit = runMode(true, localSplitView, 2u);
+        const auto mixedSplit = runMode(true, mixedSplitView, 3u);
+        ASSERT_EQ(localSplit.width, 64u);
+        ASSERT_EQ(mixedSplit.width, 64u);
+        ASSERT_EQ(localSplit.height, 64u);
+        ASSERT_EQ(mixedSplit.height, 64u);
         ASSERT_EQ(localImg.width, 64u);
         ASSERT_EQ(mixedImg.width, 64u);
         ASSERT_EQ(localImg.height, 64u);
@@ -48879,9 +48895,32 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const float wfCenter = readLum(wfImg, 24u, 32u);
         const float wfGlass = readLum(wfImg, 48u, 32u);
         EXPECT_GT(readLum(localImg, 24u, 32u), 0.05f);
-        for (uint32_t y = 0; y < 64; ++y)
-            for (uint32_t x = 0; x < 64; ++x)
-                ASSERT_NEAR(readLum(localImg, x, y), readLum(mixedImg, x, y), 0.005f) << x << ", " << y;
+        // The shared light loop is deterministic in the megakernel. Check every channel
+        // there. Repeated split dispatches of the same view differ even with identical
+        // lights, so bound the sum of absolute channel errors across that image.
+        const auto readChannel = [](const ViewReadbackResult& image, size_t offset) {
+            uint16_t bits = 0;
+            std::memcpy(&bits, image.pixels.data() + offset, sizeof(bits));
+            return Mathematics::HalfToFloat(bits);
+        };
+        double splitEnergy = 0.0;
+        double splitError = 0.0;
+        for (size_t pixel = 0; pixel < 64u * 64u; ++pixel)
+        {
+            for (size_t channel = 0; channel < 3u; ++channel)
+            {
+                const size_t offset = (pixel * 4u + channel) * sizeof(uint16_t);
+                ASSERT_EQ(readChannel(localImg, offset), readChannel(mixedImg, offset))
+                    << "pixel " << pixel << " channel " << channel;
+                const float local = readChannel(localSplit, offset);
+                splitEnergy += std::abs(local);
+                splitError += std::abs(local - readChannel(mixedSplit, offset));
+            }
+        }
+        EXPECT_GT(readLum(localSplit, 24u, 32u), 0.05f);
+        // Same-input repeats on RADV differ by up to 0.13%. Keep the limit below
+        // the 1/64 contribution of one omitted equal-intensity light.
+        EXPECT_LT(splitError, 0.005 * splitEnergy);
         EXPECT_GT(megaCenter, 0.05f);
         EXPECT_GT(wfCenter, 0.05f);
         EXPECT_GT(wfGlass, 0.03f);
