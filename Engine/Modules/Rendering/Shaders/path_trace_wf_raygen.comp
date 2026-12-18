@@ -94,6 +94,8 @@ void main()
     uint rSelKey = kInvalidLightKey;
     vec2 rSelUv = vec2(0.0);
     float rSelTargetPdf = 0.0;
+    vec4 candidateRay = vec4(0.0);
+    vec4 visibleRay = vec4(0.0);
     float rWSum = 0.0;
     float rM = 0.0;
     bool primaryUseRestir = false;
@@ -285,20 +287,21 @@ void main()
                                 rSelKey = cKey;
                                 rSelUv = cUv;
                                 rSelTargetPdf = tPdf;
+                                candidateRay = vec4(lDir, lDist);
                             }
                         }
 
                         if (rSelKey != kInvalidLightKey && rSelTargetPdf > 0.0)
                         {
-                            vec3 chkD, chkDf, chkSp;
-                            float chkDist;
-                            EvaluateLightSample(rSelKey, rSelUv, primaryHs.HitPos, primaryHs.Surf, primaryHs.V, chkD, chkDist, chkDf, chkSp);
-                            if (chkDist > 0.004 && TraceShadowRay(primaryHs.HitPos + primaryHs.GeomN * 0.003, chkD, chkDist))
+                            // Keep the sampled ray instead of evaluating the winning light again.
+                            if (TraceShadowRay(primaryHs.HitPos + primaryHs.GeomN * 0.003, candidateRay.xyz, candidateRay.w))
                             {
                                 rSelKey = kInvalidLightKey;
                                 rSelTargetPdf = 0.0;
                                 rWSum = 0.0;
                             }
+                            else
+                                visibleRay = candidateRay;
                         }
 
                         if (uFlags.x == 0u && uFlags.y != 0u)
@@ -428,7 +431,10 @@ void main()
                 vec3 selDir, selDiff, selSpec;
                 float selDist;
                 float chkPdf = EvaluateLightSample(rSelKey, rSelUv, primaryHs.HitPos, primaryHs.Surf, primaryHs.V, selDir, selDist, selDiff, selSpec);
-                bool occluded = (selDist > 0.004) && TraceShadowRay(primaryHs.HitPos + primaryHs.GeomN * 0.003, selDir, selDist);
+                // Both queries start at this same primary hit. Reuse visibility only for an
+                // identical ray, since temporal or spatial selection can change an area sample.
+                bool occluded = selDist > 0.004 && any(notEqual(visibleRay, vec4(selDir, selDist))) &&
+                                TraceShadowRay(primaryHs.HitPos + primaryHs.GeomN * 0.003, selDir, selDist);
                 if (chkPdf > 0.0 && !occluded)
                 {
                     sampleDiff += throughput * selDiff * curW;
