@@ -30,14 +30,17 @@ void main()
     int i = 3 * (p.y * extent.x + p.x);
     vec2 delta = texelFetch(uMotion, p, 0).xy;
     // Smooth glass has two moving images but only one motion vector. Recover
-    // native contrast where another glass pixel supports the current sample.
-    // Neighbors bound the correction, so an isolated spike cannot set its size.
+    // native contrast only where neighbors agree with the center. Trim the
+    // brightest and darkest taps to keep a single path from setting the gain.
     if (current[i + 1].w < 0.0 && current[i + 2].w < 0.06 && current[i].w > 0.0 &&
         all(greaterThan(p, ivec2(0))) && all(lessThan(p, extent - 1)))
     {
         const ivec2 offsets[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
-        vec3 lower = reconstructed;
-        vec3 upper = reconstructed;
+        vec3 center = texelFetch(uNative, p, 0).rgb;
+        vec3 lower = center;
+        vec3 upper = center;
+        vec3 sum = center;
+        float count = 1.0;
         for (int k = 0; k < 4; ++k)
         {
             ivec2 q = p + offsets[k];
@@ -46,11 +49,17 @@ void main()
                 abs(current[i].w - current[j].w) > 0.02 * current[i].w)
                 continue;
             vec3 neighbor = texelFetch(uNative, q, 0).rgb;
+            sum += neighbor;
+            count += 1.0;
             lower = min(lower, neighbor);
             upper = max(upper, neighbor);
         }
-        vec3 supported = clamp(texelFetch(uNative, p, 0).rgb, lower, upper);
-        result += (supported - reconstructed) * (0.75 * weight);
+        if (count >= 4.0)
+        {
+            vec3 estimate = (sum - lower - upper) / (count - 2.0);
+            vec3 supported = clamp(estimate, min(center, reconstructed), max(center, reconstructed));
+            result += (supported - reconstructed) * (0.68 * weight);
+        }
     }
     if ((flags & 1u) != 0u && all(lessThanEqual(abs(delta), vec2(7.5))) &&
         current[i].w > 0.0 && current[i + 2].w >= 0.8 && current[i + 1].w >= 0.0)
