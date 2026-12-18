@@ -616,7 +616,7 @@ button.camera-settings-icon,
 }
 
 .performance-budget-icon {
-	background-image: url("editor:Icons/SettingsPerformance.svg");
+	background-image: url("editor:Icons/performance-budget.svg");
 	background-size: 16px 16px;
 	background-repeat: no-repeat;
 	background-position: center;
