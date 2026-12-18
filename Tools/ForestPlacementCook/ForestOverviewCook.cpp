@@ -95,7 +95,13 @@ uint32 FirstSampleAt(double distance, double step, uint32 side)
     return static_cast<uint32>(std::clamp(std::ceil(distance / step - 0.5), 0.0, static_cast<double>(side)));
 }
 
-void StampTree(std::span<Rgba> samples, const Tile& tile, const TopView& view, const PackedPlacement& tree)
+struct CanopySample
+{
+    Rgba Strongest{};
+    float OpenSky = 1.0f;
+};
+
+void StampTree(std::span<CanopySample> samples, const Tile& tile, const TopView& view, const PackedPlacement& tree)
 {
     const auto& src = view.Source;
     const uint32 side = src.TileSize * kSamplesPerAxis;
@@ -128,19 +134,31 @@ void StampTree(std::span<Rgba> samples, const Tile& tile, const TopView& view, c
             const size_t imageCol = static_cast<uint32>(u * image.Width);
             const size_t offset = (imageRow * image.Width + imageCol) * 4;
             auto& sample = samples[row * side + col];
-            // Keep the most opaque canopy hit. Placements from other pages never write this tile.
-            if (image.Pixels[offset + 3] > sample[3])
-                std::copy_n(image.Pixels.data() + offset, 4, sample.begin());
+            // Retain the strongest hit's color, but each crown only covers the sky
+            // left open by the others. Both color and shadow use this coverage.
+            const uint8 alpha = image.Pixels[offset + 3];
+            sample.OpenSky *= 1.0f - static_cast<float>(alpha) / 255.0f;
+            if (alpha > sample.Strongest[3])
+                std::copy_n(image.Pixels.data() + offset, 4, sample.Strongest.begin());
         }
     }
 }
 
-bool ResolveTile(std::span<uint8> atlas, uint32 width, uint32 x, uint32 z, const TopView& view,
-                 std::span<const Rgba> samples)
+struct TileRect
+{
+    uint32 Left;
+    uint32 Top;
+    uint32 Right;
+    uint32 Bottom;
+};
+
+TileRect ResolveTile(std::span<uint8> atlas, uint32 width, uint32 x, uint32 z, const TopView& view,
+                 std::span<const CanopySample> samples)
 {
     const uint32 side = view.Source.TileSize;
     const uint32 sampleSide = side * kSamplesPerAxis;
     bool visible = false;
+    TileRect rect{side, side, 0, 0};
     for (uint32 row = 0; row < side; ++row)
         for (uint32 col = 0; col < side; ++col)
         {
@@ -151,9 +169,10 @@ bool ResolveTile(std::span<uint8> atlas, uint32 width, uint32 x, uint32 z, const
                 {
                     const auto& pixel = samples[(row * kSamplesPerAxis + subZ) * sampleSide +
                                                 col * kSamplesPerAxis + subX];
-                    weight += pixel[3];
+                    const auto opacity = static_cast<uint32>((1.0f - pixel.OpenSky) * 255.0f + 0.5f);
+                    weight += opacity;
                     for (size_t channel = 0; channel < color.size(); ++channel)
-                        color[channel] += pixel[channel] * pixel[3];
+                        color[channel] += pixel.Strongest[channel] * opacity;
                 }
             if (weight == 0)
                 continue;
@@ -162,8 +181,18 @@ bool ResolveTile(std::span<uint8> atlas, uint32 width, uint32 x, uint32 z, const
                 atlas[offset + channel] = static_cast<uint8>((color[channel] + weight / 2) / weight);
             atlas[offset + 3] = static_cast<uint8>((weight + kSampleCount / 2) / kSampleCount);
             visible |= atlas[offset + 3] >= 64;
+            rect.Left = std::min(rect.Left, col);
+            rect.Top = std::min(rect.Top, row);
+            rect.Right = std::max(rect.Right, col + 1);
+            rect.Bottom = std::max(rect.Bottom, row + 1);
         }
-    return visible;
+    if (!visible)
+        return {};
+    // Retain two full mip-3 texels around every nonzero sample for the mip
+    // filter and bilinear reconstruction. Small tiles keep their entire quad.
+    constexpr uint32 pad = 2 * kMipAlignedTile;
+    return {std::max(rect.Left, pad) - pad, std::max(rect.Top, pad) - pad,
+            std::min(side, rect.Right + pad), std::min(side, rect.Bottom + pad)};
 }
 
 struct OverviewMesh
@@ -295,7 +324,7 @@ void CookForestOverview(const std::filesystem::path& archive, const std::filesys
     std::vector<uint8> atlas(static_cast<size_t>(width) * height * 4);
     for (size_t offset = 0; offset < atlas.size(); offset += 4)
         std::copy(view.Transparent.begin(), view.Transparent.end(), atlas.data() + offset);
-    std::vector<Rgba> samples(static_cast<size_t>(source.TileSize) * source.TileSize * kSampleCount);
+    std::vector<CanopySample> samples(static_cast<size_t>(source.TileSize) * source.TileSize * kSampleCount);
     OverviewMesh mesh;
     SharedFileReader file;
     if (!file.Open(archive))
@@ -340,13 +369,20 @@ void CookForestOverview(const std::filesystem::path& archive, const std::filesys
 
         const uint32 x = index % columns * cell + gutter;
         const uint32 z = index / columns * cell + gutter;
-        std::fill(samples.begin(), samples.end(), Rgba{});
+        std::fill(samples.begin(), samples.end(), CanopySample{});
         for (const auto& tree : trees)
             StampTree(samples, tile, view, tree);
-        if (!ResolveTile(atlas, width, x, z, view, samples))
+        const TileRect rect = ResolveTile(atlas, width, x, z, view, samples);
+        if (rect.Right == 0)
             throw std::runtime_error("No visible canopy in page " + std::to_string(index) + ". Increase the tile size.");
-        AppendQuad(mesh, page, tile, canopyHeight, Mathematics::Vector2(float(x) / width, float(z) / height),
-                   Mathematics::Vector2(float(x + source.TileSize) / width, float(z + source.TileSize) / height));
+        const double dx = (tile.MaxX - tile.MinX) / source.TileSize;
+        const double dz = (tile.MaxZ - tile.MinZ) / source.TileSize;
+        const Tile cropped{tile.MinX + rect.Left * dx, tile.MinZ + rect.Top * dz,
+                           tile.MaxX - (source.TileSize - rect.Right) * dx,
+                           tile.MaxZ - (source.TileSize - rect.Bottom) * dz};
+        AppendQuad(mesh, page, cropped, canopyHeight,
+                   Mathematics::Vector2(float(x + rect.Left) / width, float(z + rect.Top) / height),
+                   Mathematics::Vector2(float(x + rect.Right) / width, float(z + rect.Bottom) / height));
     }
     const auto png = Image::EncodePng(atlas, width, height);
     if (png.empty())

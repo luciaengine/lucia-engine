@@ -81,6 +81,41 @@ def check_overview(tool, root, cook, header, output):
             assert mesh.read_bytes() == glb
 
 
+def check_sparse_canopy(tool, root, cook, header, output):
+    # A single translucent crown falls below the material cutoff. Two overlapping
+    # crowns cover 34% of the ground, enough to draw and cast an overview shadow.
+    source = root / "sparse.png"
+    mesh = root / "sparse.glb"
+    pixels = b"".join(bytes((80, 120, 40, 48 if 3 <= x <= 4 and 3 <= y <= 4 else 0))
+                      for y in range(8) for x in range(8))
+    source.write_bytes(png_rgba(8, 8, pixels))
+    command = [tool, "--overview", output, source, mesh, "-1", "-1", "1", "1", "3", "64"]
+    assert cook(header + "0,0,0,0,0,0.75\n").returncode == 0
+    assert subprocess.run(command, capture_output=True).returncode != 0
+    assert cook(header + "0,0,0,0,0,0.75\n0,0,1,0,90,0.75\n").returncode == 0
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    glb = mesh.read_bytes()
+    size, = struct.unpack_from("<I", glb, 12)
+    asset = json.loads(glb[20:20 + size])
+    payload = glb[28 + size:]
+
+    def vertices(attribute, fmt):
+        accessor = asset["meshes"][0]["primitives"][0]["attributes"][attribute]
+        view = asset["bufferViews"][asset["accessors"][accessor]["bufferView"]]
+        start = view["byteOffset"]
+        return list(struct.iter_unpack(fmt, payload[start:start + view["byteLength"]]))
+
+    positions = vertices("POSITION", "<3f")
+    uv = vertices("TEXCOORD_0", "<2f")
+    assert len(positions) == len(uv) == 4
+    for (x, _, z), (u, v) in zip(positions, uv):
+        # The crop keeps the original atlas projection, including the glTF X reflection.
+        assert 0.25 < abs(x) < 1.0 and 0.25 < abs(z) < 1.0
+        assert abs(-x - (u * 72 - 36) * 2 ** 0.5 * 0.75 / 32) < 1e-5
+        assert abs(z - (v * 72 - 36) * 2 ** 0.5 * 0.75 / 32) < 1e-5
+
+
 def png_rgba(width, height, pixels):
     rows = b"".join(b"\x00" + pixels[row * width * 4:(row + 1) * width * 4] for row in range(height))
     return (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) +
@@ -245,6 +280,7 @@ def main():
         result = subprocess.run(command, capture_output=True, text=True)
         assert result.returncode == 0 and output.read_bytes() == ordered, result.stderr
         check_overview(tool, root, cook, header, output)
+        check_sparse_canopy(tool, root, cook, header, output)
         check_splats(tool, root)
 
 
