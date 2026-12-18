@@ -31,7 +31,7 @@ The rejected alternative is a second implementation of the three.js API on top o
 
 In the desktop editor, enable **Use Shared Scene** on the Three.js Scene component. An `InstancedMesh` with an opaque, untextured `MeshStandardMaterial` and static triangle geometry appears as one editable group. Change its instance transforms with `setMatrixAt` and its active instance count with `count`. Lucia's native renderer batches and culls the instances. They share the group's editing controls, and gameplay and collision still use separate engine entities.
 
-Use a uniform material for each group. Shared Scene skips instanced groups that use per-instance colors or morph data. The separate Three.js canvas renderer has its own support for instancing.
+Use a uniform material for each group. Call `setColorAt` to tint copies individually. In raster rendering, the instance's linear RGB multiplies the material's base color. A copy without an assigned color uses white. Shared Scene skips instanced groups that use morph data. The Three.js canvas renderer also supports instancing.
 
 ## Coordinate conversion
 

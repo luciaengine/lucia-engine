@@ -154,21 +154,27 @@ private:
 
     struct InstanceBatch
     {
-        static constexpr size_t kMatricesPerRange = 64;
+        static constexpr size_t kInstancesPerRange = 64;
         using SourceMatrix = std::array<float, 16>;
+        using SourceColor = std::array<float, 3>;
 
         struct Range
         {
             Mathematics::AABB Bounds = Mathematics::AABB::Empty();
             uint64_t DirtyMatrices = 0;
+            uint64_t DirtyColors = 0;
         };
 
         // Read a borrowed typed-array view synchronously. Keep dirty bits until renderer submission.
         void Update(std::span<const uint8_t> bytes, const Mathematics::BoundingBox& meshBounds);
+        void UpdateColors(std::span<const uint8_t> bytes);
         bool IsDirty(size_t index) const;
+        bool IsColorDirty(size_t index) const;
+        Mathematics::Vector4 ColorPayload(size_t index) const;
         void ClearDirtyRanges();
 
         std::vector<SourceMatrix> Source;
+        std::vector<SourceColor> Colors;
         std::vector<std::optional<Mathematics::Matrix4x4>> Matrices;
         std::vector<Range> Ranges;
         std::vector<uint32_t> Rows;
@@ -182,8 +188,8 @@ private:
         uint32_t LastFlags = 0u;
     };
 
-    using ReadInstanceMatrices = FunctionRef<void(uint32_t, InstanceBatch&, const Mathematics::BoundingBox&)>;
-    void SyncFromScene(std::span<const MirrorNodeDesc> nodes, ReadInstanceMatrices readInstanceMatrices);
+    using ReadInstanceAttributes = FunctionRef<void(uint32_t, InstanceBatch&, const Mathematics::BoundingBox&)>;
+    void SyncFromScene(std::span<const MirrorNodeDesc> nodes, ReadInstanceAttributes readInstanceAttributes);
 
     struct RegisteredMesh
     {

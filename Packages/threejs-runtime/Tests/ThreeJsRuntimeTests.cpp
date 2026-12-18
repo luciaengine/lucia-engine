@@ -8479,6 +8479,7 @@ globalThis.replaceFirstMatrix = (x) => {
     batch.instanceMatrix.array = batch.instanceMatrix.array.slice();
     batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
 };
+globalThis.tintFirstInstance = (r) => batch.setColorAt(0, new THREE.Color().setRGB(r, 0.375, 0.75));
 globalThis.setFirstInstance = (x) => batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
 globalThis.drawBatch = (count, visible = true) => {
     if (count < 0) {
@@ -8487,6 +8488,37 @@ globalThis.drawBatch = (count, visible = true) => {
         scene.add(batch);
         batch.count = count;
         batch.visible = visible;
+    }
+    renderer.render(scene, camera);
+};
+
+let colorBatch;
+globalThis.drawColorBatch = phase => {
+    if (phase < 0) {
+        scene.remove(colorBatch);
+    } else {
+        const color = new THREE.Color();
+        if (!colorBatch) {
+            colorBatch = new THREE.InstancedMesh(
+                new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 10000);
+            colorBatch.name = 'ColorBatch10000';
+            colorBatch.castShadow = true;
+            const matrix = new THREE.Matrix4();
+            for (let index = 0; index < colorBatch.count; ++index) {
+                colorBatch.setMatrixAt(index, matrix.makeTranslation(index % 100 * 0.25, 0, -Math.floor(index / 100) * 0.25));
+                if (index % 2 === 0) colorBatch.setColorAt(index, color.setRGB(0.125, 0.5, 0.875));
+            }
+            scene.add(colorBatch);
+        }
+        if (phase === 1) {
+            for (let index = 63; index < colorBatch.count; index += 100)
+                colorBatch.setColorAt(index, color.setRGB(0.75, 0.25, 0.5));
+        }
+        if (phase === 2) {
+            for (let index = 0; index < colorBatch.count; ++index)
+                colorBatch.setColorAt(index, color.setRGB(0.875, index % 2 ? 0.75 : 0.25, 1.25));
+        }
+        if (phase === 3) colorBatch.instanceColor = null;
     }
     renderer.render(scene, camera);
 };
@@ -8670,11 +8702,18 @@ renderer.render(scene, camera);
     EXPECT_NEAR(dirtyBatchBounds->Box.ToAABB().max.x, 7.5f, 1e-4f);
 
     const uint32_t firstSlot = static_cast<uint32_t>(rows.size() - 3u);
-    ASSERT_TRUE(drawBatch("replaceFirstMatrix(2); drawBatch(3); drawBatch(3)")) << error;
+    ASSERT_TRUE(drawBatch("tintFirstInstance(0.25); replaceFirstMatrix(2); drawBatch(3); drawBatch(3)")) << error;
     EXPECT_NEAR(rows[firstSlot].transform[3][0], 5.0f, 1e-4f);
     EXPECT_NEAR(rows[firstSlot].prevTransform[3][0], 4.0f, 1e-4f);
-    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_FLOAT_EQ(rows[firstSlot].custom0.x, 0.25f);
+    const auto firstMovedStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot);
+    const auto adjacentStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot + 1u);
+    ASSERT_TRUE(drawBatch("tintFirstInstance(0.5); drawBatch(3)")) << error;
     EXPECT_EQ(rows[firstSlot].prevTransform, rows[firstSlot].transform);
+    EXPECT_FLOAT_EQ(rows[firstSlot].custom0.x, 0.5f);
+    EXPECT_GT(renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot), firstMovedStamp);
+    EXPECT_EQ(renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot + 1u), adjacentStamp);
+    EXPECT_TRUE(renderServices.GetFrameMovers().empty());
 
     // Batch pose changes reach retained rows even when their local matrices stay byte-identical.
     ASSERT_TRUE(drawBatch("setBatchX(2048); drawBatch(3)")) << error;
@@ -8704,6 +8743,53 @@ renderer.render(scene, camera);
     ASSERT_TRUE(batchProxy.IsValid());
     EXPECT_FALSE(session.SceneMirror().IsPickableEntity(batchProxy));
     EXPECT_FALSE(world.HasComponent<Components::LocalBounds>(batchProxy));
+
+    // Visit every rendered row in a 10,000-copy batch, including white defaults and RGB edits.
+    const auto verifyColors = [&](int phase) {
+        const auto colorRows = submitted();
+        ASSERT_EQ(colorRows.size(), 10000u);
+        EXPECT_EQ(liveInstances(), previousInstances + 10000u);
+        EXPECT_TRUE(renderServices.GetFrameMovers().empty());
+        const auto& instances = renderServices.GetGPUScene()->GetInstances();
+        std::vector<bool> visited(10000u);
+        for (const auto& submission : colorRows)
+        {
+            ASSERT_LT(submission.instanceIndex, instances.size());
+            const auto& row = instances[submission.instanceIndex];
+            const int index = static_cast<int>(std::lround(row.transform[3][0] * 4.0f)) +
+                              static_cast<int>(std::lround(row.transform[3][2] * 4.0f)) * 100;
+            ASSERT_GE(index, 0);
+            ASSERT_LT(index, 10000);
+            EXPECT_FALSE(visited[index]);
+            visited[index] = true;
+            Mathematics::Vector4 expected{1.0f, 1.0f, 1.0f, 1.0f};
+            if (phase <= 1 && index % 2 == 0)
+                expected = {0.125f, 0.5f, 0.875f, 1.0f};
+            if (phase == 1 && index % 100 == 63)
+                expected = {0.75f, 0.25f, 0.5f, 1.0f};
+            if (phase == 2)
+                expected = {0.875f, index % 2 ? 0.75f : 0.25f, 1.25f, 1.0f};
+            ASSERT_FLOAT_EQ(row.custom0.x, expected.x) << index;
+            ASSERT_FLOAT_EQ(row.custom0.y, expected.y) << index;
+            ASSERT_FLOAT_EQ(row.custom0.z, expected.z) << index;
+            ASSERT_FLOAT_EQ(row.custom0.w, 1.0f);
+        }
+    };
+    ASSERT_TRUE(drawBatch("drawColorBatch(0)")) << error;
+    verifyColors(0);
+    const auto beforeColorContent = renderServices.RenderContentVersion(worldId);
+    const auto beforeColorShadows = renderServices.ReadShadowCasterContentVersion(worldId);
+    ASSERT_TRUE(drawBatch("drawColorBatch(1); drawColorBatch(1)")) << error;
+    verifyColors(1);
+    EXPECT_GT(renderServices.RenderContentVersion(worldId), beforeColorContent);
+    EXPECT_EQ(renderServices.ReadShadowCasterContentVersion(worldId), beforeColorShadows);
+    ASSERT_TRUE(drawBatch("drawColorBatch(2)")) << error;
+    verifyColors(2);
+    ASSERT_TRUE(drawBatch("drawColorBatch(3)")) << error;
+    verifyColors(3);
+    ASSERT_TRUE(drawBatch("drawColorBatch(-1)")) << error;
+    EXPECT_TRUE(submitted().empty());
+
     ASSERT_TRUE(drawBatch("drawBatch(2)")) << error;
     ASSERT_EQ(liveInstances(), previousInstances + 2u);
 
