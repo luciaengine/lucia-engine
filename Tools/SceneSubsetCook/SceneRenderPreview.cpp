@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 
@@ -41,6 +42,7 @@ struct RenderView
 {
     WorldPosition Eye;
     ScenePreviewCamera Camera;
+    std::optional<ScenePreviewAnimation> Animation;
 };
 
 std::uint32_t ReadDimension(const json& camera, std::string_view key, std::uint32_t fallback)
@@ -67,6 +69,18 @@ RenderView ReadCamera(const fs::path& path)
     if (!std::isfinite(length) || length <= 0.0f)
         throw std::invalid_argument("Use distinct camera eye and target within the finite preview range");
 
+    if (const auto animation = request.find("animation"); animation != request.end())
+    {
+        const auto clip = animation->find("clip");
+        if (clip == animation->end() || !clip->is_number_integer() || *clip < 0 ||
+            *clip > std::numeric_limits<uint32>::max())
+            throw std::invalid_argument("animation.clip must be a nonnegative embedded clip index");
+        const auto seconds = animation->find("seconds");
+        if (seconds == animation->end() || !seconds->is_number() ||
+            !std::isfinite(seconds->get<float>()) || seconds->get<double>() < 0.0)
+            throw std::invalid_argument("animation.seconds must be a finite nonnegative number");
+        result.Animation = ScenePreviewAnimation{clip->get<uint32>(), seconds->get<float>()};
+    }
     auto& camera = result.Camera;
     camera.Width = ReadDimension(request, "width", camera.Width);
     camera.Height = ReadDimension(request, "height", camera.Height);
@@ -230,6 +244,7 @@ struct MeshSource
     std::uint32_t Submesh = 0;
     const ModelAsset* Model = nullptr;
     const PreviewGltfMaterial* Sampling = nullptr;
+    PreviewGltfAsset* Gltf = nullptr;
 };
 
 class PreviewAssets
@@ -331,7 +346,7 @@ MeshSource PreviewAssets::GetMesh(const json& renderer)
     const auto& materials = model.GetMaterials();
     return {&mesh, mesh.MaterialIndex < materials.size() ? &materials[mesh.MaterialIndex] : nullptr,
             reference.Path, {}, index, &model,
-            mesh.MaterialIndex < asset->Materials.size() ? &asset->Materials[mesh.MaterialIndex] : nullptr};
+            mesh.MaterialIndex < asset->Materials.size() ? &asset->Materials[mesh.MaterialIndex] : nullptr, asset.get()};
 }
 
 const MaterialAsset* PreviewAssets::GetMaterial(const AssetReference& reference)
@@ -574,9 +589,53 @@ SceneRenderPreview MakeSceneRenderPreview(const fs::path& cameraPath, const fs::
 
             json record{{"entityId", id}, {"asset", source.Asset}, {"submesh", source.Submesh},
                         {"skinnedBindPose", source.Geometry->Skinned}};
+            auto basis = pose.World.Basis;
+            auto relativePosition = pose.World.Position - view.Eye;
+            std::span<const float> palette;
+            std::span<const float> morphWeights;
+            Components::MorphTargetWeights weights;
+            if (source.Gltf && view.Animation)
+            {
+                const auto& mesh = *source.Geometry;
+                source.Gltf->SampleAnimation(*view.Animation);
+                bool sampled = false;
+                if (mesh.Skinned)
+                {
+                    if (!mesh.IsSkinned())
+                        record["animationWarning"] = "meshSkinInfluencesUnavailable";
+                    else
+                    {
+                        palette = source.Gltf->SkinPalette;
+                        if (palette.empty() && source.Gltf->AnimationWarning.empty())
+                            record["animationWarning"] = "animationPaletteUnavailable";
+                        if (!palette.empty())
+                        {
+                            record["skinnedBindPose"] = false;
+                            sampled = true;
+                        }
+                    }
+                }
+                else if (const auto motion = source.Gltf->RigidMotion(mesh))
+                {
+                    relativePosition = relativePosition + basis.Transform(motion->TransformPoint({}));
+                    basis = Mathematics::Matrix3x3(basis.GetGLM() * glm::mat3(motion->GetGLM()));
+                    record["rigidAnimation"] = true;
+                    sampled = true;
+                }
+                if (source.Gltf->SampleMorph(mesh, weights))
+                {
+                    morphWeights = {weights.weights, weights.weightCount};
+                    record["morphAnimation"] = true;
+                    sampled = true;
+                }
+                if (!source.Gltf->AnimationWarning.empty() && !record.contains("animationWarning"))
+                    record["animationWarning"] = source.Gltf->AnimationWarning;
+                if (sampled)
+                    record["animation"] = {{"clip", view.Animation->Clip}, {"seconds", source.Gltf->SampledSeconds}};
+            }
             const auto material = ResolveMaterial(*renderer, source, assets, record);
-            const auto stats = rasterizer.Draw(*source.Geometry, pose.World.Basis, pose.World.Position - view.Eye,
-                                               material, records.size());
+            const auto stats = rasterizer.Draw(*source.Geometry, basis, relativePosition,
+                                               material, records.size(), palette, morphWeights);
             submitted += stats.SourceTriangles;
             record["sourceTriangles"] = stats.SourceTriangles;
             record["trianglesInFrustum"] = stats.ClippedTriangles;
@@ -598,7 +657,7 @@ SceneRenderPreview MakeSceneRenderPreview(const fs::path& cameraPath, const fs::
         {"entities", std::move(records)}, {"skipped", std::move(skipped)},
         {"limitations", {
             "Uses authored base color, RGBA albedo, alpha masks, emission factors, and vertex color with fixed preview lighting.",
-            "Uses two-sided triangles, bind poses, and LOD0. Alpha blending, additional texture channels, animation, and scene lighting are omitted.",
+            "Uses two-sided triangles and LOD0. Animation samples embedded glTF skin, rigid node, and morph weight tracks. Alpha blending, additional texture channels, and scene lighting are omitted.",
             "Mesh and material references need a file path under the asset root. Package aliases and GUID-only references are omitted."
         }}};
     auto images = rasterizer.EncodeImages();

@@ -204,6 +204,130 @@ class SceneSubsetCookTests(unittest.TestCase):
         self.assertGreater(rendered['visiblePixels'], 0)
         self.assertLess(rendered['visiblePixels'], 80*48//2)
 
+    def test_headless_render_samples_embedded_skin_animation(self):
+        views, accessors = [], []
+        data = bytearray()
+
+        def accessor(values, layout, component_type, count, shape, **bounds):
+            block = struct.pack(layout, *values)
+            views.append({'buffer': 0, 'byteOffset': len(data), 'byteLength': len(block)})
+            data.extend(block)
+            accessors.append({'bufferView': len(views)-1, 'componentType': component_type,
+                              'count': count, 'type': shape, **bounds})
+            return len(accessors)-1
+
+        position = accessor((-0.4, -0.5, 2, 0.4, -0.5, 2, 0, 0.5, 2), '<9f', 5126, 3, 'VEC3',
+                            min=[-0.4, -0.5, 2], max=[0.4, 0.5, 2])
+        joints = accessor((0, 0, 0, 0)*3, '<12B', 5121, 3, 'VEC4')
+        weights = accessor((1, 0, 0, 0)*3, '<12f', 5126, 3, 'VEC4')
+        times = accessor((0, 1), '<2f', 5126, 2, 'SCALAR', min=[0], max=[1])
+        translations = accessor((0, 0, 0, 0.5, 0, -0.75), '<6f', 5126, 2, 'VEC3')
+        (self.root/'skin.gltf').write_text(json.dumps({
+            'asset': {'version': '2.0'},
+            'buffers': [{'uri': 'data:application/octet-stream;base64,'+base64.b64encode(data).decode(),
+                         'byteLength': len(data)}],
+            'bufferViews': views, 'accessors': accessors,
+            'meshes': [{'primitives': [{'attributes': {'POSITION': position, 'JOINTS_0': joints,
+                                                      'WEIGHTS_0': weights}}]}],
+            'nodes': [{'mesh': 0, 'skin': 0}, {'name': 'Joint'}],
+            'skins': [{'joints': [1]}],
+            'scenes': [{'nodes': [0, 1]}], 'scene': 0,
+            'animations': [{'name': 'Move', 'samplers': [{'input': times, 'output': translations}],
+                            'channels': [{'sampler': 0, 'target': {'node': 1, 'path': 'translation'}}]}],
+        }))
+        self.scene.write_text('[scene name="Skin" version=1]\n[entity id="skin"]\n'
+                              'MeshRenderer.meshAsset=[path="skin.gltf"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        camera = {'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 80, 'height': 48}
+
+        def render(name, animation=None):
+            output = self.root/name
+            request = camera if animation is None else {**camera, 'animation': animation}
+            self.run_tool(render=request, output=output, asset_root=self.root)
+            report = json.loads((output/'render.json').read_text())
+            self.assertEqual(report['skipped'], [])
+            return report['entities'][0], (output/'render.png').read_bytes()
+
+        bind, bind_png = render('bind')
+        start, start_png = render('start', {'clip': 0, 'seconds': 0})
+        middle, middle_png = render('middle', {'clip': 0, 'seconds': 0.5})
+        end, end_png = render('end', {'clip': 0, 'seconds': 2})
+        missing, missing_png = render('missing', {'clip': 1, 'seconds': 0})
+        self.assertTrue(bind['skinnedBindPose'])
+        self.assertFalse(start['skinnedBindPose'])
+        self.assertGreater(start['visiblePixels'], 0)
+        self.assertEqual(middle['animation'], {'clip': 0, 'seconds': 0.5})
+        self.assertEqual(end['animation'], {'clip': 0, 'seconds': 1})
+        self.assertNotEqual(start_png, middle_png)
+        self.assertNotEqual(middle_png, end_png)
+        self.assertGreater(middle['visiblePixels'], start['visiblePixels'])
+        self.assertTrue(missing['skinnedBindPose'])
+        self.assertEqual(missing['animationWarning'], 'embeddedAnimationUnavailable')
+        self.assertEqual(missing_png, bind_png)
+
+    def test_headless_render_samples_gltf_morph_weights_and_rigid_parent_motion(self):
+        data = bytearray()
+        views, accessors = [], []
+
+        def accessor(values, shape, **bounds):
+            block = struct.pack(f'<{len(values)}f', *values)
+            views.append({'buffer': 0, 'byteOffset': len(data), 'byteLength': len(block)})
+            data.extend(block)
+            accessors.append({'bufferView': len(views)-1, 'componentType': 5126,
+                              'count': len(values)//(3 if shape == 'VEC3' else 1),
+                              'type': shape, **bounds})
+            return len(accessors)-1
+
+        position = accessor((-0.4, -0.5, 2, 0.4, -0.5, 2, 0, 0.5, 2), 'VEC3',
+                            min=[-0.4, -0.5, 2], max=[0.4, 0.5, 2])
+        deltas = accessor((0, 0, 0, 0, 0, 0, 0, 0.75, 0), 'VEC3',
+                          min=[0, 0, 0], max=[0, 0.75, 0])
+        times = accessor((0, 1), 'SCALAR', min=[0], max=[1])
+        weights = accessor((0, 1), 'SCALAR')
+        translations = accessor((1, 0, 0, 1.5, 0, -0.75), 'VEC3')
+
+        def clip(path, node, output):
+            return {'samplers': [{'input': times, 'output': output}],
+                    'channels': [{'sampler': 0, 'target': {'node': node, 'path': path}}]}
+
+        (self.root/'animated.gltf').write_text(json.dumps({
+            'asset': {'version': '2.0'},
+            'buffers': [{'uri': 'data:application/octet-stream;base64,'+base64.b64encode(data).decode(),
+                         'byteLength': len(data)}],
+            'bufferViews': views, 'accessors': accessors,
+            'meshes': [{'weights': [0], 'primitives': [{'attributes': {'POSITION': position},
+                                                       'targets': [{'POSITION': deltas}]}]}],
+            'nodes': [{'name': 'AnimatedParent', 'translation': [1, 0, 0], 'children': [1]},
+                      {'name': 'MeshChild', 'mesh': 0}],
+            'scenes': [{'nodes': [0]}], 'scene': 0,
+            'animations': [clip('weights', 1, weights), clip('translation', 0, translations)],
+        }))
+        self.scene.write_text('[scene name="Animated" version=1]\n[entity id="animated"]\n'
+                              'MeshRenderer.meshAsset=[path="animated.gltf"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        camera = {'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 80, 'height': 48}
+
+        def render(name, animation=None):
+            output = self.root/name
+            request = camera if animation is None else {**camera, 'animation': animation}
+            self.run_tool(render=request, output=output, asset_root=self.root)
+            report = json.loads((output/'render.json').read_text())
+            self.assertEqual(report['skipped'], [])
+            return report['entities'][0], (output/'render.png').read_bytes()
+
+        base, base_png = render('base')
+        _, rigid_start = render('rigid_start', {'clip': 1, 'seconds': 0})
+        self.assertEqual(rigid_start, base_png)
+        for index, field in enumerate(('morphAnimation', 'rigidAnimation')):
+            middle, middle_png = render(f'middle_{index}', {'clip': index, 'seconds': 0.5})
+            end, end_png = render(f'end_{index}', {'clip': index, 'seconds': 2})
+            self.assertTrue(middle[field])
+            self.assertEqual(middle['animation'], {'clip': index, 'seconds': 0.5})
+            self.assertEqual(end['animation'], {'clip': index, 'seconds': 1})
+            self.assertGreater(middle['visiblePixels'], base['visiblePixels'])
+            self.assertNotEqual(base_png, middle_png)
+            self.assertNotEqual(middle_png, end_png)
+
     def test_headless_render_samples_gltf_uv1_srgb_and_mask_and_refuses_external_texture_symlinks(self):
         assets = self.root/'assets'
         assets.mkdir()

@@ -1,14 +1,18 @@
 #include "PreviewGltfAsset.h"
 #include "PreviewInputs.h"
 
+#include "Animation/Skeleton/ClipChannelBones.h"
 #include "Assets/AssetDecodeInputFiles.h"
 #include "Assets/AssetLoadStep.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "ECSModules/Rendering/ClipStore.h"
+#include "Engine/Rendering/AnimationSampling.h"
 #include "FileSystem/SharedFileRead.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 namespace GameEngine::Tools
@@ -222,6 +226,85 @@ void PreviewGltfAsset::Load(AssetManager& manager, const std::filesystem::path& 
     const ScopedAssetDecodeInputFiles decode(&captured);
     if (!Model.LoadFromData(*state.AssetBytes))
         Error = "modelLoadFailed: " + Model.GetLoadFailure();
+}
+
+void PreviewGltfAsset::SampleAnimation(const ScenePreviewAnimation& animation)
+{
+    if (m_AnimationSampled)
+        return;
+    m_AnimationSampled = true;
+
+    const auto& clips = Model.GetEmbeddedClipGuids();
+    auto& store = Engine::Renderer::ClipStore::Instance();
+    const auto clip = animation.Clip < clips.size() ? store.Get(store.GetIndexIfPresent(clips[animation.Clip])) : nullptr;
+    if (clip && !clip->IsEmpty())
+        m_ClipData = clip->GetRuntimeData();
+    if (!m_ClipData)
+    {
+        AnimationWarning = "embeddedAnimationUnavailable";
+        return;
+    }
+
+    SampledSeconds = std::min(animation.Seconds, clip->GetDuration());
+    const auto* skeleton = Engine::Renderer::SkeletonStore::Instance().Get(Model.GetSkeletonId());
+    if (!skeleton)
+    {
+        AnimationWarning = "animationSkeletonUnavailable";
+        return;
+    }
+
+    const auto binding = Animation::BindClipChannels(*skeleton, m_ClipData.get());
+    m_AnimatedNodes.resize(skeleton->BoneCount);
+    for (const uint32 node : binding.Bones)
+        if (node < m_AnimatedNodes.size())
+            m_AnimatedNodes[node] = true;
+    for (const uint32 node : skeleton->TopologicalOrder)
+    {
+        const auto parent = skeleton->Parent[node];
+        if (parent >= 0 && m_AnimatedNodes[static_cast<std::size_t>(parent)])
+            m_AnimatedNodes[node] = true;
+    }
+
+    const bool rigid = std::ranges::any_of(m_AnimatedNodes, [](bool animated) { return animated; });
+    const bool skinned = skeleton->SkinJointCount != 0;
+    if (rigid || skinned)
+    {
+        Engine::Renderer::PoseSampleWorkspace workspace;
+        Engine::Renderer::SampleAnimationPose(*skeleton, m_ClipData.get(), binding.Bones, SampledSeconds,
+                                              rigid ? &m_NodeWorldMatrices : nullptr,
+                                              skinned ? &SkinPalette : nullptr, workspace);
+    }
+}
+
+bool PreviewGltfAsset::SampleMorph(const Mesh& mesh, Components::MorphTargetWeights& weights) const
+{
+    if (!m_ClipData || !mesh.HasMorphTargets())
+        return false;
+    weights.weightCount = static_cast<uint32>(std::min<std::size_t>(mesh.MorphTargets.size(), weights.kMaxWeights));
+    std::copy_n(mesh.MorphTargetDefaultWeights.begin(),
+                std::min<std::size_t>(weights.weightCount, mesh.MorphTargetDefaultWeights.size()), weights.weights);
+    const bool changed = Engine::Renderer::SampleMorphWeights(*m_ClipData, SampledSeconds, mesh, weights);
+    return changed || std::ranges::any_of(std::span(weights.weights, weights.weightCount),
+                                         [](float weight) { return std::abs(weight) > 1e-6f; });
+}
+
+std::optional<Mathematics::Matrix4x4> PreviewGltfAsset::RigidMotion(const Mesh& mesh) const
+{
+    if (mesh.Skinned || mesh.SourceNodeIndex < 0)
+        return std::nullopt;
+    const auto node = static_cast<std::size_t>(mesh.SourceNodeIndex);
+    constexpr std::size_t kMatrixSize = 16;
+    if (node >= m_AnimatedNodes.size() || !m_AnimatedNodes[node] ||
+        node >= m_NodeWorldMatrices.size() / kMatrixSize)
+        return std::nullopt;
+
+    const auto rest = Mathematics::Matrix4x4::FromColumnMajor(mesh.SourceNodeTransform);
+    const auto sampled = Mathematics::Matrix4x4::FromColumnMajor(m_NodeWorldMatrices.data() + node * kMatrixSize);
+    const float determinant = glm::determinant(rest.GetGLM());
+    if (!std::isfinite(determinant) || determinant == 0.0f)
+        return std::nullopt;
+    // The scene entity supplies the mesh's rest placement.
+    return Mathematics::Matrix4x4(glm::inverse(rest.GetGLM())) * sampled;
 }
 
 } // namespace GameEngine::Tools

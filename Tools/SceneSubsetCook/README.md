@@ -153,9 +153,19 @@ load plan and resolves symlinks before reading those files.
 
 `render.png` and `render.ppm` contain the same shaded sRGB image. `render.json` lists the mesh source,
 submesh, material, triangles, final visible pixel counts, and skipped entities.
-Geometry uses LOD0, bind poses, and two-sided faces. The report flags material
+Geometry uses LOD0 and two-sided faces. To sample an embedded glTF
+clip, add `"animation": {"clip": 0, "seconds": 0.5}` to the render camera JSON.
+`clip` is a zero-based index in each model's animation list. `seconds` is a
+finite nonnegative time, clamped to the clip duration. The report records the
+sampled time when skinning, rigid node motion, or morph weights are applied.
+Rigid motion includes animated ancestors and is relative to the primary
+imported node's rest transform, so the authored scene transform supplies the
+placement. Morph weights start from the imported mesh defaults for a sampled
+clip and use up to 64 targets, matching the engine runtime. Without an animation
+request, geometry uses its base vertices and skinned meshes use the bind pose.
+An unavailable clip produces an animation warning. The report flags material
 fallbacks. A missing albedo map falls back to the base color factor, which can
-overstate coverage for masked materials. Additional texture channels, animation,
+overstate coverage for masked materials. Additional texture channels,
 blended transparency, and authored lighting are outside this preview. Very
 large renders can exceed the triangle or raster work limit. Select fewer
 entities or use a lower resolution.
