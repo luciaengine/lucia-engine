@@ -1,10 +1,23 @@
 import argparse
+import base64
 import hashlib
 import json
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
+
+
+def rgba_png(width, height, rgba):
+    def chunk(name, body):
+        return struct.pack('>I', len(body)) + name + body + struct.pack('>I', zlib.crc32(name + body))
+    rows = b''.join(b'\0' + rgba[row*width*4:(row+1)*width*4] for row in range(height))
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows))
+            + chunk(b'IEND', b''))
 
 
 class SceneSubsetCookTests(unittest.TestCase):
@@ -23,7 +36,7 @@ class SceneSubsetCookTests(unittest.TestCase):
         self.selection = self.root/'roots.json'
         self.camera = self.root/'camera.json'
 
-    def run_tool(self, roots=None, success=True, output=None, framing=None):
+    def run_tool(self, roots=None, success=True, output=None, framing=None, render=None, asset_root=None):
         command = [TOOL, '--scene', str(self.scene), '--output', str(output or self.output)]
         if roots is not None:
             self.selection.write_text(json.dumps(roots))
@@ -31,6 +44,12 @@ class SceneSubsetCookTests(unittest.TestCase):
         if framing is not None:
             self.camera.write_text(json.dumps(framing))
             command += ['--framing', str(self.camera)]
+        if render is not None:
+            camera = self.root/'render-camera.json'
+            camera.write_text(json.dumps(render))
+            command += ['--render', str(camera)]
+        if asset_root is not None:
+            command += ['--asset-root', str(asset_root)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         self.assertEqual(hashlib.sha256(self.scene.read_bytes()).hexdigest(), self.identity)
@@ -106,6 +125,175 @@ class SceneSubsetCookTests(unittest.TestCase):
         ):
             with self.subTest(camera=invalid):
                 self.run_tool(framing=invalid, success=False)
+                self.assertFalse(self.output.exists())
+
+    def test_headless_render_draws_parented_primitives_with_material_color_and_depth(self):
+        for name, color in [('red', [1, 0, 0, 1]), ('blue', [0, 0, 1, 1])]:
+            (self.root/f'{name}.material').write_text(json.dumps({
+                'schemaVersion': 3,
+                'materialName': name,
+                'lightingModel': 'StandardPBR',
+                'surfaceShader': 'Surfaces/standard_pbr.glsl',
+                'properties': {'baseColor': color},
+            }))
+        self.scene.write_text(
+            '[scene name="Render" version=1]\n'
+            '[entity id="near" parent="root"]\nMeshRenderer.meshPrimitive=Cube\n'
+            'MeshRenderer.material=[path="red.material"]\nTransform.scale=(3, 3, 1)\n'
+            '[entity id="far"]\nMeshRenderer.meshPrimitive=Cube\n'
+            'MeshRenderer.material=[path="blue.material"]\nTransform.position=(1000000000, 0, 7)\n'
+            '[entity id="root"]\nTransform.position=(1000000000, 0, 4)\n'
+            '[entity id="missing"]\nMeshRenderer.meshAsset=[path="missing.glb"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        self.run_tool(render={'eye': [1000000000, 0, 0], 'target': [1000000000, 0, 1],
+                              'width': 80, 'height': 48})
+        report = json.loads((self.output/'render.json').read_text())
+        self.assertEqual(report['sourceTriangles'], 24)
+        self.assertEqual([entry['entityId'] for entry in report['entities']], ['near', 'far'])
+        nearest, furthest = report['entities']
+        self.assertEqual(nearest['material'], 'asset')
+        self.assertEqual(nearest['materialName'], 'red')
+        self.assertGreater(nearest['visiblePixels'], 0)
+        self.assertEqual(furthest['visiblePixels'], 0)
+        self.assertIn({'entityId': 'missing', 'reason': 'modelPathUnavailable', 'asset': 'missing.glb'},
+                      report['skipped'])
+        header = b'P6\n80 48\n255\n'
+        image = (self.output/'render.ppm').read_bytes()
+        self.assertTrue(image.startswith(header))
+        pixels = image[len(header):]
+        self.assertEqual(len(pixels), 80*48*3)
+        central_pixel = (24*80 + 40)*3
+        self.assertGreater(pixels[central_pixel], 100)
+        self.assertEqual(pixels[central_pixel+1:central_pixel+3], b'\0\0')
+        png = (self.output/'render.png').read_bytes()
+        self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
+        self.assertEqual(struct.unpack_from('>II', png, 16), (80, 48))
+        self.assertEqual(report['image'], 'render.png')
+
+    def test_headless_render_loads_gltf_triangles_and_clips_at_the_near_plane(self):
+        triangle = struct.pack('<9f3H', 0, 0.2, 0.1, -0.8, -0.5, 2, 0.8, -0.5, 2, 0, 1, 2)
+        assets = self.root/'source-assets'
+        assets.mkdir()
+        (assets/'triangle.gltf').write_text(json.dumps({
+            'asset': {'version': '2.0'},
+            'buffers': [{'uri': 'data:application/octet-stream;base64,'+base64.b64encode(triangle).decode(),
+                         'byteLength': len(triangle)}],
+            'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36, 'target': 34962},
+                            {'buffer': 0, 'byteOffset': 36, 'byteLength': 6, 'target': 34963}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3',
+                           'min': [-0.8, -0.5, 0.1], 'max': [0.8, 0.2, 2.0]},
+                          {'bufferView': 1, 'componentType': 5123, 'count': 3, 'type': 'SCALAR'}],
+            'materials': [{'name': 'Green', 'pbrMetallicRoughness': {'baseColorFactor': [0, 1, 0, 1]}}],
+            'meshes': [{'primitives': [{'attributes': {'POSITION': 0}, 'indices': 1, 'material': 0}]}],
+            'nodes': [{'mesh': 0}],
+            'scenes': [{'nodes': [0]}],
+            'scene': 0,
+        }))
+        self.scene.write_text('[scene name="Triangle" version=1]\n'
+                              '[entity id="triangle"]\nMeshRenderer.meshAsset=[path="triangle.gltf"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        self.run_tool(render={'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 80, 'height': 48,
+                              'near': 0.5, 'far': 20}, asset_root=assets)
+        report = json.loads((self.output/'render.json').read_text())
+        self.assertEqual(report['skipped'], [])
+        rendered, = report['entities']
+        self.assertEqual(rendered['asset'], 'triangle.gltf')
+        self.assertEqual(rendered['materialName'], 'Green')
+        self.assertEqual(rendered['sourceTriangles'], 1)
+        self.assertEqual(rendered['trianglesInFrustum'], 1)
+        self.assertGreater(rendered['visiblePixels'], 0)
+        self.assertLess(rendered['visiblePixels'], 80*48//2)
+
+    def test_headless_render_samples_gltf_uv1_srgb_and_mask_and_refuses_external_texture_symlinks(self):
+        assets = self.root/'assets'
+        assets.mkdir()
+        image = rgba_png(2, 1, bytes([128, 0, 0, 0, 0, 128, 0, 255]))
+        vertices = [
+            -1.6, -0.75, 3, -0.2, -0.75, 3, -0.9, 0.75, 3,
+            0.2, -0.75, 3, 1.6, -0.75, 3, 0.9, 0.75, 3,
+        ]
+        uv0 = [0.25, 0.5] * 6
+        uv1 = [0.25, 0.5] * 3 + [0.75, 0.5] * 3
+        geometry = struct.pack('<42f', *(vertices + uv0 + uv1))
+        model = {
+            'asset': {'version': '2.0'},
+            'extensionsUsed': ['KHR_materials_unlit', 'KHR_texture_transform'],
+            'buffers': [{'uri': 'data:application/octet-stream;base64,'+base64.b64encode(geometry).decode(),
+                         'byteLength': len(geometry)}],
+            'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': 72, 'target': 34962},
+                            {'buffer': 0, 'byteOffset': 72, 'byteLength': 48, 'target': 34962},
+                            {'buffer': 0, 'byteOffset': 120, 'byteLength': 48, 'target': 34962}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 6, 'type': 'VEC3',
+                           'min': [-1.6, -0.75, 3], 'max': [1.6, 0.75, 3]},
+                          {'bufferView': 1, 'componentType': 5126, 'count': 6, 'type': 'VEC2'},
+                          {'bufferView': 2, 'componentType': 5126, 'count': 6, 'type': 'VEC2'}],
+            'images': [{'uri': 'data:image/png;base64,'+base64.b64encode(image).decode()}],
+            'textures': [{'source': 0, 'sampler': 0}],
+            'samplers': [{'wrapS': 33071, 'wrapT': 33071}],
+            'materials': [{'name': 'Cutout', 'alphaMode': 'MASK', 'alphaCutoff': 0.5,
+                           'extensions': {'KHR_materials_unlit': {}},
+                           'pbrMetallicRoughness': {
+                               'baseColorFactor': [1, 0.5, 1, 1],
+                               'baseColorTexture': {'index': 0, 'texCoord': 0, 'extensions': {
+                                   'KHR_texture_transform': {'texCoord': 1, 'offset': [0, 0]}
+                               }},
+                           }}],
+            'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'TEXCOORD_0': 1, 'TEXCOORD_1': 2},
+                                         'material': 0}]}],
+            'nodes': [{'mesh': 0}],
+            'scenes': [{'nodes': [0]}],
+            'scene': 0,
+        }
+        model_file = assets/'texture.gltf'
+        model_file.write_text(json.dumps(model))
+        self.scene.write_text('[scene name="Textured" version=1]\n'
+                              '[entity id="model"]\nMeshRenderer.meshAsset=[path="texture.gltf"]\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        camera = {'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 80, 'height': 48}
+
+        self.run_tool(render=camera, asset_root=assets)
+        entity, = json.loads((self.output/'render.json').read_text())['entities']
+        self.assertEqual(entity['albedoTexture'], 'sampled')
+        self.assertEqual(entity['albedoUvSet'], 1)
+        self.assertEqual(entity['sourceTriangles'], 2)
+        self.assertEqual(entity['trianglesWritingDepth'], 1)
+        image_bytes = (self.output/'render.ppm').read_bytes()[len(b'P6\n80 48\n255\n'):]
+        colors = [tuple(image_bytes[i:i+3]) for i in range(0, len(image_bytes), 3)]
+        self.assertEqual(colors.count((0, 92, 0)), entity['visiblePixels'])
+        self.assertGreater(entity['visiblePixels'], 0)
+
+        outside = self.root/'outside.png'
+        outside.write_bytes(image)
+        (assets/'leak.png').symlink_to(outside)
+        model['images'][0]['uri'] = 'leak.png'
+        model_file.write_text(json.dumps(model))
+        fallback = self.root/'fallback'
+        self.run_tool(render=camera, asset_root=assets, output=fallback)
+        fallback_entity, = json.loads((fallback/'render.json').read_text())['entities']
+        self.assertEqual(fallback_entity['albedoTexture'], 'fallbackToBaseColor')
+        self.assertGreater(fallback_entity['visiblePixels'], entity['visiblePixels'])
+
+    def test_headless_render_falls_back_when_material_parent_is_unsupported(self):
+        (self.root/'child.material').write_text(json.dumps({
+            'schemaVersion': 3,
+            'materialName': 'Child',
+            'parent': '../outside.material',
+        }))
+        self.scene.write_text('[scene name="Fallback" version=1]\n[entity id="cube"]\n'
+                              'MeshRenderer.meshPrimitive=Cube\nMeshRenderer.material=[path="child.material"]\n'
+                              'Transform.position=(0, 0, 3)\n')
+        self.identity = hashlib.sha256(self.scene.read_bytes()).hexdigest()
+        self.run_tool(render={'eye': [0, 0, 0], 'target': [0, 0, 1], 'width': 64, 'height': 48})
+        entity, = json.loads((self.output/'render.json').read_text())['entities']
+        self.assertEqual(entity['material'], 'default')
+        self.assertEqual(entity['materialWarning'], 'materialPathOrLoadUnavailable')
+        self.assertGreater(entity['visiblePixels'], 0)
+
+    def test_invalid_render_camera_leaves_no_output(self):
+        camera = {'eye': [0, 0, 0], 'target': [0, 0, 1]}
+        for invalid in (dict(camera, width=0), dict(camera, height=2.5), dict(camera, near=5, far=1)):
+            with self.subTest(camera=invalid):
+                self.run_tool(render=invalid, success=False)
                 self.assertFalse(self.output.exists())
 
     def test_subset_closure_and_roundtrip(self):

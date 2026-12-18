@@ -1,8 +1,9 @@
 # Derived runtime scene subsets
 
 This headless tool uses SceneIO's canonical parser and immutable prepared scene.
-It never creates ECS entities, starts graphics, resolves assets, edits the authored
-scene or supplies project-specific grouping rules.
+It runs without an ECS world or graphics device and leaves authored scene files
+untouched. Catalog and subset modes use authored references directly. The optional
+render mode reads model, material, and texture files within the asset root.
 
 Build `SceneSubsetCook`. Inspect a scene into a **new** output directory:
 
@@ -119,3 +120,42 @@ each proxy, and the reason each other entity was skipped. `framing.ppm` is a
 64 × 36 image of the closest proxy per pixel. It represents box coverage and
 occlusion. Mesh detail, materials, lights, and cameras' render layers are outside
 this preview. Framing supports up to 8192 proxies per catalog.
+
+## Headless triangle render
+
+Use `--render` to draw actual scene triangles at a camera pose. It can run with
+`--framing` or `--selection` and uses the same `eye`, `target`,
+`verticalFovDegrees`, `near`, and `far` camera properties as the framing preview.
+The render camera also accepts integer `width` and `height`, which default to
+640 × 360. Use dimensions from 16 through 2048 and no more than 2,097,152 pixels.
+
+```sh
+SceneSubsetCook --scene /project/Assets/Scenes/Main.scene \
+  --output /build/render --render /build/camera.json
+```
+
+The renderer reads standard primitives and file-backed glTF or GLB submeshes
+through the engine's model importer. It composes authored parent transforms,
+clips triangles to the camera frustum, and resolves depth in a CPU framebuffer.
+Fixed preview lighting uses authored base color, vertex colors, and emission
+factors. Unlit materials preserve their base color. The renderer filters albedo
+maps in linear light with perspective-correct UVs and glTF UV transforms and
+wrap modes. For alpha-masked materials, sampled coverage can reject a pixel
+before it writes depth. A self-contained `.material` file can override an
+embedded model material.
+
+The default asset root is the closest `Assets` ancestor, or the scene directory
+when the scene has no such ancestor. Use `--asset-root DIRECTORY` to select
+another root. Mesh and material references need a relative file path or a
+`project:` path. The preview reports unresolved GUID-only references and missing
+files. It captures glTF external buffers and images through the engine's model
+load plan and resolves symlinks before reading those files.
+
+`render.png` and `render.ppm` contain the same shaded sRGB image. `render.json` lists the mesh source,
+submesh, material, triangles, final visible pixel counts, and skipped entities.
+Geometry uses LOD0, bind poses, and two-sided faces. The report flags material
+fallbacks. A missing albedo map falls back to the base color factor, which can
+overstate coverage for masked materials. Additional texture channels, animation,
+blended transparency, and authored lighting are outside this preview. Very
+large renders can exceed the triangle or raster work limit. Select fewer
+entities or use a lower resolution.
