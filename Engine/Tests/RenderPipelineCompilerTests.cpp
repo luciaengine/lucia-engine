@@ -1558,7 +1558,7 @@ TEST(RenderPipelineCompiler, PassesFeedingTheDepthPrepassAreDeclaredAheadOfIt)
     EXPECT_FALSE(HasIssue(ahead, PipelineIssueSeverity::Warning, "feeds the depth prepass")) << IssuesToString(ahead);
 }
 
-// An enabled occlusion HZBBuild pass builds a pyramid that only OcclusionCullP2 reads. A blueprint
+// The default View.HZB occlusion pyramid needs an OcclusionCullP2 reader. A blueprint
 // that lists the build without an enabled OcclusionCullP2 reading its output after it gets a warning
 // naming the pass and the fix. The nearest-depth reflection mode and disabled passes do not warn.
 TEST(RenderPipelineCompiler, OcclusionHzbBuildRequiresAnEnabledOcclusionCullP2AfterIt)
