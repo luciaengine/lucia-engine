@@ -23,12 +23,12 @@ layout(set = 0, binding = 6, r16f) uniform GE_WRITEONLY image2D oSpecHitDist;
 
 layout(std140, set = 0, binding = 7) uniform PtGuidePackParams
 {
-    uvec4 uDims; // x = traceW, y = traceH, z = hasMotionTex, w = pad
+    uvec4 uDims; // x = traceW, y = traceH, z = hasMotionTex, w = auto exposure
     mat4 uInvProj;
     mat4 uInvView;
     mat4 uViewProj;
     mat4 uPrevViewProj;
-    vec4 uCameraPos;
+    vec4 uCameraPos; // xyz = eye, w = static exposure
 };
 
 layout(std430, set = 0, binding = 8) readonly buffer PTGuideBuffer
@@ -38,11 +38,22 @@ layout(std430, set = 0, binding = 8) readonly buffer PTGuideBuffer
 
 layout(set = 0, binding = 9) uniform sampler2D uMotionVectors;
 
+layout(set = 0, binding = 10, r16f) uniform GE_WRITEONLY image2D oExposure;
+#define GE_EXPOSURE_HISTORY_BINDING 11
+#include "Includes/exposure_history.glsl"
+
 void main()
 {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
     if (px.x >= int(uDims.x) || px.y >= int(uDims.y))
         return;
+
+    if (all(equal(px, ivec2(0))))
+    {
+        // The wavelet output already includes scene pre-exposure.
+        float scale = GE_ResolveExposureScale(uCameraPos.w, int(uDims.w), uExposure.exposureScale);
+        imageStore(oExposure, px, vec4(scale / GE_PreExposure()));
+    }
 
     uint idx = uint(px.y) * uDims.x + uint(px.x);
     vec4 g0 = ge_ptGuide[idx * 3u + 0u]; // xyz = world normal, w = Euclidean ray hit distance (<= 0 sky)

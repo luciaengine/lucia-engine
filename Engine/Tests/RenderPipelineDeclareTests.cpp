@@ -49260,6 +49260,32 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("void PtRadCacheLocateLevel(");
+    ASSERT_NE(start, std::string::npos);
+    const auto locate = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(locate.find("float(uPrevDims.z) / float(uDims.x)"), std::string::npos);
+    EXPECT_NE(locate.find("float(footprint) / 16.0"), std::string::npos);
+    EXPECT_NE(locate.find("outTag = h ^ ((footprint - 16u) << 16u)"), std::string::npos)
+        << "A cache entry from another tracing scale must not alias the same integer cell";
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingGuidesSupplyTemporalUpscalerExposure)
+{
+    Rendering::ShaderPackage package{};
+    std::string error;
+    ASSERT_TRUE(Rendering::LoadShaderPkg("Shaders/pt_guide_pack.shaderpkg", Rendering::ShaderSourceKind::SpirV,
+                                         package, &error)) << error;
+    for (const char* name : {"oDepth", "oMotion", "oExposure"})
+    {
+        EXPECT_TRUE(std::ranges::any_of(package.meta.Sets, [name](const auto& set) {
+            return set.Set == 0 && std::ranges::any_of(set.Bindings, [name](const auto& b) { return b.Name == name; });
+        })) << name;
+    }
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
 {
     Rendering::ShaderPackage package{};
