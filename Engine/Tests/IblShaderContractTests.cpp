@@ -223,6 +223,32 @@ std::string EnvironmentBlockVariant(const std::string& block, bool byHeight, boo
 
 } // namespace
 
+TEST(IblShaderContract, ResolvedProbesSkipTheEnvironmentDiffuseAndZeroWeightReflectionTaps)
+{
+    const std::string body = StripWhitespace(ExtractFunctionBody(LoadIblGlslWithoutComments(), "vec3 GE_EvaluateIBL("));
+    ASSERT_FALSE(body.empty());
+    const auto resolved = body.find("irr=GE_DDGIUpsampleIrradiance(");
+    const auto fallback = body.find("irr=GE_BlendLocalIrradiance(");
+    ASSERT_NE(fallback, std::string::npos);
+    EXPECT_LT(resolved, fallback);
+    EXPECT_LT(body.find("else", resolved), fallback);
+    EXPECT_NE(body.find("if(roughLobeMix>0.0)roughTap+=textureLod("), std::string::npos);
+    EXPECT_NE(body.find("if(roughLobeMix<1.0)glossyTap+=textureLod("), std::string::npos);
+}
+
+TEST(IblShaderContract, BacklitThinSurfacesRetainTransmissionAndTheDistributedNormalException)
+{
+    const auto source = LoadShaderWithoutComments("Includes/surface_light_response.glsl");
+    const auto body = StripWhitespace(ExtractFunctionBody(source, "vec3 GE_EvaluateSurfaceLight("));
+    const auto transmit = body.find("transmitted=GE_DiffuseTransmissionFarFace(");
+    const auto guard = body.find("!defined(GE_SURFACE_NORMAL_DISTRIBUTION)");
+    const auto back = body.find("if(signedNdotL<=0.0)returntransmitted;");
+    ASSERT_NE(back, std::string::npos);
+    EXPECT_LT(transmit, guard);
+    EXPECT_LT(guard, back);
+    EXPECT_NE(body.find("GE_EvaluateStandardPBR(so,V,L)+transmitted", back), std::string::npos);
+}
+
 // The env samplers own the intensity scale: with no active sky the engine zeroes
 // Env.iblIntensity, and only these two functions may consume it.
 TEST(IblShaderContract, EnvSamplersFoldIblIntensity)
