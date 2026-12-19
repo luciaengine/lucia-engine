@@ -1,3 +1,4 @@
+#include "ImportedPanels.h"
 #include "../Native/LiveFace.h"
 #include "HumanoidPanel.h"
 #include "StarterRig.h"
@@ -1076,6 +1077,108 @@ void HumanoidPanel::AddFaces(UIElement& fields)
     }
 }
 
+void HumanoidPanel::AddImportedPattern(UIElement& fields)
+{
+    const int id = m_View.Fabric.Selected;
+    const auto& library = m_Document.Model["asset"]["extras"]["garmentGeometry"];
+    const ImportedPanels panels(library);
+    const auto& names = FabricInspection::Names;
+    auto& edges = Section(fields,"Sew imported edges");
+    Caption(edges,"Each triangle has three edges in index order. Choose two edges to join their endpoints.");
+    auto& targets = ToolRow(edges);
+    targets.AddClass("humanoid-grid");
+    const int count = m_Settings.Skirt ? 5 : 4;
+    if (m_SeamTarget < 0 || m_SeamTarget >= count || panels.Layers[m_SeamTarget].Corners.empty())
+        m_SeamTarget = id;
+    const int target = m_SeamTarget;
+    for (int i = 0; i < count; ++i)
+        if (!panels.Layers[i].Corners.empty())
+        {
+            auto* button = ToolButton(targets,"humanoid-option",names[i],[this,i] {
+                m_SeamTarget = i;
+                Refresh();
+            });
+            if (i == target)
+                button->AddClass("humanoid-on");
+        }
+    for (int side : {0,1})
+    {
+        const auto& panel = panels.Layers[side ? target : id];
+        const int size = int(panel.Corners.size());
+        if (!size)
+            return Caption(edges,"Import a valid triangle mesh in Library.");
+        auto select = [this,side,size](float value) {
+            m_MeshEdge[side] = std::clamp(int(std::round(value)),1,size);
+        };
+        select(float(m_MeshEdge[side]));
+        const int edge = m_MeshEdge[side]-1;
+        InspectorDrag::AddFloatSliderRow(&edges,side ? "Target edge" : "Source edge",
+            float(edge+1),1.f,float(size),select,[this,select](float value) {
+                select(value);
+                Refresh();
+            },"Edge");
+        const auto a = panel.End(edge,false), b = panel.End(edge,true);
+        const auto* u = panel.Points[a].Data;
+        const auto* v = panel.Points[b].Data;
+        Caption(edges,std::format("Triangle {} · {} → {} · {:.1f} mm",edge/3+1,a+1,b+1,
+            1000.f*std::hypot(u[0]-v[0],u[1]-v[1],u[2]-v[2])));
+    }
+    auto* reverse = InspectorUI::AddRow(&edges);
+    InspectorUI::AddLabel(reverse,"Reverse direction");
+    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(reverse),m_ReverseEdge)
+        ->SetOnValueChanged([this](bool value) { m_ReverseEdge = value; });
+    auto change = [this,id,target](int remove) {
+        auto& data = m_Document.Model["asset"]["extras"]["garmentGeometry"];
+        auto& layer = data[FabricInspection::Names[id]];
+        Json list = layer.contains("stitches") && layer["stitches"].is_array() ?
+                    layer["stitches"] : Json::array();
+        if (remove == -1)
+        {
+            const int a = m_MeshEdge[0]-1, b = m_MeshEdge[1]-1;
+            const Json seam = Json::array({a,b,m_ReverseEdge,target});
+            if ((target == id && a == b) || std::find(list.begin(),list.end(),seam) != list.end())
+                return Status("Choose two different, unjoined edges.");
+            list.push_back(seam);
+            auto candidate = data;
+            candidate[FabricInspection::Names[id]]["stitches"] = list;
+            if (!ImportedPanels(candidate).Valid)
+                return Status("The seam would collapse a triangle. Reverse the direction or choose another edge.");
+        }
+        else if (remove == -2)
+            list.clear();
+        else if (remove >= 0 && remove < int(list.size()))
+            list.erase(size_t(remove));
+        m_History.Begin(m_Undo,remove == -1 ? "Sew imported edges" : "Unsew imported edges");
+        if (list.empty())
+            layer.erase("stitches");
+        else
+            layer["stitches"] = std::move(list);
+        RebuildPanels(m_Document,m_Settings);
+        m_History.Commit();
+        m_View.Load(m_Document);
+        Refresh();
+    };
+    auto& buttons = ToolRow(edges);
+    ToolButton(buttons,"humanoid-option","Sew edges",[change] { change(-1); });
+    const auto& source = library.at(names[id]);
+    if (!source.contains("stitches") || !source.at("stitches").is_array())
+        return;
+    ToolButton(buttons,"humanoid-option","Unsew all",[change] { change(-2); });
+    int index = 0;
+    for (const auto& pair : source.at("stitches"))
+    {
+        if (pair.is_array() && pair.size() == 4 && pair[0].is_number_integer() && pair[1].is_number_integer() &&
+            pair[3].is_number_integer() && pair[3] >= 0 && pair[3] < names.size())
+        {
+            auto& row = ToolRow(edges);
+            const auto title = std::format("Unsew {} to {} {}",pair[0].get<unsigned>()+1,
+                names[pair[3].get<size_t>()],pair[1].get<unsigned>()+1);
+            ToolButton(row,"humanoid-option",title,[change,index] { change(index); });
+        }
+        ++index;
+    }
+}
+
 void HumanoidPanel::AddPattern(UIElement& fields)
 {
     const int id = m_View.Fabric.Selected;
@@ -1559,6 +1662,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         }
         auto* button = ToolButton(row, "humanoid-option", title, [this, i] {
             m_CutLayer = -1;
+            m_SeamTarget = -1;
             m_View.Fabric.Selected = i;
             Refresh();
         });
@@ -1620,8 +1724,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             })->SetId("ChangeSkirt");
         const auto id = fabric.Selected;
         auto& geometry = ToolRow(library);
-        ToolButton(geometry,"humanoid-option","Import garment GLB…",[this,id] {
-            const auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(),"Garment","*.glb");
+        auto loadGarment = [this,id](const std::filesystem::path& path) {
             if (path.empty())
                 return;
             std::string bytes;
@@ -1635,6 +1738,9 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             m_View.Fabric.Visible[id] = true;
             m_View.Load(m_Document);
             Refresh();
+        };
+        ToolButton(geometry,"humanoid-option","Import garment GLB…",[loadGarment] {
+            loadGarment(Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(),"Garment","*.glb"));
         });
         if (imported)
             ToolButton(geometry,"humanoid-option","Restore draft",[this,id] {
@@ -1645,6 +1751,15 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
                 Refresh();
             });
         Caption(library,"Import a garment fitted to the starter T-pose in meters. The layer supplies dye and fabric.");
+        const auto assets = EngineCore::GetInstance().GetResolvedAssetRoot() / "Garments";
+        std::error_code scanError;
+        for (std::filesystem::directory_iterator it(assets,scanError),end; !scanError && it != end; it.increment(scanError))
+        {
+            const auto path = it->path();
+            if (LowerCaseExtension(path) == ".glb" && it->is_regular_file(scanError))
+                InspectorUI::AddActionButton(&library,"humanoid-template","Import " + PathToUtf8(path.stem()),
+                    [loadGarment,path] { loadGarment(path); });
+        }
         const auto folder = FaceFolder(false).parent_path() / "Garments";
         auto& actions = ToolRow(library);
         ToolButton(actions, "humanoid-option", "Save design…", [this,id,folder] {
@@ -1709,10 +1824,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         return;
     }
     if (m_OutfitTab == 1 && imported)
-    {
-        Caption(fields,"An imported mesh is active. Choose Library → Restore draft to edit its underlying pattern.");
-        return;
-    }
+        return AddImportedPattern(fields);
     if (m_OutfitTab == 1)
         return AddPattern(fields);
     if (m_OutfitTab == 2)

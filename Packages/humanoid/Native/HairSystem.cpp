@@ -142,9 +142,10 @@ class HairSystem : public ECS::ISystem
             }
             else
             {
-                const auto* runtime = store.GetRuntime(surface.Runtime);
+                auto* runtime = store.GetRuntime(surface.Runtime);
                 if (!runtime)
                     continue;
+                runtime->CpuPoseRequested = true;
                 const auto& pose = *surface.Pose;
                 const auto air = wind.SampleNow(pose.Position);
                 const auto* w = weights.weights+weights.weightCount-4;

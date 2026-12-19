@@ -758,10 +758,11 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             s_LoggedFirst = true;
         }
 
+        auto* runtime = skStore.GetRuntime(item.RuntimeId);
+        const bool mirrorPose = runtime && runtime->ConsumeCpuPoseRequest();
         if (blending)
         {
             auto prev = clipStore.Get(item.PrevClipIndex);
-            auto* runtime = skStore.GetRuntime(item.RuntimeId);
             if (!prev || !runtime || !item.CachedSkeleton) continue;
 
             if (gpuReady && m_RenderServices &&
@@ -799,7 +800,8 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
                     {
                         runtime->SetAtlasPaletteOffset(atlasOffset);
                         gpuStore.MarkGPUHandled(item.RuntimeId);
-                        continue;
+                        if (!mirrorPose)
+                            continue;
                     }
                 }
             }
@@ -838,7 +840,6 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
             if (jointCount == 0) continue;
 
             uint32 atlasOffset = atlas.Reserve(jointCount);
-            auto* runtime = skStore.GetRuntime(item.RuntimeId);
             if (atlasOffset == UINT32_MAX)
             {
                 // Refused: retire the offset to the identity block so this frame
@@ -862,11 +863,11 @@ void AnimationSystem::Update(ECS::World& world, float32 deltaTime) {
                 if (runtime)
                     runtime->SetAtlasPaletteOffset(atlasOffset);
                 gpuStore.MarkGPUHandled(item.RuntimeId);
-                continue;
+                if (!mirrorPose)
+                    continue;
             }
         }
-        // Refused GPU admission keeps the runtime on the CPU palette-upload path.
-        auto* runtime = skStore.GetRuntime(item.RuntimeId);
+        // A mirror uses the same sampling plan. GPU ownership still suppresses CPU upload.
         if (!runtime || !item.CachedSkeleton)
             continue;
         const auto clipPtrData = clipPtr->GetRuntimeData();

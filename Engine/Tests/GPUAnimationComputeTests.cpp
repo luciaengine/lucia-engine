@@ -1288,7 +1288,12 @@ TEST_F(GPUAnimationAdmissionTest, RefusedInstanceUsesCpuSamplingAndUploadsItsOwn
     world.GetComponentForWrite<Components::AnimatorRef>(entity)->Time = kRetryTime;
     const auto gpuExpected = SampleCpuReference(rig.SkeletonId, rig.ClipIndex, kRetryTime);
     ASSERT_NE(gpuExpected, expected) << "GPU retry must not match the prior CPU pose";
+    runtime->CpuPoseRequested = true;
     animation.Update(world, 0.0f);
+    EXPECT_FALSE(runtime->CpuPoseRequested);
+    ASSERT_EQ(runtime->CompactSkinMatrices.size(), gpuExpected.size());
+    for (size_t element = 0; element < gpuExpected.size(); ++element)
+        EXPECT_NEAR(runtime->CompactSkinMatrices[element], gpuExpected[element], kMatrixTolerance);
     EXPECT_TRUE(store.IsGPUHandled(runtimeId)) << "the same character must retry GPU animation";
     EXPECT_EQ(store.GetInstanceCount(), 1u);
     ASSERT_TRUE(BeginDeviceFrame());

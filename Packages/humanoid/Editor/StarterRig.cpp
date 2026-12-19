@@ -1,3 +1,4 @@
+#include "ImportedPanels.h"
 #include "DigitDetail.h"
 #include "Sculpt.h"
 #include "Tailoring.h"
@@ -103,34 +104,19 @@ public:
     {
         if (!m_Draft || !m_Draft->at("asset").at("extras").contains("garmentGeometry"))
             return false;
-        const auto& library = m_Draft->at("asset").at("extras").at("garmentGeometry");
+        if (!m_Imported)
+            m_Imported.emplace(m_Draft->at("asset").at("extras").at("garmentGeometry"));
+        const auto& layer = m_Imported->Layers[id];
+        const auto& indices = layer.Corners;
         const auto name = FabricInspection::Names[id];
-        if (!library.contains(name))
+        if (indices.empty())
             return false;
-        const auto& stored = library.at(name);
-        if (!stored.contains("vertices") || !stored.at("vertices").is_string() ||
-            !stored.contains("indices") || !stored.at("indices").is_string())
-            return false;
-        auto raw = Base64Decode(stored.at("vertices").get_ref<const std::string&>());
-        auto faces = Base64Decode(stored.at("indices").get_ref<const std::string&>());
-        if (!raw || !faces || raw->empty() || raw->size()%24 || raw->size()>24000000 ||
-            faces->empty() || faces->size()%12 || faces->size()>24000000)
-            return false;
-        std::vector<uint32> indices(faces->size()/4);
-        std::memcpy(indices.data(),faces->data(),faces->size());
-        for (auto index : indices)
-            if (index >= raw->size()/24)
-                return false;
         std::vector<Vector3> positions, normals, primary, secondary;
         std::vector<uint8> joints;
         std::vector<Vector4> weights;
-        for (size_t i = 0; i < raw->size(); i += 24)
+        for (const auto& point : layer.Points)
         {
-            float v[6];
-            std::memcpy(v,raw->data()+i,24);
-            for (float value : v)
-                if (!(std::abs(value) <= 5.f))
-                    return false;
+            const auto* v = point.Data;
             positions.emplace_back(v[0],v[1],v[2]);
             normals.emplace_back(v[3],v[4],v[5]);
             const float t = std::clamp((Tailoring::TopY[id]-v[1])/Tailoring::Height[id],0.f,1.f);
@@ -138,11 +124,19 @@ public:
             secondary.emplace_back(.1f*v[3]*t,0,.1f*v[5]*t);
             // The starter rig is rigid per part. Map sleeves and trouser legs
             // to the corresponding chain, keeping skirts attached to the hips.
+            const int role = point.Anchor < 0 ? id : point.Anchor;
             int bind = joint;
+            if (point.Anchor >= 0)
+            {
+                // Both copies must follow the same joint even when the
+                // two layers have independent fit controls.
+                bind = role == 0 ? 3 : role == 1 ? 2 : 0;
+                primary.back() = secondary.back() = Vector3(0,0,0);
+            }
             const int side = v[0] < 0 ? 6 : 13;
-            if (id == 1 && std::abs(v[0]) > .235f && v[1] > 1.05f)
+            if (role == 1 && std::abs(v[0]) > .235f && v[1] > 1.05f)
                 bind = side+(std::abs(v[0]) < .49f ? 1 : 2);
-            else if (id == 3 && v[1] < .81f)
+            else if (role == 3 && v[1] < .81f)
                 bind = side+(v[1] > .46f ? 4 : 5);
             joints.insert(joints.end(),{uint8(bind),0,0,0});
             weights.emplace_back(1,0,0,0);
@@ -592,6 +586,7 @@ private:
 
     const CharacterDocument* m_Source;
     const Json* m_Draft;
+    std::optional<ImportedPanels> m_Imported;
     Tailoring m_Cut;
     std::vector<Vector3> m_Centers;
     std::vector<Matrix4x4> m_Bind;
@@ -797,6 +792,16 @@ bool ImportGarment(CharacterDocument& doc, const StarterSettings& settings, int 
         };
         extras["garmentGeometry"][name] = {{"vertices",encode(vertices)},{"indices",encode(indices)}};
     }
+    // A replacement may reuse corner numbers with entirely different topology.
+    if (extras.contains("garmentGeometry"))
+        for (auto& layer : extras["garmentGeometry"])
+            if (layer.contains("stitches") && layer["stitches"].is_array())
+            {
+                auto& list = layer["stitches"];
+                list.erase(std::remove_if(list.begin(),list.end(),[id](const Json& pair) {
+                    return pair.is_array() && pair.size() == 4 && pair[3] == id;
+                }),list.end());
+            }
     RebuildPanels(doc,settings);
     return true;
 }
