@@ -1647,7 +1647,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
         toggle("Skeleton", m_View.Skeleton);
         toggle("Mirror edits", m_Mirror);
         const auto extras = model["asset"].value("extras", Json::object());
-        const auto selected = extras.is_object() ? extras.value("posePreset", -1) : -1;
+        const auto selected = extras.contains("posePreset") && extras["posePreset"].is_number_integer() ? extras["posePreset"].get<int>() : -1;
         auto& grid = ToolRow(presets);
         grid.AddClass("humanoid-grid");
         for (int i = 0; i < int(Poses.size()); ++i)
@@ -1665,15 +1665,15 @@ void HumanoidPanel::AddPose(UIElement& fields)
         }
         if (selected >= 0 && selected < int(Poses.size()))
         {
-            const auto strength = extras.value("poseStrength", 100.f);
-            const auto correct = extras.value("poseCorrectives", true);
+            const auto strength = extras.contains("poseStrength") && extras["poseStrength"].is_number() ? std::clamp(extras["poseStrength"].get<float>(), 0.f, 100.f) : 100.f;
+            const auto correct = !extras.contains("poseCorrectives") || extras["poseCorrectives"] != false;
             Control(presets, "Pose strength", strength, [this, selected, correct](float value) {
                 SetPose(selected, value, correct);
             }, 0, 100, "Pose");
             auto* button = ToolButton(presets, "humanoid-option", "Pose correctives",
-                [this, selected, correct] {
+                [this, selected, correct, strength] {
                     m_History.Begin(m_Undo, "Pose correctives");
-                    SetPose(selected, m_Document.Model["asset"]["extras"].value("poseStrength", 100.f), !correct);
+                    SetPose(selected, strength, !correct);
                     m_History.Commit();
                     Refresh();
                 });
@@ -1681,6 +1681,21 @@ void HumanoidPanel::AddPose(UIElement& fields)
             if (correct)
                 button->AddClass("humanoid-on");
         }
+        InspectorUI::AddActionButton(&presets, "humanoid-template", "Bind last sculpt to pose", [this] {
+            m_History.Begin(m_Undo, "Bind sculpt to pose");
+            const bool captured = CaptureCorrective(m_Document);
+            m_History.Commit();
+            Refresh();
+            Status(captured ? "The last sculpt fades as joints move away from this pose." :
+                              "Drag a marker to sculpt the correction first.");
+        });
+        if (extras.contains("correctives"))
+            InspectorUI::AddActionButton(&presets, "humanoid-template", "Unbind sculpt corrections", [this] {
+                m_History.Begin(m_Undo, "Unbind sculpt corrections");
+                m_Document.Model["asset"]["extras"].erase("correctives");
+                m_History.Commit();
+                Refresh();
+            });
         InspectorUI::AddActionButton(&presets, "humanoid-template", "Mirror pose", [this] {
             m_History.Begin(m_Undo, "Mirror pose");
             auto& nodes = m_Document.Model["nodes"];
@@ -1707,6 +1722,46 @@ void HumanoidPanel::AddPose(UIElement& fields)
         });
     }
     const auto& skins = model["skins"];
+    if (!m_Starter && m_Skin < skins.size() && skins[m_Skin].contains("joints"))
+    {
+        auto& presets = Section(fields, "Retarget pose", "humanoid-tool-rig");
+        auto& grid = ToolRow(presets);
+        grid.AddClass("humanoid-grid");
+        for (int i = 0; i < int(Poses.size()); ++i)
+        {
+            auto* button = ToolButton(grid, "humanoid-pose", Poses[i].Name, [this,i] {
+                auto& doc = m_Document.Model;
+                const auto& joints = doc["skins"][m_Skin]["joints"];
+                m_History.Begin(m_Undo, "Retarget Humanoid pose");
+                int mapped = 0;
+                for (const auto& id : joints)
+                {
+                    if (!id.is_number_integer() || id.get<size_t>() >= doc["nodes"].size())
+                        continue;
+                    auto& node = doc["nodes"][id.get<size_t>()];
+                    const auto canonical = RigTools::Joint(Name(node,""));
+                    if (canonical.empty() || node.contains("matrix"))
+                        continue;
+                    const auto key = std::to_string(id.get<size_t>());
+                    auto& rest = m_RestRotations[key];
+                    if (rest.is_null())
+                        rest = node.value("rotation", Json::array({0,0,0,1}));
+                    if (!rest.is_array() || rest.size() != 4 ||
+                        !std::ranges::all_of(rest, [](const Json& v) { return v.is_number(); }))
+                        continue;
+                    const auto q = glm::quat(rest[3].get<float>(),rest[0].get<float>(),rest[1].get<float>(),
+                                              rest[2].get<float>()) * Poses[i].Rotation(canonical, 1.f, true);
+                    node["rotation"] = {q.x,q.y,q.z,q.w};
+                    ++mapped;
+                }
+                m_Play = false;
+                m_History.Commit();
+                Refresh();
+                Status(std::format("Applied pose to {} matching joints.", mapped));
+            });
+            button->AddClass("humanoid-pose-" + std::to_string(i));
+        }
+    }
     if (skins.size() > 1)
     {
         auto selectors = std::make_unique<UIElement>();
@@ -2169,6 +2224,7 @@ void HumanoidPanel::ResetPreview(bool keepFace)
     m_Output = false;
     m_Clips = {true,false,false,false};
     m_EyeMode = 0;
+    m_RestRotations = Json::object();
     m_Skin = m_JointPage = 0;
     m_JointFilter.clear();
     if (!keepFace)

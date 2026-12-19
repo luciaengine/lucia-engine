@@ -795,3 +795,23 @@ TEST(Humanoid, ContactSeparatesDifferentGarmentsAndStrands)
     EXPECT_GT(glm::distance(point, hair.Resolve(1,point)), .001f);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, CorrectiveFadesAwayFromExamplePoseAndReopens)
+{
+    auto doc = MakeStarterRig();
+    auto& extras = doc.Model["asset"]["extras"];
+    extras["luciaSculpt"] = {{0.f,1.56f,.15f,.01f,0.f,0.f,.06f,0}};
+    ASSERT_TRUE(CaptureCorrective(doc));
+    EXPECT_NEAR(Strokes(doc).front().Delta.x, .01f, .0001f);
+    doc.Model["nodes"][1]["rotation"] = {1,0,0,0};
+    EXPECT_LT(Strokes(doc).front().Delta.x, .00001f);
+    auto saved = BakeStarter(doc, {});
+    StarterSettings settings;
+    ASSERT_TRUE(ReadStarterSettings(saved, settings));
+    EXPECT_LT(Strokes(saved).front().Delta.x, .00001f);
+    saved.Model["nodes"][1].erase("rotation");
+    EXPECT_NEAR(Strokes(saved).front().Delta.x, .01f, .0001f);
+}
+}

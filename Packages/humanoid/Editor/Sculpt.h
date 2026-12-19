@@ -29,18 +29,67 @@ struct SculptStroke
     }
 };
 
+inline bool CaptureCorrective(CharacterDocument& doc)
+{
+    auto& extras = doc.Model["asset"]["extras"];
+    if (!extras.contains("luciaSculpt") || !extras["luciaSculpt"].is_array() || extras["luciaSculpt"].empty())
+        return false;
+    auto& edits = extras["luciaSculpt"];
+    if (edits.back().size() == 9 && edits.back()[8] == 1)
+        return false;
+    nlohmann::json pose = nlohmann::json::array();
+    for (const auto& joint : doc.Model["skins"][0]["joints"])
+        pose.push_back(doc.Model["nodes"].at(joint.get<size_t>()).value("rotation",
+                       nlohmann::json::array({0,0,0,1})));
+    extras["correctives"][std::to_string(edits.size() - 1)] = std::move(pose);
+    return true;
+}
+
+// A radial basis over joint rotations. Opposite quaternion signs represent the same pose.
+inline float CorrectiveWeight(const CharacterDocument& doc, const nlohmann::json& example)
+{
+    try
+    {
+        const auto& joints = doc.Model.at("skins").at(0).at("joints");
+        if (!example.is_array() || joints.size() != example.size())
+            return 0.f;
+        float distance = 0.f;
+        for (size_t i = 0; i < joints.size(); ++i)
+        {
+            const auto& node = doc.Model.at("nodes").at(joints[i].get<size_t>());
+            const auto q = node.value("rotation", nlohmann::json::array({0,0,0,1}));
+            float dot = 0.f;
+            for (size_t j = 0; j < 4; ++j)
+                dot += q.at(j).get<float>() * example.at(i).at(j).get<float>();
+            distance += std::max(0.f, 1.f - std::abs(dot));
+        }
+        return std::exp(-20.f * distance);
+    }
+    catch (const nlohmann::json::exception&)
+    {
+        return 0.f;
+    }
+}
+
 inline std::vector<SculptStroke> Strokes(const CharacterDocument& doc)
 {
     std::vector<SculptStroke> result;
     if (!doc.Model.contains("asset") || !doc.Model["asset"].contains("extras") ||
         !doc.Model["asset"]["extras"].contains("luciaSculpt"))
         return result;
-    for (const auto& s : doc.Model["asset"]["extras"]["luciaSculpt"])
+    const auto& extras = doc.Model["asset"]["extras"];
+    for (const auto& s : extras["luciaSculpt"])
     {
         if (result.size() == 128 || !s.is_array() || (s.size() != 8 && s.size() != 9) ||
             !std::ranges::all_of(s, [](const auto& n) { return n.is_number(); }) || s[6] <= 0)
             continue;
         result.push_back({{s[0], s[1], s[2]}, {s[3], s[4], s[5]}, s[6], s[7] != 0, s.size() == 9 && s[8] == 1});
+        if (extras.contains("correctives"))
+        {
+            const auto key = std::to_string(result.size() - 1);
+            if (extras["correctives"].contains(key))
+                result.back().Delta *= CorrectiveWeight(doc, extras["correctives"][key]);
+        }
     }
     return result;
 }

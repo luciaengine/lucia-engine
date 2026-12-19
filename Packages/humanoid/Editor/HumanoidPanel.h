@@ -54,6 +54,7 @@ private:
     void AddPresets(UIElement& fields);
     void ApplyFace(const std::filesystem::path& path);
     CharacterDocument BakeView() const;
+    nlohmann::json m_RestRotations;
     bool m_SmoothBrush = false;
     void LoadDrawing();
     void AddDigits(UIElement& fields);
