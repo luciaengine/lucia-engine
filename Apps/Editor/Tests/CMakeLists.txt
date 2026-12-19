@@ -558,6 +558,8 @@ add_test(NAME AiAssistantPanelTests COMMAND AiAssistantPanelTests)
 # browser stand-in, the MCP session, token renewal, the tool requests and the import's checks,
 # against a fake Tripo on PlatformTestSupport's loopback server. No network or editor process.
 add_executable(HumanoidTests
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UndoRedo/History/HistoryGraph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UndoRedo/UndoRedoService.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Tests/HumanoidTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/CharacterDocument.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/StarterRig.cpp)
