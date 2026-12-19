@@ -348,26 +348,46 @@ vec2 CBT_HexTapUV(vec2 st, ivec2 v, float rotStrength)
 // sampler — lands mid-cell here and re-hashes every tile's rotation and offset. A render-origin
 // rebase therefore re-randomizes a hex-tiled layer. Anchoring it needs the phase folded into the
 // lattice (an integer lattice-id shift), not into the UV.
-vec3 CBT_HexTileTap(uint slot, uint tex, float rotStrength, vec2 st, vec2 ddx, vec2 ddy)
+// The three coordinates and sharpened weights depend only on the projection.
+// Each map still computes its own luminance falloff from its own samples.
+struct CBTHexProjection
+{
+    vec2 st1;
+    vec2 st2;
+    vec2 st3;
+    vec3 weights;
+};
+
+CBTHexProjection CBT_HexProjection(vec2 st, float rotStrength)
 {
     CBTHexSimplex sx = CBT_HexTriangleGrid(st);
-    vec2 st1 = CBT_HexTapUV(st, sx.v[0], rotStrength);
-    vec2 st2 = CBT_HexTapUV(st, sx.v[1], rotStrength);
-    vec2 st3 = CBT_HexTapUV(st, sx.v[2], rotStrength);
+    return CBTHexProjection(CBT_HexTapUV(st, sx.v[0], rotStrength),
+                            CBT_HexTapUV(st, sx.v[1], rotStrength),
+                            CBT_HexTapUV(st, sx.v[2], rotStrength),
+                            pow(sx.w, vec3(CBT_HEX_EXP)));
+}
+
+vec3 CBT_HexSample(uint slot, uint tex, CBTHexProjection projection, vec2 ddx, vec2 ddy)
+{
     // The hash rotation is rigid, so it preserves |ddx| — the unrotated gradients select the
     // same mip the rotated ones would.
-    vec3 c1 = CBT_LAYER_TAP(slot, tex, st1, ddx, ddy, ge_mipBiasParams.x);
-    vec3 c2 = CBT_LAYER_TAP(slot, tex, st2, ddx, ddy, ge_mipBiasParams.x);
-    vec3 c3 = CBT_LAYER_TAP(slot, tex, st3, ddx, ddy, ge_mipBiasParams.x);
+    vec3 c1 = CBT_LAYER_TAP(slot, tex, projection.st1, ddx, ddy, ge_mipBiasParams.x);
+    vec3 c2 = CBT_LAYER_TAP(slot, tex, projection.st2, ddx, ddy, ge_mipBiasParams.x);
+    vec3 c3 = CBT_LAYER_TAP(slot, tex, projection.st3, ddx, ddy, ge_mipBiasParams.x);
     // Luminance-falloff contrast blend (the paper's de-ghosting): plain barycentric mixing
     // triple-exposes the unaligned copies near tile borders; weighting by luminance and
     // sharpening with w^7 keeps one copy locally dominant with organic transitions.
     const vec3 kLum = vec3(0.299, 0.587, 0.114);
     vec3 dw = vec3(dot(c1, kLum), dot(c2, kLum), dot(c3, kLum));
     dw = mix(vec3(1.0), dw, CBT_HEX_FALLOFF);
-    vec3 w = dw * pow(sx.w, vec3(CBT_HEX_EXP));
+    vec3 w = dw * projection.weights;
     w /= (w.x + w.y + w.z);
     return w.x * c1 + w.y * c2 + w.z * c3;
+}
+
+vec3 CBT_HexTileTap(uint slot, uint tex, float rotStrength, vec2 st, vec2 ddx, vec2 ddy)
+{
+    return CBT_HexSample(slot, tex, CBT_HexProjection(st, rotStrength), ddx, ddy);
 }
 
 // One triplanar projection tap: hex-tiled when the layer opts in, plain REPEAT otherwise.
@@ -468,6 +488,7 @@ vec3 CBT_ApplyMaterialVariation(vec3 base, vec3 pos, TerrainMaterialRecordData m
 // supposed to be the relief of.
 struct CBTMaterialUV
 {
+    CBTHexProjection hexXZ;
     vec2 XY; // Z-facing plane
     vec2 XZ; // Y-facing plane — flat ground's single tap
     vec2 YZ; // X-facing plane
@@ -521,7 +542,18 @@ CBTMaterialUV CBT_MaterialUVs(TerrainMaterialRecordData mat, CBTTriplanarCtx tc,
     vec2 planarRate = vec2(footprintScale.x, -footprintScale.y) * planarTiling;
     uv.dPlanardx = tc.dUVdx * planarRate; uv.dPlanardy = tc.dUVdy * planarRate;
     uv.PlanarEdgeClamp = planarTiling <= 1.0;
+    uv.hexXZ = CBTHexProjection(vec2(0.0), vec2(0.0), vec2(0.0), vec3(0.0));
+    if (mat.HexRotStrength > 0.0 && !CBT_MatIsPlanar(mat) && tc.weights.y > 0.0)
+        uv.hexXZ = CBT_HexProjection(uv.XZ, mat.HexRotStrength);
     return uv;
+}
+
+// Flat ground shares this projection across albedo, ORM and normal.
+vec3 CBT_GroundTap(uint slot, uint tex, float hexRot, vec2 uv, vec2 ddx, vec2 ddy, CBTHexProjection projection)
+{
+    if (hexRot > 0.0)
+        return CBT_HexSample(slot, tex, projection, ddx, ddy);
+    return CBT_LAYER_TAP(slot, tex, uv, ddx, ddy, ge_mipBiasParams.x);
 }
 
 // One Planar tap at the footprint UV: clamp-to-edge when the image covers the terrain once, REPEAT
@@ -565,7 +597,7 @@ vec3 CBT_MaterialAlbedo(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
     if (w.z > 0.0) // Z-facing plane (XY projection)
         col += w.z * CBT_ProjTap(slot, mat.AlbedoTex, mat.HexRotStrength, uv.XY, uv.dXYdx, uv.dXYdy);
     if (w.y > 0.0) // Y-facing plane (XZ projection — flat ground's single tap)
-        col += w.y * CBT_ProjTap(slot, mat.AlbedoTex, mat.HexRotStrength, uv.XZ, uv.dXZdx, uv.dXZdy);
+        col += w.y * CBT_GroundTap(slot, mat.AlbedoTex, mat.HexRotStrength, uv.XZ, uv.dXZdx, uv.dXZdy, uv.hexXZ);
     if (w.x > 0.0) // X-facing plane (YZ projection)
         col += w.x * CBT_ProjTap(slot, mat.AlbedoTex, mat.HexRotStrength, uv.YZ, uv.dYZdx, uv.dYZdy);
     return col * tint;
@@ -585,7 +617,7 @@ vec3 CBT_MaterialOrm(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplanarC
     if (w.z > 0.0)
         orm += w.z * CBT_ProjTap(slot, mat.OrmTex, mat.HexRotStrength, uv.XY, uv.dXYdx, uv.dXYdy);
     if (w.y > 0.0)
-        orm += w.y * CBT_ProjTap(slot, mat.OrmTex, mat.HexRotStrength, uv.XZ, uv.dXZdx, uv.dXZdy);
+        orm += w.y * CBT_GroundTap(slot, mat.OrmTex, mat.HexRotStrength, uv.XZ, uv.dXZdx, uv.dXZdy, uv.hexXZ);
     if (w.x > 0.0)
         orm += w.x * CBT_ProjTap(slot, mat.OrmTex, mat.HexRotStrength, uv.YZ, uv.dYZdx, uv.dYZdy);
     return orm;

@@ -886,6 +886,14 @@ TEST(CBTLayout, TriplanarNormalSwizzlesFollowTheProjectionAxesTheUVsDeclare)
     ASSERT_FALSE(normalSrc.empty()) << "cannot read cbt_surface.glsl";
     const std::string src = uvSrc + "\n" + normalSrc;
 
+    // The ground projection is shared, but each map still samples its own texture.
+    EXPECT_NE(uvSrc.find("uv.hexXZ = CBT_HexProjection(uv.XZ, mat.HexRotStrength)"), std::string::npos);
+    for (const char* texture : {"AlbedoTex", "OrmTex"})
+        EXPECT_NE(uvSrc.find(std::string("CBT_GroundTap(slot, mat.") + texture +
+                             ", mat.HexRotStrength, uv.XZ, uv.dXZdx, uv.dXZdy, uv.hexXZ)"), std::string::npos);
+    EXPECT_NE(normalSrc.find("CBT_DecodeProjNormal(layerOrd, mat, uv.XZ, uv.dXZdx, uv.dXZdy, uv.hexXZ)"),
+              std::string::npos);
+
     // World component index of an axis letter, so a swizzle can be indexed by world axis.
     const auto axisIndex = [](char c) { return c == 'x' ? 0 : (c == 'y' ? 1 : 2); };
 
