@@ -15,6 +15,8 @@
 #include "PreviewRig.h"
 #include "Image/PixelImage.h"
 #include "Image/Decode.h"
+#include "Image/Encode.h"
+#include "Types/StringUtils.h"
 #include "Types/ParseNumber.h"
 #include "Types/Fnv1a.h"
 #include "Assets/ModelAsset.h"
@@ -289,6 +291,63 @@ public:
         Pitch = 0;
         Reference = Drawing().Photo.Valid;
     }
+    Json SaveDrawings() const
+    {
+        Json views = Json::array();
+        for (const auto& d : Drawings)
+        {
+            if (!d.Photo.Valid)
+            {
+                views.push_back(nullptr);
+                continue;
+            }
+            const auto png = Image::EncodePng(d.Photo.Pixels,d.Photo.Width,d.Photo.Height);
+            if (png.empty())
+                return {};
+            views.push_back({{"png", Base64Encode(std::span<const uint8_t>(png))},
+                             {"scale",d.Scale},{"alpha",d.Alpha},{"x",d.Offset.x},{"y",d.Offset.y}});
+        }
+        return {{"views",views},{"index",DrawingIndex},{"show",Reference},{"split",Split}};
+    }
+
+    bool LoadDrawings(const Json& data)
+    {
+        try
+        {
+            const auto& views = data.at("views");
+            const int index = data.at("index").get<int>();
+            const bool show = data.at("show").get<bool>(), split = data.at("split").get<bool>();
+            if (!views.is_array() || views.size() != Drawings.size() || index < 0 || index >= int(views.size()))
+                return false;
+            decltype(Drawings) decoded{};
+            for (size_t i = 0; i < views.size(); ++i)
+            {
+                const auto& view = views[i];
+                if (view.is_null())
+                    continue;
+                auto bytes = Base64Decode(view.at("png").get_ref<const std::string&>());
+                if (!bytes || bytes->empty())
+                    return false;
+                auto& d = decoded[i];
+                d.Photo = Image::Decode8(*bytes,"Drawing reference",Image::DecodeChannels::Rgba);
+                if (!d.Photo.Valid)
+                    return false;
+                d.Scale = std::clamp(view.at("scale").get<float>(),.1f,6.f);
+                d.Alpha = std::clamp(view.at("alpha").get<float>(),0.f,1.f);
+                d.Offset = glm::clamp(glm::vec2(view.at("x").get<float>(),view.at("y").get<float>()),-6.f,6.f);
+            }
+            Drawings = std::move(decoded);
+            SelectDrawing(index);
+            Reference = show && Drawing().Photo.Valid;
+            Split = split;
+            return true;
+        }
+        catch (const Json::exception&)
+        {
+            return false;
+        }
+    }
+
     void FitDrawing()
     {
         auto& view = Drawing();
@@ -305,11 +364,17 @@ public:
                 }
         for (uint32 y = 0; y < photo.Height; ++y)
             for (uint32 x = 0; x < photo.Width; ++x)
-                if (photo.Pixels[4 * (y * photo.Width + x) + 3] > 16)
+            {
+                const auto* pixel = photo.Pixels.data() + 4 * (y * photo.Width + x);
+                const auto* corner = photo.Pixels.data();
+                if (pixel[3] > 16 && (corner[3] <= 16 ||
+                    std::abs(int(pixel[0])-corner[0]) + std::abs(int(pixel[1])-corner[1]) +
+                    std::abs(int(pixel[2])-corner[2]) > 50))
                 {
                     a = glm::min(a, glm::vec2(x,y));
                     b = glm::max(b, glm::vec2(x,y));
                 }
+            }
         if (high.y <= low.y || b.y <= a.y)
             return;
         const float fit = std::min(float(Width) / photo.Width, float(Height) / photo.Height);

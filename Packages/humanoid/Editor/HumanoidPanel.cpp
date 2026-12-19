@@ -447,6 +447,7 @@ void HumanoidPanel::AddOutput(UIElement& fields)
     auto& project = Section(fields, "Project");
     if (!m_View.Face)
     {
+        Caption(project,"Project files include loaded reference images.");
         InspectorUI::AddActionButton(&project, "humanoid-template", "Open project…", [this] { Open(true); });
         InspectorUI::AddActionButton(&project, "humanoid-template", "Save project…", [this, root] {
             auto path = Platform::SaveFile(root, "Humanoid project", "*.humanoid");
@@ -463,6 +464,10 @@ void HumanoidPanel::AddOutput(UIElement& fields)
                 {"yaw", m_View.Yaw}, {"pitch", m_View.Pitch}, {"zoom", m_View.Zoom},
                 {"illustrated", m_View.Illustrated}, {"gaze", {m_View.Gaze.x, m_View.Gaze.y}},
                 {"view", m_View.Frame}, {"clips", m_Clips}};
+            const auto drawings = m_View.SaveDrawings();
+            if (drawings.is_null())
+                return Status("Could not encode the reference images.");
+            copy.Model["asset"]["extras"]["luciaProject"]["drawings"] = drawings;
             const auto bytes = copy.Encode();
             Status(!bytes.empty() && FileSystem::ReplaceFileContents(path, bytes) ?
                 "Saved " + PathToUtf8(path.filename()) : "Could not write the project.");
@@ -570,6 +575,7 @@ void HumanoidPanel::Open(bool project)
     CharacterDocument doc;
     if (!doc.Open(bytes, error))
         return Status(error);
+    CharacterPreview references;
     FabricInspection outfit;
     float exposure = 1, yaw = 0, pitch = 0, zoom = 1;
     glm::vec2 gaze{};
@@ -596,6 +602,8 @@ void HumanoidPanel::Open(bool project)
             zoom = std::clamp(data.at("zoom").get<float>(), .25f, 12.f);
             for (int i = 0; i < 2; ++i)
                 gaze[i] = std::clamp(data.at("gaze").at(i).get<float>(), -1.f, 1.f);
+            if (data.contains("drawings") && !references.LoadDrawings(data["drawings"]))
+                return Status("Invalid drawing set. Current character kept.");
             extras.erase("luciaProject");
         }
         catch (const Json::exception&)
@@ -611,6 +619,10 @@ void HumanoidPanel::Open(bool project)
     ResetPreview();
     m_Clips = clips;
     m_View.Fabric = outfit;
+    m_View.Drawings = std::move(references.Drawings);
+    m_View.DrawingIndex = references.DrawingIndex;
+    m_View.Reference = references.Reference;
+    m_View.Split = references.Split;
     if (!project && m_Starter && m_Document.Model["asset"]["extras"].contains("gaze"))
     {
         const auto& aim = m_Document.Model["asset"]["extras"]["gaze"];

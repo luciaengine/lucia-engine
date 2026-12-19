@@ -931,3 +931,24 @@ TEST(Humanoid, DigitProfileMovesOnlyTheSelectedFingerAndItsPlate)
     EXPECT_EQ(saved.Model["asset"]["extras"]["profiles"],model["asset"]["extras"]["profiles"]);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ReferenceSetIncludesPixelsAndIndependentAlignment)
+{
+    CharacterPreview preview, loaded;
+    preview.SelectDrawing(3);
+    auto& back = preview.Drawing();
+    back.Photo = {{12, 45, 80, 255}, 1, 1, 4, true};
+    back.Scale = 2.5f;
+    back.Offset = {.1f,.2f};
+    const auto saved = preview.SaveDrawings();
+    ASSERT_TRUE(loaded.LoadDrawings(saved));
+    EXPECT_EQ(loaded.DrawingIndex, 3);
+    EXPECT_EQ(loaded.Drawing().Photo.Pixels, back.Photo.Pixels);
+    EXPECT_EQ(loaded.Drawing().Scale, back.Scale);
+    EXPECT_EQ(loaded.Drawing().Offset, back.Offset);
+    EXPECT_FALSE(loaded.LoadDrawings(nlohmann::json::array()));
+    EXPECT_EQ(loaded.Drawing().Photo.Pixels, back.Photo.Pixels);
+}
+}
