@@ -601,9 +601,14 @@ if(GLSLC_EXECUTABLE)
         if(SHADER STREQUAL "shadow_pcss_probe.comp")
             set(_ge_target_env VULKAN13)
         endif()
+        set(_ge_compute_defines "")
+        if(GE_STEAMDECK_BUILD AND SHADER STREQUAL "sssr_prefilter.comp")
+            set(_ge_compute_defines -DGE_STEAMDECK_BUILD=1)
+        endif()
         if(EXISTS "${SHADER_SOURCE}")
             ge_compile_shader(${_ge_target_env}
                 OUTPUT ${SHADER_OUTPUT} SOURCE ${SHADER_SOURCE}
+                DEFINES ${_ge_compute_defines}
                 COMMENT "Compiling compute shader: ${SHADER}")
         endif()
     endforeach()
