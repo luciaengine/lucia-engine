@@ -3307,9 +3307,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const size_t outBytes = evenPass ? vb->DenoisePingBytes : vb->DenoisePongBytes;
             const RG::RGTexture passOutTexRG = isFinal ? (useTsrUpscale ? tsrColorInputRG : outputHdr) : dummyOutRG;
             const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
-            const uint32_t dnGx = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            // Complete every wavelet phase block so the motion shader can use
+            // shared memory even at the right and bottom edges.
+            const bool motionTile = specializeMotion && m_MotionDenoisePipelines[passIdx].IsValid();
+            const uint32_t stride = motionTile ? (1u << passIdx) : 1u;
+            const uint32_t groupsX = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            const uint32_t dnGx = (groupsX + stride - 1u) & ~(stride - 1u);
             const uint32_t dnHeight = (isFinal && !useTsrUpscale) ? height : traceH;
-            const uint32_t dnGy = (dnHeight + 7u) / 8u;
+            const uint32_t groupsY = (dnHeight + 7u) / 8u;
+            const uint32_t dnGy = (groupsY + stride - 1u) & ~(stride - 1u);
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
@@ -3339,7 +3345,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             *dpUb.Ptr = dp;
 
             auto denoisePipeline = m_DenoisePipeline;
-            if (specializeMotion && m_MotionDenoisePipelines[passIdx].IsValid())
+            if (motionTile)
                 denoisePipeline = m_MotionDenoisePipelines[passIdx];
 
             char dnPassName[kRenderViewNameCapacity];

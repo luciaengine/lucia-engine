@@ -978,6 +978,8 @@ TEST(ShadowSamplingShaderContract, BackFacingLocalLightsSkipShadowWorkOnlyForRef
     const auto shadows = source.find("if (GE_FORWARD_LOCAL_SHADOWS)", direction);
     ASSERT_NE(shadows, std::string::npos);
     const auto local = source.substr(direction, shadows - direction);
+    const auto profile = local.find("if (hasIesProfile || hasLightFunction)");
+    EXPECT_LT(profile, local.find("dot(lightToFrag, lp.areaRight.xyz)"));
     const auto reject = local.find("if (dot(so.normalWS, L) <= 0.0)");
     ASSERT_NE(reject, std::string::npos);
     EXPECT_LT(local.find("defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)"), reject);

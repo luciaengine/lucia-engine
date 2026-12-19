@@ -679,16 +679,20 @@ vec3 GE_AccumulateClusteredLighting(
 #endif
 
         // Distance attenuation with imported FBX decay metadata.
-        float distNorm = dist / range;
         attenuation = GE_LocalLightAttenuation(dist, range, max(lp.areaParams.z, 0.0), lp.areaUp.w);
 
         vec3 localLightDirection = vec3(0.0);
-        bool hasIesProfile = false;
-        if (lightType == 1u || lightType == 2u)
+        bool punctual = lightType == 1u || lightType == 2u;
+        bool hasIesProfile = punctual && GE_HasLightProfile(lp.shadowSlots.w);
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+        bool hasLightFunction = punctual && !hasIesProfile && lp.shadowSlots.z > 0;
+#else
+        const bool hasLightFunction = false;
+#endif
+        if (hasIesProfile || hasLightFunction)
         {
             localLightDirection = vec3(dot(lightToFrag, lp.areaRight.xyz), dot(lightToFrag, lp.areaUp.xyz),
                                        dot(lightToFrag, lp.dirIntensity.xyz));
-            hasIesProfile = GE_HasLightProfile(lp.shadowSlots.w);
         }
 
         // Spot cone attenuation (type 2). Cosines of inner/outer angles are
@@ -716,7 +720,7 @@ vec3 GE_AccumulateClusteredLighting(
         }
 
 #ifdef GE_PROJECT_LIGHT_FUNCTIONS
-        if (!hasIesProfile && lp.shadowSlots.z > 0 && attenuation > 0.0 && (lightType == 1u || lightType == 2u))
+        if (hasLightFunction)
         {
             vec3 local = localLightDirection;
             vec2 uv;

@@ -49274,8 +49274,9 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     const auto start = shader.find("uint DenoiseBorder()");
     ASSERT_NE(start, std::string::npos);
     const auto border = shader.substr(start, shader.find("\n}", start) - start);
-    EXPECT_NE(border.find("uDims.w != 0u"), std::string::npos);
-    EXPECT_NE(shader.find("bool wideDiffuse = uDims.w != 0u && !isSpecular;"), std::string::npos);
+    EXPECT_NE(shader.find("bool tiled = kMotionPass != 0u ||"), std::string::npos);
+    EXPECT_NE(border.find("DenoiseFlags().y != 0u && uDims.w != 0u"), std::string::npos);
+    EXPECT_NE(shader.find("bool wideDiffuse = DenoiseFlags().y != 0u && uDims.w != 0u && !isSpecular;"), std::string::npos);
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
