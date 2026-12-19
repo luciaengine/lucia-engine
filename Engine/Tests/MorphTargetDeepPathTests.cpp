@@ -112,6 +112,7 @@ TEST(MorphTargetDeepPathTests, SynthesizedModelDrivesGatedWritesAndReRegisters)
                                               std::filesystem::path("Synthetic://MorphDeepPath"));
     Vector<Mesh> meshes;
     meshes.push_back(MakeMorphSourceMesh());
+    meshes.push_back(MakeMorphSourceMesh());
     model->SetMeshesForTest(std::move(meshes));
     ASSERT_TRUE(model->IsLoaded());
 
@@ -123,7 +124,7 @@ TEST(MorphTargetDeepPathTests, SynthesizedModelDrivesGatedWritesAndReRegisters)
     ECS::Entity e = world.Create();
     Components::MeshRenderer mr{};
     mr.modelAssetGuid.Set(modelGuid);
-    mr.meshId = 0;
+    mr.meshId = 1;
     e.Set(mr);
     e.Set(Components::MorphTargetWeights{});
     e.Set(Components::LocalBounds{});
@@ -140,6 +141,14 @@ TEST(MorphTargetDeepPathTests, SynthesizedModelDrivesGatedWritesAndReRegisters)
     ASSERT_NE(mrRead, nullptr);
     ASSERT_NE(mrRead->meshGpuHandleId, 0u) << "first-frame source handle write missing";
     const uint64 sourceHandle = mrRead->meshGpuHandleId;
+    // A cold scene can evaluate a later morph before the model renderer
+    // resolves the first submesh. Keep both slots in authored order.
+    auto& registry = rs.GetMeshGPURegistry();
+    const auto handles = registry.RegisterModelMeshes(modelGuid, *model);
+    ASSERT_EQ(handles.size(), 2u);
+    EXPECT_EQ(handles[0], registry.FindHandle({modelGuid, 0}));
+    EXPECT_NE(handles[0], handles[1]);
+    EXPECT_EQ(static_cast<uint64>(handles[1]), sourceHandle);
     const auto* lb = world.GetComponent<Components::LocalBounds>(e.GetHandle());
     ASSERT_NE(lb, nullptr);
     EXPECT_FLOAT_EQ(lb->Box.halfExtents.y, 1.0f)

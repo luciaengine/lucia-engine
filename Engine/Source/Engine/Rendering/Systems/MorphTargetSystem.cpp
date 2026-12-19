@@ -216,11 +216,11 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         // The source is the registry's CPU copy of a mesh no model asset backs, else the model's mesh.
         const std::shared_ptr<const Mesh> retainedSource =
             RetainedSourceMesh(meshRegistry, {modelGuid, meshRenderer.meshId});
+        ModelAsset* modelAsset = nullptr;
         const Mesh* source = retainedSource.get();
         if (!source)
         {
-            ModelAsset* modelAsset = m_ModelResolverForTest ? m_ModelResolverForTest(modelGuid)
-                                                            : ResidentModelAsset(modelGuid);
+            modelAsset = m_ModelResolverForTest ? m_ModelResolverForTest(modelGuid) : ResidentModelAsset(modelGuid);
             if (!modelAsset || !modelAsset->IsLoaded() || meshRenderer.meshId >= modelAsset->GetMeshCount())
                 return;
             source = &modelAsset->GetMesh(meshRenderer.meshId);
@@ -242,8 +242,13 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         if (!sourceHandle.IsValid() || !meshRegistry.Find(sourceHandle))
         {
             sourceHandle = meshRegistry.FindHandle({modelGuid, meshRenderer.meshId});
-            if (!sourceHandle.IsValid())
-                sourceHandle = meshRegistry.RegisterSubmesh({modelGuid, meshRenderer.meshId}, sourceMesh);
+            if (!sourceHandle.IsValid() && modelAsset)
+            {
+                // A morph can run before model extraction on scene load. Register
+                // all slots in order so the first morph cannot take slot zero.
+                meshRegistry.RegisterModelMeshes(modelGuid, *modelAsset);
+                sourceHandle = meshRegistry.FindHandle({modelGuid, meshRenderer.meshId});
+            }
             morph.sourceMeshGpuHandleId = sourceHandle.IsValid() ? static_cast<uint64>(sourceHandle) : 0;
         }
 
