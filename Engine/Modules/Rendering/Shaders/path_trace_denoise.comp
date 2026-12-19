@@ -250,6 +250,10 @@ vec3 SuppressIsolatedFireflies(
             }
             vec3 qColor = tiled ? tileColor[uint(tap) + lobe * kTileSize].rgb : DenoiseInput(qIdx, lobe).rgb;
             float qLum = Luminance(qColor);
+            // The final cap is at least this large for any accepted neighbor.
+            // Smooth reflections need a second peak and glass can have dark holes.
+            if (!smoothSpec && cLum <= 1.8 * qLum + 0.25)
+                return cColor;
             if (glassStartup > 0.0)
             {
                 glassSum += qColor;
@@ -600,19 +604,25 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             vec4 qIn = tiled ? tileColor[uint(tap) + lobe * kTileSize] : DenoiseInput(qIdx, lobe);
             float qLum = Luminance(qIn.rgb);
 
-            float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
+            float normalDelta = max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05);
             float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
-            float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
-            float wA = exp(-length(cAlbedo - qgAl.xyz) / 0.60);
-            float wL = exp(-abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL));
-
+            float depthDelta = abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5);
+            float material = length(cAlbedo - qgAl.xyz);
+            // Combine the exponential weights before evaluating exp. The
+            // neural mode supplies its own luminance weight.
+            float distanceSum = normalDelta + depthDelta + material / 0.60;
+            float w = kW * qSpec;
             if (uParams.y > 0.5 && DenoiseFlags().x != 0u)
             {
                 float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
                 float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
-                wL = PtNeighborConfidence(delta, length(cAlbedo - qgAl.xyz));
+                w *= exp(-distanceSum) * PtNeighborConfidence(delta, material);
             }
-            float w = kW * wN * wZ * wA * wL * qSpec;
+            else
+            {
+                float luminanceDelta = abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL);
+                w *= exp(-distanceSum - luminanceDelta);
+            }
             sumColor += qIn.rgb * w;
             sumVar += qIn.a * w * w;
             sumWeight += w;

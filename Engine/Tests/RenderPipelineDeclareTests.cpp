@@ -49379,6 +49379,20 @@ TEST(RenderPipelineDeclareTests, DenoiseNeighborVarianceUsesLuminanceMoments)
     EXPECT_NE(raw.find("max(0.0, m.y - m.x * m.x)"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, DenoiseStopsAfterValidatedNeighborProvesPeakIsSupported)
+{
+    const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto start = shader.find("vec3 SuppressIsolatedFireflies(");
+    ASSERT_NE(start, std::string::npos);
+    const auto body = shader.substr(start, shader.find("\n}", start) - start);
+    const auto early = body.find("if (!smoothSpec && cLum <= 1.8 * qLum + 0.25)");
+    ASSERT_NE(early, std::string::npos);
+    EXPECT_LT(body.find("abs(cDepth - qg0.w) > depthTol"), early);
+    EXPECT_LT(body.find("length(cAlbedo - qgAl.xyz) >= 0.35"), early);
+    EXPECT_LT(body.find("return cColor;", early), body.find("sumLum += qLum"));
+    EXPECT_NE(body.find("1.8 * max1 + 0.25"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, FinalDenoiseReturnsBackgroundBeforeMaterialLoads)
 {
     const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
