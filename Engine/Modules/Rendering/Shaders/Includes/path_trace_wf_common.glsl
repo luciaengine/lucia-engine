@@ -48,6 +48,8 @@ const uint kWfStatePrimaryRestir  = 1u << 10;
 const uint kWfStateSurfaceReuse   = 1u << 11;
 const uint kWfStateSurfaceUpdate  = 1u << 12;
 const uint kWfStateMatteReceiver  = 1u << 13;
+// Bits 14..16 count sky misses for a partially covered 8-sample silhouette.
+const uint kWfSkyShift            = 14u;
 
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;

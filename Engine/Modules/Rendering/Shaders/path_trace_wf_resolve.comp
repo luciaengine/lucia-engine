@@ -1080,6 +1080,20 @@ void main()
     if (!inBounds)
         return;
 
+    uint misses = (stateFlags >> kWfSkyShift) & 7u;
+    if (misses != 0u && gDepth > 0.0)
+    {
+        float sky = float(misses) * 0.125;
+        // Reuse the static silhouette marker. Mixed pixels carry one frame of history.
+        outDiffM1 *= 1.0 - sky;
+        outSpecM1 *= 1.0 - sky;
+        outDiffM2 *= (1.0 - sky) * (1.0 - sky);
+        outSpecM2 *= (1.0 - sky) * (1.0 - sky);
+        outDiffMean *= 1.0 - sky;
+        outSpecMean *= 1.0 - sky;
+        outDiffGrad = outSpecGrad = -1.0 - sky;
+        outDiffCount = outSpecCount = 1.0;
+    }
     ge_ptAccum[pxIdx * 2u + 0u] = vec4(outDiffMean, outDiffCount);
     ge_ptAccum[pxIdx * 2u + 1u] = vec4(outSpecMean, outSpecCount);
     PtStoreMoments(pxIdx, vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad),

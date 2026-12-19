@@ -854,7 +854,24 @@ void main()
     float sky = max(0.0, -DenoiseHistory(pxIdx, 0u).y - 1.0);
     vec3 hdr = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth, 1.0 - sky) * GE_PreExposure();
     if (sky > 0.0)
-        hdr += sky * textureLod(uSourceHdr, outUv, 0.0).rgb;
+    {
+        // A covered raster center holds foreground color even when some rays miss.
+        vec2 skyUv = outUv;
+        if (DenoiseFlags().w != 0u)
+        {
+            const ivec2 offset[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+            for (int i = 0; i < 4; ++i)
+            {
+                ivec2 q = clamp(p + offset[i], ivec2(0), dims - 1);
+                if (ge_dnGuide[3u * uint(q.y * dims.x + q.x)].w <= 0.0)
+                {
+                    skyUv = (vec2(q) + 0.5) / vec2(dims);
+                    break;
+                }
+            }
+        }
+        hdr += sky * textureLod(uSourceHdr, skyUv, 0.0).rgb;
+    }
     imageStore(uOutputHdr, p, vec4(hdr, 1.0));
     bool isGlassPx = (cDiffRough < -0.5);
     float gradMax = max(DenoiseHistory(pxIdx, 0u).y, DenoiseHistory(pxIdx, 1u).y);

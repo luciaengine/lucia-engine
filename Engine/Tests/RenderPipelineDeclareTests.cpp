@@ -52373,6 +52373,17 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         ViewReadbackResult frame64{};
         ViewReadbackResult frame68{};
         constexpr size_t kEdgePixels = 64u * 64u;
+        // At z = -10 the front ceiling edge crosses row 6. Supply the
+        // corresponding reverse-Z sky boundary for the final moving frames.
+        auto depthDesc = ColorTargetDesc();
+        depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+        depthDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        const TextureHandle edgeDepth = device->CreateTexture(depthDesc);
+        ASSERT_TRUE(edgeDepth.IsValid());
+        std::vector<float> depths(kEdgePixels, 0.01f);
+        std::fill_n(depths.begin(), 7u * 64u, 0.0f);
+        UploadTexture2D(device.get(), edgeDepth, depths.data(), 64u, 64u, 64u * sizeof(float), "PTSC.Depth");
+
         uint32_t mixedPixels = 0;
         uint32_t missingDepth = 0;
         ViewReadbackResult silhouette32{};
@@ -52383,7 +52394,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         const auto roomCamera = cam;
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 233 && executed < 217; ++iter)
+        for (int iter = 0; iter < 237 && executed < 221; ++iter)
         {
             if (executed == 104)
             {
@@ -52406,19 +52417,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cam = ::GameEngine::Tests::TestCameraWithEye(cam);
                 rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
             }
-            if (executed == 68)
+            const bool movingEdge = executed >= 217;
+            if (executed == 68 || movingEdge)
             {
                 // Step outside the box so its top edge alternates between a
                 // foreground hit and a bright background under subpixel jitter.
+                const float offset = movingEdge ? 0.01f * static_cast<float>(executed - 217) : 0.0f;
                 cam.view = Mathematics::MakeLookAtLH(
-                    Mathematics::Vector3(0.0f, 1.5f, -10.0f), Mathematics::Vector3(0.0f, 1.5f, 0.0f),
+                    Mathematics::Vector3(offset, 1.5f, -10.0f), Mathematics::Vector3(offset, 1.5f, 0.0f),
                     Mathematics::Vector3(0.0f, 1.0f, 0.0f));
                 cam.viewRel = cam.view;
                 cam.viewProj = cam.viewProjRel = proj * cam.view;
+                cam.cameraPos.x = offset;
                 cam.cameraPos.z = -10.0f;
                 cam = ::GameEngine::Tests::TestCameraWithEye(cam);
                 rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
-                ptService.ResetAccumulation();
+                if (!movingEdge || executed == 217)
+                    ptService.ResetAccumulation();
             }
             rs.Materials().BeginFrame();
             rs.Materials().FinalizeFrameBuffers();
@@ -52443,7 +52458,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             if (ptService.CanDeclarePass())
             {
                 TextureDesc hdrDesc = ColorTargetDesc();
-                if (executed >= 104)
+                if (executed >= 104 && !movingEdge)
                     hdrDesc.width = hdrDesc.height = 256;
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
@@ -52488,11 +52503,22 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.RadianceCache = true;
                 cfg.RestirGi = true;
                 cfg.WavefrontSorting = true;
-                cfg.HybridGBufferPrimary = false;
+                cfg.HybridGBufferPrimary = movingEdge;
                 cfg.RadianceClamp = executed >= 104 ? 16.0f : 32.0f;
                 cfg.SkyIntensity = 1.0f;
 
-                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                RenderGraph::RGTexture depth{};
+                if (movingEdge)
+                    depth = frame.ImportExternalTexture("PTSC.EdgeDepth", edgeDepth, ResourceState::ShaderResource,
+                                                        TextureFormat::R32_FLOAT);
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg, depth);
+                if (executed == 220)
+                {
+                    char name[kRenderViewNameCapacity];
+                    FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
+                    momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kEdgePixels * 4u * sizeof(float), "PTSC.MovingCoverage");
+                }
                 if (executed == 103)
                 {
                     // Both slots have converged on the exterior view. Check the
@@ -52598,6 +52624,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         EXPECT_GT(receivers, 1500u);
                         EXPECT_GT(differentNormals, 400u);
                     }
+                    if (executed == 221)
+                    {
+                        std::vector<float> moments(kEdgePixels * 4u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, moments.data(), moments.size() * sizeof(float)));
+                        uint32_t covered = 0;
+                        for (uint32_t x = 12; x < 52; ++x)
+                        {
+                            const float marker = moments[(6u * 64u + x) * 4u + 1u];
+                            if (marker < -1.0f && marker > -2.0f)
+                                ++covered;
+                        }
+                        EXPECT_EQ(covered, 40u);
+                    }
                     if (executed == 20)
                         frame20 = rb;
                     else if (executed == 24)
@@ -52629,7 +52668,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 217);
+        device->DestroyTexture(edgeDepth);
+        ASSERT_EQ(executed, 221);
         ASSERT_EQ(frame64.width, 64u);
         ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
