@@ -54,6 +54,8 @@ private:
     void AddPresets(UIElement& fields);
     void ApplyFace(const std::filesystem::path& path);
     CharacterDocument BakeView() const;
+    bool m_SmoothBrush = false;
+    void LoadDrawing();
     void AddDigits(UIElement& fields);
     void AddFaces(UIElement& fields);
     void AddPattern(UIElement& fields);

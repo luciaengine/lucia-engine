@@ -748,6 +748,24 @@ void HumanoidPanel::ApplyFace(const std::filesystem::path& path)
     Refresh();
 }
 
+void HumanoidPanel::LoadDrawing()
+{
+    const auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Reference", "*.png");
+    if (path.empty())
+        return;
+    std::string bytes;
+    if (!ReadFileTextShared(path, bytes))
+        return Status("Could not read the file.");
+    auto photo = Image::Decode8({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()},
+                                "Character reference", Image::DecodeChannels::Rgba);
+    if (!photo.Valid)
+        return Status("Choose a readable PNG reference.");
+    m_View.Drawing() = {};
+    m_View.Drawing().Photo = std::move(photo);
+    m_View.Reference = true;
+    Refresh();
+}
+
 void HumanoidPanel::AddDigits(UIElement& fields)
 {
     const bool hands = m_Page == "Hands";
@@ -1390,6 +1408,45 @@ void HumanoidPanel::Refresh()
             Refresh();
         });
         Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+        if (!m_View.Face)
+        {
+            auto* row = InspectorUI::AddRow(&view);
+            InspectorUI::AddLabel(row, "Smooth sculpt");
+            InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_SmoothBrush)->SetOnValueChanged([this](bool on) {
+                m_SmoothBrush = on;
+                m_View.Markers = true;
+                m_Dirty = true;
+            });
+        }
+        auto& refs = Section(*fields, "Drawing references");
+        auto& tabs = ToolRow(refs, "inspector-subtab-row");
+        constexpr const char* names[] = {"Front", "Three-quarter", "Profile"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* button = ToolButton(tabs, "segmented-button", names[i], [this,i] {
+                m_Turn = false;
+                m_View.SelectDrawing(i);
+                Refresh();
+            });
+            if (m_View.DrawingIndex == i)
+                button->AddClass("segmented-button-selected");
+        }
+        auto& actions = ToolRow(refs);
+        ToolButton(actions, "humanoid-option", "Load PNG…", [this] { LoadDrawing(); });
+        if (m_View.Drawing().Photo.Valid)
+        {
+            ToolButton(actions, "humanoid-option", "Fit silhouette", [this] { m_View.FitDrawing(); Refresh(); });
+            ToolButton(actions, "humanoid-option", "Clear", [this] {
+                m_View.Drawing() = {};
+                m_View.Reference = false;
+                Refresh();
+            });
+            const auto& d = m_View.Drawing();
+            Control(refs, "Opacity", d.Alpha, [this](float v) { m_View.Drawing().Alpha = v; });
+            Control(refs, "Scale", d.Scale, [this](float v) { m_View.Drawing().Scale = v; }, .1f, 6.f);
+            Control(refs, "Horizontal", d.Offset.x, [this](float v) { m_View.Drawing().Offset.x = v; }, -1, 1);
+            Control(refs, "Vertical", d.Offset.y, [this](float v) { m_View.Drawing().Offset.y = v; }, -1, 1);
+        }
     }
     else if (m_Page == "Eyes" && (m_View.Face || m_Starter))
     {
@@ -2178,7 +2235,7 @@ void HumanoidPanel::UpdateButtons()
         else
             button->RemoveClass("humanoid-quiet");
     }
-    show("HSplit"_sid, m_View.Photo.Valid);
+    show("HSplit"_sid, m_View.Drawing().Photo.Valid);
     toggle(*m_Bottom, "HSplit"_sid, m_View.Reference && m_View.Split);
     toggle(*this, "HPreview"_sid, m_Show);
     toggle(*this, "HTurn"_sid, m_Turn);
@@ -2285,19 +2342,13 @@ void HumanoidPanel::BindTools()
             m_View.Reference = m_View.Split = false;
             return;
         }
-        auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Reference", "*.png");
-        std::string bytes;
-        if (path.empty())
-            return;
-        if (ReadFileTextShared(path, bytes))
-            m_View.Photo = Image::Decode8({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()},
-                                         "Character reference", Image::DecodeChannels::Rgba);
-        m_View.Reference = m_View.Photo.Valid;
-        if (!m_View.Reference)
-            Status("Choose a readable PNG reference.");
+        if (m_View.Drawing().Photo.Valid)
+            m_View.Reference = true;
+        else
+            LoadDrawing();
     });
     bind("HSplit"_sid, [this] {
-        if (m_View.Photo.Valid)
+        if (m_View.Drawing().Photo.Valid)
         {
             m_View.Reference = true;
             m_View.Split = !m_View.Split;
@@ -2375,7 +2426,7 @@ void HumanoidPanel::BindTools()
                 break;
             }
         }
-        if (!m_JointDrag && m_View.Markers && !m_Panning)
+        if (!m_JointDrag && !m_Painting && !m_View.Face && m_View.Markers && !m_Panning)
         {
             m_Hit = m_View.Pick(int(m_Start.x), int(m_Start.y));
             if (m_Hit && Strokes(m_Document).size() >= 128)
@@ -2387,7 +2438,8 @@ void HumanoidPanel::BindTools()
             {
                 m_History.Begin(m_Undo, "Sculpt Humanoid");
                 m_Document.Model["asset"]["extras"]["luciaSculpt"].push_back(
-                    {m_Hit->x, m_Hit->y, m_Hit->z, 0, 0, 0, m_Brush, m_Mirror ? 1 : 0});
+                    {m_Hit->x, m_Hit->y, m_Hit->z, 0, 0, 0, m_Brush, m_Mirror ? 1 : 0, m_SmoothBrush ? 1 : 0});
+                m_Dirty = true;
             }
             else
                 m_Hit.reset();
@@ -2448,9 +2500,18 @@ void HumanoidPanel::BindTools()
                 delta = {delta.x, 0, delta.y};
             delta = glm::inverse(m_View.Rotation()) * delta;
             auto& stroke = m_Document.Model["asset"]["extras"]["luciaSculpt"].back();
-            stroke[3] = delta.x;
-            stroke[4] = delta.y;
-            stroke[5] = delta.z;
+            if (m_SmoothBrush)
+            {
+                if (auto hit = m_View.Pick(int(p.x), int(p.y)))
+                    for (int i = 0; i < 3; ++i)
+                        stroke[i] = (*hit)[i];
+            }
+            else
+            {
+                stroke[3] = delta.x;
+                stroke[4] = delta.y;
+                stroke[5] = delta.z;
+            }
         }
         else if (m_Panning)
             m_View.Pan += p - m_Last;
@@ -2478,7 +2539,7 @@ void HumanoidPanel::BindTools()
         }
         if (m_Hit)
         {
-            if (m_Start == m_Last)
+            if (m_Start == m_Last && !m_SmoothBrush)
             {
                 auto& extras = m_Document.Model["asset"]["extras"];
                 auto& strokes = extras["luciaSculpt"];

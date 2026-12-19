@@ -759,3 +759,23 @@ TEST(Humanoid, ExportPreservesScreenSideAndEyeAim)
     EXPECT_EQ(preview.Render(doc, {}, "Face"), baked.Render(output, {}, "Face"));
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, BrushSmoothsLocalDisplacementAndViewsRetainRegistration)
+{
+    std::vector<SculptStroke> edits{{{0,0,0},{.1f,0,0},.2f,false}};
+    const auto outside = SculptPoint({.15f,0,0}, edits);
+    edits.push_back({{0,0,0},{},.1f,false,true});
+    EXPECT_LT(SculptPoint({}, edits).x, .1f);
+    EXPECT_GT(SculptPoint({}, edits).x, 0.f);
+    EXPECT_EQ(outside, SculptPoint({.15f,0,0}, edits));
+    CharacterPreview preview;
+    preview.Drawing().Scale = 1.7f;
+    preview.SelectDrawing(1);
+    EXPECT_FLOAT_EQ(preview.Drawing().Scale, 1.f);
+    EXPECT_FLOAT_EQ(preview.Yaw, 45.f);
+    preview.SelectDrawing(0);
+    EXPECT_FLOAT_EQ(preview.Drawing().Scale, 1.7f);
+}
+}

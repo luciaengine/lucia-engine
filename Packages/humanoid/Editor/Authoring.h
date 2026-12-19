@@ -258,7 +258,51 @@ public:
     bool Reference = false, Split = false;
     float Pitch = 0, Exposure = 1;
     glm::vec2 Pan{}, Gaze{};
-    Image::Image8 Photo;
+    struct ReferenceView
+    {
+        Image::Image8 Photo;
+        float Scale = 1.f, Alpha = .5f;
+        glm::vec2 Offset{};
+    };
+    std::array<ReferenceView, 3> Drawings;
+    int DrawingIndex = 0;
+    ReferenceView& Drawing() { return Drawings[DrawingIndex]; }
+    void SelectDrawing(int i)
+    {
+        DrawingIndex = std::clamp(i, 0, 2);
+        Yaw = 45.f * DrawingIndex;
+        Pitch = 0;
+        Reference = Drawing().Photo.Valid;
+    }
+    void FitDrawing()
+    {
+        auto& view = Drawing();
+        const auto& photo = view.Photo;
+        if (!photo.Valid || m_Depth.empty())
+            return;
+        glm::vec2 low(Width, Height), high(0), a(photo.Width, photo.Height), b(0);
+        for (int y = 0; y < Height; ++y)
+            for (int x = 0; x < Width; ++x)
+                if (m_Depth[y * Width + x] > -1e20f)
+                {
+                    low = glm::min(low, glm::vec2(x,y));
+                    high = glm::max(high, glm::vec2(x,y));
+                }
+        for (uint32 y = 0; y < photo.Height; ++y)
+            for (uint32 x = 0; x < photo.Width; ++x)
+                if (photo.Pixels[4 * (y * photo.Width + x) + 3] > 16)
+                {
+                    a = glm::min(a, glm::vec2(x,y));
+                    b = glm::max(b, glm::vec2(x,y));
+                }
+        if (high.y <= low.y || b.y <= a.y)
+            return;
+        const float fit = std::min(float(Width) / photo.Width, float(Height) / photo.Height);
+        view.Scale = glm::clamp((high.y - low.y) / ((b.y - a.y) * fit), .1f, 6.f);
+        const glm::vec2 size(Width, Height);
+        view.Offset = .5f * (low + high - size - fit * view.Scale *
+                      (a + b - glm::vec2(photo.Width,photo.Height))) / size;
+    }
     std::string Frame;
     std::vector<std::pair<glm::vec2, std::string>> Landmarks;
 
@@ -722,8 +766,7 @@ public:
                     if (glm::dot(normal, original) < 0.f)
                         normal = -normal;
                 }
-                for (const auto& stroke : strokes)
-                    p += stroke.Move(points.back());
+                p = SculptPoint(p, strokes);
                 if (mesh.IsSkinned() && m_MeshIds[i] < rig.MeshSkins.size() &&
                     rig.MeshSkins[m_MeshIds[i]] < rig.Palettes.size())
                 {
@@ -827,21 +870,24 @@ public:
                             break;
                         }
                 }
-        if (Reference && Photo.Valid)
+        const auto& drawing = Drawing();
+        const auto& photo = drawing.Photo;
+        if (Reference && photo.Valid)
         {
-            const float scale = std::min(float(Width) / Photo.Width, float(Height) / Photo.Height);
+            const float scale = drawing.Scale * std::min(float(Width) / photo.Width, float(Height) / photo.Height);
             for (int y = 0; y < Height; ++y)
                 for (int x = 0; x < (Split ? Width / 2 : Width); ++x)
                 {
-                    const int u = static_cast<int>((x - Width / 2) / scale + Photo.Width * .5f);
-                    const int v = static_cast<int>((y - Height / 2) / scale + Photo.Height * .5f);
-                    if (u < 0 || v < 0 || u >= int(Photo.Width) || v >= int(Photo.Height))
+                    const int u = static_cast<int>((x - Width * (.5f + drawing.Offset.x)) / scale + photo.Width * .5f);
+                    const int v = static_cast<int>((y - Height * (.5f + drawing.Offset.y)) / scale + photo.Height * .5f);
+                    if (u < 0 || v < 0 || u >= int(photo.Width) || v >= int(photo.Height))
                         continue;
                     const size_t k = (y * Width + x) * 4;
-                    for (int c = 0; c < 4; ++c)
+                    const float alpha = (Split ? 1.f : drawing.Alpha) * photo.Pixels[(v * photo.Width + u) * 4 + 3] / 255.f;
+                    for (int c = 0; c < 3; ++c)
                     {
-                        const auto pixel = Photo.Pixels[(v * Photo.Width + u) * 4 + c];
-                        m_Pixels[k + c] = Split ? pixel : (m_Pixels[k + c] + pixel) / 2;
+                        const auto pixel = photo.Pixels[(v * photo.Width + u) * 4 + c];
+                        m_Pixels[k + c] = uint8_t(glm::mix(float(m_Pixels[k+c]), float(pixel), alpha));
                     }
                 }
         }
