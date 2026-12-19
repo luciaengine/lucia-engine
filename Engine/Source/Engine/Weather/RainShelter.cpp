@@ -122,14 +122,46 @@ RainAxis CellCenters(const RainAxis& axis, float last)
     return centers;
 }
 
+// Retain the winning height per mesh and cell, before merging owners or quantizing.
+// Replaying in source order preserves ties and the runner-up used by self exclusion.
+struct RainSamples
+{
+    struct Hit
+    {
+        uint32 Cell;
+        float Height;
+    };
+    RainAxis X, Z;
+    std::vector<Hit> Hits;
+    std::vector<size_t> Ends;
+};
+
 struct HeightRaster
 {
     RainShelterField& Field;
     std::array<float, kRainMapCells> Top;
     RainAxis X, Z; // world coordinates at the centers of the map cells
 
+    RainSamples* Recording = nullptr;
+    std::array<size_t, kRainMapCells> Last{};
+
     void Sample(uint32 cell, uint64 owner, float height)
     {
+        if (Recording)
+        {
+            auto& hits = Recording->Hits;
+            const size_t start = Recording->Ends.empty() ? 0 : Recording->Ends.back();
+            if (Last[cell] <= start)
+            {
+                hits.push_back({cell, height});
+                Last[cell] = hits.size();
+            }
+            else
+            {
+                auto& best = hits[Last[cell] - 1].Height;
+                best = std::max(best, height);
+            }
+        }
         float& top = Top[cell];
         float& below = Field.Below[cell];
         if (height > top)
@@ -173,8 +205,8 @@ Vector3 VertexPosition(const RainMesh& source, uint32 index)
 }
 
 // A mesh can occur thousands of times. Keep triangle order, but skip whole index
-// ranges that cannot touch any of the nonuniform rain samples. The tree lives
-// for one rebuild so reimports and in-place vertex updates need no invalidation.
+// ranges that cannot touch any of the nonuniform rain samples. Retain the tree
+// only across an isolated terrain publication with unchanged mesh ownership.
 struct RainRange
 {
     Mathematics::AABB Bounds = Mathematics::AABB::Empty();
@@ -242,7 +274,8 @@ void PackHeights(RainShelterField& field, const HeightRaster& raster)
 
 using RangeTrees = FlatMap<const Mesh*, std::vector<RainRange>>;
 
-void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees)
+void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees,
+              const std::vector<RainMesh>& previous, RainSamples* saved)
 {
     field.Map = {};
     if (meshes.empty())
@@ -276,8 +309,28 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, Rang
     field.Below.fill(-std::numeric_limits<float>::infinity());
     field.Owners.fill(0);
 
-    for (const auto& source : meshes)
+    RainSamples next;
+    if (saved)
     {
+        next.X = raster.X;
+        next.Z = raster.Z;
+        next.Ends.reserve(meshes.size());
+        next.Hits.reserve(saved->Hits.size());
+        raster.Recording = &next;
+    }
+    const bool reuse = saved && saved->Ends.size() == previous.size() &&
+                       saved->X == raster.X && saved->Z == raster.Z;
+    for (size_t meshIndex = 0; meshIndex < meshes.size(); ++meshIndex)
+    {
+        const auto& source = meshes[meshIndex];
+        if (reuse && meshIndex < previous.size() && source == previous[meshIndex])
+        {
+            const size_t firstHit = meshIndex == 0 ? 0 : saved->Ends[meshIndex - 1];
+            for (size_t i = firstHit; i < saved->Ends[meshIndex]; ++i)
+                raster.Sample(saved->Hits[i].Cell, source.Owner, saved->Hits[i].Height);
+            next.Ends.push_back(next.Hits.size());
+            continue;
+        }
         const auto& indices = source.Geometry->Indices;
         const auto count = source.Geometry->Vertices.size();
         auto& ranges = trees.GetOrInsert(source.Geometry.get());
@@ -303,7 +356,11 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, Rang
             first = range.End;
             node = range.Next;
         }
+        if (saved)
+            next.Ends.push_back(next.Hits.size());
     }
+    if (saved)
+        *saved = std::move(next);
     PackHeights(field, raster);
 }
 }
@@ -415,6 +472,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         std::vector<RainMesh> Sources, Previous;
         RainShelterField Field;
         RangeTrees Trees;
+        RainSamples Samples;
     };
     static thread_local Cache cache;
     auto* services = EngineCore::GetInstance().GetRenderServices();
@@ -465,7 +523,10 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         const auto* patch = FindTerrainRainCover(world);
         if (!patch || cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() ||
             patch->BeforeRevision != cache.MeshRevision || patch->AfterRevision != revision)
+        {
             cache.Trees.Clear();
+            cache.Samples = {};
+        }
         else
         {
             FlatSet<const Mesh*> current;
@@ -473,7 +534,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
                 current.Insert(source.Geometry.get());
             cache.Trees.EraseIf([&](const Mesh* mesh, const auto&) { return !current.Contains(mesh); });
         }
-        BuildMap(cache.Field, sources, cache.Trees);
+        BuildMap(cache.Field, sources, cache.Trees, cache.Previous, patch ? &cache.Samples : nullptr);
         if (!patch)
             cache.Trees.Clear();
         cache.Previous.swap(sources);
