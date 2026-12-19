@@ -434,7 +434,12 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
                         uint qBits = floatBitsToUint(qHit);
                         uint c = floatBitsToUint(specHitMeta);
                         if ((qBits & 1023u) == (c & 1023u) && abs(int(qBits >> 10u) - int(c >> 10u)) <= 2)
-                            spatial = mix(0.14, falloff, confidence);
+                        {
+                            // A long history can still have considerable path
+                            // variance. Keep the same depth and normal gates.
+                            float relativeError = error / (cLum + 0.1);
+                            spatial = mix(0.10, falloff, confidence * (1.0 - smoothstep(0.025, 0.12, relativeError)));
+                        }
                     }
                     float w = wN * wZ * wL * exp(-spatial * float(dx * dx + dy * dy));
                     sumColor += qIn.rgb * w;
@@ -512,7 +517,9 @@ vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN,
     float sumVar = cVar * wCenter * wCenter;
 
     // Keep each wavelet scale during motion with a smaller spatial footprint.
-    int radius = uFlags.w != 0u ? 1 : 2;
+    bool mature = uFlags.x != 0u && histLen >= 80.0 && mom.w == 0.0 &&
+                  ge_dnGuide[pxIdx * 3u + 2u].w >= 0.8;
+    int radius = (uFlags.w != 0u || mature) ? 1 : 2;
     for (int dy = -radius; dy <= radius; ++dy)
     {
         for (int dx = -radius; dx <= radius; ++dx)
@@ -653,9 +660,9 @@ void main()
     uvec2 stride = uvec2(max(1u, uDims.z));
     uvec2 block = gl_WorkGroupID.xy / stride * stride;
     bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
-    // In the two-pass motion mode the coarse pass only handles unsettled
+    // In two-pass mode the coarse pass only handles unsettled
     // pixels. Leave all scales enabled for the higher quality settings.
-    bool adaptiveFinal = uFlags.w != 0u && uFlags.y != 0u && uFlags.z == 1u;
+    bool adaptiveFinal = uFlags.y != 0u && uFlags.z == 1u;
     tiled = tiled && !adaptiveFinal;
     if (tiled)
     {
@@ -692,7 +699,8 @@ void main()
     vec4 specRes = ge_dnIn[pxIdx * 2u + 1u];
 
     bool converged = adaptiveFinal && cSpecRough >= 0.8 &&
-                     ge_dnMoments[pxIdx * 2u].z >= 32.0 && ge_dnMoments[pxIdx * 2u + 1u].z >= 8.0;
+                     ge_dnMoments[pxIdx * 2u].z >= (uFlags.w != 0u ? 32.0 : 64.0) &&
+                     ge_dnMoments[pxIdx * 2u + 1u].z >= (uFlags.w != 0u ? 8.0 : 64.0);
     if (cDepth > 0.0 && !converged)
     {
         float zL = ReadDepthClamped(p - ivec2(1, 0), dims);

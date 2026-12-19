@@ -450,6 +450,12 @@ void main()
             }
             else
             {
+                if ((uFlags.z & 16u) == 0u)
+                {
+                    ge_ptReservoirs[pxIdx] = ge_ptPrevReservoirs[pxIdx];
+                    if (useRestirGi)
+                        outGiReservoir = ge_ptPrevGiReservoirs[pxIdx];
+                }
                 outDiffMean = prevDiffA.rgb;
                 outDiffCount = max(1.0, prevDiffA.a);
                 outDiffM1 = prevDiffM.x;
@@ -815,11 +821,11 @@ void main()
                     if (totalSpecW > 1e-4)
                     {
                         bool matchedGlass = transmission && totalSpecW >= 0.94 && histSpecCount >= 4.0 &&
-                                            receiver < kGlassMotionHit && viewAngleDelta < 0.006;
+                                            receiver < kGlassMotionHit && viewAngleDelta < 0.008;
                         // Hold the average only inside a supported transmission.
                         // A new receiver or large angular change needs fresh paths.
                         if (matchedGlass || stableRough)
-                            histSpecCount = min(histSpecCount, 31.0);
+                            histSpecCount = min(histSpecCount, matchedGlass ? 47.0 : 31.0);
                         PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom, matchedGlass || stableRough,
                                                maxSpecHist, true, stableSpecular, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
@@ -891,8 +897,16 @@ void main()
                                                ge_ptRadCache[slot].GuideBins[13]));
             float priorLum = Luminance(prior);
             // Leave room for fresh paths before declaring a pixel converged.
-            outDiffCount = 16.0;
+            outDiffCount = settled ? 24.0 : 16.0;
             float alpha = 1.0 / outDiffCount;
+            // A lone high-energy path on a newly visible surface should not
+            // dominate a mature estimate. Keep hue and leave direct edges alone.
+            if (settled && curDiffLum > 0.0 && ge_ptRadCache[slot].GuideBins[15] >= 64u)
+            {
+                float cap = 4.5 * priorLum + 1.5;
+                frameDiff *= min(1.0, cap / curDiffLum);
+                curDiffLum = min(curDiffLum, cap);
+            }
             outDiffMean = mix(prior, frameDiff, alpha);
             outDiffM1 = mix(priorLum, curDiffLum, alpha);
             outDiffM2 = mix(priorLum * priorLum, curDiffLum * curDiffLum, alpha);
@@ -989,8 +1003,12 @@ void main()
     float glassMeta = movingTransmission ? min(receiver, kGlassMotionHit) : kGlassHit;
     float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
     // Ray generation owns the normal and depth. Adjacent pixels read them during reprojection.
-    ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-    ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+    // A deferred matte hit already has its final guide from ray generation.
+    if (hasPrimary)
+    {
+        ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
+        ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+    }
     ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 
     if ((uFlags.z & 1u) == 0u)

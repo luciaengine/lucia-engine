@@ -151,7 +151,7 @@ void main()
             // A stable rough dielectric can reuse lighting without first tracing
             // the same surface. Keep fresh visibility at depth edges and on the
             // rotating refresh phase. Reconstruct the raster sample at its center.
-            if (traceThisPixel && uFlags.w == 1u && hasNormalRoughness && !useCheckerboard && !mayHitTransmission &&
+            if (traceThisPixel && uFlags.w <= 1u && hasNormalRoughness && !useCheckerboard && !mayHitTransmission &&
                 all(equal(uDims.xy, uPrevDims.zw)) && dC > 1e-6 && maxD - minD < 0.01 * dC &&
                 (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && !PtSubmerged())
             {
@@ -579,7 +579,18 @@ void main()
         ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
         ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
         ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
-        ge_ptReservoirs[pxIdx] = outRes;
+        // Resolve carries the validated reservoir for deferred matte hits.
+        if (traceThisPixel || useCheckerboard)
+        {
+            // Stagger the first forced refresh across tiles after a stationary
+            // view. Charge against the age budget, never extend the hard limit.
+            if (uFlags.w == 0u && spp == 1u && !useCheckerboard && gSpecRough >= 0.8)
+            {
+                uint tile = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+                outRes.Meta.z = float(PcgHash(tile ^ 0x9e3779b9u) & 15u);
+            }
+            ge_ptReservoirs[pxIdx] = outRes;
+        }
     }
 
     // Deferred matte pixels only need the reprojected position and flags.

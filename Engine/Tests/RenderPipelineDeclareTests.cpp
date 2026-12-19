@@ -51712,6 +51712,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
 
         ViewId activeView = viewId;
         int reusedPixels = -1;
+        int deferredPixels = -1;
         auto runFrames = [&](bool wavefront, int targetFrames, float sunIntensity, bool checkSurface = false) -> ViewReadbackResult {
             setSunIntensity(sunIntensity);
             ViewReadbackResult outImg{};
@@ -51767,7 +51768,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     cfg.MaxBounces = 3;
                     cfg.SamplesPerPixel = checkSurface ? 1 : 2;
                     cfg.Accumulate = checkSurface;
-                    cfg.Denoise = false;
+                    cfg.Denoise = checkSurface;
                     cfg.RadianceCache = true;
                     cfg.RestirGi = !checkSurface;
                     cfg.WavefrontSorting = wavefront;
@@ -51813,9 +51814,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                             if (CopyResolvedReadback(stateTicket, state.data(), state.size() * sizeof(uint32_t)))
                             {
                                 reusedPixels = 0;
+                                deferredPixels = 0;
                                 for (size_t i = 19; i < state.size(); i += 52)
+                                {
                                     if (state[i] & (1u << 11))
                                         ++reusedPixels;
+                                    if ((state[i] & 1u) == 0u)
+                                        ++deferredPixels;
+                                }
                             }
                         }
                         outImg = rb;
@@ -51860,6 +51866,13 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         // Warm a matte room, then move to a new camera with no screen history.
         ptService.ResetAccumulation();
         runFrames(true, 18, 25.0f, true);
+        EXPECT_EQ(deferredPixels, 0);
+        // The stationary view keeps refining a subset of its mature matte
+        // pixels. No checkerboard sampling is enabled in this test.
+        runFrames(true, 84, 25.0f, true);
+        RecordProperty("stationaryDeferredPixels", deferredPixels);
+        EXPECT_GT(deferredPixels, 0);
+        EXPECT_LT(deferredPixels, 64 * 64);
         const CameraId secondCamera = rs.Views().AllocateCamera("PTGuideSecondCam");
         activeView = rs.Views().AllocateView("PTGuideSecondView", secondCamera);
         rs.Views().SetViewWorldId(activeView, 1u);
@@ -51876,6 +51889,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         EXPECT_GT(reusedPixels, 0);
         ASSERT_EQ(runFrames(true, 1, 0.0f, true).width, 64u);
         EXPECT_EQ(reusedPixels, 0);
+        EXPECT_EQ(deferredPixels, 0);
         Logger::Log::Flush();
 
         ASSERT_EQ(megaLit.width, 64u);

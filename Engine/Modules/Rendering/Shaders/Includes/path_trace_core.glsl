@@ -2818,20 +2818,29 @@ bool PtUseLightReservoirs()
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
-    uint phaseMask = roughness >= 0.8 ? 31u : 7u;
-    if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
+    // Bound the cost of stationary frames already queued when the camera
+    // starts moving. Keep tracing visibility and progressively refine both lobes.
+    bool stationary = uFlags.w == 0u && roughness >= 0.8 && (uFlags.z & 4u) != 0u;
+    // With staggered age limits, fewer camera-only refreshes need the
+    // extra scheduled path. Keep the same maximum age and stationary rate.
+    uint phaseMask = roughness >= 0.8 ? (stationary ? 31u : 63u) : 7u;
+    if ((!stationary && uFlags.w != 1u) || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
         (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & phaseMask) == ((uTraceCfg.z * 5u) & phaseMask))
         return false;
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
-    vec2 prevUv;
-    if (!ComputePrevUv(uv, previousHit, prevUv))
-        return false;
-    vec2 prevPixel = prevUv * vec2(uDims.xy);
-    if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
-        distance(prevPixel, vec2(p) + 0.5) > 48.0)
-        return false;
-    uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
+    uint q = uint(p.y) * uDims.x + uint(p.x);
+    if (!stationary)
+    {
+        vec2 prevUv;
+        if (!ComputePrevUv(uv, previousHit, prevUv))
+            return false;
+        vec2 prevPixel = prevUv * vec2(uDims.xy);
+        if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
+            distance(prevPixel, vec2(p) + 0.5) > 48.0)
+            return false;
+        q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
+    }
     vec4 surface = ge_ptPrevGuide[q * 3u];
     float depth = length(previousHit - uPrevCameraPos.xyz);
     // Stay inside both resolve lobes' acceptance bounds. The nearest tap
@@ -2843,6 +2852,10 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
+    if (stationary)
+        return min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0 &&
+               dot(surface.xyz, normal) > 0.999 && abs(surface.w - depth) < 0.002 * depth &&
+               distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) < 0.01;
     // A reprojected pixel can miss the scheduled refresh. Limit its age
     // independently and keep the original limit on less diffuse surfaces.
     return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&

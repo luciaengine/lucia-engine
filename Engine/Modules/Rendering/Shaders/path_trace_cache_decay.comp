@@ -128,12 +128,19 @@ void main()
             ge_ptRadCache[idx].GuideBins[14] = 0u;
         else if (samples > 0u)
         {
+            // Small fragments of a cell may be exposed between turns. Fold
+            // them into the published estimate instead of replacing it.
+            uint oldCount = settled ? ge_ptRadCache[idx].GuideBins[15] : 0u;
+            float weight = float(samples) / float(oldCount + samples);
             for (int c = 0; c < 3; ++c)
             {
                 float value = float(ge_ptRadCache[idx].GuideBins[7 + c]) / (1024.0 * float(samples));
+                if (oldCount > 0u)
+                    value = mix(uintBitsToFloat(ge_ptRadCache[idx].GuideBins[11 + c]), value, weight);
                 ge_ptRadCache[idx].GuideBins[11 + c] = floatBitsToUint(value);
             }
             ge_ptRadCache[idx].GuideBins[14] = key;
+            ge_ptRadCache[idx].GuideBins[15] = min(oldCount + samples, 256u);
         }
         if (samples > 0u)
         {
