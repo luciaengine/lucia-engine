@@ -372,3 +372,14 @@ TEST(Humanoid, FitsTranslatedGroomAndSimulatesPinnedWindResponse)
     groom.ResetMotion();
     EXPECT_EQ(groom.Motion(1, 1.f), glm::vec3(0));
 }
+
+TEST(Humanoid, BoundsExpressionWeightsAfterSamplingButKeepsSignedChannels)
+{
+    GameEngine::Humanoid::FaceClip clip;
+    clip.Names = {"ctrl_expressions_mouthLipsStickyLPh3", "CTRL_expressions.eyeBlinkL", "neck_qx"};
+    clip.Tracks = {{-1.94f, .4f}, {1.8f, .6f}, {-.4f, -.2f}};
+    const auto sample = clip.Sample(.5f / clip.Rate);
+    EXPECT_FLOAT_EQ(sample[0], 0.f);
+    EXPECT_FLOAT_EQ(sample[1], 1.f);
+    EXPECT_FLOAT_EQ(sample[2], -.3f);
+}

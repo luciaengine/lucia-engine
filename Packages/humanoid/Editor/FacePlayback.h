@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
+#include <string_view>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -54,13 +56,25 @@ struct FaceClip
     std::vector<float> Sample(float time) const
     {
         std::vector<float> result;
-        if (Tracks.empty() || !std::isfinite(time))
+        if (Tracks.empty() || Tracks.size() != Names.size() || !std::isfinite(time))
             return result;
         const auto last = Tracks.front().size() - 1;
         const float frame = std::clamp(time * Rate, 0.f, float(last));
         const auto index = size_t(frame);
-        for (const auto& track : Tracks)
-            result.push_back(std::lerp(track[index], track[std::min(index + 1, last)], frame - float(index)));
+        // Opposing facial actions have separate unipolar weights. Extrapolating
+        // a negative sticky-lip or blink curve drives the opposite action twice.
+        constexpr std::string_view prefix = "ctrl_expressions";
+        for (size_t i = 0; i < Tracks.size(); ++i)
+        {
+            const auto& track = Tracks[i];
+            const float value = std::lerp(track[index], track[std::min(index + 1, last)], frame - float(index));
+            const auto& name = Names[i];
+            const bool expression = name.size() > prefix.size() &&
+                (name[prefix.size()] == '.' || name[prefix.size()] == '_') &&
+                std::equal(prefix.begin(), prefix.end(), name.begin(),
+                           [](char a, unsigned char b) { return a == std::tolower(b); });
+            result.push_back(expression ? std::clamp(value, 0.f, 1.f) : value);
+        }
         return result;
     }
 };

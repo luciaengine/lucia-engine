@@ -31,7 +31,7 @@ The default provider is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dy
 
 Use **Animation** to pick a facial clip. **Play** loops it. Adjust **Speed** from 0.1× to 2×. Pause or drag **Time** to inspect a pose, switch to **Face** to make shape changes, and use **Reset to neutral** to clear the expression. Saving DNA writes neutral edits only. The animation player requires the local provider with the three V1 player exports. To upgrade an older macOS provider, run `bash Tools/setup-dna.sh <RigLogic-plugin-directory>` from the package and restart the editor.
 
-Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track contains uniformly sampled raw control values. All tracks within a clip must have the same number of samples. The player matches names without regard to case and treats underscores and dots as equivalent. With no library, the player offers a built-in smile and blink.
+Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track contains uniformly sampled raw control values. Playback limits interpolated `CTRL_expressions` weights to 0–1 and preserves signed values on other channels. All tracks within a clip must have the same number of samples. The player matches names without regard to case and treats underscores and dots as equivalent. With no library, the player offers a built-in smile and blink.
 
 ```json
 [{"name":"Blink","fps":8,"tracks":{"CTRL_expressions.eyeBlinkL":[0,0,1,0,0],"CTRL_expressions.eyeBlinkR":[0,0,1,0,0]}}]
