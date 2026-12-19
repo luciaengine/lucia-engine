@@ -12,7 +12,6 @@
 
 layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 
-#include "Includes/path_trace_filter_group.glsl"
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
@@ -45,10 +44,9 @@ float WfConvexCurvature(uint pixel, uint stride, vec3 hit, vec3 normal, float de
 
 void main()
 {
-    uvec2 pixel = PtFilterGroup(64u) * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy;
-    bool inBounds = all(lessThan(pixel, uDims.xy));
+    bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
     uint lid = gl_LocalInvocationIndex;
-    ivec2 p = ivec2(pixel);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     uint pxIdx = inBounds ? (uint(p.y) * uDims.x + uint(p.x)) : 0u;
     uint spp = max(1u, uTraceCfg.y);
     bool useRestirGi = ((uFlags.z & 8u) != 0u);

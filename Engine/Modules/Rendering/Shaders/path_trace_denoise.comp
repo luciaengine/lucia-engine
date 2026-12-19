@@ -9,7 +9,6 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #define GE_EXPOSURE_HISTORY_NAME uExposure
-#include "Includes/path_trace_filter_group.glsl"
 #include "Includes/exposure_history.glsl"
 #include "Includes/path_trace_neural.glsl"
 
@@ -127,7 +126,8 @@ uint VariancePlaneIndex(uint pixel)
 
 vec4 DenoiseInput(uint pixel, uint lobe)
 {
-    if (DenoiseFlags().x != 0u)
+    // Pass zero reads either raw accumulation or interleaved neural output.
+    if (DenoiseFlags().z == 0u)
         return ge_dnIn[pixel * 2u + lobe];
     // The two planes hold (diffuse RGB, specular R) and (specular GB, both variances).
     vec4 first = ge_dnIn[pixel];
@@ -620,6 +620,19 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     return vec4(filtered, outVar);
 }
 
+// Keep nearby coarse wavelet taps in cache by walking
+// vertical strips. The final strip can be narrower than the others.
+uvec2 FilterGroup()
+{
+    const uint kColumns = 16u;
+    uint linear = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    uint span = kColumns * gl_NumWorkGroups.y;
+    uint start = (linear / span) * kColumns;
+    uint offset = linear % span;
+    uint width = min(kColumns, gl_NumWorkGroups.x - start);
+    return uvec2(start + offset % width, offset / width);
+}
+
 void main()
 {
     ivec2 traceDims = ivec2(uDims.xy);
@@ -704,7 +717,7 @@ void main()
     }
 
     ivec2 dims = traceDims;
-    uvec2 group = PtFilterGroup(16u);
+    uvec2 group = DenoiseFlags().z == 0u ? gl_WorkGroupID.xy : FilterGroup();
     ivec2 p = ivec2(group * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy);
     // Group pixels by their phase modulo the stride. Incomplete blocks keep
     // ordinary addressing, so dispatch sizes need no extra padding.
@@ -777,7 +790,7 @@ void main()
         // stationary views can still adapt to the amount of history.
         // Both lobes sample the same unit-spaced variance neighborhood
         // even when the wavelet itself has a wider stride.
-        vec2 variance = DenoiseFlags().x != 0u ? vec2(0.0) : FilteredVariance3x3(p, dims);
+        vec2 variance = DenoiseFlags().z == 0u ? vec2(0.0) : FilteredVariance3x3(p, dims);
         bool filterSpecular = DenoiseFlags().x != 0u || DenoiseFlags().y == 0u || cSpecRough >= 0.12;
         if (DenoiseFlags().w != 0u)
         {
