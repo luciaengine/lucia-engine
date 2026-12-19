@@ -49361,6 +49361,22 @@ TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
     EXPECT_LT(indirect, fallback.find("GE_PTGiReservoir prevGi ="));
 }
 
+// Accumulation alpha counts samples. Feeding it to the wavelet as variance
+// would make constant neighbors look noisier with every frame.
+TEST(RenderPipelineDeclareTests, DenoiseNeighborVarianceUsesLuminanceMoments)
+{
+    const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto input = shader.find("vec4 DenoiseInput(");
+    ASSERT_NE(input, std::string::npos);
+    const auto planes = shader.find("vec4 first = ge_dnIn[pixel]", input);
+    ASSERT_NE(planes, std::string::npos);
+    const auto raw = shader.substr(input, planes - input);
+    EXPECT_EQ(raw.find("return ge_dnIn[pixel * 2u + lobe]"), std::string::npos);
+    EXPECT_NE(raw.find("ge_dnMoments["), std::string::npos);
+    EXPECT_NE(raw.find("moments.xy : moments.zw"), std::string::npos);
+    EXPECT_NE(raw.find("max(0.0, m.y - m.x * m.x)"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, FinalDenoiseReturnsBackgroundBeforeMaterialLoads)
 {
     const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
