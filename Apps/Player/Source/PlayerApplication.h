@@ -27,6 +27,7 @@ namespace ECS { class World; }
 namespace Rendering::RenderGraph { struct RGResourceDesc; }
 class PlayerBenchmark;
 class PlayerWorldStream;
+class PlayerTerrainPatch;
 class PlayerDemoControls;
 class RuntimeFrameReadback;
 class RuntimeHost;
@@ -51,6 +52,10 @@ public:
     void Shutdown() override;
 
     /// --benchmark: runs the benchmark once the startup scene is ready and exits when it is done.
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    /// Request a local SDF patch for the startup scene before initializing the Player.
+    void SetTerrainPatch(const std::filesystem::path& path) { m_TerrainPatchPath = path; }
+#endif
     void SetBenchmark(std::unique_ptr<PlayerBenchmark> benchmark);
     /// Whether the requested benchmark and screenshot outputs were written.
     bool CaptureSucceeded() const;
@@ -131,6 +136,10 @@ private:
 
     GameConfig m_GameConfig;
     std::unique_ptr<PlayerWorldStream> m_WorldStream;
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    std::filesystem::path m_TerrainPatchPath;
+    std::unique_ptr<PlayerTerrainPatch> m_TerrainPatch;
+#endif
     // True when C# GameSystems must tick each frame (NativeAOT library staged, or
     // CoreCLR with a loadable script assembly). See PlayerNeedsManagedSystemBridge.
     bool m_TickManagedSystems = false;
