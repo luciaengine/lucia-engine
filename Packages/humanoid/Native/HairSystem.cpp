@@ -161,7 +161,7 @@ class HairSystem : public ECS::ISystem
                 continue;
             bool& active = surface.Id < 0 ? state.ActiveFace : state.ActiveCloth;
             if (!active)
-                Logger::Log::Debug("Humanoid: first {} vertex upload on skeleton {}",
+                Logger::Log::Info("Humanoid: first {} vertex upload on skeleton {}",
                                    surface.Id < 0 ? "live DNA" : "cloth",surface.Runtime);
             active = true;
             if (const auto* entry = registry.Find(handle))

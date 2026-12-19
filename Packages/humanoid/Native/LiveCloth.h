@@ -235,6 +235,15 @@ public:
             const auto projected = Project(local,m_Bind[i],id);
             if (projected != local)
                 p += glm::inverse(m_Inverse[i])*(projected-local);
+            // The belt closes over the jacket, pants and skirt. Keep
+            // this stitched band on the animated waist, fading out toward
+            // the loose fabric. Contact must not pry its layers apart.
+            if (id > 0)
+            {
+                const float distance = std::abs(m_Bind[i].y-.905f);
+                const float free = id == 2 ? 0.f : glm::smoothstep(.035f,.105f,distance);
+                p = glm::mix(m_Target[i],p,free);
+            }
             p = contacts.Weld(m_Bind[i],p);
             const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Target[i]);
             std::copy_n(glm::value_ptr(joined),3,out[i].Position);

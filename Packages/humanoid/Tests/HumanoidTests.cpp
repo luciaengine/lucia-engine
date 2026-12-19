@@ -1523,9 +1523,13 @@ TEST(Humanoid, DynamicOutfitRunsWindAndSkinOnImportedGeometry)
         {
             float d = glm::distance(glm::make_vec3(out[i].Position),glm::make_vec3(mesh.Vertices[i].Position));
             ASSERT_TRUE(std::isfinite(d));
+            const float y = mesh.Vertices[i].Position[1];
+            if (id == 2 || (id > 0 && y > .875f && y < .935f))
+                ASSERT_LT(d,.00001f) << "Layer " << id;
             distance = std::max(distance,d);
         }
-        EXPECT_GT(distance,.0001f);
+        if (id != 2)
+            EXPECT_GT(distance,.0001f);
         EXPECT_LT(distance,.15f);
     }
     EXPECT_TRUE(std::ranges::all_of(found,[](bool present) { return present; }));
