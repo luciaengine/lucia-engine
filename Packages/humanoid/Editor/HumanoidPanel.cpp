@@ -644,6 +644,8 @@ void HumanoidPanel::Open(bool project)
     m_Clips = clips;
     m_View.Fabric = outfit;
     m_View.Drawings = std::move(references.Drawings);
+    m_View.CalibrateDrawings = references.CalibrateDrawings;
+    m_View.ProfileArms = references.ProfileArms;
     m_View.DrawingIndex = references.DrawingIndex;
     m_View.Reference = references.Reference;
     m_View.Split = references.Split;
@@ -1352,7 +1354,18 @@ void HumanoidPanel::AddClothControls(UIElement& fields)
         pattern.Spacing = .001f * value;
         pattern.Store(m_Document.Model);
     }, 0, 15, "Clothing");
-    Caption(section, "Preview loop. Use OBJ to keep the current drape.");
+    if (m_View.SimulateCloth)
+        InspectorUI::AddActionButton(&section,"humanoid-template",m_Flow ? "Keep this frame" : "Rebake drape",[this] {
+            if (!m_Flow)
+            {
+                m_View.Cloth = {};
+                m_View.PreviousCloth.clear();
+            }
+            m_Flow = false;
+            m_Play = false;
+            Refresh();
+        });
+    Caption(section,"Export the visible rig or OBJ to keep the current drape.");
 }
 
 void HumanoidPanel::AddOutfit(UIElement& fields)
@@ -1826,6 +1839,15 @@ void HumanoidPanel::Refresh()
             InspectorUI::AddActionButton(&refs,"humanoid-template","Align all views",alignViews);
             if (m_Starter)
             {
+                auto option = [&](const char* title, bool& value) {
+                    auto* row = InspectorUI::AddRow(&refs);
+                    InspectorUI::AddLabel(row,title);
+                    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row),value)->SetOnValueChanged(
+                        [this,&value](bool enabled) { value = enabled; m_Dirty = true; });
+                };
+                option("Calibrate views",m_View.CalibrateDrawings);
+                if (m_View.DrawingIndex == 2)
+                    option("Lower side arms",m_View.ProfileArms);
                 auto& fit = ToolRow(refs);
                 for (bool pose : {false,true})
                     ToolButton(fit,"humanoid-option",pose ? "Fit body + pose" : "Fit body",[this,pose,alignViews] {
@@ -1836,10 +1858,21 @@ void HumanoidPanel::Refresh()
                             return Status("Use a full figure on a plain or transparent background.");
                         m_Play = false;
                         m_View.Frame = "Body";
-                        alignViews();
+                        if (m_View.CalibrateDrawings)
+                            alignViews();
+                        else
+                            Refresh();
                     });
             }
             const auto& d = m_View.Drawing();
+            Control(refs,"Crown %",100.f*d.Crown,[this](float v) {
+                auto& view = m_View.Drawing();
+                view.Crown = std::min(v*.01f,view.Floor-.051f);
+            },0,94);
+            Control(refs,"Floor %",100.f*d.Floor,[this](float v) {
+                auto& view = m_View.Drawing();
+                view.Floor = std::max(v*.01f,view.Crown+.051f);
+            },6,100);
             Control(refs, "Opacity", d.Alpha, [this](float v) { m_View.Drawing().Alpha = v; });
             Control(refs, "Scale", d.Scale, [this](float v) { m_View.Drawing().Scale = v; }, .1f, 6.f);
             Control(refs, "Horizontal", d.Offset.x, [this](float v) { m_View.Drawing().Offset.x = v; }, -1, 1);

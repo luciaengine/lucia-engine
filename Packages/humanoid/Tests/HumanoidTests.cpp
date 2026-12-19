@@ -1132,3 +1132,48 @@ TEST(Humanoid, CustomCutAndSimulatedLayersRenderAndClear)
     EXPECT_EQ(loaded.Binary,original);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ManualDrawingHeightAndProfilePoseStayInProject)
+{
+    CharacterPreview preview, loaded;
+    preview.SelectDrawing(2);
+    auto& d = preview.Drawing();
+    d.Photo = {{12,45,80,255},1,1,4,true};
+    d.Crown = .15f;
+    d.Floor = .85f;
+    preview.CalibrateDrawings = false;
+    preview.ProfileArms = true;
+    const auto saved = preview.SaveDrawings();
+    ASSERT_TRUE(loaded.LoadDrawings(saved));
+    EXPECT_FLOAT_EQ(loaded.Drawing().Crown,d.Crown);
+    EXPECT_FLOAT_EQ(loaded.Drawing().Floor,d.Floor);
+    EXPECT_FALSE(loaded.CalibrateDrawings);
+    EXPECT_TRUE(loaded.ProfileArms);
+    auto bad = saved;
+    bad["views"][2]["floor"] = .1f;
+    EXPECT_FALSE(loaded.LoadDrawings(bad));
+    EXPECT_FLOAT_EQ(loaded.Drawing().Floor,d.Floor);
+}
+
+TEST(Humanoid, RiggedExportKeepsDrapeWithSkinAndClips)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    const auto rest = preview.VisibleRig(BakeStarter(doc,settings));
+    preview.SimulateCloth = true;
+    preview.ClothPhase = .7f;
+    preview.Render(doc,settings,"Clothing");
+    auto fitted = preview.VisibleRig(BakeStarter(doc,settings));
+    EXPECT_TRUE(fitted.Binary != rest.Binary);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(fitted.Encode(),error)) << error;
+    EXPECT_EQ(loaded.Model.at("skins"),rest.Model.at("skins"));
+    EXPECT_EQ(loaded.Model.at("animations"),rest.Model.at("animations"));
+}
+}

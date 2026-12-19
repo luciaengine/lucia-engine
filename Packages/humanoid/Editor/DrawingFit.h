@@ -32,7 +32,7 @@ struct DrawingFit
             std::abs(int(p[1])-corner[1]) + std::abs(int(p[2])-corner[2]) > 50);
     }
 
-    void Measure(const Image::Image8& image, int view)
+    void Measure(const Image::Image8& image, int view, float crown, float floor)
     {
         if (!image.Valid || image.Width < 4 || image.Height < 8 ||
             image.Pixels.size() != size_t(image.Width)*image.Height*4)
@@ -40,7 +40,9 @@ struct DrawingFit
         struct Row { int Left, Right; };
         std::vector<Row> rows(image.Height,{int(image.Width),-1});
         int top = int(image.Height), bottom = -1;
-        for (int y = 0; y < int(image.Height); ++y)
+        const int first = int(crown*(image.Height-1));
+        const int last = int(floor*(image.Height-1));
+        for (int y = first; y <= last; ++y)
             for (int x = 0; x < int(image.Width); ++x)
                 if (Foreground(image,size_t(y)*image.Width+x))
                 {
@@ -50,6 +52,12 @@ struct DrawingFit
                     top = std::min(top,y);
                     bottom = y;
                 }
+        if (bottom < top)
+            return;
+        if (crown > 0)
+            top = first;
+        if (floor < 1)
+            bottom = last;
         if (bottom-top < 7)
             return;
         const float unit = 1.75f / (bottom-top+1);

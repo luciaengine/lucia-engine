@@ -268,6 +268,7 @@ public:
     FabricInspection Fabric;
     std::array<DrapedCloth,5> Cloth;
     std::vector<std::vector<glm::vec3>> PreviousCloth;
+    std::vector<glm::mat4> ClothToBind;
     bool SimulateCloth = false;
     float ClothPhase = 0, ClothWind = .65f;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
@@ -283,10 +284,11 @@ public:
     struct ReferenceView
     {
         Image::Image8 Photo;
-        float Scale = 1.f, Alpha = .5f;
+        float Scale = 1.f, Alpha = .5f, Crown = 0.f, Floor = 1.f;
         glm::vec2 Offset{};
     };
     std::array<ReferenceView, 4> Drawings;
+    bool CalibrateDrawings = true, ProfileArms = false;
     int DrawingIndex = 0;
     ReferenceView& Drawing() { return Drawings[DrawingIndex]; }
     void SelectDrawing(int i)
@@ -310,9 +312,9 @@ public:
             if (png.empty())
                 return {};
             views.push_back({{"png", Base64Encode(std::span<const uint8_t>(png))},
-                             {"scale",d.Scale},{"alpha",d.Alpha},{"x",d.Offset.x},{"y",d.Offset.y}});
+                             {"crown",d.Crown},{"floor",d.Floor},{"scale",d.Scale},{"alpha",d.Alpha},{"x",d.Offset.x},{"y",d.Offset.y}});
         }
-        return {{"views",views},{"index",DrawingIndex},{"show",Reference},{"split",Split}};
+        return {{"calibrate",CalibrateDrawings},{"profileArms",ProfileArms},{"views",views},{"index",DrawingIndex},{"show",Reference},{"split",Split}};
     }
 
     bool LoadDrawings(const Json& data)
@@ -337,10 +339,17 @@ public:
                 d.Photo = Image::Decode8(*bytes,"Drawing reference",Image::DecodeChannels::Rgba);
                 if (!d.Photo.Valid)
                     return false;
+                d.Crown = view.value("crown",0.f);
+                d.Floor = view.value("floor",1.f);
+                if (!(d.Crown >= 0 && d.Floor <= 1 && d.Floor-d.Crown >= .05f))
+                    return false;
                 d.Scale = std::clamp(view.at("scale").get<float>(),.1f,6.f);
                 d.Alpha = std::clamp(view.at("alpha").get<float>(),0.f,1.f);
                 d.Offset = glm::clamp(glm::vec2(view.at("x").get<float>(),view.at("y").get<float>()),-6.f,6.f);
             }
+            const bool calibrate = data.value("calibrate",true), arms = data.value("profileArms",false);
+            CalibrateDrawings = calibrate;
+            ProfileArms = arms;
             Drawings = std::move(decoded);
             SelectDrawing(index);
             Reference = show && Drawing().Photo.Valid;
@@ -359,7 +368,7 @@ public:
             return false;
         DrawingFit fit;
         for (int i = 0; i < int(Drawings.size()); ++i)
-            fit.Measure(Drawings[i].Photo,i);
+            fit.Measure(Drawings[i].Photo,i,Drawings[i].Crown,Drawings[i].Floor);
         return fit.Apply(doc,pose);
     }
 
@@ -377,7 +386,8 @@ public:
                     low = glm::min(low, glm::vec2(x,y));
                     high = glm::max(high, glm::vec2(x,y));
                 }
-        for (uint32 y = 0; y < photo.Height; ++y)
+        const auto first = uint32(view.Crown*(photo.Height-1)), last = uint32(view.Floor*(photo.Height-1));
+        for (uint32 y = first; y <= last; ++y)
             for (uint32 x = 0; x < photo.Width; ++x)
             {
                 if (DrawingFit::Foreground(photo,size_t(y)*photo.Width+x))
@@ -386,7 +396,11 @@ public:
                     b = glm::max(b, glm::vec2(x,y));
                 }
             }
-        if (high.y <= low.y || b.y <= a.y)
+        if (view.Crown > 0)
+            a.y = float(first);
+        if (view.Floor < 1)
+            b.y = float(last);
+        if (b.x < a.x || high.y <= low.y || b.y <= a.y)
             return;
         const float fit = std::min(float(Width) / photo.Width, float(Height) / photo.Height);
         view.Scale = glm::clamp((high.y - low.y) / ((b.y - a.y) * fit), .1f, 6.f);
@@ -677,11 +691,48 @@ public:
         return m_Parts[y * Width + x];
     }
 
+    // Starter panels have one rigid influence per vertex. Store the last
+    // resolved drape in bind space, so playing the clip applies the pose once.
+    void BakeDrape(CharacterDocument& doc) const
+    {
+        if (!SimulateCloth || !Clothing || !m_Model || ClothToBind.empty() || doc.Binary.size() < 8)
+            return;
+        for (size_t i = 0; i < PreviousCloth.size(); ++i)
+        {
+            const auto& points = PreviousCloth[i];
+            if (points.empty())
+                continue;
+            const auto& mesh = m_Model->GetMesh(i);
+            if (!mesh.IsSkinned() || mesh.Vertices.size() != points.size())
+                continue;
+            auto& primitive = doc.Model["meshes"].at(m_MeshIds.at(i))["primitives"][0];
+            const auto id = primitive["attributes"]["POSITION"].get<size_t>();
+            auto& accessor = doc.Model["accessors"].at(id);
+            const auto& view = doc.Model["bufferViews"].at(accessor["bufferView"].get<size_t>());
+            const size_t offset = view.value("byteOffset",size_t{});
+            if (accessor.value("count",size_t{}) != points.size() || offset > doc.Binary.size()-8 ||
+                points.size() > (doc.Binary.size()-8-offset)/12)
+                continue;
+            glm::vec3 low(1.e20f), high(-1.e20f);
+            for (size_t k = 0; k < points.size(); ++k)
+            {
+                const auto& matrix = ClothToBind.at(mesh.Joints0[k*4]);
+                const auto point = glm::vec3(matrix*glm::vec4(points[k],1))*glm::vec3(-1,1,1);
+                low = glm::min(low,point);
+                high = glm::max(high,point);
+                std::memcpy(doc.Binary.data()+8+offset+12*k,glm::value_ptr(point),12);
+            }
+            accessor["min"] = {low.x,low.y,low.z};
+            accessor["max"] = {high.x,high.y,high.z};
+        }
+    }
+
     // Export a standalone rig. Projects retain every layer, including hidden ones.
     CharacterDocument VisibleRig(CharacterDocument doc) const
     {
         if (!Starter || doc.Binary.empty())
             return doc;
+        BakeDrape(doc);
         auto& model = doc.Model;
         auto& meshes = model["meshes"];
         Json retained = Json::array();
@@ -801,7 +852,8 @@ public:
         if (!output && !Frame.empty())
             page = Frame;
         PreviewRig rig;
-        rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
+        rig.Evaluate(doc, Starter ? &settings : nullptr, Phase,
+                     Starter && !output && Reference && DrawingIndex == 2 && ProfileArms);
         glm::vec3 center = m_Center;
         float span = m_Span;
         if (!Starter && (page == "Face" || page == "Eyes" || page == "Hair") && span > .7f)
@@ -1107,7 +1159,13 @@ public:
             }
         }
         if (!output)
+        {
             PreviousCloth = std::move(nextCloth);
+            ClothToBind.clear();
+            if (!PreviousCloth.empty() && !rig.Palettes.empty())
+                for (const auto& joint : rig.Palettes.front())
+                    ClothToBind.push_back(glm::inverse(joint));
+        }
         if (output)
             return m_Pixels;
         if (Face && Hair)

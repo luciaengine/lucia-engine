@@ -43,7 +43,7 @@ struct PreviewRig
         return glm::translate(glm::mat4(1), t) * glm::mat4_cast(rotation) * glm::scale(glm::mat4(1), s);
     }
 
-    void Evaluate(const CharacterDocument& doc, const StarterSettings* settings, float phase)
+    void Evaluate(const CharacterDocument& doc, const StarterSettings* settings, float phase, bool lowerArms = false)
     {
         const auto& model = doc.Model;
         if (!model.contains("nodes") || !model.contains("skins"))
@@ -71,6 +71,16 @@ struct PreviewRig
         {
             const auto i = order[j];
             world[i] = Local(nodes[i], i, settings, phase);
+            if (lowerArms)
+            {
+                const auto name = nodes[i].value("name","");
+                if (name.ends_with("UpperArm") || name.ends_with("LowerArm"))
+                {
+                    const float tilt = name.ends_with("LowerArm") ? 0.f : name.starts_with("Right") ? 82.f : -82.f;
+                    world[i] = glm::rotate(glm::translate(glm::mat4(1),glm::vec3(world[i][3])),
+                                           glm::radians(tilt),glm::vec3(0,0,1));
+                }
+            }
             if (parents[i] < count)
                 world[i] = world[parents[i]] * world[i];
             if (nodes[i].contains("children"))
