@@ -2819,7 +2819,7 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
     // Force a refresh within eight frames, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 2.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+    return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
            ge_ptPrevReservoirs[q].Meta.z < 7.0;
 }
 
@@ -2917,6 +2917,7 @@ void PtAccumulateMotionLobe(
     vec3 histRgb,
     float histCount,
     vec2 histMom,
+    bool stableMatte,
     float maxHist,
     bool isSpec,
     bool stableMirror,
@@ -2928,6 +2929,16 @@ void PtAccumulateMotionLobe(
     out float outM2,
     out float outGrad)
 {
+    if (stableMatte)
+    {
+        // Limit the influence of resampled history without treating a noisy
+        // individual path as a change in illumination.
+        vec4 prior = vec4(histRgb, min(histCount, 95.0));
+        PtAccumulateStaticLobe(frameVal, curLum, prior, vec4(histMom, 0.0, 0.0), isSpec,
+                               outMean, outCount, outM1, outM2);
+        outGrad = 0.0;
+        return;
+    }
     float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
     if (histCount >= 3.0)
     {

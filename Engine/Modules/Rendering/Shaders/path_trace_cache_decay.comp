@@ -66,7 +66,12 @@ void main()
     uvec4 kr = ge_ptRadCache[idx].KeyAndFrameRgb;
     uvec4 km = ge_ptRadCache[idx].FrameCountMeta;
     uint key = kr.x;
-    if (key == 0u || (km.x == 0u && km.z == 0u && km.w == 0u) || (uParams.y - km.y) > 12u)
+    // The upper half holds surface lighting across views. Retain mature
+    // estimates through a camera turn. Lighting edits reset the table above.
+    // Photon flux (even tags) and directional guides still age out quickly.
+    bool surface = idx >= uParams.x / 2u && (key & 1u) != 0u && km.z >= 16u;
+    uint lifetime = surface ? 120u : 12u;
+    if (key == 0u || (km.x == 0u && km.z == 0u && km.w == 0u) || (uParams.y - km.y) > lifetime)
     {
         ClearRadCacheEntry(idx);
         return;

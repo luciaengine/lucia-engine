@@ -753,6 +753,11 @@ void main()
                 bool transmission = gIsGlass && uFlags.w == 1u && spp == 1u &&
                                     !surfaceMovedSelf && totalSpecW >= 0.9;
                 bool stableSpecular = (mirror && totalSpecW >= 0.85) || transmission;
+                // Reprojected matte lighting stays valid on turns. Require a
+                // full footprint so newly revealed pixels and edges react quickly.
+                bool stableMatte = uFlags.w == 1u && !surfaceMovedSelf && gSpecRough >= 0.8 &&
+                                   any(greaterThan(gDiffAlbedo, vec3(0.041))) &&
+                                   min(totalDiffW, totalSpecW) >= 0.97 && histDiffCount >= 7.0;
                 float historyLimit = mirror || transmission ? 32.0 : 16.0;
                 if (totalDiffW > 1e-4)
                 {
@@ -777,7 +782,11 @@ void main()
                 // Deferred matte pixels have no fresh center sample for the clamp.
                 if ((uFlags.w & 3u) != 0u && (traceThisPixel || (uFlags.z & 16u) != 0u))
                 {
-                    PtBoxClampMotionHistory(gNormal, gDepth, totalDiffW, totalSpecW, histDiffRgb, histSpecRgb,
+                    // A single Fresnel sample may switch paths. A fully supported
+                    // transmission should retain its mean across such a switch.
+                    bool stableGlass = glassHistory && totalSpecW >= 0.97 && histSpecCount >= 4.0;
+                    PtBoxClampMotionHistory(gNormal, gDepth, stableMatte ? 0.0 : totalDiffW,
+                                            stableGlass ? 0.0 : totalSpecW, histDiffRgb, histSpecRgb,
                                             hasBoxStats, boxMeanDLum, boxMeanSLum);
                 }
 
@@ -793,14 +802,14 @@ void main()
                 {
                     if (totalDiffW > 1e-4)
                     {
-                        PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom,
+                        PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom, stableMatte,
                                                32.0, false, false, hasBoxStats, boxMeanDLum,
                                                outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
                     }
 
                     if (totalSpecW > 1e-4)
                     {
-                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom,
+                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom, false,
                                                maxSpecHist, true, stableSpecular, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
