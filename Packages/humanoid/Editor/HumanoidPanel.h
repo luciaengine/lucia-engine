@@ -49,6 +49,15 @@ private:
     void Save(bool create = false);
     void Status(const std::string& message);
     void AddPresets(UIElement& fields);
+    void ApplyFace(const std::filesystem::path& path);
+    void AddFaces(UIElement& fields);
+    void AddOutfit(UIElement& fields);
+    void AddGaze(UIElement& fields);
+    void UpdateGaze();
+    int m_EyeMode = 0;
+    float m_EyeTime = 0;
+    bool m_Aiming = false;
+    void SetPose(int index, float strength, bool correct);
     void AddPose(UIElement& fields);
     void AddFacePlayback(UIElement& fields);
     void AddAnimation(UIElement& fields);

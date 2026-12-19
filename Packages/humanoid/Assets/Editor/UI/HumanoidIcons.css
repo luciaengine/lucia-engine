@@ -360,3 +360,15 @@
     background-color: var(--ui_color_accent_translucent);
     background-image-tint: var(--ui_color_accent);
 }
+.humanoid-pose-0 { background-image: url("humanoid:Editor/Icons/pose-0.svg"); }
+.humanoid-pose-1 { background-image: url("humanoid:Editor/Icons/pose-1.svg"); }
+.humanoid-pose-2 { background-image: url("humanoid:Editor/Icons/pose-2.svg"); }
+.humanoid-pose-3 { background-image: url("humanoid:Editor/Icons/pose-3.svg"); }
+.humanoid-pose-4 { background-image: url("humanoid:Editor/Icons/pose-4.svg"); }
+.humanoid-pose-5 { background-image: url("humanoid:Editor/Icons/pose-5.svg"); }
+.humanoid-pose-6 { background-image: url("humanoid:Editor/Icons/pose-6.svg"); }
+.humanoid-pose-7 { background-image: url("humanoid:Editor/Icons/pose-7.svg"); }
+.humanoid-pose-8 { background-image: url("humanoid:Editor/Icons/pose-8.svg"); }
+.humanoid-pose-9 { background-image: url("humanoid:Editor/Icons/pose-9.svg"); }
+.humanoid-pose-10 { background-image: url("humanoid:Editor/Icons/pose-10.svg"); }
+.humanoid-pose-11 { background-image: url("humanoid:Editor/Icons/pose-11.svg"); }

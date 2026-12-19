@@ -3,6 +3,7 @@
 #include "CharacterDocument.h"
 #include "DnaProvider.h"
 #include "FaceShape.h"
+#include "FabricInspection.h"
 #include "FacePlayback.h"
 #include "SceneHead.h"
 #include "StarterRig.h"
@@ -184,7 +185,8 @@ class CharacterPreview
                 if (Face && m_Current >= 2 && m_Current < 4 && !Clay)
                 {
                     const auto rest = u * EyeRest[0] + v * EyeRest[1] + w * EyeRest[2];
-                    const auto offset = (rest - EyeCenters[m_Current - 2]) / Face->Scale;
+                    const auto offset = (rest - EyeCenters[m_Current - 2]) / Face->Scale -
+                                        glm::vec3(.46f * Gaze.x, -.32f * Gaze.y, 0);
                     const float radius = glm::length(glm::vec2(offset));
                     const auto eye = m_Current - 2;
                     const auto uv = glm::vec2(offset.x, -offset.y);
@@ -233,13 +235,14 @@ public:
         return true;
     }
 
-    bool Wire = false, Illustrated = false, Markers = false;
+    FabricInspection Fabric;
+    bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
     bool Starter = true;
     bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
     bool Reference = false, Split = false;
     float Pitch = 0, Exposure = 1;
-    glm::vec2 Pan{};
+    glm::vec2 Pan{}, Gaze{};
     Image::Image8 Photo;
     std::string Frame;
     std::vector<std::pair<glm::vec2, std::string>> Landmarks;
@@ -504,13 +507,15 @@ public:
         };
         std::vector<std::pair<glm::vec2, glm::vec2>> bones;
         Landmarks.clear();
+        Fabric.Faces = Fabric.Contacts = 0;
+        Fabric.Peak = 0;
         const auto strokes = Strokes(doc);
         const auto& model = doc.Model;
         if (Face)
             model.at("face").get_to(Face->Weights);
         PreviewRig rig;
         rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
-        if (Rig)
+        if (Rig || (Skeleton && page == "Pose"))
             for (const auto& [a, b] : rig.Bones)
                 bones.emplace_back(project(a), project(b));
         for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
@@ -519,6 +524,9 @@ public:
             m_Current = m_MeshIds[i];
             const auto& def = model["meshes"][m_Current];
             const auto name = def.value("name", std::string{});
+            const int garment = Starter ? FabricInspection::Garment(name) : -1;
+            if (garment >= 0 && !Fabric.Visible[garment])
+                continue;
             if (!Hair && (name == "Crown" || name == "Fringe" || name.find("hair") != std::string::npos ||
                           name.find("Hair") != std::string::npos))
                 continue;
@@ -601,6 +609,8 @@ public:
                     Head[v] = p;
                 if (Face)
                     p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
+                if (Starter && (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint")))
+                    p += glm::vec3(.011f * Gaze.x, -.006f * Gaze.y, -.002f * glm::dot(Gaze, Gaze));
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
                 if (animated)
@@ -669,7 +679,13 @@ public:
                 if (animated && i == 1)
                     surface.Tongue = {Playback.Pose[i][a].Tongue, Playback.Pose[i][b].Tongue,
                                       Playback.Pose[i][c].Tongue};
-                Triangle(projected[a], projected[b], projected[c], tint, points[a], points[b], points[c],
+                auto shade = tint;
+                if (page == "Clothing" && garment == Fabric.Selected)
+                {
+                    auto rest = [&](size_t k) { return glm::make_vec3(mesh.Vertices[k].Position); };
+                    shade = Fabric.Inspect({rest(a), rest(b), rest(c)}, {points[a], points[b], points[c]}, tint);
+                }
+                Triangle(projected[a], projected[b], projected[c], shade, points[a], points[b], points[c],
                          {lighting[a], lighting[b], lighting[c]}, surface);
             }
         }

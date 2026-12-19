@@ -1,3 +1,4 @@
+#include "PosePresets.h"
 #include "Authoring.h"
 #include "CharacterDocument.h"
 #include "StarterRig.h"
@@ -465,4 +466,60 @@ TEST(Humanoid, EmbeddedFaceImageDoesNotShiftFollowingMeshAccessors)
     ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()}));
     ASSERT_EQ(asset.GetMeshCount(), 2u);
     EXPECT_NEAR(asset.GetMesh(1).Vertices[2].Position[1], .1f, .0001f);
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, GazeMovesBothIrisesAndCenterRestoresThePreview)
+{
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    preview.Starter = true;
+    ASSERT_TRUE(preview.Load(doc));
+    preview.Resize(480, 360);
+    const auto center = preview.Render(doc, {}, "Eyes");
+    preview.Gaze = {.8f, -.3f};
+    const auto moved = preview.Render(doc, {}, "Eyes");
+    for (int side = 0; side < 2; ++side)
+    {
+        int changed = 0;
+        for (int y = 0; y < preview.Height; ++y)
+            for (int x = side * preview.Width / 2; x < (side + 1) * preview.Width / 2; ++x)
+            {
+                const auto k = 4 * (y * preview.Width + x);
+                changed += moved[k] != center[k];
+            }
+        EXPECT_GT(changed, 20);
+    }
+    preview.Gaze = {};
+    EXPECT_EQ(center, preview.Render(doc, {}, "Eyes"));
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, StarterPoseStrengthAndCorrectives)
+{
+    for (const auto& pose : Poses)
+        EXPECT_EQ(pose.Rotation("LeftUpperArm", 0, true), glm::quat(1, 0, 0, 0));
+    const auto& squat = Poses[6];
+    EXPECT_GT(squat.Rotation("RightLowerLeg", 1, true).x, .5f);
+    EXPECT_LT(squat.Rotation("RightFoot", 1, true).x, 0.f);
+    EXPECT_EQ(squat.Rotation("RightFoot", 1, false).x, 0.f);
+    EXPECT_LT(Poses[0].Rotation("LeftUpperArm", 1, true).z, 0.f);
+}
+
+TEST(Humanoid, FabricReportsActualEdgeGrowthAndBodyContact)
+{
+    FabricInspection fit;
+    const std::array<glm::vec3, 3> rest{{{0, 1.14f, 0}, {.1f, 1.14f, 0}, {0, 1.24f, 0}}};
+    auto stretched = rest;
+    stretched[1].x *= 1.2f;
+    fit.Inspect(rest, stretched, {});
+    EXPECT_NEAR(fit.Peak, .2f, .0001f);
+    EXPECT_EQ(fit.Contacts, 1);
+    EXPECT_EQ(fit.Faces, 1);
+    EXPECT_FALSE(FabricInspection::Touches({1, 2, 1}));
+    EXPECT_EQ(FabricInspection::Garment("Right sleeve"), FabricInspection::Garment("Jacket"));
+}
 }
