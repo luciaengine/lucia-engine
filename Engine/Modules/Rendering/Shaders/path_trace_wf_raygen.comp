@@ -539,11 +539,13 @@ void main()
 
         // Preserve the sampled specular lobe. Refresh at least a quarter of
         // diffuse paths during motion and all paths while converging.
-        if (needNextBounce && useRadianceCache && spp == 1u &&
+        if (effectiveMaxBounces > 1u && useRadianceCache && spp == 1u &&
             uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
         {
             vec3 indirect;
-            if (sampleTookPrimarySpec)
+            // A rejected bounce still has a valid primary receiver. Keep its
+            // surface history without tracing or depositing a nonexistent ray.
+            if (!needNextBounce || sampleTookPrimarySpec)
                 stateFlags |= kWfStateMatteReceiver;
             else if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtReadSurface(primaryHs, indirect))

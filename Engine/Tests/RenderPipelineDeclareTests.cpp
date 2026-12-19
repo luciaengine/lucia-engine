@@ -49217,6 +49217,24 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+// A rough reflection below the horizon ends a path, but the primary hit
+// still needs the same surface history as a successful specular sample.
+TEST(RenderPipelineDeclareTests, RejectedBounceKeepsMatteReceiverHistory)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto sample = raygen.find("SampleNextBounceCoordWithDiffPdf(");
+    ASSERT_NE(sample, std::string::npos);
+    const auto receiver = raygen.find("PtSurfaceReceiver(primaryHs)", sample);
+    ASSERT_NE(receiver, std::string::npos);
+    const std::string_view gate(raygen.data() + sample, receiver - sample);
+    EXPECT_EQ(gate.find("needNextBounce && useRadianceCache"), std::string_view::npos);
+    EXPECT_NE(gate.find("effectiveMaxBounces > 1u && useRadianceCache"), std::string_view::npos);
+    const auto rejected = raygen.find("if (!needNextBounce || sampleTookPrimarySpec)", receiver);
+    const auto mark = raygen.find("stateFlags |= kWfStateMatteReceiver", receiver);
+    EXPECT_LT(rejected, mark);
+    EXPECT_LT(mark, raygen.find("else if", receiver));
+}
+
 TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
 {
     auto device = CreateRayQueryDevice();
