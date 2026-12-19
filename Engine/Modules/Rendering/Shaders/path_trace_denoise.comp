@@ -853,8 +853,28 @@ void main()
 
     vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
     vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
+
     float sky = max(0.0, -DenoiseHistory(pxIdx, 0u).y - 1.0);
     vec3 hdr = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth, 1.0 - sky) * GE_PreExposure();
+    // Composite only for display. Keep the two surfaces separate in history.
+    if (sky == 0.0 && adaptiveFinal && DenoiseFlags().w != 0u)
+    {
+        uvec2 edge = ge_dnGuide[pxIdx].Material.Albedo >> 30u;
+        if (edge.y > 0u)
+        {
+            const ivec2 delta[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+            ivec2 q = clamp(p + delta[edge.x], ivec2(0), dims - 1);
+            uint j = uint(q.y * dims.x + q.x);
+            GE_PTMaterialGuide mat = ge_dnGuide[j].Material;
+            vec3 other = DenoiseInput(j, 0u).rgb * PtMaterialLobe(mat, 0u).rgb +
+                         DenoiseInput(j, 1u).rgb * PtMaterialLobe(mat, 1u).rgb;
+            if (DenoiseHistory(j, 0u).y >= -1.0)
+            {
+                vec3 alternate = ApplyDenoiseHeightFog(other, outUv, ge_dnGuide[j].Surface.w, 1.0);
+                hdr = mix(hdr, alternate * GE_PreExposure(), float(edge.y) * 0.25);
+            }
+        }
+    }
     if (sky > 0.0)
     {
         // A covered raster center holds foreground color even when some rays miss.

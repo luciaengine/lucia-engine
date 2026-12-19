@@ -2639,12 +2639,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool directLights = nonAmbientCount + emissiveTriCount < 3u ||
         (cameraMoved && !objectsMoved && spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
          emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f);
+    const bool resolveCoverage = nativeMotion && runDenoise && !useMetalFXDenoised && !neuralDenoise &&
+                                 settings.DenoiseIterations == 2 && !objectsMoved && !useCheckerboard;
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
                    (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
-                   (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u);
+                   (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u) |
+                   (resolveCoverage ? 4096u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;

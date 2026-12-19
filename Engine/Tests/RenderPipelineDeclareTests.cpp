@@ -52544,6 +52544,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.DenoiseStrength = 1.0f;
                 cfg.AdaptiveResolution = false;
                 cfg.DenoiseIterations = executed >= 104 ? 2 : 3;
+                // Exercise both native passes during the glass sweep, even on MetalFX devices.
+                cfg.TemporalUpscale = executed < 104 || movingEdge;
                 cfg.RadianceCache = true;
                 cfg.RestirGi = true;
                 cfg.WavefrontSorting = true;
@@ -52580,6 +52582,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     char name[kRenderViewNameCapacity];
                     // Both slots have been populated at this resolution. Compare
                     // the metadata plane to the sample counts in the same slot.
+                    FormatViewName(name, "PathTracing.Guide0.View", viewId, "");
+                    guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.EdgeCoverage");
                     FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
                     momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                             kHistoryPixels * 4u * sizeof(float), "PTSC.Moments");
@@ -52632,6 +52637,28 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     }
                     if (executed == 216)
                     {
+                        // Motion coverage must point across an actual depth discontinuity.
+                        std::vector<uint32_t> guides(kHistoryPixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(uint32_t)));
+                        size_t covered = 0;
+                        for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
+                        {
+                            const float depth = std::bit_cast<float>(guides[pixel * 8u + 3u]);
+                            if (depth <= 0.0f || (guides[pixel * 8u + 5u] >> 30u) == 0u)
+                                continue;
+                            const uint32_t direction = guides[pixel * 8u + 4u] >> 30u;
+                            constexpr int offsets[] = {-1, 1, -256, 256};
+                            const int adjacent = static_cast<int>(pixel) + offsets[direction];
+                            ASSERT_GE(adjacent, 0);
+                            ASSERT_LT(static_cast<size_t>(adjacent), kHistoryPixels);
+                            if (direction < 2u)
+                                ASSERT_EQ(static_cast<size_t>(adjacent) / 256u, pixel / 256u);
+                            const float other = std::bit_cast<float>(guides[static_cast<size_t>(adjacent) * 8u + 3u]);
+                            ASSERT_GT(other, 0.0f);
+                            ASSERT_GT(std::abs(other - depth), 0.08f * depth);
+                            ++covered;
+                        }
+                        EXPECT_GT(covered, 0u);
                         std::vector<float> metadata(kHistoryPixels * 4u);
                         std::vector<float> colors(kHistoryPixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
