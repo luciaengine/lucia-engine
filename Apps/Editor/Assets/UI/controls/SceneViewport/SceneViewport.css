@@ -35,29 +35,6 @@
     z-index: 40;
 }
 
-/* The hover pill: the pane places it beside the pointer, above the measure labels and the active outline. The pill
-   sets its own left and top: a bottom here stretches it to the pane's height. */
-.scene-view-hover-pill {
-    position: absolute;
-    left: 0;
-    max-width: min(320px, 70vw);
-    padding: 5px 14px;
-    background-color: rgba(0, 0, 0, 0.59);
-    color: #f0f0f0;
-    font-size: 14px;
-    font-family: var(--ui_font_family);
-    font-weight: 500;
-    line-height: normal;
-    border-radius: 999px;
-    text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    pointer-events: none;
-    opacity: 0;
-    z-index: 80;
-}
-
 .scene-view-hdr-test-pattern-overlay {
     position: absolute;
     left: 0;

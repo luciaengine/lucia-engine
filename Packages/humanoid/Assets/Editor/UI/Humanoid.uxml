@@ -50,7 +50,7 @@
           </ScrollView>
         </UIElement>
         <UIElement id="HImage" class="humanoid-image">
-          <SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill" text="Drag to orbit · Scroll to zoom · Markers to sculpt" />
+          <SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill" text="Drag to orbit · Scroll to zoom · Markers sculpt" />
         </UIElement>
       </UIElement>
     </UIElement>
