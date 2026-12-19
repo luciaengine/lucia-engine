@@ -33,4 +33,21 @@ vec4 PtMaterialLobe(GE_PTMaterialGuide material, uint lobe)
     return vec4(vec3(rgb) / 1023.0, material.HitAndRoughness[lobe]);
 }
 
+// Moving radiance is nonnegative. Preserve all eight exponent bits and
+// round to thirteen fraction bits. Blue spans the two remaining fields.
+// Clamp before shifting so the largest finite value stays finite.
+uvec2 PtPackMotionRgb(vec3 color)
+{
+    uvec3 positive = uvec3(max(floatBitsToInt(color), ivec3(0)));
+    uvec3 bits = min(positive + 512u, uvec3(0x7f7fffffu)) >> 10u;
+    return bits.xy | (uvec2(bits.z, bits.z >> 11u) << 21u);
+}
+
+vec3 PtMotionRgb(uvec4 record, uint lobe)
+{
+    uvec2 bits = lobe == 0u ? record.xy : record.zw;
+    uint blue = (bits.x >> 21u) | ((bits.y >> 21u) << 11u);
+    return uintBitsToFloat(uvec3(bits & 0x1fffffu, blue) << 10u);
+}
+
 #endif

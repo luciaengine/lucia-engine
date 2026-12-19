@@ -175,6 +175,7 @@ class PathTracingService
         Mathematics::Matrix4x4 PrevViewProj{};
         Mathematics::Vector3 PrevCameraPos{};
         bool HasPrevCamera = false;
+        bool PrevCompactColor = false;
         uint64_t LastSceneHash = 0;
         uint64_t LastCameraHash = 0;
         uint64_t LastInstanceHash = 0;
@@ -327,6 +328,8 @@ class PathTracingService
     std::unique_ptr<Rendering::ShaderMeta> m_WfDeltaMeta;
     Rendering::DescriptorSetLayoutDesc m_WfDeltaSet0Layout{};
     Rendering::ComputePipelineId m_WfResolvePipeline{};
+    Rendering::ComputePipelineId m_MotionResolvePipeline{};
+    Rendering::ComputePipelineId m_CompactDenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfResolveMeta;
     Rendering::DescriptorSetLayoutDesc m_WfResolveSet0Layout{};
     Rendering::ComputePipelineId m_DeformPipeline{};

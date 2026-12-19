@@ -116,7 +116,7 @@ struct alignas(16) DenoiseParamsUBO
 {
     uint32_t Dims[4]{};      // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uint32_t Flags[4]{};     // x = isFirstPass, y = isFinalPass, z = passIndex, w = anyMoved
-    float Params[4]{};       // x = denoiseStrength, y = neural weights, z = reflection guides, w = compact scratch
+    float Params[4]{};       // x = denoiseStrength, y = neural weights, z = reflection guides, w = compact scratch (1), also compact history (2)
     uint32_t OutDims[4]{};   // x = fullW, y = fullH, z = traceW, w = traceH
     Mathematics::Matrix4x4 InvProj{};     // clip -> view (reverse-Z, LH)
     Mathematics::Matrix4x4 InvView{};     // view -> world
@@ -690,6 +690,8 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfOpaqueGlossyPipeline = {};
     m_WfDeltaPipeline = {};
     m_WfResolvePipeline = {};
+    m_MotionResolvePipeline = {};
+    m_CompactDenoisePipeline = {};
     m_TraceMeta.reset();
     m_DenoiseMeta.reset();
     m_EnvCdfMeta.reset();
@@ -1095,6 +1097,12 @@ void PathTracingService::LoadShaders()
             motion.Specialization->AddConstant(0u, passIndex + 1u);
             motion.DebugName += passIndex == kAdaptiveMotionSlot ? ".MotionAdaptive" : ".Motion";
             m_MotionDenoisePipelines[passIndex] = m_Device->InternComputePipeline(motion);
+            if (passIndex == 0u)
+            {
+                motion.Specialization->AddConstant(2u, 1u);
+                motion.DebugName += ".Compact";
+                m_CompactDenoisePipeline = m_Device->InternComputePipeline(motion);
+            }
         }
     }
     if (const char* neural = std::getenv("GE_PT_NEURAL_DENOISE"); neural && std::strcmp(neural, "1") == 0)
@@ -1144,6 +1152,16 @@ void PathTracingService::LoadShaders()
     }
     loadCompute("Shaders/path_trace_wf_resolve.shaderpkg", "PathTracing.WF.Resolve", m_WfResolvePipeline,
                 m_WfResolveMeta, m_WfResolveSet0Layout);
+    if (m_WfResolvePipeline.IsValid())
+    {
+        if (const auto* desc = m_Device->LookupComputePipeline(m_WfResolvePipeline))
+        {
+            auto motion = *desc;
+            motion.Specialization.emplace().AddConstant(1u, 1u);
+            motion.DebugName += ".Motion";
+            m_MotionResolvePipeline = m_Device->InternComputePipeline(motion);
+        }
+    }
     loadCompute("Shaders/pt_deform_positions.shaderpkg", "PathTracing.DeformPositions", m_DeformPipeline,
                 m_DeformMeta, m_DeformSet0Layout);
     loadCompute("Shaders/pt_predict.shaderpkg", "PathTracing.Predict", m_PredictPipeline,
@@ -1968,6 +1986,13 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
         if (settings.DenoiseIterations == 2 || settings.DenoiseIterations == 3)
         {
             const auto count = static_cast<uint32_t>(settings.DenoiseIterations);
+            if (count == 2u && settings.SamplesPerPixel == 1)
+            {
+                if (m_CompactDenoisePipeline.IsValid())
+                    m_Device->RequestComputePipeline(m_CompactDenoisePipeline);
+                if (settings.WavefrontSorting && m_MotionResolvePipeline.IsValid())
+                    m_Device->RequestComputePipeline(m_MotionResolvePipeline);
+            }
             for (uint32_t pass = 0; pass < count; ++pass)
             {
                 const auto pipeline = m_MotionDenoisePipelines[MotionDenoiseSlot(pass, count)];
@@ -2641,13 +2666,16 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
          emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f);
     const bool resolveCoverage = nativeMotion && runDenoise && !useMetalFXDenoised && !neuralDenoise &&
                                  settings.DenoiseIterations == 2 && !objectsMoved && !useCheckerboard;
+    // Keep stationary, neural, and higher-sample histories at full precision.
+    const bool compactColor = resolveCoverage && spp == 1u;
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
                    ((m_HasTransmissiveMaterials || effectiveOutdoor.HasWater) ? 128u : 0u) |
                    (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
                    (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u) |
-                   (resolveCoverage ? 4096u : 0u);
+                   (resolveCoverage ? 4096u : 0u) |
+                   (compactColor ? 8192u : 0u) | (vb->PrevCompactColor ? 16384u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
@@ -3173,15 +3201,19 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             }
         }
 
+        // A turn starts from a full-precision history. Only specialize the
+        // repeated moving frames where both slots use the compact layout.
+        const auto resolve = compactColor && vb->PrevCompactColor && m_MotionResolvePipeline.IsValid()
+            ? m_MotionResolvePipeline : m_WfResolvePipeline;
         FormatViewName(passName, "PathTracing.WF.Resolve.View", viewId, "");
         frame.AddComputePass(
             passName, Rendering::PassPhase::kPostProcess,
             [&](RG::RGPassBuilder& p) {
-                p.UsePipeline(m_WfResolvePipeline);
+                p.UsePipeline(resolve);
                 declareCommonReads(p, true, true);
                 p.Read(wfStateRG, RG::RGBufferRead::Storage);
             },
-            [this, commonArgs, gxTrace, gyTrace](RG::RGContext& ctx) {
+            [this, commonArgs, gxTrace, gyTrace, resolve](RG::RGContext& ctx) {
                 auto* dev = ctx.GetDevice();
                 auto* cl = ctx.Cmd;
                 if (!dev || !cl || !m_WfResolveMeta)
@@ -3193,7 +3225,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 auto ds = dev->CreateDescriptorSet(dsDesc);
                 if (!ds.IsValid() || !BindPtCommonResources(dev, ds, *m_WfResolveMeta, commonArgs, ctx, true))
                     return;
-                const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_WfResolvePipeline);
+                const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(resolve);
                 if (!pipe.IsValid())
                     return;
                 cl->SetPipeline(pipe);
@@ -3342,7 +3374,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Params[1] = neuralDenoise ? 1.0f : 0.0f;
             dp.Params[2] = segmentLighting ? 1.0f : 0.0f;
             // Keep the scratch format identical across both passes, including pipeline fallbacks.
-            dp.Params[3] = nativeMotion && passCount == 2u ? 1.0f : 0.0f;
+            dp.Params[3] = compactColor ? 2.0f : (nativeMotion && passCount == 2u ? 1.0f : 0.0f);
             dp.OutDims[0] = finalOutW;
             dp.OutDims[1] = finalOutH;
             dp.OutDims[2] = traceW;
@@ -3354,7 +3386,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             *dpUb.Ptr = dp;
 
             auto denoisePipeline = m_DenoisePipeline;
-            if (nativeMotion && (passCount == 2u || passCount == 3u))
+            if (compactColor && isFirst && m_CompactDenoisePipeline.IsValid())
+                denoisePipeline = m_CompactDenoisePipeline;
+            else if (nativeMotion && (passCount == 2u || passCount == 3u))
             {
                 const auto motion = m_MotionDenoisePipelines[MotionDenoiseSlot(passIdx, passCount)];
                 if (motion.IsValid())
@@ -3893,6 +3927,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     }
 
     vb->HistoryIndex = curSlot;
+    vb->PrevCompactColor = compactColor;
     vb->PrevViewProj = curViewProjM;
     vb->PrevCameraPos = eye;
     vb->HasPrevCamera = true;

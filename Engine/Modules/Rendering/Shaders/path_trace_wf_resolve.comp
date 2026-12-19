@@ -12,6 +12,7 @@
 
 layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 
+#define GE_PT_WF_RESOLVE
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
@@ -466,8 +467,8 @@ void main()
     {
         if (sameResStatic)
         {
-            vec4 prevDiffA = ge_ptPrevAccum[pxIdx * 2u + 0u];
-            vec4 prevSpecA = ge_ptPrevAccum[pxIdx * 2u + 1u];
+            vec4 prevDiffA = PtPreviousColor(pxIdx, 0u);
+            vec4 prevSpecA = PtPreviousColor(pxIdx, 1u);
             vec4 prevDiffM = PtPreviousMoments(pxIdx, 0u);
             vec4 prevSpecM = PtPreviousMoments(pxIdx, 1u);
             cbHadHistory = true;
@@ -575,8 +576,8 @@ void main()
                         uint qIdx = uint(bounded.y) * prevW + uint(bounded.x);
                         // Issue both history reads alongside the guides. Select each
                         // contribution separately so a rejected lobe cannot leak NaNs.
-                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                        vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                        vec4 paD = PtPreviousColor(qIdx, 0u);
+                        vec4 paS = PtPreviousColor(qIdx, 1u);
                         vec4 pmD = PtPreviousMoments(qIdx, 0u);
                         vec4 pmS = PtPreviousMoments(qIdx, 1u);
                         vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
@@ -614,7 +615,7 @@ void main()
                                 if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                     continue;
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
-                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                                vec4 paD = PtPreviousColor(qIdx, 0u);
                                 vec4 pmD = PtPreviousMoments(qIdx, 0u);
                                 vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
                                 vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
@@ -727,7 +728,7 @@ void main()
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                         continue;
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
-                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                    vec4 paS = PtPreviousColor(qIdx, 1u);
                     vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
                     vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
@@ -783,7 +784,7 @@ void main()
                             if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                 continue;
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
-                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 paS = PtPreviousColor(qIdx, 1u);
                             vec4 pmS = PtPreviousMoments(qIdx, 1u);
                             vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
                             vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
@@ -1088,8 +1089,7 @@ void main()
         outDiffGrad = outSpecGrad = -1.0 - sky;
         outDiffCount = outSpecCount = 1.0;
     }
-    ge_ptAccum[pxIdx * 2u + 0u] = vec4(outDiffMean, outDiffCount);
-    ge_ptAccum[pxIdx * 2u + 1u] = vec4(outSpecMean, outSpecCount);
+    PtStoreColor(pxIdx, vec4(outDiffMean, outDiffCount), vec4(outSpecMean, outSpecCount));
     PtStoreMoments(pxIdx, vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad),
                    vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad));
 

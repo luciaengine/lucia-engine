@@ -52574,6 +52574,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     // Both slots have converged on the exterior view. Check the
                     // coverage marker and foreground depth from the same slot.
                     char name[kRenderViewNameCapacity];
+                    FormatViewName(name, "PathTracing.Accum0.View", viewId, "");
+                    colorTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kEdgePixels * 8u * sizeof(float), "PTSC.StaticAccum");
                     FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
                     momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                             kEdgePixels * 4u * sizeof(float), "PTSC.EdgeMoments");
@@ -52584,8 +52587,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (executed == 215)
                 {
                     char name[kRenderViewNameCapacity];
-                    // Both slots have been populated at this resolution. Compare
-                    // the metadata plane to the sample counts in the same slot.
+                    // Both history slots now contain native motion samples.
                     FormatViewName(name, "PathTracing.GiRes0.View", viewId, "");
                     giTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                        kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.IndirectHistory");
@@ -52603,7 +52605,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                                             kHistoryPixels * 4u * sizeof(float), "PTSC.Moments");
                     FormatViewName(name, "PathTracing.Accum0.View", viewId, "");
                     colorTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
-                                                          kHistoryPixels * 8u * sizeof(float), "PTSC.Accum");
+                                                          kHistoryPixels * 4u * sizeof(uint32_t), "PTSC.Accum");
                     FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
                     const auto state = frame.FindBuffer(name);
                     if (state.IsValid())
@@ -52626,11 +52628,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     if (executed == 104)
                     {
                         std::vector<float> metadata(kEdgePixels * 4u);
+                        std::vector<float> colors(kEdgePixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(float)));
                         std::vector<float> guides(kEdgePixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
                         ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(float)));
                         for (size_t pixel = 0; pixel < kEdgePixels; ++pixel)
                         {
+                            // Stationary history retains full precision and both counts.
+                            ASSERT_EQ(metadata[4u * pixel], colors[8u * pixel + 3u]) << pixel;
+                            ASSERT_EQ(metadata[4u * pixel + 2u], colors[8u * pixel + 7u]) << pixel;
                             // Each surface has two RGB10 colors followed by hit metadata and roughness.
                             if (guides[pixel * 8u + 3u] > 0.0f)
                             {
@@ -52714,14 +52721,28 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         EXPECT_GT(validIndirect, 0u);
                         EXPECT_GT(covered, 0u);
                         std::vector<float> metadata(kHistoryPixels * 4u);
-                        std::vector<float> colors(kHistoryPixels * 8u);
+                        std::vector<uint32_t> colors(kHistoryPixels * 4u);
                         ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
-                        ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(float)));
-                        for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
+                        ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(uint32_t)));
+                        // Each moving lobe stores two 21-bit channels plus a split blue channel.
+                        size_t visible = 0;
+                        for (size_t lobe = 0; lobe < kHistoryPixels * 2u; ++lobe)
                         {
-                            ASSERT_EQ(metadata[4u * pixel], colors[8u * pixel + 3u]) << pixel;
-                            ASSERT_EQ(metadata[4u * pixel + 2u], colors[8u * pixel + 7u]) << pixel;
+                            const uint32_t first = colors[lobe * 2u];
+                            const uint32_t second = colors[lobe * 2u + 1u];
+                            ASSERT_EQ(second >> 31u, 0u);
+                            const uint32_t blue = (first >> 21u) | ((second >> 21u) << 11u);
+                            for (const uint32_t bits : {first & 0x1fffffu, second & 0x1fffffu, blue})
+                            {
+                                const float value = std::bit_cast<float>(bits << 10u);
+                                ASSERT_TRUE(std::isfinite(value));
+                                ASSERT_LT(value, 1.0e8f);
+                                if (value > 0.01f)
+                                    ++visible;
+                            }
+                            ASSERT_GE(metadata[2u * lobe], 1.0f);
                         }
+                        EXPECT_GT(visible, kHistoryPixels);
                         // B1Pos.w identifies the opaque receiver, even where the white floor
                         // and the white back wall have the same tint through moving glass.
                         std::vector<uint32_t> state(kGuideRows * kRowWords);

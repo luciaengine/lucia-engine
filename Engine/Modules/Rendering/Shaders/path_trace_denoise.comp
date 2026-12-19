@@ -18,7 +18,7 @@ layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 {
     uvec4 uDims;         // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uvec4 uFlags;        // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
-    vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = compact scratch
+    vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = compact scratch (1), also compact history (2)
     uvec4 uOutDims;      // x = fullW, y = fullH, z = traceW, w = traceH
     mat4  uInvProj;      // clip -> view (reverse-Z, LH)
     mat4  uInvView;      // view -> world
@@ -80,6 +80,7 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
 const uint kAdaptiveMotionPass = 4u;
 layout(constant_id = 0) const uint kMotionPass = 0u;
 layout(constant_id = 1) const uint kUseFilterStrips = 0u;
+layout(constant_id = 2) const uint kCompactInput = 0u;
 
 uvec4 DenoiseFlags()
 {
@@ -167,7 +168,11 @@ vec4 DenoiseInput(uint pixel, uint lobe)
     {
         // Raw alpha is a sample count. Supply luminance variance for both
         // center and neighbor weights, just like subsequent wavelet scales.
-        vec3 color = uintBitsToFloat(ge_dnIn[pixel * 2u + lobe].rgb);
+        vec3 color;
+        if (kCompactInput != 0u || uParams.w > 1.5)
+            color = PtMotionRgb(ge_dnIn[pixel], lobe);
+        else
+            color = uintBitsToFloat(ge_dnIn[pixel * 2u + lobe].rgb);
         vec4 moments = ge_dnMoments[uDims.x * uDims.y + pixel];
         vec2 m = lobe == 0u ? moments.xy : moments.zw;
         return vec4(color, max(0.0, m.y - m.x * m.x));

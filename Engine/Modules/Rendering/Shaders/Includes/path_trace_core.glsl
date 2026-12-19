@@ -103,7 +103,7 @@ layout(std430, set = 0, binding = 5) readonly buffer PTLightBuffer
 
 layout(std430, set = 0, binding = 6) buffer PTAccumBuffer
 {
-    vec4 ge_ptAccum[];
+    uvec4 ge_ptAccum[];
 };
 
 layout(std430, set = 0, binding = 7) buffer PTGuideBuffer
@@ -118,7 +118,7 @@ layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D uOutputHdr;
 
 layout(std430, set = 0, binding = 12) readonly buffer PTPrevAccumBuffer
 {
-    vec4 ge_ptPrevAccum[];
+    uvec4 ge_ptPrevAccum[];
 };
 
 layout(std430, set = 0, binding = 13) readonly buffer PTPrevGuideBuffer
@@ -135,6 +135,32 @@ layout(std430, set = 0, binding = 15) buffer PTMomentsBuffer
 {
     vec4 ge_ptMoments[];
 };
+
+#ifdef GE_PT_WF_RESOLVE
+layout(constant_id = 1) const uint kPtMotionHistory = 0u;
+#else
+const uint kPtMotionHistory = 0u;
+#endif
+
+// Read and write formats can differ on the first frame of a turn or a stop.
+// The moments buffer already holds both exact sample counts.
+vec4 PtPreviousColor(uint pixel, uint lobe)
+{
+    if (kPtMotionHistory != 0u || (uFlags.z & 16384u) != 0u)
+        return vec4(PtMotionRgb(ge_ptPrevAccum[pixel], lobe), ge_ptPrevMoments[pixel][2u * lobe]);
+    return uintBitsToFloat(ge_ptPrevAccum[pixel * 2u + lobe]);
+}
+
+void PtStoreColor(uint pixel, vec4 diffuse, vec4 specular)
+{
+    if (kPtMotionHistory != 0u || (uFlags.z & 8192u) != 0u)
+        ge_ptAccum[pixel] = uvec4(PtPackMotionRgb(diffuse.rgb), PtPackMotionRgb(specular.rgb));
+    else
+    {
+        ge_ptAccum[pixel * 2u] = floatBitsToUint(diffuse);
+        ge_ptAccum[pixel * 2u + 1u] = floatBitsToUint(specular);
+    }
+}
 
 // Store both lobes' counts and gradients together. Ray generation and
 // coarse filters can skip the plane of first and second luminance moments.
@@ -2700,7 +2726,7 @@ void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
                             inout float diffGrad, inout float specGrad)
 {
     vec4 oldSurface = ge_ptPrevGuide[pixel].Surface;
-    vec4 oldDiff = ge_ptPrevAccum[pixel * 2u];
+    vec4 oldDiff = PtPreviousColor(pixel, 0u);
     bool miss = depth <= 0.0;
     bool wasSky = oldSurface.w <= 0.0;
     diffCount = oldDiff.a + 1.0;
@@ -2712,7 +2738,7 @@ void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
     float alpha = 1.0 / diffCount;
     float sky = mix(oldWeight, miss ? 1.0 : 0.0, alpha);
     vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 0u).rgb;
-    vec3 oldS = wasSky ? vec3(0.0) : ge_ptPrevAccum[pixel * 2u + 1u].rgb * PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 1u).rgb;
+    vec3 oldS = wasSky ? vec3(0.0) : PtPreviousColor(pixel, 1u).rgb * PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 1u).rgb;
     diffMean = mix(oldD, miss ? vec3(0.0) : diffMean * diffuse, alpha);
     specMean = mix(oldS, miss ? vec3(0.0) : specMean * specular, alpha);
     diffuse = specular = vec3(1.0);
