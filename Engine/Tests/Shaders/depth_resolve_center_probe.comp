@@ -27,4 +27,6 @@ void main()
     vec4 c = uData.slots[q * 3u + 2u];
     float depths[kDepthResolveMaxSamples] = float[kDepthResolveMaxSamples](a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x);
     uData.slots[q * 3u + 2u].y = GE_DepthAtPixelCenter(depths, int(a.x));
+    if (a.x == 4.0)
+        uData.slots[q * 3u + 2u].z = GE_DepthAtPixelCenter4(vec4(a.yzw, b.x));
 }
