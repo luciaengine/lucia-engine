@@ -875,6 +875,15 @@ bool CBT_HeightRangeOverUV(vec2 uvMin, vec2 uvMax, out vec2 lowHigh)
 }
 
 #if defined(GE_CBT_REUSE_PLANAR_BOUNDS)
+// A split or promoted parent replaces the slot flags with CBT_FLAG_VIS_MOD.
+// Only the live leaf owns its cache entry. Parent and twin queries always read the pyramid.
+const uint kLeafRangeValid = 0x80000000u;
+const uint kLeafCacheStart = CBT_HEIGHT_PLANE_FIRST_WORD + 4u * CBT_HEIGHT_RANGE_ENTRIES;
+uint leafCacheWord;
+bool leafCacheHit;
+bool leafCacheEnabled;
+bool leafQuery;
+
 // The lowest and highest normalized height over the lattice cells a UV box touches, from the pyramid
 // alone: at most 2 x 2 blocks of the coarsest level that holds the box to two blocks per axis, never
 // finer than the first stored level. The planar split reads its boxes here, so it sees the heights
@@ -886,6 +895,15 @@ bool CBT_HeightRangeOverUV(vec2 uvMin, vec2 uvMax, out vec2 lowHigh)
 // component. Call only where CBT_PlanarCriterionOn holds (a pyramid for the bound lattice).
 vec2 CBT_PyramidRangeOverUV(uvec2 cells, vec2 uvMin, vec2 uvMax, bool measureRange, out vec4 differences)
 {
+    bool useCache = leafQuery && leafCacheEnabled;
+    leafQuery = false;
+    uint word = leafCacheWord;
+    if (useCache && leafCacheHit)
+    {
+        differences = uintBitsToFloat(uvec4(gHeightRange.Range[word + 2u], gHeightRange.Range[word + 3u],
+                                            gHeightRange.Range[word + 4u], gHeightRange.Range[word + 5u]));
+        return uintBitsToFloat(uvec2(gHeightRange.Range[word], gHeightRange.Range[word + 1u]));
+    }
     uint firstTop = gHeightRange.Range[1];
     uint first = firstTop & 0xFFu;
     uint top = firstTop >> 8u;
@@ -898,7 +916,15 @@ vec2 CBT_PyramidRangeOverUV(uvec2 cells, vec2 uvMin, vec2 uvMax, bool measureRan
         differences = max(max(CBT_LoadHeightDifferences(blocks.x), CBT_LoadHeightDifferences(blocks.y)),
                           max(CBT_LoadHeightDifferences(blocks.z), CBT_LoadHeightDifferences(blocks.w)));
     }
-    return CBT_RangeOverBlocks(cells, c0, c1, level, gHeightRange.Range[2u + level]);
+    vec2 heights = CBT_RangeOverBlocks(cells, c0, c1, level, gHeightRange.Range[2u + level]);
+    if (useCache)
+    {
+        gHeightRange.Range[word] = floatBitsToUint(heights.x);
+        gHeightRange.Range[word + 1u] = floatBitsToUint(heights.y);
+        for (uint component = 0u; component < 4u; ++component)
+            gHeightRange.Range[word + 2u + component] = floatBitsToUint(differences[component]);
+    }
+    return heights;
 }
 #else
 // The lowest and highest normalized height over the lattice cells a UV box touches, from the pyramid
@@ -1715,6 +1741,12 @@ void CBT_ClassifyLeaf()
         }
     }
 #endif
+#if defined(GE_CBT_REUSE_PLANAR_BOUNDS) && !defined(CBT_DECODE_INT32)
+    leafCacheHit = pc.passIndex == 0u && (gBisector.Bisector[slot].flags & kLeafRangeValid) != 0u;
+    leafQuery = false;
+    leafCacheEnabled = false;
+    leafCacheWord = 0u;
+#endif
     gBisector.Bisector[slot].flags = flags;
 
     // Corruption guard (see VertexEval): a live bisector below the root band would
@@ -1941,6 +1973,11 @@ void CBT_ClassifyLeaf()
             vec2 uv2 = vec2(gVertex.Vertex[slot].corner2.w, gVertex.Vertex[slot].meta.z);
             CBTPlanarCriterion criterion = CBT_MakePlanarCriterion(fp, origin, camRel, contention, pressureScale);
 #if defined(GE_CBT_REUSE_PLANAR_BOUNDS)
+            leafCacheWord = kLeafCacheStart + 6u * slot;
+            leafCacheEnabled = depth < maxDepth && leafCacheWord + 6u <= uint(gHeightRange.Range.length());
+            leafQuery = leafCacheEnabled;
+            if (leafCacheEnabled)
+                gBisector.Bisector[slot].flags |= kLeafRangeValid;
             gate = CBT_PlanarClassify(criterion, fp, h, depth, maxDepth, uv0, uv1, uv2, wantSplit, wantMerge,
                                       ndcExcess, keepExcess, gateBehind, gateAcross);
             eyePlaneFacetWantsMerge = gateBehind && wantMerge;
