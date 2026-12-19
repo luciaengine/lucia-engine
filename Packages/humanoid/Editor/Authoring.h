@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CharacterDocument.h"
+#include "CharacterOutput.h"
 #include "DnaProvider.h"
 #include "FaceShape.h"
 #include "FabricInspection.h"
@@ -462,7 +463,74 @@ public:
         return m_Parts[y * Width + x];
     }
 
-    const std::vector<uint8>& Render(const CharacterDocument& doc, const StarterSettings& settings, std::string_view page)
+    std::string SurfaceObj(const CharacterDocument& doc, const StarterSettings& settings)
+    {
+        CharacterOutput output(false);
+        Render(doc, settings, "Body", &output);
+        return std::move(output.Text);
+    }
+
+    std::string MeasurementCsv(const CharacterDocument& doc, const StarterSettings& settings)
+    {
+        CharacterOutput output(true);
+        Render(doc, settings, "Body", &output);
+        return std::move(output.Text);
+    }
+
+    template<typename Write>
+    bool WriteMaps(const CharacterDocument& doc, Write write) const
+    {
+        bool any = false;
+        for (size_t i = 0; i < m_BaseColors.size(); ++i)
+            if (m_BaseColors[i].Valid)
+            {
+                if (!write("Texture-" + std::to_string(i), m_BaseColors[i]))
+                    return false;
+                any = true;
+            }
+        if (Face)
+            for (size_t side = 0; side < 2; ++side)
+            {
+                if (Iris[side].Valid && !write("Iris-" + std::to_string(side), Iris[side]))
+                    return false;
+                if (Sclera[side].Valid && !write("Sclera-" + std::to_string(side), Sclera[side]))
+                    return false;
+                any |= Iris[side].Valid || Sclera[side].Valid;
+            }
+        if (doc.Model.contains("materials"))
+        {
+            size_t id = 0;
+            for (const auto& material : doc.Model["materials"])
+            {
+                ++id;
+                if (!material.contains("pbrMetallicRoughness"))
+                    continue;
+                const auto& pbr = material["pbrMetallicRoughness"];
+                if (!pbr.is_object())
+                    continue;
+                const auto color = pbr.value("baseColorFactor", Json::array({1,1,1,1}));
+                if (!color.is_array() || color.size() != 4 ||
+                    !std::ranges::all_of(color, [](const Json& v) { return v.is_number(); }))
+                    continue;
+                Image::Image8 pixel;
+                pixel.Valid = true;
+                pixel.Channels = 4;
+                pixel.Height = pixel.Width = 1;
+                for (int c = 0; c < 4; ++c)
+                {
+                    const float linear = std::clamp(color[c].get<float>(), 0.f, 1.f);
+                    const float srgb = linear <= .0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.f / 2.4f) - .055f;
+                    pixel.Pixels.push_back(static_cast<uint8>(std::lround(255 * (c == 3 ? linear : srgb))));
+                }
+                if (!write("BaseColorFactor-" + std::to_string(id), pixel))
+                    return false;
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    const std::vector<uint8>& Render(const CharacterDocument& doc, const StarterSettings& settings, std::string_view page, CharacterOutput* output = nullptr)
     {
         m_Pixels.assign(Width * Height * 4, 0);
         for (int y = 0; y < Height; ++y)
@@ -613,6 +681,8 @@ public:
             tint *= Rig ? .3f : Exposure;
             std::vector<glm::vec3> points, projected;
             std::vector<float> lighting;
+            if (output)
+                output->Begin(name);
             points.reserve(vertices.size());
             projected.reserve(vertices.size());
             lighting.reserve(vertices.size());
@@ -665,7 +735,16 @@ public:
                     normal = {normal.x, normal.z, normal.y};
                 const float diffuse = glm::dot(normal, glm::vec3(-.34f, .55f, .76f));
                 lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
+                if (output)
+                    output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
                 projected.push_back(project(p));
+            }
+            if (output)
+            {
+                for (size_t k = 2; k < mesh.Indices.size(); k += 3)
+                    output->Triangle(mesh.Indices[k-2], mesh.Indices[k-1], mesh.Indices[k]);
+                output->End();
+                continue;
             }
             if (Markers && !projected.empty())
             {
@@ -703,6 +782,8 @@ public:
                          {lighting[a], lighting[b], lighting[c]}, surface);
             }
         }
+        if (output)
+            return m_Pixels;
         if (Face && Hair)
         {
             // Bind to the rig first, then apply the same continuous shape field

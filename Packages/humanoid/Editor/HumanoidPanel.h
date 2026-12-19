@@ -45,7 +45,10 @@ private:
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void Refresh();
-    void Open();
+    void Open(bool project = false);
+    void AddOutput(UIElement& fields);
+    bool m_Output = false;
+    std::array<bool, 4> m_Clips{true, false, false, false};
     void Save(bool create = false);
     void Status(const std::string& message);
     void AddPresets(UIElement& fields);

@@ -5,6 +5,7 @@
     <Button id="OpenDNA" class="secondary humanoid-scene-tool humanoid-tool-opencharacter" text="Open DNA…" tooltip="Open a local MetaHuman face DNA file" />
     <Button id="CreateCharacter" text="Add to Assets" class="secondary humanoid-scene-tool humanoid-tool-createcharacter" tooltip="Create a new GLB in Assets" />
     <Button id="SaveCharacter" text="Save as…" class="secondary humanoid-scene-tool humanoid-tool-savecharacter" tooltip="Save a character copy" />
+    <Button id="HOutput" class="secondary humanoid-scene-tool humanoid-tool-savecharacter" text="Export" tooltip="Project, surface, measurements, maps and clips" />
   </UIElement>
   <UIElement class="humanoid-bar">
     <Button class="small secondary humanoid-scene-tool humanoid-tool-preview" id="HPreview" tooltip="Toggle character preview" text="Preview" />

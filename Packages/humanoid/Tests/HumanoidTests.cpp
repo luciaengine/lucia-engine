@@ -1,3 +1,4 @@
+#include "RigTools.h"
 #include "PosePresets.h"
 #include "Authoring.h"
 #include "CharacterDocument.h"
@@ -559,5 +560,70 @@ TEST(Humanoid, SkeletonTargetsFollowPoseAndStayOffOtherPages)
     }
     preview.Render(doc, {}, "Body");
     EXPECT_TRUE(preview.Joints.empty());
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, PosedSurfaceAndMeasurementsFollowTheVisibleCharacter)
+{
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    preview.Resize(480, 480);
+    const auto rest = preview.SurfaceObj(doc, {});
+    EXPECT_NE(rest.find("o Scarf\n"), std::string::npos);
+    EXPECT_NE(rest.find("\nf "), std::string::npos);
+    preview.Fabric.Visible[0] = false;
+    EXPECT_EQ(preview.SurfaceObj(doc, {}).find("o Scarf\n"), std::string::npos);
+    preview.Fabric.Visible[0] = true;
+    doc.Model["meshes"][0]["weights"][0] = .8f;
+    EXPECT_NE(preview.SurfaceObj(doc, {}), rest);
+    EXPECT_NE(preview.MeasurementCsv(doc, {}).find("Face,"), std::string::npos);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ClipAssemblyDrivesMultipleBonesAndRetainsTheOriginal)
+{
+    auto doc = MakeStarterRig();
+    auto output = RigTools::AddClips(doc, {false, true, true, true}, 2.f);
+    ASSERT_EQ(output.Model["animations"].size(), 4u);
+    EXPECT_EQ(output.Model["animations"][1]["name"], "Nod");
+    EXPECT_GE(output.Model["animations"][3]["channels"].size(), 6u);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(output.Encode(), error)) << error;
+    EXPECT_EQ(doc.Model["animations"].size(), 1u);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, FitsSkeletonOnlyToUnboundBakedGeometry)
+{
+    auto doc = MakeStarterRig();
+    EXPECT_TRUE(RigTools::Bind(doc).Binary.empty());
+    doc.Model.erase("skins");
+    doc.Model.erase("animations");
+    doc.Model["nodes"] = nlohmann::json::array();
+    auto& roots = doc.Model["scenes"][0]["nodes"];
+    roots.clear();
+    for (auto& mesh : doc.Model["meshes"])
+    {
+        const auto id = roots.size();
+        roots.push_back(id);
+        doc.Model["nodes"].push_back({{"mesh", id}});
+        auto& fields = mesh["primitives"][0]["attributes"];
+        fields.erase("JOINTS_0");
+        fields.erase("WEIGHTS_0");
+    }
+    auto bound = RigTools::Bind(doc);
+    ASSERT_EQ(bound.Model["skins"][0]["joints"].size(), 20u);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(bound.Encode(), error)) << error;
+    EXPECT_TRUE(loaded.Model.at("nodes")[0].contains("skin"));
 }
 }

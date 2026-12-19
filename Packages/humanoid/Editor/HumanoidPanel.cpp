@@ -1,6 +1,7 @@
 #include "HumanoidPanel.h"
 #include "StarterRig.h"
 #include "PosePresets.h"
+#include "RigTools.h"
 
 
 #include <cstdlib>
@@ -229,6 +230,7 @@ void HumanoidPanel::OnLayoutBound()
                 m_View.Frame.clear();
                 m_View.Pan = {};
                 m_View.Zoom = 1;
+                m_Output = false;
                 m_Page = page;
                 Refresh();
             });
@@ -424,20 +426,150 @@ void HumanoidPanel::SaveDna()
     Status("Saved " + PathToUtf8(path.filename()) + (m_CanRefit ? " with refitted joints and expressions." : " with neutral face edits."));
 }
 
-void HumanoidPanel::Open()
+void HumanoidPanel::AddOutput(UIElement& fields)
 {
-    const auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Character", "*.glb");
+    const auto root = EngineCore::GetInstance().GetResolvedAssetRoot();
+    auto& project = Section(fields, "Project");
+    if (!m_View.Face)
+    {
+        InspectorUI::AddActionButton(&project, "humanoid-template", "Open project…", [this] { Open(true); });
+        InspectorUI::AddActionButton(&project, "humanoid-template", "Save project…", [this, root] {
+            auto path = Platform::SaveFile(root, "Humanoid project", "*.humanoid");
+            if (path.empty())
+                return;
+            if (LowerCaseExtension(path) != ".humanoid")
+                return Status("Use the .humanoid extension.");
+            auto copy = m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+            if (copy.Binary.empty())
+                return Status("Could not assemble the editable character.");
+            copy.Model["asset"]["extras"]["luciaProject"] = {
+                {"version", 1}, {"visible", m_View.Fabric.Visible}, {"hair", m_View.Hair},
+                {"clothing", m_View.Clothing}, {"exposure", m_View.Exposure},
+                {"yaw", m_View.Yaw}, {"pitch", m_View.Pitch}, {"zoom", m_View.Zoom},
+                {"illustrated", m_View.Illustrated}, {"gaze", {m_View.Gaze.x, m_View.Gaze.y}},
+                {"view", m_View.Frame}, {"clips", m_Clips}};
+            const auto bytes = copy.Encode();
+            Status(!bytes.empty() && FileSystem::ReplaceFileContents(path, bytes) ?
+                "Saved " + PathToUtf8(path.filename()) : "Could not write the project.");
+        });
+    }
+    else
+        Caption(project, "Save DNA separately. Keep the texture and groom files with it.");
+    auto& exports = Section(fields, "Export");
+    auto save = [this, root](const std::string& suffix, const std::string& data) {
+        if (data.empty())
+            return Status("No compatible data to export.");
+        auto path = Platform::SaveFile(root, "Character", ("*" + suffix).c_str());
+        if (path.empty())
+            return;
+        if (LowerCaseExtension(path) != suffix)
+            return Status("Choose a filename ending in " + suffix);
+        Status(FileSystem::ReplaceFileContents(path, data) ? "Saved " + PathToUtf8(path.filename()) :
+                                                            "Could not write the export.");
+    };
+    InspectorUI::AddActionButton(&exports, "humanoid-template", "Surface OBJ…", [this, save] {
+        save(".obj", m_View.SurfaceObj(m_Document, m_Settings));
+        m_Dirty = true;
+    });
+    InspectorUI::AddActionButton(&exports, "humanoid-template", "Measurements CSV…", [this, save] {
+        save(".csv", m_View.MeasurementCsv(m_Document, m_Settings));
+        m_Dirty = true;
+    });
+    InspectorUI::AddActionButton(&exports, "humanoid-template", "Texture maps to Assets", [this, root] {
+        const auto folder = root / ("Maps-" + GUID::Generate().ToString().substr(0, 8));
+        std::error_code error;
+        if (!std::filesystem::create_directory(folder, error))
+            return Status("Could not create the map folder.");
+        auto write = [&folder](const std::string& name, const Image::Image8& image) {
+            return Image::WritePngFile(folder / (name + ".png"), image.Pixels, image.Width, image.Height);
+        };
+        Status(m_View.WriteMaps(m_Document, write) ? "Saved maps in " + PathToUtf8(folder.filename()) :
+                                                     "No maps or incomplete export. Check the folder.");
+    });
+    if (m_View.Face || !m_Document.Model.contains("skins"))
+        return;
+    auto& clips = Section(fields, "Animation rig", "humanoid-tool-rig");
+    for (size_t i = 0; i < m_Clips.size(); ++i)
+    {
+        auto* row = InspectorUI::AddRow(&clips);
+        InspectorUI::AddLabel(row, RigTools::Names[i]);
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Clips[i])->SetOnValueChanged(
+            [this, i](bool value) { m_Clips[i] = value; });
+    }
+    InspectorUI::AddActionButton(&clips, "humanoid-template", "Export selected clips…", [this, save] {
+        if (!std::ranges::any_of(m_Clips, [](bool value) { return value; }))
+            return Status("Select at least one clip.");
+        auto doc = m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+        doc.Model.erase("animations");
+        auto result = RigTools::AddClips(doc, m_Clips, m_Settings.Duration);
+        if (result.Binary.empty())
+            return Status("A selected motion has no compatible joint names.");
+        save(".glb", result.Encode());
+    });
+}
+
+void HumanoidPanel::Open(bool project)
+{
+    const auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Character",
+                                           project ? "*.humanoid" : "*.glb");
     if (path.empty())
         return;
     std::string bytes, error;
     if (!ReadFileTextShared(path, bytes))
-        return Status("Could not read the file. Check its location and permissions.");
-    if (!m_Document.Open(bytes, error))
+        return Status("Could not read the file.");
+    CharacterDocument doc;
+    if (!doc.Open(bytes, error))
         return Status(error);
+    FabricInspection outfit;
+    float exposure = 1, yaw = 0, pitch = 0, zoom = 1;
+    glm::vec2 gaze{};
+    bool hair = true, clothing = true, illustrated = false;
+    std::array<bool, 4> clips{true, false, false, false};
+    std::string frame;
+    if (project)
+    {
+        try
+        {
+            auto& extras = doc.Model.at("asset").at("extras");
+            const auto& data = extras.at("luciaProject");
+            if (data.at("version") != 1)
+                return Status("Unsupported project version.");
+            data.at("visible").get_to(outfit.Visible);
+            data.at("clips").get_to(clips);
+            hair = data.at("hair").get<bool>();
+            clothing = data.at("clothing").get<bool>();
+            illustrated = data.at("illustrated").get<bool>();
+            frame = data.at("view").get<std::string>();
+            exposure = std::clamp(data.at("exposure").get<float>(), .2f, 2.f);
+            yaw = std::clamp(data.at("yaw").get<float>(), -180.f, 180.f);
+            pitch = std::clamp(data.at("pitch").get<float>(), -90.f, 90.f);
+            zoom = std::clamp(data.at("zoom").get<float>(), .25f, 12.f);
+            for (int i = 0; i < 2; ++i)
+                gaze[i] = std::clamp(data.at("gaze").at(i).get<float>(), -1.f, 1.f);
+            extras.erase("luciaProject");
+        }
+        catch (const Json::exception&)
+        {
+            return Status("Incomplete project. Current character kept.");
+        }
+    }
+    m_Document = std::move(doc);
+    m_Settings = {};
     m_Starter = ReadStarterSettings(m_Document, m_Settings);
     m_Page = "Body";
     m_Name = PathToUtf8(path.stem());
     ResetPreview();
+    m_Clips = clips;
+    m_View.Fabric = outfit;
+    m_View.Gaze = gaze;
+    m_View.Frame = frame;
+    m_View.Hair = hair;
+    m_View.Clothing = clothing;
+    m_View.Illustrated = illustrated;
+    m_View.Exposure = exposure;
+    m_View.Yaw = yaw;
+    m_View.Pitch = pitch;
+    m_View.Zoom = zoom;
     Refresh();
 }
 
@@ -482,7 +614,7 @@ void HumanoidPanel::Save(bool create)
         return Status("Could not save the character. Check disk space and folder permissions.");
     m_Name = PathToUtf8(path.stem());
     if (auto* label = FindById<Label>("CharacterName"_sid).Get())
-        label->SetText(m_Name + "  ·  " + (m_ViewSettings ? "View settings" : m_Page));
+        label->SetText(m_Name + "  ·  " + (m_Output ? "Export" : m_ViewSettings ? "View settings" : m_Page));
     if (!engine.GetAssetManager().GetRegistry().RegisterAsset(path))
         return Status("Saved the file. Check the asset database for import errors.");
     Status("Saved " + PathToUtf8(path.filename()) + ". Drag it from Assets into a scene.");
@@ -777,10 +909,10 @@ void HumanoidPanel::Refresh()
     m_Dirty = true;
     UpdateButtons();
     if (auto* label = FindById<Label>("CharacterName"_sid).Get())
-        label->SetText(m_Name + "  ·  " + (m_ViewSettings ? "View settings" : m_Page));
+        label->SetText(m_Name + "  ·  " + (m_Output ? "Export" : m_ViewSettings ? "View settings" : m_Page));
     if (auto* search = FindById<SearchFieldWithFilter>("HumanoidSearch"_sid).Get())
     {
-        if (m_Page == "Pose" && !m_ViewSettings)
+        if (m_Page == "Pose" && !m_ViewSettings && !m_Output)
             search->RemoveClass("hidden");
         else
             search->AddClass("hidden");
@@ -815,6 +947,8 @@ void HumanoidPanel::Refresh()
         Status(m_CanRefit ? "Save a copy to refit facial joints and expressions." : "Neutral face edits only. Rig refitting unavailable.");
     else
         Status("Save to Assets, then drag the model into a scene.");
+    if (m_Output)
+        return AddOutput(*fields);
     if (!m_ViewSettings && m_Page == "Face" && (m_View.Face || m_Starter))
         AddFaces(*fields);
     if (m_ViewSettings)
@@ -991,7 +1125,24 @@ void HumanoidPanel::AddPose(UIElement& fields)
 {
     auto& model = m_Document.Model;
     if (!model.contains("skins") || model["skins"].empty() || !model.contains("nodes"))
-        return Caption(fields, "Open a skinned model to pose joints.");
+    {
+        auto& rig = Section(fields, "Rigging", "humanoid-tool-rig");
+        Caption(rig, "Use an upright T-pose with baked transforms.");
+        InspectorUI::AddActionButton(&rig, "humanoid-template", "Build rig", [this] {
+            auto result = RigTools::Bind(m_Document);
+            if (result.Binary.empty())
+                return Status("Use uncompressed T-pose geometry with baked transforms.");
+            CharacterPreview fitted;
+            fitted.Starter = false;
+            if (!fitted.Load(result))
+                return Status("Unable to load the fitted rig.");
+            m_Document = std::move(result);
+            ResetPreview();
+            Refresh();
+            Status("Fitted rig in memory. Save a copy to keep it.");
+        });
+        return;
+    }
     if (m_Starter)
     {
         auto& presets = Section(fields, "Pose", "humanoid-tool-rig");
@@ -1487,6 +1638,8 @@ void HumanoidPanel::ResetPreview(bool keepFace)
         Refresh();
     });
     m_JointDrag.reset();
+    m_Output = false;
+    m_Clips = {true,false,false,false};
     m_EyeMode = 0;
     m_Skin = m_JointPage = 0;
     m_JointFilter.clear();
@@ -1601,7 +1754,8 @@ void HumanoidPanel::BindTools()
                 break;
             }
     };
-    bind("HSettings"_sid, [this] { m_ViewSettings = !m_ViewSettings; Refresh(); });
+    bind("HOutput"_sid, [this] { m_ViewSettings = false; m_Output = !m_Output; Refresh(); });
+    bind("HSettings"_sid, [this] { m_Output = false; m_ViewSettings = !m_ViewSettings; Refresh(); });
     bind("HPreview"_sid, [this] { m_Show = !m_Show; });
     bind("HFrame"_sid, [this] {
         auto& frame = m_View.Frame;
