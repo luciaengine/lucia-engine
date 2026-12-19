@@ -22,6 +22,7 @@
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
 #include "UI/ElementBuilder.h"
+#include "UI/InspectorSection.h"
 #include "UI/UIManager.h"
 
 #include <algorithm>
@@ -139,6 +140,27 @@ void SetClass(UIElement* element, const char* name, bool enabled)
         element->RemoveClass(name);
 }
 
+void ReplacePreview(UIElement& host, const std::filesystem::path& file)
+{
+    host.RemoveAllChildren();
+    const auto& show = GetEditorAssetActions().ShowThumbnail;
+    if (!show || file.empty())
+        return;
+    auto picture = UI::Element<UIElement>().Class("lucai-preview-picture").Build();
+    if (!picture)
+        return;
+    auto* target = picture.get();
+    host.AddChild(std::move(picture));
+    show(*target, file, 512);
+}
+
+std::filesystem::path ExistingImage(const std::filesystem::path& root, const std::filesystem::path& relative)
+{
+    const auto file = ResolveCanvasAsset(root, relative);
+    std::error_code error;
+    return std::filesystem::is_regular_file(file, error) && !error ? file : std::filesystem::path{};
+}
+
 void SetLabel(Label* label, const std::string& text)
 {
     if (label)
@@ -204,6 +226,15 @@ void LucAiCanvasPanel::BindLayout()
     auto* inspector = FindById("LucAiInspectorContent"_sid);
     if (scroll && inspector && inspector->GetParent() == scroll)
         scroll->AddContent(scroll->TakeChild(inspector));
+    if (auto* settings = FindById("LucAiTaskSettings"_sid); inspector && settings && settings->GetParent() == inspector)
+    {
+        auto section = std::make_unique<InspectorSection>("Task settings");
+        section->SetId("LucAiTaskSection");
+        section->SetShowEnabledToggle(false);
+        section->HideOptions();
+        section->GetContentRoot()->AddChild(inspector->TakeChild(settings));
+        inspector->AddChild(std::move(section));
+    }
 
     auto bind = [this](StringId id, auto action) {
         if (auto button = FindById<Button>(id).Get())
@@ -216,7 +247,10 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiAddReference"_sid, [this] { AddNode(kReference); });
     bind("LucAiAddGenerator"_sid, [this] { AddNode(kGenerate); });
     bind("LucAiSave"_sid, [this] { SaveWorkflow(); });
-    bind("LucAiRun"_sid, [this] { StartRun(); });
+    bind("LucAiRun"_sid, [this] { StartRun(false); });
+    bind("LucAiRerun"_sid, [this] { StartRun(true); });
+    bind("LucAiCompareTakes"_sid, [this] { OpenComparison(); });
+    bind("LucAiCloseCompare"_sid, [this] { SelectView(m_ListExpanded); });
     bind("LucAiStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
     bind("LucAiOpenPreview"_sid, [this] { OpenPreview(); });
@@ -230,8 +264,13 @@ void LucAiCanvasPanel::BindLayout()
         ratio->SetOptionsFromLabels(kRatios);
         ratio->SetOnValueChanged([this](const std::string& value) { SetParameter(kRatio, value); });
     }
+    if (auto* left = FindById<Dropdown>("LucAiTakeLeft"_sid).Get())
+        left->SetOnValueChanged([this](const std::string&) { RefreshTakePreview(true); });
+    if (auto* right = FindById<Dropdown>("LucAiTakeRight"_sid).Get())
+        right->SetOnValueChanged([this](const std::string&) { RefreshTakePreview(false); });
     m_PreviewPath.clear();
-    SelectView(m_ListExpanded);
+    m_CompareNodeId.clear();
+    ApplyView();
     SetStatus(m_Status);
     RefreshRunControls();
     RefreshResults();
@@ -321,12 +360,72 @@ void LucAiCanvasPanel::DeleteSelection()
 void LucAiCanvasPanel::SelectView(bool list)
 {
     m_ListExpanded = list;
-    Show(FindById("LucAiGraphHost"_sid), !list);
-    Show(FindById("LucAiFit"_sid), !list);
+    m_Comparing = false;
+    ApplyView();
+}
+
+void LucAiCanvasPanel::ApplyView()
+{
+    const bool list = m_ListExpanded && !m_Comparing;
+    const bool graph = !m_ListExpanded && !m_Comparing;
+    Show(FindById("LucAiGraphHost"_sid), graph);
+    Show(FindById("LucAiCompare"_sid), m_Comparing);
+    Show(FindById("LucAiFit"_sid), graph);
     SetClass(FindById("LucAiListHost"_sid), "lucai-list-expanded", list);
-    SetClass(FindById("LucAiGraphView"_sid), "lucai-view-active", !list);
+    SetClass(FindById("LucAiGraphView"_sid), "lucai-view-active", graph);
     SetClass(FindById("LucAiListView"_sid), "lucai-view-active", list);
     RefreshList();
+}
+
+void LucAiCanvasPanel::OpenComparison()
+{
+    const auto* node = SelectedNode();
+    const auto takes = node ? ImageTakes(*node) : std::vector<std::string>{};
+    if (takes.size() < 2)
+        return;
+    m_Comparing = true;
+    m_CompareNodeId.clear();
+    ApplyView();
+    RefreshComparison(*node, takes);
+}
+
+void LucAiCanvasPanel::RefreshComparison(const Graph::Node& node, const std::vector<std::string>& takes)
+{
+    SetLabel(FindById<Label>("LucAiCompareTitle"_sid).Get(), "Compare takes · " + NodeName(node));
+    if (m_CompareNodeId == node.Id && m_CompareTakes == takes)
+        return;
+
+    m_CompareNodeId = node.Id;
+    m_CompareTakes = takes;
+    std::vector<std::string> labels;
+    for (size_t index = 0; index < takes.size(); ++index)
+    {
+        std::string label = "Take " + std::to_string(index + 1);
+        if (index + 1 == takes.size())
+            label += " (Current)";
+        labels.push_back(std::move(label));
+    }
+    const auto latest = static_cast<int>(labels.size()) - 1;
+    if (auto* left = FindById<Dropdown>("LucAiTakeLeft"_sid).Get())
+        left->SetOptionsFromLabels(labels, latest - 1);
+    if (auto* right = FindById<Dropdown>("LucAiTakeRight"_sid).Get())
+        right->SetOptionsFromLabels(labels, latest);
+    RefreshTakePreview(true);
+    RefreshTakePreview(false);
+}
+
+void LucAiCanvasPanel::RefreshTakePreview(bool left)
+{
+    auto* field = FindById<Dropdown>(left ? "LucAiTakeLeft"_sid : "LucAiTakeRight"_sid).Get();
+    auto* preview = FindById(left ? "LucAiTakeLeftImage"_sid : "LucAiTakeRightImage"_sid);
+    if (!field || !preview)
+        return;
+    const int selected = field->GetSelectedIndex();
+    if (selected < 0 || static_cast<size_t>(selected) >= m_CompareTakes.size())
+        return;
+    const auto file = ExistingImage(m_ProjectRoot, PathFromUtf8(m_CompareTakes[static_cast<size_t>(selected)]));
+    ReplacePreview(*preview, file);
+    Show(FindById(left ? "LucAiTakeLeftMissing"_sid : "LucAiTakeRightMissing"_sid), file.empty());
 }
 
 void LucAiCanvasPanel::RefreshList()
@@ -359,7 +458,7 @@ void LucAiCanvasPanel::RefreshList()
                 UI::Element<Label>().Class("lucai-task-name").Set(&Label::SetText, name),
                 UI::Element<Label>().Class("lucai-task-state", "inspector-state-pill", TaskStateClass(label))
                     .Set(&Label::SetText, label));
-        if (m_ListExpanded && !detail.empty())
+        if (m_ListExpanded && !m_Comparing && !detail.empty())
             copy.Children(UI::Element<Label>().Class("lucai-task-detail").Set(&Label::SetText, detail));
 
         auto row = UI::Element<Button>()
@@ -427,6 +526,23 @@ void LucAiCanvasPanel::RefreshSelection()
     const bool prompt = node && node->TypeId == kPrompt;
     const bool reference = node && node->TypeId == kReference;
     const bool generate = node && node->TypeId == kGenerate;
+    const auto takes = generate ? ImageTakes(*node) : std::vector<std::string>{};
+    if (auto* compare = FindById<Button>("LucAiCompareTakes"_sid).Get())
+    {
+        Show(compare, takes.size() > 1);
+        if (takes.size() > 1)
+            compare->SetText("Compare takes (" + std::to_string(takes.size()) + ")");
+    }
+    if (m_Comparing)
+    {
+        if (takes.size() > 1)
+            RefreshComparison(*node, takes);
+        else
+            SelectView(m_ListExpanded);
+    }
+    Show(FindById("LucAiRerun"_sid), generate && !m_Cancel);
+    Show(FindById("LucAiTaskSection"_sid), node != nullptr);
+
     for (const auto& task : m_Graph.Nodes)
     {
         SetClass(FindById(HashStringId("LucAiTask:" + task.Id)), "lucai-view-active", &task == node);
@@ -467,19 +583,7 @@ void LucAiCanvasPanel::RefreshSelection()
     if (preview != m_PreviewPath)
     {
         if (auto* image = FindById("LucAiPreviewImage"_sid))
-        {
-            image->RemoveAllChildren();
-            if (const auto& show = GetEditorAssetActions().ShowThumbnail; show && !preview.empty())
-            {
-                auto picture = UI::Element<UIElement>().Class("lucai-preview-picture").Build();
-                if (picture)
-                {
-                    auto* target = picture.get();
-                    image->AddChild(std::move(picture));
-                    show(*target, preview, 512);
-                }
-            }
-        }
+            ReplacePreview(*image, preview);
         m_PreviewPath = preview;
     }
     m_SelectionDirty = false;
@@ -570,6 +674,8 @@ void LucAiCanvasPanel::RefreshRunControls()
     const bool running = m_Cancel != nullptr;
     Show(FindById("LucAiStop"_sid), running);
     Show(FindById("LucAiRun"_sid), !running);
+    const auto* selected = SelectedNode();
+    Show(FindById("LucAiRerun"_sid), !running && selected && selected->TypeId == kGenerate);
     const StringId editControls[] = {
         "LucAiGraphHost"_sid, "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid, "LucAiSave"_sid
@@ -591,7 +697,7 @@ void LucAiCanvasPanel::RefreshRunControls()
     }
 }
 
-void LucAiCanvasPanel::StartRun()
+void LucAiCanvasPanel::StartRun(bool selectedOnly)
 {
     if (m_Cancel)
         return;
@@ -601,10 +707,24 @@ void LucAiCanvasPanel::StartRun()
         return;
     }
 
-    auto run = PlanRun(m_Graph);
+    const auto* selected = SelectedNode();
+    if (selectedOnly && (!selected || selected->TypeId != kGenerate))
+    {
+        SetStatus("Select a Generate Image task to rerun it.");
+        return;
+    }
+
+    auto run = PlanRun(m_Graph, selectedOnly ? selected->Id : std::string{});
+
     if (!run.Error.empty())
     {
         SetStatus(run.Error);
+        return;
+    }
+    if (selectedOnly && !run.Tasks.front().Reference.empty() &&
+        ExistingImage(m_ProjectRoot, run.Tasks.front().Reference).empty())
+    {
+        SetStatus("Restore the selected task’s reference or rerun its upstream image task.");
         return;
     }
     const char* key = std::getenv("GEMINI_API_KEY");
@@ -621,7 +741,9 @@ void LucAiCanvasPanel::StartRun()
         m_Channel = std::make_unique<JobSystem::JobChannel>(EngineCore::GetInstance().GetJobSystem(),
                         JobSystem::JobChannelDesc{.Name = "LucAI Canvas image generation", .MaxRunning = 1});
     m_Tasks = std::move(run.Tasks);
-    m_TaskStatus.Clear();
+    m_RerunningSelection = selectedOnly;
+    if (!selectedOnly)
+        m_TaskStatus.Clear();
     m_RunImages.Clear();
     m_NextTask = m_Completed = m_Succeeded = 0;
     for (const auto& task : m_Tasks)
@@ -689,7 +811,10 @@ void LucAiCanvasPanel::FinishTask()
     {
         m_RunImages.InsertOrAssign(id, result.File);
         if (auto* node = m_Graph.FindNode(id))
-            node->Parameters[kResult] = PathToUtf8(result.File);
+        {
+            RecordImageTake(*node, PathToUtf8(result.File));
+            m_Dirty = true;
+        }
         m_TaskStatus.InsertOrAssign(id, {"Done", PathToUtf8(result.File)});
         ++m_Succeeded;
         m_ResultsDirty = true;
@@ -726,6 +851,9 @@ void LucAiCanvasPanel::FinishRun()
     SetStatus(summary);
     m_ListDirty = m_SelectionDirty = true;
     RefreshRunControls();
+    const auto* selected = SelectedNode();
+    if (m_RerunningSelection && m_Succeeded == 1 && selected && selected->Id == m_Tasks.front().NodeId)
+        OpenComparison();
 }
 
 void LucAiCanvasPanel::Update()

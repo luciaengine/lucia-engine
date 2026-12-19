@@ -27,6 +27,9 @@
       <Button id="LucAiSave" class="lucai-button lucai-icon-button" tooltip="Save workflow">
         <UIElement class="lucai-icon lucai-icon-save" />
       </Button>
+      <Button id="LucAiRerun" class="lucai-button hidden" text="Rerun selected" tooltip="Generate a new take for the selected output">
+        <UIElement class="lucai-icon lucai-icon-rerun" />
+      </Button>
       <Button id="LucAiRun" class="lucai-button lucai-run" text="Run" tooltip="Run the workflow with Gemini">
         <UIElement class="lucai-icon lucai-run-icon lucai-icon-play" />
       </Button>
@@ -44,7 +47,27 @@
       <ScrollView id="LucAiTasks" class="lucai-task-list" />
     </UIElement>
     <UIElement id="LucAiGraphHost" class="lucai-main-view" />
-    <UIElement id="LucAiDetails" class="lucai-details">
+    <UIElement id="LucAiCompare" class="lucai-main-view lucai-compare hidden">
+      <UIElement class="lucai-pane-header">
+        <Label id="LucAiCompareTitle" class="inspector-section-header lucai-compare-title" text="Compare takes" />
+        <Button id="LucAiCloseCompare" class="secondary" text="Back" tooltip="Return to the workflow" />
+      </UIElement>
+      <UIElement class="lucai-compare-panes">
+        <UIElement class="lucai-compare-pane">
+          <Label class="inspector-section-subheader" text="Left take" />
+          <Dropdown id="LucAiTakeLeft" />
+          <UIElement id="LucAiTakeLeftImage" class="lucai-compare-image" />
+          <Label id="LucAiTakeLeftMissing" class="inspector-field-label hidden" text="Image unavailable" />
+        </UIElement>
+        <UIElement class="lucai-compare-pane">
+          <Label class="inspector-section-subheader" text="Right take" />
+          <Dropdown id="LucAiTakeRight" />
+          <UIElement id="LucAiTakeRightImage" class="lucai-compare-image" />
+          <Label id="LucAiTakeRightMissing" class="inspector-field-label hidden" text="Image unavailable" />
+        </UIElement>
+      </UIElement>
+    </UIElement>
+    <UIElement id="LucAiDetails" class="lucai-details inspector-panel">
       <UIElement class="lucai-pane-header">
         <UIElement class="lucai-icon lucai-icon-image" />
         <Label class="lucai-heading" text="Inspector" />
@@ -53,33 +76,38 @@
           <UIElement class="lucai-icon lucai-icon-delete" />
         </Button>
       </UIElement>
-      <ScrollView id="LucAiInspectorScroll" class="lucai-inspector-scroll">
+      <ScrollView id="LucAiInspectorScroll" class="inspector-scrollview lucai-inspector-scroll">
         <UIElement id="LucAiInspectorContent" class="lucai-inspector-content">
-          <Label id="LucAiSelected" class="lucai-selection" text="Select a task" />
+          <Label id="LucAiSelected" class="inspector-section-subheader" text="Select a task" />
           <UIElement id="LucAiPreviewGroup" class="lucai-detail-group hidden">
             <UIElement id="LucAiPreviewImage" class="lucai-preview" />
-            <Button id="LucAiOpenPreview" class="lucai-button lucai-inspector-action" text="Open in Asset View">
+            <Button id="LucAiOpenPreview" class="secondary lucai-inspector-action" text="Open in Asset View">
               <UIElement class="lucai-icon lucai-icon-image" />
             </Button>
           </UIElement>
           <UIElement id="LucAiResults" class="lucai-results hidden" />
-          <UIElement id="LucAiNameGroup" class="lucai-detail-group hidden">
-            <Label class="lucai-field-label" text="Task name" />
-            <TextField id="LucAiTaskName" class="lucai-field" />
-          </UIElement>
-          <UIElement id="LucAiPromptGroup" class="lucai-detail-group hidden">
-            <Label class="lucai-field-label" text="Prompt" />
-            <TextArea id="LucAiPrompt" class="lucai-field lucai-prompt" />
-          </UIElement>
-          <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">
-            <Button id="LucAiChooseReference" class="lucai-button lucai-inspector-action" text="Choose Project Image">
-              <UIElement class="lucai-icon lucai-icon-folder" />
-            </Button>
-            <Label id="LucAiReferenceName" class="lucai-field-label" />
-          </UIElement>
-          <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
-            <Label class="lucai-field-label" text="Aspect ratio" />
-            <Dropdown id="LucAiRatio" />
+          <Button id="LucAiCompareTakes" class="secondary lucai-inspector-action hidden" text="Compare takes">
+            <UIElement class="lucai-icon lucai-icon-compare" />
+          </Button>
+          <UIElement id="LucAiTaskSettings" class="lucai-detail-group">
+            <UIElement id="LucAiNameGroup" class="lucai-detail-group hidden">
+              <Label class="inspector-field-label" text="Task name" />
+              <TextField id="LucAiTaskName" />
+            </UIElement>
+            <UIElement id="LucAiPromptGroup" class="lucai-detail-group hidden">
+              <Label class="inspector-field-label" text="Prompt" />
+              <TextArea id="LucAiPrompt" class="lucai-prompt" />
+            </UIElement>
+            <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">
+              <Button id="LucAiChooseReference" class="secondary lucai-inspector-action" text="Choose Project Image">
+                <UIElement class="lucai-icon lucai-icon-folder" />
+              </Button>
+              <Label id="LucAiReferenceName" class="inspector-field-label" />
+            </UIElement>
+            <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
+              <Label class="inspector-field-label" text="Aspect ratio" />
+              <Dropdown id="LucAiRatio" />
+            </UIElement>
           </UIElement>
         </UIElement>
       </ScrollView>

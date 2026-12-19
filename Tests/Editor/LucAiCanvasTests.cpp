@@ -109,4 +109,49 @@ TEST(LucAiCanvasTests, ResolvesOnlyPathsInsideProjectAssets)
     EXPECT_TRUE(ResolveCanvasAsset(root, "Assets/../Private/Reference.png").empty());
     EXPECT_TRUE(ResolveCanvasAsset(root, ".Editor/LucAiCanvas.graph").empty());
 }
+
+TEST(LucAiCanvasTests, RerunsOnlyTheSelectionWithItsSavedUpstreamImage)
+{
+    auto graph = Workflow();
+    graph.FindNode("base")->Parameters[kResult] = "Assets/Generated/Base.png";
+    auto unrelated = Generator("unfinished");
+    graph.Nodes.push_back(std::move(unrelated));
+
+    const auto run = PlanRun(graph, "variant-a");
+
+    ASSERT_EQ(run.Tasks.size(), 1u) << run.Error;
+    EXPECT_EQ(run.Tasks[0].NodeId, "variant-a");
+    EXPECT_EQ(run.Tasks[0].AspectRatio, "16:9");
+    EXPECT_EQ(run.Tasks[0].Reference, "Assets/Generated/Base.png");
+    EXPECT_TRUE(run.Tasks[0].UpstreamImageId.empty());
+    EXPECT_FALSE(PlanRun(graph).Error.empty());
+}
+
+TEST(LucAiCanvasTests, RerunRequiresTheUpstreamResultAndASelectedOutput)
+{
+    const auto graph = Workflow();
+
+    EXPECT_NE(PlanRun(graph, "variant-a").Error.find("upstream"), std::string::npos);
+    EXPECT_NE(PlanRun(graph, "prompt-input").Error.find("Select"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, NewTakesPreserveThePreviousResultInTheSavedWorkflow)
+{
+    auto graph = Workflow();
+    auto* node = graph.FindNode("variant-a");
+    node->Parameters[kResult] = "Assets/First.png";
+    RecordImageTake(*node, "Assets/Second.png");
+    RecordImageTake(*node, "");
+    RecordImageTake(*node, "Assets/Second.png");
+    RecordImageTake(*node, "Assets/Third.png");
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    const auto* reloaded = saved.FindNode("variant-a");
+    ASSERT_NE(reloaded, nullptr);
+    EXPECT_EQ(ImageParameter(*reloaded), "Assets/Third.png");
+    EXPECT_EQ(ImageTakes(*reloaded), (std::vector<std::string>{
+        "Assets/First.png", "Assets/Second.png", "Assets/Third.png"
+    }));
+}
 } // namespace GameEngine::Editor::LucAi

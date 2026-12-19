@@ -19,6 +19,7 @@ inline constexpr char kText[] = "text";
 inline constexpr char kFile[] = "file";
 inline constexpr char kRatio[] = "ratio";
 inline constexpr char kResult[] = "result";
+inline constexpr char kTakes[] = "takes";
 inline constexpr char kDefaultRatio[] = "1:1";
 
 struct ImageTask
@@ -38,5 +39,9 @@ struct CanvasRun
 
 std::string Parameter(const Graph::Node& node, std::string_view key);
 std::string ImageParameter(const Graph::Node& node);
-CanvasRun PlanRun(const Graph::Model& graph);
+/// Historical takes in chronological order, followed by the current result.
+std::vector<std::string> ImageTakes(const Graph::Node& node);
+void RecordImageTake(Graph::Node& node, const std::string& file);
+/// A selected run uses its upstream node’s saved result as a reference.
+CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput = {});
 } // namespace GameEngine::Editor::LucAi

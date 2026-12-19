@@ -43,6 +43,10 @@ private:
     void AddNode(const char* type);
     void DeleteSelection();
     void SelectView(bool list);
+    void ApplyView();
+    void OpenComparison();
+    void RefreshComparison(const Graph::Node& node, const std::vector<std::string>& takes);
+    void RefreshTakePreview(bool left);
     void RefreshList();
     void RefreshResults();
     void SelectTask(const std::string& id);
@@ -57,7 +61,7 @@ private:
     std::filesystem::path TaskImage(const Graph::Node& node) const;
     void SetStatus(const std::string& status);
 
-    void StartRun();
+    void StartRun(bool selectedOnly);
     void StopRun();
     void StartNextTask();
     void Update();
@@ -71,6 +75,9 @@ private:
     UIManagerRef m_RefreshManager;
     uint64_t m_RefreshToken = 0;
     bool m_ListExpanded = false;
+    bool m_Comparing = false;
+    std::string m_CompareNodeId;
+    std::vector<std::string> m_CompareTakes;
     bool m_Dirty = false;
     bool m_WorkflowReadable = true;
     bool m_ListDirty = true;
@@ -85,6 +92,7 @@ private:
     std::vector<ImageTask> m_Tasks;
     FlatMap<std::string, TaskStatus> m_TaskStatus;
     FlatMap<std::string, std::filesystem::path> m_RunImages;
+    bool m_RerunningSelection = false;
     size_t m_NextTask = 0;
     size_t m_Completed = 0;
     size_t m_Succeeded = 0;

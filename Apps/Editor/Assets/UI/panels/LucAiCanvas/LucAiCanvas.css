@@ -1,15 +1,14 @@
 .lucai-workspace {
-    --lucai-ink: #e4f2ef;
-    --lucai-muted: #9ab6b2;
-    --lucai-divider: #28403f;
-    --lucai-side: #142121;
-    --lucai-accent: var(--menu-icon-teal);
-    --lucai-highlight: #234743;
-    --lucai-background: #111a1b;
-    --lucai-field-background: #0e1819;
-    --lucai-preview-background: #10191a;
-    --lucai-accent-text: #102222;
-    --lucai-accent-hover: #94eeea;
+    --lucai-ink: var(--ui_color_text);
+    --lucai-muted: var(--ui_color_text_secondary);
+    --lucai-divider: var(--ui_color_border_subtle);
+    --lucai-side: var(--ui_color_bg_tabbar);
+    --lucai-accent: var(--ui_color_accent_blue_hover);
+    --lucai-highlight: var(--ui_color_bg_selected);
+    --lucai-background: var(--ui_color_bg_panel);
+    --lucai-preview-background: var(--ui_color_bg_input);
+    --lucai-accent-text: var(--ui_color_text_bright);
+    --lucai-accent-hover: var(--ui_color_accent_blue_hover);
     flex-grow: 1;
     min-height: 0;
     background-color: var(--lucai-background);
@@ -79,9 +78,9 @@
 
 .lucai-run {
     min-width: 70px;
-    background-color: var(--lucai-accent);
+    background-color: var(--ui_color_accent_blue);
     color: var(--lucai-accent-text);
-    border-color: var(--lucai-accent);
+    border-color: var(--ui_color_accent_blue);
 }
 
 .lucai-run:hover {
@@ -112,6 +111,8 @@
 .lucai-icon-play { background-image: url("editor:Icons/play-symbol.svg"); }
 .lucai-icon-stop { background-image: url("editor:Icons/stop-symbol.svg"); }
 .lucai-icon-folder { background-image: url("editor:Icons/folder.svg"); }
+.lucai-icon-rerun { background-image: url("editor:Icons/rewind.svg"); }
+.lucai-icon-compare { background-image: url("editor:Icons/GraphNodes/compare.svg"); }
 .lucai-icon-delete { background-image: url("editor:Icons/trash.svg"); }
 
 .lucai-body {
@@ -226,27 +227,8 @@
     padding: 9px;
 }
 
-.lucai-selection {
-    font-weight: bold;
-    font-size: 14px;
-    color: var(--lucai-ink);
-}
-
 .lucai-detail-group {
     gap: 4px;
-}
-
-.lucai-field-label {
-    color: var(--lucai-muted);
-    font-size: 12px;
-}
-
-.lucai-field {
-    background-color: var(--lucai-field-background);
-    border-width: 1px;
-    border-color: var(--lucai-divider);
-    border-radius: 4px;
-    min-height: 28px;
 }
 
 .lucai-prompt {
@@ -334,4 +316,41 @@
     background-position: center;
     background-repeat: no-repeat;
     pointer-events: none;
+}
+
+.lucai-compare {
+    background-color: var(--ui_color_bg_panel);
+}
+
+.lucai-compare-title {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    width: auto;
+}
+
+.lucai-compare-panes {
+    flex-direction: row;
+    flex-grow: 1;
+    min-height: 0;
+    gap: 8px;
+    padding: 8px;
+}
+
+.lucai-compare-pane {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 0;
+    gap: 6px;
+}
+
+.lucai-compare-image {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+    border-width: 1px;
+    border-color: var(--ui_color_border_subtle);
+    background-color: var(--ui_color_bg_input);
 }

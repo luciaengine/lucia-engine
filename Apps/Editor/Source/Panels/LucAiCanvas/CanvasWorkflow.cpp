@@ -17,10 +17,12 @@ struct Inputs
     const Graph::Node* Image = nullptr;
 };
 
-bool CollectInputs(const Graph::Model& graph, FlatMap<std::string, Inputs>& inputs)
+bool CollectInputs(const Graph::Model& graph, const std::string& selectedOutput, FlatMap<std::string, Inputs>& inputs)
 {
     for (const auto& link : graph.Links)
     {
+        if (!selectedOutput.empty() && link.TargetNodeId != selectedOutput)
+            continue;
         const auto* source = graph.FindNode(link.SourceNodeId);
         const auto* target = graph.FindNode(link.TargetNodeId);
         if (!source || !target || target->TypeId != kGenerate || source == target)
@@ -57,16 +59,49 @@ std::string ImageParameter(const Graph::Node& node)
     return {};
 }
 
-CanvasRun PlanRun(const Graph::Model& graph)
+std::vector<std::string> ImageTakes(const Graph::Node& node)
+{
+    std::vector<std::string> takes;
+    if (node.TypeId != kGenerate)
+        return takes;
+
+    if (const auto it = node.Parameters.find(kTakes); it != node.Parameters.end())
+    {
+        if (const auto* history = it->second.TryList())
+        {
+            for (const auto& take : *history)
+            {
+                if (const auto* file = take.TryString(); file && !file->empty())
+                    takes.push_back(*file);
+            }
+        }
+    }
+    const auto current = Parameter(node, kResult);
+    if (!current.empty())
+        takes.push_back(current);
+    return takes;
+}
+
+void RecordImageTake(Graph::Node& node, const std::string& file)
+{
+    const auto previous = Parameter(node, kResult);
+    if (file.empty() || file == previous)
+        return;
+    if (!previous.empty())
+        node.Parameters[kTakes].AsList().emplace_back(previous);
+    node.Parameters[kResult] = file;
+}
+
+CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
 {
     FlatMap<std::string, Inputs> inputs;
-    if (graph.KindId != kGraphKind || !CollectInputs(graph, inputs))
+    if (graph.KindId != kGraphKind || !CollectInputs(graph, selectedOutput, inputs))
         return {{}, "Check the prompt and reference connections. Each input accepts one wire."};
 
     std::vector<ImageTask> pending;
     for (const auto& node : graph.Nodes)
     {
-        if (node.TypeId != kGenerate)
+        if (node.TypeId != kGenerate || (!selectedOutput.empty() && node.Id != selectedOutput))
             continue;
 
         const auto& sources = inputs.GetOrInsert(node.Id);
@@ -75,13 +110,23 @@ CanvasRun PlanRun(const Graph::Model& graph)
         if (sources.Prompt)
             task.Prompt = Parameter(*sources.Prompt, kText);
         if (TrimWhitespaceView(task.Prompt).empty())
-            return {{}, "Connect a prompt with text to every Generate Image task."};
+            return {{}, selectedOutput.empty() ? "Connect a prompt with text to every Generate Image task." :
+                                                  "Connect a prompt with text to the selected image task."};
 
         task.AspectRatio = Parameter(node, kRatio);
         if (task.AspectRatio.empty())
             task.AspectRatio = kDefaultRatio;
         if (sources.Image && sources.Image->TypeId == kGenerate)
-            task.UpstreamImageId = sources.Image->Id;
+        {
+            if (selectedOutput.empty())
+                task.UpstreamImageId = sources.Image->Id;
+            else
+            {
+                task.Reference = PathFromUtf8(Parameter(*sources.Image, kResult));
+                if (task.Reference.empty())
+                    return {{}, "Run the upstream image task first, then rerun the selected output."};
+            }
+        }
         if (sources.Image && sources.Image->TypeId == kReference)
         {
             task.Reference = PathFromUtf8(Parameter(*sources.Image, kFile));
@@ -93,7 +138,8 @@ CanvasRun PlanRun(const Graph::Model& graph)
 
     CanvasRun run;
     if (pending.empty())
-        return {{}, "Add a Generate Image task to run the workflow."};
+        return {{}, selectedOutput.empty() ? "Add a Generate Image task to run the workflow." :
+                                             "Select a Generate Image task to rerun it."};
 
     while (!pending.empty())
     {
