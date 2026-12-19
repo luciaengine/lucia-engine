@@ -49215,6 +49215,22 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+// Every wavefront hit stage must accept the same material specialization.
+TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
+{
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
+                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+                             "path_trace_wf_delta"})
+    {
+        SCOPED_TRACE(name);
+        Rendering::ShaderPackage package{};
+        std::string error;
+        const auto path = std::string("Shaders/") + name + ".shaderpkg";
+        ASSERT_TRUE(Rendering::LoadShaderPkg(path, Rendering::ShaderSourceKind::SpirV, package, &error)) << error;
+        EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 0u; }));
+    }
+}
+
 // The guide depth starts at the eye, while a primary ray starts on the
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)

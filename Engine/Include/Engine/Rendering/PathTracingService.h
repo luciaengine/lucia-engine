@@ -246,6 +246,7 @@ class PathTracingService
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
     bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
     bool AllWavefrontPipelinesReady() const;
+    Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full) const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
     Rendering::GPUScene* m_GpuScene = nullptr;
@@ -371,6 +372,8 @@ class PathTracingService
     float m_EmissiveTotalWeight = 0.0f;
     uint64_t m_EmissiveHash = 0;
     std::vector<uint32_t> m_MaterialFlags;
+    FlatMap<uint32_t, Rendering::ComputePipelineId> m_StandardPipelines;
+    bool m_NeedsExtendedMaterials = false;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_ReportedGltfBindlessMissing = false;
     bool m_HasTransmissiveMaterials = false;

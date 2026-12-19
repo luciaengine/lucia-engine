@@ -298,6 +298,8 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer GE_
 
 const float kPi = 3.14159265359;
 const uint kNoAttrOffset = 0xFFFFFFFFu;
+// Full material support unless the uploaded flag table permits a smaller mask.
+layout(constant_id = 0) const uint kPtMaterialMask = 0xFFFFFFFFu;
 const uint kMatFlagTransmission = 1u << 0;
 const uint kMatFlagClearCoat    = 1u << 1;
 const uint kMatFlagCoatNormal   = 1u << 2;
@@ -1563,6 +1565,7 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     uint materialIndex = ge_ptInstances[instIdx].materialIndex;
     uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
     uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
+    matFlags &= kPtMaterialMask;
 
     bool gltfPhysical = (matFlags & kMatFlagGltfPhysical) != 0u;
     bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;

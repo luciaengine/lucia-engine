@@ -49,6 +49,7 @@ namespace
 {
 
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
+constexpr uint32_t kTransmissionFlag = 1u << 0;
 
 uint64_t FnvMix(uint64_t h, const void* ptr, size_t len)
 {
@@ -654,6 +655,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_EnvCdfPipeline = {};
     m_CacheDecayPipeline = {};
     m_WfRayGenPipeline = {};
+    m_StandardPipelines.Clear();
     m_WfDirectPipeline = {};
     m_WfOpaquePipeline = {};
     m_WfAnalyticPipeline = {};
@@ -949,7 +951,7 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
         if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Transmission) ||
             Rendering::HasKeyword(kw, Rendering::MaterialKeyword::TransmissionThick))
         {
-            flags |= (1u << 0);
+            flags |= kTransmissionFlag;
             m_HasTransmissiveMaterials = true;
         }
         if (Rendering::HasKeyword(kw, Rendering::MaterialKeyword::ClearCoat))
@@ -984,6 +986,9 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
             m_MaterialFlags.resize(slot + 1u, 0u);
         m_MaterialFlags[slot] = flags;
     });
+    // Test the exact table that the GPU reads, including materials behind the camera.
+    m_NeedsExtendedMaterials = std::ranges::any_of(
+        m_MaterialFlags, [](uint32_t flags) { return (flags & ~kTransmissionFlag) != 0u; });
 }
 
 void PathTracingService::LoadShaders()
@@ -1060,6 +1065,23 @@ void PathTracingService::LoadShaders()
                 m_WfGlossySet0Layout);
     loadCompute("Shaders/path_trace_wf_delta.shaderpkg", "PathTracing.WF.Delta", m_WfDeltaPipeline, m_WfDeltaMeta,
                 m_WfDeltaSet0Layout);
+    // Keep the full pipeline available for material edits. The specialization
+    // shares its shader and layouts, including every texture binding.
+    for (const auto full : {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline,
+                            m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline})
+    {
+        if (!full.IsValid())
+            continue;
+        const auto* desc = m_Device->LookupComputePipeline(full);
+        if (!desc)
+            continue;
+        auto standard = *desc;
+        standard.Specialization.emplace().AddConstant(0u, kTransmissionFlag);
+        standard.DebugName += ".Standard";
+        const auto id = m_Device->InternComputePipeline(standard);
+        if (id.IsValid())
+            m_StandardPipelines.InsertOrAssign(full.Value, id);
+    }
     loadCompute("Shaders/path_trace_wf_resolve.shaderpkg", "PathTracing.WF.Resolve", m_WfResolvePipeline,
                 m_WfResolveMeta, m_WfResolveSet0Layout);
     loadCompute("Shaders/pt_deform_positions.shaderpkg", "PathTracing.DeformPositions", m_DeformPipeline,
@@ -1612,7 +1634,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             // The opaque depth buffer can see through glass. Bound all transmissive
             // instances once per TLAS refresh, including those outside the current view.
             if (transmissionRadius < 0.0f || inst.materialIndex >= m_MaterialFlags.size() ||
-                (m_MaterialFlags[inst.materialIndex] & 1u) == 0u)
+                (m_MaterialFlags[inst.materialIndex] & kTransmissionFlag) == 0u)
                 return;
             const auto center = Rendering::SectorLocalPointRelativeTo(
                 inst.boundingCenter, inst.sectorPacked[0], inst.sectorPacked[1], Mathematics::Vector3Int{});
@@ -1838,6 +1860,16 @@ bool PathTracingService::CanDeclarePass() const
            m_PointSampler.IsValid();
 }
 
+Rendering::ComputePipelineId PathTracingService::MaterialPipeline(Rendering::ComputePipelineId full) const
+{
+    if (!m_NeedsExtendedMaterials)
+    {
+        if (const auto* standard = m_StandardPipelines.Find(full.Value))
+            return *standard;
+    }
+    return full;
+}
+
 bool PathTracingService::AllWavefrontPipelinesReady() const
 {
     return m_WfRayGenPipeline.IsValid() && m_WfRayGenMeta && m_WfPrepPipeline.IsValid() && m_WfPrepMeta &&
@@ -1889,7 +1921,7 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
               m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
-                m_Device->RequestComputePipeline(pid);
+                m_Device->RequestComputePipeline(MaterialPipeline(pid));
         }
     }
     if (!m_SkinnedGeometry && m_MeshRegistry != nullptr)
@@ -2933,6 +2965,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             rayGenLayout = &m_WfDirectSet0Layout;
             rayGenName = "PathTracing.WF.RayGen.Direct.S";
         }
+        rayGen = MaterialPipeline(rayGen);
+        const auto diffuse = MaterialPipeline(m_WfDiffusePipeline);
+        const auto glossy = MaterialPipeline(m_WfGlossyPipeline);
+        const auto delta = MaterialPipeline(m_WfDeltaPipeline);
         for (uint32_t s = 0u; s < spp; ++s)
         {
             // The final bounce can leave bank zero populated. Start each
@@ -2999,9 +3035,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     uint32_t QueueId;
                 };
                 const BounceStageDesc stages[3] = {
-                    {"PathTracing.WF.Diff", m_WfDiffusePipeline, m_WfDiffuseMeta.get(), &m_WfDiffuseSet0Layout, 0u},
-                    {"PathTracing.WF.Gloss", m_WfGlossyPipeline, m_WfGlossyMeta.get(), &m_WfGlossySet0Layout, 1u},
-                    {"PathTracing.WF.Delta", m_WfDeltaPipeline, m_WfDeltaMeta.get(), &m_WfDeltaSet0Layout, 2u},
+                    {"PathTracing.WF.Diff", diffuse, m_WfDiffuseMeta.get(), &m_WfDiffuseSet0Layout, 0u},
+                    {"PathTracing.WF.Gloss", glossy, m_WfGlossyMeta.get(), &m_WfGlossySet0Layout, 1u},
+                    {"PathTracing.WF.Delta", delta, m_WfDeltaMeta.get(), &m_WfDeltaSet0Layout, 2u},
                 };
                 const WfPushConstants bPush{s, b, readBank, writeBank};
                 for (const BounceStageDesc& st : stages)
