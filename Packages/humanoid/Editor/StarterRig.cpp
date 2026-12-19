@@ -306,12 +306,16 @@ private:
                     p = p + Vector3(-.011f * aim.x, -.006f * aim.y, -.002f * glm::dot(aim, aim));
             }
         }
-        if (m_Source && (name.ends_with(" nail") || name.ends_with(" hand") || name.find("finger ") != std::string::npos))
+        const bool bare = m_Source && name.ends_with(" foot") &&
+            m_Source->Model["asset"]["extras"].contains("bareFootExport");
+        if (m_Source && (bare || name.ends_with(" nail") || name.ends_with(" hand") ||
+            name.find("finger ") != std::string::npos || name.find("toe ") != std::string::npos))
         {
             const DigitDetail detail(m_Source->Model, name);
             for (auto& position : positions)
             {
-                const auto p = detail.Apply({position.x, position.y, position.z});
+                const glm::vec3 rest(position.x,position.y,position.z);
+                const auto p = bare ? detail.BareFoot(rest) : detail.Apply(rest);
                 position = Vector3(p.x, p.y, p.z);
             }
         }

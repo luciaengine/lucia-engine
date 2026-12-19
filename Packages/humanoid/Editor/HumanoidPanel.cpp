@@ -435,10 +435,12 @@ void HumanoidPanel::SaveDna()
     Status("Saved " + PathToUtf8(path.filename()) + (m_CanRefit ? " with refitted joints and expressions." : " with neutral face edits."));
 }
 
-CharacterDocument HumanoidPanel::BakeView() const
+CharacterDocument HumanoidPanel::BakeView(bool visibleOnly) const
 {
     auto source = m_Document;
     source.Model["asset"]["extras"]["gaze"] = {m_View.Gaze.x, m_View.Gaze.y};
+    if (visibleOnly && !m_View.Clothing)
+        source.Model["asset"]["extras"]["bareFootExport"] = true;
     return BakeStarter(source, m_Settings);
 }
 
@@ -519,7 +521,7 @@ void HumanoidPanel::AddOutput(UIElement& fields)
     };
     if (m_Starter)
         InspectorUI::AddActionButton(&exports, "humanoid-template", "Rigged visible outfit…", [this,save] {
-            auto visible = m_View.VisibleRig(BakeView());
+            auto visible = m_View.VisibleRig(BakeView(true));
             if (!visible.Binary.empty())
                 save(".glb", visible.Encode());
         });
@@ -555,7 +557,7 @@ void HumanoidPanel::AddOutput(UIElement& fields)
     InspectorUI::AddActionButton(&clips, "humanoid-template", "Export selected clips…", [this, save] {
         if (!std::ranges::any_of(m_Clips, [](bool value) { return value; }))
             return Status("Select at least one clip.");
-        auto doc = m_Starter ? m_View.VisibleRig(BakeView()) : m_Document;
+        auto doc = m_Starter ? m_View.VisibleRig(BakeView(true)) : m_Document;
         doc.Model.erase("animations");
         auto result = RigTools::AddClips(doc, m_Clips, m_Settings.Duration);
         if (result.Binary.empty())

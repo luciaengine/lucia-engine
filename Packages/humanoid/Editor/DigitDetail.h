@@ -14,7 +14,7 @@ struct DigitDetail
     glm::vec3 Shape{};
     glm::vec3 Motion{};
     bool Nail = false, Toe = false;
-    float Axis = 0.f, Tip = 0.f;
+    float Axis = 0.f, Tip = 0.f, FootLength = 0.f;
     bool Finger = false, Palm = false;
     using Profile = std::array<float,8>;
     Profile Values{};
@@ -57,6 +57,14 @@ struct DigitDetail
         const bool thumb = name.ends_with("thumb nail");
         Palm = name.ends_with(" hand");
         Finger = name.find("finger ") != std::string::npos;
+        if (Toe || name.ends_with(" foot"))
+        {
+            const auto part = name.starts_with("Left") ? "Left foot" : "Right foot";
+            for (const auto& mesh : model["meshes"])
+                if (mesh.contains("name") && mesh["name"] == part && mesh.contains("weights") &&
+                    !mesh["weights"].empty() && mesh["weights"][0].is_number())
+                    FootLength = .08f * mesh["weights"][0].get<float>();
+        }
         if (!Nail && !Finger && !Palm)
             return;
         Shape = Read(model);
@@ -77,6 +85,21 @@ struct DigitDetail
                     thumb ? glm::vec3(0,-.01f,.012f) : glm::vec3(0,0,Axis * .42f));
                 break;
             }
+    }
+
+    glm::vec3 BareFoot(glm::vec3 p) const
+    {
+        // Broaden the ball of the foot and taper the upper surface under the toes.
+        const float u = glm::clamp((p.z - .047f - .5f * FootLength) / (.154f + .5f * FootLength),0.f,1.f);
+        if (u > 0.f)
+        {
+            const float across = (std::abs(p.x) - .11f) / .101f;
+            const float span = std::sqrt(std::max(.01f,1.f - across*across));
+            const float ball = (.128f - .019f * across) / span;
+            p.z = .047f + .5f * FootLength + (ball + .5f * FootLength) * u;
+            p.y *= 1.f - .58f * glm::smoothstep(.15f,.9f,u/span);
+        }
+        return p;
     }
 
     glm::vec3 Apply(glm::vec3 p) const
@@ -109,6 +132,8 @@ struct DigitDetail
             }
             p += Motion;
         }
+        if (Toe)
+            p.z += FootLength;
         if (Finger)
         {
             const float joint = .807f + .022f * Values[1];

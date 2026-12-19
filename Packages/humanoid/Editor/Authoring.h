@@ -954,12 +954,8 @@ public:
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
-                if (Starter && !output && page == "Feet" && name.ends_with("foot"))
-                {
-                    const float taper = glm::smoothstep(.06f,.19f,p.z);
-                    p.z -= .04f * taper;
-                    p.y *= 1.f - .56f * taper;
-                }
+                if (Starter && (inspectFeet || !Clothing) && name.ends_with("foot"))
+                    p = detail.BareFoot(p);
                 if (Face && i == 0)
                     Head[v] = p;
                 if (Face)

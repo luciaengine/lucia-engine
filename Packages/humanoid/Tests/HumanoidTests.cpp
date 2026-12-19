@@ -969,3 +969,22 @@ TEST(Humanoid, ClearingSmoothingKeepsCorrectiveIndices)
     EXPECT_FLOAT_EQ(SculptPoint({},Strokes(doc)).x,.1f);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ToeAndPlateTrackFootLength)
+{
+    auto doc = MakeStarterRig();
+    auto& model = doc.Model;
+    const glm::vec3 p(.05f,.06f,.186f);
+    const auto rest = DigitDetail(model,"Left toe 1").Apply(p);
+    for (auto& mesh : model["meshes"])
+        if (mesh["name"] == "Left foot")
+            mesh["weights"][0] = 1.f;
+    const auto moved = DigitDetail(model,"Left toe 1").Apply(p);
+    const auto nail = DigitDetail(model,"Left toe 1 nail").Apply(p);
+    EXPECT_NEAR(moved.z-rest.z,.08f,.0001f);
+    EXPECT_NEAR(nail.z,moved.z,.0001f);
+    EXPECT_EQ(DigitDetail(model,"Right toe 1").Apply(p),rest);
+}
+}

@@ -53,7 +53,7 @@ private:
     void Status(const std::string& message);
     void AddPresets(UIElement& fields);
     void ApplyFace(const std::filesystem::path& path);
-    CharacterDocument BakeView() const;
+    CharacterDocument BakeView(bool visibleOnly = false) const;
     nlohmann::json m_RestRotations;
     int m_DigitIndex = 0;
     bool m_IncludePose = true;
