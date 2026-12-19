@@ -48173,6 +48173,23 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineTwoPassHzbCullsAndRecovers
     f.Down();
 }
 
+TEST(RenderPipelineDeclareTests, EnvironmentShadowTestPrecedesRadianceLookup)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto sample = core.find("bool SampleEnvMap(");
+    const auto nee = core.find("void EvalEnvNeeMis(");
+    ASSERT_NE(sample, std::string::npos);
+    ASSERT_NE(nee, std::string::npos);
+    const auto end = core.find("\n}", sample);
+    ASSERT_NE(end, std::string::npos);
+    EXPECT_GT(core.find("textureLod(uSkyIrradiance", sample), end);
+    const auto visibility = core.find("TraceShadowRay(", nee);
+    const auto radiance = core.find("textureLod(uSkyIrradiance, envDir", nee);
+    ASSERT_NE(radiance, std::string::npos);
+    EXPECT_LT(visibility, radiance);
+    EXPECT_LT(radiance, core.find("\n}", nee));
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSubsurface)
 {
     namespace fs = std::filesystem;

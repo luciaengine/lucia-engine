@@ -1118,10 +1118,20 @@ float EnvPdf(vec3 dir)
     return (pRow * pCol) * (2048.0 / (2.0 * kPi * kPi * sinT));
 }
 
-bool SampleEnvMap(inout uint rng, out vec3 outDir, out vec3 outRad, out float outPdf)
+// The marginal and conditional CDFs have power-of-two lengths. Resolve
+// one index bit per step. Equality stays on the first bin reaching u,
+// including when a run of empty bins shares the same cumulative weight.
+uint PtEnvBin(uint base, uint count, float u)
+{
+    uint bin = 0u;
+    for (uint stride = count >> 1u; stride > 0u; stride >>= 1u)
+        bin += u > ge_ptEnvCdf[base + bin + stride - 1u] ? stride : 0u;
+    return bin;
+}
+
+bool SampleEnvMap(inout uint rng, out vec3 outDir, out float outPdf)
 {
     outDir = vec3(0.0, 1.0, 0.0);
-    outRad = vec3(0.0);
     outPdf = 0.0;
     if ((uFlags.z & 2u) == 0u || uScalarParams.z <= 0.5)
         return false;
@@ -1132,43 +1142,21 @@ bool SampleEnvMap(inout uint rng, out vec3 outDir, out vec3 outRad, out float ou
     float uRow = Rand01(rng);
     float uCol = Rand01(rng);
 
-    uint rLo = 0u;
-    uint rHi = 31u;
-    while (rLo < rHi)
-    {
-        uint rMid = (rLo + rHi) >> 1u;
-        if (uRow <= ge_ptEnvCdf[rMid])
-            rHi = rMid;
-        else
-            rLo = rMid + 1u;
-    }
-    uint row = rLo;
+    uint row = PtEnvBin(0u, 32u, uRow);
     float prevRowCdf = (row == 0u) ? 0.0 : ge_ptEnvCdf[row - 1u];
     float pRow = max(0.0, ge_ptEnvCdf[row] - prevRowCdf);
     float rowFrac = clamp((uRow - prevRowCdf) / max(1e-6, pRow), 0.0, 1.0);
 
     uint rowBase = 32u + row * 64u;
-    uint cLo = 0u;
-    uint cHi = 63u;
-    while (cLo < cHi)
-    {
-        uint cMid = (cLo + cHi) >> 1u;
-        if (uCol <= ge_ptEnvCdf[rowBase + cMid])
-            cHi = cMid;
-        else
-            cLo = cMid + 1u;
-    }
-    uint col = cLo;
+    uint col = PtEnvBin(rowBase, 64u, uCol);
     float prevColCdf = (col == 0u) ? 0.0 : ge_ptEnvCdf[rowBase + col - 1u];
     float pCol = max(0.0, ge_ptEnvCdf[rowBase + col] - prevColCdf);
     float colFrac = clamp((uCol - prevColCdf) / max(1e-6, pCol), 0.0, 1.0);
 
     vec2 uv = vec2((float(col) + colFrac) / 64.0, (float(row) + rowFrac) / 32.0);
     outDir = EnvUvToDir(uv);
-    vec3 skySample = max(vec3(0.0), textureLod(uSkyIrradiance, outDir, 0.0).rgb);
     float sinT = max(1e-4, sin(clamp(uv.y, 0.0, 1.0) * kPi));
     outPdf = (pRow * pCol) * (2048.0 / (2.0 * kPi * kPi * sinT));
-    outRad = skySample * max(0.05, uScalarParams.x);
     return outPdf > 1e-6;
 }
 
@@ -1865,15 +1853,16 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
 void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
                    inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
-    vec3 envDir, envRad;
+    vec3 envDir;
     float pdfEnv;
-    if (!SampleEnvMap(seed, envDir, envRad, pdfEnv))
+    if (!SampleEnvMap(seed, envDir, pdfEnv))
         return;
     float nDotL = dot(hs.Surf.N, envDir);
     if (nDotL <= 0.0)
         return;
     if (TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, envDir, 10000.0))
         return;
+    vec3 envRad = max(vec3(0.0), textureLod(uSkyIrradiance, envDir, 0.0).rgb) * max(0.05, uScalarParams.x);
     float nDotH, vDotH;
     vec3 brdfDiff, brdfSpec;
     EvaluateBrdfSplit(hs.Surf, hs.V, envDir, brdfDiff, brdfSpec, nDotH, vDotH);
