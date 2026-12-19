@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace GameEngine::Editor::LucAi
 {
@@ -28,6 +29,13 @@ public:
     void Pause();
     void ShareGeneratedTake(const std::filesystem::path& path);
     void ShareReference(const std::filesystem::path& path);
+    struct ReferenceVersions
+    {
+        std::string Current;
+        std::vector<std::string> Versions;
+        bool operator==(const ReferenceVersions&) const = default;
+    };
+    const ReferenceVersions* GetReferenceVersions(const std::filesystem::path& path) const;
     std::string_view Status() const { return m_Status; }
 
     enum class OriginalAction { None, Share, Download };
@@ -49,6 +57,7 @@ private:
         std::optional<FileSystem::FileFacts> SourceFacts;
         std::string SourceVersion;
         std::string CachedVersion;
+        ReferenceVersions History;
         Clock::time_point CheckAfter{};
     };
     struct ReferenceResult
@@ -58,9 +67,15 @@ private:
         bool Refreshed = false;
         const char* Error = nullptr;
     };
+    struct SelectedReferenceVersion
+    {
+        std::string Version;
+        std::filesystem::path File;
+    };
     static ReferenceResult SyncReference(const SceneCollaborationSession::BoardConnection& connection,
                                          const std::filesystem::path& source, const std::filesystem::path& cache,
-                                         const std::filesystem::path& baseline, ReferenceState state,
+                                         const std::filesystem::path& baseline,
+                                         const std::vector<SelectedReferenceVersion>& chosenVersions, ReferenceState state,
                                          const std::atomic<bool>& cancel);
     void UpdateReferences(const std::filesystem::path& project,
                           const SceneCollaborationSession::BoardConnection& connection,

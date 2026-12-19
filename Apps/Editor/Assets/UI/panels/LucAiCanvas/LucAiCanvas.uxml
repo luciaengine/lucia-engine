@@ -128,6 +128,10 @@
                 <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
               </Button>
               <Label id="LucAiReferenceName" class="inspector-field-label" />
+              <UIElement id="LucAiReferenceVersionGroup" class="lucai-detail-group hidden">
+                <Label class="inspector-field-label" text="Reference version" />
+                <Dropdown id="LucAiReferenceVersion" tooltip="Choose the image used by this board for this reference" />
+              </UIElement>
             </UIElement>
             <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
               <Label class="inspector-field-label" text="Aspect ratio" />

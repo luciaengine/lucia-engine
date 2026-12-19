@@ -206,6 +206,27 @@ TEST(LucAiCanvasTests, OpensAndPlansWithAnImageReceivedFromTheRoom)
     EXPECT_EQ(ResolveCanvasReference(project.Path(), source), localFile);
 }
 
+TEST(LucAiCanvasTests, SelectedReferenceVersionIsSavedAndUsedForGeneration)
+{
+    auto graph = Workflow();
+    const std::string version(64, 'a');
+    const auto source = graph.FindNode("reference-input");
+    source->Parameters[kReferenceVersion] = version;
+    const auto pinned = SharedReferenceVersionPath("Assets/Reference.png", version);
+    ASSERT_FALSE(pinned.empty());
+    EXPECT_NE(pinned, SharedReferencePath("Assets/Reference.png"));
+    EXPECT_TRUE(SharedReferenceVersionPath("Assets/Reference.png", "../bad").empty());
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    const auto run = PlanRun(saved);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    EXPECT_EQ(run.Tasks.front().Reference, pinned);
+
+    saved.FindNode("reference-input")->Parameters.erase(kReferenceVersion);
+    EXPECT_EQ(PlanRun(saved).Tasks.front().Reference, "Assets/Reference.png");
+}
+
 TEST(LucAiCanvasTests, RerunsOnlyTheSelectionWithItsSavedUpstreamImage)
 {
     auto graph = Workflow();

@@ -23,6 +23,8 @@ std::string_view ImageMime(const std::filesystem::path& file);
 
 /// Project-relative cache path for a shared reference image under Assets.
 std::filesystem::path SharedReferencePath(const std::filesystem::path& relative);
+/// Project-relative cache path for an immutable reference version.
+std::filesystem::path SharedReferenceVersionPath(const std::filesystem::path& relative, std::string_view version);
 
 /// Resolve a reference image, preferring the latest cached room copy when available.
 std::filesystem::path ResolveCanvasReference(const std::filesystem::path& projectRoot,

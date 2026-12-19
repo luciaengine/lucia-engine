@@ -109,6 +109,16 @@ std::filesystem::path SharedReferencePath(const std::filesystem::path& relative)
     return std::filesystem::path("Assets/LucAI/SharedReferences") / name;
 }
 
+std::filesystem::path SharedReferenceVersionPath(const std::filesystem::path& relative, std::string_view version)
+{
+    if (version.size() != 64 || version.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        return {};
+    auto path = SharedReferencePath(relative);
+    if (!path.empty())
+        path.replace_filename(PathToUtf8(path.stem()) + "-" + std::string(version) + PathToUtf8(path.extension()));
+    return path;
+}
+
 std::filesystem::path ResolveCanvasReference(const std::filesystem::path& projectRoot,
                                            const std::filesystem::path& relative)
 {

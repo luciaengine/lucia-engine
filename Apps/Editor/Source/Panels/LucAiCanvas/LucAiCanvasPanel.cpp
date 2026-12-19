@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <utility>
 
 namespace GameEngine::Editor::LucAi
@@ -589,6 +590,8 @@ void LucAiCanvasPanel::BindLayout()
     }
     if (auto prompt = FindById<TextArea>("LucAiPrompt"_sid).Get())
         prompt->SetOnValueChanged([this](const std::string& value) { SetParameter(kText, value); });
+    if (auto* version = FindById<Dropdown>("LucAiReferenceVersion"_sid).Get())
+        version->SetOnValueChanged([this](const std::string& value) { SetParameter(kReferenceVersion, value); });
     if (auto ratio = FindById<Dropdown>("LucAiRatio"_sid).Get())
     {
         ratio->SetOptionsFromLabels(kRatios);
@@ -1232,7 +1235,7 @@ void LucAiCanvasPanel::RefreshList()
         {
             detail = Parameter(node, node.TypeId == kPrompt ? kText : kFile);
             const bool missingImage = node.TypeId == kReference && !detail.empty() &&
-                ExistingImage(m_ProjectRoot, PathFromUtf8(detail)).empty();
+                ExistingImage(m_ProjectRoot, PathFromUtf8(OutputParameter(node))).empty();
             label = detail.empty() || missingImage ? "Needs input" : "Ready";
         }
         const auto name = NodeName(node);
@@ -1490,6 +1493,34 @@ void LucAiCanvasPanel::RefreshSelection()
         const auto file = Parameter(*node, kFile);
         SetLabel(FindById<Label>("LucAiReferenceName"_sid).Get(), file.empty() ? "Choose an image under Assets." : file);
     }
+    const auto selectedVersion = reference ? Parameter(*node, kReferenceVersion) : std::string{};
+    const auto* versions = reference && m_Collaboration ?
+        m_Collaboration->GetReferenceVersions(PathFromUtf8(Parameter(*node, kFile))) : nullptr;
+    Show(FindById("LucAiReferenceVersionGroup"_sid),
+        !selectedVersion.empty() || (versions && versions->Versions.size() > 1));
+    auto* version = FindById<Dropdown>("LucAiReferenceVersion"_sid).Get();
+    m_ReferenceOptionsPending = reference && version && version->IsPopupOpen();
+    if (reference && version && !m_ReferenceOptionsPending)
+    {
+        std::vector<Dropdown::Option> options{{.value = "", .label = "Follow shared version"}};
+        if (versions)
+        {
+            for (const auto& item : versions->Versions)
+            {
+                auto label = "Version " + std::to_string(options.size());
+                if (item == versions->Current)
+                    label += " (Shared)";
+                options.push_back({.value = item, .label = std::move(label)});
+            }
+        }
+        auto selected = std::ranges::find(options, selectedVersion, &Dropdown::Option::value);
+        if (selected == options.end())
+        {
+            options.push_back({.value = selectedVersion, .label = "Saved version"});
+            selected = std::prev(options.end());
+        }
+        version->SetOptions(options, static_cast<int>(selected - options.begin()));
+    }
     if (generate && !video)
     {
         if (auto ratio = FindById<Dropdown>("LucAiRatio"_sid).Get())
@@ -1566,7 +1597,24 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
         if (Parameter(*node, key) == value)
             return;
         const auto apply = [this, node, key, &value] {
-            node->Parameters[key] = value;
+            if (key == kReferenceVersion)
+            {
+                const auto file = PathFromUtf8(Parameter(*node, kFile)).lexically_normal();
+                for (auto& reference : m_Graph.Nodes)
+                {
+                    if (reference.TypeId == kReference && PathFromUtf8(Parameter(reference, kFile)).lexically_normal() == file)
+                    {
+                        if (value.empty())
+                            reference.Parameters.erase(kReferenceVersion);
+                        else
+                            reference.Parameters[kReferenceVersion] = value;
+                    }
+                }
+            }
+            else
+                node->Parameters[key] = value;
+            if (key == kFile)
+                node->Parameters.erase(kReferenceVersion);
             OnGraphChanged();
             if (auto* canvas = m_Canvas.Get())
             {
@@ -1582,6 +1630,8 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
             const char* title = "Change aspect ratio";
             if (key == kFile)
                 title = "Choose reference image";
+            else if (key == kReferenceVersion)
+                title = "Choose reference version";
             else if (key == kVideoResolution)
                 title = "Change video resolution";
             else if (key == kVideoBackend)
@@ -1658,7 +1708,7 @@ void LucAiCanvasPanel::RefreshRunControls()
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
         "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiAddVideo"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
-        "LucAiVideoBackend"_sid, "LucAiLocalVideoResolution"_sid
+        "LucAiVideoBackend"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid
     };
     for (const auto id : editControls)
     {
@@ -1890,6 +1940,15 @@ void LucAiCanvasPanel::Update()
     {
         RefreshResults();
         m_SelectionDirty = true;
+    }
+    if (m_ReferenceOptionsPending)
+    {
+        const auto* version = FindById<Dropdown>("LucAiReferenceVersion"_sid).Get();
+        if (!version || !version->IsPopupOpen())
+        {
+            m_ReferenceOptionsPending = false;
+            m_SelectionDirty = true;
+        }
     }
     if (m_SelectionDirty)
         RefreshSelection();

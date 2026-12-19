@@ -313,6 +313,13 @@ void CanvasBoardCollaboration::ShareReference(const std::filesystem::path& path)
         m_LocalReferences.Insert(path.lexically_normal());
 }
 
+const CanvasBoardCollaboration::ReferenceVersions* CanvasBoardCollaboration::GetReferenceVersions(
+    const std::filesystem::path& path) const
+{
+    const auto* state = m_References.Find(path.lexically_normal());
+    return state ? &state->History : nullptr;
+}
+
 CanvasBoardCollaboration::OriginalAction CanvasBoardCollaboration::GetOriginalAction(
     const std::filesystem::path& project, const std::filesystem::path& path) const
 {
@@ -344,17 +351,24 @@ std::string CanvasBoardCollaboration::TakeMediaNotice()
 
 CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReference(
     const Connection& connection, const std::filesystem::path& source, const std::filesystem::path& cache,
-    const std::filesystem::path& baseline, ReferenceState state, const std::atomic<bool>& cancel)
+    const std::filesystem::path& baseline, const std::vector<SelectedReferenceVersion>& chosenVersions,
+    ReferenceState state, const std::atomic<bool>& cancel)
 {
     const auto name = PathToUtf8(cache.filename());
-    const auto probe = Post(connection, "boardAsset", {{"name", name}, {"offset", 0}, {"probe", true}}, cancel);
-    const auto response = Json::parse(probe.body, nullptr, false);
-    if (!probe.success || !response.is_object() || !response.contains("version"))
+    const auto probe = [&connection, &name, &cancel]() -> std::optional<ReferenceVersions> {
+        const auto result = Post(connection, "boardAsset", {{"name", name}, {"offset", 0}, {"probe", true}}, cancel);
+        const auto body = Json::parse(result.body, nullptr, false);
+        if (!result.success || !body.is_object() || !body.contains("versions"))
+            return std::nullopt;
+        return ReferenceVersions{body.at("version").get<std::string>(),
+                                 body.at("versions").get<std::vector<std::string>>()};
+    };
+    auto history = probe();
+    if (!history)
         return {};
-    auto roomVersion = response.at("version").get<std::string>();
     const auto facts = source.empty() ? std::nullopt : FileSystem::ReadFileFacts(source);
     const bool sourceChanged = facts && facts != state.SourceFacts;
-    const bool needSource = facts && (sourceChanged || roomVersion.empty());
+    const bool needSource = facts && (sourceChanged || history->Current.empty());
     ByteBuffer sourceBytes;
     std::string sourceVersion;
     std::string previousSourceVersion;
@@ -374,14 +388,19 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
 
     // Publish a changed source only when this project has a source version to compare.
     const bool edited = sourceChanged && !previousSourceVersion.empty() && sourceVersion != previousSourceVersion;
-    if (!sourceVersion.empty() && sourceVersion != roomVersion && (edited || roomVersion.empty()))
+    bool acceptedSource = needSource && sourceVersion == history->Current;
+    if (!sourceVersion.empty() && !acceptedSource && (edited || history->Current.empty()))
     {
         const std::string_view bytes(reinterpret_cast<const char*>(sourceBytes.Data()), sourceBytes.Size());
         const auto read = [bytes](size_t offset, size_t count) { return bytes.substr(offset, count); };
-        if (!UploadChunks(connection, {{"name", name}, {"version", sourceVersion}, {"expected", roomVersion}},
+        const auto expected = history->Current.empty() ? std::string{} : previousSourceVersion;
+        if (!UploadChunks(connection, {{"name", name}, {"version", sourceVersion}, {"expected", expected}},
                           bytes.size(), read, cancel))
             return {};
-        roomVersion = sourceVersion;
+        acceptedSource = true;
+        history = probe();
+        if (!history)
+            return {};
     }
     if (needSource)
     {
@@ -391,6 +410,7 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
 
     bool refreshed = false;
     std::error_code error;
+    const auto& roomVersion = history->Current;
     if (!roomVersion.empty() &&
         (roomVersion != state.CachedVersion || !std::filesystem::is_regular_file(cache, error)))
     {
@@ -405,7 +425,15 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
             return {};
         state.CachedVersion = roomVersion;
     }
-    if (needSource && sourceVersion == roomVersion && sourceVersion != previousSourceVersion &&
+    for (const auto& [version, destination] : chosenVersions)
+    {
+        if (!std::filesystem::is_regular_file(destination, error) &&
+            std::ranges::find(history->Versions, version) != history->Versions.end())
+            refreshed |= Download(connection, destination, name, kReferenceLimit, false, cancel, version).Downloaded;
+    }
+    refreshed |= state.History != *history;
+    state.History = std::move(*history);
+    if (acceptedSource && sourceVersion != previousSourceVersion &&
         !SaveMedia(baseline, sourceVersion, cancel))
         return {.Refreshed = refreshed, .Error = "Could not save this shared reference’s sync state."};
     return {std::move(state), true, refreshed};
@@ -459,11 +487,22 @@ void CanvasBoardCollaboration::UpdateReferences(const std::filesystem::path& pro
     }
     const auto source = m_LocalReferences.Contains(next) ? ResolveCanvasAsset(project, next) : std::filesystem::path{};
     const auto baseline = project / ".Editor/AIReferenceSync" / MediaVersion(connection.Endpoint) / cache.filename();
+    std::vector<SelectedReferenceVersion> choices;
+    for (const auto& node : current.Nodes)
+    {
+        if (node.TypeId != kReference || PathFromUtf8(Parameter(node, kFile)).lexically_normal() != next)
+            continue;
+        auto version = Parameter(node, kReferenceVersion);
+        const auto choice = SharedReferenceVersionPath(next, version);
+        if (auto file = ResolveCanvasAsset(project, choice); !file.empty())
+            choices.push_back({std::move(version), std::move(file)});
+    }
     m_ReferenceTransfer = std::move(next);
-    m_ReferenceJob = m_Channel.Submit([connection, source, cache, baseline, state, cancel = m_Cancel] {
+    m_ReferenceJob = m_Channel.Submit([connection, source, cache, baseline, state,
+                                     chosenVersions = std::move(choices), cancel = m_Cancel] {
         try
         {
-            return SyncReference(connection, source, cache, baseline, state, *cancel);
+            return SyncReference(connection, source, cache, baseline, chosenVersions, state, *cancel);
         }
         catch (const Json::exception&)
         {

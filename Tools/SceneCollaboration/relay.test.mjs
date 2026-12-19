@@ -216,7 +216,7 @@ test('reference images use the chunked room transfer independently of video orig
 
     assert.equal((await asset(peer)).code, 404);
     assert.equal((await asset(author, { expected: '', size: bytes.length, bytes: bytes.subarray(0, 6).toString('base64') })).code, 200);
-    assert.deepEqual((await asset(peer, { probe: true })).body, { version: '' });
+    assert.deepEqual((await asset(peer, { probe: true })).body, { version: '', versions: [] });
     assert.equal((await asset(author, {
       expected: '', offset: 6, size: bytes.length, bytes: bytes.subarray(6).toString('base64'),
     })).code, 200);
@@ -227,7 +227,7 @@ test('reference images use the chunked room transfer independently of video orig
   });
 });
 
-test('reference replacement keeps the old version readable until the last new chunk', async () => {
+test('reference history keeps completed and competing versions after a relay restart', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'lucia-ref-replace-'));
   const name = 'reference-' + 'b'.repeat(64) + '.png';
   const first = Buffer.from('initial file');
@@ -242,19 +242,30 @@ test('reference replacement keeps the old version readable until the last new ch
       const peer = (await send('scene/join', { name: 'Peer' })).body.session;
       const write = (version, offset, part, expected) =>
         asset(send, owner, { version, expected, offset, size: second.length, bytes: part.toString('base64') });
-      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: '' });
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: '', versions: [] });
       assert.equal((await write(previous, 0, first, '')).body.received, first.length);
       assert.equal((await write(updated, 0, second.subarray(0, 5), previous)).body.received, 5);
-      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: previous });
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: previous, versions: [previous] });
       assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
       assert.equal((await write(updated, 5, second.subarray(5), previous)).body.received, second.length);
-      assert.equal((await asset(send, peer, { version: previous })).code, 409);
+      assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
       assert.equal((await asset(send, peer, { version: updated })).body.bytes, second.toString('base64'));
-      assert.equal((await write(previous, 0, first, '')).code, 409);
+      const alternative = Buffer.from('offline edit');
+      const alternateVersion = digest(alternative);
+      const competing = await asset(send, peer, { version: alternateVersion, expected: previous,
+        size: alternative.length, bytes: alternative.toString('base64') });
+      assert.equal(competing.body.received, alternative.length);
+      assert.equal((await asset(send, owner, { version: alternateVersion })).body.bytes, alternative.toString('base64'));
+      assert.deepEqual((await asset(send, peer, { probe: true })).body,
+        { version: updated, versions: [previous, updated, alternateVersion] });
     });
     await useRelay({ directory }, async send => {
       const peer = (await send('scene/join', { name: 'Peer' })).body.session;
-      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: updated });
+      const history = (await asset(send, peer, { probe: true })).body;
+      assert.equal(history.version, updated);
+      assert.deepEqual(new Set(history.versions), new Set([previous, updated, digest(Buffer.from('offline edit'))]));
+      assert.equal((await asset(send, peer, { version: digest(Buffer.from('offline edit')) })).body.bytes,
+        Buffer.from('offline edit').toString('base64'));
     });
   } finally {
     await rm(directory, { recursive: true, force: true });

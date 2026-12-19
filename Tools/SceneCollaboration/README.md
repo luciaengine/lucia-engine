@@ -68,7 +68,11 @@ or while the editor is closed. Sync the source once with the current editor
 to record its version. The next time the author joins the same room, the
 editor publishes any replacement from that project. Local sync state lives
 under `.Editor/AIReferenceSync`.
-The room serves the current image until the replacement finishes uploading.
+The room keeps the earlier versions. If two edits start from the same
+reference, the first complete edit becomes the shared version. The other
+edit is saved as an alternative. Choose a version in the Reference Image
+Inspector to pin it on the board. Choose **Follow shared version** to use
+the room's current image again. Version selection supports undo and redo.
 Editors cache the shared version under `Assets/LucAI/SharedReferences` and
 use it for previews and generation. This leaves their project originals intact.
 Each reference can be up to 32 MiB and 8192 pixels on either side.

@@ -145,6 +145,7 @@ private:
     bool m_ListDirty = true;
     bool m_ResultsDirty = true;
     bool m_SelectionDirty = true;
+    bool m_ReferenceOptionsPending = false;
     std::string m_Status;
     std::filesystem::path m_PreviewPath;
 

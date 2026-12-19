@@ -1,5 +1,7 @@
 #include "CanvasWorkflow.h"
 
+#include "CanvasImageGenerator.h"
+
 #include "Types/FlatMap.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
@@ -140,7 +142,11 @@ float TextAreaHeight(const Graph::Node& node)
 std::string OutputParameter(const Graph::Node& node)
 {
     if (node.TypeId == kReference)
-        return Parameter(node, kFile);
+    {
+        const auto file = Parameter(node, kFile);
+        const auto version = Parameter(node, kReferenceVersion);
+        return version.empty() ? file : PathToUtf8(SharedReferenceVersionPath(PathFromUtf8(file), version));
+    }
     if (IsGenerator(node))
     {
         const auto active = Parameter(node, kActiveTake);
@@ -232,7 +238,7 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
         }
         if (sources.Image && sources.Image->TypeId == kReference)
         {
-            task.Reference = PathFromUtf8(Parameter(*sources.Image, kFile));
+            task.Reference = PathFromUtf8(OutputParameter(*sources.Image));
             if (task.Reference.empty())
                 return {{}, "Choose a project image for each connected Reference Image task."};
         }

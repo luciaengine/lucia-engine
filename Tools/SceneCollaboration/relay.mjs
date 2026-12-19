@@ -161,30 +161,102 @@ function openBoardMedia(room, directory, roomName, create = false) {
   if (!create && !statSync(folder, { throwIfNoEntry: false })) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const files = readdirSync(folder);
-  room.media = { folder, transient: !directory, references: new Map(), referenceUploads: new Map(),
+  room.media = { folder, transient: !directory, references: new Map(),
     originals: new Set(files.filter(name => name.startsWith(originalPrefix) &&
       mediaNamePattern.test(name.slice(originalPrefix.length))).map(name => name.slice(originalPrefix.length))),
     bytes: files.reduce((total, name) => total + fileSize(resolve(folder, name)), 0) };
   return room.media;
 }
 
-function referenceVersion(media, file, size) {
-  if (size === 0) return '';
-  if (!media.references.has(file)) {
-    media.references.set(file, createHash('sha256').update(readFileSync(file)).digest('hex'));
+function openReferenceHistory(media, file) {
+  if (media.references.has(file)) return media.references.get(file);
+  const files = new Map();
+  const legacySize = fileSize(file);
+  let current = '';
+  if (legacySize > 0 && legacySize <= referenceLimit) {
+    current = createHash('sha256').update(readFileSync(file)).digest('hex');
+    files.set(current, file);
   }
-  return media.references.get(file);
+  const prefix = file.slice(media.folder.length + 1) + '.';
+  const archived = readdirSync(media.folder).filter(name =>
+    name.startsWith(prefix) && referenceVersionPattern.test(name.slice(prefix.length)));
+  archived.sort((left, right) => statSync(resolve(media.folder, left)).mtimeMs -
+    statSync(resolve(media.folder, right)).mtimeMs || left.localeCompare(right));
+  for (const name of archived) files.set(name.slice(prefix.length), resolve(media.folder, name));
+  const pointer = file + '.current';
+  if (fileSize(pointer) === 64) {
+    const saved = readFileSync(pointer, 'ascii');
+    if (files.has(saved)) current = saved;
+  }
+  const history = { files, current, pointer };
+  media.references.set(file, history);
+  return history;
 }
 
-function prepareReferenceUpload(media, data, file, partial) {
-  const started = media.referenceUploads.get(file);
-  if (started?.version === data.version && started.size === data.size) return true;
-  if (data.offset !== 0) return false;
-  const previous = fileSize(partial);
-  rmSync(partial, { force: true });
-  media.bytes -= previous;
-  media.referenceUploads.set(file, { version: data.version, size: data.size });
-  return true;
+function readBoardAsset(file, completed, offset, limit) {
+  if (completed === 0 || completed > limit) throw new RequestError(404, 'Take media is not available');
+  requireValid(offset < completed, 'Invalid read offset');
+  const bytes = Buffer.alloc(Math.min(mediaChunk, completed - offset));
+  const fd = openSync(file, 'r');
+  try {
+    if (readSync(fd, bytes, 0, bytes.length, offset) !== bytes.length) throw new Error('Incomplete take read');
+  } finally {
+    closeSync(fd);
+  }
+  return { size: completed, bytes: bytes.toString('base64') };
+}
+
+function appendBoardAsset(media, data, partial, limit, video = false) {
+  const bytes = Buffer.from(data.bytes, 'base64');
+  requireValid(bytes.length > 0 && bytes.length <= mediaChunk && data.offset + bytes.length <= data.size &&
+    bytes.toString('base64') === data.bytes, 'Invalid take chunk');
+  const received = fileSize(partial);
+  if (data.offset !== received) return received;
+  if (received === 0 && video) {
+    requireValid(bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp', 'Expected MP4 video');
+  }
+  if (received + bytes.length > limit || media.bytes + bytes.length > mediaQuota) {
+    throw new RequestError(507, 'AI Board media storage is full');
+  }
+  appendFileSync(partial, bytes, { mode: 0o600, flush: true });
+  media.bytes += bytes.length;
+  return received + bytes.length;
+}
+
+function exchangeReference(media, data, file, upload) {
+  const history = openReferenceHistory(media, file);
+  if (data.probe === true && !upload) {
+    return { version: history.current, versions: [...history.files.keys()] };
+  }
+  requireValid(typeof data.version === 'string' && referenceVersionPattern.test(data.version),
+    'Invalid reference version');
+  let saved = history.files.get(data.version);
+  if (!upload) return readBoardAsset(saved, saved ? fileSize(saved) : 0, data.offset, referenceLimit);
+  requireValid(data.expected === '' ||
+    (typeof data.expected === 'string' && referenceVersionPattern.test(data.expected)), 'Invalid reference base version');
+  let total = data.size;
+  if (saved) {
+    if (fileSize(saved) !== total) throw new RequestError(409, 'Reference version already exists');
+  } else {
+    saved = file + '.' + data.version;
+    const partial = saved + '.part';
+    total = appendBoardAsset(media, data, partial, referenceLimit);
+    if (total !== data.size) return { received: total };
+    if (createHash('sha256').update(readFileSync(partial)).digest('hex') !== data.version) {
+      rmSync(partial, { force: true });
+      media.bytes -= total;
+      throw new RequestError(400, 'Reference data does not match its version');
+    }
+    renameSync(partial, saved);
+    history.files.set(data.version, saved);
+  }
+  // An edit based on an older image remains available as an alternative.
+  if (history.current === data.expected && history.current !== data.version) {
+    writeFileSync(history.pointer + '.tmp', data.version, { mode: 0o600, flush: true });
+    renameSync(history.pointer + '.tmp', history.pointer);
+    history.current = data.version;
+  }
+  return { received: total };
 }
 
 function exchangeBoardAsset(room, data, directory, roomName) {
@@ -196,70 +268,27 @@ function exchangeBoardAsset(room, data, directory, roomName) {
   const reference = data.name.startsWith('reference-');
   const limit = reference ? referenceLimit : video && !original ? videoPreviewLimit : mediaLimit;
   const upload = data.bytes !== undefined;
+  if (upload) {
+    if (data.size > limit) throw new RequestError(413, 'AI Board asset exceeds its size limit');
+    requireValid(Number.isSafeInteger(data.size) && data.size > 0 && data.size <= limit &&
+      typeof data.bytes === 'string' && data.bytes.length <= 4 * Math.ceil(mediaChunk / 3), 'Invalid take size');
+  }
   const media = openBoardMedia(room, directory, roomName, upload);
-  if (!media && reference && data.probe === true && !upload) return { version: '' };
+  if (!media && reference && data.probe === true && !upload) return { version: '', versions: [] };
   if (!media) throw new RequestError(404, 'Take media is not available');
   const file = resolve(media.folder, original ? originalPrefix + data.name : data.name);
+  if (reference) return exchangeReference(media, data, file, upload);
+
   const completed = fileSize(file);
-  if (completed > limit) throw new RequestError(413, 'AI Board asset exceeds its size limit');
-  const current = reference ? referenceVersion(media, file, completed) : '';
-  if (reference) {
-    if (data.probe === true && !upload) return { version: current };
-    requireValid(typeof data.version === 'string' && referenceVersionPattern.test(data.version),
-      'Invalid reference version');
-    if (!upload && data.version !== current) throw new RequestError(409, 'Reference image changed');
-  }
-  if (!upload) {
-    if (completed === 0 || completed > limit) throw new RequestError(404, 'Take media is not available');
-    requireValid(data.offset < completed, 'Invalid read offset');
-    const bytes = Buffer.alloc(Math.min(mediaChunk, completed - data.offset));
-    const fd = openSync(file, 'r');
-    try {
-      if (readSync(fd, bytes, 0, bytes.length, data.offset) !== bytes.length) throw new Error('Incomplete take read');
-    } finally {
-      closeSync(fd);
-    }
-    return { size: completed, bytes: bytes.toString('base64') };
-  }
-  if (data.size > limit) throw new RequestError(413, 'AI Board asset exceeds its size limit');
-  requireValid(Number.isSafeInteger(data.size) && data.size > 0 && data.size <= limit &&
-    typeof data.bytes === 'string' && data.bytes.length <= 4 * Math.ceil(mediaChunk / 3), 'Invalid take size');
-  if (reference && current !== data.version && current !== data.expected) {
-    throw new RequestError(409, 'Reference image changed');
-  }
-  if (completed && (!reference || current === data.version)) {
+  if (!upload) return readBoardAsset(file, completed, data.offset, limit);
+  if (completed) {
     if (completed !== data.size) throw new RequestError(409, 'Take filename already exists');
     return { received: completed };
   }
-  const bytes = Buffer.from(data.bytes, 'base64');
-  requireValid(bytes.length > 0 && bytes.length <= mediaChunk && data.offset + bytes.length <= data.size &&
-    bytes.toString('base64') === data.bytes, 'Invalid take chunk');
   const partial = file + '.part';
-  if (reference && !prepareReferenceUpload(media, data, file, partial)) return { received: 0 };
-  const received = fileSize(partial);
-  if (data.offset !== received) return { received };
-  if (received === 0 && video) {
-    requireValid(bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp', 'Expected MP4 video');
-  }
-  if (received + bytes.length > limit || media.bytes + bytes.length > mediaQuota) {
-    throw new RequestError(507, 'AI Board media storage is full');
-  }
-  appendFileSync(partial, bytes, { mode: 0o600, flush: true });
-  media.bytes += bytes.length;
-  const total = received + bytes.length;
+  const total = appendBoardAsset(media, data, partial, limit, video);
   if (total === data.size) {
-    if (reference && createHash('sha256').update(readFileSync(partial)).digest('hex') !== data.version) {
-      rmSync(partial, { force: true });
-      media.bytes -= total;
-      media.referenceUploads.delete(file);
-      throw new RequestError(400, 'Reference data does not match its version');
-    }
     renameSync(partial, file);
-    media.bytes -= completed;
-    if (reference) {
-      media.references.set(file, data.version);
-      media.referenceUploads.delete(file);
-    }
     if (original) media.originals.add(data.name);
   }
   return { received: total };

@@ -24,6 +24,7 @@ inline constexpr float kDefaultTextHeight = 88.0f;
 inline constexpr float kMinTextHeight = 48.0f;
 inline constexpr float kMaxTextHeight = 4096.0f;
 inline constexpr char kFile[] = "file";
+inline constexpr char kReferenceVersion[] = "referenceVersion";
 inline constexpr char kRatio[] = "ratio";
 inline constexpr char kResult[] = "result";
 inline constexpr char kActiveTake[] = "activeTake";
