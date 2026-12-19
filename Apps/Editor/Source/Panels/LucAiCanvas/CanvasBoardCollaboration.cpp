@@ -147,6 +147,16 @@ std::string MediaVersion(std::string_view bytes)
     return version;
 }
 
+std::string ReadReferenceBaseline(const std::filesystem::path& file)
+{
+    constexpr size_t digestLength = 64;
+    ByteBuffer bytes;
+    if (!ReadFileBytesShared(file, bytes, digestLength) || bytes.Size() != digestLength)
+        return {};
+    const std::string version(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+    return version.find_first_not_of("0123456789abcdef") == std::string::npos ? version : std::string{};
+}
+
 bool ValidReferenceImage(const std::filesystem::path& file, std::span<const uint8_t> data)
 {
     const auto mime = ImageMime(file);
@@ -334,7 +344,7 @@ std::string CanvasBoardCollaboration::TakeMediaNotice()
 
 CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReference(
     const Connection& connection, const std::filesystem::path& source, const std::filesystem::path& cache,
-    ReferenceState state, const std::atomic<bool>& cancel)
+    const std::filesystem::path& baseline, ReferenceState state, const std::atomic<bool>& cancel)
 {
     const auto name = PathToUtf8(cache.filename());
     const auto probe = Post(connection, "boardAsset", {{"name", name}, {"offset", 0}, {"probe", true}}, cancel);
@@ -347,6 +357,7 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
     const bool needSource = facts && (sourceChanged || roomVersion.empty());
     ByteBuffer sourceBytes;
     std::string sourceVersion;
+    std::string previousSourceVersion;
     if (needSource)
     {
         if (facts->Size > static_cast<int64_t>(kReferenceLimit))
@@ -358,10 +369,11 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
         if (!ValidReferenceImage(cache, data))
             return {.Error = "A reference image could not be shared. Check its format and dimensions."};
         sourceVersion = MediaVersion({reinterpret_cast<const char*>(sourceBytes.Data()), sourceBytes.Size()});
+        previousSourceVersion = state.SourceFacts ? state.SourceVersion : ReadReferenceBaseline(baseline);
     }
 
-    // Joining with a different project copy does not publish an edit to the room.
-    const bool edited = sourceChanged && state.SourceFacts && sourceVersion != state.SourceVersion;
+    // Publish a changed source only when this project has a source version to compare.
+    const bool edited = sourceChanged && !previousSourceVersion.empty() && sourceVersion != previousSourceVersion;
     if (!sourceVersion.empty() && sourceVersion != roomVersion && (edited || roomVersion.empty()))
     {
         const std::string_view bytes(reinterpret_cast<const char*>(sourceBytes.Data()), sourceBytes.Size());
@@ -391,8 +403,11 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
             refreshed = Download(connection, cache, name, kReferenceLimit, false, cancel, roomVersion).Downloaded;
         if (!refreshed)
             return {};
-        state.CachedVersion = std::move(roomVersion);
+        state.CachedVersion = roomVersion;
     }
+    if (needSource && sourceVersion == roomVersion && sourceVersion != previousSourceVersion &&
+        !SaveMedia(baseline, sourceVersion, cancel))
+        return {.Refreshed = refreshed, .Error = "Could not save this shared reference’s sync state."};
     return {std::move(state), true, refreshed};
 }
 
@@ -443,11 +458,12 @@ void CanvasBoardCollaboration::UpdateReferences(const std::filesystem::path& pro
         return;
     }
     const auto source = m_LocalReferences.Contains(next) ? ResolveCanvasAsset(project, next) : std::filesystem::path{};
+    const auto baseline = project / ".Editor/AIReferenceSync" / MediaVersion(connection.Endpoint) / cache.filename();
     m_ReferenceTransfer = std::move(next);
-    m_ReferenceJob = m_Channel.Submit([connection, source, cache, state, cancel = m_Cancel] {
+    m_ReferenceJob = m_Channel.Submit([connection, source, cache, baseline, state, cancel = m_Cancel] {
         try
         {
-            return SyncReference(connection, source, cache, state, *cancel);
+            return SyncReference(connection, source, cache, baseline, state, *cancel);
         }
         catch (const Json::exception&)
         {

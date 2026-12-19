@@ -63,7 +63,11 @@ to play its full-resolution copy. Receiving editors do not need the generator
 or its plugins.
 
 PNG, JPEG, and WebP files on **Reference Image** nodes sync automatically.
-The author can replace an image at the same project path during a session.
+The author can replace an image at the same project path during a session
+or while the editor is closed. Sync the source once with the current editor
+to record its version. The next time the author joins the same room, the
+editor publishes any replacement from that project. Local sync state lives
+under `.Editor/AIReferenceSync`.
 The room serves the current image until the replacement finishes uploading.
 Editors cache the shared version under `Assets/LucAI/SharedReferences` and
 use it for previews and generation. This leaves their project originals intact.

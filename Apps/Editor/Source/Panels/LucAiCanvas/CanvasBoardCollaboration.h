@@ -60,7 +60,8 @@ private:
     };
     static ReferenceResult SyncReference(const SceneCollaborationSession::BoardConnection& connection,
                                          const std::filesystem::path& source, const std::filesystem::path& cache,
-                                         ReferenceState state, const std::atomic<bool>& cancel);
+                                         const std::filesystem::path& baseline, ReferenceState state,
+                                         const std::atomic<bool>& cancel);
     void UpdateReferences(const std::filesystem::path& project,
                           const SceneCollaborationSession::BoardConnection& connection,
                           const Graph::Model& current, const MediaReady& mediaReady, Clock::time_point now);
