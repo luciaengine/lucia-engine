@@ -1555,6 +1555,7 @@ void GraphPanel::RebuildPalette()
 
         auto testBtn = std::make_unique<Button>();
         testBtn->SetText(sample.Label);
+        testBtn->SetTooltip(sample.Label);
         testBtn->AddClass("node-graph-palette-node-button");
         // The row belongs to the kind that offered it, which is the one already
         // open, so loading it needs no kind forced.
@@ -1585,6 +1586,7 @@ void GraphPanel::RebuildPalette()
             item->AddClass("button");
             item->RequestSubtreeStyleAssetPath("UI/controls/Button.css", "editor");
             item->AddClass("node-graph-palette-node-button");
+            item->SetTooltip(meta.DisplayName);
             if (m_ColorPaletteNodes)
             {
                 const uint32_t nodeColor = NodeColorSettings::GetNodeColorArgb(kind, meta.TypeId);
