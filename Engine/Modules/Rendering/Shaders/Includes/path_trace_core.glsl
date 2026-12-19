@@ -1962,9 +1962,9 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
 
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
-        // Pair opposite halves of the emitter CDF on the first sharp reflection.
+        // Pair opposite halves of the emitter CDF after a sharp reflection or glass exit.
         // Average the same MIS estimator without shifting later random draws.
-        bool pair = bounce == 1u && sampleTookPrimarySpec && prevRoughness < 0.06 &&
+        bool pair = (bounce == 1u || bounce == 2u) && sampleTookPrimarySpec && prevRoughness < 0.06 &&
                     uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
         float pick = Rand01(seed);
         vec2 uv = vec2(Rand01(seed), Rand01(seed));
@@ -2813,14 +2813,15 @@ bool PtUseLightReservoirs()
 // The history stores lighting divided by the surface tint. Allow small texture
 // differences on rough dielectrics and apply the current primary tint at resolve.
 // Keep primary visibility current. Only defer secondary work on mature matte
-// surfaces. Rotate 8x4 workgroups across eight phases for coherent tracing.
+// surfaces. Refresh rough surfaces in coherent 8x4 groups while the camera moves.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
+    uint phaseMask = roughness >= 0.8 ? 31u : 7u;
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & 7u) == ((uTraceCfg.z * 5u) & 7u))
+        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & phaseMask) == ((uTraceCfg.z * 5u) & phaseMask))
         return false;
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
     vec2 prevUv;
@@ -2842,9 +2843,10 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
-    // Force a refresh within eight frames, even if motion tracks the rotating pattern.
+    // A reprojected pixel can miss the scheduled refresh. Limit its age
+    // independently and keep the original limit on less diffuse surfaces.
     return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
-           ge_ptPrevReservoirs[q].Meta.z < 7.0;
+           ge_ptPrevReservoirs[q].Meta.z < (roughness >= 0.8 ? 47.0 : 7.0);
 }
 
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
@@ -2941,7 +2943,7 @@ void PtAccumulateMotionLobe(
     vec3 histRgb,
     float histCount,
     vec2 histMom,
-    bool stableMatte,
+    bool stableHistory,
     float maxHist,
     bool isSpec,
     bool stableMirror,
@@ -2953,7 +2955,7 @@ void PtAccumulateMotionLobe(
     out float outM2,
     out float outGrad)
 {
-    if (stableMatte)
+    if (stableHistory)
     {
         // Limit the influence of resampled history without treating a noisy
         // individual path as a change in illumination.

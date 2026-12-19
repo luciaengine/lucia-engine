@@ -542,11 +542,13 @@ void main()
 
         // Preserve the sampled specular lobe. Refresh at least a quarter of
         // diffuse paths during motion and all paths while converging.
-        if (needNextBounce && !sampleTookPrimarySpec && useRadianceCache && spp == 1u &&
+        if (needNextBounce && useRadianceCache && spp == 1u &&
             uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
         {
             vec3 indirect;
-            if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
+            if (sampleTookPrimarySpec)
+                stateFlags |= kWfStateMatteReceiver;
+            else if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtReadSurface(primaryHs, indirect))
             {
                 sampleDiff += indirect;

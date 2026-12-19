@@ -778,11 +778,14 @@ void main()
                 }
                 cbHadHistory = (totalDiffW > 1e-4);
 
+                // On rough dielectrics the broad reflected lobe moves with the
+                // receiver. Keep its validated mean across sparse refreshes.
+                bool stableRough = stableMatte && histSpecCount >= 8.0 && gSpecRough >= 0.85;
                 bool hasBoxStats = false;
                 float boxMeanDLum = 0.0;
                 float boxMeanSLum = 0.0;
                 // Deferred matte pixels have no fresh center sample for the clamp.
-                if ((uFlags.w & 3u) != 0u && (traceThisPixel || (uFlags.z & 16u) != 0u))
+                if (!stableRough && (uFlags.w & 3u) != 0u && (traceThisPixel || (uFlags.z & 16u) != 0u))
                 {
                     // A single Fresnel sample may switch paths. A fully supported
                     // transmission should retain its mean across such a switch.
@@ -811,7 +814,13 @@ void main()
 
                     if (totalSpecW > 1e-4)
                     {
-                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom, false,
+                        bool matchedGlass = transmission && totalSpecW >= 0.94 && histSpecCount >= 4.0 &&
+                                            receiver < kGlassMotionHit && viewAngleDelta < 0.006;
+                        // Hold the average only inside a supported transmission.
+                        // A new receiver or large angular change needs fresh paths.
+                        if (matchedGlass || stableRough)
+                            histSpecCount = min(histSpecCount, 31.0);
+                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom, matchedGlass || stableRough,
                                                maxSpecHist, true, stableSpecular, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
@@ -828,7 +837,7 @@ void main()
                     if (totalSpecW > 1e-4)
                     {
                         outSpecMean = histSpecRgb;
-                        outSpecCount = min(max(1.0, histSpecCount), maxSpecHist);
+                        outSpecCount = min(max(1.0, histSpecCount), stableRough ? 32.0 : maxSpecHist);
                         outSpecM1 = histSpecMom.x;
                         outSpecM2 = histSpecMom.y;
                     }
@@ -837,11 +846,33 @@ void main()
         }
     }
 
+    // Keep an independent snapshot of converged diffuse light. Only a
+    // stationary view can publish it. Never feed moving estimates back in.
+    if (sameResStatic && history && outDiffCount >= 32.0 && outDiffGrad >= 0.0 &&
+        (stateFlags & kWfStateSurfaceUpdate) != 0u && (uTraceCfg.z & 7u) == 0u)
+    {
+        uint key = PtSurfaceKey(gHitPos, gNormal);
+        for (uint probe = 0u; probe < 2u; ++probe)
+        {
+            uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
+            if (ge_ptRadCache[slot].GuideBins[6] != key)
+                continue;
+            // Keep the fixed-point RGB sums in range on large close-ups.
+            if (atomicAdd(ge_ptRadCache[slot].GuideBins[10], 1u) >= 4096u)
+                break;
+            uvec3 q = uvec3(clamp(outDiffMean, vec3(0.0), vec3(min(uScalarParams.y, 1023.0))) * 1024.0 + 0.5);
+            atomicAdd(ge_ptRadCache[slot].GuideBins[7], q.x);
+            atomicAdd(ge_ptRadCache[slot].GuideBins[8], q.y);
+            atomicAdd(ge_ptRadCache[slot].GuideBins[9], q.z);
+            break;
+        }
+    }
+
     // A disocclusion loses screen history, but the same matte receiver may
     // have been lit in another view. Seed only diffuse, keeping the current
     // visibility sample and leaving glass, glossy paths and edges independent.
     if (history && uFlags.w == 1u && outDiffCount == 1.0 && (uFlags.z & 20u) == 4u &&
-        (stateFlags & (kWfStateSurfaceReuse | kWfStateSurfaceUpdate)) != 0u)
+        (stateFlags & (kWfStateSurfaceReuse | kWfStateSurfaceUpdate | kWfStateMatteReceiver)) != 0u)
     {
         uint key = PtSurfaceKey(gHitPos, gNormal);
         for (uint probe = 0u; probe < 2u; ++probe)
@@ -853,11 +884,18 @@ void main()
                                                ge_ptRadCache[slot].GuideBins[4],
                                                ge_ptRadCache[slot].GuideBins[5]));
             vec3 prior = direct + ge_ptRadCache[slot].MeanAndShortR.rgb;
+            bool settled = ge_ptRadCache[slot].GuideBins[14] == key;
+            if (settled)
+                prior = uintBitsToFloat(uvec3(ge_ptRadCache[slot].GuideBins[11],
+                                               ge_ptRadCache[slot].GuideBins[12],
+                                               ge_ptRadCache[slot].GuideBins[13]));
             float priorLum = Luminance(prior);
-            outDiffMean = mix(prior, frameDiff, 0.125);
-            outDiffM1 = mix(priorLum, curDiffLum, 0.125);
-            outDiffM2 = mix(priorLum * priorLum, curDiffLum * curDiffLum, 0.125);
-            outDiffCount = 8.0;
+            // Leave room for fresh paths before declaring a pixel converged.
+            outDiffCount = 16.0;
+            float alpha = 1.0 / outDiffCount;
+            outDiffMean = mix(prior, frameDiff, alpha);
+            outDiffM1 = mix(priorLum, curDiffLum, alpha);
+            outDiffM2 = mix(priorLum * priorLum, curDiffLum * curDiffLum, alpha);
             break;
         }
     }

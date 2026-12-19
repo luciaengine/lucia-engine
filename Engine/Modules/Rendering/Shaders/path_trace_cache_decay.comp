@@ -70,7 +70,8 @@ void main()
     // estimates through a camera turn. Lighting edits reset the table above.
     // Photon flux (even tags) and directional guides still age out quickly.
     bool surface = idx >= uParams.x / 2u && (key & 1u) != 0u && km.z >= 16u;
-    uint lifetime = surface ? 120u : 12u;
+    bool settled = surface && ge_ptRadCache[idx].GuideBins[14] == key && uParams.w == 0u;
+    uint lifetime = settled ? 360u : (surface ? 120u : 12u);
     if (key == 0u || (km.x == 0u && km.z == 0u && km.w == 0u) || (uParams.y - km.y) > lifetime)
     {
         ClearRadCacheEntry(idx);
@@ -120,6 +121,25 @@ void main()
     // the published mean and 6 for its tag. Resolve only reads published data.
     if (idx >= uParams.x / 2u)
     {
+        // Bins 7..10 accumulate stationary RGB and count. Publish into
+        // 11..13 with a separate tag so motion never reads a partial sum.
+        uint samples = min(ge_ptRadCache[idx].GuideBins[10], 4096u);
+        if (uParams.w != 0u)
+            ge_ptRadCache[idx].GuideBins[14] = 0u;
+        else if (samples > 0u)
+        {
+            for (int c = 0; c < 3; ++c)
+            {
+                float value = float(ge_ptRadCache[idx].GuideBins[7 + c]) / (1024.0 * float(samples));
+                ge_ptRadCache[idx].GuideBins[11 + c] = floatBitsToUint(value);
+            }
+            ge_ptRadCache[idx].GuideBins[14] = key;
+        }
+        if (samples > 0u)
+        {
+            for (int c = 7; c <= 10; ++c)
+                ge_ptRadCache[idx].GuideBins[c] = 0u;
+        }
         if (km.x > 0u)
         {
             float alpha = float(km.x) / float(min(km.z, 256u) + km.x);
