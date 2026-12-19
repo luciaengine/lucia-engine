@@ -49217,6 +49217,30 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
+        auto* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService tracer(scene, rs.GetGPUScene());
+        GameEngine::Testing::HeldPipelineBuilds held(*device);
+        Engine::Renderer::ResolvedPathTracingSettings settings{};
+        settings.Enabled = true;
+        settings.DenoiseIterations = 2;
+        tracer.RequestPipelinesAhead(settings);
+        held.RunAll();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.Motion"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.MotionAdaptive"));
+    }
+    device->Shutdown();
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
 {
     Rendering::ShaderPackage package{};

@@ -51,6 +51,15 @@ namespace
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
 constexpr uint32_t kTransmissionFlag = 1u << 0;
 
+// Slots 0..2 are the three wavelet scales. Two passes share the first
+// scale and finish at stride two with adaptive convergence enabled.
+constexpr uint32_t kAdaptiveMotionSlot = 3u;
+
+constexpr uint32_t MotionDenoiseSlot(uint32_t pass, uint32_t count)
+{
+    return count == 2u && pass == 1u ? kAdaptiveMotionSlot : pass;
+}
+
 uint64_t FnvMix(uint64_t h, const void* ptr, size_t len)
 {
     const auto* p = static_cast<const uint8_t*>(ptr);
@@ -1049,8 +1058,7 @@ void PathTracingService::LoadShaders()
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
                 m_DenoiseSet0Layout);
-    // Specialize the three native motion scales so coarse passes can drop
-    // reflection reconstruction and the first pass can drop variance reads.
+    // The shader uses one-based IDs so zero can select the general path.
     if (m_DenoisePipeline.IsValid())
     {
         for (uint32_t passIndex = 0; passIndex < m_MotionDenoisePipelines.size(); ++passIndex)
@@ -1060,7 +1068,7 @@ void PathTracingService::LoadShaders()
                 break;
             auto motion = *desc;
             motion.Specialization.emplace().AddConstant(0u, passIndex + 1u);
-            motion.DebugName += ".Motion";
+            motion.DebugName += passIndex == kAdaptiveMotionSlot ? ".MotionAdaptive" : ".Motion";
             m_MotionDenoisePipelines[passIndex] = m_Device->InternComputePipeline(motion);
         }
     }
@@ -1932,11 +1940,15 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid())
     {
         m_Device->RequestComputePipeline(m_DenoisePipeline);
-        if (settings.DenoiseIterations == static_cast<int32>(m_MotionDenoisePipelines.size()))
+        if (settings.DenoiseIterations == 2 || settings.DenoiseIterations == 3)
         {
-            for (const auto pipeline : m_MotionDenoisePipelines)
+            const auto count = static_cast<uint32_t>(settings.DenoiseIterations);
+            for (uint32_t pass = 0; pass < count; ++pass)
+            {
+                const auto pipeline = m_MotionDenoisePipelines[MotionDenoiseSlot(pass, count)];
                 if (pipeline.IsValid())
                     m_Device->RequestComputePipeline(pipeline);
+            }
         }
     }
     if (m_EnvCdfPipeline.IsValid())
@@ -3300,9 +3312,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             *dpUb.Ptr = dp;
 
             auto denoisePipeline = m_DenoisePipeline;
-            if (nativeMotion && passCount == m_MotionDenoisePipelines.size() &&
-                m_MotionDenoisePipelines[passIdx].IsValid())
-                denoisePipeline = m_MotionDenoisePipelines[passIdx];
+            if (nativeMotion && (passCount == 2u || passCount == 3u))
+            {
+                const auto motion = m_MotionDenoisePipelines[MotionDenoiseSlot(passIdx, passCount)];
+                if (motion.IsValid())
+                    denoisePipeline = motion;
+            }
 
             char dnPassName[kRenderViewNameCapacity];
             FormatIndexedViewName(dnPassName, "PathTracing.Denoise", passIdx, ".View", viewId);

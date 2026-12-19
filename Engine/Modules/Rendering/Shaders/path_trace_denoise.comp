@@ -73,19 +73,24 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
     return ge_dnGuide[idx * 3u].w;
 }
 
-// Zero selects the general pipeline. Native motion with three passes
-// uses one-based scale IDs, with the same flags and stride as the UBO.
+// Zero selects the general pipeline. IDs 1..3 select native motion scales.
+// ID 4 ends the two-pass mode at stride two with the adaptive final pass.
+const uint kAdaptiveMotionPass = 4u;
 layout(constant_id = 0) const uint kMotionPass = 0u;
 
 uvec4 DenoiseFlags()
 {
     if (kMotionPass == 0u)
         return uFlags;
+    if (kMotionPass == kAdaptiveMotionPass)
+        return uvec4(0u, 1u, 1u, 1u);
     return uvec4(uint(kMotionPass == 1u), uint(kMotionPass == 3u), kMotionPass - 1u, 1u);
 }
 
 uint DenoiseStride()
 {
+    if (kMotionPass == kAdaptiveMotionPass)
+        return 2u;
     return kMotionPass == 0u ? max(1u, uDims.z) : 1u << (max(1u, kMotionPass) - 1u);
 }
 

@@ -284,7 +284,7 @@ class PathTracingService
     Rendering::DescriptorSetLayoutDesc m_NetworkSet0Layout{};
     Rendering::BufferHandle m_NetworkWeights{};
     Rendering::ComputePipelineId m_DenoisePipeline{};
-    std::array<Rendering::ComputePipelineId, 3> m_MotionDenoisePipelines{};
+    std::array<Rendering::ComputePipelineId, 4> m_MotionDenoisePipelines{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
     Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};
     Rendering::ComputePipelineId m_EnvCdfPipeline{};
