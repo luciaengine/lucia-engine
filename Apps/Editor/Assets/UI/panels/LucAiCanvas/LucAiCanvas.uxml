@@ -82,12 +82,12 @@
           <UIElement id="LucAiPreviewGroup" class="lucai-detail-group hidden">
             <UIElement id="LucAiPreviewImage" class="lucai-preview" />
             <Button id="LucAiOpenPreview" class="secondary lucai-inspector-action" text="Open in Asset View">
-              <UIElement class="lucai-icon lucai-icon-image" />
+              <UIElement class="button-glyph lucai-icon lucai-icon-image" />
             </Button>
           </UIElement>
           <UIElement id="LucAiResults" class="lucai-results hidden" />
           <Button id="LucAiCompareTakes" class="secondary lucai-inspector-action hidden" text="Compare takes">
-            <UIElement class="lucai-icon lucai-icon-compare" />
+            <UIElement class="button-glyph lucai-icon lucai-icon-compare" />
           </Button>
           <UIElement id="LucAiTaskSettings" class="lucai-detail-group">
             <UIElement id="LucAiNameGroup" class="lucai-detail-group hidden">
@@ -100,7 +100,7 @@
             </UIElement>
             <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">
               <Button id="LucAiChooseReference" class="secondary lucai-inspector-action" text="Choose Project Image">
-                <UIElement class="lucai-icon lucai-icon-folder" />
+                <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
               </Button>
               <Label id="LucAiReferenceName" class="inspector-field-label" />
             </UIElement>
