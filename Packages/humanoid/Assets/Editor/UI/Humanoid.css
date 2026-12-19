@@ -1,0 +1,35 @@
+.humanoid-root {
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+    padding: 12px;
+    gap: 8px;
+}
+.humanoid-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.humanoid-heading {
+    color: var(--ui_color_text_bright);
+    font-size: 14px;
+    margin-top: 6px;
+}
+.humanoid-info {
+    color: var(--ui_color_text_secondary);
+    font-size: 12px;
+    white-space: normal;
+}
+.humanoid-scroll {
+    flex-grow: 1;
+    min-height: 0;
+}
+.humanoid-fields {
+    flex-direction: column;
+    padding-right: 10px;
+    gap: 5px;
+}
+.humanoid-slider {
+    height: 22px;
+    min-width: 100px;
+}

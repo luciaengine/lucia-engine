@@ -1,0 +1,12 @@
+<UIElement class="humanoid-root">
+  <UIElement class="humanoid-actions">
+    <Button id="NewCharacter" class="secondary" text="New starter" />
+    <Button id="OpenCharacter" class="secondary" text="Open GLB…" />
+    <Button id="SaveCharacter" text="Save as…" />
+  </UIElement>
+  <Label id="CharacterName" class="humanoid-heading" text="Starter" />
+  <Label id="CharacterStatus" class="humanoid-info" text="Save to Assets, then drag the model into a scene." />
+  <ScrollView class="humanoid-scroll">
+    <UIElement id="CharacterFields" class="humanoid-fields" />
+  </ScrollView>
+</UIElement>

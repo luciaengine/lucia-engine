@@ -1,0 +1,36 @@
+---
+title: Humanoid
+description: Create a skinned character or edit a GLB in the editor and customize its parts from C#.
+---
+
+Enable **Humanoid** in Package Manager and open **Humanoid** from the toolbar. All editing runs locally.
+
+## Create a character
+
+1. Choose **New starter** for a stylized character with a skeleton, a breathing animation and separate clothing, hair and face meshes. **Open GLB** loads your own binary glTF 2.0 model instead. Embed its buffers and textures when exporting.
+2. Adjust the available shape keys. Each slider uses the targets from one mesh. A model without morph targets has material controls only.
+3. Adjust the linear red, green and blue factors for a material. They multiply the base texture and affect every part that shares that material.
+4. Choose **Save as** and enter a new name ending in `.glb` inside the project's **Assets** folder. Drag the model from Assets into a scene to inspect it. Save the configured hierarchy as a prefab to reuse it.
+5. Reopen the saved GLB to continue editing. Save before starting another character. An animation that keys a weight can override its default during playback.
+
+The starter uses separate rigid parts bound to bones. The panel edits mesh defaults and material factors. It does not import proprietary rig documents, edit individual strands, simulate garments or author new blend shapes.
+
+## Change appearance in a game
+
+The runtime module provides `Lucia.Humanoid.Character`. Use a writable `MorphTargetWeights` from the mesh entity. Target indices are zero-based within each mesh. The first target on the starter's Face mesh controls its width. The runtime supports up to 64 weights per mesh. Pass finite values and stay within the artist's intended range.
+
+```csharp title="Set the starter face width in a system"
+Lucia.Humanoid.Character.SetMorph(ref faceWeights, 0, 0.6f);
+```
+
+Add an `InstanceColor` component to a part to tint it. Pass normalized sRGB channels. The helper converts them to linear color and sets alpha to one.
+
+```csharp title="Tint a jacket"
+Lucia.Humanoid.Character.SetTint(ref jacketTint, 0.2f, 0.55f, 0.7f);
+```
+
+For interchangeable parts, prepare fitted mesh entities on the same rig. Supply the system's `EntityCommands` and distinct assigned entities in the slot. The selected index enables one entity and disables the rest. Use `-1` to remove every option. Keep the shared skeleton outside the slot.
+
+```csharp title="Select the second hairstyle"
+Lucia.Humanoid.Character.Equip(commands, [shortHair, longHair], 1);
+```
