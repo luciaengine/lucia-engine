@@ -69,7 +69,7 @@
   <UIElement class="humanoid-workspace">
     <UIElement class="humanoid-scroll">
       <ScrollView id="HumanoidScroll">
-        <UIElement id="CharacterFields" class="humanoid-fields" />
+        <UIElement id="CharacterFields" class="humanoid-fields inspector-panel" />
       </ScrollView>
     </UIElement>
   </UIElement>
