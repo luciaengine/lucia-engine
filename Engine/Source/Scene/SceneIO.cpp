@@ -3756,6 +3756,17 @@ struct PreparedScene
     SceneReadTimings Timings;
 };
 
+std::shared_ptr<const PreparedScene> PrepareBakedCell(const std::filesystem::path& path,
+                                                       std::span<const uint8> digest)
+{
+    auto prepared = std::make_shared<PreparedScene>();
+    prepared->Source = path;
+    std::string error;
+    if (!ReadBakedCell(path, digest, prepared->Document) || !ValidateDocument(prepared->Document, &error))
+        return {};
+    return prepared;
+}
+
 static bool IsFlatRuntimeDocument(const PreparedScene& prepared)
 {
     const auto& doc = prepared.Document;
@@ -4417,6 +4428,21 @@ static bool ReadRootDocument(const std::filesystem::path& path, const SceneReadO
         return false;
     }
     markPhase(timings.ReadMs);
+    if (options.UseBinarySnapshot)
+    {
+        if (TryReadSceneBinarySnapshot(path, text, document))
+        {
+            markPhase(timings.ParseMs);
+            if (ValidateDocument(document, &error.message, &error.line))
+            {
+                markPhase(timings.ValidateMs);
+                timings.UsedBinarySnapshot = true;
+                return true;
+            }
+            document = {};
+            error = SceneIOError{path};
+        }
+    }
     if (!ParseDocument(path, text, document, &error.message, &error.line))
         return false;
     std::filesystem::path errorFile;
@@ -4844,6 +4870,7 @@ static SceneInstantiateResult InstantiateReadScene(ECS::World& world, const Scen
     result.Timings.ParseMs = read.Timings.ParseMs;
     result.Timings.ValidateMs = read.Timings.ValidateMs;
     result.Timings.SourcesMs = read.Timings.SourcesMs;
+    result.Timings.UsedBinarySnapshot = read.Timings.UsedBinarySnapshot;
     return result;
 }
 

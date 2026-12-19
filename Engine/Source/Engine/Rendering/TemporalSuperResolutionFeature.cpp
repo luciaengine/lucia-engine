@@ -218,7 +218,7 @@ TemporalSuperResolutionOutputs TemporalSuperResolutionFeature::DeclarePasses(
             builder.Read(effectivePrevHistory, RenderGraph::RGTextureRead::Sampled);
             builder.Write(historyOut, RenderGraph::RGTextureWrite::Storage);
         },
-        [this, colorIn, depthIn, effectiveMotion, effectiveReactive, effectivePrevHistory, historyOut, hasHistory,
+        [this, colorIn, depthIn, effectiveMotion, effectiveReactive, effectivePrevHistory, historyOut, hasHistory, doRcas,
          renderSize, outputSize, jitterPx, baseHistoryBlend, reactiveScale, varianceClipGamma, groupsX,
          groupsY, camBuf = camAlloc.Buffer, camOff = camAlloc.Offset, camValid = camAlloc.Valid()](RenderGraph::RGContext& ctx)
         {
@@ -263,7 +263,7 @@ TemporalSuperResolutionOutputs TemporalSuperResolutionFeature::DeclarePasses(
                     pc.Add("reactiveScale", reactiveScale);
                     pc.Add("varianceClipGamma", varianceClipGamma);
                     pc.Add("hasHistory", hasHistory ? 1u : 0u);
-                    pc.Add("_pad", glm::vec2(0.0f));
+                    pc.Add("sharpenOutput", doRcas ? 1u : 0u);
                     pc.Flush(cl);
                 }
             }

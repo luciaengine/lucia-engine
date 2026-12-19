@@ -1,4 +1,7 @@
 #include "TerrainECS/GrassWindVolumeRing.h"
+#include "TerrainECS/GrassInteractionVolumeGPU.h"
+
+#include <type_traits>
 
 #include "Rendering/Core/Device.h"
 
@@ -10,42 +13,49 @@ namespace GameEngine
 namespace
 {
 
+template <typename Record>
 Rendering::BufferHandle CreateUploadStorageBuffer(Rendering::IDevice& device, uint32 recordCount,
                                                   const char* debugName)
 {
     Rendering::BufferDesc desc{};
-    desc.size = static_cast<size_t>(recordCount) * sizeof(Rendering::WindVolumeGPU);
+    desc.size = static_cast<size_t>(recordCount) * sizeof(Record);
     desc.usage = static_cast<uint32>(Rendering::BufferUsage::Storage);
     desc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
     desc.persistent = true;
-    desc.debugName = debugName;
+    if constexpr (std::is_same_v<Record, TerrainECS::GrassInteractionVolumeGPU>)
+        desc.debugName = "TerrainGrass_InteractionVolumes";
+    else
+        desc.debugName = debugName;
     return device.CreateBuffer(desc);
 }
 
 } // namespace
 
-void GrassWindVolumeRing::EnsureZeroRecord(Rendering::IDevice& device)
+template <typename Record>
+void GrassVolumeRing<Record>::EnsureZeroRecord(Rendering::IDevice& device)
 {
     if (m_ZeroRecord.IsValid())
         return;
-    m_ZeroRecord = CreateUploadStorageBuffer(device, 1u, "TerrainGrass_WindVolumesNone");
+    m_ZeroRecord = CreateUploadStorageBuffer<Record>(device, 1u, "TerrainGrass_WindVolumesNone");
     if (!m_ZeroRecord.IsValid())
         return;
     if (void* mapped = device.MapBuffer(m_ZeroRecord))
     {
-        const Rendering::WindVolumeGPU empty{};
+        const Record empty{};
         std::memcpy(mapped, &empty, sizeof(empty));
         device.UnmapBuffer(m_ZeroRecord);
     }
 }
 
-void GrassWindVolumeRing::Initialize(Rendering::IDevice& device)
+template <typename Record>
+void GrassVolumeRing<Record>::Initialize(Rendering::IDevice& device)
 {
     EnsureZeroRecord(device);
 }
 
-void GrassWindVolumeRing::Upload(Rendering::IDevice& device, uint32 slot,
-                                 const Rendering::WindVolumeGPU* volumes, uint32 count)
+template <typename Record>
+void GrassVolumeRing<Record>::Upload(Rendering::IDevice& device, uint32 slot,
+                                 const Record* volumes, uint32 count)
 {
     EnsureZeroRecord(device);
 
@@ -61,7 +71,7 @@ void GrassWindVolumeRing::Upload(Rendering::IDevice& device, uint32 slot,
         // The device defers the destroy past the frames in flight.
         if (element.Buffer.IsValid())
             device.DestroyBuffer(element.Buffer);
-        element.Buffer = CreateUploadStorageBuffer(device, requiredCapacity, "TerrainGrass_WindVolumes");
+        element.Buffer = CreateUploadStorageBuffer<Record>(device, requiredCapacity, "TerrainGrass_WindVolumes");
         element.Capacity = element.Buffer.IsValid() ? requiredCapacity : 0u;
     }
     if (!element.Buffer.IsValid())
@@ -76,20 +86,22 @@ void GrassWindVolumeRing::Upload(Rendering::IDevice& device, uint32 slot,
         element.Capacity = 0;
         return;
     }
-    const Rendering::WindVolumeGPU empty{};
+    const Record empty{};
     std::memcpy(mapped, recordCount ? volumes : &empty,
-                static_cast<size_t>(requiredCapacity) * sizeof(Rendering::WindVolumeGPU));
+                static_cast<size_t>(requiredCapacity) * sizeof(Record));
     device.UnmapBuffer(element.Buffer);
     element.Count = recordCount;
 }
 
-Rendering::BufferHandle GrassWindVolumeRing::Buffer(uint32 slot) const
+template <typename Record>
+Rendering::BufferHandle GrassVolumeRing<Record>::Buffer(uint32 slot) const
 {
     const Element& element = m_Elements[slot % kSlots];
     return element.Buffer.IsValid() ? element.Buffer : m_ZeroRecord;
 }
 
-void GrassWindVolumeRing::Destroy(Rendering::IDevice& device)
+template <typename Record>
+void GrassVolumeRing<Record>::Destroy(Rendering::IDevice& device)
 {
     for (Element& element : m_Elements)
     {
@@ -102,11 +114,15 @@ void GrassWindVolumeRing::Destroy(Rendering::IDevice& device)
     m_ZeroRecord = {};
 }
 
-void GrassWindVolumeRing::ForgetAfterDeviceRebuild()
+template <typename Record>
+void GrassVolumeRing<Record>::ForgetAfterDeviceRebuild()
 {
     for (Element& element : m_Elements)
         element = {};
     m_ZeroRecord = {};
 }
+
+template class GrassVolumeRing<Rendering::WindVolumeGPU>;
+template class GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>;
 
 } // namespace GameEngine

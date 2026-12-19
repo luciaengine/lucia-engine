@@ -4,8 +4,9 @@
 // Texture names (albedoMap, normalMap, …) are provided by the adapter's
 // bindless slot macros.
 //
-// The declared texture set. The six ladder names keep their canonical ordinals,
-// and heightMap, this surface's own name, packs onto the first free one, 6.
+// The declared texture set. The ladder names keep their canonical ordinals;
+// heightMap, this surface's own name, packs onto the first free one, 6, and
+// the four detail maps occupy their secondary ordinals 8..11.
 // @texture albedoMap srgb
 // @texture normalMap linear
 // @texture metallicRoughnessMap linear
@@ -13,6 +14,10 @@
 // @texture aoMap linear
 // @texture coatNormalMap linear
 // @texture heightMap linear
+// @texture detailAlbedoMap srgb
+// @texture detailNormalMap linear
+// @texture detailRoughnessMap linear
+// @texture detailCavityMap linear
 // @maskCoverageSeed
 //
 // Parallax (GE_PARALLAX_MARCH): a bound height map displaces uv0 by the relief
@@ -26,6 +31,14 @@
 // emission as emission x exposure^weight, so 1 is physical and 0 shows it at its authored brightness
 // whatever the view's exposure (Adapters/adapter_forward.glsl).
 #define GE_SURFACE_EMISSIVE_EXPOSURE_WEIGHT Mat.uParams19.w
+
+// Runtime virtual texture cache: opt-in per material. The projected albedo is blended over
+// baseColor in the colour path only; depth and motion variants keep their minimal layout.
+#if defined(GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED) && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+#include "../Includes/frame_linear_clamp_sampler.glsl"
+layout(set = 0, binding = 82) uniform texture2DArray ge_runtimeVirtualTextureCacheTex;
+#include "../Includes/runtime_virtual_texture_sample.glsl"
+#endif
 
 #ifdef GE_SURFACE_UV_FOOTPRINT
 // The undisplaced uv0 footprint through a map's tiling: the transforms are affine, so the
@@ -193,7 +206,7 @@ layout(constant_id = 308) const uint GE_STANDARD_WHITE_MAPS = 0u;
 layout(constant_id = 309) const uint GE_STANDARD_WHITE_METAL_ROUGH = 0u;
 #endif
 
-#if defined(GE_STANDARD_UV1_CROSSFADE) && defined(HAS_TANGENT) \
+#if (defined(GE_STANDARD_UV1_CROSSFADE) || defined(GE_GLTF_PHYSICAL_TEXTURES)) && defined(HAS_TANGENT) \
     && !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
 // The world normal of tangent-space `tn` in the frame of uv1: T is the rise of uv1.x from screen
 // derivatives, B = cross(N, T) times the mesh's handedness. Where the derivatives read zero (the
@@ -432,6 +445,52 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.roughness = mr.g * Mat.uParams0.y;
     o.metallic = mr.b * Mat.uParams0.x;
 
+#ifdef GE_DETAIL_ENABLED
+    // Secondary detail UV: the primary surface UV (displaced when relief marches) scaled
+    // by the material's detail setting, then composed with each detail map's own
+    // affine transform. The four maps share the secondary UV and each strength is clamped to
+    // [0, 1]. Unbound defaults are neutral: white albedo/roughness/cavity and flat normal.
+  #ifdef GE_PARALLAX_MARCH
+    vec2 detailBaseUv = reliefUv0;
+  #else
+    vec2 detailBaseUv = sIn.uv0;
+  #endif
+    vec2 detailUv = detailBaseUv * clamp(Mat.uParams9.w, 0.01, 64.0);
+    float detailAlbedoStrength = clamp(Mat.uParams11.z, 0.0, 1.0);
+    float detailNormalStrength = clamp(Mat.uParams11.w, 0.0, 1.0);
+    float detailRoughnessStrength = clamp(Mat.uParams14.w, 0.0, 1.0);
+    float detailCavityStrength = clamp(Mat.uParams16.w, 0.0, 1.0);
+    vec4 detailAlbedoTex = texture(
+        detailAlbedoMap, GE_TransformUV(detailUv, sIn.textureST[8], sIn.textureST2[8]));
+    o.baseColor *= mix(vec3(1.0), detailAlbedoTex.rgb, detailAlbedoStrength);
+    float detailRoughnessValue = texture(
+        detailRoughnessMap, GE_TransformUV(detailUv, sIn.textureST[10], sIn.textureST2[10])).r;
+    o.roughness = clamp(o.roughness * mix(1.0, detailRoughnessValue, detailRoughnessStrength), 0.0, 1.0);
+    float detailCavityValue = texture(
+        detailCavityMap, GE_TransformUV(detailUv, sIn.textureST[11], sIn.textureST2[11])).r;
+#endif
+
+#ifdef GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED
+    // Project the world position through the published runtime virtual texture bounds.
+    // Derivatives are taken in uniform control flow so quads crossing the volume edge stay valid.
+    vec2 runtimeVirtualTextureUv = vec2(0.0);
+    const bool runtimeVirtualTextureInside =
+        GE_RuntimeVirtualTextureWorldToUV(sIn.positionWS, runtimeVirtualTextureUv);
+    const vec2 runtimeVirtualTextureDx = dFdx(runtimeVirtualTextureUv);
+    const vec2 runtimeVirtualTextureDy = dFdy(runtimeVirtualTextureUv);
+    if (runtimeVirtualTextureInside)
+    {
+        const GE_RuntimeVirtualTextureSample runtimeVirtualTextureSample = GE_RuntimeVirtualTextureSampleGrad(
+            ge_runtimeVirtualTextureCacheTex, ge_linearClampSampler,
+            runtimeVirtualTextureUv, runtimeVirtualTextureDx, runtimeVirtualTextureDy, 0.0);
+        if (runtimeVirtualTextureSample.Valid)
+        {
+            const float runtimeVirtualTextureBlend = clamp(Mat.uParams16.z, 0.0, 1.0);
+            o.baseColor = mix(o.baseColor, runtimeVirtualTextureSample.Color.rgb, runtimeVirtualTextureBlend);
+        }
+    }
+#endif
+
     // OpenPBR base specular control: F0 from IOR, tinted + weighted (always-on;
     // neutral defaults white/1/1.5 reproduce the legacy fixed 0.04 dielectric).
     o.specularColor    = Mat.uParams13.rgb;
@@ -490,6 +549,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // clamps bright emitters and HDR headroom lifts them.
     o.emissive = emissiveTex * Mat.uParams18.rgb * (Mat.uParams18.w * (1.0 / GE_EMISSION_PAPERWHITE_NITS));
 
+#ifdef GE_DETAIL_ENABLED
+    o.ao = clamp(o.ao * mix(1.0, detailCavityValue, detailCavityStrength), 0.0, 1.0);
+#endif
+
     // Normal mapping (Z reconstructed — see GE_DecodeTangentNormal)
 #ifdef HAS_TANGENT
   #ifdef GE_PARALLAX_MARCH
@@ -512,6 +575,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec3 tn = GE_StandardSampleHexNormal(normalMap, sIn.uv0, sIn.textureST[1], sIn.textureST2[1]);
     #endif
   #endif
+  #ifdef GE_DETAIL_ENABLED
+    {
+        vec3 detailN = GE_DecodeTangentNormal(texture(
+            detailNormalMap, GE_TransformUV(detailUv, sIn.textureST[9], sIn.textureST2[9])));
+        tn = normalize(vec3(tn.xy + detailN.xy * detailNormalStrength, tn.z));
+    }
+  #endif
     o.normalWS = normalize(sIn.TBN * tn);
   #ifdef GE_STANDARD_UV1_CROSSFADE
     #ifdef GE_VIRTUAL_MATERIAL_TEXTURES
@@ -532,7 +602,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // Clear-coat normal mapping (slot 5): shade the coat lobe about its own normal so the
     // coat can carry microstructure (orange-peel, brushed lacquer) the base does not. Reuses
     // the base normal without a tangent frame (or the keyword), so the swap is a no-op there.
-#ifdef GE_COAT_NORMAL_ENABLED
+#if defined(GE_COAT_NORMAL_ENABLED) && !defined(GE_GLTF_PHYSICAL_TEXTURES)
   #ifdef HAS_TANGENT
     #ifdef GE_PARALLAX_MARCH
     vec3 ctn = GE_DecodeTangentNormal(

@@ -56,6 +56,8 @@ Declare the textures your surface samples with `@texture` comment tags at the to
 | `normalMap` | 1 | `coatNormalMap` | 5 |
 | `metallicRoughnessMap` | 2 | `roughnessMap` | 6 |
 | `emissiveMap` | 3 | `metallicMap` | 7 |
+| `detailAlbedoMap` | 8 | `detailRoughnessMap` | 10 |
+| `detailNormalMap` | 9 | `detailCavityMap` | 11 |
 
 **User names** (anything else) are packed into the lowest free slots automatically and sampled via `GE_USER_TEXTURE(name)`:
 
@@ -63,7 +65,7 @@ Declare the textures your surface samples with `@texture` comment tags at the to
 float mask = texture(GE_USER_TEXTURE(dissolveMask), uv).r;
 ```
 
-The .material assigns them by the same name, `"textures": { "dissolveMask": { ... } }`. Unassigned slots fall back to 1×1 defaults, so a surface renders before any texture is hooked up. The window is **8 slots total**.
+The .material assigns them by the same name, `"textures": { "dissolveMask": { ... } }`. Unassigned slots fall back to 1×1 defaults, so a surface renders before any texture is hooked up. Each surface can use **12 slots**.
 
 A surface that declares any `@texture` name owns its slot set: a name it does not declare, well-known or not, binds nothing, and a .material that assigns one gets an `unknown texture key` warning naming the valid keys. A surface with no declarations keeps the fixed slots in the table.
 
@@ -80,6 +82,49 @@ Per-slot tiling/offset authored on the material is applied with `GE_TransformUV`
 ```glsl title="Apply the slot's tiling and offset"
 vec2 uv = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
 ```
+
+### Detail layers
+
+Enable **Detail Layers** on a StandardPBR material to add fine surface variation.
+Set **Detail UV Scale** to 4 to repeat the detail pattern four times per base UV tile.
+Each texture keeps its own tiling and offset. A strength of 0 turns off that map's contribution.
+
+Use an sRGB albedo map and linear normal, roughness and cavity maps.
+Albedo multiplies the base color. The normal map adds tangent-space detail.
+Roughness and cavity use the red channel to multiply roughness and ambient occlusion, respectively.
+White is neutral for the three multipliers. Unassigned normals use a flat normal.
+
+### Runtime virtual textures
+
+To project albedo across several meshes, enable **Runtime Virtual Texture** on each StandardPBR material.
+**Runtime Virtual Texture Blend** defaults to 0.65. At 1, the projected color replaces the base color inside the volume.
+The material keeps its own color outside the volume or while pages are unavailable.
+
+Add a volume to a scene entity. Its transformed unit cube sets the world-aligned bounds.
+This example projects along Y onto the XZ plane.
+
+```ini
+[entity id="ground-cover"]
+Transform.position = (0, 0, 0)
+Transform.scale = (64, 4, 64)
+RuntimeVirtualTextureVolume.Projection = XZ
+RuntimeVirtualTextureVolume.Layer0 = [path="Textures/Grass.png"]
+RuntimeVirtualTextureVolume.Layer0Tiling = 0.5
+```
+
+Choose XZ, XY, or YZ. Each view uses the nearest ready volume that intersects its camera frustum.
+Layers 0 through 3 repeat in world space. Tiling sets repeats per world unit.
+Each layer has a constant weight of 1 by default. To paint the blend, assign a texture to
+`RuntimeVirtualTextureVolume.WeightMap` and set `Layer0WeightChannel` to 0, 1, 2, or 3 for red, green, blue, or alpha.
+Use -1 for a constant weight. The shader normalizes the weights before blending.
+
+`PageCountX` and `PageCountY` default to 4 pages of 128 texels each. `MaxMipLevels` defaults to 8.
+`PhysicalPages` limits the resident cache to 32 pages by default. The GPU samples a 64 by 40 grid of world depth and estimates the mip needed at each point from neighboring pixels.
+The cache prioritizes pages covering more samples and keeps a coarse fallback. Depth includes opaque surfaces inside the volume, even those without an RVT material. Thin objects and transparent surfaces can be missed.
+Until depth feedback arrives, or when it is unavailable or stale, the camera predicts page demand from projected texel size and viewport height.
+To compare against camera prediction alone, launch with `GE_RVT_GPU_FEEDBACK=0`.
+Views sharing a volume take turns requesting detail. A camera cut can show coarse color until the new pages finish projecting.
+For a 4 by 4 grid, 21 physical pages hold the full pyramid.
 
 ## 4 · Parameters
 
@@ -277,3 +322,20 @@ vec3 EvaluateLightFunction(uint id, uint lightType, vec2 uv, vec3 localPosition,
 The shader runs per receiver for participating primary and secondary directional lights, and for in-range clustered point and spot lights. The nonclustered surface path supports directional lights. The same function drives the direct reflected and transmitted terms. Ambient lighting, baked indirect lighting, volumetric scattering and custom lighting models have their own lighting paths. Spot cones with half-angles of 90 degrees or more and the exact point-light center use the unmodulated light.
 
 A project without the shader library compiles the ordinary surface path. An authored library adds its shader instructions to the lit fragment variants. Keep patterns small when many projected lights overlap. The `Tests/EditorHarness/light-functions` project includes an animated water pattern, spot slats and point-light bands.
+
+## IES photometric profiles
+
+Save a profile as `Assets/LightProfiles/32768.ies` in the project.
+On a point or spot light, set **Light Function ID** to `32768`.
+Numeric file names from `32768` to `65535` reserve those IDs.
+Other file names take the next free ID in alphabetical order.
+Use numeric names to keep assignments stable when adding files.
+
+The loader accepts LM-63 files from 1986, 1991, 1995, 2002 and 2019 with `TILT=NONE` or embedded `TILT=INCLUDE` data.
+It skips invalid profiles and external tilt files with a warning.
+
+In clustered Forward+ lighting, the profile shapes the beam around the light's local +Z axis.
+It replaces the inner and outer cone falloff on a spot light.
+The brightest direction has a multiplier of 1. Set the peak intensity on a candela light.
+For a lumen light, the engine divides the light's flux by the profile's effective solid angle.
+Distance attenuation, shadows and color still apply. Each view supports up to 16 distinct profiles.

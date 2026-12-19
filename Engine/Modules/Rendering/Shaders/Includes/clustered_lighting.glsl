@@ -33,6 +33,7 @@
 #include "forward_shader_specialization.glsl"
 
 #include "compat_profile.glsl"
+#include "light_profile_sampling.glsl"
 
 #include "surface_io.glsl"   // SurfaceOutput — surface props threaded to the BRDF
 #include "surface_light_response.glsl" // GE_EvaluateSurfaceLight(SurfaceOutput, V, L) + GE_PI
@@ -672,9 +673,19 @@ vec3 GE_AccumulateClusteredLighting(
         float distNorm = dist / range;
         attenuation = GE_LocalLightAttenuation(dist, range, max(lp.areaParams.z, 0.0), lp.areaUp.w);
 
+        vec3 localLightDirection = vec3(0.0);
+        bool hasIesProfile = false;
+        if (lightType == 1u || lightType == 2u)
+        {
+            localLightDirection = vec3(dot(lightToFrag, lp.areaRight.xyz), dot(lightToFrag, lp.areaUp.xyz),
+                                       dot(lightToFrag, lp.dirIntensity.xyz));
+            hasIesProfile = GE_HasLightProfile(lp.shadowSlots.w);
+        }
+
         // Spot cone attenuation (type 2). Cosines of inner/outer angles are
         // packed by LightUploadNode into areaParams.w / spotParams.x.
-        if (lightType == 2u)
+        // An IES profile supplies the angular distribution instead of the cone.
+        if (lightType == 2u && !hasIesProfile)
         {
             // dirIntensity.xyz is already unit-length by upload convention
             // (RenderExtractionSystem normalizes the rotated forward axis), so
@@ -688,11 +699,17 @@ vec3 GE_AccumulateClusteredLighting(
         if (attenuation <= 0.0)
             continue;
 
-#ifdef GE_PROJECT_LIGHT_FUNCTIONS
-        if (lp.shadowSlots.z > 0 && attenuation > 0.0 && (lightType == 1u || lightType == 2u))
+        if (hasIesProfile)
         {
-            vec3 local = vec3(dot(lightToFrag, lp.areaRight.xyz), dot(lightToFrag, lp.areaUp.xyz),
-                              dot(lightToFrag, lp.dirIntensity.xyz));
+            attenuation *= GE_SampleLightProfile(lp.shadowSlots.w, localLightDirection);
+            if (attenuation <= 0.0)
+                continue;
+        }
+
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+        if (!hasIesProfile && lp.shadowSlots.z > 0 && attenuation > 0.0 && (lightType == 1u || lightType == 2u))
+        {
+            vec3 local = localLightDirection;
             vec2 uv;
             bool valid = lightType == 1u ? GE_PointLightFunctionUV(local, uv) :
                                           GE_SpotLightFunctionUV(local, lp.spotParams.x, uv);

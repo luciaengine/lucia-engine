@@ -15,6 +15,33 @@ layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
+// Change the demodulation basis without changing the displayed radiance.
+// Scale luminance moments by the ratio of the two RGB estimates.
+void WfConvertGlassHistory(vec3 factor, inout vec4 mean, inout vec4 moments)
+{
+    float oldLum = Luminance(mean.rgb);
+    mean.rgb *= factor;
+    float scale = oldLum > 1e-6 ? Luminance(mean.rgb) / oldLum : Luminance(factor);
+    moments.xy *= vec2(scale, scale * scale);
+}
+
+// A convex mirror forms a virtual image behind the surface. Estimate local
+// curvature from the change in normal over two independent surface chords.
+// Reject silhouettes, concave surfaces and inconsistent normal gradients.
+float WfConvexCurvature(uint pixel, uint stride, vec3 hit, vec3 normal, float depth)
+{
+    vec4 guide = ge_ptGuide[(pixel + stride) * 3u];
+    if (guide.w <= 0.0 || abs(guide.w - depth) > 0.02 * depth || dot(guide.xyz, normal) < 0.99)
+        return 0.0;
+    vec3 chord = ge_wfState[pixel + stride].PrevHitAndFlags.xyz - hit;
+    vec3 bend = guide.xyz - normal;
+    float projected = dot(chord, bend);
+    float lengthSq = dot(chord, chord);
+    if (lengthSq < 1e-10 || projected <= 0.0 || projected * projected < 0.9 * lengthSq * dot(bend, bend))
+        return 0.0;
+    return projected / lengthSq;
+}
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -36,20 +63,58 @@ void main()
     vec3 gSpecAlbedo = cg2.xyz;
     float gSpecRough = cg2.w;
 
-    GE_PTWfState st;
     vec3 frameDiff = vec3(0.0);
     vec3 frameSpec = vec3(0.0);
     vec3 gPrevHitPos = vec3(0.0);
     float gBounce1Dist = -1.0;
     uint stateFlags = 0u;
+    float receiver = 0.0;
+    bool movingTransmission = uFlags.w == 1u && spp == 1u && (uFlags.z & 16u) == 0u;
     if (inBounds)
     {
-        st = ge_wfState[pxIdx];
-        frameDiff = st.FrameDiff.rgb;
-        frameSpec = st.FrameSpec.rgb;
-        gPrevHitPos = st.PrevHitAndFlags.xyz;
-        gBounce1Dist = st.SampleDiff.w;
-        stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
+        vec4 prevHitAndFlags = ge_wfState[pxIdx].PrevHitAndFlags;
+        gPrevHitPos = prevHitAndFlags.xyz;
+        stateFlags = floatBitsToUint(prevHitAndFlags.w);
+        if ((stateFlags & kWfStateTracePixel) != 0u || (uFlags.z & 16u) != 0u)
+        {
+            frameDiff = ge_wfState[pxIdx].FrameDiff.rgb;
+            frameSpec = ge_wfState[pxIdx].FrameSpec.rgb;
+            gBounce1Dist = ge_wfState[pxIdx].SampleDiff.w;
+        }
+        // Stationary accumulation must not remodulate history with jittered receiver colors.
+        if (movingTransmission && (stateFlags & kWfStateIsGlass) != 0u)
+        {
+            // A Fresnel reflection can replace the transmitted sample. Fill
+            // just that guide from nearby transmitted rays on the same surface.
+            // A borrowed tint cannot establish which surface this path hit.
+            receiver = ge_wfState[pxIdx].B1Pos.w;
+            float packedTint = ge_wfState[pxIdx].B1Norm.w;
+            if (packedTint == 0.0)
+            {
+                for (int i = 0; i < 4; ++i)
+                {
+                    const ivec2 offset[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+                    ivec2 q = p + offset[i];
+                    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ivec2(uDims.xy))))
+                        continue;
+                    uint j = uint(q.y) * uDims.x + uint(q.x);
+                    vec4 neighbor = ge_wfState[j].PrevHitAndFlags;
+                    if ((floatBitsToUint(neighbor.w) & kWfStateIsGlass) == 0u ||
+                        distance(neighbor.xyz, gPrevHitPos) > 0.01 * gDepth)
+                        continue;
+                    packedTint = ge_wfState[j].B1Norm.w;
+                    if (packedTint != 0.0)
+                        break;
+                }
+            }
+            if (packedTint != 0.0)
+                gSpecAlbedo = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
+        }
+        else if (gSpecRough <= 0.045 && ge_wfState[pxIdx].B1Norm.w != 0.0)
+        {
+            vec3 tint = unpackUnorm4x8(floatBitsToUint(ge_wfState[pxIdx].B1Norm.w)).rgb;
+            gSpecAlbedo = max(vec3(0.04), gSpecAlbedo * max(tint, vec3(0.12)));
+        }
     }
 
     bool traceThisPixel = inBounds && ((stateFlags & kWfStateTracePixel) != 0u);
@@ -57,14 +122,11 @@ void main()
     bool gHasGbufferProxy = ((stateFlags & kWfStateGbufferProxy) != 0u);
 
     vec2 curFullUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
-    vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
-    vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
-    vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
-    vNear.xyz /= vNear.w;
-    vMid.xyz  /= vMid.w;
-    vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
-    vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
-    vec3 gHitPos = (gDepth > 0.0) ? (ro + rd * gDepth) : vec3(0.0);
+    // Ray generation stores distance from the camera, not from the near plane.
+    // Reuse its exact jittered hit for GI connections and cache deposits.
+    // Deferred matte pixels only store the validated previous position.
+    bool hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u);
+    vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
     GE_PTGiReservoir outGiReservoir;
@@ -91,14 +153,26 @@ void main()
         bool spSpec = ((stateFlags & kWfStatePrimarySpSpec) != 0u);
         if (primaryOpaque && !spSpec && (b1Valid || b1Sky))
         {
-            vec3 gDir0 = b1Valid ? (st.B1Pos.xyz - gHitPos) : st.B1Pos.xyz;
+            vec3 gDir0 = ge_wfState[pxIdx].B1Pos.xyz;
+            if (b1Valid)
+                gDir0 -= gHitPos;
             float gDirLen = length(gDir0);
             if (gDirLen > 1e-4)
             {
                 gDir0 /= gDirLen;
-                float b0Pdf = (st.B0StartDiff.w > 1e-5) ? st.B0StartDiff.w : (max(1e-4, dot(gNormal, gDir0)) / kPi);
-                vec3 gLin = max(vec3(0.0), st.SampleDiff.rgb - st.B0StartDiff.rgb) / max(st.B0AfterTp.rgb, vec3(1e-4));
+                vec4 start = ge_wfState[pxIdx].B0StartDiff;
+                float b0Pdf = start.w > 1e-5 ? start.w : (max(1e-4, dot(gNormal, gDir0)) / kPi);
+                vec3 gLin = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb) /
+                            max(ge_wfState[pxIdx].B0AfterTp.rgb, vec3(1e-4));
                 PtRadCacheSplatGuide(gHitPos, gNormal, gDir0, gLin, b0Pdf);
+                if ((stateFlags & kWfStateSurfaceUpdate) != 0u)
+                {
+                    // Deposit only fresh paths, before any temporal or spatial filtering.
+                    vec3 indirect = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb) / gDiffAlbedo;
+                    uint key = PtSurfaceKey(gHitPos, gNormal);
+                    if (!any(isnan(indirect)) && !any(isinf(indirect)))
+                        PtInsertLighting(kRadCacheEntries, key >> 1u, key, min(indirect, vec3(uScalarParams.y)));
+                }
             }
         }
     }
@@ -110,21 +184,22 @@ void main()
         bool spSpec = ((stateFlags & kWfStatePrimarySpSpec) != 0u);
         if (traceThisPixel && primaryOpaque && !spSpec && !gIsGlass && b1Valid && gDepth > 0.0)
         {
-            vec3 b1Pos = st.B1Pos.xyz;
-            vec3 b1Norm = st.B1Norm.xyz;
+            vec3 b1Pos = ge_wfState[pxIdx].B1Pos.xyz;
+            vec3 b1Norm = ge_wfState[pxIdx].B1Norm.xyz;
             vec3 giDir0 = b1Pos - gHitPos;
             float giDist0 = length(giDir0);
             if (giDist0 > 0.004)
             {
                 giDir0 /= giDist0;
                 float cos0 = max(1e-4, dot(gNormal, giDir0));
-                vec3 dDelta = max(vec3(0.0), st.SampleDiff.rgb - st.B0StartDiff.rgb);
-                vec3 b0Tp = max(st.B0AfterTp.rgb, vec3(1e-4));
+                vec4 start = ge_wfState[pxIdx].B0StartDiff;
+                vec3 dDelta = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb);
+                vec3 b0Tp = max(ge_wfState[pxIdx].B0AfterTp.rgb, vec3(1e-4));
                 vec3 giLi0 = clamp(dDelta / b0Tp, vec3(0.0), vec3(max(1.0, uScalarParams.y)));
                 float cosPdf0 = cos0 / kPi;
-                float giPdf0 = (st.B0StartDiff.w > 1e-5) ? st.B0StartDiff.w : cosPdf0;
+                float giPdf0 = start.w > 1e-5 ? start.w : cosPdf0;
                 s0HasGiCandidate = true;
-                s0AfterTp = st.B0AfterTp.rgb * (giPdf0 / max(1e-4, cosPdf0));
+                s0AfterTp = ge_wfState[pxIdx].B0AfterTp.rgb * (giPdf0 / max(1e-4, cosPdf0));
                 s0DiffDelta = dDelta;
                 s0GiPos = b1Pos;
                 s0GiNorm = b1Norm;
@@ -259,8 +334,9 @@ void main()
                 }
             }
 
+            // Cap stored confidence only. The estimator includes every merged sample.
             float finalM = min(mSum, 24.0);
-            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (finalM * tPdf)) : 0.0;
+            float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (mSum * tPdf)) : 0.0;
             if (s0GiUsedReuse && finalW > 0.0)
             {
                 vec3 fVec = s0GiPos - gHitPos;
@@ -293,6 +369,9 @@ void main()
         frameSpec /= float(spp);
         if (gDepth > 0.0 && traceThisPixel)
         {
+            // Later samples can hit diffuse geometry behind a glass or emissive first hit.
+            if (spp > 1u && any(greaterThan(frameDiff, vec3(0.0))) && all(equal(gDiffAlbedo, vec3(0.0))))
+                gDiffAlbedo = vec3(1.0);
             frameDiff = (gDiffAlbedo.r > 1e-4 || gDiffAlbedo.g > 1e-4 || gDiffAlbedo.b > 1e-4)
                 ? (frameDiff / max(gDiffAlbedo, vec3(0.04)))
                 : vec3(0.0);
@@ -304,13 +383,10 @@ void main()
         }
     }
 
-    s_WgDiffOut[lid] = vec4(frameDiff, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgSpecOut[lid] = vec4(frameSpec, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
-    s_WgNormR[lid] = vec4(gNormal, gSpecRough);
-    s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
-    memoryBarrierShared();
-    barrier();
+    // Uniform across the group, including out-of-bounds lanes.
+    if ((uFlags.w & 3u) != 0u)
+        PtPublishMotionTile(lid, useRestirGi, traceThisPixel, gHitPos, gDepth,
+                            gNormal, gSpecRough, frameDiff, frameSpec);
 
     float curDiffLum = Luminance(frameDiff);
     float curSpecLum = Luminance(frameSpec);
@@ -328,7 +404,14 @@ void main()
     bool cbHadHistory = false;
 
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
-    if (inBounds && uFlags.x == 0u && uFlags.y != 0u && gDepth > 0.0)
+    bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
+    if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || ge_ptPrevMoments[pxIdx * 2u].w < -1.0))
+    {
+        PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
+                               outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
+    }
+    else if (history && gDepth > 0.0)
     {
         if (sameResStatic)
         {
@@ -338,12 +421,28 @@ void main()
             vec4 prevSpecM = ge_ptPrevMoments[pxIdx * 2u + 1u];
             cbHadHistory = true;
 
-            if (traceThisPixel)
+            // The moving transmission guide divides the specular estimate by
+            // receiver tint. Return to radiance when motion stops. The receiver
+            // changing beneath a smooth interface is not a silhouette.
+            vec3 coverageTint = gSpecAlbedo;
+            if (gIsGlass && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
+                ge_ptPrevGuide[pxIdx * 3u + 1u].w <= kGlassMotionHit)
+                coverageTint = ge_ptPrevGuide[pxIdx * 3u + 2u].rgb;
+            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
+            {
+                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
+                                     outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
+                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, ge_ptPrevGuide[pxIdx * 3u + 2u].rgb,
+                                     outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
+            }
+            else if (traceThisPixel)
             {
                 outDiffGrad = 0.0;
                 outSpecGrad = 0.0;
                 PtAccumulateStaticLobe(frameDiff, curDiffLum, prevDiffA, prevDiffM, false,
                                        outDiffMean, outDiffCount, outDiffM1, outDiffM2);
+                if (any(notEqual(coverageTint, gSpecAlbedo)))
+                    WfConvertGlassHistory(coverageTint, prevSpecA, prevSpecM);
                 PtAccumulateStaticLobe(frameSpec, curSpecLum, prevSpecA, prevSpecM, true,
                                        outSpecMean, outSpecCount, outSpecM1, outSpecM2);
             }
@@ -374,12 +473,31 @@ void main()
             float expectedPrevSurfDepth = length(gPrevHitPos - uPrevCameraPos.xyz);
             bool surfaceMovedSelf = length(gPrevHitPos - gHitPos) > 1e-4;
 
+            float parallaxW = (!surfaceMovedSelf && gBounce1Dist > 0.0)
+                ? clamp((1.0 - gSpecRough) * (1.0 - gSpecRough), 0.0, 1.0)
+                : 0.0;
+            // When rough reflections use surface motion, their four taps are a subset
+            // of the valid diffuse taps before checking each lobe for mixed coverage.
+            bool sharedFootprint = !gIsGlass && gSpecRough >= 0.22 && parallaxW <= 0.05;
             vec2 prevUv;
-            if (ComputePrevUv(curFullUv, gPrevHitPos, prevUv))
+            bool hasPrevUv = ComputePrevUv(curFullUv, gPrevHitPos, prevUv);
+            if (hasPrevUv)
             {
                 if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
                 {
                     vec2 prevPx = prevUv * vec2(prevW, prevH) - vec2(0.5);
+                    // Preserve the validated direct and indirect candidates on a
+                    // deferred pixel. Its next traced path re-evaluates visibility.
+                    if (!traceThisPixel && (uFlags.z & 16u) == 0u)
+                    {
+                        uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
+                        uint sourceIdx = source.y * prevW + source.x;
+                        GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
+                        retained.Meta.z += 1.0;
+                        ge_ptReservoirs[pxIdx] = retained;
+                        if (useRestirGi)
+                            outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
+                    }
                     ivec2 basePx = ivec2(floor(prevPx));
                     vec2 frac = fract(prevPx);
                     float bWeights[4] = float[4](
@@ -408,8 +526,23 @@ void main()
                             continue;
 
                         float w = bWeights[ti];
+                        if (sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
+                            abs(gSpecRough - pg2.w) < 0.18)
+                        {
+                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                            if (pmS.w >= 0.0)
+                            {
+                                histSpecRgb += paS.rgb * w;
+                                histSpecCount += paS.a * w;
+                                histSpecMom += pmS.xy * w;
+                                totalSpecW += w;
+                            }
+                        }
                         vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
                         vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                        if (pmD.w < 0.0)
+                            continue;
                         histDiffRgb += paD.rgb * w;
                         histDiffCount += paD.a * w;
                         histDiffMom += pmD.xy * w;
@@ -439,6 +572,8 @@ void main()
                                     continue;
                                 vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
                                 vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                                if (pmD.w < 0.0)
+                                    continue;
                                 histDiffRgb += paD.rgb;
                                 histDiffCount += paD.a;
                                 histDiffMom += pmD.xy;
@@ -456,27 +591,56 @@ void main()
                 }
             }
 
-            float parallaxW = (!surfaceMovedSelf && gBounce1Dist > 0.0)
-                ? clamp((1.0 - gSpecRough) * (1.0 - gSpecRough), 0.0, 1.0)
-                : 0.0;
             vec3 virtualPos = uCameraPos.xyz + normalize(gHitPos - uCameraPos.xyz) * (gDepth + max(0.0, gBounce1Dist));
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
-            if (parallaxW > 0.05)
+            // The first glass hit is jittered too. Reproject that surface at
+            // pixel centers instead of repeatedly resampling subpixel offsets.
+            bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
+                                uFlags.y != 0u && uFlags.w == 1u;
+            if (parallaxW > 0.05 || glassHistory)
             {
-                vec4 vClip = uPrevViewProj * vec4(specReprojPos, 1.0);
+                float imageDistance = gBounce1Dist;
+                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.14 && gBounce1Dist > 0.0 &&
+                    uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
+                    p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
+                {
+                    float kx = WfConvexCurvature(pxIdx, 2u, gHitPos, gNormal, gDepth);
+                    float ky = WfConvexCurvature(pxIdx, 2u * uDims.x, gHitPos, gNormal, gDepth);
+                    if (min(kx, ky) > 0.7 * max(kx, ky))
+                    {
+                        // A convex mirror has different tangential and sagittal
+                        // focal lengths at oblique incidence. Project the eye
+                        // translation onto the two axes of the reflected image.
+                        vec3 ray = normalize(gHitPos - uCameraPos.xyz);
+                        float cosine = clamp(-dot(ray, gNormal), 0.15, 1.0);
+                        float power = kx + ky;
+                        float tangential = 1.0 / (1.0 / gBounce1Dist + power / cosine);
+                        imageDistance = 1.0 / (1.0 / gBounce1Dist + power * cosine);
+                        vec3 axis = gNormal - ray * dot(ray, gNormal);
+                        vec3 travel = uCameraPos.xyz - uPrevCameraPos.xyz;
+                        float shift = (imageDistance - tangential) / (gDepth + tangential);
+                        specReprojPos = gHitPos + ray * imageDistance +
+                            axis * (dot(axis, travel) * shift / max(dot(axis, axis), 1e-5));
+                    }
+                }
+                vec4 vClip = PtPreviousReflection(specReprojPos, gHitPos, imageDistance, gSpecRough);
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
-                    specPrevUv = vec2(vNdc.x * 0.5 + 0.5, 0.5 - vNdc.y * 0.5);
+                    specPrevUv = PtReflectionHistoryUv(vNdc, p);
                     hasSpecUv = (specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0);
                 }
             }
-            if (!hasSpecUv)
-                hasSpecUv = ComputePrevUv(curFullUv, gPrevHitPos, specPrevUv);
+            if (!hasSpecUv && hasPrevUv)
+            {
+                hasSpecUv = true;
+                specPrevUv = prevUv;
+            }
 
-            if (hasSpecUv && specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0)
+            if ((!sharedFootprint || totalSpecW <= 1e-4) && hasSpecUv &&
+                specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0)
             {
                 vec2 sPx = specPrevUv * vec2(prevW, prevH) - vec2(0.5);
                 ivec2 sBase = ivec2(floor(sPx));
@@ -491,7 +655,7 @@ void main()
                 float sDepthTol = (parallaxW > 0.05)
                     ? max(0.15 * expectedPrevSurfDepth, 0.15)
                     : max(0.06 * expectedPrevSurfDepth, 0.05);
-                for (int si = 0; si < 4; ++si)
+                for (int si = 0; si < 4 && !sharedFootprint; ++si)
                 {
                     ivec2 q = sBase + sOffsets[si];
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
@@ -506,16 +670,42 @@ void main()
                         (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
                         abs(gSpecRough - pg2.w) >= 0.18)
                         continue;
-                    float w = sWeights[si];
+                    // A single pane may reveal different surfaces with identical tint.
+                    // Test only actual transmission hits and keep the fallback for
+                    // stochastic reflections with no receiver on one or both frames.
+                    if (receiver < kGlassMotionHit && pg1.w < kGlassMotionHit)
+                    {
+                        float hit = WfReceiverDistance(receiver);
+                        float oldHit = WfReceiverDistance(pg1.w);
+                        if (abs(hit - oldHit) > max(0.05, 0.12 * hit) ||
+                            dot(WfReceiverNormal(receiver), WfReceiverNormal(pg1.w)) < 0.85)
+                            continue;
+                    }
+                    // A stationary glass guide has no receiver tint. Reuse it
+                    // only for small camera steps on the same glass surface.
+                    bool enteringMotion = movingTransmission && glassHistory && pg1.w == kGlassHit &&
+                                          distance(sPx, vec2(p)) < 2.0;
+                    vec3 testTint = enteringMotion ? pg2.rgb : gSpecAlbedo;
+                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, gNormal, testTint,
+                                                                gSpecRough, gBounce1Dist, gIsGlass);
+                    if (w <= 1e-5)
+                        continue;
                     vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                     vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                    if (pmS.w < 0.0)
+                        continue;
+                    if (enteringMotion)
+                    {
+                        WfConvertGlassHistory(pg2.rgb / gSpecAlbedo, paS, pmS);
+                        paS.a = min(paS.a, 12.0);
+                    }
                     histSpecRgb += paS.rgb * w;
                     histSpecCount += paS.a * w;
                     histSpecMom += pmS.xy * w;
                     totalSpecW += w;
                 }
 
-                if (totalSpecW <= 1e-4)
+                if (totalSpecW <= 1e-4 && gSpecRough >= 0.22)
                 {
                     ivec2 sCenter = clamp(ivec2(round(sPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                     float sWideTol = max(0.12 * expectedPrevSurfDepth, 0.10);
@@ -536,6 +726,8 @@ void main()
                                 continue;
                             vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                             vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                            if (pmS.w < 0.0)
+                                continue;
                             histSpecRgb += paS.rgb;
                             histSpecCount += paS.a;
                             histSpecMom += pmS.xy;
@@ -554,6 +746,14 @@ void main()
 
             if (totalDiffW > 1e-4 || totalSpecW > 1e-4)
             {
+                // A glass sample can alternate between reflection and transmission.
+                // Keep its average only with strong support from the same material.
+                // The angular cap still cuts history on turns and at silhouettes.
+                bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
+                bool transmission = gIsGlass && uFlags.w == 1u && spp == 1u &&
+                                    !surfaceMovedSelf && totalSpecW >= 0.9;
+                bool stableSpecular = (mirror && totalSpecW >= 0.85) || transmission;
+                float historyLimit = mirror || transmission ? 32.0 : 16.0;
                 if (totalDiffW > 1e-4)
                 {
                     histDiffRgb /= totalDiffW;
@@ -564,6 +764,9 @@ void main()
                 {
                     histSpecRgb /= totalSpecW;
                     histSpecCount /= totalSpecW;
+                    // Sparse support at a reflection boundary must not carry a long trail.
+                    if (gSpecRough < 0.22)
+                        histSpecCount = min(histSpecCount, mix(1.0, historyLimit, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }
                 cbHadHistory = (totalDiffW > 1e-4);
@@ -571,7 +774,8 @@ void main()
                 bool hasBoxStats = false;
                 float boxMeanDLum = 0.0;
                 float boxMeanSLum = 0.0;
-                if ((uFlags.w & 3u) != 0u)
+                // Deferred matte pixels have no fresh center sample for the clamp.
+                if ((uFlags.w & 3u) != 0u && (traceThisPixel || (uFlags.z & 16u) != 0u))
                 {
                     PtBoxClampMotionHistory(gNormal, gDepth, totalDiffW, totalSpecW, histDiffRgb, histSpecRgb,
                                             hasBoxStats, boxMeanDLum, boxMeanSLum);
@@ -580,24 +784,24 @@ void main()
                 vec3 curV = normalize(uCameraPos.xyz - gHitPos);
                 vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
                 float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
-                float baseMaxSpecHist = mix(8.0, 24.0, smoothstep(0.05, 0.35, gSpecRough));
+                float baseMaxSpecHist = mix(historyLimit, 24.0, smoothstep(0.05, 0.35, gSpecRough));
                 float antiLagSpecHist = max(3.0, 10.0 / (1.0 + viewAngleDelta * 35.0 * (1.0 - gSpecRough)));
                 float maxSpecHist = mix(baseMaxSpecHist, min(baseMaxSpecHist, antiLagSpecHist),
-                                        smoothstep(0.002, 0.04, viewAngleDelta));
+                                        smoothstep(0.001, 0.012, viewAngleDelta));
 
                 if (traceThisPixel)
                 {
                     if (totalDiffW > 1e-4)
                     {
                         PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom,
-                                               32.0, false, hasBoxStats, boxMeanDLum,
+                                               32.0, false, false, hasBoxStats, boxMeanDLum,
                                                outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
                     }
 
                     if (totalSpecW > 1e-4)
                     {
                         PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom,
-                                               maxSpecHist, true, hasBoxStats, boxMeanSLum,
+                                               maxSpecHist, true, stableSpecular, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
                 }
@@ -624,6 +828,8 @@ void main()
 
     if ((uFlags.z & 16u) != 0u)
     {
+        // Finish GI and motion reads before repurposing the tile for fill.
+        barrier();
         s_WgDiffOut[lid] = vec4(outDiffMean, (inBounds && traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
         s_WgSpecOut[lid] = vec4(outSpecMean, (inBounds && traceThisPixel && gDepth > 0.0) ? outDiffM1 : -1.0);
         s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
@@ -706,8 +912,9 @@ void main()
     ge_ptMoments[pxIdx * 2u + 0u] = vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad);
     ge_ptMoments[pxIdx * 2u + 1u] = vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad);
 
-    float packedHitMeta = gIsGlass ? -1.0 : max(0.0, gBounce1Dist);
-    ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
+    float glassMeta = movingTransmission ? min(receiver, kGlassMotionHit) : kGlassHit;
+    float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
+    // Ray generation owns the normal and depth. Adjacent pixels read them during reprojection.
     ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
     ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
     ge_ptGiReservoirs[pxIdx] = outGiReservoir;
@@ -721,8 +928,19 @@ void main()
         else
         {
             vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
-            sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv);
-            imageStore(uOutputHdr, p, vec4(sceneLin * GE_PreExposure(), 1.0));
+            float sky = max(0.0, -outDiffGrad - 1.0);
+            vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
+            vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
+            vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
+            vNear.xyz /= vNear.w;
+            vMid.xyz  /= vMid.w;
+            vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
+            vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
+            sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv, 1.0 - sky);
+            vec3 hdr = sceneLin * GE_PreExposure();
+            if (sky > 0.0)
+                hdr += sky * textureLod(uSourceHdr, curFullUv, 0.0).rgb;
+            imageStore(uOutputHdr, p, vec4(hdr, 1.0));
         }
     }
 }

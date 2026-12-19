@@ -3,6 +3,7 @@
 
 #include "AssetCore/PathNormalization.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/MaterialAsset.h"
 #include "Core/ApplicationPaths.h"
 #include "Engine/Rendering/MaterialPrewarmVariants.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
@@ -74,6 +75,11 @@ std::vector<std::string> DesktopMaterialCookArguments(const DesktopMaterialCookI
     {
         arguments.emplace_back("--mesh-layouts");
         arguments.push_back(PathToUtf8(inputs.MeshLayouts));
+    }
+    if (!inputs.ImportedMaterials.empty())
+    {
+        arguments.emplace_back("--imported-materials");
+        arguments.push_back(PathToUtf8(inputs.ImportedMaterials));
     }
     return arguments;
 }
@@ -175,6 +181,7 @@ constexpr std::string_view kPackageRow = "package";
 constexpr std::string_view kFailedRow = "failed";
 constexpr std::string_view kWorldPassReachRow = "world-pass-reach";
 constexpr std::string_view kMeshLayoutsRow = "mesh-layouts";
+constexpr std::string_view kImportedMaterialsRow = "imported-materials";
 
 // `text` with each byte that does not start a well-formed UTF-8 character replaced by U+FFFD.
 std::string WithValidUtf8(std::string_view text)
@@ -403,6 +410,8 @@ bool WriteMaterialCookRecord(const std::filesystem::path& cookCache, const Mater
         text += std::string(kWorldPassReachRow) + '\t' + RecordField(PathToUtf8(record.WorldPassReach)) + '\n';
     if (!record.MeshLayouts.empty())
         text += std::string(kMeshLayoutsRow) + '\t' + RecordField(PathToUtf8(record.MeshLayouts)) + '\n';
+    if (!record.ImportedMaterials.empty())
+        text += std::string(kImportedMaterialsRow) + '\t' + RecordField(PathToUtf8(record.ImportedMaterials)) + '\n';
 
     const std::filesystem::path path = cookCache / kMaterialCookRecordFileName;
     if (!PublishTextFile(path, text))
@@ -466,6 +475,8 @@ std::optional<MaterialCookRecord> ReadMaterialCookRecord(const std::filesystem::
             record.WorldPassReach = PathFromUtf8(fields[1]);
         else if (fields.size() == 2 && fields[0] == kMeshLayoutsRow)
             record.MeshLayouts = PathFromUtf8(fields[1]);
+        else if (fields.size() == 2 && fields[0] == kImportedMaterialsRow)
+            record.ImportedMaterials = PathFromUtf8(fields[1]);
         else
             return std::nullopt;
     }
@@ -589,6 +600,71 @@ std::string ImportedMeshMaterialName(MaterialAlphaMode alphaMode)
     case MaterialAlphaMode::Opaque: break;
     }
     return "engine-default-pbr";
+}
+
+std::string ImportedPhysicalMaterialName(const GUID& materialGuid)
+{
+    return "embedded-physical-" + materialGuid.ToString();
+}
+
+bool IsImportedPhysicalMaterialName(std::string_view name)
+{
+    constexpr std::string_view prefix = "embedded-physical-";
+    if (!name.starts_with(prefix))
+        return false;
+    const GUID guid{String(name.substr(prefix.size()))};
+    return !guid.IsNull() && ImportedPhysicalMaterialName(guid) == name;
+}
+
+bool WriteImportedMaterialCookDocuments(const std::filesystem::path& path,
+    std::span<const ImportedMaterialCookDocument> documents, std::string& error)
+{
+    nlohmann::json rows = nlohmann::json::object();
+    for (const auto& entry : documents)
+        rows[entry.Name] = SerializeMaterialDocument(entry.Document);
+    if (!PublishTextFile(path, rows.dump()))
+    {
+        error = "Could not write imported material documents to '" + PathToUtf8(path) + "'.";
+        return false;
+    }
+    return true;
+}
+
+std::vector<ImportedMaterialCookDocument> ReadImportedMaterialCookDocuments(
+    const std::filesystem::path& path, std::string& error)
+{
+    error.clear();
+    String text;
+    if (!ReadFileTextShared(path, text))
+    {
+        error = "Could not read imported material documents from '" + PathToUtf8(path) + "'.";
+        return {};
+    }
+    const auto rows = nlohmann::json::parse(text, nullptr, false);
+    if (!rows.is_object())
+    {
+        error = "Expected imported material documents keyed by cook name in '" + PathToUtf8(path) + "'.";
+        return {};
+    }
+    std::vector<ImportedMaterialCookDocument> documents;
+    documents.reserve(rows.size());
+    for (const auto& [name, json] : rows.items())
+    {
+        if (!IsImportedPhysicalMaterialName(name))
+        {
+            error = "Invalid imported material cook name '" + name + "'.";
+            return {};
+        }
+        const std::string bytes = json.dump();
+        MaterialAsset asset(GUID::Generate(), path.parent_path() / PathFromUtf8(name + ".material"));
+        if (!asset.LoadFromData(std::span(reinterpret_cast<const uint8*>(bytes.data()), bytes.size())))
+        {
+            error = "Could not parse imported material '" + name + "': " + Join(asset.GetErrors(), "; ");
+            return {};
+        }
+        documents.push_back({name, asset.GetDocument()});
+    }
+    return documents;
 }
 
 namespace

@@ -1843,7 +1843,7 @@ bool VulkanDevice::CreateInstance(const DeviceDesc& desc)
 #if defined(GE_PLATFORM_MOBILE)
     const char* const* glfwExtensions = SDL_Vulkan_GetInstanceExtensions(&glfwExtensionCount);
 #else
-    const char** glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
+    const char** glfwExtensions = m_UseSwapchain ? glfwGetRequiredInstanceExtensions(&glfwExtensionCount) : nullptr;
 #endif
     if (glfwExtensions && glfwExtensionCount > 0)
     {
@@ -2633,9 +2633,11 @@ bool VulkanDevice::CreateLogicalDevice()
         vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &meshQuery);
     }
     bool meshShaderEnabled = meshFeatures.meshShader == VK_TRUE;
-    const bool taskShaderEnabled = meshFeatures.taskShader == VK_TRUE &&
+    // ClusterLOD uses a task stage even when static meshlet draws are off.
+    const bool taskShaderEnabled = meshShaderEnabled && meshFeatures.taskShader == VK_TRUE;
+    const bool staticMeshletsEnabled = taskShaderEnabled &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
-    deviceFeatures.vertexPipelineStoresAndAtomics = taskShaderEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
+    deviceFeatures.vertexPipelineStoresAndAtomics = staticMeshletsEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_TEMPORAL_MESHLETS", false);
     if (meshShaderEnabled)
     {
@@ -2682,6 +2684,8 @@ bool VulkanDevice::CreateLogicalDevice()
         }
     }
 
+    // SPIR-V 1.6 compute stages can encode their workgroup size with LocalSizeId.
+    enabled13.maintenance4 = supported13.maintenance4;
     enabled13.synchronization2 = supported13.synchronization2;
     enabled13.dynamicRendering = supported13.dynamicRendering;
     // We compile shaders to SPIR-V 1.6, where glslang lowers `discard` to
@@ -4214,7 +4218,8 @@ void VulkanDevice::QueryDeviceCapabilities()
     }
 
     // Query mesh shader properties if supported
-    if (m_TaskShaderEnabled && m_Capabilities.supportsBufferDeviceAddress && m_Capabilities.supportsShaderInt64)
+    if (m_TaskShaderEnabled && m_Capabilities.supportsBufferDeviceAddress && m_Capabilities.supportsShaderInt64 &&
+        GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false))
     {
         VkPhysicalDeviceMeshShaderPropertiesEXT limits{};
         limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;

@@ -807,21 +807,33 @@ uint CBT_RangeCells(vec2 uvMin, vec2 uvMax, uvec2 cells, out uvec2 c0, out uvec2
     return (span <= 1u) ? 0u : uint(findMSB(span - 1u)) + 1u;
 }
 
-// The lowest and highest normalized height over the stored blocks of one pyramid that cover the
-// cells [c0, c1] at `level`, the pyramid's level starting at entry `offset`.
-vec2 CBT_RangeOverBlocks(uvec2 cells, uvec2 c0, uvec2 c1, uint level, uint offset)
+// CBT_RangeCells limits each axis to two blocks. Repeated corners on narrower
+// boxes leave the extrema unchanged and keep the four reads independent.
+uvec4 CBT_RangeBlocks(uvec2 cells, uvec2 c0, uvec2 c1, uint level)
 {
     uint dimX = CBT_HeightRangeDim(cells.x, level);
     uvec2 b0 = c0 >> level;
     uvec2 b1 = c1 >> level;
-    vec2 acc = vec2(3.0e38, -3.0e38);
-    for (uint y = b0.y; y <= b1.y; ++y)
-        for (uint x = b0.x; x <= b1.x; ++x)
-        {
-            vec2 r = CBT_LoadHeightRange(offset + y * dimX + x);
-            acc = vec2(min(acc.x, r.x), max(acc.y, r.y));
-        }
-    return acc;
+    return uvec4(b0.y, b0.y, b1.y, b1.y) * dimX + uvec4(b0.x, b1.x, b0.x, b1.x);
+}
+
+vec4 CBT_LoadHeightDifferences(uint block)
+{
+    uint w = CBT_HEIGHT_DIFFERENCES_FIRST_WORD + 4u * block;
+    return uintBitsToFloat(uvec4(gHeightRange.Range[w], gHeightRange.Range[w + 1u],
+                                 gHeightRange.Range[w + 2u], gHeightRange.Range[w + 3u]));
+}
+
+// The lowest and highest normalized height over the stored blocks of one pyramid that cover the
+// cells [c0, c1] at `level`, the pyramid's level starting at entry `offset`.
+vec2 CBT_RangeOverBlocks(uvec2 cells, uvec2 c0, uvec2 c1, uint level, uint offset)
+{
+    uvec4 blocks = offset + CBT_RangeBlocks(cells, c0, c1, level);
+    vec2 a = CBT_LoadHeightRange(blocks.x);
+    vec2 b = CBT_LoadHeightRange(blocks.y);
+    vec2 c = CBT_LoadHeightRange(blocks.z);
+    vec2 d = CBT_LoadHeightRange(blocks.w);
+    return vec2(min(min(a.x, b.x), min(c.x, d.x)), max(max(a.y, b.y), max(c.y, d.y)));
 }
 
 // The lowest and highest normalized height over the lattice cells a UV box touches. A box within
@@ -881,18 +893,9 @@ vec2 CBT_PyramidRangeOverUV(uvec2 cells, vec2 uvMin, vec2 uvMax, out vec4 differ
     differences = vec4(3.0e38);
     if (level == first)
     {
-        uint dimX = CBT_HeightRangeDim(cells.x, first);
-        uvec2 b0 = c0 >> first;
-        uvec2 b1 = c1 >> first;
-        differences = vec4(0.0);
-        for (uint y = b0.y; y <= b1.y; ++y)
-            for (uint x = b0.x; x <= b1.x; ++x)
-            {
-                uint w = CBT_HEIGHT_DIFFERENCES_FIRST_WORD + 4u * (y * dimX + x);
-                uvec4 bits = uvec4(gHeightRange.Range[w], gHeightRange.Range[w + 1u], gHeightRange.Range[w + 2u],
-                                   gHeightRange.Range[w + 3u]);
-                differences = max(differences, uintBitsToFloat(bits));
-            }
+        uvec4 blocks = CBT_RangeBlocks(cells, c0, c1, first);
+        differences = max(max(CBT_LoadHeightDifferences(blocks.x), CBT_LoadHeightDifferences(blocks.y)),
+                          max(CBT_LoadHeightDifferences(blocks.z), CBT_LoadHeightDifferences(blocks.w)));
     }
     return CBT_RangeOverBlocks(cells, c0, c1, level, gHeightRange.Range[2u + level]);
 }

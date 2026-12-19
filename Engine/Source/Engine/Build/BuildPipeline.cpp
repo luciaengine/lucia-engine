@@ -57,6 +57,7 @@
 #include "Assets/Parsers/SceneAssetParser.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
@@ -2182,6 +2183,8 @@ struct ShippedMaterialNamer
     FlatMap<GUID, const AssetManifestEntry*> Entries;
     FlatMap<GUID, std::optional<MeshLayoutMaterial>> Named;
     std::vector<std::string> Warnings;
+    FlatMap<GUID, MeshLayoutMaterial> Embedded;
+    std::vector<ImportedMaterialCookDocument> ImportedDocuments;
 };
 
 // `guid` as the cook names it: empty when it is no shipped material file the cook reads. A material the cook scans
@@ -2210,18 +2213,32 @@ std::optional<MeshLayoutMaterial> NameShippedMaterial(ShippedMaterialNamer& name
     return result;
 }
 
-// The material slot `slotIndex` of `model` draws: an embedded one by the stand-in of its alpha mode.
+// A slot uses its assigned asset, an imported standard stand-in, or its own physical document.
 std::optional<MeshLayoutMaterial> NameSlotMaterial(ShippedMaterialNamer& namer, const GUID& modelGuid,
                                                    const ModelAsset& model, const std::vector<GUID>& slots,
                                                    uint32 slotIndex)
 {
     if (slotIndex >= slots.size())
         return std::nullopt;
-    if (slots[slotIndex] != Engine::Renderer::ModelMaterialBridge::DeriveMaterialGuid(modelGuid, slotIndex))
-        return NameShippedMaterial(namer, slots[slotIndex]);
-    const MaterialDocument document =
-        Engine::Renderer::ModelMaterialBridge::Convert(modelGuid, slotIndex, model.GetMaterials()[slotIndex]).document;
-    return MeshLayoutMaterial{ImportedMeshMaterialName(document.alphaMode), document.ignoreVertexColor};
+    const auto& guid = slots[slotIndex];
+    if (guid != Engine::Renderer::ModelMaterialBridge::DeriveMaterialGuid(modelGuid, slotIndex))
+        return NameShippedMaterial(namer, guid);
+    if (const auto* named = namer.Embedded.Find(guid))
+        return *named;
+
+    auto document = Engine::Renderer::ModelMaterialBridge::Convert(modelGuid, slotIndex, model.GetMaterials()[slotIndex]).document;
+    constexpr auto physical = Rendering::MaterialKeyword::ClearCoat | Rendering::MaterialKeyword::Sheen |
+        Rendering::MaterialKeyword::Anisotropy | Rendering::MaterialKeyword::Iridescence |
+        Rendering::MaterialKeyword::Transmission;
+    const auto keywords = Engine::Renderer::DeriveBaseVariantKey(document).materialKeywords;
+    const bool ownDocument = (keywords & physical) != Rendering::MaterialKeyword::None ||
+        document.surfaceShader == "Surfaces/standard_pbr_gltf.glsl";
+    MeshLayoutMaterial named{ownDocument ? ImportedPhysicalMaterialName(guid) : ImportedMeshMaterialName(document.alphaMode),
+                             document.ignoreVertexColor};
+    if (ownDocument)
+        namer.ImportedDocuments.push_back({named.Material, std::move(document)});
+    namer.Embedded.InsertOrAssign(guid, named);
+    return named;
 }
 
 // The layout of the GPU entry the registry makes for `mesh`: None when it makes none.
@@ -2242,14 +2259,15 @@ size_t CountDistinct(const std::vector<MeshLayoutPair>& pairs, Select select)
 }
 } // namespace
 
-fs::path BuildPipeline::WriteExportMeshLayouts(const BuildSettings& s, const AssetManifest& manifest,
-                                               const ShipRules& shipRules, const DesktopMaterialCookInputs& inputs)
+bool WriteExportMeshMaterials(const AssetRegistry& registry, const fs::path& assetRoot,
+                              const AssetManifest& manifest, const ShipRules& shipRules,
+                              const fs::path& scratchRoot, DesktopMaterialCookInputs& inputs,
+                              std::vector<std::string>& warnings, std::string& error)
 {
+    error.clear();
     const auto start = std::chrono::steady_clock::now();
-    const AssetRegistry& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
-    const fs::path assetRoot = EngineCore::GetInstance().GetResolvedAssetRoot();
     const fs::path contentRoot = inputs.ProjectAssets.parent_path();
-    ShippedMaterialNamer namer{contentRoot, {}, {}, {}, {}};
+    ShippedMaterialNamer namer{contentRoot, {}, {}, {}, {}, {}, {}};
     // The cook's own roots: the staged assets as the project, then each package it scans.
     namer.CookRoots.AssetSourceRoots = MaterialCookAssetSourceRoots(inputs.ProjectAssets, inputs.ScanRoots);
     for (const AssetManifestEntry& entry : manifest.entries)
@@ -2290,7 +2308,7 @@ fs::path BuildPipeline::WriteExportMeshLayouts(const BuildSettings& s, const Ass
         ModelAsset model(entry.guid, source);
         if (!model.Load())
         {
-            m_Progress.warnings.push_back("Mesh layout walk: failed to load " + PathToUtf8(source) +
+            warnings.push_back("Mesh layout walk: failed to load " + PathToUtf8(source) +
                                           "; its materials can compile their shaders while the game runs.");
             continue;
         }
@@ -2350,7 +2368,7 @@ fs::path BuildPipeline::WriteExportMeshLayouts(const BuildSettings& s, const Ass
     const auto distinctUnion = std::ranges::unique(unionNames);
     unionNames.erase(distinctUnion.begin(), distinctUnion.end());
     for (std::string& warning : namer.Warnings)
-        m_Progress.warnings.push_back(std::move(warning));
+        warnings.push_back(std::move(warning));
     Logger::Log::Info("Build: Mesh layouts: {} pairs on {} layouts for {} materials; the union of {} materials "
                       "({} always-ship, the rest of prefab overrides without their model) on {} layouts adds {} "
                       "pairs; {} models loaded in {:.2f} s",
@@ -2360,20 +2378,30 @@ fs::path BuildPipeline::WriteExportMeshLayouts(const BuildSettings& s, const Ass
                       pairs.size() - drawnPairs, modelsLoaded,
                       std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
 
-    const fs::path file = s.projectRoot / ".Build" / "mesh-layouts.txt";
-    std::error_code ec;
+    const fs::path layoutFile = scratchRoot / "mesh-layouts.txt";
     if (pairs.empty())
     {
-        fs::remove(file, ec);
-        return {};
+        std::error_code ec;
+        fs::remove(layoutFile, ec);
     }
-    std::string error;
-    if (!WriteMeshLayoutPairs(file, pairs, error))
+    else if (WriteMeshLayoutPairs(layoutFile, pairs, error))
+        inputs.MeshLayouts = layoutFile;
+    else if (namer.ImportedDocuments.empty())
     {
-        m_Progress.warnings.push_back(error);
-        return {};
+        warnings.push_back(error);
+        error.clear();
     }
-    return file;
+    else
+        return false;
+
+    if (!namer.ImportedDocuments.empty())
+    {
+        const auto documentsFile = scratchRoot / "imported-materials.json";
+        if (!WriteImportedMaterialCookDocuments(documentsFile, namer.ImportedDocuments, error))
+            return false;
+        inputs.ImportedMaterials = documentsFile;
+    }
+    return true;
 }
 
 bool BuildPipeline::CookMaterialVariants(const fs::path& contentRoot, const BuildSettings& s,
@@ -2394,7 +2422,15 @@ bool BuildPipeline::CookMaterialVariants(const fs::path& contentRoot, const Buil
         return true;
     }
     inputs.WorldPassReach = WriteExportWorldPassReach(s, manifest);
-    inputs.MeshLayouts = WriteExportMeshLayouts(s, manifest, shipRules, inputs);
+    auto& engine = EngineCore::GetInstance();
+    std::string meshError;
+    if (!WriteExportMeshMaterials(engine.GetAssetManager().GetRegistry(), engine.GetResolvedAssetRoot(),
+                                  manifest, shipRules, s.projectRoot / ".Build", inputs,
+                                  m_Progress.warnings, meshError))
+    {
+        m_Progress.errors.push_back(std::move(meshError));
+        return false;
+    }
 
     const ProcessLaunch launch{.Executable = PathToUtf8(tool), .Arguments = DesktopMaterialCookArguments(inputs)};
     Logger::Log::Info("Build: material variant cook: {}", CommandForLog(launch));
@@ -2414,6 +2450,22 @@ bool BuildPipeline::CookMaterialVariants(const fs::path& contentRoot, const Buil
     if (!cook.Warning.empty())
         m_Progress.warnings.push_back(cook.Warning);
     LogCookSummary(result.output);
+    if (!inputs.ImportedMaterials.empty())
+    {
+        if (!cook.Record || cook.Record->ImportedMaterials != inputs.ImportedMaterials)
+        {
+            m_Progress.errors.push_back("Material cook did not record the imported physical materials.");
+            return false;
+        }
+        for (const auto& failure : cook.Record->Failures)
+        {
+            if (IsImportedPhysicalMaterialName(failure.Material))
+            {
+                m_Progress.errors.push_back("Could not cook imported material " + failure.Material + ": " + failure.Reason);
+                return false;
+            }
+        }
+    }
     if (!cook.Record)
         return true;
 
@@ -2791,8 +2843,8 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     else
         cfg.scriptAssemblyPath.clear(); // no managed scripts staged (none, or NativeAOT)
 
+    // The project owns autoGenerate. Only the simplification parameters come from the importer.
     const LODImportSettings& lod = GetLODImportSettings();
-    cfg.lod.autoGenerate = lod.AutoGenerateOnImport;
     cfg.lod.count = lod.Config.LodCount;
     cfg.lod.borderRule = static_cast<uint32_t>(lod.Config.BorderRule);
     for (uint32_t i = 0; i < 4u; ++i)
@@ -2802,7 +2854,7 @@ bool BuildPipeline::WriteGameConfig(const fs::path& stagingDir, const BuildSetti
     }
 
     // Runtime LOD selection ships from the project's AUTHORED settings, not
-    // from live engine state the way the import defaults above do: the settings
+    // from live engine state. The settings
     // page and the debug server both poke RenderServices directly, so a
     // diagnostic tweak left standing in the session would otherwise bake into
     // the game.
@@ -2951,13 +3003,14 @@ bool BuildPipeline::StageAssetManifest(const fs::path& contentRoot, const AssetM
                 resolved.Axis.MirrorAxis[0] != defaults.Axis.MirrorAxis[0] ||
                 resolved.Axis.MirrorAxis[1] != defaults.Axis.MirrorAxis[1] ||
                 resolved.Axis.MirrorAxis[2] != defaults.Axis.MirrorAxis[2];
+            const bool weightedNormalsOn = resolved.WeightedNormals.Enabled;
             const bool ufbxNonDefault = isFbx && (
                 resolved.GenerateMissingTangents != defaults.GenerateMissingTangents ||
                 resolved.CleanSkinWeights != defaults.CleanSkinWeights ||
                 resolved.AdjustPivots != defaults.AdjustPivots ||
                 resolved.PreserveGeometryTransforms != defaults.PreserveGeometryTransforms ||
                 resolved.ImportEmbeddedTextures != defaults.ImportEmbeddedTextures);
-            if (ufbxNonDefault || bakeOn || mirrorsNonDefault)
+            if (ufbxNonDefault || bakeOn || mirrorsNonDefault || weightedNormalsOn)
             {
                 const auto boolStr = [](bool v) { return v ? std::string("true") : std::string("false"); };
                 if (isFbx)
@@ -2987,6 +3040,14 @@ bool BuildPipeline::StageAssetManifest(const fs::path& contentRoot, const AssetM
                     record.kv[FbxLoaderOptions::kMirrorAxesKey] =
                         std::format("{},{},{}", resolved.Axis.MirrorAxis[0] ? 1 : 0, resolved.Axis.MirrorAxis[1] ? 1 : 0,
                                     resolved.Axis.MirrorAxis[2] ? 1 : 0);
+                }
+                if (weightedNormalsOn)
+                {
+                    record.kv[FbxLoaderOptions::kWeightedNormalsKey] = "true";
+                    record.kv[FbxLoaderOptions::kWeightedNormalAreaExponentKey] =
+                        std::format("{:.6g}", resolved.WeightedNormals.AreaExponent);
+                    record.kv[FbxLoaderOptions::kWeightedNormalAngleDegreesKey] =
+                        std::format("{:.6g}", resolved.WeightedNormals.AngleThresholdDegrees);
                 }
                 ++fbxKvAssets;
             }

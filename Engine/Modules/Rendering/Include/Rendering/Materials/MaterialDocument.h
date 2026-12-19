@@ -120,6 +120,12 @@ struct MaterialDocument
     // lighting model at all gates on lightingModel itself.
     void FillMissingStandardPBRDefaults();
 
+    /// Restrict the authored StandardPBR blend to the unit interval.
+    void ClampRuntimeVirtualTextureBlend();
+
+    /// Clamp the detail UV scale and the four detail strengths to their supported ranges.
+    void ClampDetailProperties();
+
     int schemaVersion = 3;
 
     std::string materialName;

@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "../ECS/WorldTestAccess.h"
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -2672,3 +2674,33 @@ TEST_F(SplineNetworkDuplicateTests, APavingDuplicatedWithItsBedExcludesTheCopied
     EXPECT_EQ(m_World->GetComponent<GameEngine::Components::SplinePaving>(alone.NewRoots.front())->Members[0].Entity, bed);
 }
 } // namespace
+
+TEST(EntityDuplicate, RollsBackEarlierAndPartialSubtreesWhenAStrictBatchRunsOutOfRoom)
+{
+    using namespace GameEngine;
+    ECS::World world;
+    ECS::WorldTestAccess::SetEntityLimit(world, 5u);
+    const auto root = world.CreateEntity();
+    const auto child = world.CreateEntity();
+    ASSERT_TRUE(root.IsValid());
+    ASSERT_TRUE(child.IsValid());
+    world.AddComponentImmediate(child, Components::Parent{.Entity = root});
+
+    ECS::EntityHandle firstCopy;
+    {
+        Editor::EntityDuplicateBatch batch(world);
+        const auto first = Editor::DuplicateEntitySubtreeRoots(world, {root}, &batch);
+        ASSERT_EQ(first.NewRoots.size(), 1u);
+        firstCopy = first.NewRoots.front();
+        ASSERT_EQ(batch.Clones().size(), 2u);
+        ASSERT_EQ(world.GetEntityCount(), 4u);
+        const auto second = Editor::DuplicateEntitySubtreeRoots(world, {root}, &batch);
+        EXPECT_TRUE(second.NewRoots.empty());
+        EXPECT_EQ(batch.Clones().size(), 3u);
+    }
+    EXPECT_EQ(world.GetEntityCount(), 2u);
+    EXPECT_FALSE(world.IsValid(firstCopy));
+    EXPECT_TRUE(world.IsValid(root));
+    ASSERT_TRUE(world.IsValid(child));
+    EXPECT_EQ(world.GetComponent<Components::Parent>(child)->Entity, root);
+}

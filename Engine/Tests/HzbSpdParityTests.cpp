@@ -322,16 +322,9 @@ class HzbSpdParityTest : public ::testing::TestWithParam<HzbParityCase>
         return v;
     }
 
-    // Runs both build paths over the same depth pattern and reads back every
-    // mip of both pyramids (chain first, then the two SPD dispatches).
-    void BuildBoth(uint32_t w, uint32_t h, const std::vector<float>& depthTexels,
-                   std::vector<std::vector<float>>& outChain,
-                   std::vector<std::vector<float>>& outSpd)
+    void PrepareDepth(uint32_t w, uint32_t h, const std::vector<float>& depthTexels,
+                      TextureHandle& depthTex, BufferHandle& upload)
     {
-        const uint32_t levels = MipChainLength(w, h);
-        ASSERT_LE(w >> 7u, 32u) << "size exceeds the SPD path's mip-7 tile cap";
-        ASSERT_LE(h >> 7u, 32u) << "size exceeds the SPD path's mip-7 tile cap";
-
         // Depth source (sampled in both paths, like View.DepthResolved).
         TextureDesc dd{};
         dd.width = w;
@@ -343,7 +336,7 @@ class HzbSpdParityTest : public ::testing::TestWithParam<HzbParityCase>
         dd.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
         dd.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
         dd.debugName = "HzbSpdParity.Depth";
-        TextureHandle depthTex = m_Device->CreateTexture(dd);
+        depthTex = m_Device->CreateTexture(dd);
         m_Textures.push_back(depthTex);
 
         BufferDesc ud{};
@@ -351,12 +344,27 @@ class HzbSpdParityTest : public ::testing::TestWithParam<HzbParityCase>
         ud.usage = static_cast<uint32_t>(BufferUsage::TransferSrc);
         ud.memoryUsage = BufferMemoryUsage::Upload;
         ud.debugName = "HzbSpdParity.DepthUpload";
-        BufferHandle upload = m_Device->CreateBuffer(ud);
+        upload = m_Device->CreateBuffer(ud);
         m_Buffers.push_back(upload);
         void* mapped = m_Device->MapBuffer(upload);
         ASSERT_NE(mapped, nullptr);
         std::memcpy(mapped, depthTexels.data(), ud.size);
         m_Device->UnmapBuffer(upload);
+    }
+
+    // Runs both build paths over the same depth pattern and reads back every
+    // mip of both pyramids (chain first, then the two SPD dispatches).
+    void BuildBoth(uint32_t w, uint32_t h, const std::vector<float>& depthTexels,
+                   std::vector<std::vector<float>>& outChain,
+                   std::vector<std::vector<float>>& outSpd)
+    {
+        const uint32_t levels = MipChainLength(w, h);
+        ASSERT_LE(w >> 7u, 32u) << "size exceeds the SPD path's mip-7 tile cap";
+        ASSERT_LE(h >> 7u, 32u) << "size exceeds the SPD path's mip-7 tile cap";
+
+        TextureHandle depthTex{};
+        BufferHandle upload{};
+        ASSERT_NO_FATAL_FAILURE(PrepareDepth(w, h, depthTexels, depthTex, upload));
 
         TextureHandle chainTex = MakePyramid(w, h, levels, "HzbSpdParity.Chain");
         TextureHandle spdTex = MakePyramid(w, h, levels, "HzbSpdParity.Spd");
@@ -553,6 +561,71 @@ class HzbSpdParityTest : public ::testing::TestWithParam<HzbParityCase>
     std::vector<TextureViewHandle> m_Views;
     std::vector<BufferHandle> m_Buffers;
 };
+
+// The forest depth resolve feeds mip zero. Exercise each possible minimum
+// position in a complete tile and the clipped footprints at both edges.
+TEST_P(HzbSpdParityTest, DepthCopyIncludesEverySampleOfTheFarthestTile)
+{
+    const uint32_t tile = GetParam().Reduction.ChainMode == kFarthest.ChainMode ? 4u : 1u;
+    constexpr uint32_t w = 19u;
+    constexpr uint32_t h = 17u;
+    const uint32_t width = (w + tile - 1u) / tile;
+    const uint32_t height = (h + tile - 1u) / tile;
+    std::vector<float> depth(w * h, 1.0f);
+    for (uint32_t i = 0; i < 16u; ++i)
+        depth[5u * (i / 4u) * w + 5u * (i % 4u)] = float(i) / 32.0f;
+    depth.back() = 0.125f;
+    TextureHandle source{};
+    BufferHandle upload{};
+    ASSERT_NO_FATAL_FAILURE(PrepareDepth(w, h, depth, source, upload));
+    const auto target = MakePyramid(width, height, 1u, "DepthCopy.Tiles");
+    ShaderPackage pkg{};
+    std::string err;
+    ASSERT_TRUE(LoadShaderPkg("Shaders/depth_copy.shaderpkg", m_Device->PreferredShaderSource(), pkg, &err)) << err;
+    ComputePipelineDesc cd{};
+    cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(pkg.stageBytes.at("cs"));
+    cd.DescriptorSetLayouts.push_back(m_Device->InternDescriptorSetLayout(m_FromDepthLayout));
+    cd.Specialization.emplace().AddConstant(0u, static_cast<int32_t>(tile));
+    cd.DebugName = "DepthCopy.Tiles";
+    const auto pipeline = m_Device->GetOrCreateComputePipeline(m_Device->InternComputePipeline(cd));
+    ASSERT_TRUE(pipeline.IsValid());
+    const auto readback = m_Device->CreateReadbackBuffer(width * height * sizeof(float));
+    m_Buffers.push_back(readback);
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->CopyBufferToTextureSubresource(upload, source, 0u, 0u, w, h);
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(source, ResourceState::CopyDest, ResourceState::ShaderResource));
+    TransitionForStorageAccess(cl.get(), target, ResourceState::Undefined, 0u, 1u);
+    DescriptorSetDesc desc{};
+    desc.layout = m_FromDepthLayout;
+    desc.transient = true;
+    const auto ds = m_Device->CreateDescriptorSet(desc);
+    m_Device->UpdateCombinedImageSamplerBinding(ds, 0, source, m_DepthSampler);
+    m_Device->UpdateStorageImageBinding(ds, 1, MipView(target, 0u));
+    cl->SetPipeline(pipeline);
+    cl->BindDescriptorSet(0, ds, pipeline);
+    cl->Dispatch((width + 7u) / 8u, (height + 7u) / 8u, 1u);
+    cl->Barrier(ResourceBarrier::CreateMemoryBarrier(
+        static_cast<uint64_t>(PipelineStageMask::ComputeShader), static_cast<uint64_t>(PipelineStageMask::Transfer),
+        static_cast<uint64_t>(ResourceAccessMask::ShaderWrite), static_cast<uint64_t>(ResourceAccessMask::TransferRead)));
+    cl->CopyTextureSubresourceToBuffer(target, 0u, 0u, readback, width, height, 0, 0, 0, 0);
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->FinalizeFrame();
+    m_Device->WaitForIdle();
+    const auto* actual = static_cast<const float*>(m_Device->MapBuffer(readback));
+    ASSERT_NE(actual, nullptr);
+    std::vector<float> expected(width * height, 1.0f);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x)
+        {
+            float& value = expected[(y / tile) * width + x / tile];
+            value = std::min(value, depth[y * w + x]);
+        }
+    for (size_t i = 0; i < expected.size(); ++i)
+        EXPECT_EQ(actual[i], expected[i]) << "tile " << i;
+    m_Device->UnmapBuffer(readback);
+}
 
 // Both paths against values written by hand: mip 0 is the sampled depth as it is, and mip 1
 // keeps the farthest (MIN) or the nearest (MAX) depth of each 2x2 block.

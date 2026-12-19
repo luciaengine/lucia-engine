@@ -57,6 +57,8 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldDrawBuilder.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
@@ -1708,6 +1710,19 @@ cam.position.set(12, 3, 2);
 cam.lookAt(12, 3, -5);
 scene.add(cam);
 
+const extraNodes = new THREE.Group();
+extraNodes.name = 'ExtraNodes';
+globalThis.__addMirrorNodes = () => {
+    for (let i = 0; i < 80; ++i) {
+        const node = new THREE.Object3D();
+        node.name = `ExtraNode${i}`;
+        node.position.set(i, 2, -3);
+        extraNodes.add(node);
+    }
+    scene.add(extraNodes);
+};
+globalThis.__removeMirrorNodes = () => scene.remove(extraNodes);
+
 globalThis.__mirrorProbe = () => ({
     worldX: hullGroup.matrixWorld.elements[12],
     groupX: hullGroup.position.x,
@@ -1841,6 +1856,27 @@ animate();
         const size_t idx = (64u * outW + 64u) * 4u;
         EXPECT_LT(rgba[idx + 1], 20u); // hidden mesh reveals black clear
     }
+
+    // Grow the scene past the initial packet capacity and then shrink it.
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("__addMirrorNodes();", "<grow-mirror>", error)) << error;
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 85u);
+    const auto extraParent = findByName("ExtraNodes");
+    const auto lastExtra = findByName("ExtraNode79");
+    ASSERT_TRUE(world.IsValid(extraParent));
+    ASSERT_TRUE(world.IsValid(lastExtra));
+    const auto* parent = world.GetComponent<Components::Parent>(lastExtra);
+    const auto* transform = world.GetComponent<Components::Transform>(lastExtra);
+    ASSERT_NE(parent, nullptr);
+    ASSERT_NE(transform, nullptr);
+    EXPECT_EQ(parent->Entity, extraParent);
+    EXPECT_NEAR(transform->Position.X, 79.0, 1e-4);
+    EXPECT_NEAR(transform->Position.Z, 3.0, 1e-4);
+
+    ASSERT_TRUE(session.JsRuntime().EvaluateScript("__removeMirrorNodes();", "<shrink-mirror>", error)) << error;
+    ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 4u);
+    EXPECT_FALSE(world.IsValid(lastExtra));
 
     session.Stop();
     EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), 0u);
@@ -8430,6 +8466,63 @@ bulb.name = 'FillBulb';
 bulb.position.set(-2, 1.5, 1);
 scene.add(bulb);
 
+const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), mat, 65);
+batch.name = 'ThreeJsBatch';
+batch.castShadow = true;
+batch.position.set(3, 0, 0);
+batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(1, 0, -2));
+batch.setMatrixAt(1, new THREE.Matrix4().makeTranslation(4, 0, -3));
+batch.setMatrixAt(2, new THREE.Matrix4().makeTranslation(7, 0, -4));
+batch.setMatrixAt(64, new THREE.Matrix4().makeTranslation(100, 0, -4));
+globalThis.setBatchX = (x) => { batch.position.x = x; };
+globalThis.replaceFirstMatrix = (x) => {
+    batch.instanceMatrix.array = batch.instanceMatrix.array.slice();
+    batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
+};
+globalThis.tintFirstInstance = (r) => batch.setColorAt(0, new THREE.Color().setRGB(r, 0.375, 0.75));
+globalThis.setFirstInstance = (x) => batch.setMatrixAt(0, new THREE.Matrix4().makeTranslation(x, 0, -2));
+globalThis.drawBatch = (count, visible = true) => {
+    if (count < 0) {
+        scene.remove(batch);
+    } else {
+        scene.add(batch);
+        batch.count = count;
+        batch.visible = visible;
+    }
+    renderer.render(scene, camera);
+};
+
+let colorBatch;
+globalThis.drawColorBatch = phase => {
+    if (phase < 0) {
+        scene.remove(colorBatch);
+    } else {
+        const color = new THREE.Color();
+        if (!colorBatch) {
+            colorBatch = new THREE.InstancedMesh(
+                new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 10000);
+            colorBatch.name = 'ColorBatch10000';
+            colorBatch.castShadow = true;
+            const matrix = new THREE.Matrix4();
+            for (let index = 0; index < colorBatch.count; ++index) {
+                colorBatch.setMatrixAt(index, matrix.makeTranslation(index % 100 * 0.25, 0, -Math.floor(index / 100) * 0.25));
+                if (index % 2 === 0) colorBatch.setColorAt(index, color.setRGB(0.125, 0.5, 0.875));
+            }
+            scene.add(colorBatch);
+        }
+        if (phase === 1) {
+            for (let index = 63; index < colorBatch.count; index += 100)
+                colorBatch.setColorAt(index, color.setRGB(0.75, 0.25, 0.5));
+        }
+        if (phase === 2) {
+            for (let index = 0; index < colorBatch.count; ++index)
+                colorBatch.setColorAt(index, color.setRGB(0.875, index % 2 ? 0.75 : 0.25, 1.25));
+        }
+        if (phase === 3) colorBatch.instanceColor = null;
+    }
+    renderer.render(scene, camera);
+};
+
 renderer.render(scene, camera);
 )JS";
     }
@@ -8540,6 +8633,180 @@ renderer.render(scene, camera);
     EXPECT_TRUE(world.HasComponent<Components::MeshRenderer>(nativeCube));
     world.Query<ECS::Read<Components::PathTracingEffect>>().Each(
         [](ECS::EntityHandle, const Components::PathTracingEffect&) { ADD_FAILURE() << "Shared Scene added path tracing"; });
+
+    ASSERT_NE(renderServices.GetGPUScene(), nullptr);
+    const auto liveInstances = [&renderServices]() { return renderServices.GetGPUScene()->GetLiveInstanceCount(); };
+    const uint32_t previousInstances = liveInstances();
+    const auto originalProxies = session.SceneMirror().OwnedEntityCount();
+    const auto drawBatch = [&](const char* script) {
+        if (!session.JsRuntime().EvaluateScript(script, "<batch-probe>", error))
+            return false;
+        renderServices.BeginWorldDrawFrame();
+        renderServices.BuildWorldBatchKeys();
+        return true;
+    };
+    const auto batchCamera = renderServices.Views().AllocateCamera("Three.js batch camera");
+    const auto batchView = renderServices.Views().AllocateView("Three.js batch view", batchCamera);
+    renderServices.Views().SetViewWorldId(batchView, world.GetWorldId());
+    const auto submitted = [&]() { return renderServices.GetWorldDrawBuilder().GetSubmissions(batchView); };
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    ASSERT_EQ(submitted().size(), 3u);
+    EXPECT_EQ(liveInstances(), previousInstances + 3u);
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), originalProxies + 1u);
+    const auto& rows = renderServices.GetGPUScene()->GetInstances();
+    ASSERT_GE(rows.size(), 3u);
+    EXPECT_NEAR(rows[rows.size() - 3u].transform[3][0], 4.0f, 1e-4f);
+    EXPECT_NEAR(rows[rows.size() - 3u].transform[3][2], 2.0f, 1e-4f);
+
+    const uint64_t worldId = world.GetWorldId();
+    const auto contentVersion = renderServices.RenderContentVersion(worldId);
+    const auto casterVersion = renderServices.ReadShadowCasterContentVersion(worldId);
+    ASSERT_TRUE(drawBatch("setFirstInstance(8); drawBatch(3)")) << error;
+    EXPECT_EQ(submitted().size(), 3u);
+    EXPECT_GT(renderServices.RenderContentVersion(worldId), contentVersion);
+    EXPECT_GT(renderServices.ReadShadowCasterContentVersion(worldId), casterVersion);
+    const auto steadyContentVersion = renderServices.RenderContentVersion(worldId);
+    const auto steadyCasterVersion = renderServices.ReadShadowCasterContentVersion(worldId);
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_EQ(renderServices.RenderContentVersion(worldId), steadyContentVersion);
+    EXPECT_EQ(renderServices.ReadShadowCasterContentVersion(worldId), steadyCasterVersion);
+
+    renderServices.Views().SetViewRenderLayerMask(batchView, Rendering::RenderLayerMask::FromLayer(1));
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_TRUE(submitted().empty());
+    renderServices.Views().SetViewRenderLayerMask(batchView, Rendering::RenderLayerMask::Default());
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    EXPECT_EQ(submitted().size(), 3u);
+
+    const uint32_t secondSlot = static_cast<uint32_t>(rows.size() - 2u);
+    const auto secondStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(secondSlot);
+    ASSERT_TRUE(drawBatch("setFirstInstance(NaN); drawBatch(3)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 2u);
+    EXPECT_EQ(renderServices.GetGPUScene()->GetInstanceContinuityStamp(secondSlot), secondStamp);
+    EXPECT_NEAR(rows[secondSlot].transform[3][0], 7.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("setFirstInstance(1); drawBatch(3)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 3u);
+
+    ASSERT_TRUE(drawBatch("drawBatch(65)")) << error;
+    ASSERT_EQ(liveInstances(), previousInstances + 65u);
+    EXPECT_NEAR(rows.back().transform[3][0], 103.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("drawBatch(3)")) << error;
+    ASSERT_EQ(liveInstances(), previousInstances + 3u);
+    ECS::EntityHandle dirtyBatchProxy{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
+        if (name.View() == "ThreeJsBatch")
+            dirtyBatchProxy = entity;
+    });
+    const auto* dirtyBatchBounds = world.GetComponent<Components::LocalBounds>(dirtyBatchProxy);
+    ASSERT_NE(dirtyBatchBounds, nullptr);
+    EXPECT_NEAR(dirtyBatchBounds->Box.ToAABB().max.x, 7.5f, 1e-4f);
+
+    const uint32_t firstSlot = static_cast<uint32_t>(rows.size() - 3u);
+    ASSERT_TRUE(drawBatch("tintFirstInstance(0.25); replaceFirstMatrix(2); drawBatch(3); drawBatch(3)")) << error;
+    EXPECT_NEAR(rows[firstSlot].transform[3][0], 5.0f, 1e-4f);
+    EXPECT_NEAR(rows[firstSlot].prevTransform[3][0], 4.0f, 1e-4f);
+    EXPECT_FLOAT_EQ(rows[firstSlot].custom0.x, 0.25f);
+    const auto firstMovedStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot);
+    const auto adjacentStamp = renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot + 1u);
+    ASSERT_TRUE(drawBatch("tintFirstInstance(0.5); drawBatch(3)")) << error;
+    EXPECT_EQ(rows[firstSlot].prevTransform, rows[firstSlot].transform);
+    EXPECT_FLOAT_EQ(rows[firstSlot].custom0.x, 0.5f);
+    EXPECT_GT(renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot), firstMovedStamp);
+    EXPECT_EQ(renderServices.GetGPUScene()->GetInstanceContinuityStamp(firstSlot + 1u), adjacentStamp);
+    EXPECT_TRUE(renderServices.GetFrameMovers().empty());
+
+    // Batch pose changes reach retained rows even when their local matrices stay byte-identical.
+    ASSERT_TRUE(drawBatch("setBatchX(2048); drawBatch(3)")) << error;
+    Mathematics::Vector3Int sector;
+    Rendering::UnpackSector(rows[firstSlot].sectorPacked[0], rows[firstSlot].sectorPacked[1],
+                            sector.X, sector.Y, sector.Z);
+    EXPECT_GT(sector.X, 0);
+    const auto sectorOrigin = static_cast<float>(sector.X) * Mathematics::kWorldSectorSize;
+    EXPECT_NEAR(rows[firstSlot].transform[3][0] + sectorOrigin, 2050.0f, 1e-4f);
+    EXPECT_NEAR(rows[firstSlot].prevTransform[3][0] + sectorOrigin, 5.0f, 1e-4f);
+    ASSERT_TRUE(drawBatch("setBatchX(3); drawBatch(3)")) << error;
+
+    ASSERT_TRUE(drawBatch("drawBatch(1)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 1u);
+    ASSERT_TRUE(drawBatch("drawBatch(1, false)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances);
+    EXPECT_TRUE(submitted().empty());
+    ASSERT_TRUE(drawBatch("drawBatch(2)")) << error;
+    EXPECT_EQ(liveInstances(), previousInstances + 2u);
+    EXPECT_EQ(submitted().size(), 2u);
+    ASSERT_TRUE(drawBatch("drawBatch(0)")) << error;
+    ECS::EntityHandle batchProxy{};
+    world.Query<ECS::Read<Components::Name>>().Each([&](ECS::EntityHandle entity, const Components::Name& name) {
+        if (name.View() == "ThreeJsBatch")
+            batchProxy = entity;
+    });
+    ASSERT_TRUE(batchProxy.IsValid());
+    EXPECT_FALSE(session.SceneMirror().IsPickableEntity(batchProxy));
+    EXPECT_FALSE(world.HasComponent<Components::LocalBounds>(batchProxy));
+
+    // Visit every rendered row in a 10,000-copy batch, including white defaults and RGB edits.
+    const auto verifyColors = [&](int phase) {
+        const auto colorRows = submitted();
+        ASSERT_EQ(colorRows.size(), 10000u);
+        EXPECT_EQ(liveInstances(), previousInstances + 10000u);
+        EXPECT_TRUE(renderServices.GetFrameMovers().empty());
+        const auto& instances = renderServices.GetGPUScene()->GetInstances();
+        std::vector<bool> visited(10000u);
+        for (const auto& submission : colorRows)
+        {
+            ASSERT_LT(submission.instanceIndex, instances.size());
+            const auto& row = instances[submission.instanceIndex];
+            const int index = static_cast<int>(std::lround(row.transform[3][0] * 4.0f)) +
+                              static_cast<int>(std::lround(row.transform[3][2] * 4.0f)) * 100;
+            ASSERT_GE(index, 0);
+            ASSERT_LT(index, 10000);
+            EXPECT_FALSE(visited[index]);
+            visited[index] = true;
+            Mathematics::Vector4 expected{1.0f, 1.0f, 1.0f, 1.0f};
+            if (phase <= 1 && index % 2 == 0)
+                expected = {0.125f, 0.5f, 0.875f, 1.0f};
+            if (phase == 1 && index % 100 == 63)
+                expected = {0.75f, 0.25f, 0.5f, 1.0f};
+            if (phase == 2)
+                expected = {0.875f, index % 2 ? 0.75f : 0.25f, 1.25f, 1.0f};
+            ASSERT_FLOAT_EQ(row.custom0.x, expected.x) << index;
+            ASSERT_FLOAT_EQ(row.custom0.y, expected.y) << index;
+            ASSERT_FLOAT_EQ(row.custom0.z, expected.z) << index;
+            ASSERT_FLOAT_EQ(row.custom0.w, 1.0f);
+        }
+    };
+    ASSERT_TRUE(drawBatch("drawColorBatch(0)")) << error;
+    verifyColors(0);
+    const auto beforeColorContent = renderServices.RenderContentVersion(worldId);
+    const auto beforeColorShadows = renderServices.ReadShadowCasterContentVersion(worldId);
+    ASSERT_TRUE(drawBatch("drawColorBatch(1); drawColorBatch(1)")) << error;
+    verifyColors(1);
+    EXPECT_GT(renderServices.RenderContentVersion(worldId), beforeColorContent);
+    EXPECT_EQ(renderServices.ReadShadowCasterContentVersion(worldId), beforeColorShadows);
+    ASSERT_TRUE(drawBatch("drawColorBatch(2)")) << error;
+    verifyColors(2);
+    ASSERT_TRUE(drawBatch("drawColorBatch(3)")) << error;
+    verifyColors(3);
+    ASSERT_TRUE(drawBatch("drawColorBatch(-1)")) << error;
+    EXPECT_TRUE(submitted().empty());
+
+    ASSERT_TRUE(drawBatch("drawBatch(2)")) << error;
+    ASSERT_EQ(liveInstances(), previousInstances + 2u);
+
+    const auto priorGeneration = renderServices.GPUSceneGeneration();
+    renderServices.Shutdown();
+    ASSERT_TRUE(renderServices.Initialize(device));
+    ASSERT_NE(renderServices.GPUSceneGeneration(), priorGeneration);
+    const auto sentinel = renderServices.GetGPUScene()->AddInstance({});
+    ASSERT_NE(sentinel, Rendering::GPUScene::kInvalidInstanceIndex);
+    ASSERT_TRUE(session.Tick(0.0f, error)) << error;
+    renderServices.BeginWorldDrawFrame();
+    renderServices.BuildWorldBatchKeys();
+    EXPECT_EQ(liveInstances(), 3u);
+    ASSERT_TRUE(drawBatch("drawBatch(-1)")) << error;
+    EXPECT_EQ(liveInstances(), 1u);
+    renderServices.GetGPUScene()->RemoveInstance(sentinel);
+    EXPECT_EQ(session.SceneMirror().OwnedEntityCount(), originalProxies);
 
     sceneComp.UseSharedScene = false;
     session.SyncNativePathTracingFromComponent(sceneComp);

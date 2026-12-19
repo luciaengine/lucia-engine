@@ -401,10 +401,10 @@ struct MaterialData
 #define GE_FIELD(type, name) type name;
 #include "../Includes/material_params.glsl"
 #undef GE_FIELD
-    uint TextureIndices[8];
-    vec4 TextureST[8];
-    vec4 TextureST2[8];
-    uint SamplerIndices;
+    uint TextureIndices[12];
+    vec4 TextureST[12];
+    vec4 TextureST2[12];
+    uint SamplerIndices[2];
     uint NormalVarianceIndex; // bindless index of the normal map's BC4 variance companion (black when none)
     uint AlbedoCoverageKept; // 1 when the albedo map keeps its alpha coverage in each mip (TextureCook)
     uint VirtualMaterialBundleId; // 0 = conventional textures; >= 1 resolves through VirtualMaterialPageTableBuffer

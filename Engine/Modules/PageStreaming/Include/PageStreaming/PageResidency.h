@@ -128,6 +128,10 @@ public:
     /// thread, between Updates.
     bool FetchCpuPage(uint32 stream, const PageAddress& address);
 
+    /// Warm one planar height page after Update when the frame has spare fetch time and CPU bytes.
+    /// Returns true if it attempted a fetch. No cache assignment or load queue entry is made.
+    bool WarmCpuPage(uint32 stream, const PageAddress& address);
+
     /// Stream `stream`'s pages over level-0 samples `level0Rect` of face `face` changed in place (the owner applies it
     /// at upload). Each resident page of that face that reads the rect (at GeneratedPagePlanes::MarginSamples, else the
     /// apron) reloads before its field's wanted loads; its slot keeps the old content until PageCache::Rewrite.
@@ -376,6 +380,8 @@ private:
     uint32 m_InFlightCount = 0;
     uint32 m_CpuInFlightCount = 0; // the loads in flight started for the CPU pages
     uint32 m_LoadsStarted = 0;
+    uint32 m_SyncFetchesThisFrame = 0;
+    std::chrono::steady_clock::time_point m_LastSyncFetchStart{};
     uint64 m_NextEpoch = 1;
 };
 

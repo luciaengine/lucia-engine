@@ -219,6 +219,10 @@ TEST(SrgbEncodeDither, GradientQuantizesDithered)
 
     // ── Statistics on the red channel along the gradient axis (all channels
     // carry the same signal; rows are independent dither realizations).
+    // A repeating screen gradient can pass both amplitude and run-length
+    // checks. Its phase nearly repeats every 13 rows on this horizontal ramp.
+    constexpr uint32_t kLag = 13;
+    uint64_t changedRows = 0;
     uint64_t runs = 0;
     uint8_t minV = 255;
     uint8_t maxV = 0;
@@ -229,6 +233,8 @@ TEST(SrgbEncodeDither, GradientQuantizesDithered)
         for (uint32_t x = 0; x < kW; ++x)
         {
             const uint8_t v = out[(static_cast<size_t>(y) * kW + x) * 4];
+            if (y >= kLag && v != out[(static_cast<size_t>(y - kLag) * kW + x) * 4])
+                ++changedRows;
             if (static_cast<int>(v) != prev)
             {
                 ++runs;
@@ -245,6 +251,7 @@ TEST(SrgbEncodeDither, GradientQuantizesDithered)
     }
     device->UnmapBuffer(readback);
 
+    EXPECT_GT(changedRows, kW * (kH - kLag) / 4u) << "Dither repeats vertically";
     const double meanRun = static_cast<double>(kW) * kH / static_cast<double>(runs);
 
     // The gradient must actually span its encoded range — a constant or black

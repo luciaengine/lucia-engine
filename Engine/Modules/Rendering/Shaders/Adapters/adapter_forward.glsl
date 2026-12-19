@@ -513,10 +513,10 @@ struct MaterialData
 #define GE_FIELD(type, name) type name;
 #include "../Includes/material_params.glsl"
 #undef GE_FIELD
-    uint TextureIndices[8];
-    vec4 TextureST[8];  // per-texture affine row 0: x'=dot(vec3(uv,1), xyz)
-    vec4 TextureST2[8]; // per-texture affine row 1: y'=dot(vec3(uv,1), xyz)
-    uint SamplerIndices; // 8 × 4-bit sampler-preset indices into ge_BindlessSamplers (slot i = bits[i*4..i*4+4))
+    uint TextureIndices[12];
+    vec4 TextureST[12];  // per-texture affine row 0: x'=dot(vec3(uv,1), xyz)
+    vec4 TextureST2[12]; // per-texture affine row 1: y'=dot(vec3(uv,1), xyz)
+    uint SamplerIndices[2]; // 12 × 4-bit sampler-preset indices: slot i is nibble i%8 of word i/8
     uint NormalVarianceIndex; // bindless index of the normal map's BC4 variance companion (black when none)
     uint AlbedoCoverageKept; // 1 when the albedo map keeps its alpha coverage in each mip (TextureCook)
     uint VirtualMaterialBundleId; // 0 = conventional textures; >= 1 resolves through VirtualMaterialPageTableBuffer
@@ -554,7 +554,7 @@ MaterialData ge_MatData;
 // call — never assign to a sampler2D local (the nonuniformEXT decoration must land
 // on the sampled operand).
 #if !defined(GE_COMPAT_PROFILE)
-#define GE_SLOT_SAMPLER(slot) ge_BindlessSamplers[nonuniformEXT((ge_MatData.SamplerIndices >> ((slot)*4u)) & 0xFu)]
+#define GE_SLOT_SAMPLER(slot) ge_BindlessSamplers[nonuniformEXT((ge_MatData.SamplerIndices[(slot) >> 3] >> (((slot) & 7u) * 4u)) & 0xFu)]
 #define GE_SLOT_TEX(slot)     ge_BindlessTextures[nonuniformEXT(ge_MatData.TextureIndices[slot])]
 #endif
 
@@ -583,7 +583,7 @@ struct GE_MaterialTexture
 #if defined(GE_COMPAT_PROFILE)
 #define GE_MATERIAL_TEXTURE(slot) GE_MaterialTexture(uint(slot))
 #else
-#define GE_MATERIAL_TEXTURE(slot) GE_MaterialTexture(ge_MatData.TextureIndices[slot], (ge_MatData.SamplerIndices >> ((slot)*4u)) & 0xFu)
+#define GE_MATERIAL_TEXTURE(slot) GE_MaterialTexture(ge_MatData.TextureIndices[slot], (ge_MatData.SamplerIndices[(slot) >> 3] >> (((slot) & 7u) * 4u)) & 0xFu)
 #endif
 #define albedoMap             GE_MATERIAL_TEXTURE(0)
 #define normalMap             GE_MATERIAL_TEXTURE(1)
@@ -593,6 +593,10 @@ struct GE_MaterialTexture
 #define coatNormalMap         GE_MATERIAL_TEXTURE(5)
 #define roughnessMap          GE_MATERIAL_TEXTURE(6)
 #define metallicMap           GE_MATERIAL_TEXTURE(7)
+#define detailAlbedoMap       GE_MATERIAL_TEXTURE(8)
+#define detailNormalMap       GE_MATERIAL_TEXTURE(9)
+#define detailRoughnessMap    GE_MATERIAL_TEXTURE(10)
+#define detailCavityMap       GE_MATERIAL_TEXTURE(11)
 
 // User-declared texture slots (project surfaces). A surface declares its set with
 // `// @texture <name>` comment tags; the composer resolves each name to an ordinal
@@ -923,7 +927,19 @@ void main()
 #else
     float glassFocus = 1.0; // no normals -> flat (parity with the un-focused dapple)
 #endif
-    oColor = vec4(Props.transmissionColor * Props.transmissionWeight, glassFocus / kGlassCausticFocusMax);
+    float transmissionWeight = Props.transmissionWeight;
+#ifdef GE_GLTF_PHYSICAL_TEXTURES
+    vec2 transmissionUv0 = vec2(0.0);
+    vec2 transmissionUv1 = vec2(0.0);
+#if defined(HAS_UV0) || defined(HAS_VERTEX_OUTPUT_MODIFIER)
+    transmissionUv0 = vUV0;
+#endif
+#ifdef HAS_UV1
+    transmissionUv1 = vUV1;
+#endif
+    transmissionWeight = GE_GltfGlassTransmission(transmissionUv0, transmissionUv1, transmissionWeight);
+#endif
+    oColor = vec4(Props.transmissionColor * transmissionWeight, glassFocus / kGlassCausticFocusMax);
     return;
 #endif
 
@@ -1029,7 +1045,7 @@ void main()
     si.textureST = ge_MatData.TextureST;
     si.textureST2 = ge_MatData.TextureST2;
 #else
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 12; ++i)
     {
         si.textureST[i] = ge_MatData.TextureST[i];
         si.textureST2[i] = ge_MatData.TextureST2[i];
@@ -1238,7 +1254,7 @@ void main()
     {
         GE_MaterialTexture normalVarTex = GE_MaterialTexture(
             ge_MatData.NormalVarianceIndex,
-            (ge_MatData.SamplerIndices >> 4u) & 0xFu);
+            (ge_MatData.SamplerIndices[0] >> 4u) & 0xFu);
         vec2 normalVarSize = vec2(textureSize(normalVarTex, 0));
         vec2 texelDx = normalVarDx * normalVarSize;
         vec2 texelDy = normalVarDy * normalVarSize;
@@ -1606,5 +1622,20 @@ void main()
 
     // finalColor is absolute scene-linear radiance; scene colour stores it at P.
     oColor = vec4(finalColor * GE_PreExposure(), alpha);
+#ifdef GE_SSSR_NORMAL_ROUGHNESS
+    // Negative alpha distinguishes a matte receiver from clear pixels and
+    // reflection directions. All other surfaces need the full ray material.
+    if (ge_mipBiasParams.z > 0.5)
+    {
+        oSpecularWeight = vec4(0.0);
+    #if defined(LIGHTING_MODEL_STANDARD_PBR) && !defined(GE_TRANSMISSION_ENABLED) && !defined(GE_SCENECOLOR_GRAB) \
+        && !defined(GE_CLEARCOAT_ENABLED) && !defined(GE_SHEEN_ENABLED) && !defined(GE_FUZZ_ENABLED) \
+        && !defined(GE_SUBSURFACE_ENABLED) && !defined(GE_IRIDESCENCE_ENABLED) && !defined(GE_ANISOTROPY_ENABLED) \
+        && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) && !defined(ALPHA_TEST)
+        if (so.metallic <= 0.05 && all(lessThanEqual(so.emissive, vec3(0.0))))
+            oSpecularWeight = vec4(so.baseColor * (1.0 - so.metallic), -1.0);
+    #endif
+    }
+#endif
 #endif // GE_DEPTH_ONLY_FRAGMENT || GE_MOTION_VECTORS, GE_SURFACE_CAPTURE, the shading path
 }

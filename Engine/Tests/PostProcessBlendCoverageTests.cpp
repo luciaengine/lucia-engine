@@ -1545,7 +1545,10 @@ TEST(PostProcessTonemapControls, ExposesAllTonemappers)
     EXPECT_EQ(static_cast<int32_t>(Look::Filmic), 1);
     EXPECT_EQ(static_cast<int32_t>(Look::Photographic), 2);
     EXPECT_EQ(static_cast<int32_t>(Look::GT7), 3);
-    EXPECT_EQ(GameEngine::Components::kLookCount, 4);
+    EXPECT_EQ(static_cast<int32_t>(Look::ACES1), 4);
+    EXPECT_EQ(GameEngine::Components::LookName(Look::ACES1), "ACES1");
+    EXPECT_EQ(GameEngine::Components::TonemapperName(Look::ACES1), "ACES 1");
+    EXPECT_EQ(GameEngine::Components::kLookCount, 5);
     EXPECT_EQ(GameEngine::Components::LookName(Look::Neutral), "Neutral");
     EXPECT_EQ(GameEngine::Components::LookName(Look::Filmic), "Filmic");
     EXPECT_EQ(GameEngine::Components::LookName(Look::Photographic), "Photographic");
@@ -1583,7 +1586,8 @@ TEST(PostProcessTonemapControls, ExposesAllTonemappers)
     const std::string look = readText(shaderRoot / "Includes/tonemap_look.glsl");
     EXPECT_NE(look.find("const int kLookFilmic = 1;"), std::string::npos);
     EXPECT_NE(look.find("const int kLookGT7 = 3;"), std::string::npos);
-    EXPECT_NE(look.find("const int kNoLookArm = 4;"), std::string::npos);
+    EXPECT_NE(look.find("const int kLookACES1 = 4;"), std::string::npos);
+    EXPECT_NE(look.find("const int kNoLookArm = 5;"), std::string::npos);
     // Filmic (ACES 2) and GT7 are peak-parameterised: they route display-referred
     // (never extended) so their own curves own the headroom rendering. GT7 keeps
     // its Rec.2020 limit; Filmic is clamped.

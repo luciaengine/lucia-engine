@@ -26,23 +26,22 @@ void main()
         return;
 
     GE_PTWfRay ray = ge_wfRays[pxIdx];
-    GE_PTWfState st = ge_wfState[pxIdx];
     vec3 ro = ray.OrigAndTMin.xyz;
     vec3 rd = ray.DirAndPrevPdf.xyz;
     float prevBsdfPdf = ray.DirAndPrevPdf.w;
     vec3 throughput = ray.ThroughputAndRng.rgb;
     uint seed = floatBitsToUint(ray.ThroughputAndRng.w);
     uint bounce = uWfPush.BounceIndex;
-    uint s = uWfPush.SampleIndex;
+    uint s = WfSampleIndex();
     uint rFlags = ray.Meta.z;
     bool sampleTookPrimarySpec = (rFlags & kWfRayPrimarySpec) != 0u;
     bool prevWasDelta = (rFlags & kWfRayPrevWasDelta) != 0u;
     bool inWaterMedium = (rFlags & kWfRayInWater) != 0u;
     float prevLobeRoughness = uintBitsToFloat(ray.Meta.w);
 
-    uint stateFlags = floatBitsToUint(st.PrevHitAndFlags.w);
-    vec3 sampleDiff = st.SampleDiff.rgb;
-    vec3 sampleSpec = st.SampleSpec.rgb;
+    uint stateFlags = floatBitsToUint(ge_wfState[pxIdx].PrevHitAndFlags.w);
+    vec3 sampleDiff = ge_wfState[pxIdx].SampleDiff.rgb;
+    vec3 sampleSpec = ge_wfState[pxIdx].SampleSpec.rgb;
     bool isGlass = (stateFlags & kWfStateIsGlass) != 0u;
     bool useRadianceCache = ((uFlags.z & 4u) != 0u);
     uint maxBounces = max(1u, uTraceCfg.x);
@@ -56,7 +55,9 @@ void main()
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
-            st.SampleDiff.w = 100.0;
+            ge_wfState[pxIdx].SampleDiff.w = PtSegmentLighting() ? kPtSkyDistance : 100.0;
+        PtIntegrateSegment(ro, rd, 10000.0, pxIdx, sampleTookPrimarySpec,
+                           bounce == 1u && sampleTookPrimarySpec && !isGlass, throughput, sampleDiff, sampleSpec);
         vec3 skyRad = EvalBounceSky(rd, prevLobeRoughness);
         float wMisEnv = 1.0;
         if (!prevWasDelta && (uFlags.z & 2u) != 0u && prevBsdfPdf > 0.0)
@@ -72,23 +73,25 @@ void main()
             sampleDiff += skyContrib;
 
         float clampLim = max(1.0, uScalarParams.y);
-        st.FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-        st.FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
-        st.SampleDiff.rgb = sampleDiff;
-        st.SampleSpec.rgb = sampleSpec;
-        ge_wfState[pxIdx] = st;
+        ge_wfState[pxIdx].FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
+        ge_wfState[pxIdx].FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
+        ge_wfState[pxIdx].SampleDiff.rgb = sampleDiff;
+        ge_wfState[pxIdx].SampleSpec.rgb = sampleSpec;
         return;
     }
 
     if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
-        st.SampleDiff.w = hs.HitT;
+        ge_wfState[pxIdx].SampleDiff.w = hs.HitT;
 
-    if (((!hs.FrontFace && hs.TransWeight > 0.01) || inWaterMedium) && hs.AttenDist > 1e-4)
+    PtIntegrateSegment(ro, rd, hs.HitT, pxIdx, sampleTookPrimarySpec,
+                       bounce == 1u && sampleTookPrimarySpec && !isGlass, throughput, sampleDiff, sampleSpec);
+    if (!(PtSegmentLighting() && (inWaterMedium || bIsWater)) &&
+        ((!hs.FrontFace && hs.TransWeight > 0.01) || inWaterMedium) && hs.AttenDist > 1e-4)
     {
         vec3 attenC = inWaterMedium ? clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99)) : hs.AttenColor;
         float attenD = inWaterMedium ? max(1.0 / max(uWaterScatter.w, 1e-4), 0.1) : hs.AttenDist;
         vec3 sigmaA = -log(attenC) / attenD;
-        throughput *= exp(-sigmaA * hs.HitT);
+        throughput *= exp(-sigmaA * (inWaterMedium ? hs.HitT : min(hs.HitT, hs.AbsorptionLimit)));
     }
     if (bIsWater)
         inWaterMedium = (dot(rd, hs.GeomN) < 0.0) ? !inWaterMedium : inWaterMedium;
@@ -98,8 +101,20 @@ void main()
     if (bounce == 1u)
     {
         stateFlags |= kWfStateB1Valid;
-        st.B1Pos.xyz = hs.HitPos;
-        st.B1Norm.xyz = hs.GeomN;
+        ge_wfState[pxIdx].B1Pos.xyz = hs.HitPos;
+        ge_wfState[pxIdx].B1Norm.xyz = hs.GeomN;
+    }
+
+    // Carry the first opaque material through a chain of smooth refractions.
+    // Internal reflections and rough transmission have no stable guide.
+    bool throughGlass = (rFlags & kWfRayThroughGlass) != 0u;
+    if (throughGlass && uTraceCfg.y == 1u && hs.TransWeight <= 0.01 && hs.EmissivePeak <= 0.0)
+    {
+        // Separate conductors from similarly colored diffuse surfaces. This
+        // guide divides out in resolve and is reapplied after denoising.
+        vec3 tint = mix(hs.Surf.Albedo, hs.Surf.F0 * 0.3, hs.Surf.Metalness);
+        ge_wfState[pxIdx].B1Pos.w = WfGlassReceiver(hs.GeomN, hs.HitT);
+        ge_wfState[pxIdx].B1Norm.w = uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25)));
     }
 
     if (hs.EmissivePeak > 0.0)
@@ -122,13 +137,7 @@ void main()
 
     if (hs.TransWeight <= 0.01)
     {
-        uint lCount = uDims.w;
-        vec3 ambientAccum = vec3(0.0);
-        for (uint li = 0u; li < lCount; ++li)
-        {
-            if (uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0)) == 3u)
-                ambientAccum += ge_ptLights[li].ColorAndFalloff.rgb;
-        }
+        vec3 ambientAccum = uAmbient;
         if (dot(ambientAccum, vec3(1.0)) > 0.0)
         {
             vec3 ambAdd = throughput * hs.Surf.Albedo * (1.0 - hs.Surf.Metalness) * ambientAccum * (0.25 * hs.AoFactor);
@@ -138,14 +147,15 @@ void main()
                 sampleDiff += ambAdd;
         }
         EvalEnvNeeMis(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+        EvalExactNee(hs, throughput, bounce, sampleTookPrimarySpec, prevLobeRoughness, seed, sampleDiff, sampleSpec);
     }
 
     uint nextQ = kWfQueueDelta;
     bool needNext = false;
     if (!isFinalBounce)
     {
-        needNext = SampleNextBounceCoord(hs, bounce, ivec2(0), seed, ro, rd, throughput, prevBsdfPdf,
+        ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
+        needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,
                                          prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                          sampleDiff, sampleSpec, nextQ);
     }
@@ -166,23 +176,23 @@ void main()
         uint nextFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                          (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                          (inWaterMedium ? kWfRayInWater : 0u);
+        if (throughGlass && hs.TransWeight > 0.05 && !bIsWater && prevWasDelta && dot(rd, hs.GeomN) < 0.0)
+            nextFlags |= kWfRayThroughGlass;
         ge_wfRays[pxIdx].OrigAndTMin = vec4(ro, 0.002);
         ge_wfRays[pxIdx].DirAndPrevPdf = vec4(rd, prevBsdfPdf);
         ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));
         ge_wfRays[pxIdx].Meta = uvec4(pxIdx, bounce + 1u, nextFlags, floatBitsToUint(prevLobeRoughness));
-        st.SampleDiff.rgb = sampleDiff;
-        st.SampleSpec.rgb = sampleSpec;
-        st.PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
-        ge_wfState[pxIdx] = st;
+        ge_wfState[pxIdx].SampleDiff.rgb = sampleDiff;
+        ge_wfState[pxIdx].SampleSpec.rgb = sampleSpec;
+        ge_wfState[pxIdx].PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
         WfEnqueueRay(uWfPush.WriteBank, nextQ, pxIdx, totalPx);
         return;
     }
 
     float clampLim = max(1.0, uScalarParams.y);
-    st.FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-    st.FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
-    st.SampleDiff.rgb = sampleDiff;
-    st.SampleSpec.rgb = sampleSpec;
-    st.PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
-    ge_wfState[pxIdx] = st;
+    ge_wfState[pxIdx].FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
+    ge_wfState[pxIdx].FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
+    ge_wfState[pxIdx].SampleDiff.rgb = sampleDiff;
+    ge_wfState[pxIdx].SampleSpec.rgb = sampleSpec;
+    ge_wfState[pxIdx].PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
 }

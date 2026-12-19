@@ -727,9 +727,10 @@ TEST(MaterialTest, TextureSlotNamesFollowTheSurfaceDeclarations)
 {
     Material mat = MakeTestPBRMaterial();
     const std::vector<std::string_view> ladder = mat.GetTextureSlotNames();
-    const std::vector<std::string_view> expectedLadder = {"albedoMap",   "normalMap", "metallicRoughnessMap",
-                                                          "emissiveMap", "aoMap",     "coatNormalMap",
-                                                          "roughnessMap", "metallicMap"};
+    const std::vector<std::string_view> expectedLadder = {
+        "albedoMap",   "normalMap", "metallicRoughnessMap", "emissiveMap", "aoMap", "coatNormalMap",
+        "roughnessMap", "metallicMap", "detailAlbedoMap", "detailNormalMap", "detailRoughnessMap",
+        "detailCavityMap"};
     EXPECT_EQ(ladder, expectedLadder);
 
     mat.SetTextureSlotMap({{"albedoMap", 0}, {"flowMask", 1}, {"heightMap", 6}});
@@ -772,7 +773,7 @@ TEST(MaterialTest, BindlessTextureIndex_InitDefaults)
     EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kNormal),     kFlatNormal);
     EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kMetalRough), kWhite);
     EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kEmissive),   kWhite); // emission multiplies the texture
-    // All 8 slots must hold a valid bindless index — uninitialised slots fall
+    // All 12 slots must hold a valid bindless index — uninitialised slots fall
     // through to bindless idx 0 ("not set"), which the shader samples as
     // undefined data and produces the "stale texture leaks onto blank object"
     // symptom for any extended-PBR surface shader.
@@ -782,6 +783,10 @@ TEST(MaterialTest, BindlessTextureIndex_InitDefaults)
     EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kCoatNormal), kFlatNormal);
     EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kRoughness),  kWhite);
     EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kMetallic),   kBlack);
+    EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kDetailAlbedo), kWhite);
+    EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kDetailNormal), kFlatNormal);
+    EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kDetailRoughness), kWhite);
+    EXPECT_EQ(mat.GetBindlessTextureIndex(TextureSlot::kDetailCavity), kWhite);
 }
 
 TEST(MaterialTest, BindlessTextureIndex_StringIdAndSlotInterop)

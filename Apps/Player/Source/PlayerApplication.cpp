@@ -1,4 +1,5 @@
 #include "PlayerApplication.h"
+#include "PlayerWorldStream.h"
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerRunOptions.h"
 
@@ -686,7 +687,8 @@ void PlayerApplication::LoadStartupScene()
     m_StartupScene.Begin(m_GameConfig.waitForSplineRecipes);
     SceneLoadOperation load = EngineCore::GetInstance().GetSceneLoader().Load(MakeStartupSceneLoadRequest(
         m_GameConfig.startupScene,
-        [this](SceneLoadInstantiated& instantiated) { OnStartupSceneInstantiated(instantiated); }));
+        [this](SceneLoadInstantiated& instantiated) { OnStartupSceneInstantiated(instantiated); },
+        m_GameConfig.useStartupSceneBinarySnapshot));
     m_StartupLoadSubscriptions.push_back(load.Revealed() += [this] { OnStartupSceneRevealed(); });
     m_StartupLoadSubscriptions.push_back(load.Failed() += [this](std::string_view) { OnStartupSceneFailed(); });
 }
@@ -702,6 +704,8 @@ void PlayerApplication::OnStartupSceneInstantiated(SceneLoadInstantiated& instan
 
 void PlayerApplication::OnStartupSceneRevealed()
 {
+    if (!m_GameConfig.startupWorldCatalog.empty())
+        m_WorldStream = PlayerWorldStream::Open(m_GameConfig.startupWorldCatalog);
     m_StartupSceneRevealed = true;
     if (auto* loop = EngineCore::GetInstance().GetRenderingLoop())
     {
@@ -831,6 +835,9 @@ void PlayerApplication::Update(float64 deltaTime)
         FinishStartupResolve(*world, deltaTime);
     if (m_TextureList.IsWaiting() && !m_StartupScene.IsPending())
         PollTextureList();
+
+    if (m_WorldStream && !m_WorldStream->Update(deltaTime))
+        m_WorldStream.reset();
 
     // Tick user C++ systems each frame once they have started.
     if (auto* world = EngineCore::GetInstance().GetPrimaryWorld();
@@ -1476,6 +1483,7 @@ void PlayerApplication::FinishMovieCapture()
 
 void PlayerApplication::OnShutdown()
 {
+    m_WorldStream.reset();
 #if GE_PLAYER_MOVIE_RECORDER
     StopMovieAudioCapture();
     // Idle first, so every frame the movie declared has finished and its capture

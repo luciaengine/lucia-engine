@@ -44,6 +44,7 @@
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
+#include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/RetargetRenderFeature.h"
 #include "Ocean/WaterRippleFeature.h"
@@ -1190,6 +1191,26 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
         }
         UpsertPassTexture(resources, HashStringId("ge_waterRipplePoolTex"), ripplePoolTex,
                           m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp));
+    }
+
+    UpsertPassTexture(resources, HashStringId("ge_runtimeVirtualTextureCacheTex"),
+                      m_Textures->GetDefaultWhiteArrayTexture(),
+                      m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp));
+    if (auto* runtimeVirtualTextures = GetFeature<RuntimeVirtualTextureFeature>())
+    {
+        RuntimeVirtualTextureViewBinding binding;
+        if (runtimeVirtualTextures->AcquireViewResources(frame, viewId, *this, binding) && binding.IsValid())
+        {
+            auto& viewFrame = ViewFrameRGFor(frame, viewId);
+            viewFrame.RuntimeVirtualTextureCache = binding.CacheTexture;
+            UpsertPassBuffer(resources, HashStringId("RuntimeVirtualTextureTableBuffer"), binding.TableBuffer,
+                             binding.TableByteOffset, binding.TableByteSize);
+            const SamplerHandle sampler =
+                binding.Sampler.IsValid() ? binding.Sampler
+                                         : m_Textures->GetSampler(Rendering::SamplerPreset::LinearClamp);
+            UpsertPassTexture(resources, HashStringId("ge_runtimeVirtualTextureCacheTex"), binding.CacheHandle,
+                              sampler);
+        }
     }
 
     // ge_gtao: the screen-space GTAO result (rgb world bent normal, a visibility). Bound
@@ -3055,6 +3076,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 if (vfr.WaterRipplePoolTextures[i].IsValid())
                     p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
             }
+            if (vfr.RuntimeVirtualTextureCache.IsValid())
+                p.Read(vfr.RuntimeVirtualTextureCache, RenderGraph::RGTextureRead::Sampled);
             // ge_gtao samples the AO node's storage-written output: this read is
             // the compute->fragment RAW edge AND the General->ShaderReadOnly
             // transition that matches the descriptor's SHADER_READ_ONLY claim

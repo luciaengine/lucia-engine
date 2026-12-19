@@ -13,6 +13,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
@@ -164,6 +165,7 @@ bool WorldRenderNode::Initialize(std::string nodeId, std::string nodeJson, std::
 void WorldRenderNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx)
 {
     ctx.Services.EnsureFeature<Engine::Renderer::VirtualMaterialRenderFeature>();
+    ctx.Services.EnsureFeature<Engine::Renderer::RuntimeVirtualTextureFeature>();
     m_ContactGIPyramid.Declare(instance, ctx);
 }
 
@@ -178,6 +180,9 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
         if (feedbackDepth.IsValid() && virtualMaterials->HasAdmittedBundles(d.View.id))
             virtualMaterials->RecordTileFeedbackPass(d.Frame, d.View.id, d.Services, feedbackDepth);
     }
+    if (auto* rvt = d.Services.GetFeature<Engine::Renderer::RuntimeVirtualTextureFeature>())
+        rvt->RecordDepthFeedback(d.Frame, d.View.id, d.Services,
+                                 d.ViewDepthResolved.IsValid() ? d.ViewDepthResolved : d.ViewDepth);
     d.Services.EmitFrameForwardCommandsForView(d.Frame, d.View.id, d.ResolveTexture(Names::View::ForestOcclusionHZB));
     if (!d.ViewColor.IsValid() && !d.ViewDepth.IsValid())
         return;

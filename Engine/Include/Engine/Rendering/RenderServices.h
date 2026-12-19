@@ -447,6 +447,9 @@ class RenderServices
     {
         return m_GpuScene.get();
     }
+    // Changes when the instance table is replaced. In-place device recovery preserves its rows.
+    uint64_t GPUSceneGeneration() const { return m_GPUSceneGeneration; }
+
     Rendering::IDevice* GetDevice() const
     {
         return m_Device;
@@ -1859,6 +1862,11 @@ class RenderServices
     // The returned subscription unregisters on destruction; drop it before
     // any state the callback closure captures is destroyed. Safe even if this
     // RenderServices died first (see ScopedSubscription).
+    // Main-thread callback after ECS extraction and before world batch keys are built.
+    // The returned subscription owns the callback's registration.
+    using WorldInstanceEmitFn = std::function<void()>;
+    [[nodiscard]] ScopedSubscription RegisterWorldInstanceEmit(WorldInstanceEmitFn fn);
+
     using ForwardEmitFn = std::function<void(ForwardEmitContext&)>;
     using DepthEmitFn = std::function<void(DepthEmitContext&, DepthPassType)>;
 
@@ -2142,6 +2150,7 @@ class RenderServices
 
     std::unique_ptr<TextureService> m_Textures;
     std::unique_ptr<Rendering::GPUScene> m_GpuScene;
+    uint64_t m_GPUSceneGeneration = 0;
     std::unique_ptr<Rendering::GPUCullingPipeline> m_GpuCullingPipeline;
     // Bucketer host driver -- owns per-(stream-key) indirect cmd / count /
     // indirection buffers for the Phase 4 indirect-draw path.
@@ -2455,6 +2464,7 @@ class RenderServices
         std::array<Rendering::RenderGraph::RGTexture, WaterRipplePoolGPU::kMaxWaterRipplePools> WaterRipplePoolTextures{};
         uint32_t WaterRipplePoolTextureCount = 0u;
         Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
+        Rendering::RenderGraph::RGTexture RuntimeVirtualTextureCache{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).
         struct UploadedBuffer
@@ -2790,10 +2800,16 @@ class RenderServices
         uint64_t Handle = 0;
         DepthEmitFn Fn;
     };
+    struct WorldInstanceProducerEntry
+    {
+        uint64_t Handle = 0;
+        WorldInstanceEmitFn Fn;
+    };
     struct DrawProducerBlock
     {
         std::vector<ForwardProducerEntry> Forward;
         std::vector<DepthProducerEntry> Depth;
+        std::vector<WorldInstanceProducerEntry> WorldInstances;
         uint64_t NextHandle = 1;
     };
     std::shared_ptr<DrawProducerBlock> m_DrawProducers = std::make_shared<DrawProducerBlock>();

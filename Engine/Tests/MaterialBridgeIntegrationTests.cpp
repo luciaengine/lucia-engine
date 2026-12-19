@@ -26,6 +26,7 @@
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/DrawCommand.h"
+#include "../Source/Engine/Rendering/IdentityMeshDrawConstants.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialCollectionValues.h"
 #include "Engine/Rendering/MaterialShaderPackageBuilder.h"
@@ -6211,7 +6212,7 @@ TEST_F(MaterialPipelineCompilationTest, PrepareForwardDrawCommandMergesInternedP
 
     auto& variants = m_rs->Materials().Variants();
     const auto flags = VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor;
-    const auto keywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced;
+    const auto keywords = MaterialKeyword::ForwardPlus;
     const auto key = variants.EnqueueColorVariantCompileForTesting(
         *material, flags, PrimitiveTopology::TriangleList, keywords, 1u, FrontFace::CounterClockwise,
         ColorDepthTest::Material);
@@ -6236,14 +6237,20 @@ TEST_F(MaterialPipelineCompilationTest, PrepareForwardDrawCommandMergesInternedP
     ASSERT_TRUE(expectedCombinedId.IsValid());
     ASSERT_NE(expectedCombinedId, passOnlyId);
 
-    const std::array<uint16_t, 3> triangleIndices{0, 1, 2};
-    BufferDesc ibDesc{};
-    ibDesc.size = sizeof(triangleIndices);
-    ibDesc.usage = static_cast<uint32_t>(BufferUsage::Index);
-    ibDesc.memoryUsage = BufferMemoryUsage::Upload;
-    const auto ib = m_device->CreateBuffer(ibDesc);
-    ASSERT_TRUE(ib.IsValid());
-    m_device->UpdateBuffer(ib, 0, sizeof(triangleIndices), triangleIndices.data());
+    // The specialized variant reads both the core stream and vertex colors.
+    Mesh triangle{};
+    triangle.Vertices.resize(3);
+    triangle.Vertices[0].Position[1] = 1.0f;
+    triangle.Vertices[1].Position[0] = -1.0f;
+    triangle.Vertices[2].Position[0] = 1.0f;
+    for (auto& vertex : triangle.Vertices)
+        vertex.Normal[2] = 1.0f;
+    triangle.Color0.assign(12u, 1.0f);
+    triangle.Indices = {0, 1, 2};
+    const MeshGPUKey meshKey{GUID::Generate(), 0};
+    auto& meshes = m_rs->GetMeshGPURegistry();
+    const auto mesh = meshes.RegisterSubmesh(meshKey, triangle);
+    ASSERT_TRUE(mesh.IsValid());
 
     PipelineFormatKey format{};
     format.ColorCount = 1;
@@ -6272,9 +6279,9 @@ TEST_F(MaterialPipelineCompilationTest, PrepareForwardDrawCommandMergesInternedP
     cmd.PipelineMeta = nullptr;
     cmd.Material = material;
     cmd.VertexFlags = flags;
-    cmd.Geometry.AltGeom.IB = ib;
-    cmd.Geometry.AltGeom.IndexType = IndexType::Uint16;
-    cmd.IndexCount = 3;
+    cmd.Geometry.Mesh = mesh;
+    const IdentityMeshDrawConstants push(material->GetGpuSceneMaterialIndex());
+    cmd.Bindings.PushConstants = std::as_bytes(std::span{&push, 1u});
     cmd.InstanceCount = 1;
     cmd.Specialization = &drawConstants;
     std::array<DrawCommand, 1> commands{cmd};
@@ -6291,6 +6298,6 @@ TEST_F(MaterialPipelineCompilationTest, PrepareForwardDrawCommandMergesInternedP
 
     m_rs->Views().ReleaseView(view);
     m_rs->Views().ReleaseCamera(cam);
-    m_device->DestroyBuffer(ib);
+    meshes.UnregisterSubmesh(meshKey);
     caps.prefersForwardShaderSpecialization = originalPreference;
 }

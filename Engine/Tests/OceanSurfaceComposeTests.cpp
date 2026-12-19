@@ -755,6 +755,29 @@ TEST_F(OceanSurfaceCompose, FastPathsSkipSkyReflectionDepthTestsAndRedundantComb
     EXPECT_NE(ocean.find("bool sampledFast = false;"), std::string::npos);
 }
 
+TEST_F(OceanSurfaceCompose, DirectFftGroupsNormalAndSwellTapsWithoutSharingShorelineMasks)
+{
+    const std::string ocean = ReadStagedOceanSource("ocean_surface.glsl");
+    const auto start = ocean.find("void OceanSampleDirectTaps(");
+    ASSERT_NE(start, std::string::npos);
+    const auto end = ocean.find("\n}", start);
+    ASSERT_NE(end, std::string::npos);
+    const std::string taps = ocean.substr(start, end - start);
+    const auto loop = taps.find("for (");
+    ASSERT_NE(loop, std::string::npos);
+    EXPECT_EQ(taps.find("for (", loop + 1), std::string::npos);
+    for (int i = 0; i < 4; ++i)
+    {
+        const std::string point = "p" + std::to_string(i);
+        EXPECT_NE(taps.find("OceanSampleFFTBand(" + point + ", c)"), std::string::npos);
+        EXPECT_NE(taps.find("OceanSampleWaveMask(" + point + ")"), std::string::npos);
+    }
+    EXPECT_NE(ocean.find("minWaveSize, true, dL, dR, dD, dU"), std::string::npos);
+    EXPECT_NE(ocean.find("14.0, false,"), std::string::npos);
+    EXPECT_NE(ocean.find("uCombineWavesAvailable == 0u || uCombineCascadeMeta.x == 0u"), std::string::npos);
+    EXPECT_NE(ocean.find("!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u"), std::string::npos);
+}
+
 TEST_F(OceanSurfaceCompose, StandardPbrNormalVarianceCompilesInDesktopAndCompatProfiles)
 {
     MaterialDocument doc{};

@@ -4,6 +4,7 @@
   benchmark.py run --player <Player executable> --out <result.json> [--scenes Forest,City] [--work <dir>]
   benchmark.py noise <result.json> <result.json> ... --out <noise.json>
   benchmark.py compare <base.json> <head.json> [--noise <noise.json>]
+  benchmark.py matrix <result.json> <result.json> ... --out <report.md>
 
 `run` prepares a work copy of Tests/Projects/PerformanceBenchmark (cooked cluster meshes, the crowd
 model, render pipeline variants), then starts the Player once per scene with --benchmark, vsync off,
@@ -19,8 +20,10 @@ except ImportError:
     fcntl = None
 import argparse
 import base64
+import ctypes
 import datetime
 import hashlib
+import html
 import contextlib
 import json
 import math
@@ -34,6 +37,8 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
+from functools import lru_cache
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -58,7 +63,11 @@ TILE_PASS = re.compile(r"^(.*\.Tile)\d+$")
 NOISE_SIGMAS = 3.0
 # A scene is not valid when the 1-minute load average is above this when it ends. The Player's own
 # threads raise the load, so this limit is above --max-load; other work on the machine passes it.
+MAX_LOAD_BEFORE_RUN = 1.5
 MAX_LOAD_AFTER_SCENE = 6.0
+MAC_CPU_SAMPLE_SECONDS = 2.0
+MAC_MAX_ACTIVE_CORES_BEFORE = 1.5
+MAC_MAX_BACKGROUND_CORES_DURING = 2.0
 DEFAULT_LOCK_FILE = Path(tempfile.gettempdir()) / "lucia-benchmark.lock"
 # Compositor/background presentation stalls show up as frameMs.median sitting well above both CPU and GPU work.
 MAX_STALL_MS = 3.0
@@ -79,7 +88,7 @@ def percentile(values, fraction):
 def summarize(values):
     if not values:
         return None
-    return {"median": statistics.median(values), "p99": percentile(values, 0.99),
+    return {"median": statistics.median(values), "p95": percentile(values, 0.95), "p99": percentile(values, 0.99),
             "mean": statistics.fmean(values), "min": min(values), "max": max(values), "count": len(values)}
 
 
@@ -258,12 +267,38 @@ def build_sha(explicit):
         sys.exit("benchmark: no git checkout to read the build SHA from. Pass --build-sha <sha>.")
 
 
+def native_macos_gpu():
+    """Report the Metal-capable GPU and the macOS build that supplies its driver."""
+    profiler = subprocess.run(["/usr/sbin/system_profiler", "-json", "SPDisplaysDataType"],
+                              capture_output=True, text=True, timeout=30, check=True)
+    devices = json.loads(profiler.stdout).get("SPDisplaysDataType", [])
+    gpu = next((device for device in devices
+                if device.get("spdisplays_device_type") == "spdisplays_gpu" or
+                device.get("sppci_device_type") == "spdisplays_gpu" or device.get("spdisplays_metal")), None)
+    if not gpu:
+        return None
+    os_build = subprocess.run(["/usr/bin/sw_vers", "-buildVersion"],
+                              capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    return {"name": gpu.get("spdisplays_model") or gpu.get("sppci_model") or gpu.get("_name"), "driver": "Apple Metal",
+            "driverInfo": f"macOS build {os_build}", "apiVersion": None,
+            "gpuCores": gpu.get("spdisplays_cores") or gpu.get("sppci_cores"), "source": "system_profiler"}
+
+
 def gpu_info():
-    """The first hardware Vulkan device from vulkaninfo, or nulls when vulkaninfo is absent."""
+    """Probe the host's default native GPU without launching the Player."""
+    unknown = {"name": None, "driver": None, "driverInfo": None, "apiVersion": None}
+    if platform.system() == "Darwin":
+        try:
+            native = native_macos_gpu()
+            if native and native["name"]:
+                return native
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
     try:
-        text = subprocess.run(["vulkaninfo", "--summary"], capture_output=True, text=True, timeout=60).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return {"name": None, "driver": None, "driverInfo": None, "apiVersion": None}
+        text = subprocess.run(["vulkaninfo", "--summary"], capture_output=True, text=True,
+                              timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return unknown
     devices, current = [], {}
     for line in text.splitlines():
         key, _, value = line.strip().partition("=")
@@ -271,22 +306,41 @@ def gpu_info():
         if key == "apiVersion" and "name" in current:
             devices.append(current)
             current = {}
-        if key in ("apiVersion", "deviceName", "driverName", "driverInfo"):
+        if key in ("apiVersion", "deviceName", "driverName", "driverInfo", "driverVersion"):
             current[{"deviceName": "name", "driverName": "driver"}.get(key, key)] = value
     if "name" in current:
         devices.append(current)
     hardware = [d for d in devices if d.get("driver") not in ("llvmpipe", None)]
-    return (hardware or devices or [{"name": None, "driver": None, "driverInfo": None, "apiVersion": None}])[0]
+    found = hardware or devices
+    return {**found[0], "source": "vulkaninfo"} if found else unknown
 
 
 def cpu_name():
+    if platform.system() == "Darwin":
+        try:
+            chip = subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"],
+                                  capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+            if chip:
+                return chip
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            profile = subprocess.run(["/usr/sbin/system_profiler", "-json", "SPHardwareDataType"],
+                                     capture_output=True, text=True, timeout=30, check=True)
+            hardware = json.loads(profile.stdout).get("SPHardwareDataType", [])
+            if hardware:
+                chip = hardware[0].get("chip_type") or hardware[0].get("cpu_type")
+                if chip:
+                    return chip
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
     try:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
             if line.startswith("model name"):
                 return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return platform.processor() or None
+    return platform.processor() or platform.machine() or None
 
 
 def load_average():
@@ -294,6 +348,43 @@ def load_average():
         return round(os.getloadavg()[0], 2)
     except (AttributeError, OSError):
         return None
+
+
+@lru_cache(maxsize=1)
+def mac_cpu_counter():
+    kernel = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    kernel.mach_host_self.restype = ctypes.c_uint
+    host = kernel.mach_host_self()
+    counter = kernel.host_statistics
+    counter.argtypes = (ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_uint))
+    counter.restype = ctypes.c_int
+    return host, counter
+
+
+def mac_cpu_snapshot():
+    import resource
+
+    host, counter = mac_cpu_counter()
+    # HOST_CPU_LOAD_INFO has four natural_t counters: user, system, idle, and nice.
+    ticks = (ctypes.c_uint * 4)()
+    count = ctypes.c_uint(len(ticks))
+    status = counter(host, 3, ctypes.cast(ticks, ctypes.POINTER(ctypes.c_int)), ctypes.byref(count))
+    if status != 0 or count.value != len(ticks):
+        raise OSError(f"Mach host CPU query failed ({status}, {count.value} counters)")
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return time.monotonic(), tuple(ticks), children.ru_utime + children.ru_stime
+
+
+def mac_cpu_load(before, after, cores, exclude_player=False):
+    seconds = after[0] - before[0]
+    ticks = [end - start for start, end in zip(before[1], after[1])]
+    total = sum(ticks)
+    player_seconds = after[2] - before[2] if exclude_player else 0.0
+    if not cores or seconds <= 0 or total <= 0 or min(ticks) < 0 or player_seconds < 0:
+        raise OSError("the CPU counters did not provide a valid interval")
+    busy_cores = cores * (total - ticks[2]) / total
+    return {"seconds": seconds, "logicalCores": cores, "busyCores": busy_cores,
+            "playerCpuSeconds": player_seconds, "backgroundCores": max(0.0, busy_cores - player_seconds / seconds)}
 
 
 # ---------------------------------------------------------------- run
@@ -308,21 +399,77 @@ def feature_failures(log_text):
     return list(found.values())
 
 
+def bundled_moltenvk_digest(player, icd_path):
+    """Fingerprints the bundled driver only when the Player log selected that exact ICD."""
+    if player is None or not icd_path:
+        return None
+    directory = Path(player).parent.parent / "Resources" / "vulkan" / "icd.d"
+    manifest = directory / "MoltenVK_icd.json"
+    library = directory / "libMoltenVK.dylib"
+    if (not manifest.is_file() or manifest.resolve() != Path(icd_path).resolve() or
+        library.resolve().parent != directory.resolve()):
+        return None
+    try:
+        return hashlib.sha256(library.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def swapchain_details(log_text, player=None):
+    """Read the actual output size, presentation mode and backend from the Player log."""
+    result = None
+    molten_version = None
+    metal_device = None
+    molten_icd = None
+    for line in log_text.splitlines():
+        output = re.search(r"Runtime: Offscreen output (\d+)x(\d+) backend=(Metal|Vulkan) format=BGRA8_UNORM\b", line)
+        if output:
+            if result is not None:
+                return None
+            result = {"width": int(output[1]), "height": int(output[2]), "backend": output[3],
+                      "presentMode": "OFFSCREEN", "displayPaced": False}
+        # Vulkan emits the extent and the present mode on successive lines. Metal
+        # logs both at creation and can log a later display-sync change.
+        created = re.search(r"(MetalSwapchain|VulkanDevice): Created window swapchain (\d+)x(\d+)\b", line)
+        if created:
+            if result and result["presentMode"] == "OFFSCREEN":
+                return None
+            device, width, height = created.groups()
+            result = {"width": int(width), "height": int(height),
+                      "backend": "Metal" if device == "MetalSwapchain" else "Vulkan",
+                      "presentMode": None, "displayPaced": None}
+        if result and f"{'MetalSwapchain' if result['backend'] == 'Metal' else 'VulkanDevice'}:" in line:
+            if "presentMode=" in line:
+                mode = re.search(r"presentMode=([A-Za-z_]+)", line)
+                paced = re.search(r"displayPaced=(true|false)", line)
+                result["presentMode"] = mode[1].removeprefix("VK_PRESENT_MODE_").removesuffix("_KHR") if mode else None
+                result["displayPaced"] = paced[1] == "true" if paced else None
+        match = re.search(r"MetalDevice: initialized on '([^']+)'", line)
+        if match:
+            metal_device = match[1]
+        match = re.search(r"MoltenVK version\s+(\d+(?:\.\d+)+)", line, re.IGNORECASE)
+        if match:
+            molten_version = match[1]
+        match = re.search(r"(?:macOS: using MoltenVK ICD:|with bundled MoltenVK ICD:)\s+([^\n]+)", line)
+        if match:
+            molten_icd = match[1].strip()
+    if result and result["backend"] == "Vulkan" and (molten_icd or molten_version):
+        result["backend"] = "MoltenVK"
+        result["driverVersion"] = molten_version
+        if not molten_version:
+            result["driverSha256"] = bundled_moltenvk_digest(player, molten_icd)
+    if result and result["backend"] == "Metal" and metal_device:
+        result["gpuName"] = metal_device
+    return result
+
+
 def parse_swapchain(log_text):
     """(width, height, presentMode) from the device's swapchain line, or None."""
-    for line in log_text.splitlines():
-        if "Created window swapchain" in line:
-            size = line.split("Created window swapchain", 1)[1].split()[0].rstrip(",")
-            width, _, height = size.partition("x")
-            mode = None
-            for other in log_text.splitlines():
-                if "presentMode=" in other:
-                    mode = other.split("presentMode=", 1)[1].split()[0]
-            return int(width), int(height), mode
-    return None
+    details = swapchain_details(log_text)
+    return (details["width"], details["height"], details["presentMode"]) if details else None
 
 
-def run_scene(name, settings, manifest, project, player, out_dir, timeout, check_load):
+def run_scene(name, settings, manifest, project, player, out_dir, timeout, check_load, check_mac_cpu=False):
     width, height = manifest["resolution"]
     config = {"gameName": f"LuciaBenchmark{name}", "startupScene": settings["scene"],
               "window": {"width": width, "height": height, "vsync": False}}
@@ -343,33 +490,75 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
                "--silent-audio", "--benchmark", str(plan_path), "--benchmark-output", str(raw_path)]
     print(f"[{name}] {' '.join(command)}", flush=True)
     load_before = load_average()
+    result = {"scene": settings["scene"], "description": settings.get("description"),
+              "environment": settings.get("environment", {}), "pipeline": settings.get("pipeline"),
+              "backend": None, "swapchain": None, "loadBefore": load_before, "loadAfter": None, "poses": []}
+    cpu_problem = None
     with open(log_path, "w", encoding="utf-8") as log:
+        if check_mac_cpu:
+            cpu = {"beforeLimitCores": MAC_MAX_ACTIVE_CORES_BEFORE,
+                   "duringLimitCores": MAC_MAX_BACKGROUND_CORES_DURING}
+            result["cpuLoad"] = cpu
+            try:
+                cores = os.cpu_count()
+                before = mac_cpu_snapshot()
+                time.sleep(MAC_CPU_SAMPLE_SECONDS)
+                start = mac_cpu_snapshot()
+                cpu["before"] = mac_cpu_load(before, start, cores)
+                active = cpu["before"]["backgroundCores"]
+                if active > MAC_MAX_ACTIVE_CORES_BEFORE:
+                    cpu_problem = f"background CPU averaged {active:.2f} active cores before launch, above {MAC_MAX_ACTIVE_CORES_BEFORE}"
+            except OSError as error:
+                cpu_problem = f"could not measure macOS CPU load before launch: {error}"
+            if cpu_problem:
+                result.update(valid=False, problems=[cpu_problem])
+                return result
         try:
             exit_code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=player.parent,
                                        timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             exit_code = "timeout"
+        if check_mac_cpu:
+            try:
+                # The synchronous Player is the only child reaped during this interval.
+                cpu["during"] = mac_cpu_load(start, mac_cpu_snapshot(), cores, exclude_player=True)
+                active = cpu["during"]["backgroundCores"]
+                if active > MAC_MAX_BACKGROUND_CORES_DURING:
+                    cpu_problem = f"background CPU averaged {active:.2f} active cores during the scene, above {MAC_MAX_BACKGROUND_CORES_DURING}"
+            except OSError as error:
+                cpu_problem = f"could not measure macOS CPU load during the scene: {error}"
     log_text = log_path.read_text(encoding="utf-8", errors="replace")
     problems = []
     if exit_code != 0:
         problems.append(f"the Player exited with {exit_code}; see {log_path}")
-    swapchain = parse_swapchain(log_text)
+    offscreen = plan.get("offscreen", False)
+    swapchain = swapchain_details(log_text, player)
     if not swapchain:
-        problems.append("the log has no swapchain line, so the resolution and present mode are unknown")
+        problems.append("the log does not identify a consistent output target and resolution")
     else:
-        if (swapchain[0], swapchain[1]) != (width, height):
-            problems.append(f"the swapchain is {swapchain[0]}x{swapchain[1]}, not {width}x{height}")
-        if swapchain[2] == "FIFO":
+        if (swapchain["width"], swapchain["height"]) != (width, height):
+            problems.append(f"the output is {swapchain['width']}x{swapchain['height']}, not {width}x{height}")
+        if offscreen != (swapchain["presentMode"] == "OFFSCREEN"):
+            problems.append("the actual output target differs from the requested presentation mode")
+        elif swapchain["displayPaced"] or (swapchain["presentMode"] or "").startswith("FIFO"):
             problems.append("the swapchain presents with FIFO (vsync), so the frame times are display-paced")
+        elif not offscreen and swapchain["presentMode"] not in ("IMMEDIATE", "MAILBOX"):
+            problems.append("the log does not confirm an unpaced swapchain present mode")
     problems += [f"the log says: {line}" for line in feature_failures(log_text)]
-    result = {"scene": settings["scene"], "description": settings.get("description"),
-              "environment": settings.get("environment", {}), "pipeline": settings.get("pipeline"),
-              "swapchain": swapchain and {"width": swapchain[0], "height": swapchain[1], "presentMode": swapchain[2]},
-              "loadBefore": load_before, "loadAfter": load_average(), "poses": []}
+    result.update(backend=swapchain["backend"] if swapchain else None, swapchain=swapchain, loadAfter=load_average())
+    if cpu_problem:
+        problems.append(cpu_problem)
     if raw_path.exists():
         raw = json.loads(raw_path.read_text(encoding="utf-8"))
-        for raw_pose in raw["poses"]:
+        if raw.get("offscreen", False) is not offscreen:
+            problems.append("the Player did not confirm the requested output mode")
+        if not raw.get("poses"):
+            problems.append("the Player recorded no poses")
+        for raw_pose in raw.get("poses", []):
             pose = reduce_pose(raw_pose, settings.get("requiredPasses", []))
+            if offscreen and any(not any(name == "FinalSRGBEncode" for name, _, _ in frame["passes"])
+                                 for frame in raw_pose["profiledFrames"]):
+                problems.append(f"pose '{pose['name']}' missed the terminal color encode in a profiled frame")
             if pose["missingPasses"]:
                 problems.append(f"pose '{pose['name']}' ran without the passes {pose['missingPasses']}")
             if not pose["gpuMs"]:
@@ -423,6 +612,8 @@ def acquire_benchmark_lock(lock_path, label=""):
 
 def command_run(args):
     manifest = json.loads((PROJECT / "benchmark.json").read_text(encoding="utf-8"))
+    if getattr(args, "offscreen", False):
+        manifest["run"]["offscreen"] = True
     player = Path(args.player).resolve()
     if not player.is_file():
         sys.exit(f"benchmark: no Player at {player}. Build the Player target in Release first.")
@@ -432,9 +623,11 @@ def command_run(args):
         sys.exit(f"benchmark: unknown scenes {unknown}; the manifest has {list(manifest['scenes'])}")
     lock_target = getattr(args, "lock_file", DEFAULT_LOCK_FILE)
     with acquire_benchmark_lock(lock_target, args.label):
+        check_mac_cpu = sys.platform == "darwin" and args.max_load is None
+        max_load = MAX_LOAD_BEFORE_RUN if args.max_load is None else args.max_load
         load = load_average()
-        if load is not None and args.max_load and load > args.max_load:
-            sys.exit(f"benchmark: the 1-minute load average is {load}, above --max-load {args.max_load}. "
+        if not check_mac_cpu and load is not None and max_load and load > max_load:
+            sys.exit(f"benchmark: the 1-minute load average is {load}, above --max-load {max_load}. "
                      "Stop the other work on this machine, or raise --max-load and say so with the result.")
         out_path = Path(args.out).resolve()
         work = Path(args.work).resolve() if args.work else out_path.parent / (out_path.stem + "-work")
@@ -442,7 +635,9 @@ def command_run(args):
         result = {"format": RESULT_FORMAT, "label": args.label, "buildSha": build_sha(args.build_sha),
                   "configuration": args.configuration,
                   "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                  "machine": {"gpu": gpu_info(), "cpu": cpu_name(), "cores": os.cpu_count(), "os": platform.platform()},
+                  "machine": {"gpu": gpu_info(), "cpu": cpu_name(), "cores": os.cpu_count(), "os": platform.platform(),
+                              "device": getattr(args, "device", None)},
+                  "profileSha256": hashlib.sha256(json.dumps(manifest, sort_keys=True).encode("utf-8")).hexdigest(),
                   "resolution": manifest["resolution"], "run": manifest["run"], "scenes": {}}
         # A kept project leaves the generated render graphs and configs inspectable and lets the
         # Player run against the work folder directly; a later kept run merges into the folder.
@@ -455,7 +650,7 @@ def command_run(args):
             prepare(project, work, manifest, scenes, player)
             for name in scenes:
                 result["scenes"][name] = run_scene(name, manifest["scenes"][name], manifest, project, player, work,
-                                                   args.timeout, bool(args.max_load))
+                                                   args.timeout, bool(max_load) and not check_mac_cpu, check_mac_cpu)
                 scene = result["scenes"][name]
                 for pose in scene["poses"]:
                     frame, gpu = pose["frameMs"], pose["gpuMs"]
@@ -464,6 +659,18 @@ def command_run(args):
                           flush=True)
                 for problem in scene["problems"]:
                     print(f"[{name}] NOT VALID: {problem}", flush=True)
+        measured_swapchains = [scene["swapchain"] for scene in result["scenes"].values() if scene.get("swapchain")]
+        gpu = result["machine"]["gpu"]
+        for swapchain in measured_swapchains:
+            if swapchain.get("gpuName"):
+                gpu["name"] = swapchain["gpuName"]
+            if swapchain["backend"] == "MoltenVK":
+                gpu["driver"] = "MoltenVK"
+                gpu["driverVersion"] = swapchain.get("driverVersion")
+                if not gpu["driverVersion"]:
+                    # system_profiler identifies the Apple GPU and OS. It cannot identify this Vulkan driver.
+                    digest = swapchain.get("driverSha256")
+                    gpu["driverInfo"] = f"bundled libMoltenVK SHA-256 {digest}" if digest else None
         out_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {out_path}")
         return 0 if all(s["valid"] for s in result["scenes"].values()) else 1
@@ -503,6 +710,9 @@ def command_noise(args):
     results = [read_result(p) for p in args.results]
     if len(results) < 2:
         sys.exit("benchmark: noise needs at least 2 results of one build; 5 separate runs are the norm.")
+    modes = {bool(r.get("run", {}).get("offscreen")) for r in results}
+    if len(modes) != 1:
+        sys.exit("benchmark: cannot estimate noise across windowed and offscreen runs")
     shas = {r["buildSha"] for r in results}
     if len(shas) != 1:
         sys.exit(f"benchmark: noise needs results of one build; these have {sorted(shas)}.")
@@ -522,7 +732,7 @@ def command_noise(args):
         relative = statistics.stdev(samples) / mean * 100.0
         thresholds["|".join(key)] = {"thresholdPct": max(DEFAULT_THRESHOLD_PCT, NOISE_SIGMAS * relative),
                                      "relativeStdevPct": relative, "mean": mean, "runs": len(samples)}
-    noise = {"buildSha": shas.pop(), "runs": len(results), "sigmas": NOISE_SIGMAS,
+    noise = {"offscreen": modes.pop(), "buildSha": shas.pop(), "runs": len(results), "sigmas": NOISE_SIGMAS,
              "floorPct": DEFAULT_THRESHOLD_PCT, "metrics": thresholds}
     Path(args.out).write_text(json.dumps(noise, indent=2) + "\n", encoding="utf-8")
     worst = sorted(thresholds.items(), key=lambda kv: -kv[1]["relativeStdevPct"])[:5]
@@ -561,7 +771,12 @@ def compare(base, head, noise):
 def command_compare(args):
     base = read_result(args.base)
     head = read_result(args.head)
+    offscreen = bool(base.get("run", {}).get("offscreen"))
+    if offscreen != bool(head.get("run", {}).get("offscreen")):
+        sys.exit("benchmark: cannot compare offscreen and windowed results")
     noise = json.loads(Path(args.noise).read_text(encoding="utf-8")) if args.noise else None
+    if noise and bool(noise.get("offscreen")) != offscreen:
+        sys.exit("benchmark: noise profile uses a different output mode")
     if base["machine"]["gpu"] != head["machine"]["gpu"] or base["resolution"] != head["resolution"]:
         print("WARNING: the two results come from different GPUs, drivers or resolutions; they do not compare.")
     rows, regressions, missing = compare(base, head, noise)
@@ -582,6 +797,215 @@ def command_compare(args):
     return 1 if regressions or missing or not has_frame_comparison else 0
 
 
+
+# ---------------------------------------------------------------- cross-device matrix
+
+def finite_number(value):
+    return type(value) in (int, float) and -sys.float_info.max <= value <= sys.float_info.max
+
+
+def positive_number(value):
+    return finite_number(value) and value > 0
+
+
+def text_value(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def matrix_scene_profile(path, name, scene, resolution, run):
+    context = f"{path}: scene '{name}'"
+    if not isinstance(scene, dict) or scene.get("valid") is not True or scene.get("problems"):
+        problems = scene.get("problems", []) if isinstance(scene, dict) else []
+        detail = "; ".join(str(problem) for problem in problems) if isinstance(problems, list) else str(problems)
+        raise ValueError(f"{path}: invalid scene '{name}': {detail or 'the run did not validate the scene'}")
+    swapchain = scene.get("swapchain")
+    if not isinstance(swapchain, dict) or [swapchain.get("width"), swapchain.get("height")] != resolution:
+        raise ValueError(f"{context}: swapchain resolution does not match the benchmark profile")
+    mode = swapchain.get("presentMode")
+    modes = ("OFFSCREEN",) if run.get("offscreen") is True else ("IMMEDIATE", "MAILBOX")
+    if mode not in modes or swapchain.get("displayPaced") is True:
+        raise ValueError(f"{context}: missing or display-paced presentation mode")
+    if not text_value(scene.get("scene")) or not isinstance(scene.get("environment"), dict) or "pipeline" not in scene:
+        raise ValueError(f"{context}: scene path, pipeline or environment profile is missing")
+    if not text_value(scene.get("backend")):
+        raise ValueError(f"{context}: the result does not identify the rendering backend")
+    poses = scene.get("poses")
+    if not isinstance(poses, list) or not poses:
+        raise ValueError(f"{context}: no measured poses")
+    camera_poses = []
+    names = set()
+    for pose in poses:
+        pose_name = pose.get("name") if isinstance(pose, dict) else None
+        if not text_value(pose_name) or pose_name in names:
+            raise ValueError(f"{context}: pose name is missing or duplicated")
+        names.add(pose_name)
+        position = pose.get("position")
+        angles = [pose.get("yawDeg"), pose.get("pitchDeg")]
+        if (not isinstance(position, list) or len(position) != 3 or
+            not all(finite_number(value) for value in position + angles)):
+            raise ValueError(f"{context}: pose '{pose_name}' has no finite camera pose")
+        if pose.get("missingPasses"):
+            raise ValueError(f"{context}: pose '{pose_name}' did not run its required passes")
+        for field in ("frameMs", "gpuMs"):
+            summary = pose.get(field)
+            if not isinstance(summary, dict) or not positive_number(summary.get("median")):
+                raise ValueError(f"{context}: pose '{pose_name}' has no valid {field} median")
+            if not positive_number(summary.get("p95")):
+                raise ValueError(f"{context}: pose '{pose_name}' has no valid {field} p95; rerun with the current runner")
+            if summary["p95"] < summary["median"]:
+                raise ValueError(f"{context}: pose '{pose_name}' has {field} p95 below its median")
+            count = summary.get("count")
+            expected = run["timingFrames" if field == "frameMs" else "profiledFrames"]
+            if type(count) is not int or count < 1 or count > expected or (field == "frameMs" and count != expected):
+                raise ValueError(f"{context}: pose '{pose_name}' has an invalid {field} sample count")
+        camera_poses.append((pose_name, position, *angles))
+    return {"scene": scene["scene"], "environment": scene["environment"], "pipeline": scene["pipeline"],
+            "presentMode": mode, "poses": camera_poses}
+
+
+def read_matrix_entry(path):
+    try:
+        source = path.read_bytes()
+        result = json.loads(source)
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{path}: cannot read a benchmark result: {error}") from error
+    if not isinstance(result, dict) or type(result.get("format")) is not int or result["format"] != RESULT_FORMAT:
+        raise ValueError(f"{path}: unsupported benchmark result format")
+    if result.get("configuration") != "Release":
+        raise ValueError(f"{path}: matrix requires Release results")
+    if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(result.get("buildSha"))):
+        raise ValueError(f"{path}: matrix requires the full build SHA")
+    telemetry = result.get("steamTelemetry")
+    if "steamTelemetry" in result and (not isinstance(telemetry, dict) or telemetry.get("valid") is not True):
+        detail = telemetry.get("problems", []) if isinstance(telemetry, dict) else []
+        raise ValueError(f"{path}: invalid Steam telemetry: {detail}")
+    try:
+        recorded = datetime.datetime.fromisoformat(result.get("date", "").replace("Z", "+00:00"))
+        if recorded.utcoffset() is None:
+            raise ValueError("timezone missing")
+    except (AttributeError, ValueError) as error:
+        raise ValueError(f"{path}: result needs a timestamp with a timezone") from error
+    resolution, run, scenes = (result.get(key) for key in ("resolution", "run", "scenes"))
+    if (not isinstance(resolution, list) or len(resolution) != 2 or
+        not all(type(size) is int and size > 0 for size in resolution)):
+        raise ValueError(f"{path}: invalid benchmark profile resolution")
+    if (not isinstance(run, dict) or any(type(run.get(key)) is not int or run[key] < minimum for key, minimum in
+        (("warmupFrames", 0), ("timingFrames", 1), ("profiledFrames", 1)))):
+        raise ValueError(f"{path}: invalid benchmark profile frame counts")
+    if not isinstance(scenes, dict) or not scenes:
+        raise ValueError(f"{path}: no validated scenes")
+    scene_profiles = {name: matrix_scene_profile(path, name, scene, resolution, run)
+                      for name, scene in scenes.items()}
+    profile_sha = result.get("profileSha256")
+    if not re.fullmatch(r"[a-f0-9]{64}", str(profile_sha)):
+        raise ValueError(f"{path}: missing benchmark manifest profile SHA-256; rerun with the current runner")
+
+    machine = result.get("machine")
+    gpu = machine.get("gpu") if isinstance(machine, dict) else None
+    if (not isinstance(gpu, dict) or not text_value(gpu.get("name")) or not text_value(gpu.get("driver")) or
+        not (text_value(gpu.get("driverInfo")) or text_value(gpu.get("driverVersion"))) or
+        not text_value(machine.get("cpu")) or not text_value(machine.get("os")) or
+        type(machine.get("cores")) is not int or machine["cores"] < 1):
+        raise ValueError(f"{path}: matrix requires GPU, driver/version, CPU/core count and OS identifiers")
+    device = machine.get("device")
+    if device is not None and not text_value(device):
+        raise ValueError(f"{path}: device label is empty")
+    label = device or f"{gpu['name']} / {machine['cpu']} / {machine['os']}"
+    return label, hashlib.sha256(source).hexdigest(), result, scene_profiles
+
+
+def check_matrix_match(base, entry, path):
+    _, _, baseline, profiles = base
+    _, _, result, scene_profiles = entry
+    if baseline["buildSha"] != result["buildSha"]:
+        raise ValueError(f"{path}: build SHA differs from the first input")
+    for field in ("resolution", "run"):
+        if baseline[field] != result[field]:
+            raise ValueError(f"{path}: mismatched benchmark profile ({field})")
+    if profiles.keys() != scene_profiles.keys():
+        missing = sorted(profiles.keys() - scene_profiles.keys())
+        extra = sorted(scene_profiles.keys() - profiles.keys())
+        raise ValueError(f"{path}: mismatched scene set (missing {missing}, extra {extra})")
+    for name, expected in profiles.items():
+        for field, value in expected.items():
+            if scene_profiles[name][field] != value:
+                raise ValueError(f"{path}: scene '{name}' has a mismatched benchmark profile ({field})")
+    if baseline["profileSha256"] != result["profileSha256"]:
+        raise ValueError(f"{path}: mismatched benchmark manifest profile SHA-256")
+
+
+def markdown_cell(value):
+    escaped = html.escape(" ".join(str(value).split()))
+    return escaped.translate(str.maketrans({"|": "&#124;", chr(96): "&#96;", "*": "&#42;",
+                                            "_": "&#95;", "[": "&#91;", "]": "&#93;", chr(92): "&#92;"}))
+
+
+def matrix_markdown(entries):
+    ordered = sorted(entries, key=lambda entry: (entry[0].casefold(), entry[0]))
+    result = ordered[0][2]
+    width, height = result["resolution"]
+    run = result["run"]
+    lines = ["# Release benchmark matrix", "", f"Build `{result['buildSha']}`. Resolution {width} × {height}.",
+             "Offscreen rendering with terminal SDR encode, excluding display presentation." if run.get("offscreen")
+             else "Windowed rendering with presentation.",
+             f"Benchmark manifest SHA-256 `{result['profileSha256']}`.",
+             f"Per pose, {run['warmupFrames']} warm-up frames, {run['timingFrames']} timing frames, "
+             f"and {run['profiledFrames']} requested profiled frames.", "",
+             "Frame times come from unprofiled frames. GPU times sum distinct render graph measurements "
+             "in profiled frames. The 95th percentile uses nearest rank.", "",
+             "## Devices", "",
+             "| Device | CPU | GPU | Driver | OS | Backend | Run date | Result SHA-256 |",
+             "|---|---|---|---|---|---|---|---|"]
+    for label, digest, device_result, _ in ordered:
+        machine = device_result["machine"]
+        gpu = machine["gpu"]
+        driver = " / ".join(dict.fromkeys(str(gpu[key]) for key in ("driver", "driverVersion", "driverInfo") if gpu.get(key)))
+        backends = ", ".join(sorted({scene["backend"] for scene in device_result["scenes"].values()}))
+        cells = (label, f"{machine['cpu']} ({machine['cores']} logical cores)", gpu["name"], driver,
+                 machine["os"], backends, device_result["date"], digest)
+        lines.append("| " + " | ".join(markdown_cell(value) for value in cells) + " |")
+    lines += ["", "## Per-pose timings", "",
+              "| Scene | Pose | Device | Frame median (ms) | Frame p95 (ms) | GPU median (ms) | GPU p95 (ms) | Samples (frame / GPU) |",
+              "|---|---|---|---:|---:|---:|---:|---:|"]
+    for scene in sorted(result["scenes"]):
+        for index, baseline_pose in enumerate(result["scenes"][scene]["poses"]):
+            for label, _, device_result, _ in ordered:
+                pose = device_result["scenes"][scene]["poses"][index]
+                frame, gpu = pose["frameMs"], pose["gpuMs"]
+                description = " | ".join(markdown_cell(value) for value in (scene, baseline_pose["name"], label))
+                lines.append(f"| {description} | {frame['median']:.3f} | {frame['p95']:.3f} | "
+                             f"{gpu['median']:.3f} | {gpu['p95']:.3f} | {frame['count']} / {gpu['count']} |")
+    return "\n".join(lines) + "\n"
+
+
+def command_matrix(args):
+    paths = [Path(path) for path in args.results]
+    if len(paths) < 2:
+        sys.exit("benchmark: matrix needs at least two device results")
+    output = Path(args.out).resolve()
+    if any(path.resolve() == output for path in paths):
+        sys.exit("benchmark: matrix output would overwrite an input result")
+    try:
+        entries = [read_matrix_entry(path) for path in paths]
+        for path, entry in zip(paths[1:], entries[1:]):
+            check_matrix_match(entries[0], entry, path)
+        labels = [entry[0].casefold() for entry in entries]
+        if len(set(labels)) != len(labels):
+            raise ValueError("matrix needs one result per distinct device; use --device for otherwise identical hardware")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=output.parent,
+                                         prefix=f".{output.name}.", delete=False) as report:
+            pending = Path(report.name)
+            try:
+                report.write(matrix_markdown(entries))
+                report.close()
+                pending.replace(output)
+            finally:
+                pending.unlink(missing_ok=True)
+    except (OSError, ValueError) as error:
+        sys.exit(f"benchmark: {error}")
+    print(f"wrote {output} ({len(entries)} devices)")
+    return 0
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -591,9 +1015,11 @@ def main():
     run.add_argument("--scenes", help="comma-separated scene names; all by default")
     run.add_argument("--work", help="the work folder; default <out stem>-work beside --out")
     run.add_argument("--label", default="", help="a free label stored in the result")
+    run.add_argument("--device", help="a publication label for this physical device")
     run.add_argument("--build-sha", help="the SHA of the build when the source is not a git checkout")
     run.add_argument("--configuration", default="Release", help="the build configuration, stored in the result")
-    run.add_argument("--max-load", type=float, default=1.5, help="refuse to start above this load average; 0 turns the check off")
+    run.add_argument("--offscreen", action="store_true", help="render without display presentation at the profile resolution")
+    run.add_argument("--max-load", type=float, help="use a specific 1-minute load limit in place of the platform default (0 disables load checks)")
     run.add_argument("--timeout", type=float, default=1800, help="seconds per scene before the Player is stopped")
     run.add_argument("--keep-project", action="store_true",
                      help="keep the run's project copy at <work>/project instead of deleting it")
@@ -607,8 +1033,12 @@ def main():
     cmp.add_argument("head")
     cmp.add_argument("--noise", help="a noise file from `noise`; without it the floor applies")
     cmp.add_argument("--all-passes", action="store_true", help="print every pass, not only regressed passes")
+    matrix = sub.add_parser("matrix", help="publish matching Release results from multiple devices")
+    matrix.add_argument("results", nargs="+", help="validated JSON results from the run command")
+    matrix.add_argument("--out", required=True, help="the Markdown report to write")
     args = parser.parse_args()
-    return {"run": command_run, "noise": command_noise, "compare": command_compare}[args.command](args)
+    return {"run": command_run, "noise": command_noise, "compare": command_compare,
+            "matrix": command_matrix}[args.command](args)
 
 
 if __name__ == "__main__":

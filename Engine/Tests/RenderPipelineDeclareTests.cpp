@@ -25,6 +25,7 @@
 #include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
 #include "Engine/Rendering/AdaptiveVoxelOitFeature.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RestirDirectLightingFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShadeFeature.h"
 #include "Engine/Rendering/WorldRadianceCacheFeature.h"
@@ -45,6 +46,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/SpatiotemporalDenoiserNode.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/TemporalDenoisedUpscaler.h"
+#if defined(RENDERING_HAS_VULKAN)
+#include "VulkanDevice/VulkanDevice.h"
+#endif
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Passes/TemporalAAOptions.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -132,6 +136,9 @@
 #include "PageStreaming/PageStore/PageStorePatcher.h"
 #include "PageStreaming/PageStore/PageStoreWriter.h"
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
+#include "Rendering/ShaderGraph/SgGraphCompiler.h"
+#include "Rendering/ShaderGraph/SgComputeCollectives.h"
+#include "Rendering/ShaderGraph/SgPseudoNodes.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/BarrierMapping.h"
@@ -275,6 +282,14 @@ namespace
 
 // The near and culling range of the identity and placeholder test cameras.
 constexpr CameraRanges kTestCameraRanges{0.1f, 1000.0f};
+
+// Declare immediately after successful initialization. Local path tracers release
+// their TLAS channels through the scene owned by RenderServices during destruction.
+struct ScopedRenderServicesShutdown
+{
+    RenderServices& Services;
+    ~ScopedRenderServicesShutdown() { Services.Shutdown(); }
+};
 
 struct FramePools
 {
@@ -9815,7 +9830,7 @@ TEST(RenderPipelineDeclareTests, MsaaBloomSampleDeltaOnlyWithBloomOnAndWrittenBy
 // ── SSSR world-MRT gate: the *.Written positive signal ──────────────────────
 namespace
 {
-MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh);
+MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh, bool withUV1 = false);
 
 // The deforming-motion producer's declaration on one view: whether it declared
 // its pass, and how the mover pass that follows opens the shared motion target.
@@ -9957,7 +9972,8 @@ struct SssrGateRig
         return true;
     }
 
-    void DeclareFrame(Rendering::IDevice* device, uint64_t frameIndex)
+    void DeclareFrame(Rendering::IDevice* device, uint64_t frameIndex,
+                      const Engine::Renderer::ResolvedPathTracingSettings* pt = nullptr)
     {
         // The deforming-motion producer differences against the last submitted
         // frame, which only a frame stream that outlives one frame counts: with
@@ -9973,6 +9989,8 @@ struct SssrGateRig
             Frame->ImportPersistentTexture("SssrGate.Depth", DepthTargetDesc(Samples));
 
         Services.BeginWorldDrawFrame();
+        if (pt)
+            Services.SetWorldPathTracingSettings(0u, *pt);
         if (Deforming != nullptr)
         {
             WorldSubmissionRecord rec{};
@@ -10365,6 +10383,44 @@ TEST(RenderPipelineDeclareTests, SssrMsaaWithholdsWorldMrtAndWrittenSignalAndNod
 
         rig.Finish(device);
     }
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingHybridPrimaryOwnsAlbedoOnlyWithoutScreenReflections)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No graphics device available";
+    SssrGateRig rig;
+    ASSERT_TRUE(rig.Init(device, 1));
+    rig.ExecuteFrame(device);
+    Engine::Renderer::ResolvedPathTracingSettings pt{};
+    pt.Enabled = true;
+    rig.SetReflectionsActive(false);
+    rig.DeclareFrame(device, 1, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    pt.RasterAlbedoReuse = true;
+    rig.DeclareFrame(device, 2, &pt);
+    const auto albedo = rig.Tex("View.PathTracingAlbedo.Written");
+    EXPECT_TRUE(albedo.IsValid());
+    if (albedo.IsValid())
+        EXPECT_TRUE(rig.Attached(albedo));
+    EXPECT_TRUE(rig.Tex("View.NormalRoughness.Written").IsValid());
+    EXPECT_FALSE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    rig.SetReflectionsActive(true);
+    rig.DeclareFrame(device, 3, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    EXPECT_TRUE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    rig.SetReflectionsActive(false);
+    pt.HybridGBufferPrimary = false;
+    rig.DeclareFrame(device, 4, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    rig.Finish(device);
 }
 
 // Single-sample control for the gate above: the provider attaches both slices
@@ -10889,6 +10945,14 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
         ASSERT_TRUE(registry.Register(
             "DepthResolve", [] { return std::make_unique<Nodes::DepthResolveNode>(); }, true));
 
+        LateDepthProbeNode* probe = nullptr;
+        ASSERT_TRUE(registry.Register("LateDepthProbe", [&probe]
+        {
+            auto node = std::make_unique<LateDepthProbeNode>();
+            probe = node.get();
+            return node;
+        }, true));
+
         RenderPipelineBlueprint bp;
         bp.pipelineName = "DrTest";
         {
@@ -10898,6 +10962,12 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
             p.enabled = true;
             p.perView = true;
             p.passJson = R"({"id":"DepthResolve","type":"DepthResolve"})";
+            bp.passes.push_back(p);
+
+            // Without a reader the pipeline intentionally elides the resolve.
+            p.id = "Probe";
+            p.type = "LateDepthProbe";
+            p.passJson = R"({"id":"Probe","type":"LateDepthProbe"})";
             bp.passes.push_back(p);
         }
 
@@ -10924,14 +10994,15 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
 
         // MSAA depth: the resolve variant declares + publishes.
         const RenderGraph::RGTexture depthMS = declareWith(0, 4);
-        if (frame.Graph().PassCount() == 0)
-            GTEST_SKIP() << "depth_resolve shaders unavailable in this environment";
-        EXPECT_EQ(frame.Graph().PassCount(), 1u);
+        ASSERT_EQ(frame.Graph().PassCount(), 1u) << "the MSAA resolve must publish the requested depth";
         {
             const auto* fr = instance.FrameResourcesFor(&frame);
             ASSERT_NE(fr, nullptr);
             const auto it = fr->Textures.find({viewId, "View.DepthResolved"});
             ASSERT_NE(it, fr->Textures.end()) << "F7: View.DepthResolved must be PUBLISHED";
+            ASSERT_NE(probe, nullptr);
+            EXPECT_EQ(probe->Field.Id, it->second.Id);
+            EXPECT_EQ(probe->ByName.Id, it->second.Id);
             EXPECT_NE(it->second.Id, depthMS.Id) << "published texture, not the raw alias";
             const auto& rd = frame.Graph().ResourceDesc(it->second.Id);
             EXPECT_EQ(rd.SampleCount, 1u) << "F8: the resolved depth is single-sample";
@@ -10954,6 +11025,9 @@ TEST(RenderPipelineDeclareTests, DepthResolveDeclaresComputeAndPublishesDepthRes
             ASSERT_NE(fr, nullptr);
             const auto it = fr->Textures.find({viewId, "View.DepthResolved"});
             ASSERT_NE(it, fr->Textures.end());
+            ASSERT_NE(probe, nullptr);
+            EXPECT_EQ(probe->Field.Id, it->second.Id);
+            EXPECT_EQ(probe->ByName.Id, it->second.Id);
             EXPECT_NE(it->second.Id, depth1.Id);
             EXPECT_EQ(frame.Graph().ResourceDesc(it->second.Id).SampleCount, 1u);
         }
@@ -13543,6 +13617,387 @@ TEST(RenderPipelineDeclareTests, ComputeNodeOnASampler2DMSBindingReadsAMultisamp
     f.Down();
 }
 
+namespace
+{
+std::filesystem::path BuildAuthoredComputeProbe(const ShaderGraph::SgGraphDocument& graph,
+                                               const std::filesystem::path& directory)
+{
+    ShaderGraph::SgNodeLibraryIndex library;
+    ShaderGraph::RegisterPseudoNodes(library);
+    const auto source = ShaderGraph::SgGraphCompiler::Compile(graph, library);
+    if (!source.Success || !source.IsCompute)
+    {
+        for (const auto& error : source.Errors)
+            ADD_FAILURE() << error.Message;
+        return {};
+    }
+
+    ShaderProgramCompileRequest request{};
+    request.debugName = "AuthoredComputeProbe";
+    request.baseDirectory = directory;
+    request.cacheRoot = directory / "shader-cache";
+    request.includeDirs = {TestPaths::StagedRenderingShadersDir()};
+    ShaderStageCompileSpec stage{};
+    stage.stage = "cs";
+    stage.sourcePath = directory / "authored.comp";
+    stage.inlineSource = source.Body;
+    request.stages.push_back(std::move(stage));
+    ShaderProgramCompileResult compiled{};
+    std::string error;
+    if (!ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, compiled, &error) ||
+        !compiled.stageBytes.contains("cs"))
+    {
+        ADD_FAILURE() << error;
+        return {};
+    }
+    if (!source.ComputeWgsl.empty())
+    {
+        const auto output = compiled.outputDir / "both-stages.shaderpkg";
+        ShaderPackage wgsl;
+        wgsl.stageBytes.emplace("cs", std::vector<uint8_t>{source.ComputeWgsl.begin(), source.ComputeWgsl.end()});
+        if (!SaveShaderPkg(output, compiled.meta, compiled.stageBytes, compiled.cacheInfoJson, &error, wgsl.stageBytes))
+        {
+            ADD_FAILURE() << error;
+            return {};
+        }
+        ShaderPackage package;
+        if (!LoadShaderPkg(output.generic_string(), ShaderSourceKind::Wgsl, package, &error) ||
+            !package.wgslStages.contains("cs"))
+        {
+            ADD_FAILURE() << error;
+            return {};
+        }
+        return output;
+    }
+    return compiled.shaderPkgPath;
+}
+} // namespace
+
+TEST(RenderPipelineDeclareTests, AuthoredComputeGraphDispatchesAndWritesAnalyticValues)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "No shader compiler available";
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ComputeShader", [] { return std::make_unique<Nodes::ComputeShaderNode>(); }, true));
+
+    ShaderGraph::SgGraphDocument graph;
+    graph.Nodes = {
+        {"source", "ComputeSample", 0.0f, 0.0f, {}},
+        {"formula", "MathExpression", 0.0f, 0.0f, {{"formula",
+            "let a = 0; repeat 2 { a = a + 0.5 * u * v; } if (u < 0.5) { a = a + v; } else { a = a - v; } return a;"}}},
+        {"channels", "ComputeColor", 0.0f, 0.0f, {}},
+        {"mix", "ComputeMix", 0.0f, 0.0f, {}},
+        {"output", "ComputeImageOutput", 0.0f, 0.0f, {}},
+    };
+    graph.Edges = {
+        {"formula", "value", "channels", "r"},
+        {"formula", "du", "channels", "g"},
+        {"formula", "dv", "channels", "b"},
+        {"source", "color", "mix", "a"},
+        {"channels", "color", "mix", "b"},
+        {"mix", "color", "output", "color"},
+    };
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("ge-authored-compute")};
+    const auto package = BuildAuthoredComputeProbe(graph, temp.Path());
+    ASSERT_FALSE(package.empty());
+
+    {
+        RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "AuthoredComputeImage";
+        RenderPipelineBlueprint::Pass pass;
+        pass.id = "AuthoredCompute";
+        pass.type = "ComputeShader";
+        pass.enabled = true;
+        pass.perView = true;
+        auto settings = nlohmann::json::parse(R"({
+            "dispatch":{"x":2,"y":1,"z":1},
+            "targetTexture":"Result",
+            "inputs":{"SourceTexture":"View.Color"},
+            "inputUsages":{"SourceTexture":"Sampled"}
+        })");
+        settings["shaderPkg"] = package.generic_string();
+        pass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(pass));
+        blueprint.resources.push_back({"Result",
+            R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"width":13,"height":7},"usage":["storage","shaderResource","copySrc"]})"});
+        blueprint.outputs.push_back({"FinalColor", "Result"});
+
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(std::move(blueprint));
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        ASSERT_TRUE(f.Device->BeginFrame());
+        frame.BeginFrame(0);
+        auto colorDesc = ColorTargetDesc();
+        colorDesc.usage |= static_cast<uint32_t>(TextureUsage::ShaderResource);
+        const auto color = frame.ImportPersistentTexture("AuthoredCompute.Source", colorDesc);
+        const auto depth = frame.ImportPersistentTexture("AuthoredCompute.Depth", DepthTargetDesc());
+        frame.AddPass("AuthoredCompute.Clear", 0,
+            [color](RenderGraph::RGPassBuilder& builder)
+            {
+                RenderGraph::RGAttachmentOps ops{};
+                ops.Load = RenderGraph::RGLoadOp::Clear;
+                ops.Clear.Color.r = 1.0f;
+                ops.Clear.Color.a = 1.0f;
+                builder.AttachColor(0, color, ops);
+            }, [](RenderGraph::RGContext&) {});
+
+        const ViewTargetsRG targets{f.View, color, depth, {}};
+        instance.Declare(frame, std::span(&targets, 1), f.Rs->Views().GetViews());
+        const auto output = instance.GetOutputRG(f.View, "FinalColor");
+        ASSERT_TRUE(output.IsValid());
+        ASSERT_NE(output.Id, color.Id);
+        auto ticket = RequestTextureReadbackRG(f.Device, frame, output, "AuthoredCompute.Readback");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        f.Device->FinalizeFrame();
+        f.Device->WaitForIdle();
+        ViewReadbackResult image{};
+        ASSERT_TRUE(ticket->TryGet(image));
+        ASSERT_EQ(image.width, 13u);
+        ASSERT_EQ(image.height, 7u);
+        ASSERT_EQ(image.format, TextureFormat::R16G16B16A16_FLOAT);
+        ASSERT_EQ(image.pixels.size(), 13u * 7u * 8u);
+        for (const size_t index : {size_t{0}, size_t{90}})
+        {
+            uint16_t pixel[4]{};
+            std::memcpy(pixel, image.pixels.data() + index * sizeof(pixel), sizeof(pixel));
+            const float u = (static_cast<float>(index % image.width) + 0.5f) / image.width;
+            const float v = (static_cast<float>(index / image.width) + 0.5f) / image.height;
+            const float selected = u < 0.5f ? 1.0f : -1.0f;
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[0]), 0.5f * (1.0f + u * v + selected * v), 0.001f);
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[1]), 0.5f * v, 0.001f);
+            EXPECT_NEAR(Mathematics::HalfToFloat(pixel[2]), 0.5f * (u + selected), 0.001f);
+            EXPECT_FLOAT_EQ(Mathematics::HalfToFloat(pixel[3]), 1.0f);
+        }
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, AuthoredComputeBufferGraphMapsAndMasksAcrossWorkgroups)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "No shader compiler available";
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ComputeShader", [] { return std::make_unique<Nodes::ComputeShaderNode>(); }, true));
+
+    ShaderGraph::SgGraphDocument generate;
+    generate.Nodes = {
+        {"coordinates", "MathExpression", 0.0f, 0.0f, {{"formula", "u"}}},
+        {"output", "ComputeBufferOutput", 0.0f, 0.0f, {}},
+    };
+    generate.Edges = {{"coordinates", "value", "output", "value"}};
+    ShaderGraph::SgGraphDocument map;
+    map.Nodes = {
+        {"read", "ComputeBufferRead", 0.0f, 0.0f, {}},
+        {"mask", "ComputeMask", 0.0f, 0.0f, {{"threshold", "0.5"}}},
+        {"output", "ComputeBufferOutput", 0.0f, 0.0f, {}},
+    };
+    map.Edges = {{"read", "value", "mask", "value"}, {"mask", "value", "output", "value"}};
+
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("ge-authored-compute-buffer")};
+    const auto generatePackage = BuildAuthoredComputeProbe(generate, temp.Path());
+    const auto mapPackage = BuildAuthoredComputeProbe(map, temp.Path());
+    ASSERT_FALSE(generatePackage.empty());
+    ASSERT_FALSE(mapPackage.empty());
+
+    {
+        RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "AuthoredComputeBuffer";
+        RenderPipelineBlueprint::Pass generatePass;
+        generatePass.id = "GenerateValues";
+        generatePass.type = "ComputeShader";
+        generatePass.enabled = true;
+        generatePass.perView = true;
+        auto settings = nlohmann::json::parse(R"({"dispatch":{"x":2},"targetBuffer":"InputValues"})");
+        settings["shaderPkg"] = generatePackage.generic_string();
+        generatePass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(generatePass));
+
+        RenderPipelineBlueprint::Pass mapPass;
+        mapPass.id = "MapValues";
+        mapPass.type = "ComputeShader";
+        mapPass.enabled = true;
+        mapPass.perView = true;
+        settings = nlohmann::json::parse(R"({
+            "dispatch":{"x":2},
+            "targetBuffer":"MappedValues",
+            "buffers":{"SourceBuffer":"InputValues"},
+            "bufferUsages":{"SourceBuffer":"StorageRead"}
+        })");
+        settings["shaderPkg"] = mapPackage.generic_string();
+        mapPass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(mapPass));
+        blueprint.resources.push_back({"InputValues",
+            R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","size":{"bytes":268},"usage":["storage"]})"});
+        blueprint.resources.push_back({"MappedValues",
+            R"({"kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","size":{"bytes":268},"usage":["storage","copySrc"]})"});
+        blueprint.outputs.push_back({"FinalColor", "View.Color"});
+
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(std::move(blueprint));
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        ASSERT_TRUE(f.Device->BeginFrame());
+        frame.BeginFrame(0);
+        const auto color = frame.ImportPersistentTexture("AuthoredComputeBuffer.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("AuthoredComputeBuffer.Depth", DepthTargetDesc());
+        const ViewTargetsRG targets{f.View, color, depth, {}};
+        instance.Declare(frame, std::span(&targets, 1), f.Rs->Views().GetViews());
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        const auto binding = resources->Buffers.find({f.View, "MappedValues"});
+        ASSERT_NE(binding, resources->Buffers.end());
+        ASSERT_TRUE(binding->second.Graph.IsValid());
+        constexpr size_t kElementCount = 67u;
+        auto ticket = RequestBufferReadbackRG(f.Device, frame, binding->second.Graph, 0,
+                                              kElementCount * sizeof(float), "AuthoredComputeBuffer.Readback");
+        ASSERT_NE(ticket, nullptr);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        f.Device->FinalizeFrame();
+        f.Device->WaitForIdle();
+        BufferReadbackResult data{};
+        ASSERT_TRUE(ticket->TryGet(data));
+        ASSERT_EQ(data.bytes.size(), kElementCount * sizeof(float));
+        for (size_t index = 0; index < kElementCount; ++index)
+        {
+            float value = 0.0f;
+            std::memcpy(&value, data.bytes.data() + index * sizeof(float), sizeof(float));
+            EXPECT_FLOAT_EQ(value, index >= kElementCount / 2 ? 1.0f : 0.0f) << index;
+        }
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, AuthoredCollectivesProcessWholeArraysAndRejectOversizedSources)
+{
+    if (!ShaderCompileService::IsCompilerAvailable())
+        GTEST_SKIP() << "No shader compiler available";
+
+    FxChainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(f.Registry.Register(
+        "ComputeShader", [] { return std::make_unique<Nodes::ComputeShaderNode>(); }, true));
+
+    constexpr size_t kElementCount = 5;
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("ge-authored-collectives")};
+    RenderPipelineBlueprint blueprint;
+    blueprint.pipelineName = "AuthoredCollectives";
+    const auto addBuffer = [&](std::string name, size_t count) {
+        auto resource = nlohmann::json::parse(R"({
+            "kind":"buffer","scope":"perView","memoryUsage":"deviceLocal","usage":["storage","copySrc"]})");
+        resource["size"]["bytes"] = count * sizeof(float);
+        blueprint.resources.push_back({std::move(name), resource.dump()});
+    };
+    const auto addPass = [&](std::string id, const std::filesystem::path& package, const char* binding,
+                             const char* source) {
+        RenderPipelineBlueprint::Pass pass;
+        pass.id = id;
+        pass.type = "ComputeShader";
+        pass.enabled = true;
+        pass.perView = true;
+        nlohmann::json settings;
+        settings["shaderPkg"] = package.generic_string();
+        settings["targetBuffer"] = id;
+        if (binding)
+        {
+            settings["buffers"][binding] = source;
+            settings["bufferUsages"][binding] = "StorageRead";
+        }
+        pass.passJson = settings.dump();
+        blueprint.passes.push_back(std::move(pass));
+    };
+
+    ShaderGraph::SgGraphDocument graph;
+    graph.Nodes = {
+        {"source", "MathExpression", 0.0f, 0.0f, {{"formula", "sin(u * 6.28318530718)"}}},
+        {"output", "ComputeBufferOutput", 0.0f, 0.0f, {}},
+    };
+    graph.Edges = {{"source", "value", "output", "value"}};
+    const auto sourcePackage = BuildAuthoredComputeProbe(graph, temp.Path());
+    ASSERT_FALSE(sourcePackage.empty());
+    addBuffer("InputValues", kElementCount);
+    addPass("InputValues", sourcePackage, nullptr, nullptr);
+
+    std::filesystem::path prefixPackage;
+    for (const auto& operation : ShaderGraph::kSgComputeCollectives)
+    {
+        graph.Nodes.front().TypeId = operation.NodeType;
+        graph.Nodes.front().PortDefaults = {{"threshold", "0.1"}};
+        const auto package = BuildAuthoredComputeProbe(graph, temp.Path());
+        ASSERT_FALSE(package.empty()) << operation.NodeType;
+        addBuffer(std::string(operation.NodeType), operation.TargetElements(kElementCount));
+        addPass(std::string(operation.NodeType), package, operation.SourceBinding, "InputValues");
+        if (operation.Operation == ShaderGraph::SgComputeCollective::PrefixSum)
+            prefixPackage = package;
+    }
+    addBuffer("TooLarge", ShaderGraph::kSgComputeCollectiveCapacity + 1);
+    addBuffer("RejectOversized", ShaderGraph::kSgComputeCollectiveCapacity + 1);
+    addPass("RejectOversized", prefixPackage, "GraphPrefixSource", "TooLarge");
+    blueprint.outputs.push_back({"FinalColor", "View.Color"});
+
+    {
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(std::move(blueprint));
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        ASSERT_TRUE(f.Device->BeginFrame());
+        frame.BeginFrame(0);
+        const auto color = frame.ImportPersistentTexture("AuthoredCollectives.Color", ColorTargetDesc());
+        const auto depth = frame.ImportPersistentTexture("AuthoredCollectives.Depth", DepthTargetDesc());
+        const ViewTargetsRG targets{f.View, color, depth, {}};
+        instance.Declare(frame, std::span(&targets, 1), f.Rs->Views().GetViews());
+        EXPECT_EQ(CountPassesNamed(frame.Graph(), "RejectOversized"), 0u);
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        auto readback = [&](std::string_view name, size_t size) -> std::shared_ptr<RGBufferReadbackTicket> {
+            const auto buffer = resources->Buffers.find({f.View, name});
+            if (buffer == resources->Buffers.end())
+                return {};
+            return RequestBufferReadbackRG(f.Device, frame, buffer->second.Graph, 0, size * sizeof(float), "Collective.Readback");
+        };
+        auto prefix = readback("ComputePrefixSum", kElementCount);
+        auto sum = readback("ComputeReduceSum", 1);
+        auto compact = readback("ComputeCompact", kElementCount + 1);
+        auto sort = readback("ComputeSort", kElementCount);
+        ASSERT_TRUE(prefix && sum && compact && sort);
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        f.Device->FinalizeFrame();
+        f.Device->WaitForIdle();
+
+        const auto expect = [](const auto& ticket, const std::vector<float>& expected) {
+            BufferReadbackResult data{};
+            ASSERT_TRUE(ticket->TryGet(data));
+            ASSERT_EQ(data.bytes.size(), expected.size() * sizeof(float));
+            for (size_t i = 0; i < expected.size(); ++i)
+            {
+                float value = 0.0f;
+                std::memcpy(&value, data.bytes.data() + i * sizeof(float), sizeof(float));
+                EXPECT_NEAR(value, expected[i], 0.00001f) << i;
+            }
+        };
+        const float a = std::sin(6.28318530718f * 0.1f);
+        const float b = std::sin(6.28318530718f * 0.3f);
+        expect(prefix, {a, a + b, a + b, a, 0});
+        expect(sum, {0});
+        expect(compact, {2, a, b, 0, 0, 0});
+        expect(sort, {-b, -a, 0, a, b});
+    }
+    f.Down();
+}
+
 // A FullscreenShader node whose shader reads its input as a sampler2DMS (depth_copy_sample0.frag's uDepth) draws on
 // a multisampled depth: the stage declares and does not stitch. On a one-sample depth the stage declines with one
 // warning and the chain threads through.
@@ -15969,6 +16424,92 @@ bool GrassSlotIsDrawn(const TerrainGrass::GrassIndirectBlockGPU& args, uint32 sl
 }
 } // namespace
 
+// A one-texel farthest-depth pyramid. A reverse-Z clear sample (an opening)
+// must immediately restore a cell suppressed by a fully covered view.
+TEST(RenderPipelineDeclareTests, GrassRechecksOccludersAtAStationaryCamera)
+{
+    TerrainFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    {
+        class DepthProbe final : public IRenderPipelineNode
+        {
+          public:
+            explicit DepthProbe(float& depth) : m_Depth(depth) {}
+            const char* GetTypeName() const override { return "GrassDepthProbe"; }
+            bool Initialize(std::string, std::string, std::string*) override { return true; }
+            void DeclareForView(ViewDeclare& d) override
+            {
+                auto desc = ColorTargetDesc();
+                desc.width = desc.height = 1;
+                desc.format = static_cast<uint32>(TextureFormat::R32_FLOAT);
+                const auto pyramid = d.Frame.CreateTexture("GrassDepth", desc);
+                d.Frame.AddPass("GrassDepth", 0,
+                    [&](RenderGraph::RGPassBuilder& pass)
+                    {
+                        pass.AttachColor(0, pyramid, {.Load = RenderGraph::RGLoadOp::Clear,
+                            .Clear = {.Color = ColorLinear(m_Depth, 0, 0, 0)}});
+                    }, [](RenderGraph::RGContext&) {});
+                d.PublishTexture("View.ForestOcclusionHZB", pyramid);
+            }
+
+          private:
+            float& m_Depth;
+        };
+        auto& terrain = f.Rs->EnsureFeature<TerrainECS::TerrainRenderFeature>();
+        ASSERT_TRUE(terrain.Initialize(f.Device));
+        LookDownAtFlatGrassCentre(f);
+        const ViewId v = f.AddView("GrassDepthView", 1u);
+        float depth = 0.0f;
+        ASSERT_TRUE(f.Registry.Register("GrassDepthProbe", [&] { return std::make_unique<DepthProbe>(depth); }, true));
+        ASSERT_TRUE(f.Registry.Register(
+            "TerrainGrass", [] { return std::make_unique<TerrainGrass::TerrainGrassRenderNode>(); }, true));
+        ASSERT_TRUE(f.Registry.Register("WorldRender", [] { return std::make_unique<Nodes::WorldRenderNode>(); }, true));
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        auto bp = GrassAndWorldBlueprint("GrassDepthTest");
+        auto probe = bp.passes.front();
+        probe.id = probe.type = "GrassDepthProbe";
+        probe.passJson = R"({"id":"GrassDepthProbe","type":"GrassDepthProbe"})";
+        bp.passes.insert(bp.passes.begin(), probe);
+        instance.SetBlueprint(bp);
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        uint32 openCount = 0;
+        for (uint32 i = 0; i < 13; ++i)
+        {
+            depth = i > 1 && i < 6 ? 1.0f : 0.0f;
+            UploadTerrainRow(terrain, FlatGrassParams(64.0f), GameEngine::Terrain::kDefaultTerrainMaterials,
+                             GameEngine::Terrain::kTerrainLayerRoleCount, i);
+            const auto color = DeclareGrassViewFrame(f, instance, frame, v, i);
+            const auto buffer = GrassWorldReadArgs(*f.Rs, frame, v);
+            TerrainGrass::GrassIndirectBlockGPU args{};
+            auto ticket = Rendering::RequestBufferReadbackRG(f.Device, frame, buffer, 0, sizeof(args), "GrassDepth.Args");
+            ExecuteGrassViewFrame(f, frame, color);
+            ASSERT_TRUE(CopyResolvedReadback(ticket, &args, sizeof(args)));
+            // The first world draw establishes the viewport height for density thinning.
+            if (i == 0)
+                continue;
+            if (i == 1)
+            {
+                openCount = args.AcceptedBlades;
+                EXPECT_GT(openCount, 0u);
+                if (!f.Rs->GetProfile().IsCompat())
+                    EXPECT_GT(args.PlaceGroupCountY, 1u) << "dense cells should split their slot ranges";
+            }
+            const bool hidden = depth > 0.0f && !f.Rs->GetProfile().IsCompat();
+            EXPECT_EQ(args.AcceptedBlades, hidden ? 0u : openCount) << i;
+            if (i == 12 && !f.Rs->GetProfile().IsCompat())
+            {
+                EXPECT_GT(args.CellsPlaced, 0u);
+                EXPECT_EQ(args.PlaceGroupCountX, 0u) << "unchanged visible cells should retain their blades";
+            }
+            else if (i <= 6)
+                EXPECT_EQ(args.CellsPlaced, args.PlaceGroupCountX);
+        }
+    }
+    f.Down();
+}
+
 // The wind follows the animation clock, so the grass resolves it every frame, also on a frame whose
 // placement the idle gate elides. The Wind pass reads the blades and the draw ranges that placement left
 // in the slot and writes the wind records, and the world draw reads the records as it reads the blades.
@@ -16055,6 +16596,10 @@ TEST(RenderPipelineDeclareTests, GrassResolvesTheWindEveryFrameAlsoWhenPlacement
                 EXPECT_EQ(args.WindGroupCountX, placedArgs.WindGroupCountX);
                 EXPECT_EQ(args.WindGroupCountY, 1u);
                 EXPECT_EQ(args.WindGroupCountZ, 1u);
+                EXPECT_GT(args.CellsPlaced, 0u);
+                EXPECT_EQ(args.PlaceGroupCountX, args.CellsPlaced);
+                EXPECT_EQ(args.PlaceGroupCountY, 1u);
+                EXPECT_EQ(args.PlaceGroupCountZ, 1u);
                 for (uint32 lod = 0; lod < TerrainGrass::kGrassLodCount; ++lod)
                 {
                     EXPECT_EQ(args.Draws[lod].InstanceCount, placedArgs.Draws[lod].InstanceCount) << "LOD " << lod;
@@ -25872,10 +26417,13 @@ Terrain::TerrainGPUParams FlatGrassCentredInSector(const Mathematics::Vector3Int
     return params;
 }
 
-// The mean width floor of the sized blades, as their Flags carry it.
-float64 MeanGrassWidthFloor(const FlatGrassPlacement& placed)
+// Different world cells hash to different sites, widths and headings. Check each blade against its own
+// projected width instead of treating two random populations as if they were the same geometry.
+float64 CheckGrassWidthFloors(const FlatGrassPlacement& placed, const CameraData& camera)
 {
+    const float64 focalPixels = 0.5 * kGrassViewportHeight * camera.proj[1][1];
     float64 sum = 0.0;
+    float64 maxError = 0.0;
     uint32 sized = 0;
     for (size_t offset = 0; offset + kGrassInstanceBytes <= placed.Instances.size(); offset += kGrassInstanceBytes)
     {
@@ -25883,9 +26431,25 @@ float64 MeanGrassWidthFloor(const FlatGrassPlacement& placed)
         std::memcpy(&blade, placed.Instances.data() + offset, sizeof(blade));
         if (blade.BladeHeight <= 0.0f)
             continue;
-        sum += TerrainGrass::GrassMinWidthScaleFromFlags(blade.Flags);
+        // Subtract the double eye before rotating. The projected derivative is evaluated at mid-height.
+        const Mathematics::WorldPosition midpoint{blade.WorldX, blade.RootY + 0.5 * blade.BladeHeight, blade.WorldZ};
+        const auto relative = midpoint - camera.Eye;
+        const auto pos = camera.view.Transform({relative.x, relative.y, relative.z, 0.0f});
+        const auto dir = camera.view.Transform({std::cos(blade.Yaw), 0.0f, std::sin(blade.Yaw), 0.0f});
+        const float64 z = std::max(0.001, static_cast<float64>(pos.z));
+        const float64 pixels = focalPixels * blade.BladeWidth *
+            std::hypot(dir.x - pos.x * dir.z / z, dir.y - pos.y * dir.z / z) / z;
+        const float64 expected = pixels > 0.0
+            ? std::min<float64>(TerrainGrass::kGrassMaxWidthExpansion, TerrainGrass::kGrassMinPixelWidth / pixels)
+            : TerrainGrass::kGrassMaxWidthExpansion;
+        const float64 actual = TerrainGrass::GrassMinWidthScaleFromFlags(blade.Flags);
+        maxError = std::max(maxError, std::abs(actual - expected));
+        sum += actual;
         ++sized;
     }
+    EXPECT_GT(sized, 0u);
+    // Allow fp32 projection and the 16-bit floor encoding, even for nearly edge-on blades.
+    EXPECT_LE(maxError, 0.002) << "largest individual blade width floor error";
     return sized == 0u ? 0.0 : sum / sized;
 }
 
@@ -25916,6 +26480,7 @@ TEST(RenderPipelineDeclareTests, GrassThreeHundredKilometersOutPlacesWhatItPlace
 {
     const Mathematics::Vector3Int sectors[2] = {Mathematics::Vector3Int{0, 0, 0}, kFarGrassSector};
     FlatGrassPlacement placed[2];
+    CameraData cameras[2];
     for (uint32 arm = 0; arm < 2u; ++arm)
     {
         TerrainFixture f;
@@ -25924,14 +26489,15 @@ TEST(RenderPipelineDeclareTests, GrassThreeHundredKilometersOutPlacesWhatItPlace
         const Mathematics::WorldPosition origin =
             Mathematics::WorldPosition::FromSector(sectors[arm], Mathematics::Vector3{});
         const Mathematics::WorldPosition eye{origin.X + 7.99, origin.Y + 1.7, origin.Z + 3.3};
-        f.SetCamera(GrassCameraAt(eye, kGrassViewForward));
+        cameras[arm] = GrassCameraAt(eye, kGrassViewForward);
+        f.SetCamera(cameras[arm]);
         placed[arm] = PlaceFlatGrassForCamera(f, FlatGrassCentredInSector(sectors[arm]), kGrassViewportHeight);
         ASSERT_TRUE(placed[arm].Failure.empty()) << placed[arm].Failure;
     }
     const FlatGrassPlacement& atOrigin = placed[0];
     const FlatGrassPlacement& far = placed[1];
-    const float64 floorAtOrigin = MeanGrassWidthFloor(atOrigin);
-    const float64 floorFar = MeanGrassWidthFloor(far);
+    const float64 floorAtOrigin = CheckGrassWidthFloors(atOrigin, cameras[0]);
+    const float64 floorFar = CheckGrassWidthFloors(far, cameras[1]);
     RecordProperty("MeanWidthFloorAtOrigin", std::to_string(floorAtOrigin));
     RecordProperty("MeanWidthFloorFar", std::to_string(floorFar));
     ASSERT_GT(atOrigin.CellsCounted, 0u) << "control: the view counts no cell at the origin";
@@ -25943,9 +26509,7 @@ TEST(RenderPipelineDeclareTests, GrassThreeHundredKilometersOutPlacesWhatItPlace
     EXPECT_EQ(far.PlacedSlots, atOrigin.PlacedSlots);
     EXPECT_EQ(far.AcceptedBlades, atOrigin.AcceptedBlades);
     EXPECT_EQ(far.FittedRangeScale, atOrigin.FittedRangeScale);
-    // The blades stand at other places of their cells, from other lattice cells, so the mean differs a little.
-    constexpr float64 kFloorTolerance = 0.02;
-    EXPECT_NEAR(floorFar, floorAtOrigin, kFloorTolerance * floorAtOrigin);
+    EXPECT_GT(floorFar, 0.0) << "no blade in the far sector takes a width floor";
 }
 
 // Near the origin the place block holds the world values that the kernels read, bit for bit: the 32-bit eye, the
@@ -35588,7 +36152,7 @@ std::unique_ptr<IDevice> CreateRayQueryDevice()
 // One static triangle in the mesh registry: the pool's sweep creates exactly
 // one BLAS candidate for it. A retained CPU mesh survives a device rebuild
 // (re-uploaded in place); without it the rebuild tombstones the entry.
-MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh)
+MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh, bool withUV1)
 {
     Mesh mesh{};
     mesh.Name = "SceneAsTriangle";
@@ -35601,22 +36165,12 @@ MeshGPUHandle RegisterTestTriangle(RenderServices& rs, bool retainCpuMesh)
     v0.Normal[2] = v1.Normal[2] = v2.Normal[2] = 1.0f;
     mesh.Vertices = {v0, v1, v2};
     mesh.Indices = {0, 1, 2};
+    if (withUV1)
+        mesh.TexCoords1 = {0.5f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     return rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, mesh, retainCpuMesh);
 }
 
-// The layout of one row of the published geometry buffer (SceneAccelerationStructureService::MeshGeometryDescGPU).
-struct SceneAsGeometryRow
-{
-    uint64_t VertexAddress = 0;
-    uint64_t IndexAddress = 0;
-    uint32_t VertexStrideBytes = 0;
-    uint32_t FirstVertex = 0;
-    uint32_t FirstIndex = 0;
-    uint32_t IndexKind = 0;
-    uint32_t UV0OffsetBytes = 0;
-    uint32_t NormalOffsetBytes = 0;
-};
-static_assert(sizeof(SceneAsGeometryRow) == 40, "a published geometry row is 40 bytes");
+using SceneAsGeometryRow = SceneAccelerationStructureService::MeshGeometryDescGPU;
 
 SceneAsGeometryRow ReadSceneAsGeometryRow(IDevice* device, Rendering::BufferHandle geometry, uint32_t meshIndex)
 {
@@ -36346,18 +36900,8 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAnOpaqueMaterialsPrepassHeadUnder
 
     {
         RenderServices renderServices;
-        struct ScopedRenderServicesShutdown
-        {
-            RenderServices& Services;
-            bool Active = false;
-            ~ScopedRenderServicesShutdown()
-            {
-                if (Active)
-                    Services.Shutdown();
-            }
-        } shutdownServices{renderServices};
         ASSERT_TRUE(renderServices.Initialize(device.get()));
-        shutdownServices.Active = true;
+        const ScopedRenderServicesShutdown shutdownServices{renderServices};
         ASSERT_TRUE(renderServices.GetProfile().IsCompat());
 
         const ViewId viewId = SetupSceneWarmTestView(
@@ -37127,7 +37671,8 @@ TEST(RenderPipelineDeclareTests, SceneAsADerivedMeshRowReadsItsSourcesBlas)
         ASSERT_TRUE(rs.Initialize(device.get()));
         {
             SceneAccelerationStructureService scene(device.get(), &rs.GetMeshGPURegistry(), rs.GetGPUScene());
-            const MeshGPUHandle source = RegisterTestTriangle(rs, false);
+            RegisterTestTriangle(rs, false, /*withUV1=*/true);
+            const MeshGPUHandle source = RegisterTestTriangle(rs, false, /*withUV1=*/true);
             MeshGPURowOverride grouped;
             grouped.BoundingRadius = 4.0f;
             grouped.FarTerms = 1u;
@@ -37139,7 +37684,7 @@ TEST(RenderPipelineDeclareTests, SceneAsADerivedMeshRowReadsItsSourcesBlas)
             const TlasSlotHandle channel = scene.AcquireTlasChannel("Test.Consumer");
             ASSERT_TRUE(channel.IsValid());
             scene.BeginFrame();
-            EXPECT_EQ(scene.GetBlasCount(), 1u) << "the derived row built a BLAS of its own";
+            EXPECT_EQ(scene.GetBlasCount(), 2u) << "the derived row built a BLAS of its own";
             EXPECT_EQ(scene.IsBlasReady(derivedIndex), scene.IsBlasReady(sourceIndex));
             EXPECT_EQ(scene.GetBlasAddress(derivedIndex), scene.GetBlasAddress(sourceIndex));
 
@@ -37151,6 +37696,15 @@ TEST(RenderPipelineDeclareTests, SceneAsADerivedMeshRowReadsItsSourcesBlas)
             const SceneAsGeometryRow sourceRow = ReadSceneAsGeometryRow(device.get(), geometry, sourceIndex);
             const SceneAsGeometryRow derivedRow = ReadSceneAsGeometryRow(device.get(), geometry, derivedIndex);
             EXPECT_NE(sourceRow.VertexAddress, 0u);
+            const auto* sourceEntry = rs.GetMeshGPURegistry().Find(source);
+            ASSERT_NE(sourceEntry, nullptr);
+            MeshGPUEntryBindings bindings{};
+            ASSERT_TRUE(rs.GetMeshGPURegistry().TryGetDrawableBindings(*sourceEntry, bindings));
+            ASSERT_TRUE(bindings.uv1VB.IsValid());
+            const auto uv1Pool = device->GetBufferDeviceAddress(bindings.uv1VB);
+            ASSERT_NE(uv1Pool, 0u);
+            EXPECT_EQ(sourceRow.UV1Address, uv1Pool + sourceEntry->uv1SubAlloc.Offset);
+
             EXPECT_EQ(0, std::memcmp(&derivedRow, &sourceRow, sizeof(SceneAsGeometryRow)))
                 << "the derived row has no geometry row of its source";
             scene.ReleaseTlasChannel(channel);
@@ -40554,6 +41108,7 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         ptComp.RestirGi = false;
         ptComp.CheckerboardTracing = true;
         ptComp.HybridGBufferPrimary = false;
+        ptComp.RasterAlbedoReuse = true;
         ptComp.InternalResolutionScale = 0.72f;
         ptComp.TemporalUpscale = false;
         world.AddComponentImmediate(volEnt, ptComp);
@@ -40578,6 +41133,7 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         EXPECT_FALSE(extracted.PathTracing.RestirGi);
         EXPECT_TRUE(extracted.PathTracing.CheckerboardTracing);
         EXPECT_FALSE(extracted.PathTracing.HybridGBufferPrimary);
+        EXPECT_TRUE(extracted.PathTracing.RasterAlbedoReuse);
     }
     f.Down();
 }
@@ -40595,6 +41151,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTRayQueryCam");
         CameraData cam{};
@@ -40697,6 +41254,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
+                    // Partial workgroups on both axes at wavelet strides two and four.
+                    hdrDesc.width = 67;
+                    hdrDesc.height = 67;
                     hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                     hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                           TextureUsage::UnorderedAccess);
@@ -40785,7 +41345,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         ASSERT_EQ(rawImg.format, TextureFormat::R16G16B16A16_FLOAT);
         ASSERT_EQ(denoiseImg.format, TextureFormat::R16G16B16A16_FLOAT);
 
-        // Center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
+        // Near center (32,32) hits the lit red triangle -> warm lit radiance > 0 and distinct from miss clear color.
         const auto rawHit = readPixel(rawImg, 32u, 32u);
         const auto dnHit = readPixel(denoiseImg, 32u, 32u);
         EXPECT_GT(rawHit[0], 0.1f);
@@ -40801,7 +41361,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesAndDenoisesOnRayQueryDe
         EXPECT_NEAR(dnMiss[2], 0.35f, 0.02f);
         EXPECT_NEAR(dnMiss[0], 0.05f, 0.02f);
 
-        rs.Shutdown();
+        ASSERT_EQ(denoiseImg.width, 67u);
+        ASSERT_EQ(denoiseImg.height, 67u);
+        const auto lastMiss = readPixel(denoiseImg, 66u, 0u);
+        EXPECT_NEAR(lastMiss[2], 0.35f, 0.02f);
+        EXPECT_NEAR(lastMiss[0], 0.05f, 0.02f);
+        const auto lastHit = readPixel(denoiseImg, 33u, 66u);
+        EXPECT_GT(lastHit[0], 0.1f);
+        EXPECT_GT(lastHit[0], lastHit[2]);
     }
     device->Shutdown();
 }
@@ -40819,6 +41386,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReprojectsHistoryAcrossCamera
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTMotionCam");
         const ViewId viewId = rs.Views().AllocateView("PTMotionView", camId);
@@ -41007,8 +41575,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReprojectsHistoryAcrossCamera
         EXPECT_GT(hit[0], hit[2]);
         EXPECT_NEAR(miss[2], 0.30f, 0.02f);
         EXPECT_NEAR(miss[0], 0.04f, 0.02f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -41136,9 +41702,15 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
     if (!LoadShaderPkg("Shaders/vrs_generate.shaderpkg", device->PreferredShaderSource(), pkg, &pkgError))
         GTEST_SKIP() << "vrs_generate shader package not staged: " << pkgError;
 
-    constexpr uint32_t kWidth = 64u;
-    constexpr uint32_t kHeight = 64u;
-    constexpr uint32_t kTile = 16u;
+    // Keep four tiles per axis at the attachment granularity selected by the device.
+    const auto& caps = device->GetCapabilities();
+    const uint32_t tileWidth = caps.vrsTileWidth ? caps.vrsTileWidth : 16u;
+    const uint32_t tileHeight = caps.vrsTileHeight ? caps.vrsTileHeight : 16u;
+    const uint32_t kWidth = 4u * tileWidth;
+    const uint32_t kHeight = 4u * tileHeight;
+    // The generator samples at most 16 points per axis.
+    const uint32_t strideX = (tileWidth + 15u) / 16u;
+    const uint32_t strideY = (tileHeight + 15u) / 16u;
     std::vector<uint8_t> rgba(static_cast<size_t>(kWidth) * kHeight * 4u, 0u);
     auto setPixel = [&](uint32_t x, uint32_t y, uint8_t v)
     {
@@ -41153,8 +41725,8 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
     {
         for (uint32_t x = 0u; x < kWidth; ++x)
         {
-            const uint32_t tx = x / kTile;
-            const uint32_t ty = y / kTile;
+            const uint32_t tx = x / tileWidth;
+            const uint32_t ty = y / tileHeight;
             uint8_t val = 128u;
             if (ty == 0u)
             {
@@ -41166,17 +41738,17 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
                 else if (tx == 1u)
                 {
                     // Horizontal stripes (varies vertically, constant horizontally) -> 2x1
-                    val = (y & 1u) ? 230u : 26u;
+                    val = ((y / strideY) & 1u) ? 230u : 26u;
                 }
                 else if (tx == 2u)
                 {
                     // Vertical stripes (varies horizontally, constant vertically) -> 1x2
-                    val = (x & 1u) ? 230u : 26u;
+                    val = ((x / strideX) & 1u) ? 230u : 26u;
                 }
                 else
                 {
                     // Checkerboard (high contrast on both axes) -> 1x1
-                    val = ((x + y) & 1u) ? 230u : 26u;
+                    val = ((x / strideX + y / strideY) & 1u) ? 230u : 26u;
                 }
             }
             setPixel(x, y, val);
@@ -41212,8 +41784,8 @@ TEST(RenderPipelineDeclareTests, VrsGenerateClassifiesFlatDirectionalAndEdgeTile
         VariableRateShadingSettings settings{};
         settings.Enabled = true;
         settings.VarianceThreshold = 0.12f;
-        settings.TileWidth = kTile;
-        settings.TileHeight = kTile;
+        settings.TileWidth = tileWidth;
+        settings.TileHeight = tileHeight;
 
         FramePools pools(device);
         RenderGraph::RGFrame frame(device, &pools.Persistent, &pools.Transient, &pools.Ring);
@@ -44352,6 +44924,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTTexturedMaskCam");
         CameraData cam{};
@@ -44513,6 +45086,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         sun.color[2] = 1.0f;
         sun.castsLight = 1u;
         sun.castsShadows = 0u;
+        // Exercise general ray generation with a masked instance in the TLAS.
+        sun.intensity /= 3.0f;
+        rs.SubmitLight(1u, sun);
+        rs.SubmitLight(1u, sun);
         rs.SubmitLight(1u, sun);
 
         rs.Materials().BeginFrame();
@@ -44586,6 +45163,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
                     const auto outHdr =
                         ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
                     frame.MarkOutput(outHdr);
+                    bool generalRayGen = false;
+                    for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                        generalRayGen |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.RayGen.S");
+                    EXPECT_TRUE(generalRayGen);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTexMask.Readback");
                 }
                 frame.Execute();
@@ -44635,8 +45216,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         EXPECT_GT(cutoutHole[2], cutoutHole[1] * 2.0f);
         EXPECT_GT(cutoutSolid[1], cutoutSolid[0] * 2.0f);
         EXPECT_GT(cutoutSolid[1], cutoutSolid[2] * 2.0f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -44654,6 +45233,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTGlassMisCam");
         CameraData cam{};
@@ -44729,7 +45309,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             for (int k = 0; k < 4; ++k)
                 qv[k].Normal[2] = -1.0f;
             quad.Vertices = {qv[0], qv[1], qv[2], qv[3]};
-            quad.Indices = {0, 1, 2, 0, 2, 3};
+            // Face the camera so the ray enters glass from air.
+            quad.Indices = {0, 2, 1, 0, 3, 2};
             const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, quad, retainCpu);
             const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
             ASSERT_NE(entry, nullptr);
@@ -44780,6 +45361,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             rs.GetGPUScene()->AddInstance(inst);
         }
 
+        // The second station looks through the back face of a dielectric into
+        // a nearby emitter. Reversing the X endpoints reverses the winding.
+        addQuad("PT.GlassExit", 23.0f, 17.0f, -3.0f, 3.0f, -1.0f, glassMat->GetGpuSceneMaterialIndex(), false);
+        addQuad("PT.ExitEmitter", 17.0f, 23.0f, -3.0f, 3.0f, -0.98f, emitMat->GetGpuSceneMaterialIndex(), false);
+
         rs.Materials().BeginFrame();
         rs.Materials().FinalizeFrameBuffers();
         rs.GetGPUScene()->BeginFrame();
@@ -44790,12 +45376,13 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
 
         FramePools pools(device.get());
         uint64_t frameIndex = 0;
-        ViewReadbackResult img{};
+        ViewReadbackResult img{}, mixed{}, exiting{};
+        ViewReadbackResult* images[] = {&img, &mixed, &exiting};
         std::vector<std::string> errors;
-        bool executed = false;
+        uint32_t executed = 0;
         {
             GameEngine::TestLog::ScopedEngineLogCapture capture(&errors, Logger::LogLevel::Error);
-            for (int step = 0; step < 8 && !executed; ++step)
+            for (int step = 0; step < 10 && executed < 3u; ++step)
             {
                 RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
                 frame.BeginFrame(frameIndex++);
@@ -44809,6 +45396,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
+                    if (executed == 2u)
+                        hdrDesc.width = hdrDesc.height = 128u;
                     hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                     hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                           TextureUsage::UnorderedAccess);
@@ -44842,7 +45431,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                     Engine::Renderer::ResolvedPathTracingSettings cfg{};
                     cfg.Enabled = true;
                     cfg.MaxBounces = 4;
-                    cfg.SamplesPerPixel = 4;
+                    cfg.SamplesPerPixel = executed == 0u ? 4u : 1u;
                     cfg.Accumulate = false;
                     cfg.Denoise = false;
 
@@ -44856,7 +45445,29 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
                 {
                     OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                     device->WaitForIdle();
-                    executed = ticket->TryGet(img);
+                    if (ticket->TryGet(*images[executed]))
+                        ++executed;
+                    if (executed == 1u)
+                    {
+                        glassMat->SetFloat(HashStringId("transmissionWeight"), 0.5f);
+                        glassMat->SetFloat(HashStringId("specularIor"), 2.5f);
+                    }
+                    else if (executed == 2u)
+                    {
+                        glassMat->SetFloat(HashStringId("transmissionWeight"), 1.0f);
+                        glassMat->SetFloat(HashStringId("specularIor"), 1.5f);
+                        cam.view = Mathematics::MakeLookAtLH(
+                            Mathematics::Vector3(20.0f, 0.0f, -3.0f), Mathematics::Vector3(20.0f, 0.0f, 0.0f),
+                            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                        cam.proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+                            Mathematics::ToRadians(90.0f), 1.0f, 0.1f, 100.0f);
+                        cam.viewRel = cam.view;
+                        cam.viewProj = cam.viewProjRel = cam.proj * cam.view;
+                        cam.cameraPos.x = 20.0f;
+                        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                        rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+                        ptService.ResetAccumulation();
+                    }
                 }
                 else
                 {
@@ -44866,7 +45477,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
             Logger::Log::Flush();
         }
 
-        ASSERT_TRUE(executed);
+        ASSERT_EQ(executed, 3u);
         for (const auto& e : errors)
             EXPECT_EQ(e.find("PathTracingService"), std::string::npos) << e;
 
@@ -44887,12 +45498,50 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmi
         EXPECT_GT(glassPx[1], 1.0f);
         EXPECT_GT(glassPx[2], 1.0f);
 
+        // Only transmitted paths see the emitter. At near-normal incidence the dielectric
+        // selects transmission with probability 0.5 * (1 - ((2.5 - 1) / (2.5 + 1))^2).
+        uint32_t transmitted = 0;
+        for (uint32_t y = 16u; y < 48u; ++y)
+            for (uint32_t x = 10u; x < 28u; ++x)
+                if (readPixel(mixed, x, y)[1] > 2.0f)
+                    ++transmitted;
+        EXPECT_NEAR(static_cast<float>(transmitted) / (18.0f * 32.0f), 20.0f / 49.0f, 0.03f);
+
+        // At a 90 degree field of view, radius 64 * tan(40 degrees) is 53.7 pixels.
+        // Unpolarized glass-to-air Fresnel reflects 24.5% there and 100% above 41.81 degrees.
+        ASSERT_EQ(exiting.width, 128u);
+        ASSERT_EQ(exiting.height, 128u);
+        uint32_t reflected = 0;
+        uint32_t samples = 0;
+        uint32_t leaked = 0;
+        for (uint32_t y = 0; y < exiting.height; ++y)
+        {
+            for (uint32_t x = 0; x < exiting.width; ++x)
+            {
+                const float dx = static_cast<float>(x) - 63.5f;
+                const float dy = static_cast<float>(y) - 63.5f;
+                const float r2 = dx * dx + dy * dy;
+                if (r2 >= 52.5f * 52.5f && r2 < 55.0f * 55.0f)
+                {
+                    ++samples;
+                    if (readPixel(exiting, x, y)[1] < 2.0f)
+                        ++reflected;
+                }
+                else if (r2 > 60.0f * 60.0f && readPixel(exiting, x, y)[1] > 2.0f)
+                    ++leaked;
+            }
+        }
+        ASSERT_GT(samples, 700u);
+        RecordProperty("NearCriticalSamples", static_cast<int>(samples));
+        RecordProperty("NearCriticalReflections", static_cast<int>(reflected));
+        RecordProperty("TotalInternalReflectionLeaks", static_cast<int>(leaked));
+        EXPECT_NEAR(static_cast<float>(reflected) / static_cast<float>(samples), 0.245f, 0.05f);
+        EXPECT_EQ(leaked, 0u);
+
         // Right pixel (48,32) hits the diffuse receiver illuminated solely by emissive triangle MIS (no punctual lights).
         const auto recvPx = readPixel(img, 48u, 32u);
         EXPECT_GT(recvPx[0], 0.05f);
         EXPECT_GT(recvPx[1], 0.04f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -44912,6 +45561,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTRestirCam");
         CameraData cam{};
@@ -45008,8 +45658,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
         (void)rs.GetGPUScene()->AddInstance(
             makeInst(rightMeshIdx, matteDiffMat->GetGpuSceneMaterialIndex()));
 
-        // Submit 6 local point lights + 1 directional light so Temporal ReSTIR DI activates (>= 3 lights).
-        for (int li = 0; li < 6; ++li)
+        // Exercise both temporal ReSTIR DI and compacted secondary light
+        // sampling with local lights and a directional fill.
+        for (int li = 0; li < 8; ++li)
         {
             ExtractedLight pt{};
             pt.type = Components::LightType::Point;
@@ -45153,8 +45804,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
 
         const auto missPx = readPixel(lastImg, 0u, 0u);
         EXPECT_NEAR(missPx[2], 0.14f, 0.02f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -47082,10 +47731,10 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineMeshShaderPathProducesVisB
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(device));
     {
-        constexpr uint32_t kWidth = 64u;
-        constexpr uint32_t kHeight = 64u;
-        constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
-        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+        static constexpr uint32_t kWidth = 64u;
+        static constexpr uint32_t kHeight = 64u;
+        static constexpr size_t kReadbackBytes = static_cast<size_t>(kWidth) * kHeight * 8u;
+        static constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
 
         ClusterLODCullViewGPU view{};
         view.viewProj[0] = 1.0f;
@@ -47307,7 +47956,7 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineTwoPassHzbCullsAndRecovers
         constexpr uint32_t kWidth = 64u;
         constexpr uint32_t kHeight = 64u;
         constexpr uint32_t kHzbDim = 16u;
-        constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
+        static constexpr size_t kVisBytes = static_cast<size_t>(kWidth) * kHeight * 2u * sizeof(uint32_t);
 
         ClusterLODCullViewGPU view{};
         view.viewProj[0] = 1.0f;
@@ -47539,6 +48188,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSub
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         ASSERT_TRUE(rs.EnsureFeature<ImageBasedLightingFeature>().Initialize(device.get()));
 
         const CameraId camId = rs.Views().AllocateCamera("PTHdriSssCam");
@@ -47781,8 +48431,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSub
 
         const auto missPx = readPixel(lastImg, 0u, 0u);
         EXPECT_TRUE(std::isfinite(missPx[0]) && std::isfinite(missPx[1]) && std::isfinite(missPx[2]));
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -47802,6 +48450,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAdaptiveInteractiveResolution
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTAdaptiveCam");
         const Mathematics::Matrix4x4 proj =
@@ -48004,8 +48653,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAdaptiveInteractiveResolution
         EXPECT_TRUE(std::isfinite(settledCenter[0]) && std::isfinite(settledCenter[1]) && std::isfinite(settledCenter[2]));
         EXPECT_GT(interCenter[0], 0.1f);
         EXPECT_GT(settledCenter[0], 0.1f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48029,6 +48676,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTSteamDeckCam");
         const Mathematics::Matrix4x4 proj =
@@ -48276,8 +48924,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
         // Checkerboard neighbor infill should stay coherent between adjacent even/odd texels on flat wall.
         EXPECT_GT(settledOdd[0], settledEven[0] * 0.5f);
         EXPECT_LT(settledOdd[0], settledEven[0] * 1.6f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48300,6 +48946,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
 
         const CameraId camId = rs.Views().AllocateCamera("PTReblurTsrCam");
         const Mathematics::Matrix4x4 proj =
@@ -48549,10 +49196,83 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
         }
         EXPECT_GT(evenPx[0] + evenPx[1] + evenPx[2], 0.05f);
         EXPECT_GT(oddPx[0] + oddPx[1] + oddPx[2], 0.05f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
+}
+
+// Two translated samples of the same scalar gradient put rough glass
+// microfacets on a diagonal. Use the same 2D sequence as opaque reflections.
+TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamples)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool SampleNextBounceCoordWithDiffPdf(");
+    ASSERT_NE(start, std::string::npos);
+    const auto glass = core.find("SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness,", start);
+    ASSERT_NE(glass, std::string::npos);
+    const std::string_view primary(core.data() + start, glass - start);
+    EXPECT_NE(primary.find("sampleIndex * 6u"), std::string_view::npos);
+    EXPECT_NE(primary.find("PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
+    EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
+}
+
+// Every wavefront hit stage must accept the same material specialization.
+TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
+{
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
+                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+                             "path_trace_wf_delta"})
+    {
+        SCOPED_TRACE(name);
+        Rendering::ShaderPackage package{};
+        std::string error;
+        const auto path = std::string("Shaders/") + name + ".shaderpkg";
+        ASSERT_TRUE(Rendering::LoadShaderPkg(path, Rendering::ShaderSourceKind::SpirV, package, &error)) << error;
+        EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 0u; }));
+    }
+}
+
+// The guide depth starts at the eye, while a primary ray starts on the
+// near plane. GI visibility must start at the stored jittered surface.
+TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
+    ASSERT_FALSE(resolve.empty());
+    EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
+    EXPECT_NE(resolve.find("hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u)"),
+              std::string::npos) << "deferred matte pixels have no current hit lanes";
+    EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
+              std::string::npos);
+    EXPECT_NE(resolve.find("PtSurfaceKey(gHitPos, gNormal)"), std::string::npos);
+    EXPECT_NE(resolve.find("TraceShadowRay(gHitPos + gNormal"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingProtectsSharedNeighborsAcrossResolvePhases)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto publish = core.find("void PtPublishMotionTile(");
+    ASSERT_NE(publish, std::string::npos);
+    const auto body = core.substr(publish, core.find("\n}", publish) - publish);
+    // GI can still be reading a slower neighbor's surface. Only initialize
+    // those lanes when GI did not publish them, and keep albedo untouched.
+    EXPECT_NE(body.find("if (!useRestirGi)"), std::string::npos);
+    EXPECT_EQ(body.find("s_WgDiffAl["), std::string::npos);
+    EXPECT_NE(body.find("barrier();"), std::string::npos);
+
+    for (const char* shader : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(shader);
+        const std::string source = GE::Tests::ReadSssrShaderSource(shader);
+        const auto read = source.find("GE_PTGiReservoir qGi = s_WgGiRes[nLid]");
+        const auto clamp = source.find("PtBoxClampMotionHistory(", read);
+        const auto fill = source.find("s_WgDiffOut[lid] = vec4(outDiffMean", clamp);
+        ASSERT_NE(fill, std::string::npos);
+        EXPECT_LT(source.find("PtPublishMotionTile(", read), clamp);
+        EXPECT_GT(source.find("s_WgPosD[lid] =", read), clamp);
+        EXPECT_LT(source.find("barrier();", clamp), fill)
+            << "checkerboard fill must wait for the last reader of motion samples";
+    }
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMegakernelAndDispatchesIndirect)
@@ -48573,6 +49293,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTWfCam");
         const ViewId viewId = rs.Views().AllocateView("PTWfView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -48650,6 +49371,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, 0.0f);
         addInst(wallEntry->gpuMeshIndex, glassMat->GetGpuSceneMaterialIndex(), 0.8f, -1.0f);
 
+        // Return secondary rays to a lit diffuse surface behind the camera.
+        addInst(wallEntry->gpuMeshIndex, diffMat->GetGpuSceneMaterialIndex(), 0.0f, -4.0f);
+
         ExtractedLight sun{};
         sun.type = Components::LightType::Directional;
         sun.directionWS[0] = 0.25f;
@@ -48669,7 +49393,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         FramePools pools(device.get());
         uint64_t frameIndex = 1;
 
-        auto runMode = [&](bool wavefront) -> ViewReadbackResult {
+        auto runMode = [&](bool wavefront, ViewId targetView, uint64_t world) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 3; ++iter)
@@ -48734,12 +49458,20 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                     cfg.Accumulate = true;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
-                    cfg.InternalResolutionScale = 0.75f;
-                    cfg.TemporalUpscale = true;
+                    cfg.InternalResolutionScale = world == 1u ? 0.75f : 1.0f;
+                    // Compare the two exact light loops before history reuse and spatial filtering.
+                    // The megakernel and wavefront arms above still cover the full denoised path.
+                    if (world != 1u)
+                    {
+                        cfg.RadianceCache = false;
+                        cfg.RestirGi = false;
+                        cfg.Denoise = false;
+                    }
+                    cfg.TemporalUpscale = world == 1u;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, targetView, world, srcHdr, dstHdr, exposure, cam,
                                                                   cfg, depthTex);
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
@@ -48765,9 +49497,45 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         };
 
         ptService.ResetAccumulation();
-        const ViewReadbackResult megaImg = runMode(false);
+        const ViewReadbackResult megaImg = runMode(false, viewId, 1u);
         ptService.ResetAccumulation();
-        const ViewReadbackResult wfImg = runMode(true);
+        const ViewReadbackResult wfImg = runMode(true, viewId, 1u);
+        // Identical sample sequences on fresh views. A zero-energy directional
+        // light selects the general loop without changing the visible result.
+        // Leave the first 64 lights out of range and cover both halves of the next mask.
+        const ViewId localView = rs.Views().AllocateView("PTLocal", camId);
+        const ViewId mixedView = rs.Views().AllocateView("PTMixed", camId);
+        rs.Views().SetViewWorldId(localView, 2u);
+        rs.Views().SetViewWorldId(mixedView, 3u);
+        for (uint32_t i = 0; i < 129; ++i)
+        {
+            ExtractedLight light = sun;
+            light.type = Components::LightType::Point;
+            light.positionWS = Mathematics::WorldPosition(0.0, 0.6, -1.6);
+            light.range = (i >= 64 && i < 128) ? 10.0f : 0.01f;
+            light.intensity = i == 128 ? 0.0f : 2.0f;
+            light.castsShadows = 0u;
+            rs.SubmitLight(2u, light);
+            if (i == 128)
+                light.type = Components::LightType::Directional;
+            rs.SubmitLight(3u, light);
+        }
+        const auto localImg = runMode(false, localView, 2u);
+        const auto mixedImg = runMode(false, mixedView, 3u);
+        const ViewId localSplitView = rs.Views().AllocateView("PTLocalSplit", camId);
+        const ViewId mixedSplitView = rs.Views().AllocateView("PTMixedSplit", camId);
+        rs.Views().SetViewWorldId(localSplitView, 2u);
+        rs.Views().SetViewWorldId(mixedSplitView, 3u);
+        const auto localSplit = runMode(true, localSplitView, 2u);
+        const auto mixedSplit = runMode(true, mixedSplitView, 3u);
+        ASSERT_EQ(localSplit.width, 64u);
+        ASSERT_EQ(mixedSplit.width, 64u);
+        ASSERT_EQ(localSplit.height, 64u);
+        ASSERT_EQ(mixedSplit.height, 64u);
+        ASSERT_EQ(localImg.width, 64u);
+        ASSERT_EQ(mixedImg.width, 64u);
+        ASSERT_EQ(localImg.height, 64u);
+        ASSERT_EQ(mixedImg.height, 64u);
         Logger::Log::Flush();
 
         ASSERT_EQ(megaImg.width, 64u);
@@ -48789,13 +49557,38 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const float megaCenter = readLum(megaImg, 24u, 32u);
         const float wfCenter = readLum(wfImg, 24u, 32u);
         const float wfGlass = readLum(wfImg, 48u, 32u);
+        EXPECT_GT(readLum(localImg, 24u, 32u), 0.05f);
+        // The shared light loop is deterministic in the megakernel. Check every channel
+        // there. Repeated split dispatches of the same view differ even with identical
+        // lights, so bound the sum of absolute channel errors across that image.
+        const auto readChannel = [](const ViewReadbackResult& image, size_t offset) {
+            uint16_t bits = 0;
+            std::memcpy(&bits, image.pixels.data() + offset, sizeof(bits));
+            return Mathematics::HalfToFloat(bits);
+        };
+        double splitEnergy = 0.0;
+        double splitError = 0.0;
+        for (size_t pixel = 0; pixel < 64u * 64u; ++pixel)
+        {
+            for (size_t channel = 0; channel < 3u; ++channel)
+            {
+                const size_t offset = (pixel * 4u + channel) * sizeof(uint16_t);
+                ASSERT_EQ(readChannel(localImg, offset), readChannel(mixedImg, offset))
+                    << "pixel " << pixel << " channel " << channel;
+                const float local = readChannel(localSplit, offset);
+                splitEnergy += std::abs(local);
+                splitError += std::abs(local - readChannel(mixedSplit, offset));
+            }
+        }
+        EXPECT_GT(readLum(localSplit, 24u, 32u), 0.05f);
+        // Same-input repeats on RADV differ by up to 0.13%. Keep the limit below
+        // the 1/64 contribution of one omitted equal-intensity light.
+        EXPECT_LT(splitError, 0.005 * splitEnergy);
         EXPECT_GT(megaCenter, 0.05f);
         EXPECT_GT(wfCenter, 0.05f);
         EXPECT_GT(wfGlass, 0.03f);
         EXPECT_GT(wfCenter, megaCenter * 0.25f);
         EXPECT_LT(wfCenter, megaCenter * 4.0f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -48818,6 +49611,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTOutCam");
         const ViewId viewId = rs.Views().AllocateView("PTOutView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -48899,7 +49693,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         auto renderScenario = [&](const Engine::Renderer::PathTracingOutdoorDesc& outdoor,
                                   const std::vector<Rendering::GPUInstance>& extraInst,
-                                  bool enableFog) -> ViewReadbackResult {
+                                  bool enableFog, bool wavefront = true) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 2; ++iter)
@@ -48975,7 +49769,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     cfg.Accumulate = false;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
-                    cfg.WavefrontSorting = true;
+                    cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
@@ -49023,6 +49817,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         terrainAndWater.WaterY = 0.5f;
         const ViewReadbackResult waterImg = renderScenario(terrainAndWater, {}, false);
 
+        // Below the surface, even a primary ray missing the finite seabed must see water.
+        Engine::Renderer::PathTracingOutdoorDesc openWater{};
+        openWater.HasWater = true;
+        openWater.WaterY = 8.0f;
+        openWater.WaterScatter = Mathematics::Vector3(0.01f, 0.9f, 0.2f);
+        const auto submerged = renderScenario(openWater, {}, false);
+        const auto submergedFog = renderScenario(openWater, {}, true);
+        const auto submergedSingle = renderScenario(openWater, {}, false, false);
+
         // 3. Terrain + Forest extra instance + HeightFog
         const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);
         const ViewReadbackResult forestFogImg = renderScenario(terrainOnly, {forestInst}, true);
@@ -49048,6 +49851,17 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         ASSERT_EQ(forestClearImg.width, 64u);
         ASSERT_EQ(forestFogImg.width, 64u);
 
+        for (const auto* image : {&submerged, &submergedSingle})
+        {
+            ASSERT_EQ(image->width, 64u);
+            const auto deep = readPixel(*image, 32u, 44u);
+            EXPECT_GT(deep[1], deep[2]); // The source HDR clear is blue, the medium is green.
+        }
+
+        // The camera-to-hit segment is in water. Air fog must not tint its horizon.
+        for (size_t c = 0; c < 3; ++c)
+            EXPECT_NEAR(readPixel(submerged, 32u, 44u)[c], readPixel(submergedFog, 32u, 44u)[c], 0.002f);
+
         const auto tPx = readPixel(terrImg, 32u, 44u);
         const auto wPx = readPixel(waterImg, 32u, 44u);
         const auto fPx = readPixel(forestClearImg, 32u, 32u);
@@ -49060,7 +49874,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
 
         ptService.SetOutdoorOverride(nullptr);
         ptService.SetExtraInstances({});
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -50773,6 +51586,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTGuideCam");
         const ViewId viewId = rs.Views().AllocateView("PTGuideView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -50894,7 +51708,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         FramePools pools(device.get());
         uint64_t frameIndex = 1;
 
-        auto runFrames = [&](bool wavefront, int targetFrames, float sunIntensity) -> ViewReadbackResult {
+        ViewId activeView = viewId;
+        int reusedPixels = -1;
+        auto runFrames = [&](bool wavefront, int targetFrames, float sunIntensity, bool checkSurface = false) -> ViewReadbackResult {
             setSunIntensity(sunIntensity);
             ViewReadbackResult outImg{};
             int executed = 0;
@@ -50910,6 +51726,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                 ptService.Schedule(frame, 100u, &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
+                std::shared_ptr<Rendering::RGBufferReadbackTicket> stateTicket;
                 if (ptService.CanDeclarePass())
                 {
                     TextureDesc hdrDesc = ColorTargetDesc();
@@ -50946,16 +51763,35 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     Engine::Renderer::ResolvedPathTracingSettings cfg{};
                     cfg.Enabled = true;
                     cfg.MaxBounces = 3;
-                    cfg.SamplesPerPixel = 2;
-                    cfg.Accumulate = false;
+                    cfg.SamplesPerPixel = checkSurface ? 1 : 2;
+                    cfg.Accumulate = checkSurface;
                     cfg.Denoise = false;
                     cfg.RadianceCache = true;
-                    cfg.RestirGi = true;
+                    cfg.RestirGi = !checkSurface;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
                     cfg.SkyIntensity = 0.02f;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, activeView, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    if (wavefront && executed + 1 == targetFrames)
+                    {
+                        uint32_t resets = 0u;
+                        for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                        {
+                            if (std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.PrepInit."))
+                                ++resets;
+                        }
+                        EXPECT_EQ(resets, static_cast<uint32_t>(cfg.SamplesPerPixel));
+                    }
+                    if (checkSurface && executed + 1 == targetFrames)
+                    {
+                        char name[kRenderViewNameCapacity];
+                        FormatViewName(name, "PathTracing.WF.State.View", activeView, "");
+                        const auto state = frame.FindBuffer(name);
+                        if (state.IsValid())
+                            stateTicket = RequestBufferReadbackRG(device.get(), frame, state, 0u,
+                                                                  64u * 64u * 13u * 16u, "PTG.Surface");
+                    }
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTG.Readback");
                 }
@@ -50967,6 +51803,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     ViewReadbackResult rb{};
                     if (ticket->TryGet(rb))
                     {
+                        if (checkSurface && executed + 1 == targetFrames)
+                        {
+                            // GE_PTWfState.PrevHitAndFlags.w records paths terminated by surface reuse.
+                            std::vector<uint32_t> state(64u * 64u * 52u);
+                            reusedPixels = -1;
+                            if (CopyResolvedReadback(stateTicket, state.data(), state.size() * sizeof(uint32_t)))
+                            {
+                                reusedPixels = 0;
+                                for (size_t i = 19; i < state.size(); i += 52)
+                                    if (state[i] & (1u << 11))
+                                        ++reusedPixels;
+                            }
+                        }
                         outImg = rb;
                         ++executed;
                     }
@@ -51006,6 +51855,25 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         ptService.ResetAccumulation();
         const ViewReadbackResult wfLit = runFrames(true, 8, 25.0f);
         const ViewReadbackResult wfDark = runFrames(true, 6, 0.0f);
+        // Warm a matte room, then move to a new camera with no screen history.
+        ptService.ResetAccumulation();
+        runFrames(true, 18, 25.0f, true);
+        const CameraId secondCamera = rs.Views().AllocateCamera("PTGuideSecondCam");
+        activeView = rs.Views().AllocateView("PTGuideSecondView", secondCamera);
+        rs.Views().SetViewWorldId(activeView, 1u);
+        cam.view = Mathematics::MakeLookAtLH(
+            Mathematics::Vector3(0.1f, 0.5f, -2.5f), Mathematics::Vector3(0.0f, 0.0f, 1.5f),
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        cam.viewRel = cam.view;
+        cam.viewProj = cam.viewProjRel = proj * cam.view;
+        cam.cameraPos.x = 0.1f;
+        cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+        rs.Views().SetCameraData(secondCamera, cam, {0.1f, 100.0f});
+        ASSERT_EQ(runFrames(true, 1, 25.0f, true).width, 64u);
+        RecordProperty("secondViewSurfaceHits", reusedPixels);
+        EXPECT_GT(reusedPixels, 0);
+        ASSERT_EQ(runFrames(true, 1, 0.0f, true).width, 64u);
+        EXPECT_EQ(reusedPixels, 0);
         Logger::Log::Flush();
 
         ASSERT_EQ(megaLit.width, 64u);
@@ -51017,14 +51885,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         const float megaLum = meanUpperWallLum(megaLit);
         const float wfLum = meanUpperWallLum(wfLit);
         const float darkLum = meanUpperWallLum(wfDark);
+        RecordProperty("singleKernelWall", std::to_string(megaLum));
+        RecordProperty("wavefrontWall", std::to_string(wfLum));
 
         EXPECT_GT(megaLum, 0.04f);
         EXPECT_GT(wfLum, 0.04f);
         EXPECT_GT(wfLum, megaLum * 0.50f);
         EXPECT_LT(wfLum, megaLum * 2.00f);
         EXPECT_LT(darkLum, wfLum * 0.45f);
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -51047,6 +51915,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTStaticConvCam");
         const ViewId viewId = rs.Views().AllocateView("PTStaticConvView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -51150,51 +52019,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         };
 
         auto addSphere = [&](const char* name, const Mathematics::Vector3& center, float radius, uint32_t matIdx) {
-            Mesh s{};
+            // Match the demo sphere's outward winding so the first hit enters the glass.
+            Mesh s = Engine::Renderer::PrimitiveGenerator::GenerateSphere(radius);
             s.Name = name;
-            constexpr int kStacks = 14;
-            constexpr int kSlices = 20;
-            constexpr float kLocalPi = 3.14159265358979323846f;
-            for (int st = 0; st <= kStacks; ++st)
-            {
-                const float phi = kLocalPi * static_cast<float>(st) / static_cast<float>(kStacks);
-                const float sinPhi = std::sin(phi);
-                const float cosPhi = std::cos(phi);
-                for (int sl = 0; sl <= kSlices; ++sl)
-                {
-                    const float theta = 2.0f * kLocalPi * static_cast<float>(sl) / static_cast<float>(kSlices);
-                    const float nx = sinPhi * std::cos(theta);
-                    const float ny = cosPhi;
-                    const float nz = sinPhi * std::sin(theta);
-                    Vertex v{};
-                    v.Position[0] = center.x + radius * nx;
-                    v.Position[1] = center.y + radius * ny;
-                    v.Position[2] = center.z + radius * nz;
-                    v.Normal[0] = nx;
-                    v.Normal[1] = ny;
-                    v.Normal[2] = nz;
-                    s.Vertices.push_back(v);
-                }
-            }
-            for (int st = 0; st < kStacks; ++st)
-            {
-                for (int sl = 0; sl < kSlices; ++sl)
-                {
-                    const uint32_t a = static_cast<uint32_t>(st * (kSlices + 1) + sl);
-                    const uint32_t b = a + static_cast<uint32_t>(kSlices + 1);
-                    s.Indices.push_back(a);
-                    s.Indices.push_back(b);
-                    s.Indices.push_back(a + 1u);
-                    s.Indices.push_back(a + 1u);
-                    s.Indices.push_back(b);
-                    s.Indices.push_back(b + 1u);
-                }
-            }
             const MeshGPUHandle mh = rs.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, s, false);
             const MeshGPUEntry* entry = rs.GetMeshGPURegistry().Find(mh);
             ASSERT_NE(entry, nullptr);
             Rendering::GPUInstance inst{};
-            inst.transform = Mathematics::Matrix4x4::Identity();
+            inst.transform = Mathematics::MakeTranslation(center);
             inst.prevTransform = inst.transform;
             inst.normalMatrixCol0 = Mathematics::Vector3(1.0f, 0.0f, 0.0f);
             inst.normalMatrixCol1 = Mathematics::Vector4(0.0f, 1.0f, 0.0f, 0.0f);
@@ -51241,10 +52073,53 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
         ViewReadbackResult frame20{};
         ViewReadbackResult frame24{};
+        ViewReadbackResult frame64{};
+        ViewReadbackResult frame68{};
+        ViewReadbackResult silhouette32{};
+        ViewReadbackResult silhouette36{};
+        std::array<ViewReadbackResult, 8> startup{};
+        ViewReadbackResult settled{};
+        ViewReadbackResult firstMove{}, lastMove{}, firstStop{};
+        const auto roomCamera = cam;
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 40 && executed < 24; ++iter)
+        for (int iter = 0; iter < 201 && executed < 185; ++iter)
         {
+            if (executed == 104)
+            {
+                // A denser view separates the reflected light from isolated paths on glass.
+                cam = roomCamera;
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+                ptService.ResetAccumulation();
+            }
+            // Exercise the first full-resolution frames on both sides of
+            // camera motion. The ball moves less than one pixel in total.
+            if (executed >= 168 && executed < 184)
+            {
+                const float x = 0.00015f * static_cast<float>(executed - 167);
+                cam.view = Mathematics::MakeLookAtLH(
+                    Mathematics::Vector3(x, 1.5f, -4.5f), Mathematics::Vector3(x, 1.3f, 0.8f),
+                    Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                cam.viewRel = cam.view;
+                cam.viewProj = cam.viewProjRel = proj * cam.view;
+                cam.cameraPos.x = x;
+                cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+            }
+            if (executed == 68)
+            {
+                // Step outside the box so its top edge alternates between a
+                // foreground hit and a bright background under subpixel jitter.
+                cam.view = Mathematics::MakeLookAtLH(
+                    Mathematics::Vector3(0.0f, 1.5f, -10.0f), Mathematics::Vector3(0.0f, 1.5f, 0.0f),
+                    Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                cam.viewRel = cam.view;
+                cam.viewProj = cam.viewProjRel = proj * cam.view;
+                cam.cameraPos.z = -10.0f;
+                cam = ::GameEngine::Tests::TestCameraWithEye(cam);
+                rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
+                ptService.ResetAccumulation();
+            }
             rs.Materials().BeginFrame();
             rs.Materials().FinalizeFrameBuffers();
             rs.GetGPUScene()->BeginFrame();
@@ -51255,9 +52130,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             ptService.Schedule(frame, 100u, &rs.Materials());
 
             std::shared_ptr<RGReadbackTicket> ticket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
+            constexpr uint32_t kStateWords = 13u * 4u;
+            constexpr uint32_t kRowWords = 256u * kStateWords;
+            constexpr uint32_t kGuideRows = 64u;
             if (ptService.CanDeclarePass())
             {
                 TextureDesc hdrDesc = ColorTargetDesc();
+                if (executed >= 104)
+                    hdrDesc.width = hdrDesc.height = 256;
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                       TextureUsage::UnorderedAccess | TextureUsage::TransferSrc);
@@ -51270,7 +52151,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         RenderGraph::RGAttachmentOps sOps{};
                         sOps.Load = RenderGraph::RGLoadOp::Clear;
                         sOps.Store = RenderGraph::RGStoreOp::Store;
-                        sOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
+                        const float sky = executed >= 68 ? 12.0f : 0.0f;
+                        sOps.Clear.Color = ColorLinear(sky, sky, sky, 1.0f);
                         p.AttachColor(0, srcHdr, sOps);
                     },
                     [](RenderGraph::RGContext&) {});
@@ -51295,15 +52177,25 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.Accumulate = true;
                 cfg.Denoise = true;
                 cfg.DenoiseStrength = 1.0f;
-                cfg.DenoiseIterations = 3;
+                cfg.AdaptiveResolution = false;
+                cfg.DenoiseIterations = executed >= 104 ? 2 : 3;
                 cfg.RadianceCache = true;
                 cfg.RestirGi = true;
                 cfg.WavefrontSorting = true;
                 cfg.HybridGBufferPrimary = false;
-                cfg.RadianceClamp = 32.0f;
+                cfg.RadianceClamp = executed >= 104 ? 16.0f : 32.0f;
                 cfg.SkyIntensity = 1.0f;
 
                 const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                if (executed == 183)
+                {
+                    char name[kRenderViewNameCapacity];
+                    FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
+                    const auto state = frame.FindBuffer(name);
+                    if (state.IsValid())
+                        receiverTicket = RequestBufferReadbackRG(device.get(), frame, state, 137u * kRowWords * 4u,
+                                                                  kGuideRows * kRowWords * 4u, "PTSC.Receivers");
+                }
                 frame.MarkOutput(outHdr);
                 ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSC.Readback");
             }
@@ -51316,10 +52208,57 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (ticket->TryGet(rb))
                 {
                     ++executed;
+                    if (executed == 184)
+                    {
+                        // B1Pos.w identifies the opaque receiver, even where the white floor
+                        // and the white back wall have the same tint through moving glass.
+                        std::vector<uint32_t> state(kGuideRows * kRowWords);
+                        ASSERT_TRUE(CopyResolvedReadback(receiverTicket, state.data(), state.size() * sizeof(uint32_t)));
+                        uint32_t receivers = 0;
+                        uint32_t firstNormal = 0;
+                        uint32_t differentNormals = 0;
+                        for (uint32_t y = 0; y < kGuideRows; ++y)
+                        {
+                            for (uint32_t x = 108; x < 148; ++x)
+                            {
+                                const uint32_t guide = state[y * kRowWords + x * kStateWords + 31u];
+                                if (std::bit_cast<float>(guide) >= -2.0f)
+                                    continue;
+                                const uint32_t normal = guide & 1023u;
+                                if (receivers == 0u)
+                                    firstNormal = normal;
+                                ++receivers;
+                                if (normal != firstNormal)
+                                    ++differentNormals;
+                            }
+                        }
+                        RecordProperty("GlassReceivers", static_cast<int>(receivers));
+                        RecordProperty("OtherReceiverNormals", static_cast<int>(differentNormals));
+                        EXPECT_GT(receivers, 1500u);
+                        EXPECT_GT(differentNormals, 400u);
+                    }
                     if (executed == 20)
                         frame20 = rb;
                     else if (executed == 24)
                         frame24 = rb;
+                    else if (executed == 64)
+                        frame64 = rb;
+                    else if (executed == 68)
+                        frame68 = rb;
+                    else if (executed == 100)
+                        silhouette32 = rb;
+                    else if (executed == 104)
+                        silhouette36 = rb;
+                    else if (executed > 104 && executed <= 112)
+                        startup[executed - 105] = rb;
+                    else if (executed == 168)
+                        settled = rb;
+                    else if (executed == 169)
+                        firstMove = rb;
+                    else if (executed == 184)
+                        lastMove = rb;
+                    else if (executed == 185)
+                        firstStop = rb;
                 }
             }
             else
@@ -51329,7 +52268,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 24);
+        ASSERT_EQ(executed, 185);
+        ASSERT_EQ(frame64.width, 64u);
+        ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
         ASSERT_EQ(frame24.width, 64u);
         for (const auto& e : errors)
@@ -51347,6 +52288,97 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             }
             return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
         };
+
+        // Detect isolated bright and dark pixels against both the local median and
+        // the settled reflection. Keep contrast between bright and dark regions of the refracted room.
+        ASSERT_EQ(settled.width, 256u);
+        ASSERT_EQ(settled.height, 256u);
+        uint32_t spikes = 0;
+        uint32_t holes = 0;
+        double brightSum = 0.0;
+        double darkSum = 0.0;
+        double darkReference = 0.0;
+        double reference = 0.0;
+        for (const auto& early : startup)
+        {
+            ASSERT_EQ(early.width, settled.width);
+            ASSERT_EQ(early.height, settled.height);
+            for (int y = 124; y <= 214; ++y)
+            {
+                for (int x = 83; x <= 172; ++x)
+                {
+                    if ((x - 127.5f) * (x - 127.5f) + (y - 169) * (y - 169) >= 45 * 45)
+                        continue;
+                    const float value = pixelLum(early, x, y);
+                    const float target = pixelLum(settled, x, y);
+                    if (target > 4.0f)
+                    {
+                        reference += target;
+                        brightSum += value;
+                    }
+                    else if (target < 2.3f)
+                    {
+                        darkReference += target;
+                        darkSum += value;
+                    }
+                    const bool bright = value > 1.6f * target + 0.5f;
+                    const bool dark = target > 1.6f * value + 0.5f;
+                    if (!bright && !dark)
+                        continue;
+                    int support = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                    {
+                        for (int dx = -1; dx <= 1; ++dx)
+                        {
+                            const float neighbor = pixelLum(early, x + dx, y + dy);
+                            if (bright ? value > 1.5f * neighbor + 0.5f : neighbor > 1.5f * value + 0.5f)
+                                ++support;
+                        }
+                    }
+                    if (support >= 5)
+                    {
+                        if (bright)
+                            ++spikes;
+                        else
+                            ++holes;
+                    }
+                }
+            }
+        }
+        EXPECT_LT(spikes, 120u);
+        EXPECT_LT(holes, 450u);
+        EXPECT_GT(reference, 0.0);
+        EXPECT_GT(brightSum, 0.90 * reference);
+        EXPECT_GT(darkReference, 0.0);
+        EXPECT_LT(darkSum, 1.10 * darkReference);
+
+        // The tint used to denoise moving transmission must not cause a
+        // brightness step when switching between moving and stationary guides.
+        auto glassChange = [&](const ViewReadbackResult& a, const ViewReadbackResult& b) {
+            double change = 0.0;
+            for (uint32_t y = 144; y < 194; ++y)
+                for (uint32_t x = 103; x < 153; ++x)
+                    change += std::abs(pixelLum(a, x, y) - pixelLum(b, x, y));
+            return change / 2500.0;
+        };
+        EXPECT_LT(glassChange(settled, firstMove), 0.15);
+        EXPECT_LT(glassChange(lastMove, firstStop), 0.15);
+
+        ASSERT_EQ(silhouette32.width, 64u);
+        ASSERT_EQ(silhouette36.width, 64u);
+        EXPECT_GT(pixelLum(silhouette36, 32u, 0u), 11.9f);
+        EXPECT_LT(pixelLum(silhouette36, 32u, 10u), 8.0f);
+        float skyEdgeChange = 0.0f;
+        for (uint32_t x = 8; x < 56; ++x)
+        {
+            for (uint32_t y = 5; y <= 8; ++y)
+            {
+                skyEdgeChange = std::max(skyEdgeChange, std::abs(pixelLum(silhouette32, x, y) -
+                                                                 pixelLum(silhouette36, x, y)));
+            }
+        }
+        // Four new samples at 36 spp can change a 12-unit silhouette by at most about 1.33.
+        EXPECT_LT(skyEdgeChange, 1.6f);
 
         auto roiStats = [&](uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1,
                             float& outMedian24, float& outP99_24, float& outMeanRelDelta, float& outMean24) {
@@ -51383,14 +52415,42 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         EXPECT_LT(wallRelDelta, 0.04f)
             << "wallRelDelta=" << wallRelDelta << " wallMed=" << wallMed;
 
+        // The ceiling and back wall share a material but have perpendicular normals.
+        // Check the crease away from the emitter and the two colored side walls.
+        float creaseMedian = 0.0f, creaseP99 = 0.0f, creaseEarlyDelta = 0.0f, creaseMean = 0.0f;
+        roiStats(10u, 54u, 7u, 8u, creaseMedian, creaseP99, creaseEarlyDelta, creaseMean);
+        EXPECT_GT(creaseMean, 0.05f);
+        EXPECT_LT(creaseEarlyDelta, 0.04f);
+
+        double creaseDelta = 0.0;
+        for (uint32_t x = 10u; x < 54u; ++x)
+        {
+            const float a = pixelLum(frame64, x, 7u);
+            const float b = pixelLum(frame68, x, 7u);
+            creaseDelta += std::abs(a - b) / std::max(0.5f * (a + b), 1e-2f);
+        }
+        EXPECT_LT(creaseDelta / 44.0, 0.04);
+
+        // A jittered primary can alternate between glass and the wall or floor.
+        // Measure the worst change across the silhouette, including the sides.
+        float peakEdgeDelta = 0.0f;
+        for (uint32_t y = 21u; y < 58u; ++y)
+        {
+            for (uint32_t x = 14u; x < 50u; ++x)
+            {
+                const float a = pixelLum(frame20, x, y);
+                const float b = pixelLum(frame24, x, y);
+                peakEdgeDelta = std::max(peakEdgeDelta, std::abs(a - b) / (1.0f + std::max(a, b)));
+            }
+        }
+        EXPECT_LT(peakEdgeDelta, 0.35f);
+
         // Glass sphere center ROI: x in [27,37], y in [36,46]
         float glassMed = 0.0f, glassP99 = 0.0f, glassRelDelta = 0.0f, glassMean = 0.0f;
         roiStats(27u, 37u, 36u, 46u, glassMed, glassP99, glassRelDelta, glassMean);
         EXPECT_GT(glassMean, 0.05f);
-        EXPECT_LT(glassRelDelta, 0.08f)
+        EXPECT_LT(glassRelDelta, 0.04f)
             << "glassRelDelta=" << glassRelDelta << " glassMean=" << glassMean;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -51410,6 +52470,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUpdatesEveryFrameDuringContin
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTDragCam");
         const ViewId viewId = rs.Views().AllocateView("PTDragView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -51674,8 +52735,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUpdatesEveryFrameDuringContin
             << "initRightLum=" << initRightLum << " dragRightLum=" << dragRightLum;
         EXPECT_GT(dragRightLum, dragLeftLum * 1.5f)
             << "dragRightLum=" << dragRightLum << " dragLeftLum=" << dragLeftLum;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -51695,6 +52754,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckCheckerboardPreserve
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTSteamDeckBlkCam");
         const ViewId viewId = rs.Views().AllocateView("PTSteamDeckBlkView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52001,8 +53061,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckCheckerboardPreserve
         EXPECT_LT(blockinessRatio, 1.8f)
             << "8x4 workgroup seam jump detected: seamMean=" << seamMean << " interiorMean=" << interiorMean
             << " blockinessRatio=" << blockinessRatio;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -52022,6 +53080,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTMorphCam");
         const ViewId viewId = rs.Views().AllocateView("PTMorphView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52258,6 +53317,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
             EXPECT_TRUE(ptService.CanDeclarePass()) << "path tracer must remain active at step " << step;
         }
 
+        EXPECT_EQ(device->GetValidationStats().ErrorCount, 0u) << "Morph BLAS updates must preserve the build range";
+
         auto halfMeanLum = [](const ViewReadbackResult& rb, uint32_t xStart, uint32_t xEnd) -> float {
             if (rb.pixels.empty() || rb.width == 0u || rb.height == 0u)
                 return 0.0f;
@@ -52287,8 +53348,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesMorphTargetsInPlaceWi
         const float morphLeft = halfMeanLum(morphedRb, 4u, morphedRb.width / 2u - 4u);
         EXPECT_GT(morphRight, initRight * 1.8f + 0.05f) << "initRight=" << initRight << " morphRight=" << morphRight;
         EXPECT_GT(morphRight, morphLeft * 1.4f) << "morphRight=" << morphRight << " morphLeft=" << morphLeft;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -52308,6 +53367,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesSkinnedMeshInPlaceWit
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTSkinCam");
         const ViewId viewId = rs.Views().AllocateView("PTSkinView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52598,7 +53658,6 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceAnimatesSkinnedMeshInPlaceWit
         EXPECT_GT(animRight, animLeft * 1.4f) << "animRight=" << animRight << " animLeft=" << animLeft;
 
         device->DestroyBuffer(paletteBuf);
-        rs.Shutdown();
     }
     device->Shutdown();
 }
@@ -52618,6 +53677,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceBakesVertexModifierDeformatio
     {
         RenderServices rs;
         ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
         const CameraId camId = rs.Views().AllocateCamera("PTDeformCam");
         const ViewId viewId = rs.Views().AllocateView("PTDeformView", camId);
         rs.Views().SetViewWorldId(viewId, 1u);
@@ -52905,18 +53965,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceBakesVertexModifierDeformatio
         const float restRight = regionMeanLum(restRb, rStart, rEnd);
         const float swayRight = regionMeanLum(swayRb, rStart, rEnd);
         EXPECT_GT(swayRight, restRight * 1.6f + 0.04f) << "restRight=" << restRight << " swayRight=" << swayRight;
-
-        rs.Shutdown();
     }
     device->Shutdown();
 }
 
-TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWhenAvailableAndFallsBackToTsr)
+static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failingEncoder)
 {
     namespace fs = std::filesystem;
     using namespace GameEngine::Engine::Renderer;
 
-    auto device = CreateRayQueryDevice();
     if (!device || !device->GetCapabilities().supportsRayQuery)
         GTEST_SKIP() << "Ray query device unavailable (MoltenVK / software adapter without rayQuery)";
     const fs::path adapterDir = GameEngine::TestPaths::StagedRenderingShadersDir();
@@ -52956,7 +54013,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
         matDoc.lightingModel = "StandardPBR";
         matDoc.surfaceShader = "Surfaces/standard_pbr.glsl";
         matDoc.properties["baseColor"] = std::vector<float>{0.90f, 0.70f, 0.28f, 1.0f};
-        matDoc.properties["roughness"] = 0.4f;
+        matDoc.properties["roughness"] = 0.9f;
         Material* boxMat = rs.Materials().RegisterMaterialFromDocument(GUID::Generate(), matDoc);
         ASSERT_NE(boxMat, nullptr);
 
@@ -53022,11 +54079,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
         ASSERT_NE(scene, nullptr);
         FramePools pools(device.get());
 
-        auto runUpscaleSequence = [&](std::vector<std::string>& outPassNames, ViewReadbackResult& outRb) {
+        auto runUpscaleSequence = [&](std::vector<std::string>& outPassNames, ViewReadbackResult& outRb,
+                                      int nativeFrames = 0) {
             Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+            const bool nativeMotion = nativeFrames > 0;
+            const int frameCount = nativeMotion ? nativeFrames : 3;
             int declaredCount = 0;
             static uint64_t sFrame = 1;
-            for (int iter = 0; iter < 16 && declaredCount < 3; ++iter)
+            for (int iter = 0; iter < frameCount + 13 && declaredCount < frameCount; ++iter)
             {
                 rs.Materials().BeginFrame();
                 rs.Materials().FinalizeFrameBuffers();
@@ -53038,6 +54098,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
                 ptService.Schedule(frame, rs.GetGPUScene()->GetContentEpoch(), &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
+                std::shared_ptr<RGReadbackTicket> forecast;
                 outPassNames.clear();
                 if (ptService.CanDeclarePass())
                 {
@@ -53066,6 +54127,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
                     depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
                     const auto sceneDepth = frame.ImportPersistentTexture("PTMetalFX.Depth", depthDesc);
 
+                    const bool withMotion = nativeFrames == 4;
+                    const auto motion = withMotion ? frame.CreateTexture("PTMetalFX.Motion", hdrDesc)
+                                                   : RenderGraph::RGTexture{};
                     frame.AddPass(
                         "PTMetalFX.Clear", 0,
                         [&](RenderGraph::RGPassBuilder& p) {
@@ -53074,10 +54138,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
                             cOps.Store = RenderGraph::RGStoreOp::Store;
                             cOps.Clear.Color = ColorLinear(0.0f, 0.0f, 0.0f, 1.0f);
                             p.AttachColor(0, srcHdr, cOps);
+                            if (withMotion)
+                            {
+                                // Unwritten pixels in the raster motion target need camera reprojection.
+                                cOps.Clear.Color = ColorLinear(100.0f, 100.0f, 0.0f, 0.0f);
+                                p.AttachColor(1, motion, cOps);
+                            }
                             RenderGraph::RGAttachmentOps dOps{};
                             dOps.Load = RenderGraph::RGLoadOp::Clear;
                             dOps.Store = RenderGraph::RGStoreOp::Store;
-                            dOps.Clear.Depth = 0.0f;
+                            dOps.Clear.Depth = withMotion ? 0.0001f : 0.0f;
                             dOps.Clear.Stencil = 0u;
                             p.AttachDepth(sceneDepth, dOps);
                         },
@@ -53104,17 +54174,49 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
                     cfg.Denoise = true;
                     cfg.DenoiseStrength = 1.0f;
                     cfg.DenoiseIterations = 2;
-                    cfg.InternalResolutionScale = 0.5f;
+                    cfg.InternalResolutionScale = nativeMotion ? 1.0f : 0.5f;
+                    cfg.AdaptiveResolution = false;
+                    CameraData frameCam = cam;
+                    if (nativeMotion && declaredCount >= 2)
+                    {
+                        const Mathematics::Vector3 eye(0.1f, 1.5f, -4.5f);
+                        frameCam.view = Mathematics::MakeLookAtLH(eye, Mathematics::Vector3(0.0f, 1.2f, 0.0f),
+                                                                  Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+                        frameCam.viewProj = proj * frameCam.view;
+                        frameCam.viewRel = frameCam.view;
+                        frameCam.viewProjRel = frameCam.viewProj;
+                        frameCam.cameraPos = Mathematics::Vector4(0.1f, 1.5f, -4.5f, 0.0f);
+                        frameCam = ::GameEngine::Tests::TestCameraWithEye(frameCam);
+                    }
                     cfg.TemporalUpscale = true;
                     cfg.WavefrontSorting = true;
-                    cfg.HybridGBufferPrimary = false;
+                    cfg.HybridGBufferPrimary = withMotion;
                     cfg.SkyIntensity = 0.15f;
 
-                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam,
-                                                                  cfg, sceneDepth);
+                    const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, frameCam,
+                                                                  cfg, sceneDepth, motion);
                     frame.MarkOutput(outHdr);
                     for (RenderGraph::RGPassId p = 0; p < frame.Graph().PassCount(); ++p)
                         outPassNames.emplace_back(frame.Graph().PassName(p));
+                    if (nativeMotion && (declaredCount == 2 || declaredCount == 3))
+                    {
+                        RenderGraph::RGTexture prediction{};
+                        for (const auto& access : frame.Graph().Accesses())
+                        {
+                            const char* name = frame.Graph().ResourceName(access.Resource);
+                            if (name && RenderGraph::IsWrite(access.Access) &&
+                                std::string_view(name).starts_with("PathTracing.Forecast"))
+                                prediction.Id = access.Resource;
+                        }
+                        if (std::any_of(outPassNames.begin(), outPassNames.end(), [](const std::string& pass) {
+                                return pass.starts_with("PathTracing.Predict.View");
+                            }))
+                        {
+                            ASSERT_TRUE(prediction.IsValid());
+                            forecast = RequestTextureReadbackRG(device.get(), frame, prediction, "PTMetalFX.Forecast");
+                            ASSERT_TRUE(forecast);
+                        }
+                    }
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTMetalFX.Readback");
                     ++declaredCount;
                 }
@@ -53124,13 +54226,30 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
                     OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
                     device->WaitForIdle();
                     EXPECT_TRUE(ticket->TryGet(outRb));
+                    if (forecast)
+                    {
+                        ViewReadbackResult cache{};
+                        ASSERT_TRUE(forecast->TryGet(cache));
+                        ASSERT_EQ(cache.pixels.size(), 128u * 128u * 8u);
+                        size_t valid = 0;
+                        for (size_t i = 6; i + 2 <= cache.pixels.size(); i += 8)
+                        {
+                            uint16_t bits = 0;
+                            std::memcpy(&bits, cache.pixels.data() + i, sizeof(bits));
+                            valid += Mathematics::HalfToFloat(bits) > 0.0f ? 1u : 0u;
+                        }
+                        if (declaredCount == 3)
+                            EXPECT_GT(valid, 100u);
+                        else
+                            EXPECT_EQ(valid, 0u);
+                    }
                 }
                 else
                 {
                     device->WaitForIdle();
                 }
             }
-            ASSERT_GE(declaredCount, 3);
+            ASSERT_EQ(declaredCount, frameCount);
         };
 
         auto hasPassPrefix = [](const std::vector<std::string>& names, std::string_view prefix) {
@@ -53207,9 +54326,37 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
             {
                 EXPECT_TRUE(hasPassPrefix(passNames, "TSR.Resolve"));
             }
+
+            if (!failingEncoder)
+            {
+                dProbe.InputWidth = dProbe.OutputWidth;
+                dProbe.InputHeight = dProbe.OutputHeight;
+                const bool nativeSupported = device->CreateTemporalDenoisedUpscaler(dProbe) != nullptr;
+                runUpscaleSequence(passNames, rb, 3);
+                verifyFiniteNonZero(rb);
+                EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"), nativeSupported);
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise0.View"));
+                EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Denoise1.View"), !nativeSupported);
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.S0."));
+                EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Predict.View"), nativeSupported);
+                if (nativeSupported)
+                {
+                    // A single movement followed by a stop must ease back to stationary sampling.
+                    runUpscaleSequence(passNames, rb, 4);
+                    verifyFiniteNonZero(rb);
+                    EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Predict.View"));
+                    EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise1.View"));
+                    runUpscaleSequence(passNames, rb, 28);
+                    verifyFiniteNonZero(rb);
+                    EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.Predict.View"));
+                    EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"));
+                }
+                EXPECT_FALSE(hasPassPrefix(passNames, "TSR.Resolve"));
+            }
         }
 
-        // Sub-case B: GE_METAL_DISABLE_METALFX=1 forces clean fallback to TSR.
+        // The injected Vulkan encoder ignores Metal environment settings.
+        if (!failingEncoder)
         {
             const GameEngine::TestSupport::ScopedEnvVar disableFx("GE_METAL_DISABLE_METALFX", "1");
             std::vector<std::string> passNames;
@@ -53221,7 +54368,96 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWh
             EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.DeviceTemporalUpscale.View"));
         }
 
+        if (!failingEncoder)
+        {
+            rs.SubmitLight(1u, dirLight);
+            rs.SubmitLight(1u, dirLight);
+            std::vector<std::string> passNames;
+            ViewReadbackResult rb{};
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+
+            for (int i = 0; i < 6; ++i)
+                rs.SubmitLight(1u, dirLight);
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
+            runUpscaleSequence(passNames, rb, 4);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+        }
+
         rs.Shutdown();
     }
     device->Shutdown();
 }
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceUsesMetalFXDenoisedUpscalerWhenAvailableAndFallsBackToTsr)
+{
+    CheckPathTracingUpscale(CreateRayQueryDevice(), false);
+}
+
+#if defined(RENDERING_HAS_VULKAN)
+namespace
+{
+template <typename Interface, typename Desc, typename Frame>
+class RejectedPathTracingUpscaler final : public Interface
+{
+  public:
+    RejectedPathTracingUpscaler(const Desc& desc, unsigned& calls) : m_Desc(desc), m_Calls(calls) {}
+    const Desc& GetDesc() const override { return m_Desc; }
+    bool Encode(CommandList&, const Frame& frame) override
+    {
+        ++m_Calls;
+        EXPECT_TRUE(frame.Reset);
+        return false;
+    }
+
+  private:
+    Desc m_Desc;
+    unsigned& m_Calls;
+};
+
+class RejectingPathTracingDevice final : public VulkanDevice
+{
+  public:
+    bool Denoised = false;
+    std::shared_ptr<unsigned> Calls = std::make_shared<unsigned>(0);
+    std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override
+    {
+        return std::make_unique<RejectedPathTracingUpscaler<ITemporalUpscaler, TemporalUpscalerDesc,
+                                                           TemporalUpscalerFrame>>(desc, *Calls);
+    }
+
+    std::unique_ptr<ITemporalDenoisedUpscaler> CreateTemporalDenoisedUpscaler(
+        const TemporalDenoisedUpscalerDesc& desc) override
+    {
+        if (!Denoised)
+            return nullptr;
+        return std::make_unique<RejectedPathTracingUpscaler<ITemporalDenoisedUpscaler,
+                                                           TemporalDenoisedUpscalerDesc,
+                                                           TemporalDenoisedUpscalerFrame>>(desc, *Calls);
+    }
+};
+} // namespace
+
+TEST(RenderPipelineDeclareTests, PathTracingFailedEncodeRestoresFullResolutionAndResetsHistory)
+{
+    for (bool denoised : {false, true})
+    {
+        SCOPED_TRACE(denoised);
+        auto device = std::make_unique<RejectingPathTracingDevice>();
+        device->Denoised = denoised;
+        DeviceDesc desc{};
+        desc.enableSwapchain = false;
+        desc.enableDebugLayer = false;
+        desc.enableDynamicRendering = true;
+        if (!device->Initialize(desc) || !device->GetCapabilities().supportsRayQuery)
+            GTEST_SKIP() << "requires Vulkan ray queries";
+        const auto calls = device->Calls;
+        CheckPathTracingUpscale(std::move(device), true);
+        EXPECT_GE(*calls, 3u);
+    }
+}
+#endif

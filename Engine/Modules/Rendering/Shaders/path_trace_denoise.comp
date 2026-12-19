@@ -7,17 +7,16 @@
 
 layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 
-shared uint s_AnyHit;
-
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #define GE_EXPOSURE_HISTORY_NAME uExposure
 #include "Includes/exposure_history.glsl"
+#include "Includes/path_trace_neural.glsl"
 
 layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 {
     uvec4 uDims;         // x = traceW, y = traceH, z = stepSize, w = 0
     uvec4 uFlags;        // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
-    vec4  uParams;       // x = denoiseStrength, y = 0, z = 0, w = 0
+    vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = 0
     uvec4 uOutDims;      // x = fullW, y = fullH, z = traceW, w = traceH
     mat4  uInvProj;      // clip -> view (reverse-Z, LH)
     mat4  uInvView;      // view -> world
@@ -42,7 +41,7 @@ layout(set = 0, binding = 10) uniform sampler2D ge_ptSkyBackdrop;
 #define GE_HEIGHT_FOG_BACKDROP ge_ptSkyBackdrop
 #include "Includes/height_fog_term.glsl"
 
-vec3 ApplyDenoiseHeightFog(vec3 sceneLin, vec2 uv, float hitDepth)
+vec3 ApplyDenoiseHeightFog(vec3 sceneLin, vec2 uv, float hitDepth, float coverage)
 {
     if (uCameraPosRel.w > 0.5 && HeightFogParams.intensity > 1e-5 && hitDepth > 0.0)
     {
@@ -57,7 +56,7 @@ vec3 ApplyDenoiseHeightFog(vec3 sceneLin, vec2 uv, float hitDepth)
         vec3 fogScat = vec3(0.0);
         float fogTrans = 1.0;
         GE_HeightFogSurface(uCameraPosRel.xyz, rayDir, hitDepth, uv, fogScat, fogTrans);
-        return max(vec3(0.0), sceneLin * fogTrans + fogScat);
+        return max(vec3(0.0), sceneLin * fogTrans + fogScat * coverage);
     }
     return sceneLin;
 }
@@ -132,16 +131,20 @@ vec3 SuppressIsolatedFireflies(
     vec3 cAlbedo,
     uint lobe,
     float cRough,
-    bool isSpecular)
+    bool isSpecular,
+    float glassStartup)
 {
     float cLum = Luminance(cColor);
-    if (cLum <= 1e-4)
-        return cColor;
-
     bool smoothSpec = isSpecular && (cRough < 0.08);
+    // Both caps below have a nonnegative peak term, even in a black neighborhood.
+    if (glassStartup <= 0.0 && cLum <= (smoothSpec ? 0.5 : 0.25))
+        return cColor;
     float sumLum = 0.0;
     float max1 = 0.0;
     float max2 = 0.0;
+    float max3 = 0.0;
+    vec3 glassSum = vec3(0.0);
+    uint brighter = 0u;
     uint validCnt = 0u;
 
     for (int dy = -1; dy <= 1; ++dy)
@@ -160,14 +163,25 @@ vec3 SuppressIsolatedFireflies(
             float depthTol = smoothSpec ? max(0.10 * cDepth, 0.06) : max(0.08 * cDepth, 0.05);
             if (abs(cDepth - qg0.w) > depthTol)
                 continue;
+            // The neighboring background is not a sample of the transmitted light.
+            if (glassStartup > 0.0 && ge_dnGuide[qIdx * 3u + 1u].w >= 0.0)
+                continue;
             if (!smoothSpec)
             {
                 vec4 qgAl = ge_dnGuide[qIdx * 3u + 1u + lobe];
                 if (length(cAlbedo - qgAl.xyz) >= 0.35)
                     continue;
             }
-            float qLum = Luminance(ge_dnIn[qIdx * 2u + lobe].rgb);
+            vec3 qColor = ge_dnIn[qIdx * 2u + lobe].rgb;
+            float qLum = Luminance(qColor);
+            if (glassStartup > 0.0)
+            {
+                glassSum += qColor;
+                if (qLum > 1.6 * cLum + 0.08)
+                    ++brighter;
+            }
             sumLum += qLum;
+            max3 = max(max3, min(qLum, max2));
             if (qLum > max1)
             {
                 max2 = max1;
@@ -192,6 +206,22 @@ vec3 SuppressIsolatedFireflies(
     {
         float avgLum = sumLum / float(validCnt);
         float maxAllowed = max(3.5 * max2 + 0.5, 4.0 * avgLum + 0.5);
+        if (glassStartup > 0.0)
+        {
+            // Exclude the two brightest neighbors from the background estimate.
+            // A coherent glint still has support from several nearby glass paths.
+            float background = max(0.0, sumLum - max1 - max2) / float(validCnt - 2u);
+            // A failed transmission can also leave a dark hole. Require a
+            // supermajority of brighter paths so a real shadow edge survives.
+            if (brighter + 2u >= validCnt && cLum < 0.65 * background)
+            {
+                vec3 estimate = glassSum * (background / max(sumLum, 1e-5));
+                float support = 1.0 - smoothstep(0.25 * background, 0.65 * background, cLum);
+                return mix(cColor, estimate, glassStartup * support);
+            }
+            float ceiling = max(1.35 * background + 0.08, 1.1 * max3 + 0.05);
+            maxAllowed = mix(min(maxAllowed, cLum), min(maxAllowed, ceiling), glassStartup);
+        }
         if (cLum > maxAllowed)
             return cColor * (maxAllowed / cLum);
     }
@@ -207,12 +237,55 @@ float ComputeReactiveMaskValue(bool isGlassPx, float specRough, float gradMax)
     return clamp(max(glassR, max(specR, gradR)), 0.0, 1.0);
 }
 
-vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
+// Follow a one-pixel crease only where both sides of the tap pair have
+// mixed coverage. Ordinary face interiors and specular details stay separate.
+vec3 FilterMixedDiffuse(ivec2 p, ivec2 dims, vec3 center, float depth)
+{
+    const ivec2 axes[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(1, 1), ivec2(1, -1));
+    vec3 sum = center * 3.0;
+    float weight = 3.0;
+    for (int axis = 0; axis < 4; ++axis)
+    {
+        for (int radius = 1; radius <= 2; ++radius)
+        {
+            ivec2 a = p - axes[axis] * radius;
+            ivec2 b = p + axes[axis] * radius;
+            if (any(lessThan(min(a, b), ivec2(0))) || any(greaterThanEqual(max(a, b), dims)))
+                break;
+            uint i = uint(a.y * dims.x + a.x);
+            uint j = uint(b.y * dims.x + b.x);
+            if (ge_dnMoments[i * 2u].w >= 0.0 || ge_dnMoments[j * 2u].w >= 0.0)
+                break;
+            vec2 depths = vec2(ge_dnGuide[i * 3u].w, ge_dnGuide[j * 3u].w);
+            if (any(greaterThan(abs(depths - depth), vec2(0.05 * depth))))
+                break;
+            float w = float(3 - radius);
+            sum += w * (ge_dnIn[i * 2u].rgb + ge_dnIn[j * 2u].rgb);
+            weight += 2.0 * w;
+        }
+    }
+    return sum / weight;
+}
+
+// Each 8x4 group shares a two-tap border at the current wavelet stride.
+shared vec4 tileDepth[96];
+shared vec4 tileAlbedo[192];
+shared vec4 tileColor[192];
+
+vec4 FilterLobe(bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
                 vec3 cAlbedo, float cRough, bool isSpecular)
 {
     uint bufIdx = pxIdx * 2u + lobe;
     vec3 cColor = ge_dnIn[bufIdx].rgb;
     vec4 mom = ge_dnMoments[bufIdx];
+    // Mixed coverage already contains both surfaces in radiance space.
+    // The current normal and depth only describe one of them.
+    if (mom.w < 0.0)
+    {
+        if (mom.w == -1.0 && uFlags.x != 0u && !isSpecular && uParams.x > 1e-4)
+            cColor = mix(cColor, FilterMixedDiffuse(p, dims, cColor, cDepth), min(1.0, uParams.x));
+        return vec4(cColor, 0.0);
+    }
     float histLen = max(1.0, mom.z);
 
     float cVar = 0.0;
@@ -243,14 +316,17 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
     if (max(cAlbedo.r, max(cAlbedo.g, cAlbedo.b)) <= 1e-4)
         return vec4(filtered, outVar);
 
+    float specHitMeta = ge_dnGuide[pxIdx * 3u + 1u].w;
     if (uFlags.x != 0u)
-        cColor = SuppressIsolatedFireflies(p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular);
+    {
+        float glassStartup = isSpecular && specHitMeta < 0.0 ? 1.0 - smoothstep(3.0, 9.0, histLen) : 0.0;
+        cColor = SuppressIsolatedFireflies(p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular, glassStartup);
+    }
 
     float cLum = Luminance(cColor);
     float staticTaper = (uFlags.w == 0u && histLen > 16.0) ? (1.0 / sqrt(max(1.0, histLen * 0.12))) : 1.0;
     float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
     float gradBoost = 1.0 + clamp(mom.w, 0.0, 1.0) * 0.65;
-    float specHitMeta = ge_dnGuide[pxIdx * 3u + 1u].w;
     float specHitT = max(0.0, specHitMeta);
     float contactTighten = (isSpecular && specHitT > 1e-4)
         ? mix(0.35, 1.0, smoothstep(0.05, 1.5, specHitT / max(0.25, cDepth)))
@@ -261,39 +337,116 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
 
     if (isSpecular && cRough < 0.22)
     {
-        if (uFlags.x != 0u && cRough >= 0.05 && histLen < 12.0)
+        if (uFlags.x != 0u && (cRough < 0.12 || histLen < 12.0))
         {
+            // A sharp BSDF still sees noisy indirect light. Filter at unit stride
+            // only and narrow the range as the estimate converges.
+            float error = stdDev * inversesqrt(histLen);
+            float range = max(1e-4, uParams.x * min(0.5 * (cLum + 0.1), 3.0 * error + 0.02 * cLum));
+            // Smooth reflections skip the coarser wavelet passes. Use the
+            // full shared tile here even when tracing at reduced resolution.
+            // Concentrate the kernel as temporal confidence grows. Keep a
+            // wider reconstruction for fresh, high-variance reflections.
+            float confidence = smoothstep(2.0, 12.0, histLen) *
+                               (1.0 - smoothstep(0.08, 0.35, error / (cLum + 0.1)));
+            float falloff = uFlags.w != 0u ? mix(0.30, 1.15, confidence) : 0.30;
+            // A curved mirror can reflect different objects only a few pixels
+            // apart. Keep its taps at unit stride inside the shared tile.
+            bool mirror = uFlags.w != 0u && uParams.z > 0.5 && cRough < 0.06 && specHitMeta > 0.0;
+            // The negative hit marker identifies glass. Its transmitted material
+            // tint gates distant taps even when the Fresnel sample reflected.
+            bool glass = uFlags.w != 0u && cRough < 0.06 && specHitMeta < 0.0;
+            // Once transmission history is usable, keep support inside the
+            // shared tile to preserve fine detail behind the glass.
+            bool compactGlass = glass && histLen >= 4.0;
+            bool reconstruct = mirror || glass;
+            if (reconstruct)
+            {
+                range = max(range, uParams.x * (glass ? 0.26 : 0.18) * (cLum + 0.1));
+                falloff = (mirror || compactGlass) ? mix(0.42, 0.95, confidence) : mix(0.08, 0.24, confidence);
+            }
+            // Estimate local moments before color weighting so an isolated
+            // bright sample cannot reject every neighbor and preserve itself.
+            vec3 moments = vec3(0.0);
+            vec3 coverage = vec3(0.0);
+            float support = 0.0;
+            float opposite = 0.0;
+            const int radius = 2;
             vec3 sumColor = cColor;
             float sumW = 1.0;
             float sumV = cVar;
-            for (int dy = -1; dy <= 1; ++dy)
+            for (int dy = -radius; dy <= radius; ++dy)
             {
-                for (int dx = -1; dx <= 1; ++dx)
+                for (int dx = -radius; dx <= radius; ++dx)
                 {
                     if (dx == 0 && dy == 0)
                         continue;
-                    ivec2 q = p + ivec2(dx, dy);
+                    // Only fresh glass needs distant transmission samples.
+                    bool wide = glass && !compactGlass && (abs(dx) == radius || abs(dy) == radius);
+                    ivec2 offset = ivec2(dx, dy) * (wide ? 2 : 1);
+                    ivec2 q = p + offset;
+                    bool localTap = tiled && !wide;
                     if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
-                    vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
-                    vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
+                    int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+                    vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
+                    vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
+                    float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
+                    // At a reflected silhouette, rejecting every sky/geometry pair
+                    // leaves a binary estimate of pixel coverage. Count only the
+                    // inner ring on the same smooth primary surface, in radiance
+                    // space since the reflected material changes the guide tint.
+                    if (mirror && cRough <= 0.045 && abs(dx) <= 1 && abs(dy) <= 1 && qHit > 0.0 &&
+                        abs(qg2.w - cRough) < 0.01 && dot(cN, qg0.xyz) > 0.998 &&
+                        abs(qg0.w - cDepth) < 0.01 * cDepth)
+                    {
+                        vec3 sampleRgb = localTap ? tileColor[2 * tap + 1].rgb : ge_dnIn[qIdx * 2u + 1u].rgb;
+                        coverage += sampleRgb * qg2.rgb;
+                        support += 1.0;
+                        opposite += (qHit > 10000.0) != (specHitT > 10000.0) ? 1.0 : 0.0;
+                    }
+                    if ((qHit < 0.0) != (specHitMeta < 0.0) || length(cAlbedo - qg2.rgb) > ((wide || compactGlass) ? 0.08 : 0.25))
+                        continue;
+                    if (uParams.z > 0.5 && cRough < 0.12 && specHitMeta >= 0.0 &&
+                        abs(qHit - specHitT) > max(0.05, (mirror ? 0.16 : 0.1) * specHitT))
+                        continue;
                     float nDot = dot(cN, qg0.xyz);
                     if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg2.w) > 0.12)
                         continue;
-                    vec4 qIn = ge_dnIn[qIdx * 2u + 1u];
-                    float qLum = Luminance(qIn.rgb);
+                    vec4 qIn = localTap ? tileColor[2 * tap + 1] : ge_dnIn[qIdx * 2u + 1u];
                     float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
-                    float expectedDz = abs(float(dx)) * dZx + abs(float(dy)) * dZy + 0.01 * cDepth + 0.005;
+                    float expectedDz = abs(float(offset.x)) * dZx + abs(float(offset.y)) * dZy + 0.01 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
-                    float wL = exp(-abs(cLum - qLum) / max(0.08, sigmaL * 0.75));
-                    float w = wN * wZ * wL * 0.65;
+                    if (reconstruct && abs(dx) <= 1 && abs(dy) <= 1)
+                    {
+                        float lum = Luminance(qIn.rgb);
+                        moments += vec3(lum, lum * lum, 1.0) * (wN * wZ);
+                    }
+                    vec3 delta = (cColor - qIn.rgb) / range;
+                    float wL = exp(-dot(delta, delta) / 6.0);
+                    float w = wN * wZ * wL * exp(-falloff * float(dx * dx + dy * dy));
                     sumColor += qIn.rgb * w;
                     sumV += qIn.a * w * w;
                     sumW += w;
                 }
             }
             filtered = sumColor / sumW;
+            if (support >= 6.0 && opposite > 0.0)
+            {
+                // Keep at least half the center estimate so a narrow reflected
+                // branch survives even when every neighbor sees the sky.
+                float weight = min(0.5, opposite / support);
+                vec3 estimate = coverage / (support * max(cAlbedo, vec3(0.04)));
+                filtered = mix(filtered, estimate, weight * min(1.0, uParams.x));
+            }
+            if (reconstruct && moments.z >= 5.0)
+            {
+                float mean = moments.x / moments.z;
+                float sigma = sqrt(max(0.0, moments.y / moments.z - mean * mean));
+                float limit = mean + max(3.0 * sigma, 0.12 * mean + 0.01);
+                filtered *= min(1.0, limit / max(1e-5, Luminance(filtered)));
+            }
             outVar = sumV / max(1e-6, sumW * sumW);
         }
         else if (cRough >= 0.12)
@@ -347,9 +500,11 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
     float sumWeight = wCenter;
     float sumVar = cVar * wCenter * wCenter;
 
-    for (int dy = -2; dy <= 2; ++dy)
+    // Keep each wavelet scale during motion with a smaller spatial footprint.
+    int radius = uFlags.w != 0u ? 1 : 2;
+    for (int dy = -radius; dy <= radius; ++dy)
     {
-        for (int dx = -2; dx <= 2; ++dx)
+        for (int dx = -radius; dx <= radius; ++dx)
         {
             if (dx == 0 && dy == 0)
                 continue;
@@ -359,8 +514,9 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
                 continue;
 
             uint qIdx = uint(q.y * dims.x + q.x);
-            vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
-            vec4 qgAl = ge_dnGuide[qIdx * 3u + 1u + lobe];
+            int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
+            vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             float qDepth = qg0.w;
             if (qDepth <= 0.0)
                 continue;
@@ -369,7 +525,7 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
                 continue;
 
             float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
-            vec4 qIn = ge_dnIn[qIdx * 2u + lobe];
+            vec4 qIn = tiled ? tileColor[2 * tap + int(lobe)] : ge_dnIn[qIdx * 2u + lobe];
             float qLum = Luminance(qIn.rgb);
 
             float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
@@ -378,6 +534,12 @@ vec4 FilterLobe(ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDept
             float wA = exp(-length(cAlbedo - qgAl.xyz) / 0.60);
             float wL = exp(-abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL));
 
+            if (uParams.y > 0.5 && uFlags.x != 0u)
+            {
+                float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
+                float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
+                wL = PtNeighborConfidence(delta, length(cAlbedo - qgAl.xyz));
+            }
             float w = kW * wN * wZ * wA * wL * qSpec;
             sumColor += qIn.rgb * w;
             sumVar += qIn.a * w * w;
@@ -431,6 +593,7 @@ void main()
         vec3 sumDiff = vec3(0.0);
         vec3 sumSpec = vec3(0.0);
         float sumW = 0.0;
+        float sumSky = 0.0;
         for (int i = 0; i < 4; ++i)
         {
             ivec2 q = clamp(baseT + offs[i], ivec2(0), traceDims - ivec2(1));
@@ -445,6 +608,7 @@ void main()
             vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
             sumDiff += ge_dnIn[qIdx * 2u + 0u].rgb * qg1.xyz * w;
             sumSpec += ge_dnIn[qIdx * 2u + 1u].rgb * qg2.xyz * w;
+            sumSky += max(0.0, -ge_dnMoments[qIdx * 2u].w - 1.0) * w;
             sumW += w;
         }
 
@@ -452,17 +616,16 @@ void main()
         {
             vec4 cg1 = ge_dnGuide[cIdx * 3u + 1u];
             vec4 cg2 = ge_dnGuide[cIdx * 3u + 2u];
-            vec3 sceneLin = ge_dnIn[cIdx * 2u + 0u].rgb * cg1.xyz +
-                            ge_dnIn[cIdx * 2u + 1u].rgb * cg2.xyz;
-            sceneLin = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth);
-            imageStore(uOutputHdr, pOut, vec4(sceneLin * GE_PreExposure(), 1.0));
+            sumDiff = ge_dnIn[cIdx * 2u + 0u].rgb * cg1.xyz;
+            sumSpec = ge_dnIn[cIdx * 2u + 1u].rgb * cg2.xyz;
+            sumW = 1.0;
+            sumSky = max(0.0, -ge_dnMoments[cIdx * 2u].w - 1.0);
         }
-        else
-        {
-            vec3 sceneLin = (sumDiff + sumSpec) / sumW;
-            sceneLin = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth);
-            imageStore(uOutputHdr, pOut, vec4(sceneLin * GE_PreExposure(), 1.0));
-        }
+        float sky = sumSky / sumW;
+        vec3 hdr = ApplyDenoiseHeightFog((sumDiff + sumSpec) / sumW, outUv, cDepth, 1.0 - sky) * GE_PreExposure();
+        if (sky > 0.0)
+            hdr += sky * texelFetch(uSourceHdr, pOut, 0).rgb;
+        imageStore(uOutputHdr, pOut, vec4(hdr, 1.0));
         vec4 cCg1 = ge_dnGuide[cIdx * 3u + 1u];
         vec4 cCg2 = ge_dnGuide[cIdx * 3u + 2u];
         bool isGlassC = (cCg1.w < -0.5);
@@ -472,24 +635,35 @@ void main()
         return;
     }
 
-    bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
     ivec2 dims = traceDims;
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
-    uint pxIdx = inBounds ? uint(p.y * dims.x + p.x) : 0u;
-
-    vec4 cg0 = inBounds ? ge_dnGuide[pxIdx * 3u + 0u] : vec4(0.0, 0.0, 0.0, -1.0);
-    if (gl_LocalInvocationIndex == 0u)
-        s_AnyHit = 0u;
-    memoryBarrierShared();
-    barrier();
-    if (inBounds && cg0.w > 0.0)
-        atomicOr(s_AnyHit, 1u);
-    memoryBarrierShared();
-    barrier();
-
-    if (!inBounds)
+    // Group pixels by their phase modulo the stride. Incomplete blocks keep
+    // ordinary addressing, so dispatch sizes need no extra padding.
+    uvec2 stride = uvec2(max(1u, uDims.z));
+    uvec2 block = gl_WorkGroupID.xy / stride * stride;
+    bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
+    if (tiled)
+    {
+        ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + gl_WorkGroupID.xy % stride);
+        p = origin + ivec2(gl_LocalInvocationID.xy * stride);
+        for (uint i = gl_LocalInvocationIndex; i < 96u; i += 32u)
+        {
+            ivec2 offset = ivec2(i % 12u, i / 12u) - 2;
+            ivec2 q = clamp(origin + offset * ivec2(stride), ivec2(0), dims - 1);
+            uint idx = uint(q.y * dims.x + q.x);
+            tileDepth[i] = ge_dnGuide[idx * 3u];
+            tileAlbedo[i * 2u] = ge_dnGuide[idx * 3u + 1u];
+            tileAlbedo[i * 2u + 1u] = ge_dnGuide[idx * 3u + 2u];
+            tileColor[i * 2u] = ge_dnIn[idx * 2u];
+            tileColor[i * 2u + 1u] = ge_dnIn[idx * 2u + 1u];
+        }
+        barrier();
+    }
+    if (any(greaterThanEqual(p, dims)))
         return;
 
+    uint pxIdx = uint(p.y * dims.x + p.x);
+    vec4 cg0 = ge_dnGuide[pxIdx * 3u];
     vec4 cg1 = ge_dnGuide[pxIdx * 3u + 1u];
     vec4 cg2 = ge_dnGuide[pxIdx * 3u + 2u];
     vec3 cN = cg0.xyz;
@@ -502,7 +676,7 @@ void main()
     vec4 diffRes = ge_dnIn[pxIdx * 2u + 0u];
     vec4 specRes = ge_dnIn[pxIdx * 2u + 1u];
 
-    if (s_AnyHit != 0u && cDepth > 0.0)
+    if (cDepth > 0.0)
     {
         float zL = ReadDepthClamped(p - ivec2(1, 0), dims);
         float zR = ReadDepthClamped(p + ivec2(1, 0), dims);
@@ -518,32 +692,38 @@ void main()
                   : (zU > 0.0)             ? abs(zU - cDepth)
                                            : (0.02 * cDepth);
 
-        diffRes = FilterLobe(p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false);
-        specRes = FilterLobe(p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true);
+        diffRes = FilterLobe(tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false);
+        // Smooth reflections are complete after the first pass. Intermediate
+        // passes still propagate variance, but the final output uses RGB only.
+        if (uFlags.x != 0u || uFlags.y == 0u || cSpecRough >= 0.12)
+            specRes = FilterLobe(tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true);
     }
 
-    ge_dnOut[pxIdx * 2u + 0u] = diffRes;
-    ge_dnOut[pxIdx * 2u + 1u] = specRes;
-
-    if (uFlags.y != 0u)
+    if (uFlags.y == 0u)
     {
-        if (cDepth <= 0.0)
-        {
-            vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
-            imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
-            imageStore(uReactiveMask, p, vec4(0.0));
-        }
-        else
-        {
-            vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
-            vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
-            sceneLin = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth);
-            vec3 hdr = sceneLin * GE_PreExposure();
-            imageStore(uOutputHdr, p, vec4(hdr, 1.0));
-            bool isGlassPx = (cDiffRough < -0.5);
-            float gradMax = max(ge_dnMoments[pxIdx * 2u + 0u].w, ge_dnMoments[pxIdx * 2u + 1u].w);
-            float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
-            imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
-        }
+        ge_dnOut[pxIdx * 2u + 0u] = diffRes;
+        ge_dnOut[pxIdx * 2u + 1u] = specRes;
+        return;
+    }
+
+    if (cDepth <= 0.0)
+    {
+        vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+        imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
+        imageStore(uReactiveMask, p, vec4(0.0));
+    }
+    else
+    {
+        vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+        vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
+        float sky = max(0.0, -ge_dnMoments[pxIdx * 2u].w - 1.0);
+        vec3 hdr = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth, 1.0 - sky) * GE_PreExposure();
+        if (sky > 0.0)
+            hdr += sky * textureLod(uSourceHdr, outUv, 0.0).rgb;
+        imageStore(uOutputHdr, p, vec4(hdr, 1.0));
+        bool isGlassPx = (cDiffRough < -0.5);
+        float gradMax = max(ge_dnMoments[pxIdx * 2u + 0u].w, ge_dnMoments[pxIdx * 2u + 1u].w);
+        float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
+        imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
     }
 }

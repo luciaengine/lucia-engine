@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -107,6 +108,7 @@ class ProgressiveHttpRangeReader
     void ClearCache();
 
   private:
+    HttpRangeResponse ReadRangeInternal(uint64 offset, uint64 bytes, std::optional<uint64> tailLimit);
     struct CacheEntry
     {
         uint64 Offset = 0;

@@ -18,6 +18,10 @@ struct ViewDeclare;
 class ReflectionsProvider
 {
 public:
+    // The path tracer can use the second slice for base color only when no
+    // reflection or GI pass needs the normal specular payload.
+    static bool UsesPathTracingAlbedo(ViewDeclare& d);
+
     // The keyword this provider will contribute to the world pass for `view`,
     // decided from view state alone: SSSR active, and a colour target whose
     // sample count the single-sample slices can match.

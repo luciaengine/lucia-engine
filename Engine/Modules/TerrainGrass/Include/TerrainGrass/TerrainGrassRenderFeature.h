@@ -3,6 +3,7 @@
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/IRenderFeature.h"
+#include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/Device.h"
@@ -69,7 +70,7 @@ public:
                                   Engine::Renderer::RenderServices& rs,
                                   TerrainECS::TerrainRenderFeature& terrainFeature,
                                   Rendering::ViewId viewId,
-                                  uint32 frameIndex);
+                                  uint32 frameIndex, Rendering::RenderGraph::RGTexture occlusion);
     // Resolves the wind of every drawn blade of this (view, frame slot) at `timeSeconds`, the view's
     // animation clock, into the slot's wind records. Runs every frame, also when placement is elided.
     void DispatchBladeWindForView(Rendering::RenderGraph::RGContext& ctx, Engine::Renderer::RenderServices& rs,
@@ -88,7 +89,7 @@ public:
     // Main thread.
     void RequestBladePipelines(Engine::Renderer::RenderServices& rs,
                                TerrainECS::TerrainRenderFeature& terrainFeature,
-                               const Rendering::PipelineFormatKey& worldColorFormats);
+                               Rendering::ViewId viewId, const Rendering::PipelineFormatKey& worldColorFormats);
 
     // One sub-mesh of the shared blade VB/IB, one per LOD. The placement compute picks a LOD per
     // cell; each LOD is drawn by its own indirect record over the range that record selects in the
@@ -138,7 +139,13 @@ public:
     // `pages` may be null (no page feature yet).
     bool ShouldSkipPlacement(TerrainECS::TerrainRenderFeature& terrainFeature,
                              const TerrainECS::TerrainPageFeature* pages, Rendering::ViewId viewId,
-                             uint32 frameIndex);
+                             uint32 frameIndex, bool usesOcclusion = false);
+
+    /// Declare the committed terrain page textures sampled by placement on the graphics queue.
+    static void DeclarePlacementReads(Rendering::RenderGraph::RGFrame& frame,
+                                      Rendering::RenderGraph::RGPassBuilder& pass,
+                                      const TerrainECS::TerrainRenderFeature& terrain,
+                                      const TerrainECS::TerrainPageFeature* pages);
 
     // Per-view instance ceiling. Placement is camera-relative, so this is a property of the VIEW,
     // not of how many terrains exist or how large they are: one budget buys one view's grass at
@@ -185,9 +192,12 @@ public:
         // 1 when this view's grass writes depth: the plan kernel then hands out the cells nearest the
         // camera first. 0 for Blend, which keeps the world's row-major order.
         uint32 CellsNearestFirst = 0;
-        uint32 Padding[3] = {};
+        uint32 UseOcclusion = 0;
+        uint32 CompareVisibility = 0;
+        uint32 Padding = 0;
+        Mathematics::Matrix4x4 ViewProjectionRel{glm::mat4(0.0f)};
     };
-    static_assert(sizeof(GrassPlaceParamsGPU) == 256);
+    static_assert(sizeof(GrassPlaceParamsGPU) == 320);
 
     // std140 mirror of GrassDrawParamsBuffer in terrain_grass_vertex_modifier.glsl.
     //
@@ -256,7 +266,7 @@ private:
     void DispatchPlacementBody(Rendering::CommandList* cmd, Rendering::IDevice* device,
                                Engine::Renderer::RenderServices& rs,
                                TerrainECS::TerrainRenderFeature& terrainFeature,
-                               Rendering::ViewId viewId, uint32 frameIndex);
+                               Rendering::ViewId viewId, uint32 frameIndex, Rendering::TextureHandle occlusion);
     void DestroyGpuResources();
 
     // GPU-safe deferred buffer destruction: a placement buffer that grew may
@@ -370,6 +380,7 @@ private:
         Rendering::RecomputeElisionGate Gate;
         uint64 VisitStamp = 0;
         bool GateLogState = false;
+        bool OccludedPlacementRecorded = false;
         // The input record of each visit. Evaluate copies it and does not take it, so it keeps its storage.
         Rendering::ElisionInputBlob GateInputs;
         // Hoisted so the per-frame blob build does not allocate.

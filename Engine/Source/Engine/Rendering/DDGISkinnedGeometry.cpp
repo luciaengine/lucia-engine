@@ -269,6 +269,7 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
             info.Joints1VB = bindings.joints1VB;
             info.Weights1VB = bindings.weights1VB;
             info.IndexAddress = m_Device->GetBufferDeviceAddress(bindings.indexBuffer);
+            info.UV1Address = m_MeshRegistry->GetEntryUV1Address(entry, bindings);
             info.CoreStrideBytes = coreStride;
             info.VertexOffset = entry.vertexOffset;
             info.VertexCount = static_cast<uint32_t>(entry.coreSubAlloc.Size / coreStride);
@@ -494,6 +495,7 @@ DDGISkinnedGeometry::TickResult DDGISkinnedGeometry::Tick(
                 row.IndexKind = static_cast<uint32_t>(entry.Geometry.IndexKind);
                 row.UV0OffsetBytes = entry.HasUv0 ? kSkinnedUv0OffsetBytes : 0xFFFFFFFFu;
                 row.NormalOffsetBytes = entry.HasNormal ? 12u : 0xFFFFFFFFu;
+                row.UV1Address        = meshInfo.at(rowInst.meshIndex).UV1Address;
                 tlasRow.GeomRow = row;
                 tlasRow.PrevVertexAddress = entry.SkinnedPositionsAddress[prevSlot];
                 rows[r] = row;

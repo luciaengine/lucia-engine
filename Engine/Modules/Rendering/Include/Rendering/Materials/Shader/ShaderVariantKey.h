@@ -95,6 +95,8 @@ enum class MaterialKeyword : uint64_t
     IndexedDepthOwner  = 1ull << 58, // Internal masked camera depth variant that also writes the primitive owner.
     PrepassCoverageEqual = 1ull << 59, // Internal color-variant keyword set by MakeShaderCacheKey for non-compat AlphaTest EqualToPrepass draws: enables layout(early_fragment_tests) in; and skips redundant cutoff discard.
     VirtualMaterialTextures = 1ull << 60, // Pass keyword (set per view when virtual material physical pools and page tables are published): forward shading variants include Includes/virtual_material_lookup.glsl (set-0 bindings 73..77). Without the keyword none of it is in the SPIR-V
+    Detail             = 1ull << 61, // Per-material opt-in (enableDetail): StandardPBR samples the secondary detail albedo/normal/roughness/cavity maps at the detail UV and layers them over the primary material. Off by default, so ordinary variants carry no detail fetch or maths
+    RuntimeVirtualTexture = 1ull << 62, // Per-material opt-in (enableRuntimeVirtualTexture): StandardPBR samples the projected runtime virtual texture cache (set-0 binding 82, table binding 83) and blends its albedo over baseColor by runtimeVirtualTextureBlend. Off by default; depth and motion variants do not sample it
 };
 
 inline constexpr MaterialKeyword operator|(MaterialKeyword a, MaterialKeyword b)
@@ -288,6 +290,8 @@ inline constexpr auto kMaterialKeywordDefines = std::to_array<MaterialKeywordDef
     {MaterialKeyword::ImpostorBake, "GE_IMPOSTOR_BAKE"},
     {MaterialKeyword::SurfaceCapture, "GE_SURFACE_CAPTURE"},
     {MaterialKeyword::Parallax, "GE_PARALLAX_ENABLED"},
+    {MaterialKeyword::Detail, "GE_DETAIL_ENABLED"},
+    {MaterialKeyword::RuntimeVirtualTexture, "GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED"},
     {MaterialKeyword::SurfaceLightOcclusion, "GE_SURFACE_LIGHT_OCCLUSION", MaterialDefineScope::Shading},
     {MaterialKeyword::ParallaxStepsView, "GE_PARALLAX_STEPS_VIEW_ENABLED"},
     {MaterialKeyword::ParallaxDepthOffset, "GE_PARALLAX_DEPTH_OFFSET"},

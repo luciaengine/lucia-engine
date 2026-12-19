@@ -4131,7 +4131,8 @@ TEST(SceneIO, SaveThenLoad_RoundTripExposureAdjustmentEffect)
 TEST(SceneIO, PostProcessVolumeLookIsSavedAndLoadedByName)
 {
     for (const Components::Look look : {Components::Look::Neutral, Components::Look::Filmic,
-                                        Components::Look::Photographic, Components::Look::GT7})
+                                        Components::Look::Photographic, Components::Look::GT7,
+                                        Components::Look::ACES1})
     {
         const std::string name(Components::LookName(look));
         const auto scenePath = MakeTempPath(("volume_look_" + name + ".scene").c_str());
@@ -4185,7 +4186,7 @@ TEST(SceneIO, PostProcessVolumeUnknownLookLoadsAsNeutralWithOneSkip)
     EXPECT_EQ(skip.component, "PostProcessVolume");
     EXPECT_EQ(skip.field, "look");
     EXPECT_EQ(skip.message,
-              "'Reinhard' is not a look; rendering Neutral. Valid looks: Neutral, Filmic (ACES 2), Photographic (AgX), GT7 (ICtCp).");
+              "'Reinhard' is not a look; rendering Neutral. Valid looks: Neutral, Filmic (ACES 2), Photographic (AgX), GT7 (ICtCp), ACES1 (ACES 1).");
     EXPECT_TRUE(skip.preserved) << "the authored line must survive a save";
 
     const auto e = FindByTag(world, "ppv");
@@ -4612,6 +4613,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     pt.RestirGi = false;
     pt.CheckerboardTracing = true;
     pt.HybridGBufferPrimary = false;
+    pt.RasterAlbedoReuse = true;
     pt.WavefrontSorting = false;
     pt.InternalResolutionScale = 0.70f;
     pt.TemporalUpscale = false;
@@ -4637,6 +4639,7 @@ TEST(SceneIO, SaveThenLoad_RoundTripPathTracingEffect)
     EXPECT_FALSE(pt2->RestirGi);
     EXPECT_TRUE(pt2->CheckerboardTracing);
     EXPECT_FALSE(pt2->HybridGBufferPrimary);
+    EXPECT_TRUE(pt2->RasterAlbedoReuse);
     EXPECT_FALSE(pt2->WavefrontSorting);
     EXPECT_FLOAT_EQ(pt2->InternalResolutionScale, 0.70f);
     EXPECT_FALSE(pt2->TemporalUpscale);

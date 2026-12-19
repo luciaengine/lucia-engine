@@ -12,6 +12,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Rendering/ShaderGraph/SgComputeCollectives.h"
 #include "Rendering/Materials/Shader/ShaderMetaValidation.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
@@ -136,6 +137,8 @@ bool ComputeShaderNode::Initialize(std::string nodeId, std::string nodeJson, std
     m_Set0Desc.layout = {};
     m_ShaderMeta.reset();
     m_PipelineDebugName.clear();
+    m_GraphCollective = nullptr;
+    m_LoggedCollectiveBindingFailure = false;
     m_LoggedShaderPkgIssues = false;
     m_LoggedShaderPkgLoadFailure = false;
     m_LoggedWorkgroupFallback = false;
@@ -478,6 +481,15 @@ void ComputeShaderNode::EnsureCachedPipeline(GameEngine::Rendering::IDevice* dev
             }
             m_CsBytes = std::move(it->second);
             m_ShaderMeta = std::make_unique<GameEngine::Rendering::ShaderMeta>(std::move(pkg.meta));
+            m_GraphCollective = nullptr;
+            for (const auto& collective : ShaderGraph::kSgComputeCollectives)
+            {
+                if (Detail::FindSet0Binding(*m_ShaderMeta, collective.SourceBinding))
+                {
+                    m_GraphCollective = &collective;
+                    break;
+                }
+            }
             m_ActiveShaderPkg = candidatePkg;
         }
     }
@@ -775,13 +787,14 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
         targetTexRG = d.ResolveTexture(m_TargetTextureRef);
     Rendering::BufferHandle targetBuf{};
     RenderGraph::RGBuffer targetBufRG{};
+    PipelineBufferBindingRG targetBufferBinding{};
     if (!m_TargetBufferRef.empty())
     {
-        const PipelineBufferBindingRG b = d.ResolveBuffer(m_TargetBufferRef);
-        if (b.IsValid())
+        targetBufferBinding = d.ResolveBuffer(m_TargetBufferRef);
+        if (targetBufferBinding.IsValid())
         {
-            targetBuf = b.Buffer;
-            targetBufRG = b.Graph;
+            targetBuf = targetBufferBinding.Buffer;
+            targetBufRG = targetBufferBinding.Graph;
         }
     }
 
@@ -828,6 +841,34 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
         dx = evalU32(m_DispatchXExpr, dx);
         dy = evalU32(m_DispatchYExpr, dy);
         dz = evalU32(m_DispatchZExpr, dz);
+    }
+
+    uint64_t collectiveTargetRange = 0;
+    if (m_GraphCollective)
+    {
+        const auto source = std::find_if(bufBinds.begin(), bufBinds.end(), [this](const BufBind& binding) {
+            return binding.Name == m_GraphCollective->SourceBinding;
+        });
+        const uint64_t sourceElements = source == bufBinds.end() ? 0 : source->Size / sizeof(float);
+        const uint64_t targetElements = m_GraphCollective->TargetElements(sourceElements);
+        if (dx != 1 || dy != 1 || dz != 1 || sourceElements == 0 ||
+            sourceElements > ShaderGraph::kSgComputeCollectiveCapacity ||
+            source->Size % sizeof(float) != 0 || !targetBuf.IsValid() || source->Buf == targetBuf ||
+            !targetBufRG.IsValid() || targetBufferBinding.Offset != 0 ||
+            targetBufferBinding.Size != targetElements * sizeof(float))
+        {
+            if (!m_LoggedCollectiveBindingFailure)
+            {
+                m_LoggedCollectiveBindingFailure = true;
+                Logger::Log::Warning(
+                    "RenderPipeline ComputeShader '{}': {} requires one workgroup, '{}' holding 1 to {} floats, and a separate targetBuffer holding {} floats",
+                    m_Id, m_GraphCollective->DisplayName, m_GraphCollective->SourceBinding,
+                    ShaderGraph::kSgComputeCollectiveCapacity, targetElements);
+            }
+            return;
+        }
+        m_LoggedCollectiveBindingFailure = false;
+        collectiveTargetRange = targetBufferBinding.Size;
     }
 
     // Safe placeholders for any reflected set0 binding the rendergraph leaves
@@ -969,7 +1010,7 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
                 p.Write(targetBufRG, RenderGraph::RGBufferWrite::Storage);
         },
         [this, texBinds, bufBinds, targetTexRG,
-         targetBuf, dx, dy, dz, settings, defaultBuffer, defaultTexture](RenderGraph::RGContext& ctx)
+         targetBuf, collectiveTargetRange, dx, dy, dz, settings, defaultBuffer, defaultTexture](RenderGraph::RGContext& ctx)
         {
             const Rendering::TextureHandle targetTex =
                 targetTexRG.IsValid() ? ctx.GetTexture(targetTexRG) : Rendering::TextureHandle{};
@@ -1096,7 +1137,8 @@ void ComputeShaderNode::DeclareForView(ViewDeclare& d)
                         {
                             writes.PushBack({.Binding = binding,
                                              .Type = Rendering::DescriptorType::StorageBuffer,
-                                             .Buffer = targetBuf});
+                                             .Buffer = targetBuf,
+                                             .Range = collectiveTargetRange});
                         }
                     }
                 }

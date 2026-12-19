@@ -15,6 +15,7 @@ namespace GameEngine::Editor::SceneTools
 class GizmoRenderContext;
 
 // Draws one component's Scene View gizmo for an entity that is selected or hovered.
+using WorldGizmoDraw = void (*)(GizmoRenderContext& context, const ECS::World& world);
 using ComponentGizmoDraw = void (*)(GizmoRenderContext& context, const ECS::World& world, ECS::EntityHandle entity);
 
 // The Scene View gizmos drawn for a component on the entities an author has selected or hovers
@@ -29,6 +30,10 @@ public:
     // Replaces any drawing already registered for `typeId`.
     void Register(ECS::ComponentTypeId typeId, ComponentGizmoDraw draw);
 
+    /// Register a drawing that applies to the view's world independently of selection.
+    void RegisterWorld(WorldGizmoDraw draw);
+    void DrawWorld(GizmoRenderContext& context, const ECS::World& world) const;
+
     // Runs the drawing of every registered component `entity` carries and has switched on. A
     // switched-off component (its ECS::ComponentDisabled tag) draws nothing, so no registered drawing
     // checks the switch itself; the drawings read their component directly, which would see it.
@@ -39,6 +44,7 @@ public:
 private:
     ComponentGizmoRegistry() = default;
 
+    std::vector<WorldGizmoDraw> m_WorldDraws;
     std::vector<std::pair<ECS::ComponentTypeId, ComponentGizmoDraw>> m_Draws;
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Components/Rendering/IesProfile.h"
 #include "Components/Rendering/Light.h" // LightType, LightUnit
 #include "Types/Color.h"
 
@@ -79,6 +80,15 @@ inline float LightIntensityToUnitless(float intensity, LightUnit unit)
     }
 }
 
+// Lumen conversion for a light shaped by an IES profile: the flux spreads over the profile's
+// effective solid angle instead of the isotropic 4*pi sphere.
+inline float LightIntensityToUnitless(float intensity, LightUnit unit, float effectiveSolidAngleSr)
+{
+    if (unit == LightUnit::Lumen && effectiveSolidAngleSr > 0.0f)
+        return (intensity / effectiveSolidAngleSr) * kUnitlessPerCandela;
+    return LightIntensityToUnitless(intensity, unit);
+}
+
 // Inverse of LightIntensityToUnitless: a unitless intensity -> the value it would take in `unit`.
 // Used to convert a light's Intensity when its unit changes so effective brightness is preserved.
 inline float UnitlessToLightIntensity(float unitless, LightUnit unit)
@@ -96,14 +106,18 @@ inline float UnitlessToLightIntensity(float unitless, LightUnit unit)
 // Resolve a light's authored color/intensity into the plain values the GPU paths consume: Color
 // tinted by color temperature (when enabled) + Intensity converted from its unit. Shared by every
 // light consumer (world meshes, ocean, terrain) so they all render the same resolved light.
-inline void ResolveLightColorIntensity(const Light& light, float outColor[3], float& outIntensity)
+inline void ResolveLightColorIntensity(const Light& light, float outColor[3], float& outIntensity,
+                                       const IesProfile* profile = nullptr)
 {
     const ColorLinear tint =
         light.UseColorTemperature ? KelvinToLinearRGB(light.ColorTemperature) : ColorLinear(1.0f, 1.0f, 1.0f);
     outColor[0] = light.Color[0] * tint.r;
     outColor[1] = light.Color[1] * tint.g;
     outColor[2] = light.Color[2] * tint.b;
-    outIntensity = LightIntensityToUnitless(light.Intensity, light.IntensityUnit);
+    if (profile && light.IntensityUnit == LightUnit::Lumen)
+        outIntensity = LightIntensityToUnitless(light.Intensity, light.IntensityUnit, profile->EffectiveSolidAngleSr());
+    else
+        outIntensity = LightIntensityToUnitless(light.Intensity, light.IntensityUnit);
 }
 
 } // namespace GameEngine::Components

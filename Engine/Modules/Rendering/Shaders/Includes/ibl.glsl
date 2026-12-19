@@ -361,46 +361,28 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionRel)
     // The sky light follows the sun's angle and the height at this point: it takes the world position.
     vec3  positionWS = positionRel + GE_ViewOrigin();
     GE_SkyLight skyLight = GE_SkyLightAt(positionWS);
-    vec3  irr     = GE_BlendLocalIrradiance(positionWS, so.bentNormalWS, so.iblGroundDarkening,
-                      GE_SkyLightIrradiance(skyLight, so.bentNormalWS, so.iblGroundDarkening))
-                  * GE_AmbientGradientTint(N);
-#ifdef GE_SURFACE_NORMAL_DISTRIBUTION
-    // The irradiance along the unnormalized mean normal, exact for the constant and linear bands: the reads along it
-    // and opposite it, weighted (1 + L) / 2 and (1 - L) / 2 by the mean normal's length L.
-    vec3 irrOpposite = GE_SkyLightIrradiance(skyLight, -so.bentNormalWS, so.iblGroundDarkening)
-                     * GE_AmbientGradientTint(-N);
-    irr = mix(irrOpposite, irr, 0.5 + 0.5 * so.meanNormalLength);
-#endif
+    vec3 irr;
 #if defined(GE_DDGI_ENABLED)
-    // DDGI REPLACES (not adds to) the flat-cube diffuse sample when a volume
-    // is active for this world: a probe's own miss ray already samples this
-    // SAME irradiance cube (Includes/ddgi_hit_shade.glsl's GE_DDGISampleSkyMiss),
-    // so adding both would double-count the sky. DDGIVolume.uParams1.x is 0
-    // when no volume resolved for this world (the fallback UBO, or a world
-    // with no DDGIVolume component) — irr keeps the flat-cube sample then,
-    // so a DDGI-keyword variant with no active volume is visually identical
-    // to the pre-DDGI look, not a black hole.
-    if (DDGIVolume.uParams1.x > 0.5)
-        // Shading normal, not the GTAO bent normal. Bent normals tilt the
-        // hemisphere away from nearby occluders — correct for sky visibility,
-        // but a probe field already stores those occluders' bounced colour in
-        // the lobe that faces them. Sampling with the bent vector reads sky /
-        // far-wall irradiance on a soffit next to a banner and drops the
-        // texture-colour stain. so.ao still carries GTAO below.
-    // Deliberately NO per-fragment fallback here. A fallback call costs this
-    // shader ~4.5 ms/frame on the Sponza parity scene in register pressure
-    // alone, measured, whether or not a single fragment reaches it — the
-    // diffuse gather is far too big to keep on standby. A view that cannot
-    // declare the resolve (no 1-sample depth) keeps the flat environment
-    // sample instead; every pipeline that resolves depth gets probe diffuse.
-    if (DDGIVolume.uParams2.w != 0)
+    // The resolved probes already include sky misses. Only the fallback needs local and sky irradiance.
+    if (DDGIVolume.uParams1.x > 0.5 && DDGIVolume.uParams2.w != 0)
     {
-        // The irradiance is at resolve extent. The upsample keeps the texels of this surface: a plain bilinear
-        // read drags irradiance across a silhouette, and across a crease where the depth has no step.
-        // The shading normal is the guide: the resolve gathered most texels for the shading normal of last frame.
+        // Guide the upsample with the shading normal. The probes already account for occlusion.
         irr = GE_DDGIUpsampleIrradiance(gl_FragCoord.xy * ge_screenSize.zw, gl_FragCoord.z, N);
     }
+    else
 #endif
+    {
+        irr = GE_BlendLocalIrradiance(positionWS, so.bentNormalWS, so.iblGroundDarkening,
+                          GE_SkyLightIrradiance(skyLight, so.bentNormalWS, so.iblGroundDarkening))
+                      * GE_AmbientGradientTint(N);
+#ifdef GE_SURFACE_NORMAL_DISTRIBUTION
+        // The irradiance along the unnormalized mean normal, exact for the constant and linear bands: the reads along it
+        // and opposite it, weighted (1 + L) / 2 and (1 - L) / 2 by the mean normal's length L.
+        vec3 irrOpposite = GE_SkyLightIrradiance(skyLight, -so.bentNormalWS, so.iblGroundDarkening)
+                         * GE_AmbientGradientTint(-N);
+        irr = mix(irrOpposite, irr, 0.5 + 0.5 * so.meanNormalLength);
+#endif
+    }
     // Add the authored irradiance floor (AmbientLight) to the DIFFUSE budget only — irr stays the
     // pure sampled env so the sheen ambient below reuses it unchanged. Floor is exactly 0 without an
     // AmbientLight component, so (irr + 0.0) * baseColor == irr * baseColor (byte-identical).
@@ -461,8 +443,10 @@ vec3 GE_EvaluateIBL(SurfaceOutput so, vec3 V, vec3 positionRel)
             {
                 vec2 o = vec2((tap & 1) != 0 ? 0.5 : -0.5, (tap & 2) != 0 ? 0.5 : -0.5);
                 vec2 uvTap = resolveUV + o * resolveTexel;
-                roughTap += textureLod(ge_ddgiResolveLobes, vec3(uvTap, 0.0), 0.0);
-                glossyTap += textureLod(ge_ddgiResolveLobes, vec3(uvTap, 1.0), 0.0);
+                if (roughLobeMix > 0.0)
+                    roughTap += textureLod(ge_ddgiResolveLobes, vec3(uvTap, 0.0), 0.0);
+                if (roughLobeMix < 1.0)
+                    glossyTap += textureLod(ge_ddgiResolveLobes, vec3(uvTap, 1.0), 0.0);
             }
             ddgiReflection = mix(glossyTap, roughTap, roughLobeMix) * 0.25;
         }

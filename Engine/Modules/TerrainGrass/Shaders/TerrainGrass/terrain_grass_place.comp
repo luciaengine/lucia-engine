@@ -5,7 +5,7 @@
 
 // Deterministic camera-relative grass placement.
 //
-// ONE WORKGROUP PER CELL of a world-anchored lattice (grass_placement.glsl).
+// One or more workgroups per cell of a world-anchored lattice (grass_placement.glsl).
 // terrain_grass_plan.comp has already decided, for every cell, whether it is visible, which terrain
 // it stands on, how many slots it reserves, which LOD it draws with and WHERE those slots sit in
 // the pool. This kernel reads that plan and fills the range: slot `s` lands at `Base + s`, always.
@@ -186,6 +186,9 @@ layout(std430, set = 0, binding = 3) GE_COHERENT buffer TerrainGrassIndirectArgs
     uint WindGroupCountX;
     uint WindGroupCountY;
     uint WindGroupCountZ;
+    uint PlaceGroupCountX;
+    uint PlaceGroupCountY;
+    uint PlaceGroupCountZ;
 } Args;
 
 // The per-cell plan terrain_grass_plan.comp produced for this dispatch. Not `readonly` even though
@@ -199,6 +202,7 @@ layout(std430, set = 0, binding = 1) buffer TerrainGrassCellPlanBuffer
     // would shift every cell read by the header's length.
     uint RingCells[kGrassRingHistogramWords];
     GrassCellPlan Cells[kGrassMaxCells];
+    uint ActiveCells[kGrassMaxCells];
 } CellPlan;
 
 // Per-workgroup accepted tally, reduced to ONE atomic per cell rather than one per blade.
@@ -277,7 +281,9 @@ vec3 grassRenderOriginWorld()
 // subtraction of the eye is of two small values at any distance from the world origin.
 vec3 grassFromEye(vec3 posWS)
 {
-    return (posWS - grassRenderOriginWorld()) - Place.CameraPos.xyz;
+    // Reassociation would form a rounded world-space eye before the subtraction.
+    precise vec3 relative = (posWS - grassRenderOriginWorld()) - Place.CameraPos.xyz;
+    return relative;
 }
 
 // Screen pixels covered by a one-world-unit step along `dirWS` at `posWS`, to first order.
@@ -295,10 +301,10 @@ vec3 grassFromEye(vec3 posWS)
 // factor of z and would pin every blade past about a metre to the expansion ceiling. The C++ side
 // keeps that case out rather than this one guarding for it: an orthographic view publishes
 // viewport height 0, which the caller below reads as "size unknown" and answers with no floor.
-float grassProjectedPixelsPerUnit(vec3 posWS, vec3 dirWS)
+float grassProjectedPixelsPerUnit(vec3 fromEye, vec3 dirWS)
 {
     mat3 viewRot = mat3(Place.ViewRotCol0.xyz, Place.ViewRotCol1.xyz, Place.ViewRotCol2.xyz);
-    vec3 posVS = viewRot * grassFromEye(posWS);
+    vec3 posVS = viewRot * fromEye;
     vec3 dirVS = viewRot * dirWS;
     // Behind or at the eye the derivative below is meaningless; the clamp drives the result large,
     // which asks for no widening at all — the safe answer for a blade that is not on screen.
@@ -327,7 +333,7 @@ float grassMinWidthScale(vec3 rootWS, float bladeHeight, float bladeWidth, float
     // the expansion ceiling for that frame.
     if (Place.ViewRotCol0.w <= 0.0 || bladeWidth <= 0.0)
         return 0.0;
-    vec3 evalPos = rootWS + vec3(0.0, bladeHeight * 0.5, 0.0);
+    precise vec3 evalPos = grassFromEye(rootWS) + vec3(0.0, bladeHeight * 0.5, 0.0);
     float pixelsPerUnit = grassProjectedPixelsPerUnit(evalPos, vec3(cos(yaw), 0.0, sin(yaw)));
     if (pixelsPerUnit <= 0.0)
         return kGrassMaxWidthExpansion;
@@ -445,10 +451,11 @@ float grassMaskFactor(TerrainParamsEntry tp, vec2 uv, GrassGround g)
 // a cell straddling a terrain edge has slots on both sides, and picking one terrain for the whole
 // cell would drop every slot that landed on the neighbour, leaving a cell-wide bald strip along
 // every seam.
-int resolveTerrainForPoint(vec2 p)
+// Classification already ruled out every row before the first overlap.
+int resolveTerrainForPoint(vec2 p, int firstOverlap)
 {
     int count = Place.CellWindow.w;
-    for (int i = 0; i < count; ++i)
+    for (int i = firstOverlap; i < count; ++i)
     {
         TerrainParamsEntry t = terrains[i];
         if ((t.GrassEnabled & 1u) == 0u)
@@ -469,7 +476,11 @@ int resolveTerrainForPoint(vec2 p)
 // because their terms come through a storage buffer. Returning here re-converges at the call site.
 uint emitCellSlots()
 {
+#if defined(GE_COMPAT_PROFILE)
     uint cellIndex = gl_WorkGroupID.x;
+#else
+    uint cellIndex = CellPlan.ActiveCells[gl_WorkGroupID.x];
+#endif
     int span = Place.CellWindow.z;
     if (span <= 0 || cellIndex >= uint(span * span) || cellIndex >= kGrassMaxCells)
         return 0u;
@@ -507,7 +518,8 @@ uint emitCellSlots()
 
     uint acceptedByLane = 0u;
     uint iterations = (slotCount + gl_WorkGroupSize.x - 1u) / gl_WorkGroupSize.x;
-    for (uint iter = 0u; iter < iterations; ++iter)
+    // Each Y group takes disjoint stripes of the same deterministic slot range.
+    for (uint iter = gl_WorkGroupID.y; iter < iterations; iter += gl_NumWorkGroups.y)
     {
         uint slot = iter * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
 
@@ -556,7 +568,7 @@ uint emitCellSlots()
 
                 // The terrain this blade actually stands on, which is not necessarily the one whose
                 // density curve the cell used.
-                int siteIdx = resolveTerrainForPoint(vec2(worldX, worldZ));
+                int siteIdx = resolveTerrainForPoint(vec2(worldX, worldZ), terrainIdx);
                 if (siteIdx >= 0)
                 {
                     TerrainParamsEntry stp = terrains[siteIdx];
@@ -697,7 +709,7 @@ void main()
 {
     uint acceptedByLane = emitCellSlots();
 
-    // One atomic per CELL, not per blade: the tally only feeds the instrument that reports how much
+    // One atomic per workgroup: the tally only feeds the instrument that reports how much
     // of the pool the mask left standing.
     sAccepted[gl_LocalInvocationID.x] = acceptedByLane;
     barrier();

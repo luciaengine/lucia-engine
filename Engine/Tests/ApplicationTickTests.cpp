@@ -96,6 +96,7 @@ struct LimiterRunSetup
 {
     bool Headless = false;
     bool HeadlessUnpaced = false;
+    bool Offscreen = false;
     double FixedFps = 0.0; // 0: no fixed frame rate
 };
 
@@ -124,6 +125,7 @@ int CountFramesHeldByTheLimiter(const char* name, int frames, std::initializer_l
     cfg.EnableEditor = false;
     cfg.Headless = setup.Headless;
     cfg.HeadlessUnpaced = setup.HeadlessUnpaced;
+    cfg.Offscreen = setup.Offscreen;
 
     int held = 0;
     {
@@ -135,7 +137,14 @@ int CountFramesHeldByTheLimiter(const char* name, int frames, std::initializer_l
             app.SetFixedFrameRate(setup.FixedFps);
         for (int frame = 0; frame < frames; ++frame)
         {
-            app.Tick();
+            if (setup.Offscreen)
+            {
+                app.DeferFrame = true;
+                app.PollEventsAndTick();
+                EXPECT_EQ(app.RenderCalls, frame + 1);
+            }
+            else
+                app.Tick();
             if (app.GetLastFramePhaseTimings().SleepMs > 0.0)
                 ++held;
             if (deltaTimes)
@@ -379,6 +388,12 @@ TEST(ApplicationTick, PresentationCapPacesFramesWithoutFixingSimulationAndCanBeC
     }
     std::error_code error;
     fs::remove_all(root, error);
+}
+
+TEST(ApplicationTick, OffscreenRenderingBypassesNativeEventDeferral)
+{
+    ScopedFrameCapEnv frameCap(nullptr);
+    EXPECT_EQ(CountFramesHeldByTheLimiter("TickContract.Offscreen", 3, {}, {.Offscreen = true}), 0);
 }
 
 // A headless fixed frame rate holds each frame to real time. HeadlessUnpaced

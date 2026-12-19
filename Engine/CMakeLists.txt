@@ -72,6 +72,7 @@ set(ENGINE_SOURCES
     Source/Assets/ModelAssetSettings.cpp
     Source/Assets/MeshUVUnwrap.cpp
     Source/Assets/MeshGeometryUtils.cpp
+    Source/Assets/WeightedNormalBaker.cpp
     Source/Assets/ConvexDecomposition.cpp
     Source/Assets/ExtendedImageDecoders.cpp
     Source/Assets/ModelFormatImporters.cpp
@@ -119,9 +120,12 @@ set(ENGINE_SOURCES
     Source/Scene/ReflectionSceneSchema.cpp
     Source/Scene/BuiltInSceneSchemas.cpp
     Source/Components/Rendering/SkySunDrive.cpp
+    Source/Components/Rendering/IesProfile.cpp
     Source/Components/Rendering/SkySunIlluminance.cpp
     Source/Components/Rendering/SkySunPath.cpp
     Source/Scene/SceneIO.cpp
+    Source/Scene/SceneBinarySnapshot.cpp
+    Source/Scene/WorldStreamer.cpp
     Source/Scene/AssetManagerSceneResolver.cpp
     Source/Gameplay/GameplayTagMessages.cpp
     Source/Scene/PrefabLibrary.cpp
@@ -201,6 +205,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/RenderDeviceContext.cpp
 	Source/Engine/Rendering/MaterialCompiler.cpp
 	Source/Engine/Rendering/PackageShaderDirs.cpp
+	Source/Engine/Rendering/LightProfileCache.cpp
 	Source/Engine/Rendering/OceanDepthCacheBaker.cpp
 	Source/Engine/Rendering/WindVolumeResolver.cpp
 	Source/Engine/Rendering/ShaderGraphMaterial.cpp
@@ -314,6 +319,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/Camera.h
     Include/Components/Rendering/ExposureCompensationCurve.h
     Include/Components/Rendering/Light.h
+    Include/Components/Rendering/IesProfile.h
     Include/Components/Rendering/ReflectionProbe.h
     Include/Components/Rendering/DecalProjector.h
     Include/Components/Rendering/PlanarReflection.h
@@ -321,6 +327,7 @@ set(ENGINE_HEADERS
     Include/Components/Rendering/FarRepresentation.h
     Include/Components/Rendering/PostProcessVolume.h
     Include/Components/Rendering/WindVolume.h
+    Include/Components/Rendering/RuntimeVirtualTextureVolume.h
     Include/Components/Rendering/PostProcessEffects/BloomEffect.h
     Include/Components/Rendering/PostProcessEffects/MotionBlurEffect.h
     Include/Components/Rendering/PostProcessEffects/LocalExposureEffect.h
@@ -364,6 +371,7 @@ set(ENGINE_HEADERS
     # Renderer-owned material compiler
     Include/Engine/Rendering/MaterialCompiler.h
     Include/Engine/Rendering/PackageShaderDirs.h
+    Include/Engine/Rendering/LightProfileCache.h
     Include/Engine/Rendering/OceanDepthCacheBaker.h
 
     # Scene/Prefab IO (INI schema)
@@ -411,6 +419,13 @@ set(ENGINE_HEADERS
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureMapping.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureProjector.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureTypes.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h
+    Include/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.h
 
 	# ECS System Headers - Now using ECS library
 	# (ECS header files moved to ECS library)
@@ -481,6 +496,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/SceneAccelerationStructureService.cpp
 	Source/Engine/Rendering/RTShadowMaskService.cpp
 	Source/Engine/Rendering/PathTracingService.cpp
+	Source/Engine/Rendering/RayDenoiser.cpp
 	Source/Engine/Rendering/FarRepresentation/FarCapturePass.cpp
 	Source/Engine/Rendering/FarRepresentation/FarDrawGroups.cpp
 	Source/Engine/Rendering/FarRepresentation/FarFormFinish.cpp
@@ -574,6 +590,17 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.cpp
 	Source/Engine/Rendering/VirtualMaterial/VirtualMaterialWorldPass.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureGpuCache.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureMapping.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTexturePageCache.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureProjector.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureDepthFeedback.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureDepthFeedback.h
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeedback.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeedback.h
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeResolver.cpp
+	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeSchema.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
@@ -608,6 +635,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/PlanarReflectionFeature.cpp
 	Source/Engine/Rendering/Systems/PlanarReflectionSystem.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/DecalProjectorNode.cpp
+	Source/Engine/Rendering/Decals/MeshDecalRuntime.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.cpp
 	Source/Engine/Rendering/RetargetRenderFeature.cpp
 	Source/Engine/Rendering/Pipeline/ReflectionsProvider.cpp
@@ -1287,6 +1315,20 @@ add_custom_command(
     COMMENT "Extracting the level scan from lod_select.glsl"
     VERBATIM)
 target_sources(RenderServices PRIVATE ${_GE_LEVEL_SCAN_HEADER})
+
+# Offsets in RayDenoiser.cpp are for this exact FP16 network.
+set(_ge_rdnn "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Rendering/Models/net8rq.rdnn")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ge_rdnn}")
+file(SHA256 "${_ge_rdnn}" _ge_rdnn_hash)
+if(NOT _ge_rdnn_hash STREQUAL "aa4056238461e7699507176c2f633d442759af4239ce2801c59ea50ac7949835")
+    message(FATAL_ERROR "Unexpected RayDenoiser model. Restore the pinned net8rq.rdnn.")
+endif()
+set(_ge_rdnn_header "${CMAKE_CURRENT_BINARY_DIR}/shader_blocks/RayDenoiserWeights.h")
+add_custom_command(OUTPUT "${_ge_rdnn_header}"
+    COMMAND ${CMAKE_COMMAND} -DSRC=${_ge_rdnn} -DOUT=${_ge_rdnn_header} -DSYMBOL=kRayDenoiserWeights
+            -P "${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake"
+    DEPENDS "${_ge_rdnn}" "${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake" VERBATIM)
+target_sources(RenderServices PRIVATE "${_ge_rdnn_header}")
 target_include_directories(RenderServices PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/shader_blocks")
 
 # The diffuse share of a normal distribution in Shaders/Includes/standard_pbr.glsl, lifted out the same way and
@@ -2762,6 +2804,12 @@ endif()
                 add_dependencies(EngineVirtualMaterialTests CompileShaderPkgs)
             endif()
 
+            # Runtime virtual textures: world/page mapping, residency and invalidation, GPU
+            # projection into the page cache, and page-table sampling with coarse fallback.
+            ge_add_render_services_test(EngineRuntimeVirtualTextureTests
+                Tests/RuntimeVirtualTextureTests.cpp
+                Tests/RuntimeVirtualTextureFeatureTests.cpp)
+
             # Cluster LOD at run time: fine page residency, selection, graph leases and retirement.
             ge_add_render_services_test(DecalProjectorTests Tests/DecalProjectionTests.cpp)
 
@@ -2889,6 +2937,7 @@ endif()
                 Tests/LakeFeatureGpuTests.cpp
                 Tests/ContactShadowApplyGpuTests.cpp
                 Tests/LightPhotometryTests.cpp
+                Tests/IesProfileTests.cpp
                 Tests/AmbientLightSystemTests.cpp
                 Tests/IblShaderContractTests.cpp
                 Tests/BrdfLutTableTests.cpp
@@ -4483,10 +4532,34 @@ endif()
 	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_wind_volumes.glsl
 	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
 	        VERBATIM)
+	    set(GRASS_INTERACTION_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/GrassInteractionVolumesExtracted.h")
+	    add_custom_command(OUTPUT "${GRASS_INTERACTION_TEST_HEADER}"
+	        COMMAND ${CMAKE_COMMAND}
+	            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            -DOUT=${GRASS_INTERACTION_TEST_HEADER}
+	            "-DBEGIN_MARKER=// GE_SHARED_GRASS_INTERACTION_VOLUMES_BEGIN"
+	            "-DEND_MARKER=// GE_SHARED_GRASS_INTERACTION_VOLUMES_END"
+	            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        VERBATIM)
+	    set(GRASS_INTERACTION_APPLY_TEST_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/GrassInteractionApplyExtracted.h")
+	    add_custom_command(OUTPUT "${GRASS_INTERACTION_APPLY_TEST_HEADER}"
+	        COMMAND ${CMAKE_COMMAND}
+	            -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            -DOUT=${GRASS_INTERACTION_APPLY_TEST_HEADER}
+	            "-DBEGIN_MARKER=// GE_SHARED_GRASS_INTERACTION_APPLY_BEGIN"
+	            "-DEND_MARKER=// GE_SHARED_GRASS_INTERACTION_APPLY_END"
+	            -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        DEPENDS Modules/TerrainGrass/Shaders/TerrainGrass/grass_interaction_volumes.glsl
+	            ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+	        VERBATIM)
 	    add_executable(GrassWindVolumeTests
 	        Modules/TerrainGrass/Tests/GrassWindVolumeTests.cpp
 	        Modules/TerrainGrass/Tests/GrassWindApplyTests.cpp
-	        "${GRASS_WIND_TEST_HEADER}" "${GRASS_WIND_APPLY_TEST_HEADER}")
+	        Modules/TerrainGrass/Tests/GrassInteractionTests.cpp
+	        "${GRASS_WIND_TEST_HEADER}" "${GRASS_WIND_APPLY_TEST_HEADER}"
+	        "${GRASS_INTERACTION_TEST_HEADER}" "${GRASS_INTERACTION_APPLY_TEST_HEADER}")
 	    target_link_libraries(GrassWindVolumeTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 	    target_include_directories(GrassWindVolumeTests PRIVATE
 	        Modules/CBTTerrain/Tests "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -4550,6 +4623,8 @@ endif()
 	        Tests/WeatherWindTests.cpp
             Tests/WeatherManagerTests.cpp
 	        Tests/SceneIOTests.cpp
+	        Tests/SceneBinarySnapshotTests.cpp
+            Tests/WorldStreamerTests.cpp
 	        Tests/SceneParseCopiesTests.cpp
 	        Tests/EmbeddedAnimationPersistenceTests.cpp
 	        Tests/PrefabLibraryTests.cpp

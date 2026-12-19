@@ -281,7 +281,7 @@ inline bool HasPublishedReplayAlbedo(const Material& material, const TextureServ
     const auto albedo = material.GetTexture(kAlbedo);
     return globalTextures.IsValid() && bindings.Sets[1] == globalTextures &&
            !material.IsTextureAwaited(static_cast<uint32_t>(kAlbedoSlot)) &&
-           textures.HasPublishedBindlessSampler(material.GetPackedSamplerIndices() & 0xfu) &&
+           textures.HasPublishedBindlessSampler(static_cast<uint32_t>(material.GetPackedSamplerIndices() & 0xfu)) &&
            textures.MatchesPublishedAssetTexture(
                material.GetGuid(), kAlbedo, albedo, material.GetBindlessTextureIndex(kAlbedoSlot)) &&
            !context.HasDeclaredTextureWrite(albedo);

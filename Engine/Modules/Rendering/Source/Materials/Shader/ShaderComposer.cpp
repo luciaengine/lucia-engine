@@ -42,7 +42,7 @@ namespace
 {
 
 // Canonical well-known texture-slot ladder. MUST mirror the fixed sampler
-// aliases in Adapters/adapter_forward.glsl (albedoMap=0 .. metallicMap=7) and
+// aliases in Adapters/adapter_forward.glsl (albedoMap=0 .. detailCavityMap=11) and
 // the ordinals in Engine's TextureSlotFromName (Material.cpp). A declared
 // well-known @texture name keeps this ordinal so existing surfaces, the fixed
 // aliases, and batching identity are all preserved with zero migration.
@@ -51,7 +51,7 @@ struct WellKnownSlot
     const char* Name;
     uint8_t Ordinal;
 };
-constexpr std::array<WellKnownSlot, 14> kWellKnownSlots = {{
+constexpr std::array<WellKnownSlot, 25> kWellKnownSlots = {{
     {"albedoMap", 0},
     {"normalMap", 1},
     {"metallicRoughnessMap", 2},
@@ -60,6 +60,18 @@ constexpr std::array<WellKnownSlot, 14> kWellKnownSlots = {{
     {"coatNormalMap", 5},
     {"roughnessMap", 6},
     {"metallicMap", 7},
+    {"detailAlbedoMap", 8},
+    {"detailNormalMap", 9},
+    {"detailRoughnessMap", 10},
+    {"detailCavityMap", 11},
+    // Imported glTF assigns physical map roles within the same six ordinals.
+    {"gltfSheenColorMap", 6},
+    {"gltfDataMap0", 6},
+    {"gltfDataMap1", 7},
+    {"gltfDataMap2", 8},
+    {"gltfDataMap3", 9},
+    {"gltfDataMap4", 10},
+    {"gltfDataMap5", 11},
     // triplanar front-end: albedo top/side/bottom -> 0/2/4, normal -> 1/3/5.
     {"triplanarAlbedoTop", 0},
     {"triplanarNormalTop", 1},
@@ -69,9 +81,9 @@ constexpr std::array<WellKnownSlot, 14> kWellKnownSlots = {{
     {"triplanarNormalBottom", 5},
 }};
 
-// The addressable slot count (MaterialData TextureIndices[8]); user names pack
+// The addressable slot count (MaterialData TextureIndices[12]); user names pack
 // into [0, kTextureSlotWindow). Kept in sync with Material.h kTextureSlotArraySize.
-constexpr uint8_t kTextureSlotWindow = 8;
+constexpr uint8_t kTextureSlotWindow = 12;
 
 // Returns the canonical ordinal for a well-known name, or kTextureSlotWindow if
 // the name is user-defined (not on the ladder).

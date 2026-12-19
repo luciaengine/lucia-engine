@@ -17,6 +17,21 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2DMS uDepthMS;
 layout(set = 0, binding = 1, r32f) uniform writeonly image2D uDepthResolved;
 
+// Keep the sample indices constant and the four loads independent. Each
+// component tracks one MSAA sample until the final minimum across the tile.
+vec4 depthSamples4(ivec2 pixel)
+{
+    return vec4(texelFetch(uDepthMS, pixel, 0).r, texelFetch(uDepthMS, pixel, 1).r,
+                texelFetch(uDepthMS, pixel, 2).r, texelFetch(uDepthMS, pixel, 3).r);
+}
+
+vec4 rowMinimum4(ivec2 first)
+{
+    vec4 left = min(depthSamples4(first), depthSamples4(first + ivec2(1, 0)));
+    vec4 right = min(depthSamples4(first + ivec2(2, 0)), depthSamples4(first + ivec2(3, 0)));
+    return min(left, right);
+}
+
 void main()
 {
     // Keep specialization arithmetic in the shader body for the WGSL cook.
@@ -28,13 +43,24 @@ void main()
     if (tileSize > 1)
     {
         const ivec2 first = tile * tileSize;
-        float depth = texelFetch(uDepthMS, first, 0).r;
-        const ivec2 last = min(first + tileSize, sourceSize);
         const int samples = textureSamples(uDepthMS);
-        for (int y = first.y; y < last.y && depth > 0.0; ++y)
-            for (int x = first.x; x < last.x && depth > 0.0; ++x)
-                for (int sampleIndex = 0; sampleIndex < samples && depth > 0.0; ++sampleIndex)
-                    depth = min(depth, texelFetch(uDepthMS, ivec2(x, y), sampleIndex).r);
+        float depth;
+        if (samples == 4 && tileSize == 4 && all(lessThanEqual(first + 4, sourceSize)))
+        {
+            vec4 top = min(rowMinimum4(first), rowMinimum4(first + ivec2(0, 1)));
+            vec4 bottom = min(rowMinimum4(first + ivec2(0, 2)), rowMinimum4(first + ivec2(0, 3)));
+            vec4 m = min(top, bottom);
+            depth = min(min(m.x, m.y), min(m.z, m.w));
+        }
+        else
+        {
+            const ivec2 last = min(first + tileSize, sourceSize);
+            depth = 1.0;
+            for (int y = first.y; y < last.y && depth > 0.0; ++y)
+                for (int x = first.x; x < last.x && depth > 0.0; ++x)
+                    for (int sampleIndex = 0; sampleIndex < samples && depth > 0.0; ++sampleIndex)
+                        depth = min(depth, texelFetch(uDepthMS, ivec2(x, y), sampleIndex).r);
+        }
         imageStore(uDepthResolved, tile, vec4(depth, 0.0, 0.0, 0.0));
         return;
     }

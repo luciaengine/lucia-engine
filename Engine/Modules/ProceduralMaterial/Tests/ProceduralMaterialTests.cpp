@@ -22,7 +22,7 @@ TEST(ProceduralMaterialCompilerTest, RejectsCyclesUnknownNodesAndOutOfRangeParam
     CompiledMaterialGraph compiled;
     std::string err;
 
-    EXPECT_EQ(28u, GetMaterialNodeLibrary().size());
+    EXPECT_EQ(29u, GetMaterialNodeLibrary().size());
 
     // Cycle: invert(1) -> invert(2) -> invert(1) -> output(3)
     const char* cycleJson = R"({
@@ -360,4 +360,114 @@ TEST(ProceduralMaterialPresetsTest, BuiltInPresetsCompileRoundTripAndPackVirtual
         }
         EXPECT_TRUE(hasAlbedoVariation) << "Preset '" << info.Key << "' produced flat albedo";
     }
+}
+
+TEST(ProceduralMaterialEvaluatorTest, BakesFormulaValueAndAnalyticUvPartials)
+{
+    constexpr auto kGraph = R"json({
+        "size": 8,
+        "nodes": [
+            {"id": 1, "type": "expression", "params": {"formula": "sin(u * v) / (1 + u)"}},
+            {"id": 2, "type": "output"},
+            {"id": 3, "type": "normal_from_height", "params": {"strength": 32}}
+        ],
+        "links": [
+            {"from": 1, "out": "out", "to": 2, "in": "height"},
+            {"from": 1, "out": "du", "to": 2, "in": "roughness"},
+            {"from": 1, "out": "dv", "to": 2, "in": "metallic"},
+            {"from": 1, "out": "out", "to": 3, "in": "height"},
+            {"from": 3, "out": "normal", "to": 2, "in": "normal"}
+        ]
+    })json";
+    CompiledMaterialGraph compiled;
+    std::string error;
+    ASSERT_TRUE(CompileMaterialGraphJson(kGraph, compiled, error)) << error;
+    BakedMaterialOutputs outputs;
+    ASSERT_TRUE(EvaluateMaterialGraph(compiled, outputs));
+    constexpr float u = 0.5f;
+    constexpr float v = 0.25f;
+    const float value = std::sin(u * v) / (1 + u);
+    const float slope = std::cos(u * v);
+    EXPECT_FLOAT_EQ(outputs.Height.ValueAt(4, 2), value);
+    EXPECT_FLOAT_EQ(outputs.Roughness.ValueAt(4, 2), (v * slope - value) / (1 + u));
+    EXPECT_FLOAT_EQ(outputs.Metallic.ValueAt(4, 2), u * slope / (1 + u));
+
+    // The edge texel keeps the analytic slope instead of sampling across the wrap seam.
+    constexpr float analyticStrength = 32.0f * 2.0f / 256.0f;
+    const float normalX = -v * analyticStrength;
+    const float inverseLength = 1.0f / std::sqrt(1.0f + normalX * normalX);
+    EXPECT_FLOAT_EQ(outputs.Normal.ColorAt(0, 2).r, normalX * inverseLength * 0.5f + 0.5f);
+}
+
+TEST(ProceduralMaterialCompilerTest, RejectsInvalidFormulaWithNodeId)
+{
+    constexpr auto kGraph = R"json({
+        "size": 8,
+        "nodes": [
+            {"id": 7, "type": "expression", "params": {"formula": "sin(u); discarded"}},
+            {"id": 2, "type": "output"}
+        ],
+        "links": [{"from": 7, "out": "out", "to": 2, "in": "height"}]
+    })json";
+    CompiledMaterialGraph compiled;
+    std::string error;
+    EXPECT_FALSE(CompileMaterialGraphJson(kGraph, compiled, error));
+    EXPECT_NE(error.find("Expression node 7"), std::string::npos) << error;
+}
+
+TEST(ProceduralMaterialEvaluatorTest, BakesExecutedBranchesAndLoopCarriedDerivatives)
+{
+    constexpr auto kGraph = R"json({
+        "size": 8,
+        "nodes": [
+            {"id": 1, "type": "expression", "params": {"formula":
+                "let a = 0; repeat 3 { a = a * u + v; } if (u < v) { let doubled = 2 * a; a = doubled; } else { a = a * v; } return a;"}},
+            {"id": 2, "type": "output"}
+        ],
+        "links": [
+            {"from": 1, "out": "out", "to": 2, "in": "height"},
+            {"from": 1, "out": "du", "to": 2, "in": "roughness"},
+            {"from": 1, "out": "dv", "to": 2, "in": "metallic"}
+        ]
+    })json";
+    CompiledMaterialGraph compiled;
+    std::string error;
+    ASSERT_TRUE(CompileMaterialGraphJson(kGraph, compiled, error)) << error;
+    BakedMaterialOutputs outputs;
+    ASSERT_TRUE(EvaluateMaterialGraph(compiled, outputs));
+
+    // At (u,v) = (0.25, 0.5), the selected branch is 2*v*(1+u+u*u).
+    EXPECT_FLOAT_EQ(outputs.Height.ValueAt(2, 4), 1.3125f);
+    EXPECT_FLOAT_EQ(outputs.Roughness.ValueAt(2, 4), 1.5f);
+    EXPECT_FLOAT_EQ(outputs.Metallic.ValueAt(2, 4), 2.625f);
+    // At (0.5, 0.25), the selected branch is v*v*(1+u+u*u).
+    EXPECT_FLOAT_EQ(outputs.Height.ValueAt(4, 2), 0.109375f);
+    EXPECT_FLOAT_EQ(outputs.Roughness.ValueAt(4, 2), 0.125f);
+    EXPECT_FLOAT_EQ(outputs.Metallic.ValueAt(4, 2), 0.875f);
+}
+
+TEST(ProceduralMaterialCompilerTest, BoundsFormulaControlFlowAndRequiresDeclaredLocals)
+{
+    for (const char* invalid : {
+        "let a = 0; repeat 33 { a = a + 1; } return a;",
+        "let a = 0; repeat u { a = a + 1; } return a;",
+        "let a = 0; repeat 32 { repeat 32 { a = a + 1; } } return a;",
+        "if (u == v) { let a = u; } return a;",
+        "let u = 0; return u;",
+        "let a = 0; if (u = v) { a = 1; } return a;",
+        "let a = 0; if (u < = v) { a = 1; } return a;",
+        "let a = 0; if (u > v) { a = u; }",
+    })
+    {
+        std::string error;
+        EXPECT_FALSE(Mathematics::ScalarExpression::Parse(invalid, error)) << invalid;
+        EXPECT_FALSE(error.empty()) << invalid;
+    }
+
+    std::string error;
+    const auto guarded = Mathematics::ScalarExpression::Parse(
+        "let a = u; if (u != v) { a = u / v; } return a;", error);
+    ASSERT_TRUE(guarded) << error;
+    EXPECT_FLOAT_EQ(guarded->Evaluate(1, 0).Value, 0.0f);
+    EXPECT_FLOAT_EQ(guarded->Evaluate(0, 0).Du, 1.0f);
 }

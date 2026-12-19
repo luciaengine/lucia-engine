@@ -34,7 +34,7 @@ inline constexpr uint32_t kMaterialParamLaneCount = GE_MATERIAL_PARAM_LANE_COUNT
 inline constexpr uint32_t kMaterialParamLaneBytes = static_cast<uint32_t>(sizeof(GpuVec4));
 
 // The block's size is a GPU ABI shared with every composed shader (it sets the
-// 784-byte MaterialData row stride), so it is pinned directly.
+// MaterialData row stride), so it is pinned directly.
 static_assert(sizeof(MaterialGpuParams) % 16 == 0,
               "Material param block must be 16-byte-granular (all-vec4 fields)");
 static_assert(sizeof(MaterialGpuParams) == kMaterialParamLaneCount * kMaterialParamLaneBytes,

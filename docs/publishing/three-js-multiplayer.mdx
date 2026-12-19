@@ -5,6 +5,12 @@ description: Use one authoritative Lucia session for native and browser clients.
 
 Run gameplay on the Lucia host. The browser gateway joins the host's UDP session as one native peer per WebSocket connection. It sends full transform snapshots to the browser and forwards reliable commands to the host. A native client joins the same session through Lucia's regular UDP transport.
 
+## Export with server simulation
+
+Enable **Simulate on multiplayer server** in the **Standalone Three.js** build settings. For a CLI export, add `--server-simulation` to the [export command](standalone-three-js.mdx). The build exports the renderable objects and their initial transforms. The host owns the authored physics and navigation components, so client exports do not include browser physics, a browser navigation bake, or native gameplay code. Use the existing [local simulation option](three-js-local-simulation.mdx) for a game that runs without a host.
+
+Run physics and navigation on the host and publish the resulting world poses to the session. A native game can use replicated ECS entities or update registered entities directly through `NetworkSession`. The host must assign a network ID to each object the clients display. In the Three.js entry, bind that ID to the corresponding authored object, and forward game input with `session.sendCommand`. The host handles the command and runs the simulation in its own world.
+
 ## Connect the scene
 
 Import the client from `lucia:session` in the JavaScript entry for a [standalone export](standalone-three-js.mdx). Bind each object to the ID that the host gives it. Use a string for the ID to keep all 64 bits. Call `update` with elapsed seconds each frame.
@@ -33,7 +39,7 @@ The client opens `/lucia-session` on the page's origin. Pass a WebSocket URL to 
 
 Build Lucia in DebugFast with `BUILD_TOOLS=ON` and `BUILD_TESTING=ON`. Build the `BrowserSessionPeer`, `SharedBrowserSessionDemo`, and `SceneSubsetCook` targets. Install the Web Library dependencies and the gateway dependency with `npm ci` in `Apps/WebLibrary/ts` and `Tools/BrowserSessionGateway`.
 
-Export `Tests/Assets/ThreeJsNetworkProject` with `Assets/Scenes/SharedSession.scene` using the CLI or the editor Build menu. From separate terminals, start the demo host, the gateway serving the export, and the native client. The example uses paths for the macOS ARM64 preset.
+Export `Tests/Assets/ThreeJsNetworkProject` with `Assets/Scenes/SharedSession.scene` with **Simulate on multiplayer server** enabled or with the CLI flag `--server-simulation`. From separate terminals, start the demo host, the gateway serving the export, and the native client. The example uses paths for the macOS ARM64 preset.
 
 ```bash title="Start the host"
 build/macos-arm64-ninja/bin/DebugFast/Tests/SharedBrowserSessionDemo host 29510
@@ -49,7 +55,7 @@ node Tools/BrowserSessionGateway/gateway.mjs \
 build/macos-arm64-ninja/bin/DebugFast/Tests/SharedBrowserSessionDemo client udp://127.0.0.1:29510
 ```
 
-Open `http://127.0.0.1:8080/` and choose **Move sphere**. The host routes the sphere around the wall. The native client sends the cube's jump command as soon as it sees the sphere move. Both peers receive the same simulated poses.
+Wait for the native client to log its initial poses. Open the game at `http://127.0.0.1:8080/`, wait for the connection, and choose **Start shared simulation**. The host releases the cube above the floor and uses its navigation grid to route the sphere around the wall. The native client checks the received poses, and the browser draws the same movement. The demo host sets up the matching floor, wall, cube, and grid in C++. The browser export uses the scene for its visuals. Keep their geometry and initial poses aligned if you edit the demo. Start a fresh host to replay it.
 
 ## Host the gateway
 

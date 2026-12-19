@@ -1402,8 +1402,12 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
         imageBackdrop ? settings.backdropTexture : renderer.GetSkyViewLutTexture();
     // Dedup-by-handle lands these on the frame-scope Declare's ids when the
     // LUT path is active; the backdrop image imports fresh as sampled.
+    // A gradient or solid sky skips the LUT bake. The bound image still needs its first
+    // transition before the sky draw, even when the shader takes the constant-color path.
+    const bool sourceReady = imageBackdrop || renderer.SkyViewLutState(Rendering::SkyViewLut::Camera).IsComputed();
     const RenderGraph::RGTexture skySource = d.Frame.ImportExternalTexture(
-        "Sky_Backdrop_Source", skySourceTex, Rendering::ResourceState::ShaderResource);
+        "Sky_Backdrop_Source", skySourceTex,
+        sourceReady ? Rendering::ResourceState::ShaderResource : Rendering::ResourceState::Common);
     const SkyBackdropCubeDraw blur = ResolveSkyBackdropCube(d.Frame, rs, settings);
     // While the blur applies, the readers of the backdrop's horizon take the ring that Declare wrote from the
     // blurred cube, so the fog takes the colour the sky shows.

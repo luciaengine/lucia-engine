@@ -69,6 +69,7 @@ inline constexpr const char* SSRSpecularRadiance = "View.SSRSpecularRadiance";
 // valid proves nothing — a blueprint-declared resource materializes on demand
 // even on frames nothing writes it (MSAA withholds the attachments).
 inline constexpr const char* NormalRoughnessWritten = "View.NormalRoughness.Written";
+inline constexpr const char* PathTracingAlbedoWritten = "View.PathTracingAlbedo.Written";
 inline constexpr const char* SSRSpecularWeightWritten = "View.SSRSpecularWeight.Written";
 inline constexpr const char* SSRSpecularRadianceWritten = "View.SSRSpecularRadiance.Written";
 // DDGI scaled glossy-reflection resolve outputs (one per baked lobe),

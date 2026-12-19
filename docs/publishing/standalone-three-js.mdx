@@ -56,8 +56,8 @@ The exporter includes the entire selected flat scene and the JavaScript entry's 
 
 Use module imports for assets referenced by JavaScript. PNG, JPEG, WebP and GLB imports can be embedded in the bundle. Assets fetched only at runtime, dynamic import paths that cannot be resolved during bundling, and other runtime URLs are the game's responsibility.
 
-An export refuses unsupported authored components and native source in Assets or Packages. Lucia C# systems, native render effects, and prefab or subscene composition need a separate browser implementation or the [Lucia Web export](game-publishing.mdx). The exporter cannot infer or translate this behavior. It also cannot validate every path that arbitrary browser JavaScript might execute.
+An export refuses unsupported authored components. Local simulation builds also refuse native source in Assets or Packages. Server simulation builds keep native source on the host. Native render effects and prefab or subscene composition need a separate browser implementation or the [Lucia Web export](game-publishing.mdx). The exporter cannot validate every path that arbitrary browser JavaScript might execute.
 
-Use the [browser session gateway](three-js-multiplayer.mdx) to connect a standalone game to the same authoritative session as native Lucia clients.
+Enable **Simulate on multiplayer server** and use the [browser session gateway](three-js-multiplayer.mdx) to connect the export to the host that runs physics and navigation for native and browser clients.
 
 Use [local physics and navigation](three-js-local-simulation.mdx) to run supported Lucia rigid bodies and navigation agents in the browser without a Lucia server.

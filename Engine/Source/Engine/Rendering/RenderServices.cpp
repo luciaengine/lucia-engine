@@ -39,6 +39,7 @@
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
+#include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureTypes.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
@@ -257,6 +258,7 @@ bool RenderServices::Initialize(Rendering::IDevice* device)
     m_Textures->Initialize(m_Device, m_MaterialSystem.Registry(), m_Profile);
 
     m_GpuScene = std::make_unique<Rendering::GPUScene>(m_Device);
+    ++m_GPUSceneGeneration;
 
     // GPU mesh registry: owns deduplicated GPU buffers for model submeshes.
     m_MeshGPURegistry.Initialize(m_Device);
@@ -516,6 +518,11 @@ void RenderServices::CreateFallbackBuffers()
                          sizeof(lightIndex0), "RenderServices.Fallback.LightIndexBuffer", &lightIndex0);
         registerFallback("LightBuffer", Rendering::BufferUsage::Storage,
                          sizeof(lightBuffer), "RenderServices.Fallback.LightBuffer", lightBuffer.data());
+        // A zero profile count keeps GE_HasLightProfile false. WebGPU's minimum
+        // binding size rounds the uvec4 header and the first sample up to 32 bytes.
+        const std::array<float, 8> lightProfilesFallback{};
+        registerFallback("LightProfiles", Rendering::BufferUsage::Storage,
+                         sizeof(lightProfilesFallback), "RenderServices.Fallback.LightProfiles", lightProfilesFallback.data());
         registerFallback("ClusterParams", Rendering::BufferUsage::Uniform,
                          sizeof(clusterParams), "RenderServices.Fallback.ClusterParams", clusterParams.data());
         const Mathematics::Vector4 emptyCapture{};
@@ -619,6 +626,17 @@ void RenderServices::CreateFallbackBuffers()
                              &waterRippleFallback);
             m_FallbackBuffers[HashStringId("WaterRipplePoolUBO")] =
                 m_FallbackBuffers[HashStringId("WaterRipplePool")];
+        }
+
+        // A material compiled with GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED always has a descriptor for
+        // the page table. Without a resident volume the header is invalid and sampling returns
+        // no color, so the conventional material remains unchanged.
+        {
+            std::array<uint32_t, 256> invalidTable{};
+            invalidTable.fill(kRuntimeVirtualTextureInvalidLayer);
+            registerFallback("RuntimeVirtualTextureTableBuffer", Rendering::BufferUsage::Storage,
+                             sizeof(invalidTable), "RenderServices.Fallback.RuntimeVirtualTextureTable",
+                             invalidTable.data());
         }
 
         // MaterialParamsSSBO fallback: persistent zero-filled buffer so binding 13

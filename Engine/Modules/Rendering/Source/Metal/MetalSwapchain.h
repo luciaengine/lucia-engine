@@ -4,6 +4,7 @@
 
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
+#include <dispatch/dispatch.h>
 
 namespace GameEngine
 {
@@ -38,7 +39,8 @@ class MetalSwapchain
 
     // Acquires the next drawable and repoints the current slot's texture.
     bool Acquire(MetalDevice& device, uint32_t& outImageIndex);
-    bool HasCurrentDrawable() const { return m_CurrentDrawable != nullptr; }
+    bool HasCurrentDrawable() const { return m_CurrentDrawable != nullptr || m_CopyPending; }
+    bool UsesPresentCopy() const { return m_PresentWorker != nullptr; }
 
     // Presents the current drawable on `commandBuffer` and drops the reference.
     bool Present(MTL::CommandBuffer* commandBuffer);
@@ -57,6 +59,11 @@ class MetalSwapchain
     TextureFormat GetFormat() const { return m_Format; }
 
   private:
+    friend class MetalDevice;
+    NS::SharedPtr<MTL::CommandQueue> m_PresentQueue;
+    NS::SharedPtr<MTL::Event> m_PresentEvent;
+    uint64_t m_PresentValue = 0;
+
     // Resizes the drawable to match the layer bounds when they drift (display
     // move / HDR settle). Drains in-flight GPU work first so command buffers
     // referencing the old-size drawable textures can't fault when the slots
@@ -65,6 +72,10 @@ class MetalSwapchain
 
     CA::MetalLayer* m_Layer = nullptr;          // owned (+1)
     CA::MetalDrawable* m_CurrentDrawable = nullptr; // owned (+1) until present
+    dispatch_queue_t m_PresentWorker = nullptr;
+    bool m_CopyPending = false;
+    bool m_DisplaySync = true;
+    TextureHandle m_PresentTextures[kImageCount]{};
     void* m_GlfwWindow = nullptr;
     TextureHandle m_SlotTextures[kImageCount]{};
     uint32_t m_CurrentSlot = 0;

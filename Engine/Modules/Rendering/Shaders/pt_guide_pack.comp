@@ -67,10 +67,13 @@ void main()
             depthNdc = clamp(clipCur.z / clipCur.w, 0.0, 1.0);
     }
 
-    vec2 motionPx = vec2(0.0);
-    if (uDims.z != 0u)
+    // Unwritten motion texels hold (100, 100, 0, 0). As in ComputePrevUv,
+    // reproject the traced surface unless a mover supplied a valid vector.
+    vec4 motion = uDims.z != 0u ? textureLod(uMotionVectors, uv, 0.0) : vec4(0.0);
+    vec2 motionPx = -dimsF;
+    if (motion.a > 0.5 && all(lessThan(abs(motion.xy), vec2(1.0))))
     {
-        motionPx = -texture(uMotionVectors, uv).xy * dimsF;
+        motionPx = -motion.xy * dimsF;
     }
     else
     {
@@ -79,7 +82,7 @@ void main()
         {
             vec2 prevNdc = prevClip.xy / prevClip.w;
             vec2 prevUv = vec2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
-            motionPx = (prevUv - uv) * dimsF;
+            motionPx = clamp(prevUv - uv, vec2(-1.0), vec2(1.0)) * dimsF;
         }
     }
 

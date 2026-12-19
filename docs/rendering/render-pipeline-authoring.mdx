@@ -953,6 +953,12 @@ If you implement this, the recommended order is:
 
 Each layer is testable in isolation. You do not need to commit to the whole stack to start.
 
+## Browser forward pipeline
+
+The shipped `Web.rendergraph` sends the world color through Screen Space Reflections. Atmospheric Cloud Layer reads its pre-exposed `HDRSSSR` output directly. Desktop Forward Plus runs additional color stages between reflections and clouds and hands off `HDRSubsurface`. The shipped Web pipeline omits those stages. WebGPU exposes no ray queries in this engine, and the Web shader cook does not include the screen-space subsurface blur package.
+
+The cloud layer and downstream post effects share the desktop resource chain after that handoff. Web inserts Depth Pixelation before Final Copy. The browser smoke project uses the same graph as Web Library.
+
 ## Switching pipelines at runtime
 
 The editor switches pipelines without a restart:

@@ -139,6 +139,8 @@ const char* ModeName(Mode mode)
         case Mode::Neutral: return "Neutral";
         case Mode::Filmic: return "Filmic";
         case Mode::Photographic: return "Photographic";
+        case Mode::GT7: return "GT7";
+        case Mode::ACES1: return "ACES 1";
         case Mode::NoLook: return "NoLook";
     }
     return "?";

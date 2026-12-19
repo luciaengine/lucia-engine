@@ -3,12 +3,15 @@
 #include "NativeWebGLRenderer.h"
 #include "QuickJsRuntime.h"
 #include "ThreeJsSceneMirror.h"
+#include "Types/FunctionRef.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -26,6 +29,9 @@ Rendering::TextureFormat MapThreeTextureType(int32_t threeType)
         return Rendering::TextureFormat::R16G16B16A16_FLOAT;
     return Rendering::TextureFormat::RGBA8_UNORM;
 }
+
+// Numeric fields in one row written by writeMirrorNode in the JS renderer shim.
+constexpr int kMirrorRowWidth = 76;
 
 bool ExtractRawBytes(JSContext* ctx, JSValueConst val, const uint8_t*& outPtr, size_t& outByteLen, JSValue& outOwnedBuf)
 {
@@ -70,6 +76,23 @@ bool ExtractRawBytes(JSContext* ctx, JSValueConst val, const uint8_t*& outPtr, s
         return true;
     }
     return false;
+}
+
+void ReadFloat32View(JSContext* context, JSValueConst view, FunctionRef<void(std::span<const uint8_t>)> read)
+{
+    const uint8_t* bytes = nullptr;
+    size_t length = 0;
+    JSValue buffer = JS_UNDEFINED;
+    if (JS_GetTypedArrayTypeCtx(context, view) == JS_TYPED_ARRAY_FLOAT32 &&
+        ExtractRawBytes(context, view, bytes, length, buffer))
+    {
+        read(std::span(bytes, length));
+    }
+    else
+    {
+        read({});
+    }
+    JS_FreeValue(context, buffer);
 }
 
 std::string GetStringProp(JSContext* ctx, JSValueConst obj, const char* name)
@@ -395,8 +418,82 @@ const char* kWebGLShimScript = R"JS(
         return true;
     }
 
+    const mirrorRowWidth = global.__luciaMirrorRowWidth;
+    let mirrorRows = new Float64Array(0);
+
+    // Keep this field order in sync with JsSyncSceneMirror. IDs keep their full
+    // integer precision, and ECS values narrow to float when Lucia reads them.
+    function writeMirrorNode(rows, offset, rec) {
+        rows[offset++] = rec.id | 0;
+        rows[offset++] = rec.parentId | 0;
+        rows[offset++] = rec.order | 0;
+        rows[offset++] = rec.outlineGeoId | 0;
+        rows[offset++] = Boolean(rec.visible);
+        rows[offset++] = Boolean(rec.poseBound);
+        rows[offset++] = rec.isInstancedMesh ? 2 : Number(rec.isDrawable);
+        for (let i = 0; i < 16; ++i) {
+            rows[offset++] = i < rec.localMatrix.length ? rec.localMatrix[i] : _identityMat4[i];
+        }
+        for (let i = 0; i < 16; ++i) {
+            rows[offset++] = i < rec.worldMatrix.length ? rec.worldMatrix[i] : _identityMat4[i];
+        }
+
+        const hasBounds = Boolean(rec.boundsMin?.length >= 3 && rec.boundsMax?.length >= 3);
+        rows[offset++] = hasBounds;
+        if (hasBounds) {
+            for (let i = 0; i < 3; ++i) rows[offset++] = rec.boundsMin[i];
+            for (let i = 0; i < 3; ++i) rows[offset++] = rec.boundsMax[i];
+        } else {
+            offset += 6;
+        }
+
+        rows[offset++] = Boolean(rec.isCamera);
+        if (rec.isCamera) {
+            rows[offset++] = Boolean(rec.perspective);
+            rows[offset++] = rec.fovY;
+            rows[offset++] = rec.near;
+            rows[offset++] = rec.far;
+            rows[offset++] = rec.orthoSize;
+        } else {
+            offset += 5;
+        }
+
+        rows[offset++] = Boolean(rec.hasMaterial);
+        if (rec.hasMaterial) {
+            rows[offset++] = Boolean(rec.supportsSharedScene);
+            rows[offset++] = Boolean(rec.meshCastsShadows);
+            rows[offset++] = Boolean(rec.meshReceivesShadows);
+            for (let i = 0; i < 4; ++i) rows[offset++] = rec.baseColor[i];
+            rows[offset++] = rec.roughness;
+            rows[offset++] = rec.metallic;
+            for (let i = 0; i < 3; ++i) rows[offset++] = rec.emissive[i];
+            rows[offset++] = rec.emissiveIntensity;
+            rows[offset++] = Boolean(rec.doubleSided);
+        } else {
+            offset += 14;
+        }
+
+        rows[offset++] = rec.lightKind || 0;
+        if (rec.lightKind) {
+            for (let i = 0; i < 3; ++i) rows[offset++] = rec.lightColor[i];
+            rows[offset++] = rec.lightIntensity;
+            rows[offset++] = rec.lightRange;
+            rows[offset++] = rec.lightInnerAngle;
+            rows[offset++] = rec.lightOuterAngle;
+            rows[offset++] = Boolean(rec.lightCastShadow);
+        }
+    }
+
     function _syncSceneMirrorGraph(scene, camera) {
-        const mirrorNodes = [];
+        // A nested sync (for example, from a user getter) can use its own
+        // buffer. Only return a buffer to the cache after the native call.
+        let rows = mirrorRows;
+        mirrorRows = null;
+        rows = rows || new Float64Array(0);
+        const names = [];
+        const instances = [];
+        let instanceColors;
+        const geometryGeneration = __luciaMirrorGeometryGeneration();
         let seenCamera = false;
         let poseIndexReady = false;
         const readPose = (id) => {
@@ -413,10 +510,11 @@ const char* kWebGLShimScript = R"JS(
             const poseBound = authoredPoseBindings.has(node);
 
             let bMin = null, bMax = null;
-            if (node.isMesh && !node.isInstancedMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
+            if (node.isMesh && node.geometry && node.geometry.attributes && node.geometry.attributes.position) {
                 const g = node.geometry;
-                if (!g.__luciaBoundsChecked) {
-                    g.__luciaBoundsChecked = true;
+                if (g.__luciaGeometryGeneration !== geometryGeneration) {
+                    g.__luciaGeometryGeneration = geometryGeneration;
+                    g.__luciaOutlineGeoId = 0;
                     try {
                         if (!g.boundingBox) g.computeBoundingBox();
                         const bb = g.boundingBox;
@@ -476,13 +574,14 @@ const char* kWebGLShimScript = R"JS(
                 visible: rootVisible && node.visible !== false,
                 poseBound,
                 isDrawable: Boolean(node.isMesh || node.isLine || node.isPoints || node.isSprite),
+                isInstancedMesh: Boolean(node.isInstancedMesh),
                 outlineGeoId: (node.geometry && node.geometry.__luciaOutlineGeoId) || 0,
             };
             if (bMin && bMax) {
                 rec.boundsMin = bMin;
                 rec.boundsMax = bMax;
             }
-            if (node.isMesh && !node.isInstancedMesh && node.material) {
+            if (node.isMesh && node.material) {
                 const mat = Array.isArray(node.material) ? node.material[0] : node.material;
                 if (mat && typeof mat === 'object') {
                     rec.hasMaterial = true;
@@ -490,6 +589,9 @@ const char* kWebGLShimScript = R"JS(
                     rec.supportsSharedScene = !Array.isArray(node.material) && mat.isMeshStandardMaterial &&
                         !mat.isMeshPhysicalMaterial && !node.isSkinnedMesh &&
                         !(node.morphTargetInfluences && node.morphTargetInfluences.length) &&
+                        (!node.isInstancedMesh || (!node.morphTexture && (!node.instanceColor ||
+                            (node.instanceColor.array instanceof Float32Array && node.instanceColor.itemSize === 3 &&
+                             node.instanceColor.meshPerAttribute === 1 && !node.instanceColor.normalized)))) &&
                         !mat.transparent && !mat.wireframe && !mat.alphaTest && !mat.alphaHash &&
                         mat.visible !== false && mat.colorWrite !== false && mat.blending === 1 &&
                         !mat.vertexColors && !mat.flatShading && !hasCustomMaterialHook(mat, 'onBeforeCompile') &&
@@ -543,7 +645,22 @@ const char* kWebGLShimScript = R"JS(
                 rec.far = Number(node.far) || 1000;
                 rec.orthoSize = node.isOrthographicCamera ? Math.abs((node.top || 5) - (node.bottom || -5)) : 10;
             }
-            mirrorNodes.push(rec);
+            const offset = names.length * mirrorRowWidth;
+            if (offset + mirrorRowWidth > rows.length) {
+                const grown = new Float64Array(Math.max(mirrorRowWidth * 64, rows.length * 2));
+                grown.set(rows);
+                rows = grown;
+            }
+            writeMirrorNode(rows, offset, rec);
+            if (rec.isInstancedMesh && rec.supportsSharedScene && node.instanceMatrix?.array instanceof Float32Array) {
+                const count = Math.max(0, Math.trunc(node.count));
+                instances[names.length] = node.instanceMatrix.array.subarray(0, count * 16);
+                if (node.instanceColor) {
+                    instanceColors ??= [];
+                    instanceColors[names.length] = node.instanceColor.array.subarray(0, count * 3);
+                }
+            }
+            names.push(rec.name);
 
             if (node.children) {
                 for (let i = 0; i < node.children.length; ++i) {
@@ -551,15 +668,19 @@ const char* kWebGLShimScript = R"JS(
                 }
             }
         };
-        if (scene.children) {
-            for (let i = 0; i < scene.children.length; ++i) {
-                pushNode(scene.children[i], 0, i, scene.visible !== false);
+        try {
+            if (scene.children) {
+                for (let i = 0; i < scene.children.length; ++i) {
+                    pushNode(scene.children[i], 0, i, scene.visible !== false);
+                }
             }
+            if (camera && !seenCamera) {
+                pushNode(camera, 0, scene.children ? scene.children.length : 0);
+            }
+            __luciaSyncSceneMirror(rows.buffer, names, instances, instanceColors);
+        } finally {
+            if (!mirrorRows || rows.length > mirrorRows.length) mirrorRows = rows;
         }
-        if (camera && !seenCamera) {
-            pushNode(camera, 0, scene.children ? scene.children.length : 0);
-        }
-        __luciaSyncSceneMirror(mirrorNodes);
     }
 
     global.__luciaSyncMirrorFromScene = function(scene, camera) {
@@ -1408,12 +1529,15 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsRegisterMirrorGeometry, "__luciaRegisterMirrorGeometry", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaPullMirrorEdits",
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaMirrorGeometryGeneration",
+                      JS_NewCFunction(m_Context, JsMirrorGeometryGeneration, "__luciaMirrorGeometryGeneration", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaUsesNativePresentation",
                       JS_NewCFunction(m_Context, JsUsesNativePresentation, "__luciaUsesNativePresentation", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaReadAuthoredPose",
                       JS_NewCFunction(m_Context, JsReadAuthoredPose, "__luciaReadAuthoredPose", 2));
+    JS_SetPropertyStr(m_Context, global, "__luciaMirrorRowWidth", JS_NewInt32(m_Context, kMirrorRowWidth));
     JS_SetPropertyStr(m_Context, global, "__luciaSyncSceneMirror",
-                      JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 1));
+                      JS_NewCFunction(m_Context, JsSyncSceneMirror, "__luciaSyncSceneMirror", 4));
     JS_SetPropertyStr(m_Context, global, "__luciaReportAppCamera",
                       JS_NewCFunction(m_Context, JsReportAppCamera, "__luciaReportAppCamera", 5));
     JS_SetPropertyStr(m_Context, global, "__luciaFillEditCamera",
@@ -1472,41 +1596,6 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     m_AtomFloats = JS_NewAtom(m_Context, "floats");
     m_AtomIsBool = JS_NewAtom(m_Context, "isBool");
     m_AtomLength = JS_NewAtom(m_Context, "length");
-    m_AtomId = JS_NewAtom(m_Context, "id");
-    m_AtomParentId = JS_NewAtom(m_Context, "parentId");
-    m_AtomOrder = JS_NewAtom(m_Context, "order");
-    m_AtomName = JS_NewAtom(m_Context, "name");
-    m_AtomLocalMatrix = JS_NewAtom(m_Context, "localMatrix");
-    m_AtomWorldMatrix = JS_NewAtom(m_Context, "worldMatrix");
-    m_AtomVisible = JS_NewAtom(m_Context, "visible");
-    m_AtomPoseBound = JS_NewAtom(m_Context, "poseBound");
-    m_AtomBoundsMin = JS_NewAtom(m_Context, "boundsMin");
-    m_AtomBoundsMax = JS_NewAtom(m_Context, "boundsMax");
-    m_AtomIsCamera = JS_NewAtom(m_Context, "isCamera");
-    m_AtomFovY = JS_NewAtom(m_Context, "fovY");
-    m_AtomNear = JS_NewAtom(m_Context, "near");
-    m_AtomFar = JS_NewAtom(m_Context, "far");
-    m_AtomOrthoSize = JS_NewAtom(m_Context, "orthoSize");
-    m_AtomPerspective = JS_NewAtom(m_Context, "perspective");
-    m_AtomOutlineGeoId = JS_NewAtom(m_Context, "outlineGeoId");
-    m_AtomHasMaterial = JS_NewAtom(m_Context, "hasMaterial");
-    m_AtomSupportsSharedScene = JS_NewAtom(m_Context, "supportsSharedScene");
-    m_AtomIsDrawable = JS_NewAtom(m_Context, "isDrawable");
-    m_AtomMeshCastsShadows = JS_NewAtom(m_Context, "meshCastsShadows");
-    m_AtomMeshReceivesShadows = JS_NewAtom(m_Context, "meshReceivesShadows");
-    m_AtomBaseColor = JS_NewAtom(m_Context, "baseColor");
-    m_AtomRoughness = JS_NewAtom(m_Context, "roughness");
-    m_AtomMetallic = JS_NewAtom(m_Context, "metallic");
-    m_AtomEmissive = JS_NewAtom(m_Context, "emissive");
-    m_AtomEmissiveIntensity = JS_NewAtom(m_Context, "emissiveIntensity");
-    m_AtomDoubleSided = JS_NewAtom(m_Context, "doubleSided");
-    m_AtomLightKind = JS_NewAtom(m_Context, "lightKind");
-    m_AtomLightColor = JS_NewAtom(m_Context, "lightColor");
-    m_AtomLightIntensity = JS_NewAtom(m_Context, "lightIntensity");
-    m_AtomLightRange = JS_NewAtom(m_Context, "lightRange");
-    m_AtomLightInnerAngle = JS_NewAtom(m_Context, "lightInnerAngle");
-    m_AtomLightOuterAngle = JS_NewAtom(m_Context, "lightOuterAngle");
-    m_AtomLightCastShadow = JS_NewAtom(m_Context, "lightCastShadow");
     m_AtomsInitialized = true;
 
     return runtime.EvaluateScript(kWebGLShimScript, "<webgl-renderer-shim>", outError);
@@ -1550,15 +1639,7 @@ void NativeWebGLBridge::Shutdown()
             m_AtomB,               m_AtomElements,      m_AtomIsVector2,    m_AtomIsVector3,
             m_AtomIsVector4,       m_AtomIsQuaternion,  m_AtomIsColor,      m_AtomIsMatrix3,
             m_AtomIsMatrix4,       m_AtomLuciaGlTexId,  m_AtomTexId,        m_AtomFloats,
-            m_AtomIsBool,          m_AtomLength,        m_AtomId,           m_AtomParentId,
-            m_AtomOrder,           m_AtomName,          m_AtomLocalMatrix,  m_AtomWorldMatrix,
-            m_AtomPoseBound,      m_AtomVisible,         m_AtomBoundsMin,     m_AtomBoundsMax,    m_AtomIsCamera,
-            m_AtomFovY,            m_AtomNear,          m_AtomFar,          m_AtomOrthoSize,
-            m_AtomPerspective,     m_AtomOutlineGeoId,  m_AtomHasMaterial,   m_AtomBaseColor,
-            m_AtomRoughness,       m_AtomMetallic,      m_AtomEmissive,      m_AtomEmissiveIntensity,
-            m_AtomSupportsSharedScene, m_AtomIsDrawable, m_AtomMeshCastsShadows, m_AtomMeshReceivesShadows,
-            m_AtomDoubleSided,     m_AtomLightKind,     m_AtomLightColor,    m_AtomLightIntensity,
-            m_AtomLightRange,      m_AtomLightInnerAngle, m_AtomLightOuterAngle, m_AtomLightCastShadow,
+            m_AtomIsBool,          m_AtomLength,
         };
         for (JSAtom a : atoms)
             JS_FreeAtom(m_Context, a);
@@ -2195,6 +2276,15 @@ JSValue NativeWebGLBridge::JsPullMirrorEdits(JSContext* ctx, JSValueConst /*this
     return JS_NewString(ctx, dumped.c_str());
 }
 
+JSValue NativeWebGLBridge::JsMirrorGeometryGeneration(JSContext* ctx, JSValueConst, int, JSValueConst*)
+{
+    NativeWebGLBridge* self = FromContext(ctx);
+    if (!self || !self->m_SceneMirror)
+        return JS_UNDEFINED;
+    self->m_SceneMirror->RefreshRenderer();
+    return JS_NewFloat64(ctx, static_cast<double>(self->m_SceneMirror->GeometryGeneration()));
+}
+
 JSValue NativeWebGLBridge::JsUsesNativePresentation(JSContext* ctx, JSValueConst, int, JSValueConst*)
 {
     const NativeWebGLBridge* self = FromContext(ctx);
@@ -2223,119 +2313,166 @@ JSValue NativeWebGLBridge::JsReadAuthoredPose(JSContext* ctx, JSValueConst, int 
 JSValue NativeWebGLBridge::JsSyncSceneMirror(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
 {
     NativeWebGLBridge* self = FromContext(ctx);
-    if (!self || !self->m_SceneMirror || argc < 1 || !JS_IsArrayCtx(ctx, argv[0]))
+    if (!self || !self->m_SceneMirror || argc < 2 || !JS_IsArrayCtx(ctx, argv[1]))
         return JS_UNDEFINED;
 
-    JSValueConst arr = argv[0];
-    JSValue lv = JS_GetProperty(ctx, arr, self->m_AtomLength);
-    uint32_t len = 0;
-    JS_ToUint32(ctx, &len, lv);
-    JS_FreeValue(ctx, lv);
+    JSValueConst names = argv[1];
+    JSValue length = JS_GetProperty(ctx, names, self->m_AtomLength);
+    uint32_t count = 0;
+    JS_ToUint32(ctx, &count, length);
+    JS_FreeValue(ctx, length);
 
-    std::vector<MirrorNodeDesc> descs;
-    descs.reserve(len);
-    for (uint32_t i = 0; i < len; ++i)
+    constexpr size_t rowBytes = sizeof(double) * kMirrorRowWidth;
+    size_t byteLength = 0;
+    const uint8_t* bytes = JS_GetArrayBuffer(ctx, &byteLength, argv[0]);
+    if (count > 0 && (!bytes || count > byteLength / rowBytes))
+        return JS_UNDEFINED;
+
+    const auto readOrder = [](double value) -> int32_t {
+        return value >= INT32_MIN && value <= INT32_MAX ? static_cast<int32_t>(value) : 0;
+    };
+    const auto readId = [&readOrder](double value) -> uint32_t {
+        return static_cast<uint32_t>(std::max(0, readOrder(value)));
+    };
+
+    // JavaScriptCore exposes a temporary pointer. Finish reading the buffer
+    // before calling back into the runtime to convert the names.
+    std::vector<MirrorNodeDesc> descs(count);
+    for (uint32_t i = 0; i < count; ++i)
     {
-        JSValue obj = JS_GetPropertyUint32(ctx, arr, i);
-        if (!JS_IsObject(obj))
+        std::array<double, kMirrorRowWidth> row;
+        std::memcpy(row.data(), bytes + static_cast<size_t>(i) * rowBytes, rowBytes);
+        const double* field = row.data();
+        MirrorNodeDesc& desc = descs[i];
+        desc.MirrorId = readId(*field++);
+        desc.ParentMirrorId = readId(*field++);
+        desc.SiblingOrder = readOrder(*field++);
+        desc.OutlineGeoId = readId(*field++);
+        desc.Visible = *field++ != 0;
+        desc.PoseBound = *field++ != 0;
+        const double drawable = *field++;
+        desc.IsDrawable = drawable != 0;
+        desc.IsInstancedMesh = drawable == 2;
+        desc.InstanceArrayIndex = i;
+        for (float& value : desc.LocalMatrix)
+            value = static_cast<float>(*field++);
+        for (float& value : desc.WorldMatrix)
+            value = static_cast<float>(*field++);
+
+        desc.HasBounds = *field++ != 0;
+        if (desc.HasBounds)
         {
-            JS_FreeValue(ctx, obj);
-            continue;
+            for (float& value : desc.BoundsMin)
+                value = static_cast<float>(*field++);
+            for (float& value : desc.BoundsMax)
+                value = static_cast<float>(*field++);
+        }
+        else
+        {
+            field += 6;
         }
 
-        MirrorNodeDesc desc{};
-        desc.MirrorId = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, obj, self->m_AtomId, 0)));
-        desc.ParentMirrorId = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, obj, self->m_AtomParentId, 0)));
-        desc.SiblingOrder = GetIntAtom(ctx, obj, self->m_AtomOrder, 0);
-        desc.Visible = GetBoolAtom(ctx, obj, self->m_AtomVisible, true);
-        desc.PoseBound = GetBoolAtom(ctx, obj, self->m_AtomPoseBound, false);
-
-        JSValue nameVal = JS_GetProperty(ctx, obj, self->m_AtomName);
-        if (const char* nameStr = JS_ToCString(ctx, nameVal))
-        {
-            desc.Name = nameStr;
-            JS_FreeCString(ctx, nameStr);
-        }
-        JS_FreeValue(ctx, nameVal);
-
-        JSValue lmVal = JS_GetProperty(ctx, obj, self->m_AtomLocalMatrix);
-        ReadFloatArrayFast(ctx, lmVal, self->m_AtomLength, desc.LocalMatrix, 16);
-        JS_FreeValue(ctx, lmVal);
-
-        JSValue wmVal = JS_GetProperty(ctx, obj, self->m_AtomWorldMatrix);
-        ReadFloatArrayFast(ctx, wmVal, self->m_AtomLength, desc.WorldMatrix, 16);
-        JS_FreeValue(ctx, wmVal);
-
-        JSValue bMin = JS_GetProperty(ctx, obj, self->m_AtomBoundsMin);
-        JSValue bMax = JS_GetProperty(ctx, obj, self->m_AtomBoundsMax);
-        if (JS_IsObject(bMin) && JS_IsObject(bMax))
-        {
-            if (ReadFloatArrayFast(ctx, bMin, self->m_AtomLength, desc.BoundsMin, 3) == 3u &&
-                ReadFloatArrayFast(ctx, bMax, self->m_AtomLength, desc.BoundsMax, 3) == 3u)
-            {
-                desc.HasBounds = true;
-            }
-        }
-        JS_FreeValue(ctx, bMin);
-        JS_FreeValue(ctx, bMax);
-
-        desc.IsCamera = GetBoolAtom(ctx, obj, self->m_AtomIsCamera, false);
+        desc.IsCamera = *field++ != 0;
         if (desc.IsCamera)
         {
-            desc.CameraPerspective = GetBoolAtom(ctx, obj, self->m_AtomPerspective, true);
-            desc.CameraFovY = GetFloatAtom(ctx, obj, self->m_AtomFovY);
-            desc.CameraNear = GetFloatAtom(ctx, obj, self->m_AtomNear);
-            desc.CameraFar = GetFloatAtom(ctx, obj, self->m_AtomFar);
-            desc.CameraOrthoSize = GetFloatAtom(ctx, obj, self->m_AtomOrthoSize);
+            desc.CameraPerspective = *field++ != 0;
+            desc.CameraFovY = static_cast<float>(*field++);
+            desc.CameraNear = static_cast<float>(*field++);
+            desc.CameraFar = static_cast<float>(*field++);
+            desc.CameraOrthoSize = static_cast<float>(*field++);
+        }
+        else
+        {
+            field += 5;
         }
 
-        desc.OutlineGeoId = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, obj, self->m_AtomOutlineGeoId, 0)));
-
-        desc.HasMaterial = GetBoolAtom(ctx, obj, self->m_AtomHasMaterial, false);
-        desc.SupportsSharedScene = GetBoolAtom(ctx, obj, self->m_AtomSupportsSharedScene, false);
-        desc.IsDrawable = GetBoolAtom(ctx, obj, self->m_AtomIsDrawable, false);
-        desc.MeshCastsShadows = GetBoolAtom(ctx, obj, self->m_AtomMeshCastsShadows, false);
-        desc.MeshReceivesShadows = GetBoolAtom(ctx, obj, self->m_AtomMeshReceivesShadows, false);
+        desc.HasMaterial = *field++ != 0;
         if (desc.HasMaterial)
         {
-            JSValue bcVal = JS_GetProperty(ctx, obj, self->m_AtomBaseColor);
-            if (JS_IsObject(bcVal))
-                ReadFloatArrayFast(ctx, bcVal, self->m_AtomLength, desc.BaseColor, 4);
-            JS_FreeValue(ctx, bcVal);
-
-            desc.Roughness = GetFloatAtom(ctx, obj, self->m_AtomRoughness, 0.5f);
-            desc.Metallic = GetFloatAtom(ctx, obj, self->m_AtomMetallic, 0.0f);
-
-            JSValue emVal = JS_GetProperty(ctx, obj, self->m_AtomEmissive);
-            if (JS_IsObject(emVal))
-                ReadFloatArrayFast(ctx, emVal, self->m_AtomLength, desc.Emissive, 3);
-            JS_FreeValue(ctx, emVal);
-
-            desc.EmissiveIntensity = GetFloatAtom(ctx, obj, self->m_AtomEmissiveIntensity, 1.0f);
-            desc.DoubleSided = GetBoolAtom(ctx, obj, self->m_AtomDoubleSided, false);
+            desc.SupportsSharedScene = *field++ != 0;
+            desc.MeshCastsShadows = *field++ != 0;
+            desc.MeshReceivesShadows = *field++ != 0;
+            for (float& value : desc.BaseColor)
+                value = static_cast<float>(*field++);
+            desc.Roughness = static_cast<float>(*field++);
+            desc.Metallic = static_cast<float>(*field++);
+            for (float& value : desc.Emissive)
+                value = static_cast<float>(*field++);
+            desc.EmissiveIntensity = static_cast<float>(*field++);
+            desc.DoubleSided = *field++ != 0;
         }
-
-        const int32_t rawLightKind = GetIntAtom(ctx, obj, self->m_AtomLightKind, 0);
-        if (rawLightKind > 0 && rawLightKind <= 4)
+        else
         {
-            desc.LightKind = static_cast<uint8_t>(rawLightKind);
-            JSValue lcVal = JS_GetProperty(ctx, obj, self->m_AtomLightColor);
-            if (JS_IsObject(lcVal))
-                ReadFloatArrayFast(ctx, lcVal, self->m_AtomLength, desc.LightColor, 3);
-            JS_FreeValue(ctx, lcVal);
-            desc.LightIntensity = GetFloatAtom(ctx, obj, self->m_AtomLightIntensity, 1.0f);
-            desc.LightRange = GetFloatAtom(ctx, obj, self->m_AtomLightRange, 50.0f);
-            desc.LightInnerAngle = GetFloatAtom(ctx, obj, self->m_AtomLightInnerAngle, 0.0f);
-            desc.LightOuterAngle = GetFloatAtom(ctx, obj, self->m_AtomLightOuterAngle, 0.785398f);
-            desc.LightCastShadow = GetBoolAtom(ctx, obj, self->m_AtomLightCastShadow, false);
+            field += 14;
         }
 
-        JS_FreeValue(ctx, obj);
-        if (desc.MirrorId > 0)
-            descs.push_back(std::move(desc));
+        const double lightKind = *field++;
+        if (lightKind >= 1 && lightKind <= 4)
+        {
+            desc.LightKind = static_cast<uint8_t>(lightKind);
+            for (float& value : desc.LightColor)
+                value = static_cast<float>(*field++);
+            desc.LightIntensity = static_cast<float>(*field++);
+            desc.LightRange = static_cast<float>(*field++);
+            desc.LightInnerAngle = static_cast<float>(*field++);
+            desc.LightOuterAngle = static_cast<float>(*field++);
+            desc.LightCastShadow = *field++ != 0;
+        }
     }
 
-    self->m_SceneMirror->SyncFromScene(descs);
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        if (descs[i].MirrorId == 0)
+            continue;
+        JSValue name = JS_GetPropertyUint32(ctx, names, i);
+        if (const char* text = JS_ToCString(ctx, name))
+        {
+            descs[i].Name = text;
+            JS_FreeCString(ctx, text);
+        }
+        JS_FreeValue(ctx, name);
+    }
+    struct InstanceViews
+    {
+        JSValue Matrices = JS_UNDEFINED;
+        JSValue Colors = JS_UNDEFINED;
+    };
+    std::vector<InstanceViews> instanceViews;
+    if (argc >= 3 && self->m_SceneMirror->IsSharedSceneActive() && JS_IsArrayCtx(ctx, argv[2]))
+    {
+        const bool hasColors = argc >= 4 && JS_IsArrayCtx(ctx, argv[3]);
+        for (MirrorNodeDesc& desc : descs)
+        {
+            if (desc.MirrorId == 0 || !desc.IsInstancedMesh || !desc.SupportsSharedScene || !desc.HasBounds)
+                continue;
+            const uint32_t row = desc.InstanceArrayIndex;
+            InstanceViews views;
+            views.Matrices = JS_GetPropertyUint32(ctx, argv[2], row);
+            if (hasColors)
+                views.Colors = JS_GetPropertyUint32(ctx, argv[3], row);
+            desc.InstanceArrayIndex = static_cast<uint32_t>(instanceViews.size());
+            instanceViews.push_back(views);
+        }
+    }
+
+    // Reading array properties can run a getter. Collect them before the ECS sync holds node references.
+    std::erase_if(descs, [](const MirrorNodeDesc& desc) { return desc.MirrorId == 0; });
+    self->m_SceneMirror->SyncFromScene(descs, [ctx, &instanceViews](uint32_t row,
+                                                               ThreeJsSceneMirror::InstanceBatch& instances,
+                                                               const Mathematics::BoundingBox& bounds) {
+        const InstanceViews views = row < instanceViews.size() ? instanceViews[row] : InstanceViews{};
+        ReadFloat32View(ctx, views.Matrices, [&instances, &bounds](std::span<const uint8_t> bytes) {
+            instances.Update(bytes, bounds);
+        });
+        ReadFloat32View(ctx, views.Colors, [&instances](std::span<const uint8_t> bytes) {
+            instances.UpdateColors(bytes);
+        });
+    });
+    for (const InstanceViews& views : instanceViews)
+    {
+        JS_FreeValue(ctx, views.Matrices);
+        JS_FreeValue(ctx, views.Colors);
+    }
     return JS_UNDEFINED;
 }
 

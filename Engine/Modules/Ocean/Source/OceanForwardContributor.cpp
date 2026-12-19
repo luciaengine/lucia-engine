@@ -37,6 +37,12 @@ bool IsAssetPreviewView(const ::GameEngine::Rendering::ViewDesc* view)
 {
     return view && view->purpose == ::GameEngine::Rendering::ViewPurpose::EditorPreview;
 }
+
+bool DynamicWavesActive(OceanRenderFeature& feature)
+{
+    return feature.IsDynWavesReady() && feature.IsDynWavesEnabled() && !feature.GetDynWaves().IsQuiescent();
+}
+
 } // namespace
 
 OceanForwardContributor::OceanForwardContributor(
@@ -203,6 +209,27 @@ Rendering::GraphicsPipelineId OceanForwardContributor::SurfacePipelineId(Renderi
     return oceanPipelineId;
 }
 
+void OceanForwardContributor::ViewScratch::SetDrawSpecialization(bool localFFT, bool dynamicWaves,
+                                                                 bool waterMaterials)
+{
+    constexpr uint32_t kOceanLocalFFTConstant = 318u;
+    constexpr uint32_t kOceanDynWavesConstant = 319u;
+    constexpr uint32_t kOceanWaterMaterialsConstant = 320u;
+    const std::array<uint32_t, 3> specState{
+        localFFT ? 1u : 0u,
+        dynamicWaves ? 1u : 0u,
+        waterMaterials ? 1u : 0u,
+    };
+    if (DrawSpecState != specState)
+    {
+        DrawSpecialization = {};
+        DrawSpecialization.AddConstant(kOceanLocalFFTConstant, specState[0]);
+        DrawSpecialization.AddConstant(kOceanDynWavesConstant, specState[1]);
+        DrawSpecialization.AddConstant(kOceanWaterMaterialsConstant, specState[2]);
+        DrawSpecState = specState;
+    }
+}
+
 bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, Rendering::MaterialKeyword passKeywords,
                                                      const Rendering::PipelineFormatKey& formats)
 {
@@ -218,7 +245,17 @@ bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, R
         SurfacePipelineId(*device, *material, passKeywords, m_Feature.IsSurfaceUndersideVisible(viewId));
     if (!id.IsValid())
         return false;
-    device->RequestGraphicsPipeline(id, formats);
+    auto warmId = id;
+    if (device->GetCapabilities().prefersForwardShaderSpecialization)
+    {
+        // A paused view has no dispatch stamp yet. Predict the streams available on resume.
+        auto& scratch = ScratchForView(viewId);
+        scratch.SetDrawSpecialization(m_Feature.IsLocalFFTReady(), DynamicWavesActive(m_Feature),
+                                      m_Feature.HasWaterMaterials());
+        warmId = m_ForwardSpecialization.ResolveWarmPipeline(
+            m_RenderServices, m_RenderServices.Views().FindViewDesc(viewId), id, &scratch.DrawSpecialization);
+    }
+    device->RequestGraphicsPipeline(warmId, formats);
     return true;
 }
 
@@ -229,7 +266,10 @@ bool OceanForwardContributor::RequestBoundSurfacePipeline(Rendering::ViewId view
     const ViewScratch* scratch = m_Scratch.Find(viewId);
     if (!device || !scratch || !scratch->SurfacePipeline.IsValid())
         return false;
-    device->RequestGraphicsPipeline(scratch->SurfacePipeline, formats);
+    const auto warmId = m_ForwardSpecialization.ResolveWarmPipeline(
+        m_RenderServices, m_RenderServices.Views().FindViewDesc(viewId), scratch->SurfacePipeline,
+        &scratch->DrawSpecialization);
+    device->RequestGraphicsPipeline(warmId, formats);
     return true;
 }
 
@@ -291,8 +331,7 @@ bool OceanForwardContributor::BuildForwardCommand(
     // Once quiescent, the render node intentionally skips BeginFrame/dispatch;
     // sampling that stale camera-snapped cascade while panning makes the field
     // swim against the FFT surface. Stamped via DynamicWavesAvailable below.
-    const bool dynWavesReady = m_Feature.IsDynWavesReady() && m_Feature.IsDynWavesEnabled() &&
-                               !m_Feature.GetDynWaves().IsQuiescent();
+    const bool dynWavesReady = DynamicWavesActive(m_Feature);
 
     // Wave mask: bound + sampled only when at least one local wave override source
     // was tagged this frame. Otherwise the surface uses default multipliers (1,1).
@@ -860,22 +899,7 @@ bool OceanForwardContributor::BuildForwardCommand(
     outCommand.Bindings = drawBindings;
     if (device->GetCapabilities().prefersForwardShaderSpecialization)
     {
-        constexpr uint32_t kOceanLocalFFTConstant = 318u;
-        constexpr uint32_t kOceanDynWavesConstant = 319u;
-        constexpr uint32_t kOceanWaterMaterialsConstant = 320u;
-        const std::array<uint32_t, 3> specState{
-            localFFTReady ? 1u : 0u,
-            dynWavesReady ? 1u : 0u,
-            materialBytes > 16u ? 1u : 0u,
-        };
-        if (scratch.DrawSpecState != specState)
-        {
-            scratch.DrawSpecialization = {};
-            scratch.DrawSpecialization.AddConstant(kOceanLocalFFTConstant, specState[0]);
-            scratch.DrawSpecialization.AddConstant(kOceanDynWavesConstant, specState[1]);
-            scratch.DrawSpecialization.AddConstant(kOceanWaterMaterialsConstant, specState[2]);
-            scratch.DrawSpecState = specState;
-        }
+        scratch.SetDrawSpecialization(localFFTReady, dynWavesReady, materialBytes > 16u);
         outCommand.Specialization = &scratch.DrawSpecialization;
     }
     if (outSampledCascades)

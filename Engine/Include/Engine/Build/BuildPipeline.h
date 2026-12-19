@@ -262,11 +262,6 @@ private:
                                                      const BuildSettings& s) const;
     bool CookMaterialVariants(const std::filesystem::path& contentRoot, const BuildSettings& s,
                               const AssetManifest& manifest, const ShipRules& shipRules);
-    // Writes the (material, vertex layout) pairs the shipped meshes of `manifest` draw beyond the cook's fixed layouts,
-    // each material named as the cook of `inputs` names it, plus the union for each material `shipRules` ships always.
-    // The file it wrote; empty, and an old file removed, with no pair; empty with a warning when the write fails.
-    std::filesystem::path WriteExportMeshLayouts(const BuildSettings& s, const AssetManifest& manifest,
-                                                 const ShipRules& shipRules, const DesktopMaterialCookInputs& inputs);
     // Writes the world passes that the graph and the staged scenes and prefabs of `manifest` reach, for the
     // material cook. The file, or empty with a warning when the graph cannot be read.
     std::filesystem::path WriteExportWorldPassReach(const BuildSettings& s, const AssetManifest& manifest);

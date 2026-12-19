@@ -1239,6 +1239,14 @@ const MeshGPUBucket* MeshGPURegistry::GetBucket(MeshGPUBucketKey key, MeshGPUSto
     return (it == m_Buckets.end()) ? nullptr : &it->second;
 }
 
+uint64_t MeshGPURegistry::GetEntryUV1Address(const MeshGPUEntry& entry, const MeshGPUEntryBindings& bindings) const
+{
+    if (!bindings.uv1VB.IsValid())
+        return 0;
+    const auto address = m_Device->GetBufferDeviceAddress(bindings.uv1VB);
+    return address != 0 ? address + entry.uv1SubAlloc.Offset : 0;
+}
+
 uint32_t MeshGPURegistry::GetEntryCoreStrideBytes(const MeshGPUEntry& entry) const
 {
     const MeshGPUBucket* bucket = GetBucket(entry.bucketKey, entry.StorageDomain, entry.HasMeshlets);

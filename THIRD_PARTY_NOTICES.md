@@ -210,6 +210,19 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## RayEngine
+
+The HDR benchmark and offline network runner in `Tools/Benchmarks/Rendering/path-tracing/` and the path tracer's
+water segment, reflected fog and sky reprojection math adapt ideas and formulas from
+[RayEngine](https://github.com/juggrnaute/rayengine/tree/7476e3333721c4bb4e0851bd291fdf3c0060ca99)
+(Copyright 2026 Tyler Ray and RayEngine contributors). The Lucia versions use render graph
+readbacks, NumPy inference and GLSL. See the [Apache License 2.0](Licenses/RayEngine/LICENSE.txt)
+and [upstream notice](Licenses/RayEngine/NOTICE.txt). The GPU runner adapts RayEngine's convolution and light encoding for Lucia's compute passes.
+The bundled [net8rq model](Engine/Modules/Rendering/Models/net8rq.rdnn) is the
+[unmodified RayDenoiser network](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn),
+trained by RayEngine from [Open Image Denoise weights](https://github.com/RenderKit/oidn-weights)
+(Copyright Intel Corporation, Apache License 2.0).
+
 ## JoltPhysics.js and Jolt Physics
 
 The standalone Three.js physics export can bundle [JoltPhysics.js](https://github.com/jrouwe/JoltPhysics.js) (Copyright 2022–2024 Jorrit Rouwe, MIT) and [Jolt Physics](https://github.com/jrouwe/JoltPhysics) (Copyright 2021 Jorrit Rouwe, MIT). See [JOLT-LICENSE.txt](Tools/Web/StandaloneThree/JOLT-LICENSE.txt) for both notices.
@@ -217,3 +230,8 @@ The standalone Three.js physics export can bundle [JoltPhysics.js](https://githu
 ## Recast Navigation JS, Recast Navigation, and Detour
 
 The standalone Three.js navigation export can bundle [Recast Navigation JS](https://github.com/isaac-mason/recast-navigation-js) (Copyright 2025 Isaac Mason, MIT) and [Recast Navigation and Detour](https://github.com/recastnavigation/recastnavigation) (Copyright 2009 Mikko Mononen, zlib). See [RECAST-LICENSE.txt](Tools/Web/StandaloneThree/RECAST-LICENSE.txt) for both notices.
+
+## OpenColorIO
+
+The ACES 1 and ACES 2 shader transforms derive from [OpenColorIO 2.5.2](https://github.com/AcademySoftwareFoundation/OpenColorIO/tree/v2.5.2).
+The [BSD-3-Clause license](ThirdParty/OpenColorIO/LICENSE.txt) and [transform details](ThirdParty/OpenColorIO/UPSTREAM.md) are bundled with the source.

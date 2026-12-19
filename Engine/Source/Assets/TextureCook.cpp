@@ -81,6 +81,17 @@ constexpr SlotUsage kSlotUsages[] = {
     MakeSlotUsage("aoMap", TextureCookUsage::Mask),
     MakeSlotUsage("roughnessMap", TextureCookUsage::Mask),
     MakeSlotUsage("metallicMap", TextureCookUsage::Mask),
+    MakeSlotUsage("detailAlbedoMap", TextureCookUsage::Color),
+    MakeSlotUsage("detailNormalMap", TextureCookUsage::Normal),
+    MakeSlotUsage("detailRoughnessMap", TextureCookUsage::Mask),
+    MakeSlotUsage("detailCavityMap", TextureCookUsage::Mask),
+    MakeSlotUsage("gltfSheenColorMap", TextureCookUsage::Color),
+    MakeSlotUsage("gltfDataMap0", TextureCookUsage::Packed),
+    MakeSlotUsage("gltfDataMap1", TextureCookUsage::Packed),
+    MakeSlotUsage("gltfDataMap2", TextureCookUsage::Packed),
+    MakeSlotUsage("gltfDataMap3", TextureCookUsage::Packed),
+    MakeSlotUsage("gltfDataMap4", TextureCookUsage::Packed),
+    MakeSlotUsage("gltfDataMap5", TextureCookUsage::Packed),
     // The relief march reads R of a linear height map (1 = the polygon surface).
     MakeSlotUsage("heightMap", TextureCookUsage::Mask),
 };

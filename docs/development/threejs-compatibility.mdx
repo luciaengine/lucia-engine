@@ -27,6 +27,12 @@ The rejected alternative is a second implementation of the three.js API on top o
 
 `LuciaRenderer` is an export of `@openengine/web`. The bridge never imports `three`: it reads the application's objects through their `is*` flags, so the application's own copy of three.js is the only one on the page. The tests use `three` as a pinned development dependency. Code lives in `Apps/WebLibrary/ts/src/three/`. The engine side is `Apps/WebLibrary/Source/AbiRenderResources.cpp` (the ABI calls) and `PageRenderResources.cpp` (the handle tables).
 
+## Desktop Shared Scene instancing
+
+In the desktop editor, enable **Use Shared Scene** on the Three.js Scene component. An `InstancedMesh` with an opaque, untextured `MeshStandardMaterial` and static triangle geometry appears as one editable group. Change its instance transforms with `setMatrixAt` and its active instance count with `count`. Lucia's native renderer batches and culls the instances. They share the group's editing controls, and gameplay and collision still use separate engine entities.
+
+Use a uniform material for each group. Call `setColorAt` to tint copies individually. In raster rendering, the instance's linear RGB multiplies the material's base color. A copy without an assigned color uses white. Shared Scene skips instanced groups that use morph data. The Three.js canvas renderer also supports instancing.
+
 ## Coordinate conversion
 
 three.js is right-handed. The engine is left-handed with +Y up and +Z forward. The bridge uses the conversion that the engine's glTF import uses (default Mirror X, `Engine/Source/Assets/GltfAxisConversion.h`). This lets a model that the bridge uploads and a model that `scene.load` imports agree.

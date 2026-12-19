@@ -91,7 +91,6 @@
                 <DockTabNode panel="SceneView" />
                 <DockTabNode panel="GameView" />
                 <DockTabNode panel="Settings" />
-                <DockTabNode panel="OpenPencilLocal" />
                 <DockTabNode panel="Editroom" />
                 <DockTabNode panel="Compositor" />
               </DockLeafNode>

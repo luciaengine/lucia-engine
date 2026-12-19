@@ -76,6 +76,19 @@ uint GE_SssrAdaptiveRate(uint baseRate, float roughness, bool validHistory,
     return baseRate;
 }
 
+// A rough lobe needs a front-to-back crossing to bracket a hit. After a
+// rejection, keep marching until the ray is in front again. Polished lobes
+// retain the finer search for thin features at a silhouette.
+bool GE_SssrRefineCrossing(float roughness, bool behindSurface, bool wasBehind)
+{
+    return behindSurface && (!wasBehind || roughness < 0.35f);
+}
+
+float GE_SssrResumeDistance(float roughness, float bracketEnd, float refined)
+{
+    return roughness < 0.35f ? refined : bracketEnd;
+}
+
 float GE_SssrTraceDistance(float originZ, float directionZ, float nearZ, float maxDistance)
 {
     if (directionZ >= 0.0f) return maxDistance;

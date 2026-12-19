@@ -288,16 +288,20 @@ bool GE_DDGIProbeCellChanged(vec4 record, GE_DDGIGridInfo grid, int probeIdx)
     return any(notEqual(record.xyz, GE_DDGIProbeCellId(grid, probeIdx)));
 }
 
-// World-space position of the probe held in storage slot `probeIdx`.
-vec3 GE_DDGIProbePosition(GE_DDGIGridInfo grid, int probeIdx)
+// World-space position of a probe at a coordinate within the current grid.
+vec3 GE_DDGIProbePositionAtCoord(GE_DDGIGridInfo grid, ivec3 coord)
 {
-    ivec3 coord = GE_DDGIProbeCoord(grid, probeIdx);
-
     vec3 t = vec3(
         grid.probeCount.x > 1 ? float(coord.x) / float(grid.probeCount.x - 1) : 0.5,
         grid.probeCount.y > 1 ? float(coord.y) / float(grid.probeCount.y - 1) : 0.5,
         grid.probeCount.z > 1 ? float(coord.z) / float(grid.probeCount.z - 1) : 0.5);
     return grid.gridMinWS + t * grid.gridSizeWS;
+}
+
+// World-space position of the probe held in storage slot `probeIdx`.
+vec3 GE_DDGIProbePosition(GE_DDGIGridInfo grid, int probeIdx)
+{
+    return GE_DDGIProbePositionAtCoord(grid, GE_DDGIProbeCoord(grid, probeIdx));
 }
 
 // Grid-space (not yet clamped) fractional coordinate of a world position —

@@ -3,10 +3,17 @@
 #include "AssetCore/GUID.h"
 #include "Components/Transform.h"
 #include "ECS/Entity.h"
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Matrix4x4.h"
+#include "Types/FunctionRef.h"
+#include "Types/ScopedSubscription.h"
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <functional>
 #include <string>
@@ -23,6 +30,7 @@ class World;
 namespace Engine::Renderer
 {
 class RenderServices;
+class Material;
 }
 } // namespace GameEngine
 
@@ -54,6 +62,8 @@ struct MirrorNodeDesc
     bool HasMaterial = false;
     bool SupportsSharedScene = false;
     bool IsDrawable = false;
+    bool IsInstancedMesh = false;
+    uint32_t InstanceArrayIndex = 0;
     bool MeshCastsShadows = false;
     bool MeshReceivesShadows = false;
     float BaseColor[4] = {0.8f, 0.8f, 0.8f, 1.0f};
@@ -102,7 +112,7 @@ struct UserNodeOverride
 class ThreeJsSceneMirror
 {
 public:
-    ThreeJsSceneMirror() = default;
+    ThreeJsSceneMirror();
     ~ThreeJsSceneMirror();
 
     ThreeJsSceneMirror(const ThreeJsSceneMirror&) = delete;
@@ -122,7 +132,8 @@ public:
     bool IsNativePathTracingActive() const { return m_NativePtConfig.PathTracingEnabled; }
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides);
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
-    void SyncFromScene(const std::vector<MirrorNodeDesc>& nodes);
+    bool RefreshRenderer();
+    uint64_t GeometryGeneration() const { return m_GeometryGeneration; }
 
     void EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const;
     bool IsPickableEntity(ECS::EntityHandle entity) const;
@@ -139,6 +150,47 @@ public:
     std::optional<std::array<double, 16>> ReadAuthoredPose(std::string_view id, bool refreshIndex = true);
 
 private:
+    friend class NativeWebGLBridge;
+
+    struct InstanceBatch
+    {
+        static constexpr size_t kInstancesPerRange = 64;
+        using SourceMatrix = std::array<float, 16>;
+        using SourceColor = std::array<float, 3>;
+
+        struct Range
+        {
+            Mathematics::AABB Bounds = Mathematics::AABB::Empty();
+            uint64_t DirtyMatrices = 0;
+            uint64_t DirtyColors = 0;
+        };
+
+        // Read a borrowed typed-array view synchronously. Keep dirty bits until renderer submission.
+        void Update(std::span<const uint8_t> bytes, const Mathematics::BoundingBox& meshBounds);
+        void UpdateColors(std::span<const uint8_t> bytes);
+        bool IsDirty(size_t index) const;
+        bool IsColorDirty(size_t index) const;
+        Mathematics::Vector4 ColorPayload(size_t index) const;
+        void ClearDirtyRanges();
+
+        std::vector<SourceMatrix> Source;
+        std::vector<SourceColor> Colors;
+        std::vector<std::optional<Mathematics::Matrix4x4>> Matrices;
+        std::vector<Range> Ranges;
+        std::vector<uint32_t> Rows;
+        Mathematics::BoundingBox MeshBounds{};
+        Mathematics::AABB Bounds = Mathematics::AABB::Empty();
+        Components::WorldTransform LastWorldPose{};
+        uint64_t LastMeshHandle = 0;
+        const Engine::Renderer::Material* LastDrawMaterial = nullptr;
+        uint32_t LastMeshIndex = ~0u;
+        uint32_t LastMaterialIndex = ~0u;
+        uint32_t LastFlags = 0u;
+    };
+
+    using ReadInstanceAttributes = FunctionRef<void(uint32_t, InstanceBatch&, const Mathematics::BoundingBox&)>;
+    void SyncFromScene(std::span<const MirrorNodeDesc> nodes, ReadInstanceAttributes readInstanceAttributes);
+
     struct RegisteredMesh
     {
         GUID Guid{};
@@ -167,6 +219,9 @@ private:
         bool SupportsSharedScene = false;
         bool IsDrawable = false;
         bool ReportedUnsupportedDrawable = false;
+        bool IsInstancedMesh = false;
+        std::unique_ptr<InstanceBatch> Instances;
+        bool InstanceMaterialChanged = false;
         bool MeshCastsShadows = false;
         bool MeshReceivesShadows = false;
         bool HasNativeMaterial = false;
@@ -195,9 +250,19 @@ private:
     void SyncTrackedNodeNativeRenderables(uint32_t mirrorId, TrackedNode& tracked);
     void ClearTrackedNodeNativeRenderables(TrackedNode& tracked);
     void DestroyNativePathTracingVolume();
+    struct InstanceSubmissionScratch;
+    void SubmitInstancedMeshes();
+    void ReleaseInstanceRows(TrackedNode& node);
+    void TrimInstanceRows(TrackedNode& node, size_t count);
+    bool HasCurrentRenderer() const;
 
     ECS::World* m_World = nullptr;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
+    ScopedSubscription m_InstanceSubmission;
+    std::unique_ptr<InstanceSubmissionScratch> m_InstanceScratch;
+    std::weak_ptr<std::atomic<bool>> m_RenderServicesLifetime;
+    uint64_t m_RendererGeneration = 0;
+    uint64_t m_GeometryGeneration = 0;
     uint64_t m_GuidSalt = 0;
     std::function<void()> m_OnStructureChanged;
     std::function<void(ECS::EntityHandle)> m_OnRootComponentEdited;

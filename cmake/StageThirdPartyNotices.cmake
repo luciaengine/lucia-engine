@@ -290,6 +290,12 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     "${GE_NOTICES_DEST}/LuciaEngine/THIRD_PARTY_NOTICES.md")
 
+foreach(_ray_notice LICENSE NOTICE)
+    _ge_notice_copy(
+        "${GE_SOURCE_DIR}/Licenses/RayEngine/${_ray_notice}.txt"
+        "${GE_NOTICES_DEST}/RayEngine/${_ray_notice}.txt")
+endforeach()
+
 # The aggregate is plain text: NUL and the other C0 control bytes except tab, LF and
 # CR are dropped, and an RTF notice is reduced to the text it displays.
 string(ASCII 1 2 3 4 5 6 7 8 11 12 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31

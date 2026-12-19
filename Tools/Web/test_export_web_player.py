@@ -75,15 +75,32 @@ class ProjectContentTests(unittest.TestCase):
 
 
 class PostEffectPipelineTests(unittest.TestCase):
-    def testWebGraphsCarryTheDefaultPostEffectChain(self):
+    def testWebGraphsCarryTheSharedPostEffectsFromTheBrowserColorProducer(self):
         root = export_web_player.kRepoRoot
         desktop = json.loads((root / "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph").read_text())
         passes = desktop["passes"]
         start = next(index for index, row in enumerate(passes) if row["id"] == "AtmosphericCloudLayer")
+        desktopOnlyColorStages = (
+            "VisBufferDecal", "RestirDirectLighting", "WorldRadianceCache", "RestirSpecularGI",
+            "SpatiotemporalDenoiser", "PathTracing", "SubsurfaceScattering", "VolumetricFroxelLighting",
+        )
+        self.assertEqual(passes[start]["inputs"]["uSceneColor"], "HDRSubsurface")
         for folder in ("Tools/Web/smoke-project", "Apps/WebLibrary"):
             with self.subTest(target=folder):
                 graph = json.loads((root / folder / "Assets/RenderPipelines/Web.rendergraph").read_text())
-                web = {row["id"]: row for row in graph["passes"]}
+                webPasses = graph["passes"]
+                web = {row["id"]: row for row in webPasses}
+                for stage in desktopOnlyColorStages:
+                    self.assertNotIn(stage, web)
+                reflections = web["ScreenSpaceReflections"]
+                self.assertEqual(reflections["type"], "ScreenSpaceReflections")
+                self.assertTrue(reflections["enabled"])
+                self.assertTrue(web["World"]["enabled"])
+                self.assertEqual(reflections["input"], web["World"]["colorResolveTarget"])
+                self.assertEqual(reflections["output"], "HDRSSSR")
+                self.assertEqual(graph["resources"][reflections["output"]]["kind"], "Texture")
+                self.assertTrue(graph["resources"][reflections["output"]]["preExposed"])
+                self.assertEqual(webPasses[webPasses.index(reflections) + 1]["id"], "AtmosphericCloudLayer")
                 for row in passes[start:]:
                     actual = web[row["id"]]
                     if row["id"] == "FinalCopy":
@@ -91,6 +108,9 @@ class PostEffectPipelineTests(unittest.TestCase):
                         self.assertEqual(bands["type"], "DepthPixelation")
                         self.assertEqual(bands["source"], row["inputs"]["uTex"])
                         self.assertEqual(actual["inputs"]["uTex"], bands["output"])
+                    elif row["id"] == "AtmosphericCloudLayer":
+                        expectedInputs = {**row["inputs"], "uSceneColor": reflections["output"]}
+                        self.assertEqual(actual["inputs"], expectedInputs, row["id"])
                     else:
                         self.assertEqual(actual.get("inputs"), row.get("inputs"), row["id"])
                     self.assertEqual(actual.get("output"), row.get("output"), row["id"])
@@ -153,7 +173,8 @@ class ShaderProgramFolderTests(unittest.TestCase):
     def StageProject(self, project, contentList, staging, gameConfig):
         WriteFile(staging / "game.config", "{}")
 
-    def CookVariants(self, materialCook, project, engineShaders, shadercook, staging):
+    def CookVariants(self, materialCook, project, engineShaders, shadercook, staging, meshLayouts, importedMaterials):
+        self.cook_inputs = (meshLayouts, importedMaterials)
         cache = staging / export_web_player.kVariantCacheDir
         WriteFile(cache / self.kProgram, "program")
         WriteFile(cache / "bb22" / "reflection.json", "{}")
@@ -169,7 +190,8 @@ class ShaderProgramFolderTests(unittest.TestCase):
         args = argparse.Namespace(out=out, project=self.root / "project", content_list=None, game_config=None,
                                   engine_shaders=None, font=None, shaderpkg_dir=None,
                                   material_cook=self.root / "MaterialVariantCook", shadercook=None,
-                                  template=self.root / "template")
+                                  template=self.root / "template", mesh_layouts=self.root / "mesh-layouts.txt",
+                                  imported_materials=self.root / "imported-materials.json")
         module = export_web_player
         with mock.patch.object(module, "CopyProjectContent", self.StageProject), \
                 mock.patch.object(module, "CopyEngineRuntimeAssets"), \
@@ -187,6 +209,7 @@ class ShaderProgramFolderTests(unittest.TestCase):
 
     def testTheCookedProgramsShipBesideThePlayerAndNotInTheShaderPack(self):
         out = self.Export()
+        self.assertEqual(self.cook_inputs, (self.root / "mesh-layouts.txt", self.root / "imported-materials.json"))
         programs = out / export_web_player.kProgramFolder
         self.assertEqual(sorted(file.name for file in programs.iterdir()), ["aa11.shaderpkg"])
         self.assertEqual((programs / "aa11.shaderpkg").read_text(), "program")
@@ -194,6 +217,26 @@ class ShaderProgramFolderTests(unittest.TestCase):
         self.assertIn(export_web_player.kProgramIndexPath, shaders)
         self.assertIn(f"{export_web_player.kVariantCacheDir}/bb22/reflection.json", shaders)
         self.assertEqual([path for path in shaders if "aa11" in path], [])
+
+
+class ImportedMaterialCookInputTests(unittest.TestCase):
+    def testWebCookReceivesBothFilesAndSurfacesFailure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            layouts = root / "mesh-layouts.txt"
+            materials = root / "imported-materials.json"
+            with mock.patch.object(export_web_player.subprocess, "run") as run:
+                run.return_value.returncode = 1
+                run.return_value.stdout = ""
+                run.return_value.stderr = "embedded material shader failed"
+                with self.assertRaisesRegex(export_web_player.ExportError, "embedded material shader failed"):
+                    export_web_player.CookMaterialVariants(
+                        root / "MaterialVariantCook", root, root, root / "shadercook.py", root, layouts, materials)
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index("--mesh-layouts") + 1], str(layouts.resolve()))
+            self.assertEqual(command[command.index("--imported-materials") + 1], str(materials.resolve()))
+            self.assertIn("--web", command)
+            self.assertIn("--verify", command)
 
 
 class ExternalStreamStoreTests(unittest.TestCase):
@@ -214,7 +257,7 @@ class ExternalStreamStoreTests(unittest.TestCase):
         WriteFile(staging / self.kSmallTexture, "TINY")
         WriteFile(staging / self.kScene, "[scene]")
 
-    def CookVariants(self, materialCook, project, engineShaders, shadercook, staging):
+    def CookVariants(self, materialCook, project, engineShaders, shadercook, staging, meshLayouts, importedMaterials):
         (staging / export_web_player.kVariantCacheDir).mkdir(parents=True, exist_ok=True)
         (staging / export_web_player.kProgramIndexPath).write_bytes(
             ProgramIndexFixture(["engine/lit.glsl"], packages=()))
@@ -229,7 +272,7 @@ class ExternalStreamStoreTests(unittest.TestCase):
                                   engine_shaders=None, font=None, shaderpkg_dir=None,
                                   material_cook=self.root / "MaterialVariantCook", shadercook=None,
                                   template=self.root / "template", stream_external_stores=streamExternal,
-                                  stream_min_bytes=minBytes)
+                                  stream_min_bytes=minBytes, mesh_layouts=None, imported_materials=None)
         module = export_web_player
         with mock.patch.object(module, "CopyProjectContent", self.StageProject), \
                 mock.patch.object(module, "CopyEngineRuntimeAssets"), \

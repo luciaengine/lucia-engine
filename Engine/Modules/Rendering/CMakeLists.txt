@@ -348,6 +348,8 @@ if(GLSLC_EXECUTABLE)
     # Lens flare (instanced additive screen-space quads)
     list(APPEND VERTEX_SHADERS lens_flare.vert)
     list(APPEND FRAGMENT_SHADERS decal_projector.frag decal_projector_ms.frag)
+    list(APPEND VERTEX_SHADERS mesh_decal.vert mesh_decal_skinned.vert)
+    list(APPEND FRAGMENT_SHADERS mesh_decal.frag mesh_decal_mask.frag)
     list(APPEND FRAGMENT_SHADERS lens_flare.frag)
 
     # 2D sprites (instanced world-space quads, unlit fast path + lit path, alpha blended)
@@ -599,9 +601,14 @@ if(GLSLC_EXECUTABLE)
         if(SHADER STREQUAL "shadow_pcss_probe.comp")
             set(_ge_target_env VULKAN13)
         endif()
+        set(_ge_compute_defines "")
+        if(GE_STEAMDECK_BUILD AND SHADER STREQUAL "sssr_prefilter.comp")
+            set(_ge_compute_defines -DGE_STEAMDECK_BUILD=1)
+        endif()
         if(EXISTS "${SHADER_SOURCE}")
             ge_compile_shader(${_ge_target_env}
                 OUTPUT ${SHADER_OUTPUT} SOURCE ${SHADER_SOURCE}
+                DEFINES ${_ge_compute_defines}
                 COMMENT "Compiling compute shader: ${SHADER}")
         endif()
     endforeach()
@@ -839,6 +846,20 @@ if(GLSLC_EXECUTABLE)
             ge_compile_shader(VULKAN13
                 OUTPUT ${SHADER_OUTPUT_DIR}/${_pt_rq_shader}.spv SOURCE ${_PT_RQ_SRC}
                 COMMENT "Compiling compute shader (vulkan1.3): ${_pt_rq_shader}")
+            if(_pt_rq_shader STREQUAL "path_trace_wf_raygen.comp")
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_direct.comp.spv SOURCE ${_PT_RQ_SRC}
+                    DEFINES -DGE_PT_DIRECT_LIGHTS
+                    COMMENT "Compiling direct-light wavefront ray generation")
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_opaque.comp.spv SOURCE ${_PT_RQ_SRC}
+                    DEFINES -DGE_PT_OPAQUE_GEOMETRY
+                    COMMENT "Compiling opaque wavefront ray generation")
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_analytic.comp.spv SOURCE ${_PT_RQ_SRC}
+                    DEFINES -DGE_PT_OPAQUE_GEOMETRY -DGE_PT_DIRECT_LIGHTS -DGE_PT_ANALYTIC_RIS
+                    COMMENT "Compiling analytic light wavefront ray generation")
+            endif()
         endif()
     endforeach()
 
@@ -1610,6 +1631,10 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(sky_render_fog fullscreen_noinput.vert sky_render_fog.frag)
     _ge_add_shaderpkg_graphics(decal_projector_ms fullscreen_noinput.vert decal_projector_ms.frag)
     _ge_add_shaderpkg_graphics(decal_projector fullscreen_noinput.vert decal_projector.frag)
+    _ge_add_shaderpkg_graphics(mesh_decal mesh_decal.vert mesh_decal.frag)
+    _ge_add_shaderpkg_graphics(mesh_decal_skinned mesh_decal_skinned.vert mesh_decal.frag)
+    _ge_add_shaderpkg_graphics(mesh_decal_mask mesh_decal.vert mesh_decal_mask.frag)
+    _ge_add_shaderpkg_graphics(mesh_decal_mask_skinned mesh_decal_skinned.vert mesh_decal_mask.frag)
     _ge_add_shaderpkg_graphics(water_ripple_pool water_ripple_pool.vert water_ripple_pool.frag)
     _ge_add_shaderpkg_graphics(lake_surface lake_surface.vert lake_surface.frag)
     _ge_add_shaderpkg_graphics(lake_underwater fullscreen_noinput.vert lake_underwater.frag)
@@ -1814,6 +1839,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(visbuffer_decal visbuffer_decal.comp)
     _ge_add_shaderpkg_compute(hair_simulate hair_simulate.comp)
     _ge_add_shaderpkg_compute(hair_shade hair_shade.comp)
+    _ge_add_shaderpkg_compute(hair_opacity hair_opacity.comp)
     _ge_add_shaderpkg_compute(froxel_inject_lights froxel_inject_lights.comp)
     _ge_add_shaderpkg_compute(froxel_scatter froxel_scatter.comp)
     _ge_add_shaderpkg_compute(froxel_apply froxel_apply.comp)
@@ -1993,19 +2019,26 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # depth reconstitution for overlay depth testing.
     _ge_add_shaderpkg_compute(taa_resolve taa_resolve.comp)
     _ge_add_shaderpkg_compute(virtual_material_feedback virtual_material_feedback.comp)
+    _ge_add_shaderpkg_compute(runtime_virtual_texture_feedback runtime_virtual_texture_feedback.comp)
+    _ge_add_shaderpkg_compute(runtime_virtual_texture_project runtime_virtual_texture_project.comp)
     _ge_add_shaderpkg_compute(motion_blur motion_blur.comp)
     _ge_add_shaderpkg_compute(path_trace path_trace.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_raygen path_trace_wf_raygen.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen_direct path_trace_wf_raygen_direct.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen_opaque path_trace_wf_raygen_opaque.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_raygen_analytic path_trace_wf_raygen_analytic.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_prep path_trace_wf_prep.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_diffuse path_trace_wf_diffuse.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_glossy path_trace_wf_glossy.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_delta path_trace_wf_delta.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_resolve path_trace_wf_resolve.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
+    _ge_add_shaderpkg_compute(path_trace_rdnn path_trace_rdnn.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(pt_deform_positions pt_deform_positions.comp)
     _ge_add_shaderpkg_compute(pt_guide_pack pt_guide_pack.comp)
+    _ge_add_shaderpkg_compute(pt_predict pt_predict.comp)
     _ge_add_shaderpkg_compute(taa_resolve_upscale taa_resolve_upscale.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare temporal_upscale_prepare.comp)
     _ge_add_shaderpkg_compute(temporal_upscale_prepare_depth temporal_upscale_prepare_depth.comp)

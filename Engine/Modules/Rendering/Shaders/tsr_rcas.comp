@@ -24,7 +24,13 @@ void main()
         return;
 
     const ivec2 maxPx = ivec2(pc.outputSize) - ivec2(1);
-    const vec3 c = max(texelFetch(uColorIn, pixel, 0).rgb, vec3(0.0));
+    const vec4 center = texelFetch(uColorIn, pixel, 0);
+    const vec3 c = max(center.rgb, vec3(0.0));
+    if (center.a <= 0.0)
+    {
+        imageStore(oSharpenedOut, pixel, vec4(c, 1.0));
+        return;
+    }
     const vec3 n = max(texelFetch(uColorIn, clamp(pixel + ivec2(0, -1), ivec2(0), maxPx), 0).rgb, vec3(0.0));
     const vec3 s = max(texelFetch(uColorIn, clamp(pixel + ivec2(0,  1), ivec2(0), maxPx), 0).rgb, vec3(0.0));
     const vec3 w = max(texelFetch(uColorIn, clamp(pixel + ivec2(-1, 0), ivec2(0), maxPx), 0).rgb, vec3(0.0));
@@ -43,7 +49,7 @@ void main()
     const float hitMin = min(min4, lc) / max(4.0 * max(max4, 1e-4), 1e-4);
     const float hitMax = max(peak - max(max4, lc), 0.0) / max(4.0 * max(peak - min4, 1e-4), 1e-4);
     const float lobe = max(-hitMin, -hitMax);
-    const float weight = clamp(lobe * clamp(pc.sharpness, 0.0, 1.0), -0.1875, 0.0);
+    const float weight = clamp(lobe * clamp(pc.sharpness, 0.0, 1.0), -0.1875, 0.0) * center.a;
 
     const vec3 sharpened = (c + (n + s + w + e) * weight) / max(1.0 + 4.0 * weight, 1e-4);
     imageStore(oSharpenedOut, pixel, vec4(max(sharpened, vec3(0.0)), 1.0));

@@ -77,6 +77,7 @@ TerrainRenderFeature::~TerrainRenderFeature()
         device.DestroyDescriptorSet(pending.Set);
 
     m_GrassWindVolumes.Destroy(device);
+    m_GrassInteractionVolumes.Destroy(device);
     for (const DeferredBufferDestroy& retired : m_DeferredDestroys)
         DestroyIfValid(device, retired.Buffer);
     for (const DeferredTextureDestroy& retired : m_DeferredTextureDestroys)
@@ -335,6 +336,7 @@ void TerrainRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
         m_TerrainHasUntexturedVariation[fi] = true;
     }
     m_GrassWindVolumes.ForgetAfterDeviceRebuild();
+    m_GrassInteractionVolumes.ForgetAfterDeviceRebuild();
     m_GpuBakePipeline = {};
     m_GpuNormalPipeline = {};
     m_GpuSplatBake.reset();
@@ -345,6 +347,7 @@ void TerrainRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     for (uint32 fi = 0; fi < kMaxFrames; ++fi)
         EnsureMaterialTableBuffer(fi, Terrain::kTerrainLayerRoleCount);
     m_GrassWindVolumes.Initialize(*device);
+    m_GrassInteractionVolumes.Initialize(*device);
 
     // The grass and the CBT renderer key caches on these; the extraction re-uploads on the last.
     m_GrassContentEpoch.fetch_add(1, std::memory_order_release);
@@ -439,6 +442,7 @@ bool TerrainRenderFeature::Initialize(Rendering::IDevice* device)
         for (uint32 fi = 0; fi < kMaxFrames; ++fi)
             EnsureMaterialTableBuffer(fi, Terrain::kTerrainLayerRoleCount);
         m_GrassWindVolumes.Initialize(*device);
+        m_GrassInteractionVolumes.Initialize(*device);
     }
 
     m_Initialized = true;

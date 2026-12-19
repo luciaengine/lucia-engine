@@ -59,6 +59,14 @@ const std::vector<std::string>& BuiltInPropertyOrder()
         "specularColor",
         "specularWeight",
         "specularIor",
+        "enableDetail",
+        "detailUVScale",
+        "detailAlbedoStrength",
+        "detailNormalStrength",
+        "detailRoughnessStrength",
+        "detailCavityStrength",
+        "enableRuntimeVirtualTexture",
+        "runtimeVirtualTextureBlend",
         "enableClearCoat",
         "clearCoat",
         "clearCoatRoughness",
@@ -117,6 +125,14 @@ const std::unordered_set<std::string>& BuiltInPropertyNames()
         "hexBlend",
         "hexRotation",
         "enableClearCoat",
+        "enableDetail",
+        "detailUVScale",
+        "detailAlbedoStrength",
+        "detailNormalStrength",
+        "detailRoughnessStrength",
+        "detailCavityStrength",
+        "enableRuntimeVirtualTexture",
+        "runtimeVirtualTextureBlend",
         "clearCoat",
         "clearCoatRoughness",
         "coatDarkening",
@@ -157,7 +173,8 @@ const std::unordered_set<std::string>& BuiltInPropertyNames()
 const std::vector<std::string>& TextureSlotOrder()
 {
     static const std::vector<std::string> order = {
-        "albedoMap", "normalMap", "coatNormalMap", "metallicRoughnessMap", "heightMap", "emissiveMap", "aoMap"
+        "albedoMap", "normalMap", "coatNormalMap", "metallicRoughnessMap", "heightMap", "emissiveMap", "aoMap",
+        "detailAlbedoMap", "detailNormalMap", "detailRoughnessMap", "detailCavityMap"
     };
     return order;
 }
@@ -290,6 +307,18 @@ bool IsPropertyVisible(const std::string& key, const MaterialDocument& doc)
     if (key == "thinFilmThickness" || key == "thinFilmIor" || key == "thinFilmWeight")
         return !unlit && !shadowOnly && boolPropOn("enableIridescence");
 
+    if (key == "enableDetail")
+        return !unlit && !shadowOnly && ToLowerAscii(doc.surfaceShader) == "surfaces/standard_pbr.glsl";
+    if (key == "detailUVScale" || key == "detailAlbedoStrength" || key == "detailNormalStrength" ||
+        key == "detailRoughnessStrength" || key == "detailCavityStrength")
+        return !unlit && !shadowOnly && ToLowerAscii(doc.surfaceShader) == "surfaces/standard_pbr.glsl" &&
+               boolPropOn("enableDetail");
+    if (key == "enableRuntimeVirtualTexture")
+        return !unlit && !shadowOnly && ToLowerAscii(doc.surfaceShader) == "surfaces/standard_pbr.glsl";
+    if (key == "runtimeVirtualTextureBlend")
+        return !unlit && !shadowOnly && ToLowerAscii(doc.surfaceShader) == "surfaces/standard_pbr.glsl" &&
+               boolPropOn("enableRuntimeVirtualTexture");
+
     return true;
 }
 
@@ -324,6 +353,17 @@ bool IsTextureVisible(const std::string& slot, const MaterialDocument& doc,
         const bool* on = (it != doc.properties.end()) ? std::get_if<bool>(&it->second) : nullptr;
         return on && *on;
     }
+    if (slot == "detailAlbedoMap" || slot == "detailNormalMap" || slot == "detailRoughnessMap" ||
+        slot == "detailCavityMap")
+    {
+        if (unlit || shadowOnly)
+            return false;
+        if (std::find(surfaceTextureNames.begin(), surfaceTextureNames.end(), slot) == surfaceTextureNames.end())
+            return false;
+        auto it = doc.properties.find("enableDetail");
+        const bool* on = (it != doc.properties.end()) ? std::get_if<bool>(&it->second) : nullptr;
+        return on && *on;
+    }
 
     return true;
 }
@@ -350,7 +390,10 @@ bool IsSlider01Property(const std::string& name)
            name == "clearCoat" || name == "clearCoatRoughness" || name == "coatDarkening" ||
            name == "sheenRoughness" || name == "fuzzRoughness" ||
            name == "thickness" || name == "specularWeight" || name == "diffuseRoughness" ||
-           name == "transmissionWeight" || name == "thinFilmWeight" || name == "microshadowStrength";
+           name == "transmissionWeight" || name == "thinFilmWeight" || name == "microshadowStrength" ||
+           name == "detailAlbedoStrength" || name == "detailNormalStrength" ||
+           name == "detailRoughnessStrength" || name == "detailCavityStrength" ||
+           name == "runtimeVirtualTextureBlend";
 }
 
 std::string TextureSlotLabel(const std::string& slot)

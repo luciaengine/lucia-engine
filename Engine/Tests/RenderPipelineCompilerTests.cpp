@@ -1480,6 +1480,25 @@ TEST(RenderPipelineCompiler, OrdersVersionWritersAfterResolvingScenePrerequisite
     EXPECT_EQ(order, expected);
 }
 
+TEST(RenderPipelineCompiler, GrassCanConsumeTheForestPyramidBeforeTheRegularResolve)
+{
+    const auto pipeline = CompileText(R"json({
+      "schemaVersion": 2, "pipelineName": "GrassOcclusion",
+      "passes": [
+        { "id": "Camera", "type": "DepthPrepass" },
+        { "id": "FarDepth", "type": "DepthResolve", "resolve": "farthest", "output": "View.ForestOcclusionDepth" },
+        { "id": "Pyramid", "type": "HZBBuild", "input": "View.ForestOcclusionDepth",
+          "output": "View.ForestOcclusionHZB", "requiresPhaseB": false },
+        { "id": "Grass", "type": "TerrainGrass" },
+        { "id": "Resolve", "type": "DepthResolve" }
+      ]
+    })json");
+    ASSERT_EQ(CountSeverity(pipeline, PipelineIssueSeverity::Error), 0) << IssuesToString(pipeline);
+    ASSERT_EQ(pipeline.passes.size(), 5u);
+    EXPECT_EQ(pipeline.passes[3].id, "Grass");
+    EXPECT_FALSE(HasIssue(pipeline, PipelineIssueSeverity::Warning, "feeds the depth prepass"));
+}
+
 // The passes that feed the camera depth prepass (the terrain upload, CBT terrain and the grass, whose
 // depth-only heads the prepass draws from buffers they fill this frame) are declared ahead of the first
 // DepthPrepass wherever a blueprint lists them. A game pipeline that lists them after the prepass
@@ -1539,7 +1558,7 @@ TEST(RenderPipelineCompiler, PassesFeedingTheDepthPrepassAreDeclaredAheadOfIt)
     EXPECT_FALSE(HasIssue(ahead, PipelineIssueSeverity::Warning, "feeds the depth prepass")) << IssuesToString(ahead);
 }
 
-// An enabled occlusion HZBBuild pass builds a pyramid that only OcclusionCullP2 reads. A blueprint
+// The default View.HZB occlusion pyramid needs an OcclusionCullP2 reader. A blueprint
 // that lists the build without an enabled OcclusionCullP2 reading its output after it gets a warning
 // naming the pass and the fix. The nearest-depth reflection mode and disabled passes do not warn.
 TEST(RenderPipelineCompiler, OcclusionHzbBuildRequiresAnEnabledOcclusionCullP2AfterIt)
@@ -1713,6 +1732,18 @@ TEST(RenderPipelineCompilerFleet, AllRepoBlueprintsCompileWithoutErrors)
                 const auto bp = compiler.Compile(asset, reg, sourceKind);
                 const char* kindName = sourceKind == Rendering::ShaderSourceKind::Wgsl ? "wgsl" : "spirv";
 
+                if (rel.generic_string() == "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph")
+                {
+                    bool sawGrass = false;
+                    for (const auto& pass : bp.passes)
+                    {
+                        if (pass.enabled && pass.type == "DepthPrepass")
+                            EXPECT_TRUE(sawGrass) << "Default grass placement must precede the camera prepass";
+                        if (pass.enabled && pass.type == "TerrainGrass")
+                            sawGrass = true;
+                    }
+                    EXPECT_TRUE(sawGrass);
+                }
                 const int errs = CountSeverity(bp, PipelineIssueSeverity::Error);
                 const int warns = CountSeverity(bp, PipelineIssueSeverity::Warning);
                 totalWarnings += warns;
@@ -1757,9 +1788,9 @@ TEST(RenderPipelineCompilerFleet, AllRepoBlueprintsCompileWithoutErrors)
     // count here means a blueprint has a genuine undeclared-name collision to fix.
     EXPECT_EQ(duplicatePublishWarnings, 0)
         << duplicatePublishWarnings << " blueprint(s) publish an undeclared name from >1 enabled pass";
-    // Every blueprint that builds an occlusion HZB pyramid pairs it with an enabled OcclusionCullP2 reader.
+    // Every occlusion pyramid needs a reader.
     EXPECT_EQ(unreadOcclusionHzbWarnings, 0)
-        << unreadOcclusionHzbWarnings << " blueprint(s) build an occlusion HZB pyramid with no OcclusionCullP2 reader";
+        << unreadOcclusionHzbWarnings << " blueprint(s) build an occlusion HZB pyramid with no enabled reader";
 #endif
 }
 

@@ -13,9 +13,10 @@ void main()
     ivec2 size = imageSize(uDepthOut);
     if (any(greaterThanEqual(pix, size))) return;
     ivec2 srcSize = imageSize(uDepthIn);
-    // Include the last source row/column for odd extents (up to 3x3).
-    ivec2 begin = pix * srcSize / size;
-    ivec2 end = (pix + 1) * srcSize / size;
+    // A mip halves each axis rounded down, clamped to one. The last
+    // footprint takes the remainder (three texels, or one on a collapsed axis).
+    ivec2 begin = pix * 2;
+    ivec2 end = mix(begin + 2, srcSize, equal(pix + 1, size));
     // Beyond any linear view depth and within f32 range (WGSL rejects FLT_MAX spelled out).
     vec3 rows[3];
     float nearest = 1e30;

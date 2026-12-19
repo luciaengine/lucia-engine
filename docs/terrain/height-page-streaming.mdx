@@ -64,3 +64,7 @@ for a rewrite that leaves the table version unchanged.
 Committed table words refer to submitted cache payloads. A table-only change
 can become available without another texture copy. These counters describe
 cache availability. They do not claim that CBT has consumed the latest table.
+
+## Predictive height reads
+
+Set `GE_TERRAIN_PREDICTIVE_STREAMING=1` before startup to warm the CPU height cache for a single moving view on planar terrain. The prediction projects horizontal motion half a second ahead, up to 256 meters. Teleports and lost views reset the trajectory. After current requests, the engine can read one additional page if the synchronous read budget, deadline and free CPU cache space allow it. It reserves no GPU slots. The option is off by default.

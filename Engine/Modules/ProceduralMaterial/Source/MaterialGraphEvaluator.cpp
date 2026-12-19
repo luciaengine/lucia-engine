@@ -352,6 +352,29 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
             nodeOutputs[idx].InsertOrAssign("out",
                                             MaterialImageBuffer::CreateColor(size, size, color));
         }
+        else if (node.Type == "expression")
+        {
+            if (!node.Expression)
+                return false;
+
+            auto value = MaterialImageBuffer::CreateValue(size, size);
+            auto du = MaterialImageBuffer::CreateValue(size, size);
+            auto dv = MaterialImageBuffer::CreateValue(size, size);
+            RunRows(pool, size, [&](uint32 y) {
+                const float32 v = static_cast<float32>(y) * invSize;
+                for (uint32 x = 0; x < size; ++x)
+                {
+                    const auto sample = node.Expression->Evaluate(static_cast<float32>(x) * invSize, v);
+                    const size_t pixel = static_cast<size_t>(y) * size + x;
+                    value.Data[pixel] = sample.Value;
+                    du.Data[pixel] = sample.Du;
+                    dv.Data[pixel] = sample.Dv;
+                }
+            });
+            nodeOutputs[idx].InsertOrAssign("out", std::move(value));
+            nodeOutputs[idx].InsertOrAssign("du", std::move(du));
+            nodeOutputs[idx].InsertOrAssign("dv", std::move(dv));
+        }
         else if (node.Type == "perlin")
         {
             const int32 cells = GetIntParam(node, "cells", 4);
@@ -751,8 +774,15 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
         else if (node.Type == "normal_from_height")
         {
             const MaterialImageBuffer* h = ResolveInput(node, "height", nodeOutputs);
+            const auto* binding = node.InputBindings.Find("height");
+            const bool expressionHeight = binding && binding->second == "out" &&
+                graph.Nodes[binding->first].Expression.has_value();
+            const auto* derivativeU = expressionHeight ? nodeOutputs[binding->first].Find("du") : nullptr;
+            const auto* derivativeV = expressionHeight ? nodeOutputs[binding->first].Find("dv") : nullptr;
             const float32 strength = GetNumParam(node, "strength", 2.0f) *
                                      (static_cast<float32>(size) / 256.0f);
+            // Match the existing central difference over two texels.
+            const float32 analyticStrength = strength * (2.0f * invSize);
             auto out = MaterialImageBuffer::CreateColor(size, size);
             RunRows(pool, size, [&](uint32 y) {
                 const uint32 ym = (y + size - 1u) % size;
@@ -761,8 +791,10 @@ bool EvaluateMaterialGraph(const CompiledMaterialGraph& graph, BakedMaterialOutp
                 {
                     const uint32 xm = (x + size - 1u) % size;
                     const uint32 xp = (x + 1u) % size;
-                    const float32 dx = (h->ValueAt(xp, y) - h->ValueAt(xm, y)) * strength;
-                    const float32 dy = (h->ValueAt(x, yp) - h->ValueAt(x, ym)) * strength;
+                    const float32 dx = derivativeU ? derivativeU->ValueAt(x, y) * analyticStrength
+                                                  : (h->ValueAt(xp, y) - h->ValueAt(xm, y)) * strength;
+                    const float32 dy = derivativeV ? derivativeV->ValueAt(x, y) * analyticStrength
+                                                  : (h->ValueAt(x, yp) - h->ValueAt(x, ym)) * strength;
                     const float32 nx = -dx;
                     const float32 ny = dy; // OpenGL tangent-space (+Y up)
                     const float32 nz = 1.0f;

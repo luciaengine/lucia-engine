@@ -21,6 +21,7 @@
 #include "Engine/Loading/SceneLoader.h"
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
+#include "Engine/Rendering/Pipeline/PipelineFrameResources.h"
 #include "Engine/Rendering/RenderDeviceContext.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewFinalize.h"
@@ -107,6 +108,9 @@ bool RuntimeHost::InitWindow()
         Logger::Log::Info("Runtime: headless, no window");
         return true;
     }
+
+    if (m_Application.GetConfig().Offscreen)
+        return true;
 
     // GLFW init lifecycle (including the macOS COCOA_CHDIR_RESOURCES /
     // COCOA_MENUBAR hints) is handled inside Platform::Window. See
@@ -230,12 +234,12 @@ Rendering::DeviceDesc RuntimeHost::MakeDeviceDesc() const
 {
     Rendering::DeviceDesc desc{};
     desc.preferredAPI = Rendering::GraphicsAPI::Auto;
-    desc.enableSwapchain = true;
+    desc.enableSwapchain = !m_Application.GetConfig().Offscreen;
     desc.pipelineCacheDirectory = ApplicationPaths::GetUserCacheDirectory() / "GameEngine" / "PipelineCache";
     desc.allowFaultInjectionFromEnvironment = m_Desc.AllowFaultInjectionFromEnvironment;
     desc.applicationName = m_Desc.Title;
     desc.vsync = m_Desc.VSync;
-    desc.hdrEnabled = m_Desc.HdrEnabled;
+    desc.hdrEnabled = !m_Application.GetConfig().Offscreen && m_Desc.HdrEnabled;
     desc.hdrMode = m_Desc.HdrMode;
     desc.hdrSwapchainBitDepth = m_Desc.HdrBitDepth;
     desc.hdrTargetDisplay = m_Desc.HdrTargetDisplay;
@@ -281,10 +285,11 @@ bool RuntimeHost::InitRendering()
         m_RenderCtx = std::make_unique<Engine::Renderer::RenderDeviceContext>();
     Engine::Renderer::RenderDeviceContext::InitParams params{};
     params.deviceDesc = MakeDeviceDesc();
-    params.windowHandle = m_Window->GetNativeHandle();
+    params.windowHandle = m_Window ? m_Window->GetNativeHandle() : nullptr;
 
     int fbW = 0, fbH = 0;
-    m_Window->GetFramebufferSize(fbW, fbH);
+    if (m_Window)
+        m_Window->GetFramebufferSize(fbW, fbH);
     params.width = static_cast<uint32>(fbW > 0 ? fbW : m_Desc.WindowWidth);
     params.height = static_cast<uint32>(fbH > 0 ? fbH : m_Desc.WindowHeight);
     params.windowTargetChannel = &EngineCore::GetInstance().GetStartupChannel();
@@ -295,21 +300,24 @@ bool RuntimeHost::InitRendering()
         Logger::Log::Error("Runtime: Failed to initialize RenderDeviceContext");
         return false;
     }
-    // A new monitor can change the swapchain's format and color space at the same size.
-    m_Window->SetMonitorChangedHandler([this](int) {
-        int width = 0, height = 0;
-        m_Window->GetFramebufferSize(width, height);
-        RecreateSwapchain(width, height);
-    });
-    // The swapchain follows the framebuffer. A Vulkan surface may report the resize at acquire
-    // or at present, or not until later, and a browser canvas never does; until then the host
-    // would render at the old size into the resized window.
-    m_Window->SetFramebufferSizeHandler(
-        [this](int width, int height)
-        {
-            PublishPlaySurface();
-            FollowFramebufferSize(width, height);
+    if (m_Window)
+    {
+        // A new monitor can change the swapchain's format and color space at the same size.
+        m_Window->SetMonitorChangedHandler([this](int) {
+            int width = 0, height = 0;
+            m_Window->GetFramebufferSize(width, height);
+            RecreateSwapchain(width, height);
         });
+        // The swapchain follows the framebuffer. A Vulkan surface may report the resize at acquire
+        // or at present, or not until later, and a browser canvas never does; until then the host
+        // would render at the old size into the resized window.
+        m_Window->SetFramebufferSizeHandler(
+            [this](int width, int height)
+            {
+                PublishPlaySurface();
+                FollowFramebufferSize(width, height);
+            });
+    }
 
     auto* rs = m_RenderCtx->GetRenderServices();
     if (!rs)
@@ -444,7 +452,7 @@ RuntimeFrameResult RuntimeHost::Render(float deltaTime)
 RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
 {
     // A device job that InitRendering has not joined yet is not usable.
-    if (!m_Window || !GetRenderDeviceContext())
+    if ((!m_Window && !m_Application.GetConfig().Offscreen) || !GetRenderDeviceContext())
         return RuntimeFrameResult::NoRenderDevice;
     auto* rs = m_RenderCtx->GetRenderServices();
     auto* device = m_RenderCtx->GetDevice();
@@ -481,15 +489,17 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
     if (!device->BeginFrame())
         return RuntimeFrameResult::DeviceSkippedFrame;
 
-    int fbW = 0, fbH = 0;
-    m_Window->GetFramebufferSize(fbW, fbH);
+    int fbW = static_cast<int>(m_Desc.WindowWidth), fbH = static_cast<int>(m_Desc.WindowHeight);
+    if (m_Window)
+        m_Window->GetFramebufferSize(fbW, fbH);
     const uint32_t w = fbW > 0 ? static_cast<uint32_t>(fbW) : 1u;
     const uint32_t h = fbH > 0 ? static_cast<uint32_t>(fbH) : 1u;
     // Read every frame: a move to a screen of another density changes the world's scale on this frame.
     // Each supported platform scales both axes by one factor, so X is the density.
     float densityX = 1.0f;
     float densityY = 1.0f;
-    m_Window->GetContentScale(densityX, densityY);
+    if (m_Window)
+        m_Window->GetContentScale(densityX, densityY);
     rs->SetPixelDensity(densityX);
 
     // Letterboxed cameras clear to black so the bars read as bars, not as a
@@ -560,7 +570,10 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
         RenderFrameRG(*rs, *device, w, h, clear, composited, deltaTime);
 
     // Present MUST follow a successful BeginFrame to return the swapchain image.
-    device->Present();
+    if (m_Application.GetConfig().Offscreen)
+        device->FinalizeFrame();
+    else
+        device->Present();
     return RuntimeFrameResult::Rendered;
 }
 
@@ -614,12 +627,30 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     // A composited frame whose views all draw into render targets presents nothing: on the web the window keeps its
     // last image; natively the frame leaves its acquired image unwritten.
     const bool presents = !composited || sceneCoveredByUI || m_HostViews->HasCanvasView();
-    const RenderGraph::RGTexture backbuffer =
-        presents ? m_RenderGraphStream.Frame->ImportBackbuffer() : RenderGraph::RGTexture{};
+    const TextureFormat presentedFormat = m_Application.GetConfig().Offscreen ? TextureFormat::BGRA8_UNORM
+        : device.GetWindowTargetSwapchainFormat(m_RenderCtx->GetWindowTarget());
+    RenderGraph::RGTexture backbuffer{};
+    if (presents && m_Application.GetConfig().Offscreen)
+    {
+        // Keep the terminal pass live even though no display consumes its pixels.
+        constexpr auto usage = static_cast<uint32_t>(TextureUsage::RenderTarget) |
+                               static_cast<uint32_t>(TextureUsage::TransferSrc);
+        backbuffer = m_RenderGraphStream.Frame->CreateTexture(
+            "OffscreenOutput", Engine::Renderer::Pipeline::MakeViewTargetDescRG(
+                "OffscreenOutput", w, h, presentedFormat, usage, 1u));
+        m_RenderGraphStream.Frame->MarkOutput(backbuffer);
+        if (m_RGFrameIndex == 1)
+        {
+            const auto api = device.GetAPI();
+            const char* backend = api == GraphicsAPI::Metal ? "Metal" :
+                                  api == GraphicsAPI::Vulkan ? "Vulkan" : "Other";
+            Logger::Log::Info("Runtime: Offscreen output {}x{} backend={} format=BGRA8_UNORM", w, h, backend);
+        }
+    }
+    else if (presents)
+        backbuffer = m_RenderGraphStream.Frame->ImportBackbuffer();
 
     const float debandLsb = Engine::Renderer::ResolveViewDebandThresholdLsb(&rs);
-    const Rendering::TextureFormat presentedFormat =
-        device.GetWindowTargetSwapchainFormat(m_RenderCtx->GetWindowTarget());
     if (device.BuildsPipelineRequestsOffCallingThread())
     {
         Engine::Renderer::RequestViewFinalizePipelineAhead(&device, Rendering::TextureFormat::R16G16B16A16_FLOAT);

@@ -63,8 +63,12 @@ struct GrassIndirectBlockGPU
     uint32 WindGroupCountX = 0;
     uint32 WindGroupCountY = 1;
     uint32 WindGroupCountZ = 1;
+    // X counts nonempty cells or zero on reuse. Y partitions slots within a dense cell.
+    uint32 PlaceGroupCountX = 0;
+    uint32 PlaceGroupCountY = 1;
+    uint32 PlaceGroupCountZ = 1;
 };
-static_assert(sizeof(GrassIndirectBlockGPU) == 20 * kGrassLodCount + 36);
+static_assert(sizeof(GrassIndirectBlockGPU) == 20 * kGrassLodCount + 48);
 static_assert(offsetof(GrassIndirectBlockGPU, WindGroupCountX) % sizeof(uint32) == 0);
 
 class TerrainGrassPlacementStats
@@ -78,7 +82,7 @@ class TerrainGrassPlacementStats
     struct Dispatch
     {
         uint32 Capacity = 0;            // instance slots in the pool both LODs draw from
-        uint32 CellCount = 0;           // cells in the dispatched window (one workgroup each)
+        uint32 CellCount = 0;           // cells in the classification window
         uint32 PlannedCandidates = 0;   // candidates the CPU budget fit expected to survive culling
         uint32 TerrainParamsCount = 0;  // rows the dispatch covers
         uint32 ActiveGrassTerrains = 0; // rows with grass enabled

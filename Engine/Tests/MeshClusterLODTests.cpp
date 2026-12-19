@@ -1181,7 +1181,7 @@ TEST_F(MeshClusterLODAssetTest, ExtractsRegisteredTextureDependenciesThroughTheM
     ImportedMaterialData material{};
     material.DiffuseTexture = first.ToString();
     material.NormalTexture = first.ToString();
-    material.EmissiveTexture = second.ToString();
+    material.Clearcoat.emplace().NormalTexture.Reference = second.ToString();
     ModelAssetFbxTestAccess::DemoteMasks(m_Source, m_Source.GetMeshes(), {material}, {});
     const auto path = m_Temporary.Path() / "dependencies.gecluster";
     ASSERT_TRUE(Cook(path)) << m_Error;
@@ -1208,7 +1208,7 @@ TEST_F(MeshClusterLODAssetTest, ExtractsRegisteredTextureDependenciesThroughTheM
 TEST_F(MeshClusterLODAssetTest, RefusesNonopaqueNonfiniteAndUnresolvedTextureMaterials)
 {
     const auto path = m_Temporary.Path() / "refused.gecluster";
-    for (uint32 fault = 0; fault < 4; ++fault)
+    for (uint32 fault = 0; fault < 7; ++fault)
     {
         SCOPED_TRACE(fault);
         ImportedMaterialData material{};
@@ -1218,6 +1218,9 @@ TEST_F(MeshClusterLODAssetTest, RefusesNonopaqueNonfiniteAndUnresolvedTextureMat
         case 1: material.Roughness = std::numeric_limits<float>::infinity(); break;
         case 2: material.DiffuseTexture = "missing.png"; break;
         case 3: material.NormalTexture = "__embedded:7"; break;
+        case 4: material.Sheen.emplace().RoughnessTexture.Reference = "__embedded:7"; break;
+        case 5: material.Iridescence.emplace().Ior = std::numeric_limits<float>::quiet_NaN(); break;
+        case 6: material.Transmission.emplace().Texture.Reference = "missing-glass.png"; break;
         }
         ModelAssetFbxTestAccess::DemoteMasks(m_Source, m_Source.GetMeshes(), {material}, {});
         EXPECT_FALSE(Cook(path));
@@ -1422,6 +1425,41 @@ TEST_F(MeshClusterLODAssetTest, PackagesFinePagesOnceAndLoadsWithoutTheAuthoring
     ASSERT_TRUE(independent.Load());
     independent.PostLoad();
     EXPECT_EQ(independent.GetClusterLODManifest()->Incarnation, model.GetClusterLODManifest()->Incarnation);
+}
+
+TEST_F(MeshClusterLODAssetTest, MaterialExtensionsSurviveWarmupAndDurableEncoding)
+{
+    Vector<ImportedMaterialData> materials(2);
+    auto& material = materials.front();
+    auto& sheen = material.Sheen.emplace();
+    sheen.ColorFactor = {0.1f, 0.3f, 0.5f};
+    sheen.ColorTexture.Reference = "cloth.png";
+    sheen.RoughnessTexture.Transform[2] = 0.75f;
+    material.Clearcoat.emplace().NormalScale = 0.625f;
+    material.Anisotropy.emplace().Rotation = -0.5f;
+    material.Iridescence.emplace().ThicknessTexture.TexCoord = 1;
+    material.Transmission.emplace().Factor = 0.4f;
+    material.Volume.emplace().AttenuationColor = {0.4f, 0.7f, 0.9f};
+    const auto cache = m_Temporary.Path() / "lobes.json";
+    ASSERT_EQ(WriteImportedMaterialCache(cache, materials), ImportedMaterialCacheWrite::Written);
+    const auto warm = ReadImportedMaterialCache(cache);
+    ASSERT_TRUE(warm);
+    const auto decoded = DeserializeImportedMaterials(SerializeImportedMaterials(*warm));
+    ASSERT_TRUE(decoded);
+    ASSERT_EQ(decoded->size(), 2u);
+    const auto& copy = decoded->front();
+    ASSERT_TRUE(copy.Sheen && copy.Clearcoat && copy.Anisotropy && copy.Iridescence &&
+                copy.Transmission && copy.Volume);
+    EXPECT_EQ(copy.Sheen->ColorFactor, sheen.ColorFactor);
+    EXPECT_EQ(copy.Sheen->ColorTexture.Reference, "cloth.png");
+    EXPECT_EQ(copy.Sheen->RoughnessTexture.Transform[2], 0.75f);
+    EXPECT_EQ(copy.Clearcoat->NormalScale, 0.625f);
+    EXPECT_EQ(copy.Anisotropy->Rotation, -0.5f);
+    EXPECT_EQ(copy.Iridescence->ThicknessTexture.TexCoord, 1);
+    EXPECT_EQ(copy.Transmission->Factor, 0.4f);
+    EXPECT_EQ(copy.Volume->AttenuationColor, material.Volume->AttenuationColor);
+    EXPECT_EQ(copy.Volume->AttenuationDistance, std::numeric_limits<float>::infinity());
+    EXPECT_FALSE(decoded->back().Volume);
 }
 
 TEST_F(MeshClusterLODAssetTest, MaterialEncodingAndDisposableCacheVersionsAreIndependent)

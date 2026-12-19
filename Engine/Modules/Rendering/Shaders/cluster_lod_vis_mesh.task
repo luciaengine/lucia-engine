@@ -88,6 +88,6 @@ void main()
     }
 
     barrier();
-    if (gl_LocalInvocationID.x == 0u)
-        EmitMeshTasksEXT(min(sSurvivingCount, 32u), 1u, 1u);
+    // Emit is a collective operation. Every lane must reach it in uniform control flow.
+    EmitMeshTasksEXT(min(sSurvivingCount, 32u), 1u, 1u);
 }

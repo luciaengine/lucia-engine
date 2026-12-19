@@ -49,6 +49,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 using namespace GameEngine;
@@ -1880,6 +1881,8 @@ TEST(MaterialVariantKeyDerivation, LobeEnableBoolCompilesItsDefine)
         {"enableTransmission", MaterialKeyword::Transmission, "GE_TRANSMISSION_ENABLED"},
         {"enableIridescence",  MaterialKeyword::Iridescence,  "GE_IRIDESCENCE_ENABLED"},
         {"enableUV1Crossfade", MaterialKeyword::UV1Crossfade, "GE_UV1_CROSSFADE"},
+        {"enableDetail",       MaterialKeyword::Detail,       "GE_DETAIL_ENABLED"},
+        {"enableRuntimeVirtualTexture", MaterialKeyword::RuntimeVirtualTexture, "GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED"},
     };
     for (const auto& lobe : kLobes)
     {
@@ -1892,6 +1895,23 @@ TEST(MaterialVariantKeyDerivation, LobeEnableBoolCompilesItsDefine)
         EXPECT_FALSE(DefinesContain(off, lobe.Define)) << lobe.Key;
         EXPECT_FALSE(on == off) << lobe.Key << " must change the variant key so it recompiles";
     }
+}
+
+TEST(MaterialVariantKeyDerivation, RuntimeVirtualTextureDefaultsAndBlendClamp)
+{
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR("Runtime virtual texture test");
+    ASSERT_TRUE(std::holds_alternative<bool>(doc.properties.at("enableRuntimeVirtualTexture")));
+    ASSERT_TRUE(std::holds_alternative<float>(doc.properties.at("runtimeVirtualTextureBlend")));
+    EXPECT_FALSE(std::get<bool>(doc.properties.at("enableRuntimeVirtualTexture")));
+    EXPECT_FLOAT_EQ(std::get<float>(doc.properties.at("runtimeVirtualTextureBlend")), 0.65f);
+
+    doc.properties["runtimeVirtualTextureBlend"] = 1.75f;
+    doc.ClampRuntimeVirtualTextureBlend();
+    EXPECT_FLOAT_EQ(std::get<float>(doc.properties.at("runtimeVirtualTextureBlend")), 1.0f);
+
+    doc.properties["runtimeVirtualTextureBlend"] = -0.25f;
+    doc.ClampRuntimeVirtualTextureBlend();
+    EXPECT_FLOAT_EQ(std::get<float>(doc.properties.at("runtimeVirtualTextureBlend")), 0.0f);
 }
 
 // Thick refraction implies the base transmission lobe: the thick GLSL is nested inside
@@ -2427,9 +2447,10 @@ TEST(MaterialPrewarmVariantsTest, ContributorColorDepthTestHonorsSurfaceAndPrepa
     EXPECT_EQ(ContributorColorDepthTest(interned, true, false), ColorDepthTest::Material);
 }
 
-TEST(MaterialPrewarmVariantsTest, MakeShaderCacheKeyAddsPrepassCoverageEqualForLodCrossfadeEqualToPrepass)
+TEST_F(MaterialShaderIdentityTest, MakeShaderCacheKeyAddsPrepassCoverageEqualForLodCrossfadeEqualToPrepass)
 {
     RenderServices services;
+    ASSERT_TRUE(services.Initialize(m_device.get()));
     MaterialBuildContext context{};
     context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
     context.IncludeDirs = {context.AdapterShaderDir};
@@ -2463,6 +2484,7 @@ TEST(MaterialPrewarmVariantsTest, MakeShaderCacheKeyAddsPrepassCoverageEqualForL
     const ShaderCacheKey compatEqual = variants.MakeShaderCacheKeyForTesting(opaque, equalFadeKey);
     EXPECT_FALSE(
         Rendering::HasKeyword(compatEqual.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
+    services.Shutdown();
 }
 
 // Impostors write gl_FragDepth, so their colour draws must keep Material depth testing instead of

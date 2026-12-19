@@ -134,8 +134,8 @@ UnassignedRowIndices ResolveUnassignedRowIndices(const TextureService& textures)
 }
 
 // Writes the unassigned defaults over a zeroed row: the indices above and identity UV transforms.
-// TextureST[8] and TextureST2[8] are split arrays, not interleaved: identity is row0.x = 1 in the first
-// and row1.y = 1 in the second. The sampler word stays 0: preset 0 (LinearRepeat) is a real entry.
+// TextureST and TextureST2 are split arrays, not interleaved: identity is row0.x = 1 in the first
+// and row1.y = 1 in the second. Both sampler words stay 0: preset 0 (LinearRepeat) is a real entry.
 void WriteUnassignedRowDefaults(uint8_t* rowPtr, const UnassignedRowIndices& indices)
 {
     std::memcpy(rowPtr + kMaterialParamBytes, indices.Textures.data(), kTextureIndexBytes);
@@ -170,7 +170,7 @@ void WriteMaterialRow(uint8_t* rowPtr, const Material* mat, const UnassignedRowI
     // Material stores texture transforms interleaved by slot:
     //   slot0 row0, slot0 row1, slot1 row0, slot1 row1, ...
     // The shader SSBO stores them as two arrays:
-    //   TextureST[8] row0s, then TextureST2[8] row1s.
+    //   TextureST[N] row0s, then TextureST2[N] row1s.
     // Repack instead of bulk-copying, otherwise default identity transforms
     // become (u, u) for albedo in bindless draws.
     const float* srcRows = mat->GetTextureTransforms();
@@ -181,8 +181,10 @@ void WriteMaterialRow(uint8_t* rowPtr, const Material* mat, const UnassignedRowI
         std::memcpy(dstRows + (kTextureSlotArraySize + slot) * 4u, srcRows + slot * 8u + 4u, 4u * sizeof(float));
     }
 
-    const uint32_t packedSamplers = mat->GetPackedSamplerIndices();
-    std::memcpy(rowPtr + kSamplerIndicesOffset, &packedSamplers, sizeof(uint32_t));
+    const uint64_t packedSamplers = mat->GetPackedSamplerIndices();
+    const uint32_t samplerWords[2] = {static_cast<uint32_t>(packedSamplers),
+                                      static_cast<uint32_t>(packedSamplers >> 32)};
+    std::memcpy(rowPtr + kSamplerIndicesOffset, samplerWords, sizeof(samplerWords));
     const uint32_t normalVarianceIndex = mat->GetNormalVarianceIndex();
     std::memcpy(rowPtr + kNormalVarianceIndexOffset, &normalVarianceIndex, sizeof(uint32_t));
     const uint32_t albedoCoverageKept = mat->IsAlbedoCoverageKept() ? 1u : 0u;

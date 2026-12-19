@@ -11,9 +11,9 @@
 #include "Networking/SimRecorder.h"
 #include "Networking/SteamLobby.h"
 #include "Types/FlatMap.h"
-#include "Types/FlatSet.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -171,11 +171,25 @@ class NetworkSession
         uint32 PeerId = 0;
         Mathematics::Vector3 InterestOrigin{};
         bool HasInterestOrigin = false;
-        uint32 LastAckedSnapshotTick = 0;
+        uint32 LastAckedSequence = 0;
+        uint32 NextSequence = 1;
+        uint32 PendingReliableSequence = 0;
         uint32 LatestReceivedInputTick = 0;
-        FlatSet<uint64> KnownNetIds;
-        FlatMap<uint64, ReplicatedEntityRecord> BaselineEntities;
-        FlatMap<uint32, FlatMap<uint64, ReplicatedEntityRecord>> SentHistory;
+        struct Identity
+        {
+            uint32 OwnerPeerId;
+            uint32 ArchetypeHash;
+            bool AlwaysRelevant;
+            bool operator==(const Identity&) const = default;
+        };
+        FlatMap<uint64, Identity> KnownIdentities;
+
+        struct SentEntity
+        {
+            ReplicatedEntityRecord Value;
+            std::array<uint32, 5> ChangedAt{};
+        };
+        FlatMap<uint64, SentEntity> SentEntities;
     };
 
     std::unique_ptr<INetTransport> BuildTransport(const NetworkSessionConfig& config,
@@ -184,7 +198,7 @@ class NetworkSession
     void HandleReliableMessage(ConnectionId conn, uint8 channel, std::span<const uint8> data);
     void HandleDatagram(ConnectionId conn, std::span<const uint8> data);
     void SendWelcome(PeerState& peer);
-    void SendSpawnMessage(ConnectionId conn, const ReplicatedEntityRecord& entity);
+    bool SyncEntityIdentity(PeerState& peer, const ReplicatedEntityRecord& entity);
     void SendDespawnMessage(ConnectionId conn, uint64 netId);
     void BroadcastHostSnapshots();
     void SendClientInputAndAck();
@@ -200,7 +214,7 @@ class NetworkSession
     uint32 m_NextPeerId = 2u;
     uint64 m_NextNetId = 1ull;
     uint32 m_Tick = 0u;
-    uint32 m_LatestServerSnapshotTick = 0u;
+    uint32 m_LatestSnapshotSequence = 0u;
     float64 m_TickAccumulatorSeconds = 0.0;
     uint64 m_SnapshotPacketsSent = 0ull;
     uint64 m_EntitiesDeltaCulled = 0ull;

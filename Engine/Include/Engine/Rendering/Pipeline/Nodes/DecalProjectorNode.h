@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Rendering/Decals/MeshDecalRuntime.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Rendering/Core/Device.h"
 
@@ -20,8 +21,17 @@ class DecalProjectorNode final : public IRenderPipelineNode
         Rendering::DescriptorSetLayoutDesc Layout{};
     };
     static bool PreparePipeline(Rendering::IDevice& device, Program& program, bool multisampled);
+    static bool PrepareMeshDecalPipeline(Rendering::IDevice& device, Program& program, const char* package,
+                                         bool skinned, bool mask);
+    bool PrepareMeshDecalPipelines(Rendering::IDevice& device);
 
     Program m_SingleSample;
     Program m_Multisample;
+    Program m_MeshDecalColorStatic;
+    Program m_MeshDecalColorSkinned;
+    Program m_MeshDecalMaskStatic;
+    Program m_MeshDecalMaskSkinned;
+    bool m_MeshDecalPipelinesReady = false;
+    MeshDecalRuntime m_MeshDecalRuntime;
 };
 }

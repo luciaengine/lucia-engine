@@ -9,6 +9,7 @@ namespace GameEngine::Rendering
 {
 class SpecializationConstants;
 struct ViewDesc;
+struct GraphicsPipelineId;
 }
 
 namespace GameEngine::Engine::Renderer
@@ -28,6 +29,11 @@ class ForwardShaderSpecialization
     /// Resolve immutable constants during pass declaration.
     std::shared_ptr<const Rendering::SpecializationConstants> Resolve(
         RenderServices& services, const Rendering::ViewDesc& view);
+
+    /// Match forward preparation order when warming a contributor's concrete pipeline.
+    Rendering::GraphicsPipelineId ResolveWarmPipeline(
+        RenderServices& services, const Rendering::ViewDesc* view, Rendering::GraphicsPipelineId base,
+        const Rendering::SpecializationConstants* draw = nullptr);
 
   private:
     bool HasHexMaterials(RenderServices& services);

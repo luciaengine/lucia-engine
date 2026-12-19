@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of benchmark.py's reduction and comparison: python3 -m unittest Tools/Benchmarks/Scenes/test_benchmark.py"""
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -89,6 +90,7 @@ class ReduceTests(unittest.TestCase):
     def test_percentile_is_nearest_rank(self):
         values = list(range(1, 101))
         self.assertEqual(benchmark.percentile(values, 0.99), 99)
+        self.assertEqual(benchmark.summarize(values)["p95"], 95)
         self.assertEqual(benchmark.percentile(values, 0.5), 50)
         self.assertEqual(benchmark.percentile([7.0], 0.99), 7.0)
 
@@ -123,6 +125,31 @@ class ReduceTests(unittest.TestCase):
             self.assertTrue(active["valid"])
             self.assertEqual(active["poses"][1]["monitorPeaks"], {monitor: 12})
 
+    def test_offscreen_requires_the_actual_target_and_terminal_encode(self):
+        manifest = {"resolution": [1920, 1080], "run": {"offscreen": True}}
+        settings = {"scene": "Interior.scene", "poses": []}
+        pose = raw_pose([5.0], [[["FinalSRGBEncode", 4.0, True]] for _ in range(2)])
+        raw = {"poses": [pose], "offscreen": True}
+        line = "Runtime: Offscreen output 1920x1080 backend=Metal format=BGRA8_UNORM"
+
+        def run_player(command, stdout, **_):
+            stdout.write(line)
+            Path(command[-1]).write_text(json.dumps(raw))
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(benchmark.subprocess, "run", run_player):
+            work = Path(folder)
+            args = ("Interior", settings, manifest, work, work / "Player", work, 10, False)
+            self.assertTrue(benchmark.run_scene(*args)["valid"])
+            raw["offscreen"] = False
+            self.assertFalse(benchmark.run_scene(*args)["valid"])
+            raw["offscreen"] = True
+            pose["profiledFrames"][0]["passes"][0][0] = "Unrelated"
+            self.assertFalse(benchmark.run_scene(*args)["valid"])
+            pose["profiledFrames"][0]["passes"][0][0] = "FinalSRGBEncode"
+            line = "MetalSwapchain: Created window swapchain 1920x1080, presentMode=IMMEDIATE"
+            self.assertFalse(benchmark.run_scene(*args)["valid"])
+
     def test_stalled_pose_with_large_idle_wait_gap_marks_scene_invalid(self):
         pose = raw_pose([30.659], [[["World", 10.752, True]]])
         pose["cpuMs"] = [3.724]
@@ -145,6 +172,22 @@ class ReduceTests(unittest.TestCase):
             self.assertTrue(clean["valid"])
 
 
+class MacCpuLoadTests(unittest.TestCase):
+    def test_removes_player_cpu_from_host_busy_time(self):
+        before = (5.0, (200, 300, 1000, 0), 40.0)
+        after = (7.0, (700, 500, 2290, 10), 46.5)
+        sample = benchmark.mac_cpu_load(before, after, 10, exclude_player=True)
+        self.assertAlmostEqual(sample["backgroundCores"], 0.3)
+        self.assertEqual(sample["playerCpuSeconds"], 6.5)
+        self.assertEqual(sample["seconds"], 2.0)
+
+    def test_rejects_missing_or_backwards_tick_counters(self):
+        before = (5.0, (200, 300, 1000, 0), 40.0)
+        for ticks in ((200, 300, 1000, 0), (199, 300, 2000, 0)):
+            with self.subTest(ticks=ticks), self.assertRaises(OSError):
+                benchmark.mac_cpu_load(before, (7.0, ticks, 40.0), 10)
+
+
 class LogTests(unittest.TestCase):
     def test_a_missing_component_type_is_reported_once(self):
         log = "\n".join(["[1] [WARN] [T:1] Scene: no registered type is named 'EZTree' (on 'a')"] * 3 +
@@ -162,7 +205,167 @@ class LogTests(unittest.TestCase):
         self.assertEqual(benchmark.parse_swapchain(log), (1920, 1080, "FIFO"))
 
 
+    def test_vulkan_moltenvk_records_separate_presentation_line(self):
+        log = "\n".join([
+            "[mvk-info] MoltenVK version 1.4.0, supporting Vulkan version 1.4.0.",
+            "[1] [INFO] [T:1] macOS: using MoltenVK ICD: Contents/Frameworks/MoltenVK_icd.json",
+            "[1] [INFO] [T:1] VulkanDevice: Created window swapchain 1920x1080, VkFormat=50",
+            "[1] [INFO] [T:1] VulkanDevice: Swapchain images=3 presentMode=FIFO_RELAXED displayPaced=true",
+            "[1] [INFO] [T:1] another subsystem requested presentMode=IMMEDIATE",
+        ])
+        details = benchmark.swapchain_details(log)
+        self.assertEqual(details["backend"], "MoltenVK")
+        self.assertEqual(details["driverVersion"], "1.4.0")
+        self.assertEqual(benchmark.parse_swapchain(log), (1920, 1080, "FIFO_RELAXED"))
+        self.assertTrue(details["displayPaced"])
+
+    def test_moltenvk_bundle_can_identify_its_driver_without_a_version_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            contents = Path(folder) / "Player.app" / "Contents"
+            player = contents / "MacOS" / "Player"
+            icd = contents / "Resources" / "vulkan" / "icd.d" / "MoltenVK_icd.json"
+            icd.parent.mkdir(parents=True)
+            icd.write_text("{}", encoding="utf-8")
+            fixture = b"driver fixture"
+            icd.with_name("libMoltenVK.dylib").write_bytes(fixture)
+            log = f"[info] macOS: using MoltenVK ICD: {icd}\n" \
+                  "[info] VulkanDevice: Created window swapchain 1920x1080, VkFormat=50\n" \
+                  "[info] VulkanDevice: Swapchain images=3 presentMode=IMMEDIATE displayPaced=false"
+            details = benchmark.swapchain_details(log, player)
+            self.assertEqual(details["backend"], "MoltenVK")
+            self.assertEqual(details["driverSha256"], hashlib.sha256(fixture).hexdigest())
+            different_icd = benchmark.swapchain_details(log.replace(str(icd), str(icd) + ".external"), player)
+            self.assertIsNone(different_icd["driverSha256"])
+
+    def test_macos_gpu_discovery_supports_pci_keys_without_metal_capability(self):
+        profile = {"SPDisplaysDataType": [{"sppci_model": "Apple test chip",
+                   "sppci_device_type": "spdisplays_gpu", "sppci_cores": "64"}]}
+        with patch.object(benchmark.subprocess, "run", side_effect=[
+                SimpleNamespace(stdout=json.dumps(profile)), SimpleNamespace(stdout="26B131")]):
+            gpu = benchmark.native_macos_gpu()
+        self.assertEqual(gpu["name"], "Apple test chip")
+        self.assertEqual(gpu["gpuCores"], "64")
+        self.assertEqual(gpu["driverInfo"], "macOS build 26B131")
+
+    def test_darwin_native_gpu_discovery_does_not_need_vulkaninfo(self):
+        def probe(command, **_):
+            if command[-1] == "SPDisplaysDataType":
+                return SimpleNamespace(stdout=json.dumps({"SPDisplaysDataType": [{
+                    "spdisplays_model": "Apple test chip", "spdisplays_device_type": "spdisplays_gpu",
+                    "spdisplays_cores": "32",
+                }]}))
+            if command[-1] == "-buildVersion":
+                return SimpleNamespace(stdout="25A100\n")
+            raise FileNotFoundError(command[0])
+
+        with patch.object(benchmark.platform, "system", return_value="Darwin"), \
+                patch.object(benchmark.subprocess, "run", side_effect=probe):
+            gpu = benchmark.gpu_info()
+        self.assertEqual(gpu["name"], "Apple test chip")
+        self.assertEqual(gpu["driver"], "Apple Metal")
+        self.assertEqual(gpu["driverInfo"], "macOS build 25A100")
+        self.assertEqual(gpu["source"], "system_profiler")
+
+
+class MatrixTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def release(self, device, backend):
+        data = result("a" * 40, 10.0, pass_ms=4.0)
+        data.update(format=benchmark.RESULT_FORMAT, configuration="Release", profileSha256="b" * 64,
+                    date="2026-01-02T03:04:05+00:00",
+                    run={"warmupFrames": 5, "timingFrames": 10, "profiledFrames": 4})
+        data["machine"] = {"device": device, "gpu": {"name": f"{backend} fixture GPU", "driver": backend,
+                           "driverInfo": "driver fixture 1"}, "cpu": "test CPU", "cores": 4, "os": "fixture OS"}
+        data["scenes"]["Forest"].update(scene="Scenes/Forest.scene", backend=backend, environment={}, pipeline=None,
+                                        swapchain={"width": 1920, "height": 1080, "presentMode": "IMMEDIATE"})
+        return data
+
+    def write(self, name, data):
+        path = self.root / name
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return path
+
+    def matrix(self, first, second, output="matrix.md"):
+        target = self.root / output
+        benchmark.command_matrix(SimpleNamespace(results=[first, second], out=target))
+        return target.read_text(encoding="utf-8")
+
+    def test_report_is_reproducible_across_input_orders_and_preserves_input_evidence(self):
+        first = self.write("first.json", self.release("GPU | B", "Metal"))
+        second_data = self.release("GPU A", "Vulkan")
+        pose = benchmark.reduce_pose(raw_pose(list(range(10, 20)), [[["World", 5.0, True]]] * 4), [])
+        second_data["scenes"]["Forest"]["poses"] = [pose]
+        second = self.write("second.json", second_data)
+        forward = self.matrix(first, second)
+        self.assertEqual(forward, self.matrix(second, first, "reversed.md"))
+        self.assertIn("GPU &#124; B", forward)
+        self.assertIn("fixture OS", forward)
+        self.assertIn(hashlib.sha256(first.read_bytes()).hexdigest(), forward)
+        self.assertIn("| Forest | a | GPU A | 14.500 | 19.000 | 5.000 | 5.000 | 10 / 4 |", forward)
+
+    def test_nonrelease_invalid_scene_and_telemetry_are_refused(self):
+        first = self.write("base.json", self.release("base", "Metal"))
+        existing = self.root / "matrix.md"
+        existing.write_text("keep prior publication", encoding="utf-8")
+        other = self.release("head", "Vulkan")
+        other["configuration"] = "DebugFast"
+        with self.assertRaisesRegex(SystemExit, "requires Release"):
+            self.matrix(first, self.write("debug.json", other))
+        other["configuration"] = "Release"
+        other["scenes"]["Forest"].update(valid=False, problems=["Ocean did not render"])
+        with self.assertRaisesRegex(SystemExit, "invalid scene 'Forest': Ocean did not render"):
+            self.matrix(first, self.write("bad_scene.json", other))
+        other["scenes"]["Forest"].update(valid=True, problems=[])
+        other["steamTelemetry"] = {"valid": False, "problems": ["thermal limit"]}
+        with self.assertRaisesRegex(SystemExit, "invalid Steam telemetry.*thermal limit"):
+            self.matrix(first, self.write("bad_telemetry.json", other))
+        self.assertEqual(existing.read_text(encoding="utf-8"), "keep prior publication")
+
+    def test_mismatched_sha_profile_scene_set_pose_and_pacing_are_refused(self):
+        first = self.write("base.json", self.release("base", "Metal"))
+        for field in ("buildSha", "profileSha256", "pipeline", "yawDeg", "presentMode", "missing scene"):
+            with self.subTest(field=field):
+                other = self.release("head", "Vulkan")
+                forest = other["scenes"]["Forest"]
+                if field in ("buildSha", "profileSha256"):
+                    other[field] = "c" * len(other[field])
+                elif field == "pipeline":
+                    forest[field] = {"virtualShadows": False}
+                elif field == "yawDeg":
+                    forest["poses"][0][field] = 15
+                elif field == "presentMode":
+                    forest["swapchain"][field] = "MAILBOX"
+                else:
+                    other["scenes"]["City"] = other["scenes"].pop("Forest")
+                with self.assertRaisesRegex(SystemExit, "build SHA differs|mismatched"):
+                    self.matrix(first, self.write("head.json", other))
+
+    def test_missing_p95_or_duplicate_device_is_refused(self):
+        first = self.write("base.json", self.release("base", "Metal"))
+        other = self.release("head", "Vulkan")
+        del other["scenes"]["Forest"]["poses"][0]["frameMs"]["p95"]
+        with self.assertRaisesRegex(SystemExit, "no valid frameMs p95"):
+            self.matrix(first, self.write("legacy.json", other))
+        with self.assertRaisesRegex(SystemExit, "distinct device"):
+            self.matrix(first, first)
+
+
 class CompareTests(unittest.TestCase):
+    def test_comparison_and_noise_reject_mixed_output_modes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "base.json"
+            head = Path(folder) / "head.json"
+            base.write_text(json.dumps(result("a", 10.0)))
+            head.write_text(json.dumps(dict(result("a", 10.0), run={"offscreen": True})))
+            with self.assertRaisesRegex(SystemExit, "offscreen"):
+                benchmark.command_compare(SimpleNamespace(base=base, head=head))
+            with self.assertRaisesRegex(SystemExit, "offscreen"):
+                benchmark.command_noise(SimpleNamespace(results=[base, head]))
+
     def test_an_invalid_steam_run_cannot_be_compared_or_used_for_noise(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "result.json"

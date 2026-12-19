@@ -120,7 +120,7 @@ bool Application::Initialize() {
 	    // GetInputSystem(), while the main loop handles per-frame pumping.
 #if defined(GE_PLATFORM_MOBILE)
     // SDL's mobile subsystems must exist before the backend's discovery job can start.
-    if (!m_Config.Headless && !Platform::Window::Initialize())
+    if (!m_Config.Headless && !m_Config.Offscreen && !Platform::Window::Initialize())
     {
         EngineCore::GetInstance().Shutdown();
         return false;
@@ -128,8 +128,8 @@ bool Application::Initialize() {
 #endif
 	    m_InputSystem = std::make_unique<Input::InputSystem>();
 	    // Gamepad discovery starts on a blocking job; frames read no pad until it returns.
-	    // A headless application reads no gamepad, so it starts no backend.
-	    if (!m_Config.Headless)
+	    // A windowless application reads no gamepad, so it starts no backend.
+	    if (!m_Config.Headless && !m_Config.Offscreen)
 	        m_GamepadPoller = std::make_unique<Input::GamepadPoller>(EngineCore::GetInstance().GetJobSystem(),
 	                                                                 Input::CreatePlatformGamepadBackend());
 	    // Expose input to Engine-level services (e.g. ScriptingABI) via a non-owning pointer.
@@ -178,8 +178,8 @@ void Application::RunPlatformLoop() {
 
 bool Application::PollEventsAndTick() {
     if (m_ShouldExit) return false;
-    // A headless application has no window, so there are no events to pump.
-    if (m_Config.Headless) return Tick();
+    // Neither windowless mode has native events to pump.
+    if (m_Config.Headless || m_Config.Offscreen) return Tick();
     // Native refresh callbacks run whole frames inside the pump: an uncovered
     // window, and every step of a live resize while the OS holds the pump. A
     // frame that completed there is this step's frame; ticking again would

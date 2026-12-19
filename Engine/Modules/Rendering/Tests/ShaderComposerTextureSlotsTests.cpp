@@ -83,10 +83,10 @@ TEST(ResolveTextureSlots, UserNamePacksIntoLowestFreeOrdinal)
     EXPECT_EQ(OrdinalOf(r, "flowMask"), 2);
 }
 
-// The shipped standard surface declares its whole texture set. The six ladder names keep their
-// canonical ordinals, and heightMap, the surface's own name, packs onto the first free one: a
-// surface declaring heightMap alone would pack it onto ordinal 0 and alias the albedo.
-TEST(ResolveTextureSlots, StandardSurfaceDeclaresHeightMapOnOrdinalSix)
+// The shipped standard surface declares its whole texture set. The ladder names keep their
+// canonical ordinals, heightMap, the surface's own name, packs onto the first free one, and the
+// four detail maps take their canonical secondary ordinals 8..11.
+TEST(ResolveTextureSlots, StandardSurfaceDeclaresDetailSlotsOnSecondaryOrdinals)
 {
     const fs::path surface = fs::path(RENDERING_SOURCE_DIR) / "Shaders" / "Surfaces" / "standard_pbr.glsl";
     std::ifstream in(surface, std::ios::binary);
@@ -96,7 +96,7 @@ TEST(ResolveTextureSlots, StandardSurfaceDeclaresHeightMapOnOrdinalSix)
     const auto r = ShaderComposer::ResolveTextureSlots(source);
     ASSERT_FALSE(r.Rejected) << r.RejectReason;
     ASSERT_TRUE(r.HasDeclarations);
-    EXPECT_EQ(r.DeclaredSlots.size(), 7u);
+    EXPECT_EQ(r.DeclaredSlots.size(), 11u);
     EXPECT_EQ(OrdinalOf(r, "albedoMap"), 0);
     EXPECT_EQ(OrdinalOf(r, "normalMap"), 1);
     EXPECT_EQ(OrdinalOf(r, "metallicRoughnessMap"), 2);
@@ -104,6 +104,10 @@ TEST(ResolveTextureSlots, StandardSurfaceDeclaresHeightMapOnOrdinalSix)
     EXPECT_EQ(OrdinalOf(r, "aoMap"), 4);
     EXPECT_EQ(OrdinalOf(r, "coatNormalMap"), 5);
     EXPECT_EQ(OrdinalOf(r, "heightMap"), 6);
+    EXPECT_EQ(OrdinalOf(r, "detailAlbedoMap"), 8);
+    EXPECT_EQ(OrdinalOf(r, "detailNormalMap"), 9);
+    EXPECT_EQ(OrdinalOf(r, "detailRoughnessMap"), 10);
+    EXPECT_EQ(OrdinalOf(r, "detailCavityMap"), 11);
 }
 
 // User names sort lexicographically into the free ordinals, deterministically.
@@ -166,12 +170,11 @@ TEST(ResolveTextureSlots, SelfContainedUserSurfaceNotRejected)
     EXPECT_EQ(OrdinalOf(r, "flowMask"), 0); // only slot -> lowest free ordinal
 }
 
-// More declared user slots than the 8-slot window can hold is a hard rejection
-// (the 8->16 lift is a separate slice).
+// More declared user slots than the 12-slot window can hold is a hard rejection.
 TEST(ResolveTextureSlots, RejectsWhenExceedingSlotWindow)
 {
     std::string src;
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 13; ++i)
         src += "// @texture userTex" + std::to_string(i) + " linear\n";
     const auto r = ShaderComposer::ResolveTextureSlots(src);
     EXPECT_TRUE(r.Rejected);
@@ -344,4 +347,20 @@ TEST(ResolveTextureSlots, RealRawOrdinalUsageStillRejects)
         "SurfaceOutput EvaluateSurface(SurfaceInput sIn) { return DefaultSurfaceOutput(); }\n";
     const auto res = ShaderComposer::ResolveTextureSlots(src);
     EXPECT_TRUE(res.Rejected);
+}
+
+TEST(ResolveTextureSlots, ImportedGltfUsesTheExistingPhysicalTextureWindow)
+{
+    const fs::path surface = fs::path(RENDERING_SOURCE_DIR) / "Shaders" / "Surfaces" / "standard_pbr_gltf.glsl";
+    std::ifstream in(surface, std::ios::binary);
+    ASSERT_TRUE(in.good()) << "cannot read " << surface.string();
+    const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    const auto result = ShaderComposer::ResolveTextureSlots(source);
+    ASSERT_FALSE(result.Rejected) << result.RejectReason;
+    EXPECT_EQ(OrdinalOf(result, "albedoMap"), 0);
+    EXPECT_EQ(OrdinalOf(result, "coatNormalMap"), 5);
+    EXPECT_EQ(OrdinalOf(result, "gltfSheenColorMap"), 6);
+    for (int slot = 0; slot < 6; ++slot)
+        EXPECT_EQ(OrdinalOf(result, "gltfDataMap" + std::to_string(slot)), 6 + slot);
 }

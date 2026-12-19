@@ -32,6 +32,7 @@
 #include "Physics/PhysicsTypes.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
+#include "PhysicsECS/PhysicsWorldService.h"
 
 #include <algorithm>
 #include <array>
@@ -224,6 +225,35 @@ TEST(PhysicsAcousticAudioTests, AudioSystemPcmClipLowPassAndReverbLiveMix)
     audio.ReleaseClip(impClip);
     audio.SetOutputCaptureCallback(nullptr);
     audio.Shutdown();
+}
+
+TEST(PhysicsAcousticAudioTests, RebindsAfterPhysicsServiceRestart)
+{
+    using Service = GameEngine::PhysicsECS::PhysicsWorldService;
+    ASSERT_FALSE(Service::IsInitialized());
+    AssetManager assets;
+    Audio::AudioSystem audio(assets);
+    Audio::AudioSystemConfig config{};
+    config.output = Audio::AudioOutput::Silent;
+    ASSERT_TRUE(audio.Initialize(config));
+
+    ECS::World world;
+    GameEngine::Engine::Audio::PhysicsAudioSystem system(&audio);
+    Physics::PhysicsWorldSettings settings{};
+    settings.numThreads = 1;
+    for (int cycle = 0; cycle < 3; ++cycle)
+    {
+        Service::Initialize(settings);
+        auto& physics = Service::Get();
+        const auto probe = [](const Physics::ContactEvent&) {};
+        const auto before = physics.AddContactListener(probe);
+        system.Update(world, kDt);
+        system.Update(world, kDt);
+        // Listener IDs are sequential. Each new world needs exactly one audio subscription.
+        EXPECT_EQ(physics.AddContactListener(probe), before + 2u);
+        Service::Shutdown();
+    }
+    system.DetachPhysicsWorld();
 }
 
 TEST(PhysicsAcousticAudioTests, LivePhysicsContactsTriggerSynthesizedAudioOnBothBackends)

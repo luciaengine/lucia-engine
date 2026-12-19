@@ -226,12 +226,12 @@ def StampedLine(text: str, seconds: float | None) -> str:
     return stamp + head + separator + rest
 
 
-def CentrePixel(png: bytes) -> tuple[int, int, int] | None:
-    """Decode the PNG far enough to read its centre pixel (stdlib only)."""
+def PngRows(png: bytes):
+    """Yield the width, height, channel count and pixels of each noninterlaced RGB(A) PNG row."""
     import zlib
 
     if png[:8] != b"\x89PNG\r\n\x1a\n":
-        return None
+        return
     pos, width, height, depth, colour = 8, 0, 0, 0, 0
     idat = b""
     while pos < len(png):
@@ -243,14 +243,13 @@ def CentrePixel(png: bytes) -> tuple[int, int, int] | None:
         elif kind == b"IDAT":
             idat += body
         pos += 12 + length
-    if depth != 8 or colour not in (2, 6):
-        return None
+    if depth != 8 or colour not in (2, 6) or png[28] != 0:
+        return
     channels = 3 if colour == 2 else 4
     raw = zlib.decompress(idat)
     stride = width * channels
     previous = bytearray(stride)
     row = bytearray(stride)
-    target = height // 2
     for y in range(height):
         filterType = raw[y * (stride + 1)]
         line = raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)]
@@ -270,10 +269,16 @@ def CentrePixel(png: bytes) -> tuple[int, int, int] | None:
                 pa, pb, pc = abs(p - left), abs(p - up), abs(p - upLeft)
                 pred = left if (pa <= pb and pa <= pc) else (up if pb <= pc else upLeft)
                 row[x] = (row[x] + pred) & 0xFF
-        if y == target:
+        yield width, height, channels, row
+        previous = row
+
+
+def CentrePixel(png: bytes) -> tuple[int, int, int] | None:
+    """Decode the PNG far enough to read its centre pixel (stdlib only)."""
+    for y, (width, height, channels, row) in enumerate(PngRows(png)):
+        if y == height // 2:
             offset = (width // 2) * channels
             return (row[offset], row[offset + 1], row[offset + 2])
-        previous = row
     return None
 
 
@@ -397,6 +402,8 @@ def main() -> int:
                              "distinct ports or they attach to each other's browser")
     parser.add_argument("--seconds", type=float, default=20.0)
     parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--viewport", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"),
+                        help="browser viewport in CSS pixels, with a device scale of one")
     parser.add_argument("--grep", action="append", default=[],
                         help="print only console lines containing one of these")
     parser.add_argument("--eval", dest="evaluate",
@@ -487,6 +494,10 @@ def main() -> int:
         cdp.Send("Runtime.setMaxCallStackSizeToCapture", size=args.stack_frames)
         cdp.Send("Log.enable")
         cdp.Send("Page.enable")
+        if args.viewport:
+            width, height = args.viewport
+            cdp.Send("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                     deviceScaleFactor=1, mobile=False)
         if args.wasm_memory:
             cdp.Send("Page.addScriptToEvaluateOnNewDocument", source=kWasmMemoryRecorder)
         cdp.Send("Page.navigate", url=f"http://127.0.0.1:{args.port}/{args.page}")

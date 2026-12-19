@@ -501,6 +501,24 @@ void OrderPipelinePasses(RenderPipelineBlueprint& blueprint, const RenderPipelin
         const auto* type = registry.Find(pass.type);
         if (!type || !type->FeedsDepthPrepass || firstPrepass == passes.size() || firstPrepass == passIndex)
             continue;
+        // Grass heads join the later non-occluding pass. When explicitly placed behind the forest
+        // pyramid they need the camera depth first. Keep repairing ordinary misplaced feeders.
+        if (pass.type == "TerrainGrass" && passIndex > firstPrepass)
+        {
+            size_t previous = passIndex - 1;
+            while (previous > firstPrepass && !passes[previous].enabled)
+                --previous;
+            if (passes[previous].type == "HZBBuild")
+            {
+                const auto fields = nlohmann::json::parse(passes[previous].passJson, nullptr, false);
+                std::string output;
+                if (JsonTryGetString(fields, "output", output) && output == Names::View::ForestOcclusionHZB)
+                {
+                    prerequisites[passIndex].push_back(previous);
+                    continue;
+                }
+            }
+        }
         prerequisites[firstPrepass].push_back(passIndex);
         if (passIndex < firstPrepass)
             continue;
@@ -1170,9 +1188,8 @@ FlatSet<std::string> SharedPublishTargets(const RenderPipelineBlueprint& bp)
     return targets;
 }
 
-// An enabled occlusion HZBBuild pass (default "reduce": "farthest") builds a pyramid that
-// OcclusionCullP2 reads, or that ScatterB reads for View.MeshletOcclusionHZB. Warn when no
-// enabled reader pass after it consumes that pyramid.
+// Grass and meshlet scatter consume their own named pyramids. Other occlusion
+// pyramids need an explicit OcclusionCullP2 reader after the build.
 void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector<nlohmann::json>& passJson)
 {
     for (size_t buildIndex = 0; buildIndex < bp.passes.size(); ++buildIndex)
@@ -1188,25 +1205,26 @@ void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector
             JsonTryGetString(passJson[buildIndex], "output", authoredOutput) && !authoredOutput.empty())
             output = std::move(authoredOutput);
 
-        const bool meshletPyramid = output == Names::View::MeshletOcclusionHZB;
-        const char* const expectedReader = meshletPyramid ? "ScatterB" : "OcclusionCullP2";
-
         bool readAfter = false;
         std::string readerBeforeId;
         for (size_t otherIndex = 0; otherIndex < bp.passes.size(); ++otherIndex)
         {
             const auto& other = bp.passes[otherIndex];
-            if (!other.enabled || other.type != expectedReader)
-                continue;
-            if (!meshletPyramid)
+            if (other.enabled && otherIndex > buildIndex &&
+                ((other.type == "TerrainGrass" && output == Names::View::ForestOcclusionHZB) ||
+                 (other.type == "ScatterB" && output == Names::View::MeshletOcclusionHZB)))
             {
-                std::string input = Names::View::HZB;
-                if (std::string authoredInput;
-                    JsonTryGetString(passJson[otherIndex], "input", authoredInput) && !authoredInput.empty())
-                    input = std::move(authoredInput);
-                if (input != output)
-                    continue;
+                readAfter = true;
+                break;
             }
+            if (!other.enabled || other.type != "OcclusionCullP2")
+                continue;
+            std::string input = Names::View::HZB;
+            if (std::string authoredInput;
+                JsonTryGetString(passJson[otherIndex], "input", authoredInput) && !authoredInput.empty())
+                input = std::move(authoredInput);
+            if (input != output)
+                continue;
             if (otherIndex > buildIndex)
             {
                 readAfter = true;
@@ -1223,12 +1241,12 @@ void WarnUnreadOcclusionHzbBuilds(RenderPipelineBlueprint& bp, const std::vector
         issue.nodeId = pass.id;
         if (!readerBeforeId.empty())
             issue.message = "pass '" + pass.id + "' builds the occlusion pyramid '" + output +
-                            "' after " + expectedReader + " '" + readerBeforeId + "', which cannot read it; move '" +
+                            "' after OcclusionCullP2 '" + readerBeforeId + "', which cannot read it; move '" +
                             pass.id + "' above '" + readerBeforeId + "'";
         else
             issue.message = "pass '" + pass.id + "' builds the occlusion pyramid '" + output +
-                            "' with no enabled " + expectedReader + " pass after it to read it; add a " +
-                            expectedReader + " pass after '" +
+                            "' with no enabled OcclusionCullP2 pass after it to read it; add an OcclusionCullP2 pass "
+                            "after '" +
                             pass.id + "' or remove '" + pass.id + "'";
         bp.issues.push_back(std::move(issue));
     }

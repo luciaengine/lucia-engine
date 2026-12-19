@@ -22,7 +22,7 @@
 
 // Must match Engine::Renderer::kTextureSlotArraySize and the layout
 // MaterialBindingCache builds.
-#define GE_COMPAT_MATERIAL_SLOT_COUNT 8
+#define GE_COMPAT_MATERIAL_SLOT_COUNT 12
 
 layout(set = 1, binding = 0) uniform texture2D ge_MaterialTextures0;
 layout(set = 1, binding = 1) uniform texture2D ge_MaterialTextures1;
@@ -32,6 +32,10 @@ layout(set = 1, binding = 4) uniform texture2D ge_MaterialTextures4;
 layout(set = 1, binding = 5) uniform texture2D ge_MaterialTextures5;
 layout(set = 1, binding = 6) uniform texture2D ge_MaterialTextures6;
 layout(set = 1, binding = 7) uniform texture2D ge_MaterialTextures7;
+layout(set = 1, binding = 8) uniform texture2D ge_MaterialTextures8;
+layout(set = 1, binding = 9) uniform texture2D ge_MaterialTextures9;
+layout(set = 1, binding = 10) uniform texture2D ge_MaterialTextures10;
+layout(set = 1, binding = 11) uniform texture2D ge_MaterialTextures11;
 
 layout(set = 1, binding = 64) uniform sampler ge_MaterialSamplers0;
 layout(set = 1, binding = 65) uniform sampler ge_MaterialSamplers1;
@@ -41,6 +45,10 @@ layout(set = 1, binding = 68) uniform sampler ge_MaterialSamplers4;
 layout(set = 1, binding = 69) uniform sampler ge_MaterialSamplers5;
 layout(set = 1, binding = 70) uniform sampler ge_MaterialSamplers6;
 layout(set = 1, binding = 71) uniform sampler ge_MaterialSamplers7;
+layout(set = 1, binding = 72) uniform sampler ge_MaterialSamplers8;
+layout(set = 1, binding = 73) uniform sampler ge_MaterialSamplers9;
+layout(set = 1, binding = 74) uniform sampler ge_MaterialSamplers10;
+layout(set = 1, binding = 75) uniform sampler ge_MaterialSamplers11;
 
 // GLSL cannot return an opaque sampler type from a function, so the slot walk
 // has to complete the sample. Both entry points take the slot ordinal the
@@ -58,7 +66,11 @@ vec4 ge_CompatSampleSlot(uint slot, vec2 uv, float bias)
     case 4u: return texture(sampler2D(ge_MaterialTextures4, ge_MaterialSamplers4), uv, bias);
     case 5u: return texture(sampler2D(ge_MaterialTextures5, ge_MaterialSamplers5), uv, bias);
     case 6u: return texture(sampler2D(ge_MaterialTextures6, ge_MaterialSamplers6), uv, bias);
-    default: return texture(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), uv, bias);
+    case 7u: return texture(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), uv, bias);
+    case 8u: return texture(sampler2D(ge_MaterialTextures8, ge_MaterialSamplers8), uv, bias);
+    case 9u: return texture(sampler2D(ge_MaterialTextures9, ge_MaterialSamplers9), uv, bias);
+    case 10u: return texture(sampler2D(ge_MaterialTextures10, ge_MaterialSamplers10), uv, bias);
+    default: return texture(sampler2D(ge_MaterialTextures11, ge_MaterialSamplers11), uv, bias);
     }
 }
 
@@ -75,7 +87,11 @@ vec4 ge_CompatSampleSlotGrad(uint slot, vec2 uv, vec2 uvPerPixelX, vec2 uvPerPix
     case 4u: return textureGrad(sampler2D(ge_MaterialTextures4, ge_MaterialSamplers4), uv, uvPerPixelX, uvPerPixelY);
     case 5u: return textureGrad(sampler2D(ge_MaterialTextures5, ge_MaterialSamplers5), uv, uvPerPixelX, uvPerPixelY);
     case 6u: return textureGrad(sampler2D(ge_MaterialTextures6, ge_MaterialSamplers6), uv, uvPerPixelX, uvPerPixelY);
-    default: return textureGrad(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), uv, uvPerPixelX, uvPerPixelY);
+    case 7u: return textureGrad(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), uv, uvPerPixelX, uvPerPixelY);
+    case 8u: return textureGrad(sampler2D(ge_MaterialTextures8, ge_MaterialSamplers8), uv, uvPerPixelX, uvPerPixelY);
+    case 9u: return textureGrad(sampler2D(ge_MaterialTextures9, ge_MaterialSamplers9), uv, uvPerPixelX, uvPerPixelY);
+    case 10u: return textureGrad(sampler2D(ge_MaterialTextures10, ge_MaterialSamplers10), uv, uvPerPixelX, uvPerPixelY);
+    default: return textureGrad(sampler2D(ge_MaterialTextures11, ge_MaterialSamplers11), uv, uvPerPixelX, uvPerPixelY);
     }
 }
 
@@ -90,7 +106,11 @@ ivec2 ge_CompatSlotSize(uint slot, int lod)
     case 4u: return textureSize(sampler2D(ge_MaterialTextures4, ge_MaterialSamplers4), lod);
     case 5u: return textureSize(sampler2D(ge_MaterialTextures5, ge_MaterialSamplers5), lod);
     case 6u: return textureSize(sampler2D(ge_MaterialTextures6, ge_MaterialSamplers6), lod);
-    default: return textureSize(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), lod);
+    case 7u: return textureSize(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), lod);
+    case 8u: return textureSize(sampler2D(ge_MaterialTextures8, ge_MaterialSamplers8), lod);
+    case 9u: return textureSize(sampler2D(ge_MaterialTextures9, ge_MaterialSamplers9), lod);
+    case 10u: return textureSize(sampler2D(ge_MaterialTextures10, ge_MaterialSamplers10), lod);
+    default: return textureSize(sampler2D(ge_MaterialTextures11, ge_MaterialSamplers11), lod);
     }
 }
 
@@ -105,7 +125,11 @@ vec4 ge_CompatSampleSlotLod(uint slot, vec2 uv, float lod)
     case 4u: return textureLod(sampler2D(ge_MaterialTextures4, ge_MaterialSamplers4), uv, lod);
     case 5u: return textureLod(sampler2D(ge_MaterialTextures5, ge_MaterialSamplers5), uv, lod);
     case 6u: return textureLod(sampler2D(ge_MaterialTextures6, ge_MaterialSamplers6), uv, lod);
-    default: return textureLod(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), uv, lod);
+    case 7u: return textureLod(sampler2D(ge_MaterialTextures7, ge_MaterialSamplers7), uv, lod);
+    case 8u: return textureLod(sampler2D(ge_MaterialTextures8, ge_MaterialSamplers8), uv, lod);
+    case 9u: return textureLod(sampler2D(ge_MaterialTextures9, ge_MaterialSamplers9), uv, lod);
+    case 10u: return textureLod(sampler2D(ge_MaterialTextures10, ge_MaterialSamplers10), uv, lod);
+    default: return textureLod(sampler2D(ge_MaterialTextures11, ge_MaterialSamplers11), uv, lod);
     }
 }
 

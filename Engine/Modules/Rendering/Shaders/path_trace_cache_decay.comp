@@ -72,6 +72,19 @@ void main()
         return;
     }
 
+    // Even nonzero tags store photon flux. Sum contributions per frame
+    // (including empty frames), since density determines focused intensity.
+    if ((key & 1u) == 0u)
+    {
+        vec3 previous = ge_ptRadCache[idx].MeanAndShortR.rgb;
+        vec3 flux = vec3(kr.yzw) / 1024.0;
+        ge_ptRadCache[idx].MeanAndShortR.rgb = mix(previous, flux, 0.125);
+        ge_ptRadCache[idx].KeyAndFrameRgb.yzw = uvec3(0u);
+        ge_ptRadCache[idx].FrameCountMeta.x = 0u;
+        ge_ptRadCache[idx].FrameCountMeta.z = 1u;
+        return;
+    }
+
     vec4 meanShortR = ge_ptRadCache[idx].MeanAndShortR;
     vec4 shortGbStats = ge_ptRadCache[idx].ShortGBAndStats;
     vec2 incVbbr = unpackHalf2x16(floatBitsToUint(shortGbStats.w));

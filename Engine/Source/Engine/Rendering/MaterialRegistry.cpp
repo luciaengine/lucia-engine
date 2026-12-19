@@ -3,6 +3,7 @@
 
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Materials/LegacyMaterialLanes.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
@@ -40,7 +41,15 @@ void ApplyDocumentPropertiesToMaterial(Material& mat, const MaterialDocument& do
         const StringId sid = HashStringId(propName);
         if (const float* fval = std::get_if<float>(&propValue))
         {
-            mat.SetFloat(sid, *fval);
+            float value = *fval;
+            if (propName == "detailAlbedoStrength" || propName == "detailNormalStrength" ||
+                propName == "detailRoughnessStrength" || propName == "detailCavityStrength")
+                value = Math::Clamp01(value);
+            else if (propName == "detailUVScale")
+                value = std::clamp(value, 0.01f, 64.0f);
+            else if (propName == "runtimeVirtualTextureBlend")
+                value = Math::Clamp01(value);
+            mat.SetFloat(sid, value);
         }
         else if (const int32_t* ival = std::get_if<int32_t>(&propValue))
         {
@@ -49,7 +58,15 @@ void ApplyDocumentPropertiesToMaterial(Material& mat, const MaterialDocument& do
             // hand-authored 1 parses as int. Every hand-wired lane is a float, so int
             // BITS memcpy'd into a lane read 1 as 1e-45 (~0.0) on the GPU. Land
             // document scalars as float, like the bool branch below.
-            mat.SetFloat(sid, static_cast<float>(*ival));
+            float value = static_cast<float>(*ival);
+            if (propName == "detailAlbedoStrength" || propName == "detailNormalStrength" ||
+                propName == "detailRoughnessStrength" || propName == "detailCavityStrength")
+                value = Math::Clamp01(value);
+            else if (propName == "detailUVScale")
+                value = std::clamp(value, 0.01f, 64.0f);
+            else if (propName == "runtimeVirtualTextureBlend")
+                value = Math::Clamp01(value);
+            mat.SetFloat(sid, value);
         }
         else if (const std::vector<float>* vval = std::get_if<std::vector<float>>(&propValue))
         {
@@ -164,6 +181,15 @@ Rendering::ShaderVariantKey DeriveBaseVariantKey(const MaterialDocument& doc)
     if (auto it = doc.properties.find("enableUV1Crossfade"); it != doc.properties.end())
         if (const bool* on = std::get_if<bool>(&it->second); on && *on)
             key.materialKeywords |= Rendering::MaterialKeyword::UV1Crossfade;
+    // Detail-layer opt-in: compiles the secondary albedo/normal/roughness/cavity samples
+    // and their strength blends into StandardPBR. Off by default, so no detail fetch is emitted.
+    if (auto it = doc.properties.find("enableDetail"); it != doc.properties.end())
+        if (const bool* on = std::get_if<bool>(&it->second); on && *on)
+            key.materialKeywords |= Rendering::MaterialKeyword::Detail;
+    // Runtime virtual texture opt-in: compiles the projected cache sample and base-colour blend in StandardPBR.
+    if (auto it = doc.properties.find("enableRuntimeVirtualTexture"); it != doc.properties.end())
+        if (const bool* on = std::get_if<bool>(&it->second); on && *on)
+            key.materialKeywords |= Rendering::MaterialKeyword::RuntimeVirtualTexture;
     // Anisotropy opt-in: an explicit enableAnisotropy bool reshapes the base GGX lobe
     // along the tangent (uParams11.x drives the signed amount). Off by default.
     if (auto it = doc.properties.find("enableAnisotropy"); it != doc.properties.end())
@@ -295,6 +321,12 @@ void MaterialRegistry::ApplyLegacySurfaceProperties(Material& mat, const Materia
         mat.SetVector(HashStringId("baseColor"), defaultBaseColor, 4);
         mat.SetFloat(HashStringId("metallic"), 0.0f);
         mat.SetFloat(HashStringId("roughness"), 0.5f);
+        mat.SetFloat(HashStringId("detailUVScale"), 1.0f);
+        mat.SetFloat(HashStringId("detailAlbedoStrength"), 1.0f);
+        mat.SetFloat(HashStringId("detailNormalStrength"), 1.0f);
+        mat.SetFloat(HashStringId("detailRoughnessStrength"), 1.0f);
+        mat.SetFloat(HashStringId("detailCavityStrength"), 1.0f);
+        mat.SetFloat(HashStringId("runtimeVirtualTextureBlend"), 0.65f);
         mat.SetFloat(HashStringId("hexTiling"), 0.0f);
         mat.SetFloat(HashStringId("hexBlend"), 0.5f);
         mat.SetFloat(HashStringId("hexRotation"), 1.0f);

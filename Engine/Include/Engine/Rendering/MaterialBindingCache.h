@@ -20,8 +20,8 @@ class Material;
 enum class SlotDefaultTexture : uint8_t;
 
 // Builds and caches the set-1 bind group the compatibility profile samples
-// material textures through: one texture per slot ordinal at bindings 0..7 and
-// the sampler of that slot's SamplerPreset at bindings 64..71. The layout must stay in
+// material textures through: one texture per slot ordinal at bindings 0..11 and
+// the sampler of that slot's SamplerPreset at bindings 64..75. The layout must stay in
 // lockstep with the GE_COMPAT_PROFILE block of
 // Engine/Modules/Rendering/Shaders/Includes/bindless_textures.glsl.
 //
@@ -87,12 +87,12 @@ class MaterialBindingCache
     struct Entry
     {
         Rendering::DescriptorSetHandle Set{};
-        uint32_t PackedSamplerPresets = 0;
+        uint64_t PackedSamplerPresets = 0;
     };
 
     // Caller must hold m_Mutex. Slot i samples through the sampler that
     // `resolveSampler` gives for nibble i of `packedSamplerPresets`.
-    Rendering::DescriptorSetHandle CreateSetLocked(const Material* material, uint32_t packedSamplerPresets,
+    Rendering::DescriptorSetHandle CreateSetLocked(const Material* material, uint64_t packedSamplerPresets,
                                                    SamplerResolver resolveSampler, const char* debugName);
     void ReleaseLocked(Rendering::DescriptorSetHandle set);
 

@@ -276,7 +276,7 @@ std::optional<ProbeRun> RunProbe(IDevice& device, const char* shader, const Came
             std::vector<Mathematics::Vector4> zeros(samples.size());
 
             DescriptorSetLayoutDesc layout{};
-            for (uint32_t binding : {0u, 1u, 4u, 10u, 11u})
+            for (uint32_t binding : {0u, 1u, 4u, 10u, 11u, 81u})
                 layout.bindings.push_back({binding, DescriptorType::StorageBuffer, 1, kShaderStageCompute});
             for (uint32_t binding : {2u, 5u, 6u, 7u})
                 layout.bindings.push_back({binding, DescriptorType::UniformBuffer, 1, kShaderStageCompute});
@@ -297,6 +297,18 @@ std::optional<ProbeRun> RunProbe(IDevice& device, const char* shader, const Came
                 HostBuffer(device, owned, samples.data(), samples.size() * sizeof(ProbeSample));
             const BufferHandle resultBuffer =
                 HostBuffer(device, owned, zeros.data(), zeros.size() * sizeof(Mathematics::Vector4));
+            // LightProfiles is a required storage binding even when both light slots are inactive.
+            // One radial profile, eight azimuths at each of 0, 90 and 180 degrees.
+            struct ProfileTable
+            {
+                std::array<uint32_t, 4> Header{1u, 3u, 8u, 0u};
+                std::array<float, 24> Samples{};
+            };
+            ProfileTable profile{};
+            std::fill_n(profile.Samples.begin(), 8, 1.0f);
+            std::fill_n(profile.Samples.begin() + 8, 8, 0.25f);
+            const BufferHandle profiles = HostBuffer(device, owned, &profile, sizeof(profile));
+            device.UpdateStorageBufferBinding(set, 81, profiles, 0, sizeof(profile));
             device.UpdateStorageBufferBinding(set, 0, indexBuffer, 0, indices.size() * sizeof(uint32_t));
             device.UpdateStorageBufferBinding(set, 1, clusterBuffer, 0, sizeof(clusters));
             device.UpdateBufferBinding(set, 2, paramsBuffer, 0, sizeof(clusterParams));
@@ -450,6 +462,26 @@ double LightPositionError(const CameraData& camera, const WorldPosition& shadowP
 }
 
 } // namespace
+
+TEST(LocalLightRelativeFrame, RadialIesProfileKeepsItsIntensityAcrossTheAzimuthSeam)
+{
+    IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    const CameraData camera = CameraAt(kNearBase + kEye);
+    auto samples = ProbeSamples({kNearBase + Vector3{0.0f, 1.0f, kWallZ},
+                                 kNearBase + Vector3{0.0f, 2.0f, kWallZ}});
+    // A 3-4-5 triangle keeps the polar angle at 45 degrees and exercises both
+    // interpolation intervals adjacent to the wrap, including the last column.
+    samples[0].Normal = Mathematics::Vector4{4.0f, 3.0f, 5.0f, 0.0f};
+    samples[1].Normal = Mathematics::Vector4{4.0f, -3.0f, 5.0f, 0.0f};
+    const auto run = RunProbe(*device, kLightingProbe, camera, camera, SceneLights(kNearBase, 0), samples);
+    ASSERT_TRUE(run.has_value());
+    ASSERT_EQ(run->Results.size(), 2u);
+    // At 45 degrees the sample lies halfway between the first two rows.
+    for (const auto& result : run->Results)
+        EXPECT_NEAR(result[3], 0.625f, 0.001f);
+}
 
 // A point and a spot light 141 km from the origin light a wall as the same lights light the same wall
 // near the origin. The light vectors subtract positions relative to the view's sector.

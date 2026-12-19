@@ -18,6 +18,7 @@ add_library(TerrainECS OBJECT
     Source/TerrainRenderFeature.cpp
     Source/GrassWindVolumeRing.cpp
     Source/GrassWindVolumeExtractor.cpp
+    Source/GrassInteractionVolumeExtractor.cpp
     Source/TerrainMaterialAuthoring.cpp
     Source/TerrainMaterialLibraryCache.cpp
     Source/TerrainUploadNode.cpp

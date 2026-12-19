@@ -51,7 +51,7 @@ struct PhysicsAudioSystem::Impl
     Physics::PhysicsWorld* explicitPhysicsWorld = nullptr;
     Physics::PhysicsWorld* boundPhysicsWorld = nullptr;
     Physics::PhysicsWorld::ListenerId listenerId = 0u;
-    uint64 observedServiceGeneration = 0u;
+    uint64 boundServiceGeneration = 0u;
     uint64 lastResetGeneration = 0u;
     uint64 totalImpactsPlayed = 0u;
 
@@ -71,19 +71,26 @@ struct PhysicsAudioSystem::Impl
 
     void UnbindListener()
     {
-        if (boundPhysicsWorld && listenerId != 0u)
+        // Shutdown destroys the service world and its listeners before the next audio update.
+        // Generation zero denotes an explicit, caller-owned world.
+        const bool alive = boundServiceGeneration == 0u ||
+                           boundServiceGeneration == PhysicsECS::PhysicsWorldService::GetWorldGeneration();
+        if (alive && boundPhysicsWorld && listenerId != 0u)
             boundPhysicsWorld->RemoveContactListener(listenerId);
         boundPhysicsWorld = nullptr;
+        boundServiceGeneration = 0u;
         listenerId = 0u;
         std::lock_guard<std::mutex> lock(contactMutex);
         queuedContacts.clear();
     }
 
-    void BindToPhysicsWorld(Physics::PhysicsWorld* pw)
+    void BindToPhysicsWorld(Physics::PhysicsWorld* pw, uint64 serviceGeneration = 0u)
     {
-        if (pw == boundPhysicsWorld)
+        // The allocator can reuse the previous world's address.
+        if (serviceGeneration == boundServiceGeneration && pw == boundPhysicsWorld)
             return;
         UnbindListener();
+        boundServiceGeneration = serviceGeneration;
         if (!pw)
             return;
         boundPhysicsWorld = pw;
@@ -165,12 +172,11 @@ void PhysicsAudioSystem::Update(ECS::World& world, float32 deltaTime)
     {
         const uint64 serviceGen = PhysicsECS::PhysicsWorldService::GetWorldGeneration();
         Physics::PhysicsWorld* serviceWorld = PhysicsECS::PhysicsWorldService::TryGet();
-        if (serviceGen != m_Impl->observedServiceGeneration || serviceWorld != m_Impl->boundPhysicsWorld)
+        if (serviceGen != m_Impl->boundServiceGeneration || serviceWorld != m_Impl->boundPhysicsWorld)
         {
-            m_Impl->observedServiceGeneration = serviceGen;
             m_Impl->StopAllLoops(m_Audio);
             m_Impl->bridge.Reset();
-            m_Impl->BindToPhysicsWorld(serviceWorld);
+            m_Impl->BindToPhysicsWorld(serviceWorld, serviceGen);
         }
     }
 

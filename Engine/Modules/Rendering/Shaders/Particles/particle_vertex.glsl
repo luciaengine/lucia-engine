@@ -29,7 +29,7 @@ float ParticleWingMask(vec2 uv)
 #else
     uint slot = uint(GE_TEXSLOT_wingMaskMap);
     return textureLod(sampler2D(ge_BindlessTextures[nonuniformEXT(Mat.TextureIndices[slot])],
-        ge_BindlessSamplers[nonuniformEXT((Mat.SamplerIndices >> (slot*4u)) & 0xFu)]), uv, 0.0).r;
+        ge_BindlessSamplers[nonuniformEXT((Mat.SamplerIndices[(slot >> 3) & 1u] >> ((slot & 7u) * 4u)) & 0xFu)]), uv, 0.0).r;
 #endif
 }
 

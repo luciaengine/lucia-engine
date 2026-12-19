@@ -75,15 +75,8 @@ struct PerFrameWritePoolConfig
     };
 
     std::array<UsageConfig, kFrameWriteUsageCount> usages = {{
-        // MaterialParams: one row per registered material, kMaterialEntryStride
-        // bytes each (MaterialSsboLayout.h — the material_params.glsl block,
-        // the bindless texture indices, the per-slot UV transform rows and the
-        // packed sampler indices; 784 B for today's field list, and that list
-        // grows by appending). The starting capacity therefore holds
-        // capacityBytes / kMaterialEntryStride materials — about 1.3K, which
-        // covers ordinary scenes — and grows on demand up to 32 MB (~40K).
-        // The cap is per ring slot, so the worst case is 32 MB x the ring depth
-        // (160 MB at 3 frames in flight), and only for a scene that demands it.
+        // MaterialParams stores one kMaterialEntryStride row per registered material
+        // (MaterialSsboLayout.h). Each ring slot grows from 1 MiB to 32 MiB on demand.
         {1u << 20, 256, Rendering::BufferUsage::Storage, 32u << 20},
         // BonePalette: starts at 1 MiB per ring (~21K mat3x4 bones) and grows up to 256 MiB.
         // SkinPaletteAtlas reserves the live palettes at BeginFrame and grows the ring in the

@@ -3,22 +3,15 @@
 
 #include "Includes/bindless_textures.glsl"
 #include "Includes/surface_io.glsl"
+#include "Includes/ggx_anisotropy.glsl"
+#include "Includes/gltf_physical_map_slots.glsl"
+#include "Includes/material_param_lanes.glsl"
 
 #define GE_EXPOSURE_HISTORY_BINDING 9
 #define GE_EXPOSURE_HISTORY_NAME uExposure
 #include "Includes/exposure_history.glsl"
 
-struct GE_MeshGeometryDesc
-{
-    uint64_t VertexAddress;
-    uint64_t IndexAddress;
-    uint VertexStrideBytes;
-    uint FirstVertex;
-    uint FirstIndex;
-    uint IndexKind;         // 0 = uint16, 1 = uint32
-    uint UV0OffsetBytes;    // 0xFFFFFFFFu when absent
-    uint NormalOffsetBytes; // 0xFFFFFFFFu when absent
-};
+#include "Includes/ray_mesh_geometry.glsl"
 
 struct GE_PTInstance
 {
@@ -30,10 +23,10 @@ struct GE_PTMaterialData
 #define GE_FIELD(type, name) type name;
 #include "Includes/material_params.glsl"
 #undef GE_FIELD
-    uint TextureIndices[8];
-    vec4 TextureST[8];
-    vec4 TextureST2[8];
-    uint SamplerIndices;
+    uint TextureIndices[12];
+    vec4 TextureST[12];
+    vec4 TextureST2[12];
+    uint SamplerIndices[2];
     uint NormalVarianceIndex;
     uint AlbedoCoverageKept;
     uint VirtualMaterialBundleId;
@@ -64,7 +57,8 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
 {
     mat4 uInvProj;       // clip -> view (reverse-Z, LH)
     mat4 uInvView;       // view -> world
-    vec4 uCameraPos;     // xyz = world eye
+    vec3 uCameraPos;
+    uint uCacheIndex;    // shared cache age, independent of per-view sample sequences
     mat4 uPrevViewProj;  // previous world -> previous clip (reverse-Z, LH)
     vec4 uPrevCameraPos; // xyz = previous world eye
     vec4 uScalarParams;  // x = skyIntensity, y = radianceClamp, z = hasSkyCube (>0.5), w = totalEmissiveWeight
@@ -80,6 +74,9 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec4 uWaterPlane;         // x = waterY, y = roughness, z = ior, w = waterEnabled (>0.5)
     vec4 uWaterScatter;       // rgb = scatterTint, w = absorptionScale
     vec4 uWaterWaveParams;    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
+    vec3 uAmbient;
+    uint uNonAmbientCount;
+    vec4 uTransmissionBounds; // world center and radius, zero when empty, negative when unbounded
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
@@ -160,7 +157,7 @@ layout(std430, set = 0, binding = 19) readonly buffer PTMaterialFlagsBuffer
 struct GE_PTReservoir
 {
     vec4 Info; // x = uintBitsToFloat(lightKey), y = wSum, z = M, w = W
-    vec4 Meta; // xy = surface UV on area/emissive light, z = 0, w = 0
+    vec4 Meta; // xy = area/emissive UV, z = deferred last frame, w = 0
 };
 
 layout(std430, set = 0, binding = 20) readonly buffer PTPrevReservoirBuffer
@@ -233,21 +230,21 @@ layout(set = 0, binding = 31) uniform sampler2D ge_ptSkyBackdrop;
 #define GE_VIRTUAL_MATERIAL_SAMPLER_BINDING 44
 #include "Includes/virtual_material_lookup.glsl"
 
-void GE_PTApplyVirtualMaterial(GE_PTMaterialData mat, vec2 uv0, bool hasTangentFrame,
+void GE_PTApplyVirtualMaterial(uint row, vec2 uv0, bool hasTangentFrame,
                                vec3 tangentT, vec3 tangentB, vec3 baseN, vec3 geomN,
                                inout vec3 N, inout vec4 albedoSample, inout vec4 mrSample,
                                inout float aoFactor)
 {
-    if (mat.VirtualMaterialBundleId == 0u)
+    if (ge_ptMaterials[row].VirtualMaterialBundleId == 0u)
         return;
-    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(mat.VirtualMaterialBundleId);
+    const uint baseWord = GE_VirtualMaterialFindBundleBaseWord(ge_ptMaterials[row].VirtualMaterialBundleId);
     if (baseWord == kGE_VirtualMaterialNoPage)
         return;
     const uint mipCount = ge_virtualMaterialTable[baseWord + 0u];
     if (mipCount == 0u)
         return;
     const float tailLod = float(mipCount - 1u);
-    const vec2 vmUv = GE_TransformUV(uv0, mat.TextureST[0], mat.TextureST2[0]);
+    const vec2 vmUv = GE_TransformUV(uv0, ge_ptMaterials[row].TextureST[0], ge_ptMaterials[row].TextureST2[0]);
     const GE_VirtualMaterialSample sampled = GE_VirtualMaterialSampleBound(baseWord, vmUv, tailLod);
     if (sampled.FineLayer == kGE_VirtualMaterialNoPage)
         return;
@@ -264,14 +261,14 @@ void GE_PTApplyVirtualMaterial(GE_PTMaterialData mat, vec2 uv0, bool hasTangentF
     }
 }
 
-vec3 PtApplyHeightFog(vec3 sceneLin, vec3 rd, float hitDepth, vec2 uv)
+vec3 PtApplyHeightFog(vec3 sceneLin, vec3 rd, float hitDepth, vec2 uv, float coverage)
 {
     if (uCameraPosRel.w > 0.5 && HeightFogParams.intensity > 1e-5 && hitDepth > 0.0)
     {
         vec3 fogScat = vec3(0.0);
         float fogTrans = 1.0;
         GE_HeightFogSurface(uCameraPosRel.xyz, rd, hitDepth, uv, fogScat, fogTrans);
-        return max(vec3(0.0), sceneLin * fogTrans + fogScat);
+        return max(vec3(0.0), sceneLin * fogTrans + fogScat * coverage);
     }
     return sceneLin;
 }
@@ -301,6 +298,8 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer GE_
 
 const float kPi = 3.14159265359;
 const uint kNoAttrOffset = 0xFFFFFFFFu;
+// Full material support unless the uploaded flag table permits a smaller mask.
+layout(constant_id = 0) const uint kPtMaterialMask = 0xFFFFFFFFu;
 const uint kMatFlagTransmission = 1u << 0;
 const uint kMatFlagClearCoat    = 1u << 1;
 const uint kMatFlagCoatNormal   = 1u << 2;
@@ -308,6 +307,10 @@ const uint kMatFlagSheen        = 1u << 3;
 const uint kMatFlagFuzz         = 1u << 4;
 const uint kMatFlagIridescence  = 1u << 5;
 const uint kMatFlagSubsurface   = 1u << 6;
+const uint kMatFlagGltfPhysical = 1u << 7;
+const uint kMatFlagAnisotropy   = 1u << 8;
+const uint kMatFlagTransmissionThick = 1u << 9;
+const uint kMatFlagGltfUV1 = 1u << 10;
 const uint kInvalidLightKey     = 0xFFFFFFFFu;
 const uint kEmissiveLightBit    = 0x80000000u;
 const uint kRadCacheEntries     = 65536u;
@@ -344,6 +347,9 @@ struct GE_SurfacePbr
     float IridescenceWeight;
     float IridescenceThickness;
     float IridescenceIor;
+    vec3 AnisotropyT;
+    vec3 AnisotropyB;
+    vec2 AnisotropyAlpha;
 };
 
 float Luminance(vec3 c)
@@ -356,6 +362,16 @@ uint PcgHash(uint v)
     uint state = v * 747796405u + 2891336453u;
     uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
     return (word >> 22u) ^ word;
+}
+
+// One refresh per 2x2 quad per frame. Rotate each quad independently so
+// aligned row strides cannot concentrate all updates in the same columns.
+uint PtRefreshPhase(uint pixel)
+{
+    uvec2 xy = uvec2(pixel % uDims.x, pixel / uDims.x);
+    uint quad = (xy.x >> 1u) + (xy.y >> 1u) * ((uDims.x + 1u) >> 1u);
+    uint lane = (xy.x & 1u) | ((xy.y & 1u) << 1u);
+    return lane ^ (PcgHash(quad) & 3u);
 }
 
 float Rand01(inout uint rng)
@@ -374,10 +390,11 @@ vec2 PtBlueNoise2D(ivec2 p, uint frameIdx, uint sampleDim)
 {
     uint seqIdx = (frameIdx * 17u + sampleDim * 5u) & 4095u;
     vec2 r2 = fract(vec2(0.7548776662, 0.5698402909) * float(seqIdx + 1u));
-    vec2 shift = vec2(
-        PtIgNoise(vec2(p) + float(sampleDim) * vec2(11.0, 17.0)),
-        PtIgNoise(vec2(p) + float(sampleDim) * vec2(29.0, 7.0) + vec2(37.0, 13.0)));
-    return fract(r2 + shift);
+    // Translating the same scalar gradient on both axes concentrates
+    // hemisphere samples along diagonals. Rotate each dimension separately.
+    uint pixel = uint(p.x) + uint(p.y) * uDims.x;
+    uint bits = PcgHash(pixel ^ (sampleDim * 0x9e3779b9u));
+    return fract(r2 + vec2(bits & 65535u, bits >> 16u) * (1.0 / 65536.0));
 }
 
 float PtBlueNoise1D(ivec2 p, uint frameIdx, uint sampleDim)
@@ -606,13 +623,11 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
     return false;
 }
 
-void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
+void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
 {
-    uint slot0, tag, nFace;
-    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
     for (uint probe = 0u; probe < 2u; ++probe)
     {
-        uint slot = (slot0 + probe) & kRadCacheMask;
+        uint slot = base + ((slot0 + probe) & kRadCacheMask);
         uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
         if (existing == 0u || existing == tag)
         {
@@ -624,10 +639,17 @@ void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
             }
-            ge_ptRadCache[slot].FrameCountMeta.y = uTraceCfg.z;
+            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
             return;
         }
     }
+}
+
+void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
+{
+    uint slot0, tag, nFace;
+    PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
+    PtInsertLighting(0u, slot0, tag, clampedRad);
 }
 
 void PtRadCacheInsert(vec3 posWS, vec3 geomN, vec3 radLout)
@@ -675,7 +697,7 @@ void PtRadCacheSplatGuideLevel(vec3 posWS, vec3 geomN, int level, vec3 dirWS, ve
                 atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
             }
-            ge_ptRadCache[slot].FrameCountMeta.y = uTraceCfg.z;
+            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
             return;
         }
     }
@@ -752,13 +774,25 @@ vec3 SampleCosineHemisphere(vec3 n, float u1, float u2)
     return normalize(t * local.x + b * local.y + n * local.z);
 }
 
+// Match the material minimum of 0.04 in perceptual roughness. GGX uses
+// its square as alpha for both sampling and the distribution used by MIS.
+float PtGgxAlpha(float roughness)
+{
+    return max(0.0016, roughness * roughness);
+}
+
 vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 {
-    float a = max(0.02, roughness * roughness);
+    // Match the delta classification used for emissive hits and MIS. A
+    // stochastic half vector here broadens polished reflections during motion.
+    if (roughness <= 0.045)
+        return n;
+    float a = PtGgxAlpha(roughness);
     float a2 = a * a;
     float phi = 2.0 * kPi * u2;
-    float cosTheta = sqrt((1.0 - u1) / max(1e-5, 1.0 + (a2 - 1.0) * u1));
-    float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+    float invDenom = 1.0 / ((1.0 - u1) + a2 * u1);
+    float cosTheta = sqrt((1.0 - u1) * invDenom);
+    float sinTheta = sqrt(a2 * u1 * invDenom);
     vec3 local = vec3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
     vec3 t, b;
     BuildOrthonormalBasis(n, t, b);
@@ -767,10 +801,36 @@ vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 
 float DistributionGgx(float nDotH, float roughness)
 {
-    float a = max(0.02, roughness * roughness);
+    float a = PtGgxAlpha(roughness);
     float a2 = a * a;
-    float d = nDotH * nDotH * (a2 - 1.0) + 1.0;
-    return a2 / max(1e-5, kPi * d * d);
+    // Keep the alpha term near normal incidence. Clamping the squared
+    // denominator flattens the highlight and breaks PDF normalization.
+    float cos2 = min(nDotH * nDotH, 1.0);
+    float d = (1.0 - cos2) + a2 * cos2;
+    return a2 / (kPi * d * d);
+}
+
+float PtBaseDistribution(GE_SurfacePbr s, vec3 H, float nDotH)
+{
+    if (s.AnisotropyAlpha.x <= 0.0)
+        return DistributionGgx(nDotH, s.Roughness);
+    return GE_D_GGX_Aniso(s.AnisotropyAlpha.x, s.AnisotropyAlpha.y,
+                         dot(s.AnisotropyT, H), dot(s.AnisotropyB, H), nDotH);
+}
+
+vec3 PtSampleBaseHalf(GE_SurfacePbr s, float u1, float u2)
+{
+    if (s.AnisotropyAlpha.x <= 0.0)
+        return SampleGgxHalf(s.N, s.Roughness, u1, u2);
+    // Stretch an isotropically sampled slope by the two anisotropic alphas.
+    float phi = 2.0 * kPi * u2;
+    vec2 slope = sqrt(u1 / max(1e-6, 1.0 - u1)) * vec2(cos(phi), sin(phi)) * s.AnisotropyAlpha;
+    return normalize(s.N + s.AnisotropyT * slope.x + s.AnisotropyB * slope.y);
+}
+
+float PtBaseReflectionPdf(GE_SurfacePbr s, vec3 H, float nDotH, float vDotH)
+{
+    return PtBaseDistribution(s, H, nDotH) * nDotH / max(1e-4, 4.0 * vDotH);
 }
 
 float GeometrySmith(float nDotV, float nDotL, float roughness)
@@ -780,6 +840,13 @@ float GeometrySmith(float nDotV, float nDotL, float roughness)
     float gv = nDotV / max(1e-5, nDotV * (1.0 - k) + k);
     float gl = nDotL / max(1e-5, nDotL * (1.0 - k) + k);
     return gv * gl;
+}
+
+float PtAnisotropicVisibility(GE_SurfacePbr s, vec3 V, vec3 L, float nDotV, float nDotL)
+{
+    return GE_V_SmithGGX_Aniso(s.AnisotropyAlpha.x, s.AnisotropyAlpha.y,
+                             dot(s.AnisotropyT, V), dot(s.AnisotropyB, V),
+                             dot(s.AnisotropyT, L), dot(s.AnisotropyB, L), nDotV, nDotL);
 }
 
 vec3 FresnelSchlick(float cosTheta, vec3 F0)
@@ -855,17 +922,49 @@ GE_MeshGeometryDesc FetchMeshDesc(uint instIdx, uint meshIndex)
     return ge_ptMeshGeometry[meshIndex];
 }
 
-vec4 SampleMatSlot(GE_PTMaterialData mat, uint slot, vec2 uv0, vec4 fallback)
+// Pass the clamped row index so each hit reads only the fields it needs.
+vec4 SampleMatSlot(uint row, uint slot, vec2 uv0, vec4 fallback)
 {
 #ifdef GE_NO_BINDLESS_TEXTURES
     return fallback;
 #else
-    if (uExtraCounts.y == 0u || mat.TextureIndices[slot] == 0u)
+    if (uExtraCounts.y == 0u || ge_ptMaterials[row].TextureIndices[slot] == 0u)
         return fallback;
-    vec2 uv = GE_TransformUV(uv0, mat.TextureST[slot], mat.TextureST2[slot]);
-    uint smp = (mat.SamplerIndices >> (slot * 4u)) & 0xFu;
-    return textureLod(GE_BTEX(mat.TextureIndices[slot], smp), uv, 0.0);
+    vec2 uv = GE_TransformUV(uv0, ge_ptMaterials[row].TextureST[slot], ge_ptMaterials[row].TextureST2[slot]);
+    uint smp = (ge_ptMaterials[row].SamplerIndices[(slot >> 3) & 1u] >> ((slot & 7u) * 4u)) & 0xFu;
+    return textureLod(GE_BTEX(ge_ptMaterials[row].TextureIndices[slot], smp), uv, 0.0);
 #endif
+}
+
+mat3 PtInstanceNormalMatrix(uint index)
+{
+    return mat3(ge_ptInstances[index].normalMatrixCol0.xyz, ge_ptInstances[index].normalMatrixCol1.xyz,
+                ge_ptInstances[index].normalMatrixCol2.xyz);
+}
+
+bool PtHasGltfMap(uint row, uint slot, bool hasUV0, bool hasUV1)
+{
+#ifdef GE_NO_BINDLESS_TEXTURES
+    return false;
+#else
+    return slot != 0u && slot < 12u && uExtraCounts.y != 0u &&
+           ge_ptMaterials[row].TextureIndices[slot] != 0u &&
+           (ge_ptMaterials[row].TextureST[slot].w == 1.0 ? hasUV1 : hasUV0);
+#endif
+}
+
+vec4 PtSampleGltfMap(uint row, uint slot, vec2 uv0, vec2 uv1, bool hasUV0, bool hasUV1)
+{
+    if (!PtHasGltfMap(row, slot, hasUV0, hasUV1))
+        return vec4(1.0);
+    vec2 uv = ge_ptMaterials[row].TextureST[slot].w == 1.0 ? uv1 : uv0;
+    return SampleMatSlot(row, slot, uv, vec4(1.0));
+}
+
+vec2 FetchUV1(GE_PTFloats stream, uint localVertexIndex)
+{
+    uint base = localVertexIndex * 2u;
+    return vec2(stream.values[base], stream.values[base + 1u]);
 }
 
 bool TestAlphaCutoutCandidate(rayQueryEXT rq)
@@ -874,14 +973,13 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
     uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
 
-    GE_PTInstance inst = ge_ptInstances[instIdx];
-    GE_PTMaterialData mat = ge_ptMaterials[GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex)];
-    float cutoff = clamp(mat.uParams[4].y, 0.01, 0.99);
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, ge_ptInstances[instIdx].materialIndex);
+    float cutoff = clamp(ge_ptMaterials[row].uParams[4].y, 0.01, 0.99);
 
-    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
+    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
     bool hasUV = (mesh.UV0OffsetBytes != kNoAttrOffset) && (mesh.UV0OffsetBytes + 8u <= mesh.VertexStrideBytes);
-    float alpha = mat.uParams[0].a;
-    if (hasUV && uExtraCounts.y != 0u && mat.TextureIndices[0] != 0u)
+    float alpha = ge_ptMaterials[row].uParams[0].a;
+    if (hasUV && uExtraCounts.y != 0u && ge_ptMaterials[row].TextureIndices[0] != 0u)
     {
         uint i0 = FetchIndex(mesh, primIdx * 3u + 0u);
         uint i1 = FetchIndex(mesh, primIdx * 3u + 1u);
@@ -890,7 +988,7 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
         vec2 uv0 = FetchUV0(mesh, mesh.FirstVertex + i0) * b0 +
                    FetchUV0(mesh, mesh.FirstVertex + i1) * bary.x +
                    FetchUV0(mesh, mesh.FirstVertex + i2) * bary.y;
-        alpha *= SampleMatSlot(mat, 0u, uv0, vec4(1.0)).a;
+        alpha *= SampleMatSlot(row, 0u, uv0, vec4(1.0)).a;
     }
     return alpha >= cutoff;
 }
@@ -933,6 +1031,11 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     if (uDims.z > 0u)
     {
         rayQueryEXT srq;
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                              0xFFu, origin, 0.002, dir, maxDist);
+        rayQueryProceedEXT(srq);
+#else
         rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
                               0xFFu, origin, 0.002, dir, maxDist);
         while (rayQueryProceedEXT(srq))
@@ -943,11 +1046,14 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
                     rayQueryConfirmIntersectionEXT(srq);
             }
         }
+#endif
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
     }
     return PtOccludedByOutdoor(origin, dir, maxDist);
 }
+
+#include "path_trace_segments.glsl"
 
 vec3 EnvUvToDir(vec2 uv)
 {
@@ -1075,9 +1181,8 @@ bool RunSubsurfaceWalk(vec3 entryPos, vec3 entryGeomN, vec3 inNormal, vec3 sssCo
             float hitDist = rayQueryGetIntersectionTEXT(wrq, true);
             uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(wrq, true));
             uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(wrq, true));
-            GE_PTInstance inst = ge_ptInstances[instIdx];
-            GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
-            mat3 nMat = mat3(inst.normalMatrixCol0.xyz, inst.normalMatrixCol1.xyz, inst.normalMatrixCol2.xyz);
+            GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
+            mat3 nMat = PtInstanceNormalMatrix(instIdx);
             uint v0 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 0u);
             uint v1 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 1u);
             uint v2 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 2u);
@@ -1142,9 +1247,10 @@ void EvaluateBrdfSplit(GE_SurfacePbr s, vec3 V, vec3 L, out vec3 outDiff, out ve
         F = mix(F, Firid, s.IridescenceWeight);
     }
 
-    float D = DistributionGgx(nDotH, s.Roughness);
-    float G = GeometrySmith(nDotV, nDotL, s.Roughness);
-    vec3 baseSpec = (D * G * F) / max(1e-4, 4.0 * nDotV * nDotL);
+    float D = PtBaseDistribution(s, H, nDotH);
+    vec3 baseSpec = s.AnisotropyAlpha.x > 0.0
+        ? D * PtAnisotropicVisibility(s, V, L, nDotV, nDotL) * F
+        : (D * GeometrySmith(nDotV, nDotL, s.Roughness) * F) / max(1e-4, 4.0 * nDotV * nDotL);
     vec3 kD = (vec3(1.0) - F) * (1.0 - s.Metalness);
     vec3 baseDiff = kD * (s.Albedo / kPi);
 
@@ -1237,20 +1343,24 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
 
     if (key >= uDims.w)
         return 0.0;
-    GE_PTLight lt = ge_ptLights[key];
-    uint type = uint(clamp(floor(lt.DirAndType.w + 0.5), 0.0, 4.0));
+    // Reservoirs can test the same light at many different surfaces.
+    // Reject out-of-range and back-facing samples before reading shading data.
+    vec4 direction = ge_ptLights[key].DirAndType;
+    uint type = uint(clamp(floor(direction.w + 0.5), 0.0, 4.0));
     if (type == 3u)
         return 0.0;
 
     if (type == 4u)
     {
-        vec3 lightPos = lt.PosAndRange.xyz;
-        vec3 right = lt.RightAndWidth.xyz;
-        vec3 up = lt.UpAndHeight.xyz;
+        vec3 lightPos = ge_ptLights[key].PosAndRange.xyz;
+        vec4 rightAndWidth = ge_ptLights[key].RightAndWidth;
+        vec4 upAndHeight = ge_ptLights[key].UpAndHeight;
+        vec3 right = rightAndWidth.xyz;
+        vec3 up = upAndHeight.xyz;
         float area = 1.0;
-        if (lt.UpAndHeight.w < 0.0)
+        if (upAndHeight.w < 0.0)
         {
-            float r = max(0.01, lt.RightAndWidth.w);
+            float r = max(0.01, rightAndWidth.w);
             float rad = r * sqrt(clamp(surfUv.x, 0.0, 1.0));
             float ang = 2.0 * kPi * clamp(surfUv.y, 0.0, 1.0);
             lightPos += right * (rad * cos(ang)) + up * (rad * sin(ang));
@@ -1258,8 +1368,8 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         }
         else
         {
-            float w = max(0.01, lt.RightAndWidth.w);
-            float h = max(0.01, lt.UpAndHeight.w);
+            float w = max(0.01, rightAndWidth.w);
+            float h = max(0.01, upAndHeight.w);
             lightPos += right * ((surfUv.x - 0.5) * w) + up * ((surfUv.y - 0.5) * h);
             area = w * h;
         }
@@ -1268,7 +1378,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         if (dist <= 0.01)
             return 0.0;
         vec3 L = delta / dist;
-        float cosLight = dot(normalize(lt.DirAndType.xyz), -L);
+        float cosLight = dot(normalize(direction.xyz), -L);
         float nDotL = dot(surf.N, L);
         if (cosLight <= 0.0 || nDotL <= 0.0)
             return 0.0;
@@ -1277,8 +1387,9 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         vec3 brdfDiff, brdfSpec;
         EvaluateBrdfSplit(surf, V, L, brdfDiff, brdfSpec, nDotH, vDotH);
         float geom = (area * cosLight) / max(dist * dist, 0.02);
-        outDiff = brdfDiff * lt.ColorAndFalloff.rgb * nDotL * geom;
-        outSpec = brdfSpec * lt.ColorAndFalloff.rgb * nDotL * geom;
+        vec3 color = ge_ptLights[key].ColorAndFalloff.rgb;
+        outDiff = brdfDiff * color * nDotL * geom;
+        outSpec = brdfSpec * color * nDotL * geom;
         outDir = L;
         outMaxDist = dist - 0.005;
         return Luminance(outDiff + outSpec);
@@ -1286,40 +1397,50 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
 
     vec3 L;
     float maxDist = 10000.0;
-    float atten = 1.0;
+    float dist = 0.0;
+    float radius = 0.0;
     if (type == 0u)
     {
-        L = normalize(-lt.DirAndType.xyz);
+        L = normalize(-direction.xyz);
     }
     else
     {
-        vec3 delta = lt.PosAndRange.xyz - hitPos;
-        float dist = length(delta);
-        if (dist < 1e-4 || dist > lt.PosAndRange.w)
+        vec4 posAndRange = ge_ptLights[key].PosAndRange;
+        vec3 delta = posAndRange.xyz - hitPos;
+        radius = posAndRange.w;
+        dist = length(delta);
+        if (dist < 1e-4 || dist > radius)
             return 0.0;
         L = delta / dist;
         maxDist = dist - 0.004;
-        atten = LocalLightAttenuation(dist, lt.PosAndRange.w, lt.SpotAndShadow.z, lt.ColorAndFalloff.w);
-        if (type == 2u)
-        {
-            float cosAngle = dot(normalize(lt.DirAndType.xyz), -L);
-            atten *= smoothstep(lt.SpotAndShadow.y, max(lt.SpotAndShadow.x, lt.SpotAndShadow.y + 1e-4), cosAngle);
-        }
-        if (atten <= 1e-5)
-            return 0.0;
     }
 
     float nDotL = dot(surf.N, L);
     if (nDotL <= 0.0)
         return 0.0;
 
+    vec4 colorAndFalloff = ge_ptLights[key].ColorAndFalloff;
+    vec4 spotAndShadow = ge_ptLights[key].SpotAndShadow;
+    float atten = 1.0;
+    if (type != 0u)
+    {
+        atten = LocalLightAttenuation(dist, radius, spotAndShadow.z, colorAndFalloff.w);
+        if (type == 2u)
+        {
+            float cosAngle = dot(normalize(direction.xyz), -L);
+            atten *= smoothstep(spotAndShadow.y, max(spotAndShadow.x, spotAndShadow.y + 1e-4), cosAngle);
+        }
+        if (atten <= 1e-5)
+            return 0.0;
+    }
+
     float nDotH, vDotH;
     vec3 brdfDiff, brdfSpec;
     EvaluateBrdfSplit(surf, V, L, brdfDiff, brdfSpec, nDotH, vDotH);
-    outDiff = brdfDiff * lt.ColorAndFalloff.rgb * nDotL * atten;
-    outSpec = brdfSpec * lt.ColorAndFalloff.rgb * nDotL * atten;
+    outDiff = brdfDiff * colorAndFalloff.rgb * nDotL * atten;
+    outSpec = brdfSpec * colorAndFalloff.rgb * nDotL * atten;
     outDir = L;
-    outMaxDist = (lt.SpotAndShadow.w > 0.5) ? maxDist : 0.0;
+    outMaxDist = (spotAndShadow.w > 0.5) ? maxDist : 0.0;
     return Luminance(outDiff + outSpec);
 }
 
@@ -1340,6 +1461,7 @@ struct GE_HitSurface
     float TransWeight;
     vec3 AttenColor;
     float AttenDist;
+    float AbsorptionLimit;
     float IridescenceF0Coat;
     vec3 Fv;
     vec3 FcV;
@@ -1359,9 +1481,8 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
 
-    GE_PTInstance inst = ge_ptInstances[instIdx];
-    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, inst.meshIndex);
-    mat3 normalMat = mat3(inst.normalMatrixCol0.xyz, inst.normalMatrixCol1.xyz, inst.normalMatrixCol2.xyz);
+    GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
+    mat3 normalMat = PtInstanceNormalMatrix(instIdx);
 
     uint i0 = FetchIndex(mesh, primIdx * 3u + 0u);
     uint i1 = FetchIndex(mesh, primIdx * 3u + 1u);
@@ -1426,40 +1547,68 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
             pPrevLocal = pp0 * b0 + pp1 * bary.x + pp2 * bary.y;
         }
     }
-    bool hasPrevXform = (inst.sectorPacked0 == 0u && inst.sectorPacked1 == 0u &&
-                         dot(inst.prevTransform[0].xyz, inst.prevTransform[0].xyz) > 1e-8);
+    mat4 prevTransform = ge_ptInstances[instIdx].prevTransform;
+    bool hasPrevXform = (ge_ptInstances[instIdx].sectorPacked0 == 0u && ge_ptInstances[instIdx].sectorPacked1 == 0u &&
+                         dot(prevTransform[0].xyz, prevTransform[0].xyz) > 1e-8);
     if (skinnedRow != 0xFFFFFFFFu)
     {
-        hs.PrevHitPos = hasPrevXform ? (inst.prevTransform * vec4(pPrevLocal, 1.0)).xyz
-                                     : (inst.transform * vec4(pPrevLocal, 1.0)).xyz;
+        hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pPrevLocal, 1.0)).xyz
+                                     : (ge_ptInstances[instIdx].transform * vec4(pPrevLocal, 1.0)).xyz;
     }
     else
     {
-        hs.PrevHitPos = hasPrevXform ? (inst.prevTransform * vec4(pLocal, 1.0)).xyz
+        hs.PrevHitPos = hasPrevXform ? (prevTransform * vec4(pLocal, 1.0)).xyz
                                      : hs.HitPos;
     }
     hs.V = -rd;
 
-    GE_PTMaterialData mat = ge_ptMaterials[GE_MATERIAL_ROW_INDEX(ge_ptMaterials, inst.materialIndex)];
-    uint matFlags = (inst.materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[inst.materialIndex] : 0u;
+    uint materialIndex = ge_ptInstances[instIdx].materialIndex;
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
+    uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
+    matFlags &= kPtMaterialMask;
 
+    bool gltfPhysical = (matFlags & kMatFlagGltfPhysical) != 0u;
+    bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
+    uint gltfSlots0 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.x) : 0u;
+    uint gltfSlots1 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.y) : 0u;
+    bool hasUV1 = false;
+    vec2 uv1 = vec2(0.0);
+    vec2 edgeUV1A = vec2(0.0);
+    vec2 edgeUV1B = vec2(0.0);
+    if ((matFlags & kMatFlagGltfUV1) != 0u && uExtraCounts.y != 0u)
+    {
+        uint64_t uv1Address = mesh.UV1Address;
+        if (uv1Address != 0ul)
+        {
+            GE_PTFloats stream = GE_PTFloats(uv1Address);
+            vec2 firstUV = FetchUV1(stream, i0);
+            edgeUV1A = FetchUV1(stream, i1) - firstUV;
+            edgeUV1B = FetchUV1(stream, i2) - firstUV;
+            uv1 = firstUV + edgeUV1A * bary.x + edgeUV1B * bary.y;
+            hasUV1 = true;
+        }
+    }
+    bool sampleCoatNormal = (matFlags & kMatFlagCoatNormal) != 0u &&
+        (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV, hasUV1) : ge_ptMaterials[row].TextureIndices[5] != 0u);
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
     vec3 tangentB = vec3(0.0);
     bool hasTangentFrame = false;
-    if (hasUV && uExtraCounts.y != 0u && (mat.TextureIndices[1] != 0u || ((matFlags & kMatFlagCoatNormal) != 0u && mat.TextureIndices[5] != 0u)))
+    if (hasUV && (gltfAnisotropy || (uExtraCounts.y != 0u && (ge_ptMaterials[row].TextureIndices[1] != 0u || sampleCoatNormal))))
     {
-        uint stSlot = (mat.TextureIndices[1] != 0u) ? 1u : 5u;
-        vec2 uvSt0 = GE_TransformUV(vertUv0, mat.TextureST[stSlot], mat.TextureST2[stSlot]);
-        vec2 uvSt1 = GE_TransformUV(vertUv1, mat.TextureST[stSlot], mat.TextureST2[stSlot]);
-        vec2 uvSt2 = GE_TransformUV(vertUv2, mat.TextureST[stSlot], mat.TextureST2[stSlot]);
+        uint stSlot = (ge_ptMaterials[row].TextureIndices[1] != 0u) ? 1u : 5u;
+        // The glTF surface rotates/scales the sampling coordinates while its tangent
+        // basis remains the mesh basis. Reconstruct that basis from the original UVs.
+        vec2 uvSt0 = gltfPhysical ? vertUv0 : GE_TransformUV(vertUv0, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        vec2 uvSt1 = gltfPhysical ? vertUv1 : GE_TransformUV(vertUv1, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
+        vec2 uvSt2 = gltfPhysical ? vertUv2 : GE_TransformUV(vertUv2, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
         vec2 dUV1 = uvSt1 - uvSt0;
         vec2 dUV2 = uvSt2 - uvSt0;
         float det = dUV1.x * dUV2.y - dUV1.y * dUV2.x;
         if (abs(det) > 1e-8)
         {
-            vec3 e1W = mat3(inst.transform) * (p1 - p0);
-            vec3 e2W = mat3(inst.transform) * (p2 - p0);
+            vec3 e1W = mat3(ge_ptInstances[instIdx].transform) * (p1 - p0);
+            vec3 e2W = mat3(ge_ptInstances[instIdx].transform) * (p2 - p0);
             float invDet = 1.0 / det;
             vec3 T = (e1W * dUV2.y - e2W * dUV1.y) * invDet;
             vec3 B = (e2W * dUV1.x - e1W * dUV2.x) * invDet;
@@ -1468,81 +1617,176 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
             {
                 tangentT = normalize(T);
                 float handedness = dot(cross(baseN, tangentT), B) < 0.0 ? -1.0 : 1.0;
-                tangentB = cross(baseN, tangentT) * handedness;
+                tangentB = cross(baseN, tangentT) * (gltfPhysical ? -handedness : handedness);
                 hasTangentFrame = true;
             }
         }
     }
 
-    if (hasTangentFrame && mat.TextureIndices[1] != 0u)
+    if (hasTangentFrame && ge_ptMaterials[row].TextureIndices[1] != 0u)
     {
-        vec3 tsN = GE_DecodeTangentNormal(SampleMatSlot(mat, 1u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
+        vec3 tsN = GE_DecodeTangentNormal(SampleMatSlot(row, 1u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
         vec3 mappedN = normalize(tangentT * tsN.x + tangentB * tsN.y + baseN * tsN.z);
         if (dot(mappedN, hs.GeomN) > 0.0)
             N = mappedN;
     }
 
     vec3 coatN = N;
-    if ((matFlags & kMatFlagCoatNormal) != 0u && hasTangentFrame && mat.TextureIndices[5] != 0u)
+    if (sampleCoatNormal)
     {
-        vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(mat, 5u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
-        vec3 mappedCN = normalize(tangentT * ctsN.x + tangentB * ctsN.y + baseN * ctsN.z);
-        if (dot(mappedCN, hs.GeomN) > 0.0)
-            coatN = mappedCN;
+        bool coatUsesUV1 = gltfPhysical && ge_ptMaterials[row].TextureST[5].w == 1.0;
+        bool hasCoatFrame = hasTangentFrame;
+        vec3 coatT = tangentT;
+        vec3 coatB = tangentB;
+        if (coatUsesUV1)
+        {
+            // Match the raster UV1 gradient and preserve the mesh tangent sign.
+            vec3 e1W = mat3(ge_ptInstances[instIdx].transform) * (p1 - p0);
+            vec3 e2W = mat3(ge_ptInstances[instIdx].transform) * (p2 - p0);
+            float determinant = dot(baseN, cross(e1W, e2W));
+            vec3 uv1T = (cross(e2W, baseN) * edgeUV1A.x + cross(baseN, e1W) * edgeUV1B.x) *
+                        (determinant < 0.0 ? -1.0 : 1.0);
+            uv1T -= baseN * dot(baseN, uv1T);
+            if (dot(uv1T, uv1T) > 1e-20)
+            {
+                float handedness = dot(cross(baseN, tangentT), tangentB) < 0.0 ? -1.0 : 1.0;
+                coatT = normalize(uv1T);
+                coatB = cross(baseN, coatT) * handedness;
+                hasCoatFrame = true;
+            }
+        }
+        if (hasCoatFrame)
+        {
+            vec3 ctsN = GE_DecodeTangentNormal(SampleMatSlot(row, 5u, coatUsesUV1 ? uv1 : uv0,
+                                                           vec4(0.5, 0.5, 1.0, 1.0)));
+            if (gltfPhysical)
+                ctsN.xy *= ge_ptMaterials[row].uUser0.w;
+            vec3 mappedCN = normalize(coatT * ctsN.x + coatB * ctsN.y + baseN * ctsN.z);
+            if (dot(mappedCN, hs.GeomN) > 0.0)
+                coatN = mappedCN;
+        }
     }
 
-    vec4 albedoSample = hasUV ? SampleMatSlot(mat, 0u, uv0, vec4(1.0)) : vec4(1.0);
-    vec4 mrSample = hasUV ? SampleMatSlot(mat, 2u, uv0, vec4(1.0)) : vec4(1.0);
-    vec4 emSample = hasUV ? SampleMatSlot(mat, 3u, uv0, vec4(1.0)) : vec4(1.0);
-    hs.AoFactor = hasUV ? clamp(SampleMatSlot(mat, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
+    vec4 albedoSample = hasUV ? SampleMatSlot(row, 0u, uv0, vec4(1.0)) : vec4(1.0);
+    vec4 mrSample = hasUV ? SampleMatSlot(row, 2u, uv0, vec4(1.0)) : vec4(1.0);
+    vec4 emSample = hasUV ? SampleMatSlot(row, 3u, uv0, vec4(1.0)) : vec4(1.0);
+    hs.AoFactor = hasUV ? clamp(SampleMatSlot(row, 4u, uv0, vec4(1.0)).r, 0.0, 1.0) : 1.0;
     if (hasUV)
     {
-        GE_PTApplyVirtualMaterial(mat, uv0, hasTangentFrame, tangentT, tangentB, baseN,
+        GE_PTApplyVirtualMaterial(row, uv0, hasTangentFrame, tangentT, tangentB, baseN,
                                   hs.GeomN, N, albedoSample, mrSample, hs.AoFactor);
     }
 
-    vec3 albedo = clamp(mat.uParams[0].rgb * albedoSample.rgb, vec3(0.0), vec3(1.0));
-    float metalness = clamp(mat.uParams[1].x * mrSample.b, 0.0, 1.0);
-    float roughness = clamp(mat.uParams[1].y * mrSample.g, 0.04, 1.0);
-    hs.Emissive = mat.uParams[19].rgb * emSample.rgb * (mat.uParams[19].w * (1.0 / GE_EMISSION_PAPERWHITE_NITS));
+    vec3 albedo = clamp(ge_ptMaterials[row].uParams[0].rgb * albedoSample.rgb, vec3(0.0), vec3(1.0));
+    vec4 metalRoughParams = ge_ptMaterials[row].uParams[1];
+    float metalness = clamp(metalRoughParams.x * mrSample.b, 0.0, 1.0);
+    float roughness = clamp(metalRoughParams.y * mrSample.g, 0.04, 1.0);
+    vec4 emissionParams = ge_ptMaterials[row].uParams[19];
+    hs.Emissive = emissionParams.rgb * emSample.rgb * (emissionParams.w * (1.0 / GE_EMISSION_PAPERWHITE_NITS));
     hs.EmissivePeak = max(hs.Emissive.r, max(hs.Emissive.g, hs.Emissive.b));
 
-    float ior = clamp(mat.uParams[15].x > 1.01 ? mat.uParams[15].x : 1.5, 1.01, 2.5);
+    vec4 iorsParams = ge_ptMaterials[row].uParams[15];
+    float ior = clamp(iorsParams.x > 1.01 ? iorsParams.x : 1.5, 1.01, 2.5);
     hs.Ior = ior;
     float f0Dielectric = ((ior - 1.0) / (ior + 1.0));
     f0Dielectric *= f0Dielectric;
-    bool hasOpenPbrSpec = (dot(mat.uParams[14].rgb, vec3(1.0)) > 1e-4) || (mat.uParams[14].w > 1e-4);
-    vec3 specTint = hasOpenPbrSpec ? clamp(mat.uParams[14].rgb, vec3(0.0), vec3(1.0)) : vec3(1.0);
-    float specWeight = hasOpenPbrSpec ? clamp(mat.uParams[14].w, 0.0, 1.0) : 1.0;
+    vec4 specularParams = ge_ptMaterials[row].uParams[14];
+    bool hasOpenPbrSpec = (dot(specularParams.rgb, vec3(1.0)) > 1e-4) || (specularParams.w > 1e-4);
+    vec3 specTint = hasOpenPbrSpec ? clamp(specularParams.rgb, vec3(0.0), vec3(1.0)) : vec3(1.0);
+    float specWeight = hasOpenPbrSpec ? clamp(specularParams.w, 0.0, 1.0) : 1.0;
     vec3 F0 = mix(clamp(specTint * f0Dielectric * specWeight, vec3(0.0), vec3(1.0)), albedo, metalness);
 
-    hs.TransColor = clamp(mat.uParams[16].rgb, vec3(0.0), vec3(1.0));
+    vec4 transmissionParams = ge_ptMaterials[row].uParams[16];
+    hs.TransColor = clamp(transmissionParams.rgb, vec3(0.0), vec3(1.0));
     bool allowTransmission = (matFlags & kMatFlagTransmission) != 0u;
-    hs.TransWeight = allowTransmission ? (clamp(mat.uParams[16].w, 0.0, 1.0) * (1.0 - metalness)) : 0.0;
-    hs.AttenColor = clamp(mat.uParams[22].rgb, vec3(0.001), vec3(1.0));
-    hs.AttenDist = mat.uParams[22].w;
+    hs.TransWeight = allowTransmission ? (clamp(transmissionParams.w, 0.0, 1.0) * (1.0 - metalness)) : 0.0;
+    vec4 attenuationParams = ge_ptMaterials[row].uParams[22];
+    hs.AttenColor = clamp(attenuationParams.rgb, vec3(0.001), vec3(1.0));
+    hs.AttenDist = attenuationParams.w;
 
-    float clearCoat = ((matFlags & kMatFlagClearCoat) != 0u) ? clamp(mat.uParams[10].x, 0.0, 1.0) : 0.0;
-    float coatRough = clamp(mat.uParams[10].y, 0.04, 1.0);
-    float coatDarkening = clamp(mat.uParams[10].z, 0.0, 1.0);
-    float coatIor = clamp(mat.uParams[15].y > 1.01 ? mat.uParams[15].y : 1.5, 1.01, 2.5);
+    vec4 coatParams = ge_ptMaterials[row].uParams[10];
+    float clearCoat = ((matFlags & kMatFlagClearCoat) != 0u) ? clamp(coatParams.x, 0.0, 1.0) : 0.0;
+    float coatRough = clamp(coatParams.y, 0.04, 1.0);
+    float coatDarkening = clamp(coatParams.z, 0.0, 1.0);
+    float coatIor = clamp(iorsParams.y > 1.01 ? iorsParams.y : 1.5, 1.01, 2.5);
     float f0Coat = ((coatIor - 1.0) / (coatIor + 1.0));
     f0Coat *= f0Coat;
-    vec3 coatColor = (dot(mat.uParams[20].rgb, vec3(1.0)) > 1e-4)
-        ? clamp(mat.uParams[20].rgb, vec3(0.0), vec3(1.0))
+    vec4 coatTintParams = ge_ptMaterials[row].uParams[20];
+    vec3 coatColor = (dot(coatTintParams.rgb, vec3(1.0)) > 1e-4)
+        ? clamp(coatTintParams.rgb, vec3(0.0), vec3(1.0))
         : vec3(1.0);
 
-    float sheenWeight = ((matFlags & kMatFlagSheen) != 0u && max(mat.uParams[11].r, max(mat.uParams[11].g, mat.uParams[11].b)) > 1e-4) ? 1.0 : 0.0;
-    vec3 sheenColor = clamp(mat.uParams[11].rgb, vec3(0.0), vec3(1.0));
-    float sheenRough = clamp(mat.uParams[11].w > 0.01 ? mat.uParams[11].w : 0.5, 0.05, 1.0);
+    vec4 sheenParams = ge_ptMaterials[row].uParams[11];
+    float sheenWeight = ((matFlags & kMatFlagSheen) != 0u && max(sheenParams.r, max(sheenParams.g, sheenParams.b)) > 1e-4) ? 1.0 : 0.0;
+    vec3 sheenColor = clamp(sheenParams.rgb, vec3(0.0), vec3(1.0));
+    float sheenRough = clamp(sheenParams.w > 0.01 ? sheenParams.w : 0.5, 0.05, 1.0);
 
-    float fuzzWeight = ((matFlags & kMatFlagFuzz) != 0u && max(mat.uParams[21].r, max(mat.uParams[21].g, mat.uParams[21].b)) > 1e-4) ? 1.0 : 0.0;
-    vec3 fuzzColor = clamp(mat.uParams[21].rgb, vec3(0.0), vec3(1.0));
-    float fuzzRough = clamp(mat.uParams[21].w > 0.01 ? mat.uParams[21].w : 0.5, 0.05, 1.0);
+    vec4 fuzzParams = ge_ptMaterials[row].uParams[21];
+    float fuzzWeight = ((matFlags & kMatFlagFuzz) != 0u && max(fuzzParams.r, max(fuzzParams.g, fuzzParams.b)) > 1e-4) ? 1.0 : 0.0;
+    vec3 fuzzColor = clamp(fuzzParams.rgb, vec3(0.0), vec3(1.0));
+    float fuzzRough = clamp(fuzzParams.w > 0.01 ? fuzzParams.w : 0.5, 0.05, 1.0);
 
-    float iridWeight = ((matFlags & kMatFlagIridescence) != 0u) ? clamp(mat.uParams[18].z, 0.0, 1.0) : 0.0;
-    float iridThickness = max(mat.uParams[18].x, 0.0);
-    float iridIor = clamp(mat.uParams[18].y > 1.0 ? mat.uParams[18].y : 1.3, 1.01, 2.5);
+    vec4 iridescenceParams = ge_ptMaterials[row].uParams[18];
+    float iridWeight = ((matFlags & kMatFlagIridescence) != 0u) ? clamp(iridescenceParams.z, 0.0, 1.0) : 0.0;
+    float iridThickness = max(iridescenceParams.x, 0.0);
+    float iridIor = clamp(iridescenceParams.y > 1.0 ? iridescenceParams.y : 1.3, 1.01, 2.5);
+
+    hs.AbsorptionLimit = 3.402823e38;
+    hs.Surf.AnisotropyT = vec3(0.0);
+    hs.Surf.AnisotropyB = vec3(0.0);
+    hs.Surf.AnisotropyAlpha = vec2(0.0);
+    if (gltfPhysical)
+    {
+        if ((matFlags & kMatFlagSheen) != 0u)
+        {
+            sheenColor *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 0u), uv0, uv1, hasUV, hasUV1).rgb;
+            sheenWeight = max(sheenColor.r, max(sheenColor.g, sheenColor.b)) > 1e-4 ? 1.0 : 0.0;
+            sheenRough = clamp(ge_ptMaterials[row].uParams[11].w *
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 1u), uv0, uv1, hasUV, hasUV1).a, 0.05, 1.0);
+        }
+        if ((matFlags & kMatFlagClearCoat) != 0u)
+        {
+            clearCoat *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 2u), uv0, uv1, hasUV, hasUV1).r;
+            coatRough = clamp(ge_ptMaterials[row].uParams[10].y *
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots0, 3u), uv0, uv1, hasUV, hasUV1).g, 0.04, 1.0);
+        }
+        if (gltfAnisotropy && hasTangentFrame)
+        {
+            uint slot = GE_GltfMapSlot(gltfSlots0, 4u);
+            float strength = ge_ptMaterials[row].uParams[12].x;
+            float rotation = ge_ptMaterials[row].uParams[12].y;
+            if (PtHasGltfMap(row, slot, hasUV, hasUV1))
+            {
+                vec3 aniso = PtSampleGltfMap(row, slot, uv0, uv1, hasUV, hasUV1).rgb;
+                vec2 direction = aniso.rg * 2.0 - 1.0;
+                strength *= aniso.b;
+                if (dot(direction, direction) > 1e-8)
+                    rotation += atan(direction.y, direction.x);
+            }
+            vec3 tangent = tangentT - N * dot(N, tangentT);
+            if (strength > 1e-4 && dot(tangent, tangent) > 1e-8)
+            {
+                tangent = normalize(tangent);
+                vec3 bitangent = cross(N, tangent) * (dot(cross(baseN, tangentT), tangentB) < 0.0 ? -1.0 : 1.0);
+                float c = cos(rotation);
+                float s = sin(rotation);
+                hs.Surf.AnisotropyT = c * tangent + s * bitangent;
+                hs.Surf.AnisotropyB = -s * tangent + c * bitangent;
+                hs.Surf.AnisotropyAlpha = max(vec2(0.0025), roughness * roughness * vec2(1.0 + strength, 1.0 - strength));
+            }
+        }
+        if ((matFlags & kMatFlagIridescence) != 0u)
+        {
+            iridWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 0u), uv0, uv1, hasUV, hasUV1).r;
+            iridThickness = mix(ge_ptMaterials[row].uUser0.z, iridThickness,
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 1u), uv0, uv1, hasUV, hasUV1).g);
+        }
+        if (allowTransmission)
+            hs.TransWeight *= PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 2u), uv0, uv1, hasUV, hasUV1).r;
+        if ((matFlags & kMatFlagTransmissionThick) != 0u)
+            hs.AbsorptionLimit = max(0.0, ge_ptMaterials[row].uParams[17].x *
+                PtSampleGltfMap(row, GE_GltfMapSlot(gltfSlots1, 3u), uv0, uv1, hasUV, hasUV1).g);
+    }
 
     hs.Surf.N = N;
     hs.Surf.CoatN = coatN;
@@ -1572,12 +1816,20 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     float cnDotV = max(1e-4, dot(coatN, hs.V));
     hs.FcV = FresnelSchlick(cnDotV, vec3(f0Coat)) * clearCoat;
     hs.CoatProb = (clearCoat > 1e-4) ? clamp(max(hs.FcV.r, max(hs.FcV.g, hs.FcV.b)), 0.05, 0.65) : 0.0;
+    // Reserve more paths for a sharp coat. The mixture PDFs and throughput use this same probability.
+    if (PtSegmentLighting() && clearCoat > 0.25 && coatRough < 0.05)
+        hs.CoatProb = max(hs.CoatProb, 0.25 * clearCoat);
     float baseSpecProb = clamp(mix(0.15, 0.9, max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b))), 0.1, 0.95);
+    // Pure conductors have no diffuse lobe. Sampling it drops the reflected
+    // hit, corrupting both its radiance and the reconstruction guides.
+    if (metalness >= 1.0 && hs.Surf.SheenWeight <= 0.0 && hs.Surf.FuzzWeight <= 0.0)
+        baseSpecProb = 1.0;
     hs.SpecProb = (1.0 - hs.CoatProb) * baseSpecProb;
-    hs.DiffProb = max(1e-3, 1.0 - hs.CoatProb - hs.SpecProb);
+    hs.DiffProb = 1.0 - hs.CoatProb - hs.SpecProb;
 
-    hs.SssColor = clamp(mat.uParams[13].rgb, vec3(0.0), vec3(1.0));
-    hs.SssThickness = clamp(mat.uParams[13].w, 0.0, 10.0);
+    vec4 subsurfaceParams = ge_ptMaterials[row].uParams[13];
+    hs.SssColor = clamp(subsurfaceParams.rgb, vec3(0.0), vec3(1.0));
+    hs.SssThickness = clamp(subsurfaceParams.w, 0.0, 10.0);
     hs.HasSss = ((matFlags & kMatFlagSubsurface) != 0u) && (hs.SssThickness > 1e-4) && ((1.0 - metalness) > 0.05);
     return hs;
 }
@@ -1598,7 +1850,7 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     vec3 brdfDiff, brdfSpec;
     EvaluateBrdfSplit(hs.Surf, hs.V, envDir, brdfDiff, brdfSpec, nDotH, vDotH);
     vec3 H = normalize(hs.V + envDir);
-    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
     float pdfDiff = nDotL / kPi;
@@ -1622,16 +1874,61 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     }
 }
 
-void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
+void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec, float prevRoughness,
                   inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
-    uint lCount = uDims.w;
-    for (uint li = 0u; li < lCount; ++li)
+    // Different rays see different subsets of local lights. Compact each lane's
+    // in-range lights in index order so a wave traces its first shadow rays together.
+    // Directional, point and spot lights ignore UV. Advance the random stream
+    // twice per non-ambient light, even when the candidate is rejected.
+    bool compactLights = (uFlags.z & 1024u) != 0u;
+    // A single mask keeps up to 64 lights in the same scan even when adjacent
+    // rays hit different halves of the list. Larger lists use successive masks.
+    uint64_t candidates = 0ul;
+    uint base = 0u;
+    uint next = 0u;
+    while (next < uDims.w || candidates != 0u)
     {
-        uint ltype = uint(clamp(floor(ge_ptLights[li].DirAndType.w + 0.5), 0.0, 4.0));
-        if (ltype == 3u)
-            continue;
-        vec2 lUv = vec2(Rand01(seed), Rand01(seed));
+        uint li;
+        vec2 lUv = vec2(0.0);
+        if (compactLights)
+        {
+            if (candidates == 0u)
+            {
+                base = next;
+                uint end = min(base + 64u, uDims.w);
+                for (; next < end; ++next)
+                {
+                    vec4 direction = ge_ptLights[next].DirAndType;
+                    if (direction.w == 3.0)
+                        continue;
+                    seed = PcgHash(PcgHash(seed));
+                    if (direction.w == 0.0)
+                    {
+                        if (dot(hs.Surf.N, normalize(-direction.xyz)) > 0.0)
+                            candidates |= 1ul << (next - base);
+                        continue;
+                    }
+                    vec4 light = ge_ptLights[next].PosAndRange;
+                    vec3 delta = light.xyz - hs.HitPos;
+                    float dist = length(delta);
+                    if (dist >= 1e-4 && dist <= light.w && dot(hs.Surf.N, delta / dist) > 0.0)
+                        candidates |= 1ul << (next - base);
+                }
+                if (candidates == 0u)
+                    continue;
+            }
+            uint lo = uint(candidates);
+            li = base + (lo != 0u ? uint(findLSB(lo)) : 32u + uint(findLSB(uint(candidates >> 32u))));
+            candidates &= candidates - 1ul;
+        }
+        else
+        {
+            li = next++;
+            if (ge_ptLights[li].DirAndType.w == 3.0)
+                continue;
+            lUv = vec2(Rand01(seed), Rand01(seed));
+        }
         vec3 lDir, lDiff, lSpec;
         float lDist;
         float targetPdf = EvaluateLightSample(li, lUv, hs.HitPos, hs.Surf, hs.V, lDir, lDist, lDiff, lSpec);
@@ -1656,43 +1953,52 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
 
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
-        uint triIdx = SelectEmissiveTriIndex(Rand01(seed), uTraceCfg.w);
-        vec2 tUv = vec2(Rand01(seed), Rand01(seed));
-        vec3 eDir, eDiff, eSpec;
-        float eDist;
-        if (EvaluateLightSample(kEmissiveLightBit | triIdx, tUv, hs.HitPos, hs.Surf, hs.V, eDir, eDist, eDiff, eSpec) > 0.0)
+        // Pair opposite halves of the emitter CDF on the first sharp reflection.
+        // Average the same MIS estimator without shifting later random draws.
+        bool pair = bounce == 1u && sampleTookPrimarySpec && prevRoughness < 0.06 &&
+                    uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
+        float pick = Rand01(seed);
+        vec2 uv = vec2(Rand01(seed), Rand01(seed));
+        for (uint i = 0u; i < (pair ? 2u : 1u); ++i)
         {
-            if (eDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, eDir, eDist))
+            uint triIdx = SelectEmissiveTriIndex(i == 0u ? pick : fract(pick + 0.5), uTraceCfg.w);
+            vec2 tUv = i == 0u ? uv : fract(uv + 0.5);
+            vec3 eDir, eDiff, eSpec;
+            float eDist;
+            if (EvaluateLightSample(kEmissiveLightBit | triIdx, tUv, hs.HitPos, hs.Surf, hs.V, eDir, eDist, eDiff, eSpec) > 0.0)
             {
-                GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
-                float triA = max(tri.V0AndArea.w, 1e-6);
-                float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
-                float absCosL = max(1e-4, abs(dot(normalize(cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz)), -eDir)));
-                float distSq = max((eDist + 0.006) * (eDist + 0.006), 1e-4);
-                float pdfNee = (lumE / uScalarParams.w) * (distSq / absCosL);
-                vec3 H = normalize(hs.V + eDir);
-                float nDotL = max(1e-4, dot(hs.Surf.N, eDir));
-                float nDotH = max(0.0, dot(hs.Surf.N, H));
-                float vDotH = max(1e-4, dot(hs.V, H));
-                float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
-                float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
-                float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
-                float pdfDiff = nDotL / kPi;
-                float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
-                float wMis = pdfNee / max(1e-6, pdfNee + pdfBsdf);
-                float scale = wMis * (uScalarParams.w / (triA * lumE));
-                if (bounce == 0u)
+                if (eDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, eDir, eDist))
                 {
-                    sampleDiff += throughput * eDiff * scale;
-                    sampleSpec += throughput * eSpec * scale;
-                }
-                else if (sampleTookPrimarySpec)
-                {
-                    sampleSpec += throughput * (eDiff + eSpec) * scale;
-                }
-                else
-                {
-                    sampleDiff += throughput * (eDiff + eSpec) * scale;
+                    GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
+                    float triA = max(tri.V0AndArea.w, 1e-6);
+                    float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
+                    float absCosL = max(1e-4, abs(dot(normalize(cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz)), -eDir)));
+                    float distSq = max((eDist + 0.006) * (eDist + 0.006), 1e-4);
+                    float pdfNee = (lumE / uScalarParams.w) * (distSq / absCosL);
+                    vec3 H = normalize(hs.V + eDir);
+                    float nDotL = max(1e-4, dot(hs.Surf.N, eDir));
+                    float nDotH = max(0.0, dot(hs.Surf.N, H));
+                    float vDotH = max(1e-4, dot(hs.V, H));
+                    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
+                    float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
+                    float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
+                    float pdfDiff = nDotL / kPi;
+                    float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
+                    float wMis = pdfNee / max(1e-6, pdfNee + pdfBsdf);
+                    float scale = (pair ? 0.5 : 1.0) * wMis * (uScalarParams.w / (triA * lumE));
+                    if (bounce == 0u)
+                    {
+                        sampleDiff += throughput * eDiff * scale;
+                        sampleSpec += throughput * eSpec * scale;
+                    }
+                    else if (sampleTookPrimarySpec)
+                    {
+                        sampleSpec += throughput * (eDiff + eSpec) * scale;
+                    }
+                    else
+                    {
+                        sampleDiff += throughput * (eDiff + eSpec) * scale;
+                    }
                 }
             }
         }
@@ -1891,6 +2197,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     GE_HitSurface hs,
     uint bounce,
     ivec2 bnCoord,
+    uint sampleIndex,
     inout uint seed,
     inout vec3 ro,
     inout vec3 rd,
@@ -1905,22 +2212,41 @@ bool SampleNextBounceCoordWithDiffPdf(
     out float outPureDiffPdf)
 {
     outPureDiffPdf = 0.0;
-    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 4u) : Rand01(seed);
+    // Each camera sample reserves six dimensions, starting with pixel jitter.
+    uint dimension = sampleIndex * 6u;
+    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 4u) : Rand01(seed);
+    // At one sample per pixel, distribute rare glass exit events across neighbors.
+    // Rotate the pixel grid and advance by sqrt(2)-1 to decorrelate from the
+    // entry sample. Keep the RNG draws so later bounces use the same stream.
+    bool smoothInterface = bounce == 1u && hs.TransWeight > 0.01 && hs.Surf.Roughness < 0.05 && uTraceCfg.y == 1u;
+    if (smoothInterface)
+        uTrans = fract(PtIgNoise(vec2(bnCoord.y, -bnCoord.x)) + fract(0.41421356 * float(uTraceCfg.z & 4095u)));
     if (hs.TransWeight > 0.01 && uTrans < hs.TransWeight)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
-        float u1g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
-        float u2g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 3u) : Rand01(seed);
-        vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, u1g, u2g);
+        vec2 microfacet = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)
+                                         : vec2(Rand01(seed), Rand01(seed));
+        vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N
+                                            : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, microfacet.x, microfacet.y);
         if (dot(hs.V, H) < 0.0)
             H = -H;
         float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
-        float r0 = (1.0 - hs.Ior) / (1.0 + hs.Ior);
-        r0 *= r0;
-        float Fr = r0 + (1.0 - r0) * pow(clamp(1.0 - cosI, 0.0, 1.0), 5.0);
         vec3 refrDir = refract(rd, H, eta);
-        float uFr = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 5u) : Rand01(seed);
-        if (length(refrDir) < 1e-4 || uFr < Fr)
+        // Average the s and p power reflectances. Reuse the transmitted angle
+        // from Snell's law so reflectance rises continuously at the critical angle.
+        float cosT = max(0.0, -dot(refrDir, H));
+        vec2 incident = vec2(eta * cosI, cosI);
+        vec2 transmitted = vec2(cosT, eta * cosT);
+        vec2 amplitude = (incident - transmitted) / max(incident + transmitted, vec2(1e-6));
+        float Fr = 0.5 * dot(amplitude, amplitude);
+        // The primary blue-noise dimensions share a temporal shift. Reusing the
+        // accepted interval gives reflection its full probability TransWeight * Fr.
+        float uFr = (bounce == 0u) ? uTrans / hs.TransWeight : Rand01(seed);
+        // At the smooth second hit, reserve the upper Fresnel fraction for
+        // reflection. This groups reflection and opaque paths in one tail.
+        if (smoothInterface)
+            uFr = 1.0 - uTrans / hs.TransWeight;
+        if (cosT == 0.0 || uFr < Fr)
         {
             rd = normalize(reflect(-hs.V, H));
             ro = hs.HitPos + hs.GeomN * 0.003;
@@ -1942,8 +2268,8 @@ bool SampleNextBounceCoordWithDiffPdf(
 
     float nDotV = max(1e-4, dot(hs.Surf.N, hs.V));
     float cnDotV = max(1e-4, dot(hs.Surf.CoatN, hs.V));
-    float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
-    vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, 3u) : vec2(Rand01(seed), Rand01(seed));
+    float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 2u) : Rand01(seed);
+    vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u) : vec2(Rand01(seed), Rand01(seed));
     float u1 = bnDir.x;
     float u2 = bnDir.y;
 
@@ -1959,7 +2285,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         vec3 Fc = FresnelSchlick(vDotH, hs.Surf.CoatF0) * hs.Surf.ClearCoat;
         float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
         float nDotH = max(0.0, dot(hs.Surf.N, H));
-        float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+        float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
         float pdfDiff = max(0.0, dot(hs.Surf.N, nextDir)) / kPi;
         prevBsdfPdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
         prevWasDelta = (hs.Surf.CoatRough <= 0.045);
@@ -1974,7 +2300,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     }
     if (uChoice < hs.CoatProb + hs.SpecProb)
     {
-        vec3 H = SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, u1, u2);
+        vec3 H = PtSampleBaseHalf(hs.Surf, u1, u2);
         vec3 nextDir = reflect(-hs.V, H);
         float nDotL = dot(hs.Surf.N, nextDir);
         if (nDotL <= 0.0)
@@ -1984,7 +2310,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         vec3 F = FresnelSchlick(vDotH, hs.Surf.F0);
         if (hs.Surf.IridescenceWeight > 1e-4)
             F = mix(F, EvalThinFilmIridescence(vDotH, hs.Surf.IridescenceThickness, hs.Surf.IridescenceIor, F), hs.Surf.IridescenceWeight);
-        float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+        float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
         float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
         float pdfCoat = hs.CoatProb > 0.0 ? DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH) : 0.0;
         float pdfDiff = nDotL / kPi;
@@ -1996,7 +2322,14 @@ bool SampleNextBounceCoordWithDiffPdf(
         vec3 coatAtten = (hs.Surf.ClearCoat > 1e-4)
             ? mix(vec3(1.0), hs.Surf.CoatColor * (vec3(1.0) - hs.FcV), hs.Surf.CoatDarkening * hs.Surf.ClearCoat)
             : vec3(1.0);
-        throughput *= coatAtten * (F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness) * vDotH) / max(1e-4, nDotV * nDotH * hs.SpecProb);
+        if (hs.Surf.AnisotropyAlpha.x > 0.0)
+        {
+            float visibility = PtAnisotropicVisibility(hs.Surf, hs.V, nextDir, nDotV, nDotL);
+            throughput *= coatAtten * (F * (4.0 * visibility * nDotL * vDotH)) / max(1e-4, nDotH * hs.SpecProb);
+        }
+        else
+            throughput *= coatAtten * (F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness) * vDotH) /
+                          max(1e-4, nDotV * nDotH * hs.SpecProb);
         rd = nextDir;
         ro = hs.HitPos + hs.GeomN * 0.003;
         nextQueueKind = 1u;
@@ -2032,7 +2365,7 @@ bool SampleNextBounceCoordWithDiffPdf(
             exitHs.V = exitN;
             exitHs.AoFactor = 1.0;
             EvalEnvNeeMis(exitHs, walkT, 1u, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
-            EvalExactNee(exitHs, walkT, 1u, sampleTookPrimarySpec, seed, sampleDiff, sampleSpec);
+            EvalExactNee(exitHs, walkT, 1u, sampleTookPrimarySpec, 1.0, seed, sampleDiff, sampleSpec);
 
             ro = exitPos + exitN * 0.004;
             rd = SampleCosineHemisphere(exitN, Rand01(seed), Rand01(seed));
@@ -2055,7 +2388,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     vec3 H = normalize(hs.V + nextDir);
     float nDotH = max(0.0, dot(hs.Surf.N, H));
     float vDotH = max(1e-4, dot(hs.V, H));
-    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = hs.CoatProb > 0.0 ? DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH) : 0.0;
     float pdfDiff = mixPdf;
@@ -2078,20 +2411,9 @@ bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout u
                            inout vec3 sampleDiff, inout vec3 sampleSpec, inout uint nextQueueKind)
 {
     float unusedPureDiffPdf = 0.0;
-    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, seed, ro, rd, throughput, prevBsdfPdf,
+    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, 0u, seed, ro, rd, throughput, prevBsdfPdf,
                                             prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                             sampleDiff, sampleSpec, nextQueueKind, unusedPureDiffPdf);
-}
-
-bool SampleNextBounceWithDiffPdf(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
-                                 inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
-                                 inout float prevLobeRoughness, inout bool sampleTookPrimarySpec,
-                                 inout vec3 sampleDiff, inout vec3 sampleSpec, out float outPureDiffPdf)
-{
-    uint unusedQueue = 0u;
-    return SampleNextBounceCoordWithDiffPdf(hs, bounce, ivec2(gl_GlobalInvocationID.xy), seed, ro, rd,
-                                            throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
-                                            sampleTookPrimarySpec, sampleDiff, sampleSpec, unusedQueue, outPureDiffPdf);
 }
 
 bool SampleNextBounce(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
@@ -2141,10 +2463,14 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     hs.Surf.IridescenceWeight = 0.0;
     hs.Surf.IridescenceThickness = 0.0;
     hs.Surf.IridescenceIor = 1.3;
+    hs.Surf.AnisotropyT = vec3(0.0);
+    hs.Surf.AnisotropyB = vec3(0.0);
+    hs.Surf.AnisotropyAlpha = vec2(0.0);
     hs.TransColor = isWater ? vec3(0.95, 0.99, 1.0) : vec3(0.0);
     hs.TransWeight = isWater ? 1.0 : 0.0;
     hs.AttenColor = clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99));
     hs.AttenDist = max(1.0 / max(uWaterScatter.w, 1e-4), 0.1);
+    hs.AbsorptionLimit = 3.402823e38;
     hs.IridescenceF0Coat = 0.0;
     float nDotV = max(1e-4, dot(hs.Surf.N, hs.V));
     hs.Fv = FresnelSchlick(nDotV, hs.Surf.F0);
@@ -2168,6 +2494,10 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
     rayQueryEXT rq;
     if (uDims.z > 0u)
     {
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, ro, tMin, rd, tMax);
+        rayQueryProceedEXT(rq);
+#else
         rayQueryInitializeEXT(rq, uTlas, 0u, 0xFFu, ro, tMin, rd, tMax);
         while (rayQueryProceedEXT(rq))
         {
@@ -2177,6 +2507,7 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
                     rayQueryConfirmIntersectionEXT(rq);
             }
         }
+#endif
         if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
         {
             bestT = rayQueryGetIntersectionTEXT(rq, true);
@@ -2260,13 +2591,76 @@ float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float
     vec3 H = normalize(hs.V + selDir);
     float nDotH = max(0.0, dot(hs.Surf.N, H));
     float vDotH = max(1e-4, dot(hs.V, H));
-    float pdfSpec = DistributionGgx(nDotH, hs.Surf.Roughness) * nDotH / max(1e-4, 4.0 * vDotH);
+    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
     float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
     float pdfCoat = (hs.CoatProb > 0.0)
         ? (DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH))
         : 0.0;
     float pdfSpecCoat = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec;
     return pdfNee / max(1e-6, pdfNee + pdfSpecCoat);
+}
+
+// A jittered pixel can sample several surfaces. Once coverage is mixed,
+// average reflected radiance instead of applying the latest hit's albedo
+// to the whole history. Negative gradient marks this until reprojection.
+bool PtMixedCoverage(uint pixel, vec3 normal, float depth, vec3 diffuse, vec3 specular, float previousGradient)
+{
+    if ((uFlags.z & 16u) != 0u)
+        return false; // Inactive checkerboard guides can be raster proxies.
+    if (previousGradient < 0.0)
+        return true;
+    vec4 previous = ge_ptPrevGuide[pixel * 3u];
+    // A crease can have continuous depth and identical albedo on both faces.
+    return previous.w > 0.0 &&
+           (dot(previous.xyz, normal) < 0.88 ||
+            abs(previous.w - depth) > 0.05 * depth ||
+            distance(ge_ptPrevGuide[pixel * 3u + 1u].rgb, diffuse) > 0.35 ||
+            distance(ge_ptPrevGuide[pixel * 3u + 2u].rgb, specular) > 0.35);
+}
+
+void PtAccumulateCoverage(vec3 current, inout vec3 albedo, vec4 previous, vec3 previousAlbedo,
+                          out vec3 mean, out float count, out float m1, out float m2, out float gradient)
+{
+    count = previous.a + 1.0;
+    mean = mix(previous.rgb * previousAlbedo, current * albedo, 1.0 / count);
+    albedo = vec3(1.0);
+    m1 = Luminance(mean);
+    m2 = m1 * m1;
+    gradient = -1.0;
+}
+
+// A jittered ray that misses a silhouette still contributes a sample. Track
+// background coverage below the mixed-surface marker (-1). Keep the last
+// foreground guide for fog and composite the current backdrop after lighting.
+void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
+                            inout vec3 diffuse, inout vec3 specular,
+                            inout vec3 diffMean, inout vec3 specMean,
+                            inout float diffCount, inout float specCount,
+                            inout float diffGrad, inout float specGrad)
+{
+    vec4 oldSurface = ge_ptPrevGuide[pixel * 3u];
+    vec4 oldDiff = ge_ptPrevAccum[pixel * 2u];
+    bool miss = depth <= 0.0;
+    bool wasSky = oldSurface.w <= 0.0;
+    diffCount = oldDiff.a + 1.0;
+    specCount = diffCount;
+    if (miss && wasSky)
+        return;
+
+    float oldWeight = wasSky ? 1.0 : max(0.0, -ge_ptPrevMoments[pixel * 2u].w - 1.0);
+    float alpha = 1.0 / diffCount;
+    float sky = mix(oldWeight, miss ? 1.0 : 0.0, alpha);
+    vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * ge_ptPrevGuide[pixel * 3u + 1u].rgb;
+    vec3 oldS = wasSky ? vec3(0.0) : ge_ptPrevAccum[pixel * 2u + 1u].rgb * ge_ptPrevGuide[pixel * 3u + 2u].rgb;
+    diffMean = mix(oldD, miss ? vec3(0.0) : diffMean * diffuse, alpha);
+    specMean = mix(oldS, miss ? vec3(0.0) : specMean * specular, alpha);
+    diffuse = specular = vec3(1.0);
+    diffGrad = specGrad = -1.0 - sky;
+    if (miss)
+    {
+        depth = oldSurface.w;
+        normal = oldSurface.xyz;
+    }
 }
 
 void PtAccumulateStaticLobe(
@@ -2297,6 +2691,154 @@ void PtAccumulateStaticLobe(
     float mAlpha = max(alpha, 0.05);
     outM1 = mix(prevM.x, curLum, mAlpha);
     outM2 = mix(prevM.y, curLum * curLum, mAlpha);
+}
+
+// The virtual hit was projected from the jittered first ray. History is
+// indexed by pixel centers, so remove that offset before gathering it.
+vec2 PtReflectionHistoryUv(vec2 ndc, ivec2 pixel)
+{
+    vec2 jitter = PtBlueNoise2D(pixel, uTraceCfg.z, 0u) - 0.5;
+    return ndc * vec2(0.5, -0.5) + 0.5 - jitter / vec2(uDims.xy);
+}
+
+// A smooth surface can move across a reflected silhouette while its own
+// depth stays constant. Reject unrelated paths before normalizing the gather.
+float PtReflectionWeight(vec4 oldSurface, vec4 oldDiffuse, vec4 oldSpecular,
+                         vec3 normal, vec3 tint, float roughness, float hitT, bool glass)
+{
+    if (roughness >= 0.22)
+        return 1.0;
+    if ((oldDiffuse.w < 0.0) != glass || distance(oldSpecular.rgb, tint) > 0.18)
+        return 0.0;
+
+    float bend = max(0.0, 1.0 - dot(normal, oldSurface.xyz));
+    float weight = exp(-bend / (0.0015 + roughness * roughness));
+    // A broad glossy lobe samples different reflectors even on a static surface.
+    if (!glass && roughness < 0.06 && hitT > 0.0 && PtSegmentLighting())
+    {
+        // Curved mirrors can see a steep depth slope across adjacent rays.
+        float tolerance = max(0.04, hitT * (0.06 + roughness));
+        weight *= 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(oldDiffuse.w - hitT));
+    }
+    return weight;
+}
+
+// A matte receiver reached by a diffuse ray can use the persistent lighting
+// estimate during camera motion. Leave one lane per quad to refresh it and
+// always shade mirror paths, where a coarse cache cell would be visible.
+bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pixel)
+{
+    if (bounce != 1u || specular || uFlags.w != 1u || uFlags.x != 0u ||
+        uFlags.y == 0u || uTraceCfg.y != 1u || hit.Surf.Roughness < 0.8 ||
+        hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 || hit.HasSss ||
+        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0 || PtSubmerged())
+        return false;
+
+    return PtRefreshPhase(pixel) != ((uTraceCfg.z >> 2u) & 3u);
+}
+
+// A fixed 10 cm footprint keeps the same address across camera distances.
+// Only the indirect diffuse term is shared. Direct visibility stays per ray.
+uint PtSurfaceKey(vec3 pos, vec3 normal)
+{
+    ivec3 cell = ivec3(floor(pos * 10.0 + normal * 0.04));
+    return PtRadCacheHash(cell, packSnorm4x8(vec4(round(normal * 16.0) / 16.0, 0.0)), 0);
+}
+
+bool PtSurfaceReceiver(GE_HitSurface hit)
+{
+    return hit.Surf.Roughness >= 0.8 && hit.Surf.Metalness <= 0.05 && hit.Surf.ClearCoat <= 0.0 &&
+           hit.TransWeight <= 0.0 && hit.EmissivePeak <= 0.0 && !hit.HasSss && !PtSubmerged() &&
+           hit.Surf.SheenWeight <= 0.0 && hit.Surf.FuzzWeight <= 0.0;
+}
+
+bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
+{
+    uint key = PtSurfaceKey(hit.HitPos, hit.Surf.N);
+    for (uint probe = 0u; probe < 2u; ++probe)
+    {
+        uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
+        if (ge_ptRadCache[slot].KeyAndFrameRgb.x == key && ge_ptRadCache[slot].FrameCountMeta.z >= 16u)
+        {
+            indirect = ge_ptRadCache[slot].MeanAndShortR.rgb * hit.Surf.Albedo * (1.0 - hit.Surf.Metalness);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PtUseLightReservoirs()
+{
+#ifdef GE_PT_DIRECT_LIGHTS
+    return false;
+#else
+    return (uFlags.z & 2048u) == 0u;
+#endif
+}
+
+// The history stores lighting divided by the surface tint. Allow small texture
+// differences on rough dielectrics and apply the current primary tint at resolve.
+// Keep primary visibility current. Only defer secondary work on mature matte
+// surfaces. Rotate 8x4 workgroups across eight phases for coherent tracing.
+// The nearest tap must pass both lobes' stricter-than-resolve checks so the
+// normal bilinear history gather always has a contributor on deferred pixels.
+bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+{
+    if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
+        uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
+        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & 7u) == ((uTraceCfg.z * 5u) & 7u))
+        return false;
+    vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
+    vec2 prevUv;
+    if (!ComputePrevUv(uv, previousHit, prevUv))
+        return false;
+    vec2 prevPixel = prevUv * vec2(uDims.xy);
+    if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
+        distance(prevPixel, vec2(p) + 0.5) > 48.0)
+        return false;
+    uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
+    vec4 surface = ge_ptPrevGuide[q * 3u];
+    float depth = length(previousHit - uPrevCameraPos.xyz);
+    // Stay inside both resolve lobes' acceptance bounds. The nearest tap
+    // must contribute to both histories when we defer direct shading.
+    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.93 ||
+        abs(surface.w - depth) > 0.018 * depth ||
+        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.25 ||
+        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.14)
+        return false;
+    vec4 d = ge_ptPrevMoments[q * 2u];
+    vec4 s = ge_ptPrevMoments[q * 2u + 1u];
+    // Force a refresh within eight frames, even if motion tracks the rotating pattern.
+    return min(d.z, s.z) >= 2.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+           ge_ptPrevReservoirs[q].Meta.z < 7.0;
+}
+
+bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+{
+    if (roughness < 0.58 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
+        hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
+        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0)
+        return false;
+
+    return PtReuseMatteHistory(p, hit.PrevHitPos, normal, diffuse, specular, roughness);
+}
+
+// The motion clamp reads only traced neighbors. Reuse the GI surface tile
+// while other lanes may still be sampling it. Its negative depth for inactive
+// lanes agrees with the validity flag on the lighting samples.
+void PtPublishMotionTile(uint lid, bool useRestirGi, bool traceThisPixel, vec3 hit, float depth,
+                         vec3 normal, float roughness, vec3 diffuse, vec3 specular)
+{
+    if (!useRestirGi)
+    {
+        s_WgPosD[lid] = vec4(hit, traceThisPixel ? depth : -1.0);
+        s_WgNormR[lid] = vec4(normal, roughness);
+    }
+    float valid = (traceThisPixel && depth > 0.0) ? 1.0 : -1.0;
+    s_WgDiffOut[lid] = vec4(diffuse, valid);
+    s_WgSpecOut[lid] = vec4(specular, valid);
+    memoryBarrierShared();
+    barrier();
 }
 
 void PtBoxClampMotionHistory(
@@ -2367,6 +2909,7 @@ void PtAccumulateMotionLobe(
     vec2 histMom,
     float maxHist,
     bool isSpec,
+    bool stableMirror,
     bool hasBox,
     float boxLum,
     out vec3 outMean,
@@ -2375,10 +2918,10 @@ void PtAccumulateMotionLobe(
     out float outM2,
     out float outGrad)
 {
+    float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
     if (histCount >= 3.0)
     {
         float hLum = max(histMom.x, 0.05);
-        float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
         float cap = hLum + max(4.0 * hStd, 1.5 * hLum + 0.5);
         if (curLum > cap && curLum > 1e-4)
         {
@@ -2387,10 +2930,19 @@ void PtAccumulateMotionLobe(
         }
     }
     float gradRefLum = hasBox ? boxLum : curLum;
-    outGrad = clamp(abs(gradRefLum - histMom.x) / max(max(gradRefLum, histMom.x), 0.08), 0.0, 1.0);
+    // A one-sample fluctuation should not flush valid reprojected history.
+    // The local mean is less noisy than a single path. Bound the allowance
+    // so even a high-variance history responds to a large lighting change.
+    float scale = max(max(gradRefLum, histMom.x), 0.08);
+    float noise = histCount >= 3.0 ? min(hStd * (hasBox ? 0.35 : 0.75), 0.30 * scale) : 0.0;
+    outGrad = clamp((abs(gradRefLum - histMom.x) - noise) / (scale - noise), 0.0, 1.0);
     outCount = clamp(histCount + 1.0, 1.0, maxHist);
-    float minAlpha = isSpec ? 0.08 : 0.05;
+    float minAlpha = isSpec && maxHist <= 24.0 ? 0.0625 : 0.03125;
+    // For camera-only motion a noisy indirect sample should not reset a
+    // validated diffuse or well-supported mirror history. Keep normal running averages during warmup.
     float maxAlpha = isSpec ? 0.28 : 0.22;
+    if ((!isSpec || stableMirror) && uFlags.w == 1u && histCount >= 4.0)
+        maxAlpha = max(1.0 / outCount, 0.08);
     float alpha = mix(max(1.0 / outCount, minAlpha), maxAlpha, smoothstep(0.35, 0.90, outGrad));
     outMean = mix(histRgb, frameVal, alpha);
     float mAlpha = max(alpha, isSpec ? 0.12 : 0.10);

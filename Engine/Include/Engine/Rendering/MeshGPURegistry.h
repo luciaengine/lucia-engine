@@ -881,6 +881,9 @@ class MeshGPURegistry
     // Core interleaved-VB stride for the entry's bucket, in bytes. 0 when the
     // entry has no bucket. Narrow read for consumers that need the stride
     // without any buffer handle (BLAS geometry description).
+    /// Device address of the first mesh-local UV1, or zero when absent.
+    uint64_t GetEntryUV1Address(const MeshGPUEntry& entry, const MeshGPUEntryBindings& bindings) const;
+
     uint32_t GetEntryCoreStrideBytes(const MeshGPUEntry& entry) const;
 
     // Sibling index-pool census for a bucket: how many pools of the given

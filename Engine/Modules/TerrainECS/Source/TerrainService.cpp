@@ -586,6 +586,8 @@ TerrainPages& TerrainService::GetTerrainPages()
         HeightPageProfile profile = PlatformHeightPageProfile();
         if (const char* overrideSlots = std::getenv("GE_TERRAIN_PAGE_SLOTS"))
             profile.Slots = std::max(1u, static_cast<uint32>(std::strtoul(overrideSlots, nullptr, 10)));
+        if (const char* prediction = std::getenv("GE_TERRAIN_PREDICTIVE_STREAMING"))
+            profile.PredictiveStreaming = std::string_view(prediction) == "1";
         // The engine's one file read queue, on its job system: null only outside Initialize..Shutdown.
         m_TerrainPages = std::make_unique<TerrainPages>(EngineCore::GetInstance().GetFileReadQueue(), profile,
                                                         PlatformSurfacePageProfile());

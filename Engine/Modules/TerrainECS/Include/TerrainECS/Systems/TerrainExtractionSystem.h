@@ -4,6 +4,7 @@
 #include "TerrainECS/CoarseTileStandIn.h" // the coarse-patch scratch
 #include "Engine/Rendering/SunGlareRenderFeature.h" // ViewSkyline (per-frame scratch)
 #include "TerrainECS/GrassWindVolumeExtractor.h"
+#include "TerrainECS/GrassInteractionVolumeExtractor.h"
 #include "TerrainECS/StreamingConfig.h"
 #include "Terrain/Heightfield.h" // HeightfieldData scratch for atlas normal regen
 #include "TerrainECS/TerrainAtlas.h" // kAtlasUpgradeFadeSeconds (device-free, pure)
@@ -148,6 +149,7 @@ private:
     std::vector<uint32> m_RetiredSkylineViews; // reused by the publish
     uint64 m_SkylinePublish = 0;
     GrassWindVolumeExtractor m_GrassWindVolumes;
+    GrassInteractionVolumeExtractor m_GrassInteractionVolumes;
 
     // Drop every per-terrain tracker (tile streaming state, atlas controller, coarse-build/
     // row-publish/warn state, re-provision debounce) for a retired TiledTerrainHandle index, so a

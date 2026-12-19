@@ -46,7 +46,7 @@ constexpr uint32_t LegacyLaneByteSize(const LegacyMaterialLane& lane)
 // Lane placements of every legacy name, grouped by the surface family that owns
 // them. Families that no shipped surface uses together deliberately overlap:
 // each addresses the block privately, and a material only ever runs one of them.
-inline constexpr std::array<LegacyMaterialLane, 109> kLegacyMaterialLanes = {{
+inline constexpr std::array<LegacyMaterialLane, 115> kLegacyMaterialLanes = {{
     {"baseColor", 0, 0, 4},
     {"metallic", 1, 0, 1},
     {"roughness", 1, 1, 1},
@@ -177,6 +177,16 @@ inline constexpr std::array<LegacyMaterialLane, 109> kLegacyMaterialLanes = {{
     {"triplanarRoughnessSide", 25, 1, 1}, // uParams24.y
     {"triplanarRoughnessBottom", 25, 2, 1}, // uParams24.z
     {"triplanarNormalLayered", 25, 3, 1}, // uParams24.w
+
+    // Detail layers use spare components, read only by standard_pbr.glsl. The UV scale and each
+    // strength are clamped to their supported ranges when applied.
+    {"detailUVScale", 10, 3, 1},             // uParams9.w
+    {"detailAlbedoStrength", 12, 2, 1},      // uParams11.z
+    {"detailNormalStrength", 12, 3, 1},      // uParams11.w
+    {"detailRoughnessStrength", 15, 3, 1},   // uParams14.w
+    {"detailCavityStrength", 17, 3, 1},      // uParams16.w
+    // Runtime virtual texture blend (uParams16.z), read only by standard_pbr.glsl. Clamped to [0, 1].
+    {"runtimeVirtualTextureBlend", 17, 2, 1}, // uParams16.z
 
 
     // The four generic lanes (uUser0..uUser3) a surface can address without

@@ -186,6 +186,8 @@ std::span<const uint32_t> RenderServices::MeshPoolGroupSpanForDraws() const
 void RenderServices::BuildWorldBatchKeys()
 {
     GE_CPU_PROFILE_SCOPE("RenderServices.BuildWorldBatchKeys");
+    for (const WorldInstanceProducerEntry& producer : m_DrawProducers->WorldInstances)
+        producer.Fn();
     // The extraction wave has ended: its staged caster changes join before any read.
     m_ShadowCasterChanges.JoinStages();
     // Refresh the P2 color-class map (no-op unless the material set changed or

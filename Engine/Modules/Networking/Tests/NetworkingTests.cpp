@@ -1,3 +1,4 @@
+#include "../Source/UdpReassembly.h"
 #include "Networking/DeterministicMath.h"
 #include "Networking/NetConditioner.h"
 #include "Networking/NetTransport.h"
@@ -1122,4 +1123,132 @@ TEST(NetworkSessionTest, LoopbackPieClusterMultiClientWithConditioner)
 
     cluster.Stop();
     EXPECT_FALSE(cluster.IsRunning());
+}
+
+TEST(NetworkSessionTest, LargeSnapshotReplicatesEveryChangedEntity)
+{
+    for (uint32 count : {20u, 100u, 1000u})
+    {
+        SCOPED_TRACE(count);
+        LoopbackPieCluster cluster;
+        ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28925u));
+        ReplicatedEntityRecord record{};
+        record.AlwaysRelevant = true;
+        std::vector<uint64> ids;
+        for (uint32 i = 0; i < count; ++i)
+            ids.push_back(cluster.Host().RegisterReplicatedEntity(record));
+        cluster.StepAllTicks(4);
+        EXPECT_GT(cluster.Host().Stats().SnapshotPacketsSent, 1u);
+        for (uint64 id : ids)
+        {
+            record.Position.x = static_cast<float32>(id);
+            record.CustomState.assign(kMaxReplicatedCustomBytes, static_cast<uint8>(id));
+            cluster.Host().UpdateEntityState(id, record);
+        }
+        cluster.StepAllTicks(5);
+        for (uint64 id : ids)
+        {
+            const auto* received = cluster.Client(0).FindEntity(id);
+            ASSERT_NE(received, nullptr);
+            ASSERT_EQ(received->Position.x, static_cast<float32>(id));
+            ASSERT_EQ(received->CustomState.size(), kMaxReplicatedCustomBytes);
+            ASSERT_EQ(received->CustomState.back(), static_cast<uint8>(id));
+        }
+    }
+}
+
+TEST(NetworkSessionTest, MultipleSnapshotsWithinOneTickStayDistinct)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28926u));
+    ReplicatedEntityRecord record{};
+    const uint64 id = cluster.Host().RegisterReplicatedEntity(record);
+    const uint32 tick = cluster.Host().CurrentTick();
+    cluster.Update(0.0f);
+    record.Position.x = 9.0f;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.Update(0.0f);
+    cluster.Update(0.0f);
+    ASSERT_EQ(cluster.Host().CurrentTick(), tick);
+    ASSERT_NE(cluster.Client(0).FindEntity(id), nullptr);
+    EXPECT_EQ(cluster.Client(0).FindEntity(id)->Position.x, 9.0f);
+}
+
+TEST(NetTransportTest, ReliableReceiveBoundsAssemblyAndExpiresStalledChannels)
+{
+    using Receiver = GameEngine::Networking::Detail::UdpReassembly;
+    constexpr size_t kBytes = Receiver::kPayloadBytes;
+    constexpr uint32 kLast = kNetMaxMessageBytes / kBytes;
+    EXPECT_FALSE(Receiver::InWindow(7 + Receiver::kReceiveWindow, 7));
+    EXPECT_TRUE(Receiver::InWindow(6 + Receiver::kReceiveWindow, 7));
+    EXPECT_TRUE(Receiver::InWindow(0, UINT32_MAX));
+    EXPECT_TRUE(Receiver::ValidFragment(kLast, kLast + 1, kNetMaxMessageBytes % kBytes));
+    EXPECT_FALSE(Receiver::ValidFragment(kLast, kLast + 1, kNetMaxMessageBytes % kBytes + 1));
+    EXPECT_FALSE(Receiver::ValidFragment(0, kLast + 2, kBytes));
+    EXPECT_FALSE(Receiver::ValidFragment(0, 2, 1));
+    EXPECT_FALSE(Receiver::ValidFragment(0, 1, kBytes + 1));
+    Receiver receiver;
+    const auto now = Receiver::Clock::now();
+    receiver.TrackGap(now);
+    EXPECT_TRUE(receiver.Expired(now + Receiver::kTimeout));
+    ASSERT_TRUE(receiver.Append(1, 0, 2, std::vector<uint8>(kBytes, 7), now));
+    EXPECT_FALSE(receiver.Append(2, 1, 2, {8}, now));
+    EXPECT_FALSE(receiver.Append(1, 1, 3, std::vector<uint8>(kBytes), now));
+    EXPECT_TRUE(receiver.Expired(now + Receiver::kTimeout));
+    ASSERT_TRUE(receiver.Append(1, 1, 2, {8}, now));
+    auto message = receiver.Take();
+    ASSERT_EQ(message.size(), kBytes + 1);
+    EXPECT_EQ(message.back(), 8);
+    EXPECT_FALSE(receiver.Expired(now + Receiver::kTimeout));
+}
+
+TEST(NetworkSessionTest, UnacknowledgedMovementCanReturnToTheBaseline)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28927u));
+    ReplicatedEntityRecord record{};
+    const uint64 id = cluster.Host().RegisterReplicatedEntity(record);
+    cluster.StepAllTicks(8);
+    ASSERT_NE(cluster.Client(0).FindEntity(id), nullptr);
+
+    // Both updates leave the host before the client can acknowledge either.
+    record.Position.x = 9.0f;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.Host().StepNetworkTick();
+    record.Position.x = 0.0f;
+    record.LinearVelocity.x = 3.0f;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.Host().StepNetworkTick();
+    cluster.StepAllTicks(8);
+
+    const auto* received = cluster.Client(0).FindEntity(id);
+    ASSERT_NE(received, nullptr);
+    EXPECT_EQ(received->Position.x, 0.0f);
+    EXPECT_EQ(received->LinearVelocity.x, 3.0f);
+    const auto sent = cluster.Host().Stats().SnapshotPacketsSent;
+    cluster.StepAllTicks(4);
+    EXPECT_EQ(cluster.Host().Stats().SnapshotPacketsSent, sent);
+}
+
+TEST(NetworkSessionTest, ExistingEntityReceivesOwnershipAndArchetypeChanges)
+{
+    LoopbackPieCluster cluster;
+    ASSERT_TRUE(cluster.Start(1u, NetConditionerPreset::None, 28928u));
+    ReplicatedEntityRecord record{};
+    record.OwnerPeerId = 1u;
+    record.ArchetypeHash = 11u;
+    const uint64 id = cluster.Host().RegisterReplicatedEntity(record);
+    cluster.StepAllTicks(8);
+    ASSERT_NE(cluster.Client(0).FindEntity(id), nullptr);
+    record.OwnerPeerId = cluster.Client(0).LocalPeerId();
+    ASSERT_NE(record.OwnerPeerId, 1u);
+    record.ArchetypeHash = 22u;
+    record.AlwaysRelevant = true;
+    cluster.Host().UpdateEntityState(id, record);
+    cluster.StepAllTicks(8);
+    const auto* received = cluster.Client(0).FindEntity(id);
+    ASSERT_NE(received, nullptr);
+    EXPECT_EQ(received->OwnerPeerId, record.OwnerPeerId);
+    EXPECT_EQ(received->ArchetypeHash, record.ArchetypeHash);
+    EXPECT_TRUE(received->AlwaysRelevant);
 }

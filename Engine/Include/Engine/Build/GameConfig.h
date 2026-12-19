@@ -50,6 +50,9 @@ struct GameConfig
     std::string renderPipeline;     // asset-relative, e.g. "RenderPipelines/ForwardPlus.rendergraph"
     // The Player waits for startup spline recipes before its ready line and screenshot.
     bool waitForSplineRecipes = true;
+    /// Allow a generated binary snapshot for the Player startup scene.
+    bool useStartupSceneBinarySnapshot = false;
+    std::string startupWorldCatalog; ///< Optional asset-relative baked cell index for the startup camera.
 
     Physics::PhysicsWorldSettings physics;
     LodImportConfig lod;
