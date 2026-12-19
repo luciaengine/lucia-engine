@@ -66,7 +66,13 @@ void main()
     uvec4 kr = ge_ptRadCache[idx].KeyAndFrameRgb;
     uvec4 km = ge_ptRadCache[idx].FrameCountMeta;
     uint key = kr.x;
-    if (key == 0u || (km.x == 0u && km.z == 0u && km.w == 0u) || (uParams.y - km.y) > 12u)
+    // The upper half holds surface lighting across views. Retain mature
+    // estimates through a camera turn. Lighting edits reset the table above.
+    // Photon flux (even tags) and directional guides still age out quickly.
+    bool surface = idx >= uParams.x / 2u && (key & 1u) != 0u && km.z >= 16u;
+    bool settled = surface && ge_ptRadCache[idx].GuideBins[14] == key && uParams.w == 0u;
+    uint lifetime = settled ? 360u : (surface ? 120u : 12u);
+    if (key == 0u || (km.x == 0u && km.z == 0u && km.w == 0u) || (uParams.y - km.y) > lifetime)
     {
         ClearRadCacheEntry(idx);
         return;
@@ -109,6 +115,57 @@ void main()
         ge_ptRadCache[idx].KeyAndFrameRgb.yzw = uvec3(0u);
         ge_ptRadCache[idx].FrameCountMeta.x = 0u;
         ge_ptRadCache[idx].FrameCountMeta.z = min(km.z + km.x, 1024u);
+    }
+
+    // Surface entries use bins 0..2 for this frame's direct sum, 3..5 for
+    // the published mean and 6 for its tag. Resolve only reads published data.
+    if (idx >= uParams.x / 2u)
+    {
+        // A stationary frame deposits one lobe. The high bit of the count
+        // selects it. Store the two published means as half pairs, keeping
+        // the independent sample counts in bin 15 and the cell tag in 14.
+        uint batch = ge_ptRadCache[idx].GuideBins[10];
+        uint samples = min(batch & 0x7fffffffu, 4096u);
+        if (uParams.w != 0u)
+        {
+            ge_ptRadCache[idx].GuideBins[14] = 0u;
+            ge_ptRadCache[idx].GuideBins[15] = 0u;
+        }
+        else if (samples > 0u)
+        {
+            uint lobe = batch >> 31u;
+            uint counts = settled ? ge_ptRadCache[idx].GuideBins[15] : 0u;
+            uint offset = lobe * 16u;
+            uint oldCount = bitfieldExtract(counts, int(offset), 16);
+            float weight = float(samples) / float(oldCount + samples);
+            for (int c = 0; c < 3; ++c)
+            {
+                vec2 pair = unpackHalf2x16(ge_ptRadCache[idx].GuideBins[11 + c]);
+                float value = float(ge_ptRadCache[idx].GuideBins[7 + c]) / (1024.0 * float(samples));
+                pair[lobe] = oldCount > 0u ? mix(pair[lobe], value, weight) : value;
+                ge_ptRadCache[idx].GuideBins[11 + c] = packHalf2x16(pair);
+            }
+            ge_ptRadCache[idx].GuideBins[14] = key;
+            ge_ptRadCache[idx].GuideBins[15] = bitfieldInsert(counts, min(oldCount + samples, 256u), int(offset), 16);
+        }
+        if (samples > 0u)
+        {
+            for (int c = 7; c <= 10; ++c)
+                ge_ptRadCache[idx].GuideBins[c] = 0u;
+        }
+        if (km.x > 0u)
+        {
+            float alpha = float(km.x) / float(min(km.z, 256u) + km.x);
+            for (int c = 0; c < 3; ++c)
+            {
+                float sampleMean = float(ge_ptRadCache[idx].GuideBins[c]) / (1024.0 * float(km.x));
+                float old = uintBitsToFloat(ge_ptRadCache[idx].GuideBins[c + 3]);
+                ge_ptRadCache[idx].GuideBins[c + 3] = floatBitsToUint(mix(old, sampleMean, alpha));
+                ge_ptRadCache[idx].GuideBins[c] = 0u;
+            }
+            ge_ptRadCache[idx].GuideBins[6] = key;
+        }
+        return;
     }
 
     if (km.w > 64u || vbbr > 0.45 || uParams.w != 0u)

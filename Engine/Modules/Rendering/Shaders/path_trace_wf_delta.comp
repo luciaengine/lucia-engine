@@ -152,7 +152,12 @@ void main()
 
     uint nextQ = kWfQueueDelta;
     bool needNext = false;
-    if (!isFinalBounce)
+    // A sharp transmission reaches its first opaque receiver after exiting
+    // the glass. Keep the exact direct sample above and reuse only diffuse GI.
+    bool firstReceiver = (!isGlass && bounce == 1u) || (throughGlass && bounce == 2u);
+    bool reusedReceiver = !isFinalBounce && useRadianceCache && sampleTookPrimarySpec && firstReceiver &&
+                          PtReuseSpecularReceiver(hs, throughput, sampleSpec);
+    if (!isFinalBounce && !reusedReceiver)
     {
         ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
         needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,

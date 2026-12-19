@@ -9,6 +9,7 @@
 #include "Engine/Rendering/ShadowReceiverMeasurement.h"
 #include "Engine/Rendering/TerrainShadowMap.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/RectInt.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector3Int.h"
 #include "Mathematics/Vector4.h"
@@ -529,6 +530,9 @@ class ShadowMapRenderFeature : public IRenderFeature
         // immune to view-hide / cascade-count-regrow tracking lapses.
         uint64_t FrameStamp = 0;
         bool Valid = false;
+        std::optional<Mathematics::RectInt> ReceiverScissor;
+
+        bool CoversReceivers(const CascadeFrameData& fit, uint32_t cascade, uint32_t resolution) const;
     };
 
     // Per-cascade sampling-fit selection of BuildShadowDataGPU, extracted pure
@@ -927,6 +931,10 @@ class ShadowMapRenderFeature : public IRenderFeature
     // caster footprint when it applies. Both carry the fit freeze's drift slack.
     void CascadeCasterPlanes(const CascadeFrameData& fit, uint32_t cascade,
                              Mathematics::Vector4 outPlanes[6]) const;
+
+    /// Raster bounds for the same receiver footprint, or the full viewport when absent.
+    static std::optional<Mathematics::RectInt> CascadeReceiverScissor(const CascadeFrameData& fit,
+                                                                        uint32_t cascade, uint32_t resolution);
 
     // ── WorldTexel authoring (pure, static, unit-tested) ──
 
