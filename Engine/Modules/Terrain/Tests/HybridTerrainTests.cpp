@@ -196,3 +196,55 @@ TEST(HybridTerrainTests, RejectsInvalidInputsWithoutReplacingTerrain)
     EXPECT_FALSE(terrain.AppendEdit(Capsule(HybridTerrainOperation::Subtract, {-9.0f, 0.0f, 1.0f},
                                             {-7.0f, 0.0f, 1.0f}, 1.0f)));
 }
+
+TEST(HybridTerrainTests, IncrementalTunnelMatchesASingleBuildIncludingSeamNormals)
+{
+    const HybridTerrainConfig config{64, 32, 64, 0.5f, 0.0f};
+    const std::vector<float> base(65 * 65, 4.15f);
+    const auto hill = Capsule(HybridTerrainOperation::Add, {10, 6.12f, 16}, {22, 6.12f, 16}, 7.29f);
+    const auto tunnel = Capsule(HybridTerrainOperation::Subtract, {16, 8.52f, 5}, {16, 8.52f, 27}, 2.53f);
+    HybridTerrain incremental;
+    HybridTerrain together;
+    ASSERT_TRUE(incremental.Initialize(config, base));
+    ASSERT_TRUE(together.Initialize(config, base));
+    ASSERT_TRUE(incremental.AppendEdit(hill));
+    ASSERT_GT(incremental.RebuildDirtyBricks(), 0u);
+    ASSERT_TRUE(incremental.AppendEdit(tunnel));
+    const auto changed = incremental.RebuildDirtyBricks();
+    ASSERT_GT(changed, 0u);
+    EXPECT_LT(changed, incremental.GetBricks().size());
+    ASSERT_TRUE(together.AppendEdit(hill));
+    ASSERT_TRUE(together.AppendEdit(tunnel));
+    ASSERT_GT(together.RebuildDirtyBricks(), 0u);
+    const auto actual = incremental.GetBricks();
+    const auto expected = together.GetBricks();
+    ASSERT_EQ(actual.size(), expected.size());
+    std::map<Point, Mathematics::Vector3> shared;
+    size_t matches = 0;
+    for (size_t i = 0; i < actual.size(); ++i)
+    {
+        const auto& a = actual[i];
+        const auto& b = expected[i];
+        ASSERT_EQ(a.Indices, b.Indices);
+        ASSERT_EQ(a.Vertices.size(), b.Vertices.size());
+        for (size_t j = 0; j < a.Vertices.size(); ++j)
+        {
+            const auto& vertex = a.Vertices[j];
+            for (size_t axis = 0; axis < 3; ++axis)
+            {
+                ASSERT_EQ(vertex.Position[axis], b.Vertices[j].Position[axis]);
+                ASSERT_EQ(vertex.Normal[axis], b.Vertices[j].Normal[axis]);
+            }
+            if (vertex.Position.x != 16.0f)
+                continue;
+            const auto [it, inserted] = shared.emplace(Quantize(vertex.Position), vertex.Normal);
+            if (!inserted)
+            {
+                ++matches;
+                EXPECT_NEAR(Mathematics::Vector3::Dot(it->second, vertex.Normal), 1.0f, 1e-5f);
+            }
+        }
+    }
+    EXPECT_GT(matches, 32u);
+    EXPECT_EQ(incremental.RebuildDirtyBricks(), 0u);
+}

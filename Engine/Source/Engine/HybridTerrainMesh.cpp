@@ -15,7 +15,9 @@
 #include "PhysicsECS/ProceduralMeshColliders.h"
 #include "Terrain/HybridTerrain.h"
 
+#include <cmath>
 #include <utility>
+#include <vector>
 
 namespace GameEngine::Engine
 {
@@ -26,21 +28,45 @@ Mesh BuildRenderMesh(const Terrain::HybridTerrainBrick& brick)
 {
     Mesh mesh;
     mesh.Name = "Hybrid terrain brick";
-    mesh.Indices.assign(brick.Indices.begin(), brick.Indices.end());
+    mesh.Indices.reserve(brick.Indices.size());
     mesh.Vertices.reserve(brick.Vertices.size());
 
+    // Split UVs only where the dominant projection changes. Project in patch coordinates
+    // so vertical walls retain texture density and neighboring bricks agree on scale.
+    std::array<std::vector<uint32>, 3> projections;
+    for (auto& indices : projections)
+        indices.resize(brick.Vertices.size());
     Mathematics::AABB bounds = Mathematics::AABB::Empty();
-    for (const Terrain::HybridTerrainVertex& source : brick.Vertices)
+    for (size_t i = 0; i < brick.Indices.size(); i += 3)
     {
-        Vertex& vertex = mesh.Vertices.emplace_back();
-        for (size_t axis = 0; axis < 3; ++axis)
+        const auto& a = brick.Vertices[brick.Indices[i]].Position;
+        const auto& b = brick.Vertices[brick.Indices[i + 1]].Position;
+        const auto& c = brick.Vertices[brick.Indices[i + 2]].Position;
+        const auto face = Mathematics::Vector3::Cross(b - a, c - a);
+        size_t plane = std::abs(face.x) > std::abs(face.y) ? 0 : 1;
+        if (std::abs(face.z) > std::abs(face[plane]))
+            plane = 2;
+
+        for (size_t corner = 0; corner < 3; ++corner)
         {
-            vertex.Position[axis] = source.Position[axis];
-            vertex.Normal[axis] = source.Normal[axis];
+            const uint32 index = brick.Indices[i + corner];
+            uint32& slot = projections[plane][index];
+            if (slot == 0)
+            {
+                const auto& source = brick.Vertices[index];
+                Vertex& vertex = mesh.Vertices.emplace_back();
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    vertex.Position[axis] = source.Position[axis];
+                    vertex.Normal[axis] = source.Normal[axis];
+                }
+                vertex.TexCoords[0] = plane == 0 ? source.Position.z : source.Position.x;
+                vertex.TexCoords[1] = plane == 1 ? source.Position.z : source.Position.y;
+                bounds.Expand(source.Position);
+                slot = static_cast<uint32>(mesh.Vertices.size());
+            }
+            mesh.Indices.push_back(slot - 1);
         }
-        vertex.TexCoords[0] = source.Position.x;
-        vertex.TexCoords[1] = source.Position.z;
-        bounds.Expand(source.Position);
     }
     for (size_t axis = 0; axis < 3; ++axis)
     {

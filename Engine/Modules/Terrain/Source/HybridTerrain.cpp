@@ -1,5 +1,6 @@
 #include "Terrain/HybridTerrain.h"
 
+#include "Mathematics/Vector3F64.h"
 #include "Terrain/TerrainTypes.h"
 
 #include <algorithm>
@@ -41,7 +42,7 @@ constexpr std::array<std::array<uint32, 4>, 6> kTetrahedra = {{
 
 bool IsFinite(Vector3 point)
 {
-    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+    return std::ranges::all_of(point.v, [](float32 value) { return std::isfinite(value); });
 }
 
 uint32 BrickKey(const HybridTerrainConfig& config, uint32 x, uint32 y, uint32 z)
@@ -60,7 +61,7 @@ double CapsuleDistance(const HybridTerrainEdit& edit, double x, double y, double
     z -= edit.Start.z;
     const double lengthSquared = dx * dx + dy * dy + dz * dz;
     const double fraction = lengthSquared > 0.0
-        ? std::clamp((x * dx + y * dy + z * dz) / lengthSquared, 0.0, 1.0)
+        ? std::clamp(x * dx + y * dy + z * dz, 0.0, lengthSquared) / lengthSquared
         : 0.0;
     x -= fraction * dx;
     y -= fraction * dy;
@@ -75,10 +76,10 @@ bool CapsuleReachesBrick(const HybridTerrainConfig& config, const HybridTerrainE
     // capsule, the edit leaves the field unchanged.
     const double extent = static_cast<double>(edit.Radius) + 3.0 * config.CellSize;
     const double brickSize = static_cast<double>(config.CellSize) * kBrickCells;
-    const std::array<double, 3> minimum = {x * brickSize, config.Bottom + y * brickSize, z * brickSize};
+    const Mathematics::Vector3F64 minimum = {x * brickSize, config.Bottom + y * brickSize, z * brickSize};
     double enter = 0.0;
     double exit = 1.0;
-    for (std::size_t axis = 0; axis < minimum.size(); ++axis)
+    for (std::size_t axis = 0; axis < 3; ++axis)
     {
         const double start = edit.Start[axis];
         const double delta = static_cast<double>(edit.End[axis]) - start;
@@ -366,7 +367,7 @@ bool HybridTerrain::AppendEdit(const HybridTerrainEdit& edit)
 
     const std::array<uint32, 3> counts = {m_Config.CellsX / kHybridTerrainBrickCells,
         m_Config.CellsY / kHybridTerrainBrickCells, m_Config.CellsZ / kHybridTerrainBrickCells};
-    const std::array<double, 3> origin = {0.0, m_Config.Bottom, 0.0};
+    const Mathematics::Vector3F64 origin = {0.0, m_Config.Bottom, 0.0};
     const double brickSize = static_cast<double>(m_Config.CellSize) * kBrickCells;
     const double radius = edit.Radius + 3.0 * m_Config.CellSize;
     std::array<uint32, 3> minimum;

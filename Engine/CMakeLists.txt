@@ -2684,6 +2684,7 @@ endif()
                 Tests/FarMatchCheckTests.cpp
                 Tests/FarPlacementResultsTests.cpp
                 Tests/PrimitiveGeneratorTests.cpp
+                Tests/HybridTerrainMeshTests.cpp
                 Tests/MeshReloadBoundsRefreshTests.cpp
                 Tests/RenderOriginTests.cpp
                 Tests/RenderOriginDecodeComputeTests.cpp

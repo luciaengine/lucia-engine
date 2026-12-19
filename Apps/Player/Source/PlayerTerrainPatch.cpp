@@ -1,5 +1,7 @@
 #include "PlayerTerrainPatch.h"
 
+#include "Assets/AssetManager.h"
+#include "Core/Engine.h"
 #include "ECS/Entity.h"
 #include "Logger/Logger.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
@@ -78,7 +80,21 @@ bool PlayerTerrainPatch::Load(ECS::World& world, const std::filesystem::path& pa
     config.CellSize = doc["cellSize"].get<float>();
     if (!std::isfinite(config.CellSize) || config.CellSize <= 0.0f || config.CellSize > 1024.0f)
         return false;
-    if (doc.contains("material"))
+    if (doc.contains("materialPath"))
+    {
+        if (!doc["materialPath"].is_string() || doc.contains("material"))
+            return false;
+        const std::filesystem::path asset(doc["materialPath"].get<std::string>());
+        if (asset.has_root_path() || asset.extension() != ".material")
+            return false;
+        for (const auto& component : asset)
+            if (component == "..")
+                return false;
+        m_Material = EngineCore::GetInstance().GetAssetManager().ResolveAssetGuid(asset);
+        if (m_Material.IsNull())
+            return false;
+    }
+    else if (doc.contains("material"))
     {
         if (!doc["material"].is_string())
             return false;
