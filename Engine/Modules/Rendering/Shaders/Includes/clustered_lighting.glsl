@@ -669,6 +669,15 @@ vec3 GE_AccumulateClusteredLighting(
         vec3 lightToFragN = lightToFrag / max(dist, 1e-6);
         L = -lightToFragN;
 
+#if defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
+    && !defined(GE_SUBSURFACE_ENABLED) && !defined(GE_SURFACE_NORMAL_DISTRIBUTION) \
+    && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_USER_CUSTOM_LIGHTING) && !defined(GE_CLEARCOAT_ENABLED)
+        // The entire reflection response is scaled by max(N.L, 0). Reject
+        // before profile and shadow reads only when no back lighting is possible.
+        if (dot(so.normalWS, L) <= 0.0)
+            continue;
+#endif
+
         // Distance attenuation with imported FBX decay metadata.
         float distNorm = dist / range;
         attenuation = GE_LocalLightAttenuation(dist, range, max(lp.areaParams.z, 0.0), lp.areaUp.w);
