@@ -49326,6 +49326,36 @@ TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
     }
 }
 
+// A previously empty pixel can still contain an older light sample.
+TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const std::string fallback = GE::Tests::ReadSssrShaderSource("path_trace.comp");
+    EXPECT_LT(raygen.find("if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))"),
+              raygen.find("ge_ptReservoirs[pxIdx] = outRes"));
+    EXPECT_LT(resolve.find("if (cg0.w > 0.0)"), resolve.find("ge_ptGiReservoirs[pxIdx] = outGiReservoir"));
+    const std::string checked = "prevIdx = ge_ptPrevGuide[pxIdx * 3u].w > 0.0 ? int(pxIdx) : -1";
+    const auto direct = fallback.find(checked);
+    ASSERT_NE(direct, std::string::npos);
+    EXPECT_LT(direct, fallback.find("GE_PTReservoir prevR ="));
+    const auto indirect = fallback.find(checked, direct + 1);
+    ASSERT_NE(indirect, std::string::npos);
+    EXPECT_LT(indirect, fallback.find("GE_PTGiReservoir prevGi ="));
+}
+
+TEST(RenderPipelineDeclareTests, FinalDenoiseReturnsBackgroundBeforeMaterialLoads)
+{
+    const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto sky = shader.find("if (DenoiseFlags().y != 0u && cg0.w <= 0.0)");
+    ASSERT_NE(sky, std::string::npos);
+    const auto material = shader.find("vec4 cg1 = tiled ?");
+    ASSERT_NE(material, std::string::npos);
+    EXPECT_LT(shader.find("imageStore(uOutputHdr, p, textureLod(uSourceHdr", sky), material);
+    EXPECT_LT(shader.find("imageStore(uReactiveMask, p, vec4(0.0))", sky), material);
+    EXPECT_LT(shader.find("return;", sky), material);
+}
+
 // A single sky miss has no bounce record. The trace bit is still required
 // for silhouette coverage, and a later sample can hit a different surface.
 TEST(RenderPipelineDeclareTests, WavefrontSkyMissKeepsCoverageWithoutBounceState)

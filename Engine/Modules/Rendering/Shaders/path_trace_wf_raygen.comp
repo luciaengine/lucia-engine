@@ -579,7 +579,8 @@ void main()
         ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
         ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
         // Resolve carries the validated reservoir for deferred matte hits.
-        if (traceThisPixel || useCheckerboard)
+        // A nonpositive guide depth invalidates both lighting reservoirs.
+        if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))
         {
             // Stagger the first forced refresh across tiles after a stationary
             // view. Charge against the age budget, never extend the hard limit.

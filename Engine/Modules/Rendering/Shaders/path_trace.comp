@@ -311,7 +311,7 @@ void main()
                                 int prevIdx = -1;
                                 if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                                 {
-                                    prevIdx = int(pxIdx);
+                                    prevIdx = ge_ptPrevGuide[pxIdx * 3u].w > 0.0 ? int(pxIdx) : -1;
                                 }
                                 else
                                 {
@@ -677,7 +677,7 @@ void main()
                         int prevIdx = -1;
                         if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                         {
-                            prevIdx = int(pxIdx);
+                            prevIdx = ge_ptPrevGuide[pxIdx * 3u].w > 0.0 ? int(pxIdx) : -1;
                         }
                         else
                         {

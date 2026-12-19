@@ -1096,7 +1096,9 @@ void main()
         if (any(notEqual(gSpecAlbedo, cg2.xyz)))
             ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
     }
-    ge_ptGiReservoirs[pxIdx] = outGiReservoir;
+    // Use the original ray depth. A mixed silhouette can inherit a foreground depth.
+    if (cg0.w > 0.0)
+        ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 
     if ((uFlags.z & 1u) == 0u)
     {

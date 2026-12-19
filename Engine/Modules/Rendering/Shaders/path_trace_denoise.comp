@@ -758,6 +758,13 @@ void main()
     uint pxIdx = uint(p.y * dims.x + p.x);
     uint center = uint(DenoiseTap(0, 0));
     vec4 cg0 = tiled ? tileDepth[center] : ge_dnGuide[pxIdx * 3u];
+    if (DenoiseFlags().y != 0u && cg0.w <= 0.0)
+    {
+        vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+        imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
+        imageStore(uReactiveMask, p, vec4(0.0));
+        return;
+    }
     vec4 cg1 = tiled ? tileAlbedo[center] : ge_dnGuide[pxIdx * 3u + 1u];
     vec4 cg2 = tiled ? tileAlbedo[center + kTileSize] : ge_dnGuide[pxIdx * 3u + 2u];
     vec3 cN = cg0.xyz;
@@ -818,24 +825,15 @@ void main()
         return;
     }
 
-    if (cDepth <= 0.0)
-    {
-        vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
-        imageStore(uOutputHdr, p, textureLod(uSourceHdr, bgUv, 0.0));
-        imageStore(uReactiveMask, p, vec4(0.0));
-    }
-    else
-    {
-        vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
-        vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
-        float sky = max(0.0, -DenoiseMoments(pxIdx, 0u).w - 1.0);
-        vec3 hdr = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth, 1.0 - sky) * GE_PreExposure();
-        if (sky > 0.0)
-            hdr += sky * textureLod(uSourceHdr, outUv, 0.0).rgb;
-        imageStore(uOutputHdr, p, vec4(hdr, 1.0));
-        bool isGlassPx = (cDiffRough < -0.5);
-        float gradMax = max(DenoiseMoments(pxIdx, 0u).w, DenoiseMoments(pxIdx, 1u).w);
-        float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
-        imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
-    }
+    vec2 outUv = (vec2(p) + vec2(0.5)) / vec2(dims);
+    vec3 sceneLin = diffRes.rgb * cDiffAlbedo + specRes.rgb * cSpecAlbedo;
+    float sky = max(0.0, -DenoiseMoments(pxIdx, 0u).w - 1.0);
+    vec3 hdr = ApplyDenoiseHeightFog(sceneLin, outUv, cDepth, 1.0 - sky) * GE_PreExposure();
+    if (sky > 0.0)
+        hdr += sky * textureLod(uSourceHdr, outUv, 0.0).rgb;
+    imageStore(uOutputHdr, p, vec4(hdr, 1.0));
+    bool isGlassPx = (cDiffRough < -0.5);
+    float gradMax = max(DenoiseMoments(pxIdx, 0u).w, DenoiseMoments(pxIdx, 1u).w);
+    float reactive = ComputeReactiveMaskValue(isGlassPx, cSpecRough, gradMax);
+    imageStore(uReactiveMask, p, vec4(reactive, 0.0, 0.0, 0.0));
 }
