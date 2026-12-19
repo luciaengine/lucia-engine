@@ -214,9 +214,7 @@ public:
             }
             EarClip(points,std::move(polygon),triangles);
             auto emit = [&](Vector2 uv) {
-                auto p = m_Cut.JoinedPoint(id,side,{uv.x,uv.y});
-                if (panel >= 2)
-                    p += .005f * glm::vec3(p.x,0,p.z)/std::max(.001f,glm::length(glm::vec2(p.x,p.z)));
+                auto p = m_Cut.JoinedPoint(id,int(panel),{uv.x,uv.y});
                 positions.emplace_back(p.x,p.y,p.z);
                 const float t = (Tailoring::TopY[id]-p.y)/Tailoring::Height[id];
                 const float flare = id == 4 ? .085f*t : 0.f;

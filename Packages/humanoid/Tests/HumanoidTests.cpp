@@ -1426,4 +1426,27 @@ TEST(Humanoid, SettlingRecoversADeepInitialOverlapWithoutMovingAnExteriorPoint)
     EXPECT_NEAR(layers.Resolve(1,{0,.1f,.27f},.004f).z,.27f,.0001f);
     EXPECT_NEAR(layers.Resolve(0,{0,.1f,.12f},.004f).z,.12f,.0001f);
 }
+
+TEST(Humanoid, SeamGraphJoinsPiecesAcrossLayersAndReindexesAfterRemoval)
+{
+    Tailoring t;
+    Tailoring::Outline box{{0,0},{1,0},{1,1},{0,1}};
+    t.Cuts[1][0] = box;
+    t.Cuts[4][0] = box;
+    t.Pieces[4].push_back({0,true,{{.2f,.2f},{.4f,.2f},{.3f,.4f}}});
+    t.Pieces[4].push_back({0,false,box});
+    ASSERT_TRUE(t.Sew({1,0,2},{4,3,0},true));
+    ASSERT_TRUE(t.Sew({4,2,0},{4,3,2},false));
+    EXPECT_FALSE(t.Sew({1,0,2},{1,0,2},false));
+    EXPECT_FALSE(t.Sew({1,0,2},{4,3,5},false));
+    nlohmann::json doc;
+    t.Store(doc);
+    auto fit = Tailoring::Read(doc);
+    ASSERT_EQ(fit.Seams.size(),2u);
+    EXPECT_LT(glm::distance(fit.JoinedPoint(1,0,{.25f,1}),fit.JoinedPoint(4,3,{.25f,0})),.00001f);
+    EXPECT_LT(glm::distance(fit.JoinedPoint(4,0,{.3f,.2f}),fit.JoinedPoint(4,3,{.5f,1})),.00001f);
+    fit.RemovePiece(4,0);
+    ASSERT_EQ(fit.Seams.size(),1u);
+    EXPECT_EQ(fit.Seams[0].B.Panel,2);
+}
 }

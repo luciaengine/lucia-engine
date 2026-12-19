@@ -387,8 +387,8 @@
     background-image-tint: var(--ui_color_accent);
 }
 .humanoid-tool-hidden { background-image: url("editor:Icons/eye-off.svg"); }
-.button.humanoid-tool-preview.humanoid-on,
-.button.humanoid-tool-preview.humanoid-on:hover {
-    border-width: 1px;
-    border-color: #85c7ff;
+.humanoid-actions .button.secondary,
+.humanoid-bar .button.secondary {
+    border-width: 0px;
+    border-color: transparent;
 }

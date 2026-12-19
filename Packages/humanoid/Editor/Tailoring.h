@@ -42,19 +42,110 @@ struct Tailoring
     using EdgePair = std::array<int,2>;
     std::array<std::vector<EdgePair>,5> Join{};
 
+    struct Edge
+    {
+        int Garment, Panel, Index;
+        bool operator==(const Edge&) const = default;
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(Edge, Garment, Panel, Index)
+    };
+    struct Connection
+    {
+        Edge A, B;
+        bool Reverse;
+        bool operator==(const Connection&) const = default;
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(Connection, A, B, Reverse)
+    };
+    std::vector<Connection> Seams;
+
+    const Outline& Boundary(int id, int panel) const
+    {
+        return panel < 2 ? Cuts[id][panel] : Pieces[id][panel-2].Corners;
+    }
+
+    bool ValidEdge(Edge e) const
+    {
+        return e.Garment >= 0 && e.Garment < 5 && e.Panel >= 0 &&
+               e.Panel < int(Pieces[e.Garment].size())+2 &&
+               e.Index >= 0 && e.Index < int(Boundary(e.Garment,e.Panel).size());
+    }
+
+    bool Sew(Edge a, Edge b, bool reverse)
+    {
+        if (a == b || !ValidEdge(a) || !ValidEdge(b))
+            return false;
+        std::erase_if(Seams,[&](const Connection& c) {
+            return c.A == a || c.A == b || c.B == a || c.B == b;
+        });
+        Seams.push_back({a,b,reverse});
+        return true;
+    }
+
+    void RemovePiece(int id, int index)
+    {
+        Pieces[id].erase(Pieces[id].begin()+index);
+        const int panel = index+2;
+        std::erase_if(Seams,[&](const Connection& c) {
+            return (c.A.Garment == id && c.A.Panel == panel) || (c.B.Garment == id && c.B.Panel == panel);
+        });
+        for (auto& c : Seams)
+            for (auto* e : {&c.A,&c.B})
+                if (e->Garment == id && e->Panel > panel)
+                    --e->Panel;
+    }
+
+    void ClearSeams(int id)
+    {
+        std::erase_if(Seams,[&](const Connection& c) { return c.A.Garment == id || c.B.Garment == id; });
+    }
+
     // Both sides use the same subdivision count, so matching edge samples
     // can share their bind position even when the outlines have different lengths.
-    glm::vec3 JoinedPoint(int id, int side, glm::vec2 uv) const
+    glm::vec3 JoinedPoint(int id, int surface, glm::vec2 uv) const
     {
-        auto wrap = [id](int panel, glm::vec2 p) {
-            const float angle = p.x * 3.14159265f;
-            const float flare = id == 4 ? .085f*p.y : 0.f;
-            return glm::vec3(-std::cos(angle)*(Width[id]+flare),TopY[id]-p.y*Height[id],
-                             (panel ? -1.f : 1.f)*std::sin(angle)*(Depth[id]+flare));
+        auto actual = [&](int layer,int panel) {
+            return panel >= 2 && Pieces[layer][panel-2].Opening ? Pieces[layer][panel-2].Side : panel;
         };
-        const auto point = wrap(side,uv);
+        auto wrap = [&](int layer,int index, glm::vec2 p) {
+            const int panel = index < 2 ? index : Pieces[layer][index-2].Side;
+            const float angle = p.x * 3.14159265f;
+            const float flare = layer == 4 ? .085f*p.y : 0.f;
+            auto pos = glm::vec3(-std::cos(angle)*(Width[layer]+flare),TopY[layer]-p.y*Height[layer],
+                             (panel ? -1.f : 1.f)*std::sin(angle)*(Depth[layer]+flare));
+            if (index >= 2)
+                pos += .005f * glm::vec3(pos.x,0,pos.z)/std::max(.001f,glm::length(glm::vec2(pos.x,pos.z)));
+            return pos;
+        };
+        const auto point = wrap(id,surface,uv);
+        const int side = surface;
         float closest = .16f;
         auto result = point;
+        for (const auto& seam : Seams)
+        {
+            for (bool second : {false,true})
+            {
+                const auto from = second ? seam.B : seam.A;
+                const auto to = second ? seam.A : seam.B;
+                if (from.Garment != id || actual(id,from.Panel) != surface)
+                    continue;
+                auto corner = [&](Edge edge,int offset) {
+                    const auto& outline = Boundary(edge.Garment,edge.Panel);
+                    const auto& p = outline[(edge.Index+offset)%outline.size()];
+                    return glm::vec2(p[0],p[1]);
+                };
+                const auto a = corner(from,0), b = corner(from,1);
+                const float t = glm::clamp(glm::dot(uv-a,b-a)/glm::dot(b-a,b-a),0.f,1.f);
+                const auto local = glm::mix(a,b,t);
+                const float distance = glm::distance(uv,local);
+                if (distance >= closest)
+                    continue;
+                closest = distance;
+                const auto remote = glm::mix(corner(to,seam.Reverse),corner(to,!seam.Reverse),t);
+                const auto partner = wrap(to.Garment,actual(to.Garment,to.Panel),remote);
+                result = point+.5f*(1.f-glm::smoothstep(0.f,.16f,distance))*(partner-wrap(id,surface,local));
+            }
+        }
+        if (surface >= 2)
+            return result;
         for (auto pair : Join[id])
         {
             auto corner = [&](int panel,int offset) {
@@ -72,9 +163,9 @@ struct Tailoring
             if (distance >= closest)
                 continue;
             closest = distance;
-            const auto partner = wrap(1-side,glm::mix(c,d,t));
+            const auto partner = wrap(id,1-side,glm::mix(c,d,t));
             const float w = .5f*(1.f-glm::smoothstep(0.f,.16f,distance));
-            result = point+w*(partner-wrap(side,local));
+            result = point+w*(partner-wrap(id,side,local));
         }
         return result;
     }
@@ -176,6 +267,8 @@ struct Tailoring
             data["pieces"] = Pieces;
         if (Join != decltype(Join){})
             data["join"] = Join;
+        if (!Seams.empty())
+            data["seams"] = Seams;
         if (!Stitches.empty())
             data["stitches"] = Stitches;
     }
@@ -216,6 +309,17 @@ struct Tailoring
                 for (int id = 0; id < 5; ++id)
                     if (!result.ValidPieces(id))
                         return {};
+            }
+            if (data.contains("seams"))
+            {
+                if (!data["seams"].is_array() || data["seams"].size() > 1600)
+                    return {};
+                for (const auto& raw : data["seams"])
+                {
+                    const auto seam = raw.get<Connection>();
+                    if (!result.Sew(seam.A,seam.B,seam.Reverse))
+                        return {};
+                }
             }
             if (data.contains("join"))
             {

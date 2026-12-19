@@ -1123,6 +1123,7 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         else
         {
             draft.Join[id].clear();
+            draft.ClearSeams(id);
             draft.Cuts[id][m_PanelSide] = points;
             if (draft.Linked[id])
                 draft.Cuts[id][1-m_PanelSide] = points;
@@ -1211,7 +1212,7 @@ void HumanoidPanel::AddPattern(UIElement& fields)
                 auto draft = Tailoring::Read(m_Document.Model);
                 if (i >= draft.Pieces[id].size())
                     return;
-                draft.Pieces[id].erase(draft.Pieces[id].begin()+i);
+                draft.RemovePiece(id,int(i));
                 m_History.Begin(m_Undo,"Remove pattern detail");
                 draft.Store(m_Document.Model);
                 RebuildPanels(m_Document,m_Settings);
@@ -1293,32 +1294,72 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         pattern.Seam[id] = value;
         pattern.Store(m_Document.Model);
     }, 0, 1, "Clothing");
-    if (!fit.Cuts[id][0].empty() && !fit.Cuts[id][1].empty())
+    std::array<std::vector<Tailoring::Edge>,2> choices;
+    for (int offset = 0; offset < 5; ++offset)
+    {
+        const int layer = (id+offset)%5;
+        for (int panel = 0; panel < int(fit.Pieces[layer].size())+2; ++panel)
+            if (!fit.Boundary(layer,panel).empty())
+            {
+                if (!offset)
+                    choices[0].push_back({layer,panel,0});
+                choices[1].push_back({layer,panel,0});
+            }
+    }
+    if (!choices[0].empty())
     {
         auto& edges = Section(fields,"Sew cut edges","humanoid-symbol-clothing");
-        Caption(edges,"Edge 1 starts at the first corner. Pair each edge once.");
+        Caption(edges,"Click to cycle panels. Edge 1 starts at the first corner.");
+        auto label = [&](Tailoring::Edge e) {
+            const auto part = e.Panel < 2 ? std::string(e.Panel ? "Back" : "Front") :
+                std::format("{} {}",fit.Pieces[e.Garment][e.Panel-2].Opening ? "Opening" : "Piece",e.Panel-1);
+            return std::format("{} · {}",FabricInspection::Names[e.Garment],part);
+        };
+        Tailoring::Edge selected[2]{};
         for (int side = 0; side < 2; ++side)
         {
-            const int count = int(fit.Cuts[id][side].size());
+            const int size = int(choices[side].size());
+            m_Boundary[side] %= size;
+            auto e = selected[side] = choices[side][m_Boundary[side]];
+            auto& cycle = ToolRow(edges);
+            ToolButton(cycle,"humanoid-option",label(e),[this,side,size] {
+                m_Boundary[side] = (m_Boundary[side]+1)%size;
+                Refresh();
+            });
+            const int count = int(fit.Boundary(e.Garment,e.Panel).size());
             m_CutEdge[side] = std::clamp(m_CutEdge[side],1,count);
             auto select = [this,side,count](float value) {
                 m_CutEdge[side] = std::clamp(int(std::round(value)),1,count);
             };
-            InspectorDrag::AddFloatSliderRow(&edges,side ? "Back edge" : "Front edge",
+            InspectorDrag::AddFloatSliderRow(&edges,side ? "Target edge" : "Source edge",
                 float(m_CutEdge[side]),1.f,float(count),select,select,"Edge");
         }
-        auto sew = [this,id](bool remove) {
+        auto* reverse = InspectorUI::AddRow(&edges);
+        InspectorUI::AddLabel(reverse,"Reverse direction");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(reverse),m_ReverseEdge)
+            ->SetOnValueChanged([this](bool value) { m_ReverseEdge = value; });
+        auto sew = [this,id,selected](int remove) {
             auto draft = Tailoring::Read(m_Document.Model);
-            const Tailoring::EdgePair pair{m_CutEdge[0]-1,m_CutEdge[1]-1};
-            auto& seams = draft.Join[id];
-            if (remove)
-                seams.clear();
+            if (remove == -2)
+            {
+                draft.ClearSeams(id);
+                draft.Join[id].clear();
+            }
+            else if (remove >= 0)
+            {
+                if (remove >= int(draft.Seams.size()))
+                    return;
+                draft.Seams.erase(draft.Seams.begin()+remove);
+            }
             else
             {
-                std::erase_if(seams,[&](auto old) { return old[0] == pair[0] || old[1] == pair[1]; });
-                seams.push_back(pair);
+                auto from = selected[0], to = selected[1];
+                from.Index = m_CutEdge[0]-1;
+                to.Index = m_CutEdge[1]-1;
+                if (!draft.Sew(from,to,m_ReverseEdge))
+                    return Status("Choose two different edges.");
             }
-            m_History.Begin(m_Undo,remove ? "Unsew panels" : "Sew panels");
+            m_History.Begin(m_Undo,remove == -1 ? "Sew panels" : "Unsew panels");
             draft.Store(m_Document.Model);
             RebuildPanels(m_Document,m_Settings);
             m_History.Commit();
@@ -1326,12 +1367,16 @@ void HumanoidPanel::AddPattern(UIElement& fields)
             Refresh();
         };
         auto& buttons = ToolRow(edges);
-        ToolButton(buttons,"humanoid-option","Sew edges",[sew] { sew(false); });
-        if (!fit.Join[id].empty())
+        ToolButton(buttons,"humanoid-option","Sew edges",[sew] { sew(-1); });
+        ToolButton(buttons,"humanoid-option","Unsew all",[sew] { sew(-2); });
+        for (size_t i = 0; i < fit.Seams.size(); ++i)
         {
-            ToolButton(buttons,"humanoid-option","Unsew all",[sew] { sew(true); });
-            for (auto pair : fit.Join[id])
-                Caption(edges,std::format("Front {}  ↔  Back {}",pair[0]+1,pair[1]+1));
+            const auto& c = fit.Seams[i];
+            if (c.A.Garment != id && c.B.Garment != id)
+                continue;
+            Caption(edges,std::format("{} {} ↔ {} {}",label(c.A),c.A.Index+1,label(c.B),c.B.Index+1));
+            auto& row = ToolRow(edges);
+            ToolButton(row,"humanoid-option","Unsew",[sew,i] { sew(int(i)); });
         }
     }
     auto& stitches = Section(fields, "Stitch to garment");
@@ -1637,6 +1682,10 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             current.Cuts[id] = saved.Cuts[id];
             current.Pieces[id] = saved.Pieces[id];
             current.Join[id] = saved.Join[id];
+            current.ClearSeams(id);
+            for (const auto& seam : saved.Seams)
+                if (seam.A.Garment == id && seam.B.Garment == id)
+                    current.Sew(seam.A,seam.B,seam.Reverse);
             current.Material[id] = saved.Material[id];
             current.Linked[id] = saved.Linked[id];
             current.Seam[id] = saved.Seam[id];

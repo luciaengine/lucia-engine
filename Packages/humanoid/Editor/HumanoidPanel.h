@@ -70,7 +70,8 @@ private:
     void UpdatePattern();
     void AddClothControls(UIElement& fields);
     Tailoring::Outline m_CutPoints;
-    Tailoring::EdgePair m_CutEdge{2,2};
+    Tailoring::EdgePair m_CutEdge{2,2}, m_Boundary{0,1};
+    bool m_ReverseEdge = false;
     enum class DraftMode { Outline, Piece, Opening };
     DraftMode m_DraftMode = DraftMode::Outline;
     int m_CutLayer = -1;
