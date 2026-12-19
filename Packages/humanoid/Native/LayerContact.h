@@ -54,6 +54,32 @@ class LayerContact
     {
         int Id;
         glm::vec3 A, B, C, Normal, OldA, OldB, OldC, OldNormal;
+
+        // The point and the moving triangle must occupy the same interval
+        // on all axes at the same time. Reject swept boxes that only overlap
+        // because both samples traveled in the same direction.
+        bool CanMeet(glm::vec3 start, glm::vec3 end) const
+        {
+            float lo = 0, hi = 1;
+            auto interval = [&](float from,float to) {
+                if (from < 0 && to < 0)
+                    return false;
+                if (from < 0)
+                    lo = std::max(lo,from/(from-to));
+                else if (to < 0)
+                    hi = std::min(hi,from/(from-to));
+                return lo <= hi;
+            };
+            for (int k = 0; k < 3; ++k)
+            {
+                if (!interval(start[k]-std::min(OldA[k],std::min(OldB[k],OldC[k])),
+                              end[k]-std::min(A[k],std::min(B[k],C[k]))) ||
+                    !interval(std::max(OldA[k],std::max(OldB[k],OldC[k]))-start[k],
+                              std::max(A[k],std::max(B[k],C[k]))-end[k]))
+                    return false;
+            }
+            return true;
+        }
     };
     std::vector<Triangle> m_Triangles;
     // A swept face can span thousands of cells during a pose change.
@@ -70,6 +96,7 @@ class LayerContact
     };
     mutable std::vector<Bounds> m_Faces, m_Nodes;
     mutable size_t m_Built = 0;
+    float m_Proximity = .025f;
 
     // Preorder layout. An internal node skips to the end of its subtree
     // on a miss. Leaves reference disjoint ranges of at most eight faces.
@@ -127,6 +154,8 @@ class LayerContact
     }
 
 public:
+    explicit LayerContact(float proximity = .025f) : m_Proximity(proximity) {}
+
     void Add(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 motion = {})
     {
         AddMoving(id,a,b,c,a-motion,b-motion,c-motion);
@@ -183,6 +212,8 @@ public:
                 }
                 return;
             }
+            if (!t.CanMeet(start,end))
+                return;
             const bool reversed = glm::dot(glm::cross(t.B-t.A,t.C-t.A),t.Normal) < 0;
             float lo = 0, hi = 1;
             for (int iteration = 0; iteration < 16; ++iteration)
@@ -248,10 +279,13 @@ private:
     glm::vec3 LocalContact(int id, glm::vec3 point, float gap) const
     {
         using Mathematics::Vector3;
-        float best = .025f * .025f;
+        float best = m_Proximity * m_Proximity;
         glm::vec3 result = point;
-        Visit(point-.025f,point+.025f,[&](const Triangle& t) {
+        Visit(point-m_Proximity,point+m_Proximity,[&](const Triangle& t) {
             if (t.Id == id)
+                return;
+            const float distanceToPlane = glm::dot(point-t.A,t.Normal);
+            if (distanceToPlane*distanceToPlane >= best)
                 return;
             const auto nearest = Mathematics::ClosestPointOnTriangle(Vector3(point), Vector3(t.A),
                                                                        Vector3(t.B), Vector3(t.C));

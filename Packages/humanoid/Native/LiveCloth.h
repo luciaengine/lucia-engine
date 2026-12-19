@@ -33,6 +33,8 @@ class ClothContacts : public LayerContact
     FastHashMap<uint64,glm::vec3> m_Junctions;
 
 public:
+    ClothContacts() : LayerContact(.006f) {}
+
     // A cut has duplicate vertices at triangle, UV and panel boundaries.
     // Share their posed location across the whole outfit for this step.
     glm::vec3 Weld(glm::vec3 bind,glm::vec3 posed)
@@ -56,7 +58,7 @@ class LiveCloth
     std::vector<glm::mat3> m_Inverse;
     std::vector<float> m_Free;
     struct Edge { uint32 A, B; float Length; };
-    std::vector<Edge> m_Edges;
+    std::vector<Edge> m_Edges, m_ContactEdges;
 
     void Init(const Mesh& mesh)
     {
@@ -74,11 +76,16 @@ class LiveCloth
         }
         for (size_t i = 0; i < n; ++i)
             m_Free[i] = glm::smoothstep(.04f,.42f,(top-m_Bind[i].y)/std::max(top-low,.00001f));
+        FastHashMap<uint64,bool> seen;
         for (size_t i = 2; i < mesh.Indices.size(); i+=3)
             for (size_t j = 0; j < 3; ++j)
             {
                 const auto a = mesh.Indices[i-2+j], b = mesh.Indices[i-2+(j+1)%3];
-                m_Edges.push_back({a,b,glm::distance(m_Bind[a],m_Bind[b])});
+                const float length = glm::distance(m_Bind[a],m_Bind[b]);
+                m_Edges.push_back({a,b,length});
+                const uint64 key = (uint64(std::min(a,b))<<32) | std::max(a,b);
+                if (length >= .018f && seen.try_emplace(key,true).second)
+                    m_ContactEdges.push_back({a,b,length});
             }
     }
 
@@ -179,10 +186,17 @@ public:
             p = folds.Resolve(m_Bind[i],p,gap);
             p = initial ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
         }
-        for (auto [a,b,length] : m_Edges)
+        for (auto [a,b,length] : m_ContactEdges)
         {
-            if (length >= .018f)
+            if (length > .06f)
                 contacts.SweepEdge(id,m_Start[a],m_Start[b],m_Current[a],m_Current[b],gap);
+            else
+            {
+                const auto p = (m_Current[a]+m_Current[b])*.5f;
+                const auto d = contacts.Sweep(id,(m_Start[a]+m_Start[b])*.5f,p,gap)-p;
+                m_Current[a] += d;
+                m_Current[b] += d;
+            }
         }
         for (size_t i = 0; i < n; ++i)
         {

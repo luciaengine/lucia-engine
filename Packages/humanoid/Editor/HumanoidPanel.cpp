@@ -1171,7 +1171,7 @@ void HumanoidPanel::AddImportedPattern(UIElement& fields)
             pair[3].is_number_integer() && pair[3] >= 0 && pair[3] < names.size())
         {
             auto& row = ToolRow(edges);
-            const auto title = std::format("Unsew {} ↔ {} {}",pair[0].get<unsigned>()+1,
+            const auto title = std::format("Unsew {} to {} {}",pair[0].get<unsigned>()+1,
                 names[pair[3].get<size_t>()],pair[1].get<unsigned>()+1);
             ToolButton(row,"humanoid-option",title,[change,index] { change(index); });
         }

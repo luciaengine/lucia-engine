@@ -117,10 +117,26 @@ struct ImportedPanels
         for (int i = 0; i < int(Layers.size()); ++i)
         {
             const auto& layer = Layers[i];
-            for (int e = 0; e < int(layer.Corners.size()); ++e)
+            for (size_t e = 0; e < layer.Corners.size(); e+=3)
             {
-                const Key a{i,layer.End(e,false)}, b{i,layer.End(e,true)};
-                if (a != b && parent.contains(a) && parent.contains(b) && root(a) == root(b))
+                glm::vec3 before[3], after[3];
+                bool touched = false;
+                for (int k = 0; k < 3; ++k)
+                {
+                    const Key key{i,layer.Corners[e+k]};
+                    const auto* v = layer.Points[key.second].Data;
+                    before[k] = after[k] = glm::vec3(v[0],v[1],v[2]);
+                    if (parent.contains(key))
+                    {
+                        const auto sum = sums.at(root(key));
+                        after[k] = glm::vec3(sum)/sum.w;
+                        touched = true;
+                    }
+                }
+                auto area = [](const glm::vec3* p) {
+                    return glm::length(glm::cross(p[1]-p[0],p[2]-p[0]));
+                };
+                if (touched && area(after) < area(before)*.0001f)
                 {
                     Valid = false;
                     return;

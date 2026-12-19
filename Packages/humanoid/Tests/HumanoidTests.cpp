@@ -1711,4 +1711,27 @@ TEST(Humanoid, ImportedReversedCrossLayerJunctionUsesSharedSkinAndRejectsCollaps
     EXPECT_EQ(library["Jacket"]["stitches"].size(),1u);
 }
 
+TEST(Humanoid, ImportedStitchRejectsAnEdgePairThatFlattensBothTriangles)
+{
+    SceneHead source;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Indices = {0,1,2};
+    for (int side : {-1,1})
+    {
+        mesh.Vertices[0].Position[0] = float(side);
+        mesh.Vertices[0].Position[1] = 132;
+        mesh.Vertices[1].Position[0] = side*16.f;
+        mesh.Vertices[1].Position[1] = 137;
+        mesh.Vertices[2].Position[0] = side*3.f;
+        mesh.Vertices[2].Position[1] = 143;
+        source.Surface(mesh,side < 0 ? 0 : 1,{},nullptr);
+    }
+    auto doc = MakeStarterRig();
+    ASSERT_TRUE(ImportGarment(doc,{},0,source.Finish().Encode()));
+    auto& library = doc.Model["asset"]["extras"]["garmentGeometry"];
+    library["Scarf"]["stitches"] = {{0,3,false,0},{1,4,false,0}};
+    EXPECT_FALSE(ImportedPanels(library).Valid);
+}
+
 }
