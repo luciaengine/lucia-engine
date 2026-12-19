@@ -181,7 +181,7 @@ std::filesystem::path PackageCacheDerivedNativeRoot(const std::filesystem::path&
     // readable prefix. The generation beneath it identifies the Engine binary.
     std::string shortName(entryName.substr(0, kDerivedNativePrefixLength));
     shortName += '-';
-    shortName += ShortHash(Hashing::Fnv1a64(entryName));
+    shortName += ShortHash(Hashing::Fnv1a64(packageIdentity));
 
 #if defined(__EMSCRIPTEN__)
     // Browser stays on its established, no-lock derived-data layout.
@@ -191,7 +191,7 @@ std::filesystem::path PackageCacheDerivedNativeRoot(const std::filesystem::path&
     // dedicated segment avoids conflating this build identity with the package
     // scope while adding only thirteen characters to the deep CMake path.
     const std::string generation = ShortHash(Hashing::Fnv1a64(engineBuildId));
-    return cacheRoot / ".native" / shortName / generation;
+    return nativeRoot / ".native" / shortName / generation;
 #endif
 }
 

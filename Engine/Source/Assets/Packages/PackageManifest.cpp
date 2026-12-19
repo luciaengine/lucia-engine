@@ -134,7 +134,7 @@ bool TryReadPreviewPath(const nlohmann::json& doc, const char* field,
     if (value->is_string())
     {
         const std::string path = value->get<std::string>();
-        if (IsSafeRelativeDir(path) && path != "." &&
+        if (IsSafeRelativeDir(path) && !path.starts_with('/') && path != "." &&
             path.find_first_of(":\\") == std::string::npos &&
             path.find('\0') == std::string::npos)
         {
