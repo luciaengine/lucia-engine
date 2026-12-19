@@ -988,3 +988,147 @@ TEST(Humanoid, ToeAndPlateTrackFootLength)
     EXPECT_EQ(DigitDetail(model,"Right toe 1").Apply(p),rest);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, SweptLayerStopsFastCrossingsAndKeepsTangentialTravel)
+{
+    LayerContact layers;
+    layers.Add(0, {-.2f,0,.2f},{.2f,0,.2f},{0,.4f,.2f});
+    auto p = layers.Sweep(1,{0,.1f,.4f},{.05f,.1f,.02f},.005f);
+    EXPECT_NEAR(p.z,.205f,.0001f);
+    EXPECT_NEAR(p.x,.05f,.0001f);
+    EXPECT_FLOAT_EQ(layers.Sweep(1,{1,.1f,.4f},{1,.1f,.02f},.005f).z,.02f);
+}
+
+TEST(Humanoid, DrawingsDriveShapeAndPose)
+{
+    CharacterPreview preview;
+    auto& image = preview.Drawing().Photo;
+    image.Width = image.Height = 100;
+    image.Valid = true;
+    image.Channels = 4;
+    image.Pixels.resize(40000);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 33; x < 67; ++x)
+            image.Pixels[(y*100+x)*4+3] = 255;
+    auto doc = MakeStarterRig();
+    ASSERT_TRUE(preview.Reconstruct(doc,true));
+    EXPECT_GT(doc.Model["meshes"][0]["weights"][0].get<float>(),.5f);
+    EXPECT_TRUE(doc.Model["nodes"][7].contains("rotation"));
+    const auto nodes = doc.Model["nodes"];
+    ASSERT_TRUE(preview.Reconstruct(doc,false));
+    EXPECT_EQ(nodes,doc.Model["nodes"]);
+}
+
+TEST(Humanoid, ConcaveCutRebuildsSkinnedGeometryAndRoundTrips)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    const auto original = doc.Binary;
+    Tailoring pattern;
+    pattern.Cuts[4][0] = {{0,0},{1,0},{1,1},{.5f,.5f},{0,1}};
+    ASSERT_TRUE(pattern.ValidCut(4,0));
+    pattern.Store(doc.Model);
+    RebuildPanels(doc, settings);
+    EXPECT_NE(doc.Binary, original);
+    auto baked = BakeStarter(doc,settings);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(baked.Encode(),error)) << error;
+    ASSERT_TRUE(ReadStarterSettings(loaded,settings));
+    EXPECT_EQ(loaded.Binary,doc.Binary);
+    pattern.Cuts[4][0] = {{0,0},{1,1},{0,1},{1,0}};
+    EXPECT_FALSE(pattern.ValidCut(4,0));
+}
+
+TEST(Humanoid, SceneHeadBindsToBodyWithoutDiscardingAnimation)
+{
+    auto body = MakeStarterRig();
+    SceneHead scene;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[1].Position[0] = 10;
+    mesh.Vertices[2].Position[1] = 10;
+    mesh.Indices = {0,1,2};
+    ASSERT_TRUE(scene.BindHead(body,{}));
+    scene.Surface(mesh,0,{},nullptr);
+    const auto count = body.Model["meshes"].size();
+    body = scene.Finish();
+    EXPECT_EQ(body.Model["meshes"].size(),count+1);
+    EXPECT_EQ(body.Model["nodes"].back()["skin"],0);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(body.Encode(),error)) << error;
+    EXPECT_EQ(loaded.Model["animations"].size(),1u);
+    EXPECT_FALSE(SceneHead{}.BindHead({},{}));
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, NeighboringHairCellsAndMovingClothSeparate)
+{
+    StrandContact hair;
+    const auto a = hair.Resolve(0,{.124f,0,0});
+    const auto b = hair.Resolve(1,{.126f,0,0});
+    EXPECT_NEAR(glm::distance(a,b),.045f,.0001f);
+    LayerContact layers;
+    layers.Add(0,{-.2f,0,.4f},{.2f,0,.4f},{0,.4f,.4f},{0,0,.3f});
+    const glm::vec3 still(0,.1f,.2f);
+    EXPECT_NEAR(layers.Sweep(1,still,still,.005f).z,.405f,.0001f);
+}
+
+TEST(Humanoid, DrawingProfileAndBackCanFitIndependently)
+{
+    CharacterPreview preview;
+    auto doc = MakeStarterRig();
+    const auto nodes = doc.Model["nodes"];
+    EXPECT_FALSE(preview.Reconstruct(doc,true));
+    for (int view : {2,3})
+    {
+        auto& image = preview.Drawings[view].Photo;
+        image.Width = image.Height = 64;
+        image.Valid = true;
+        image.Channels = 4;
+        image.Pixels.resize(64*64*4);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 20; x < 44; ++x)
+                image.Pixels[(y*64+x)*4+3] = 255;
+        ASSERT_TRUE(preview.Reconstruct(doc,false));
+        EXPECT_EQ(doc.Model["nodes"],nodes);
+        if (view == 2)
+            EXPECT_GT(doc.Model["meshes"][1]["weights"][0].get<float>(),0.f);
+        else
+            EXPECT_GT(doc.Model["meshes"][0]["weights"][0].get<float>(),0.f);
+        image = {};
+    }
+}
+
+TEST(Humanoid, CustomCutAndSimulatedLayersRenderAndClear)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    const auto original = doc.Binary;
+    Tailoring pattern;
+    for (auto& pair : pattern.Cuts)
+        pair[0] = {{0,0},{1,0},{.85f,.97f},{.33f,.6f},{0,.99f}};
+    pattern.Store(doc.Model);
+    RebuildPanels(doc,settings);
+    CharacterPreview view;
+    ASSERT_TRUE(view.Load(doc));
+    view.SimulateCloth = true;
+    auto before = view.Render(doc,settings,"Clothing");
+    view.ClothPhase = 1.f;
+    EXPECT_NE(view.Render(doc,settings,"Clothing"),before);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(BakeStarter(doc,settings).Encode(),error)) << error;
+    ASSERT_TRUE(ReadStarterSettings(loaded,settings));
+    Tailoring{}.Store(loaded.Model);
+    RebuildPanels(loaded,settings);
+    EXPECT_EQ(loaded.Binary,original);
+}
+}

@@ -48,6 +48,7 @@ private:
     void Open(bool project = false);
     void AddOutput(UIElement& fields);
     bool m_Output = false;
+    glm::vec3 m_BodyOffset{};
     std::array<bool, 4> m_Clips{true, false, false, false};
     void Save(bool create = false);
     void Status(const std::string& message);
@@ -66,6 +67,8 @@ private:
     void AddPattern(UIElement& fields);
     void UpdatePattern();
     void AddClothControls(UIElement& fields);
+    Tailoring::Outline m_CutPoints;
+    int m_CutLayer = -1;
     int m_DraftRow = -1, m_PanelSide = 0, m_OutfitTab = 0;
     bool m_Flow = false;
     void AddOutfit(UIElement& fields);

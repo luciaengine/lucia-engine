@@ -14,24 +14,55 @@ class StrandContact
         glm::vec3 Point{};
         size_t Strand = SIZE_MAX;
     };
-    std::vector<Sample> m_Grid;
+    struct Bucket { Sample Latest, Previous; };
+    std::vector<Bucket> m_Grid;
+
+    Bucket& Cell(int x, int y, int z)
+    {
+        const auto key = unsigned(x)*73856093u ^ unsigned(y)*19349663u ^ unsigned(z)*83492791u;
+        return m_Grid[key % m_Grid.size()];
+    }
 
 public:
     glm::vec3 Resolve(size_t strand, glm::vec3 point)
     {
         if (m_Grid.empty())
             m_Grid.resize(1u << 17);
-        const auto c = glm::ivec3(glm::clamp(glm::floor(point * 8.f), -1.e6f, 1.e6f));
-        const auto key = unsigned(c.x) * 73856093u ^ unsigned(c.y) * 19349663u ^ unsigned(c.z) * 83492791u;
-        auto& cell = m_Grid[key % m_Grid.size()];
-        if (cell.Strand != SIZE_MAX && cell.Strand != strand)
+        constexpr float gap = .045f;
+        auto cell = [](glm::vec3 p) {
+            return glm::ivec3(glm::clamp(glm::floor(p*8.f),-1.e6f,1.e6f));
+        };
+        const auto low = cell(point-gap), high = cell(point+gap);
+        float closest = gap*gap;
+        glm::vec3 axis(0);
+        for (int z = low.z; z <= high.z; ++z)
+            for (int y = low.y; y <= high.y; ++y)
+                for (int x = low.x; x <= high.x; ++x)
+                {
+                    const auto& bucket = Cell(x,y,z);
+                    for (auto* sample : {&bucket.Latest,&bucket.Previous})
+                    {
+                        if (sample->Strand == SIZE_MAX || sample->Strand == strand)
+                            continue;
+                        const auto d = point-sample->Point;
+                        const float squared = glm::dot(d,d);
+                        if (squared < closest)
+                        {
+                            closest = squared;
+                            axis = d;
+                        }
+                    }
+                }
+        if (closest < gap*gap)
         {
-            const auto delta = point - cell.Point;
-            const float distance = glm::length(delta);
-            if (distance < .045f)
-                point += (.045f - distance) * (distance > .0001f ? delta / distance : glm::vec3(1,0,0));
+            const float distance = std::sqrt(closest);
+            point += (gap-distance)*(distance > .0001f ? axis/distance : glm::vec3(1,0,0));
         }
-        cell = {point,strand};
+        const auto c = cell(point);
+        auto& bucket = Cell(c.x,c.y,c.z);
+        if (bucket.Latest.Strand != strand)
+            bucket.Previous = bucket.Latest;
+        bucket.Latest = {point,strand};
         return point;
     }
 };

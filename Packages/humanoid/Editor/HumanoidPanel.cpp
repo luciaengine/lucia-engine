@@ -519,6 +519,27 @@ void HumanoidPanel::AddOutput(UIElement& fields)
         Status(FileSystem::ReplaceFileContents(path, data) ? "Saved " + PathToUtf8(path.filename()) :
                                                             "Could not write the export.");
     };
+    if (m_View.Face)
+    {
+        auto& body = Section(fields,"Full body","humanoid-symbol-body");
+        Caption(body,"Use a headless, rigged GLB in meters. Adjust the head offset in centimeters.");
+        for (int i = 0; i < 3; ++i)
+            Control(body,i == 0 ? "Horizontal" : i == 1 ? "Height" : "Depth",m_BodyOffset[i],
+                    [this,i](float value) { m_BodyOffset[i] = value; },-25,25);
+        InspectorUI::AddActionButton(&body,"humanoid-template","Assemble with body…",[this,root,save] {
+            const auto path = Platform::SelectFile(root,"Rigged body","*.glb");
+            if (path.empty())
+                return;
+            CharacterDocument rig;
+            std::string bytes,error;
+            if (!ReadFileTextShared(path,bytes) || !rig.Open(bytes,error))
+                return Status("Choose a rigged GLB with embedded resources.");
+            const auto result = m_View.SceneModel(m_Document,&rig,.01f*m_BodyOffset);
+            if (result.Binary.empty())
+                return Status("The body needs a Head joint and inverse bind matrices.");
+            save(".glb",result.Encode());
+        });
+    }
     if (m_Starter)
         InspectorUI::AddActionButton(&exports, "humanoid-template", "Rigged visible outfit…", [this,save] {
             auto visible = m_View.VisibleRig(BakeView(true));
@@ -1046,6 +1067,7 @@ void HumanoidPanel::AddPattern(UIElement& fields)
     for (int panel = 0; panel < 2; ++panel)
     {
         auto* button = ToolButton(tabs, "segmented-button", panel ? "Back" : "Front", [this, panel] {
+            m_CutLayer = -1;
             m_PanelSide = panel;
             Refresh();
         });
@@ -1064,6 +1086,69 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         m_History.Commit();
         m_Dirty = true;
     });
+    auto& cut = ToolRow(section);
+    auto apply = [this,id](const Tailoring::Outline& points) {
+        auto draft = Tailoring::Read(m_Document.Model);
+        draft.Cuts[id][m_PanelSide] = points;
+        if (!points.empty() && !draft.ValidCut(id,m_PanelSide))
+            return Status("Use at least three corners without crossing edges.");
+        if (draft.Linked[id])
+            draft.Cuts[id][1-m_PanelSide] = points;
+        m_History.Begin(m_Undo,"Cut garment");
+        draft.Store(m_Document.Model);
+        RebuildPanels(m_Document,m_Settings);
+        m_History.Commit();
+        m_View.Load(m_Document);
+        m_CutLayer = -1;
+        Refresh();
+    };
+    if (m_CutLayer == id)
+    {
+        ToolButton(cut,"humanoid-option","Apply cut",[this,apply] { apply(m_CutPoints); });
+        ToolButton(cut,"humanoid-option","Back",[this] {
+            if (!m_CutPoints.empty())
+                m_CutPoints.pop_back();
+            UpdatePattern();
+        });
+        ToolButton(cut,"humanoid-option","Cancel",[this] { m_CutLayer = -1; Refresh(); });
+        Caption(section,"Click corners in order. The last corner connects to the first.");
+        auto canvas = std::make_unique<UIElement>();
+        auto* pad = canvas.get();
+        pad->SetId("CutPad");
+        pad->AddClass("humanoid-draft");
+        for (int i = 0; i < 48*10; ++i)
+        {
+            auto dot = std::make_unique<UIElement>();
+            dot->AddClass(i%10 ? "humanoid-draft-line" : "humanoid-draft-edge");
+            pad->AddChild(std::move(dot));
+        }
+        pad->RegisterEventHandler(kEventMouseDown,[this,pad](UIEvent& e) {
+            const auto bounds = pad->GetWindowRect();
+            auto unit = [](float p,float span) {
+                return std::clamp((p-5.f)/std::max(1.f,span-10.f),0.f,1.f);
+            };
+            if (m_CutPoints.size() < 48)
+                m_CutPoints.push_back({unit(e.WindowX-bounds.X,bounds.Width),unit(e.WindowY-bounds.Y,bounds.Height)});
+            UpdatePattern();
+            e.Stop();
+        });
+        section.AddChild(std::move(canvas));
+        return;
+    }
+    ToolButton(cut,"humanoid-option","Draw cut",[this,id] {
+        m_CutLayer = id;
+        m_CutPoints.clear();
+        Refresh();
+    });
+    if (!fit.Cuts[id][m_PanelSide].empty())
+    {
+        ToolButton(cut,"humanoid-option","Edit cut",[this,id] {
+            m_CutLayer = id;
+            m_CutPoints = Tailoring::Read(m_Document.Model).Cuts[id][m_PanelSide];
+            Refresh();
+        });
+        ToolButton(cut,"humanoid-option","Reset cut",[apply] { apply({}); });
+    }
     auto area = std::make_unique<UIElement>();
     auto* pad = area.get();
     pad->SetId("PatternPad");
@@ -1187,6 +1272,27 @@ void HumanoidPanel::AddPattern(UIElement& fields)
 
 void HumanoidPanel::UpdatePattern()
 {
+    if (auto* canvas = FindById<UIElement>("CutPad"_sid).Get())
+    {
+        const auto size = glm::vec2(canvas->GetLayoutWidth(),canvas->GetLayoutHeight())-10.f;
+        size_t index = 0;
+        for (const auto& dot : canvas->GetChildren())
+        {
+            const auto corner = index/10;
+            const float t = float(index++%10)*.1f;
+            if (corner >= m_CutPoints.size())
+            {
+                UI::Layout::SetAbsolutePosition(*dot,{0,0,0,0});
+                continue;
+            }
+            const auto& a = m_CutPoints[corner];
+            const auto& b = m_CutPoints[(corner+1)%m_CutPoints.size()];
+            const float d = t == 0 ? 8.f : 4.f;
+            const auto p = 5.f + size*glm::mix(glm::vec2(a[0],a[1]),glm::vec2(b[0],b[1]),t)-.5f*d;
+            UI::Layout::SetAbsolutePosition(*dot,{p.x,p.y,d,d});
+        }
+        return;
+    }
     auto* pad = FindById<UIElement>("PatternPad"_sid).Get();
     if (!pad || pad->GetLayoutWidth() < 1)
         return;
@@ -1279,6 +1385,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             row.AddChild(std::move(chip));
         }
         auto* button = ToolButton(row, "humanoid-option", title, [this, i] {
+            m_CutLayer = -1;
             m_View.Fabric.Selected = i;
             Refresh();
         });
@@ -1358,7 +1465,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             if (path.empty())
                 return;
             std::string bytes;
-            if (!ReadFileTextShared(path,bytes) || bytes.size() > 32768)
+            if (!ReadFileTextShared(path,bytes) || bytes.size() > 65536)
                 return Status("Could not read garment.");
             auto data = Json::parse(bytes,nullptr,false);
             if (!data.is_object() || data["garment"] != id || !data["dye"].is_array() || data["dye"].size() != 4 ||
@@ -1371,11 +1478,14 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
                 return Status("Invalid garment measurements.");
             auto current = Tailoring::Read(m_Document.Model);
             current.Panels[id] = saved.Panels[id];
+            current.Cuts[id] = saved.Cuts[id];
             current.Material[id] = saved.Material[id];
             current.Linked[id] = saved.Linked[id];
             current.Seam[id] = saved.Seam[id];
             m_History.Begin(m_Undo,"Load garment");
             current.Store(m_Document.Model);
+            RebuildPanels(m_Document,m_Settings);
+            m_View.Load(m_Document);
             auto& materials = m_Document.Model["materials"];
             for (auto& material : materials)
                 if (Name(material,"") == GarmentMaterial(materials,id))
@@ -1699,7 +1809,7 @@ void HumanoidPanel::Refresh()
                 m_View.Reference = false;
                 Refresh();
             });
-            InspectorUI::AddActionButton(&refs, "humanoid-template", "Align all views", [this] {
+            auto alignViews = [this] {
                 const auto active = m_View.DrawingIndex;
                 m_Turn = false;
                 for (int i = 0; i < int(m_View.Drawings.size()); ++i)
@@ -1712,7 +1822,23 @@ void HumanoidPanel::Refresh()
                 }
                 m_View.SelectDrawing(active);
                 Refresh();
-            });
+            };
+            InspectorUI::AddActionButton(&refs,"humanoid-template","Align all views",alignViews);
+            if (m_Starter)
+            {
+                auto& fit = ToolRow(refs);
+                for (bool pose : {false,true})
+                    ToolButton(fit,"humanoid-option",pose ? "Fit body + pose" : "Fit body",[this,pose,alignViews] {
+                        m_History.Begin(m_Undo,"Fit drawings");
+                        const bool success = m_View.Reconstruct(m_Document,pose);
+                        m_History.Commit();
+                        if (!success)
+                            return Status("Use a full figure on a plain or transparent background.");
+                        m_Play = false;
+                        m_View.Frame = "Body";
+                        alignViews();
+                    });
+            }
             const auto& d = m_View.Drawing();
             Control(refs, "Opacity", d.Alpha, [this](float v) { m_View.Drawing().Alpha = v; });
             Control(refs, "Scale", d.Scale, [this](float v) { m_View.Drawing().Scale = v; }, .1f, 6.f);
@@ -2484,7 +2610,7 @@ void HumanoidPanel::ResetPreview(bool keepFace)
 {
     m_History.Attach(m_Document, m_Settings, [this] {
         m_Play = m_Dragging = m_Painting = false;
-        if (m_Starter && m_View.MeshCount() != m_Document.Model["meshes"].size())
+        if (m_Starter)
             m_View.Load(m_Document);
         if (m_View.Face)
             m_View.Scalp.SetEdits(m_Document.Model.value("groom", Json::array()));
@@ -2494,6 +2620,7 @@ void HumanoidPanel::ResetPreview(bool keepFace)
     m_JointDrag.reset();
     m_Flow = false;
     m_DraftRow = -1;
+    m_CutLayer = -1;
     m_OutfitTab = 0;
     m_Painting = false;
     m_BrushMode = StrandGroom::Brush::Orbit;

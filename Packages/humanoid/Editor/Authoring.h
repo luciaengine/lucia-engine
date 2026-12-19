@@ -7,6 +7,7 @@
 #include "FabricInspection.h"
 #include "Tailoring.h"
 #include "LayerContact.h"
+#include "DrawingFit.h"
 #include "FacePlayback.h"
 #include "SceneHead.h"
 #include "StarterRig.h"
@@ -62,7 +63,10 @@ class AuthoringHistory
         if (!target)
             return false;
         auto state = nlohmann::json::from_cbor(bytes);
-        const bool changedMesh = target->Settings.Skirt != state[5].get<bool>();
+        const bool changedMesh = target->Settings.Skirt != state[5].get<bool>() ||
+            (state[0].contains("asset") && state[0]["asset"].contains("extras") &&
+             state[0]["asset"]["extras"].contains("humanoid") &&
+             Tailoring::Read(target->Document.Model).Cuts != Tailoring::Read(state[0]).Cuts);
         target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
                             state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};
         target->Document.Model = std::move(state[0]);
@@ -75,7 +79,7 @@ class AuthoringHistory
             original.Sway = saved["sway"];
             original.Damping = saved["damping"];
             original.Action = static_cast<Motion>(saved["action"].get<int>());
-            target->Document.Binary = MakeStarterRig(original).Binary;
+            RebuildPanels(target->Document,original);
         }
         return true;
     }
@@ -263,6 +267,7 @@ public:
     std::optional<size_t> SelectedJoint;
     FabricInspection Fabric;
     std::array<DrapedCloth,5> Cloth;
+    std::vector<std::vector<glm::vec3>> PreviousCloth;
     bool SimulateCloth = false;
     float ClothPhase = 0, ClothWind = .65f;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
@@ -348,6 +353,16 @@ public:
         }
     }
 
+    bool Reconstruct(CharacterDocument& doc, bool pose) const
+    {
+        if (!Starter || Face)
+            return false;
+        DrawingFit fit;
+        for (int i = 0; i < int(Drawings.size()); ++i)
+            fit.Measure(Drawings[i].Photo,i);
+        return fit.Apply(doc,pose);
+    }
+
     void FitDrawing()
     {
         auto& view = Drawing();
@@ -365,11 +380,7 @@ public:
         for (uint32 y = 0; y < photo.Height; ++y)
             for (uint32 x = 0; x < photo.Width; ++x)
             {
-                const auto* pixel = photo.Pixels.data() + 4 * (y * photo.Width + x);
-                const auto* corner = photo.Pixels.data();
-                if (pixel[3] > 16 && (corner[3] <= 16 ||
-                    std::abs(int(pixel[0])-corner[0]) + std::abs(int(pixel[1])-corner[1]) +
-                    std::abs(int(pixel[2])-corner[2]) > 50))
+                if (DrawingFit::Foreground(photo,size_t(y)*photo.Width+x))
                 {
                     a = glm::min(a, glm::vec2(x,y));
                     b = glm::max(b, glm::vec2(x,y));
@@ -403,13 +414,16 @@ public:
     std::string ScalpSource;
     bool AutoFit = true;
 
-    CharacterDocument SceneModel(const CharacterDocument& doc) const
+    CharacterDocument SceneModel(const CharacterDocument& doc, const CharacterDocument* body = nullptr,
+                                 glm::vec3 offset = {}) const
     {
-        if (!Face || Scalp.Empty() || !m_Model)
+        if (!Face || (!body && Scalp.Empty()) || !m_Model)
             return {};
         auto shape = *Face;
         doc.Model.at("face").get_to(shape.Weights);
         SceneHead output;
+        if (body && !output.BindHead(*body,shape,offset))
+            return {};
         output.Surface(m_Model->GetMesh(0), 0, shape, &m_BaseColors.front());
         output.Surface(m_Model->GetMesh(1), 1, shape, nullptr);
         for (size_t eye = 0; eye < 2; ++eye)
@@ -614,6 +628,7 @@ public:
         const auto data = doc.Encode();
         if (!model->LoadFromData({reinterpret_cast<const uint8*>(data.data()), data.size()}))
             return false;
+        PreviousCloth.clear();
         m_Model = std::move(model);
         const auto& images = m_Model->GetEmbeddedImages();
         m_BaseColors.clear();
@@ -838,6 +853,9 @@ public:
         NailContacts = 0;
         std::vector<std::pair<glm::vec3,glm::vec3>> nails;
         LayerContact layers;
+        std::vector<std::vector<glm::vec3>> nextCloth;
+        if (Starter && SimulateCloth)
+            nextCloth.resize(m_Model->GetMeshCount());
         std::vector<size_t> drawOrder;
         for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
             drawOrder.push_back(i);
@@ -948,6 +966,8 @@ public:
             if (output)
                 output->Begin(name);
             std::vector<glm::vec3> contacts;
+            const auto* previous = i < PreviousCloth.size() && PreviousCloth[i].size() == vertices.size()
+                ? &PreviousCloth[i] : nullptr;
             points.reserve(vertices.size());
             projected.reserve(vertices.size());
             lighting.reserve(vertices.size());
@@ -1004,7 +1024,8 @@ public:
                 }
                 if (SimulateCloth && garment >= 0)
                 {
-                    p = layers.Resolve(garment, p, std::max(.002f, pattern.Spacing));
+                    const float gap = std::max(.002f, pattern.Spacing);
+                    p = previous ? layers.Sweep(garment, (*previous)[v], p, gap) : layers.Resolve(garment,p,gap);
                     contacts.push_back(p);
                 }
                 normal = turn * normal;
@@ -1034,8 +1055,14 @@ public:
                 {
                     const auto a = mesh.Indices[j-2], b = mesh.Indices[j-1], c = mesh.Indices[j];
                     if (std::max({a,b,c}) < contacts.size())
-                        layers.Add(garment,contacts[a],contacts[b],contacts[c]);
+                    {
+                        const auto motion = previous ? ((contacts[a]-(*previous)[a]) + (contacts[b]-(*previous)[b]) +
+                                                       (contacts[c]-(*previous)[c])) / 3.f : glm::vec3(0);
+                        layers.Add(garment,contacts[a],contacts[b],contacts[c],motion);
+                    }
                 }
+            if (!contacts.empty())
+                nextCloth[i] = std::move(contacts);
             if (output)
             {
                 for (size_t k = 2; k < mesh.Indices.size(); k += 3)
@@ -1079,6 +1106,8 @@ public:
                          {lighting[a], lighting[b], lighting[c]}, surface);
             }
         }
+        if (!output)
+            PreviousCloth = std::move(nextCloth);
         if (output)
             return m_Pixels;
         if (Face && Hair)

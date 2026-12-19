@@ -7,6 +7,8 @@
 #include "GlbBuilder.h"
 
 #include "Mathematics/Angle.h"
+#include "Mathematics/Triangulation.h"
+#include <numeric>
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector4.h"
@@ -67,7 +69,8 @@ Json Coordinates(Vector3 point)
 class RigBuilder : private GlbBuilder
 {
 public:
-    explicit RigBuilder(const CharacterDocument* source) : m_Source(source)
+    RigBuilder(const CharacterDocument* source, const Json* draft)
+        : m_Source(source), m_Cut(draft ? Tailoring::Read(*draft) : Tailoring{})
     {
         m_Model["asset"] = {{"version", "2.0"}, {"generator", "Lucia Humanoid"}};
         m_Model["scene"] = 0;
@@ -94,10 +97,79 @@ public:
         m_Model["materials"].push_back({{"name", name}, {"pbrMetallicRoughness", pbr}});
     }
 
+    // Subdivide in pattern space before wrapping. A single triangle spanning
+    // a whole front would otherwise cut straight through the torso.
+    bool Cut(int id, int joint, int material, const char* target)
+    {
+        if (id < 0 || (m_Cut.Cuts[id][0].empty() && m_Cut.Cuts[id][1].empty()))
+            return false;
+        std::vector<Vector3> positions, normals, primary, secondary;
+        std::vector<uint16> indices;
+        std::vector<uint8> joints;
+        std::vector<Vector4> weights;
+        for (int side = 0; side < 2; ++side)
+        {
+            auto outline = m_Cut.Cuts[id][side];
+            if (outline.empty())
+                outline = {{0,0},{1,0},{1,1},{0,1}};
+            std::vector<Vector2> points;
+            for (auto v : outline)
+                points.emplace_back(v[0],v[1]);
+            std::vector<uint32> polygon(points.size()), triangles;
+            std::iota(polygon.begin(),polygon.end(),0u);
+            if (PolygonDoubledSignedArea(points) < 0)
+                std::reverse(polygon.begin(),polygon.end());
+            EarClip(points,std::move(polygon),triangles);
+            auto emit = [&](Vector2 uv) {
+                const float angle = uv.x * std::numbers::pi_v<float>;
+                const float x = -std::cos(angle), z = (side ? -1.f : 1.f)*std::sin(angle);
+                const float flare = id == 4 ? .085f*uv.y : 0.f;
+                const float width = Tailoring::Width[id]+flare, depth = Tailoring::Depth[id]+flare;
+                positions.emplace_back(x*width,Tailoring::TopY[id]-uv.y*Tailoring::Height[id],z*depth);
+                normals.push_back(Vector3(x/width,0,z/depth).NormalizeOrZero());
+                primary.push_back(id == 4 ? Vector3(0,-.18f*uv.y,0) : Vector3(.04f*x,0,.03f*z));
+                secondary.emplace_back(.1f*x*uv.y,0,.1f*z*uv.y);
+                joints.insert(joints.end(),{uint8(joint),0,0,0});
+                weights.emplace_back(1,0,0,0);
+            };
+            for (size_t i = 2; i < triangles.size(); i += 3)
+            {
+                auto split = [&](auto&& self, Vector2 a, Vector2 b, Vector2 c, int level) -> void {
+                    if (level > 0)
+                    {
+                        const auto ab = (a+b)*.5f, bc = (b+c)*.5f, ca = (c+a)*.5f;
+                        self(self,a,ab,ca,level-1);
+                        self(self,ab,b,bc,level-1);
+                        self(self,ca,bc,c,level-1);
+                        self(self,ab,bc,ca,level-1);
+                        return;
+                    }
+                    const auto first = uint16(positions.size());
+                    emit(a);
+                    emit(side ? b : c);
+                    emit(side ? c : b);
+                    indices.insert(indices.end(),{first,uint16(first+1),uint16(first+2)});
+                };
+                split(split,points[triangles[i-2]],points[triangles[i-1]],points[triangles[i]],3);
+            }
+        }
+        if (indices.empty())
+            return false;
+        if (id == 1 || id == 4)
+            ApplyShape(positions,secondary,1);
+        AddMesh(FabricInspection::Names[id],material,positions,normals,joints,weights,indices,target,primary);
+        if (id == 1 || id == 4)
+            AddTarget(id == 1 ? "Muscle" : "Flare",secondary);
+        return true;
+    }
+
     // One rigid skinned shell per part. The morph moves its surface in bind space.
     void Part(const std::string& name, int joint, int material, Vector3 center, Vector3 radius,
               const char* target = nullptr, Vector3 expansion = {}, Vector3 shift = {})
     {
+        const int id = FabricInspection::Garment(name);
+        if (id >= 0 && name == FabricInspection::Names[id] && Cut(id,joint,material,target))
+            return;
         constexpr int kRings = 16;
         constexpr int kSides = 24;
         constexpr float kStep = std::numbers::pi_v<float> / kRings;
@@ -226,6 +298,8 @@ public:
 
     void Skirt(int joint, int material)
     {
+        if (Cut(4,joint,material,"Length"))
+            return;
         constexpr int kPleats = 24;
         constexpr int kSides = kPleats * 6;
         constexpr int kRings = 8;
@@ -422,6 +496,7 @@ private:
     }
 
     const CharacterDocument* m_Source;
+    Tailoring m_Cut;
     std::vector<Vector3> m_Centers;
     std::vector<Matrix4x4> m_Bind;
 };
@@ -433,9 +508,10 @@ bool HasBeltMaterial(const Json& model)
            model["materials"].back()["name"] == "Belt";
 }
 
-CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocument* source, bool separateBelt = true)
+CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocument* source, bool separateBelt = true,
+                           const Json* draft = nullptr)
 {
-    RigBuilder rig(source);
+    RigBuilder rig(source,source ? &source->Model : draft);
     const int hips = rig.Joint("Hips", -1, {0, .84f, 0});
     const int spine = rig.Joint("Spine", hips, {0, .98f, 0});
     const int chest = rig.Joint("Chest", spine, {0, 1.18f, 0});
@@ -568,12 +644,22 @@ CharacterDocument MakeStarterRig(const StarterSettings& motion)
     return BuildRig(motion, nullptr);
 }
 
+void RebuildPanels(CharacterDocument& doc, const StarterSettings& settings)
+{
+    auto base = BuildRig(settings,nullptr,HasBeltMaterial(doc.Model),&doc.Model);
+    for (const char* key : {"buffers","bufferViews","accessors"})
+        doc.Model[key] = std::move(base.Model[key]);
+    for (size_t i = 0; i < base.Model["meshes"].size(); ++i)
+        doc.Model["meshes"][i]["primitives"] = std::move(base.Model["meshes"][i]["primitives"]);
+    doc.Binary = std::move(base.Binary);
+}
+
 void SetSkirt(CharacterDocument& doc, StarterSettings& settings, bool enabled)
 {
     if (settings.Skirt == enabled)
         return;
     settings.Skirt = enabled;
-    auto next = BuildRig(settings, nullptr, HasBeltMaterial(doc.Model));
+    auto next = BuildRig(settings, nullptr, HasBeltMaterial(doc.Model), &doc.Model);
     auto& extras = next.Model["asset"]["extras"];
     for (const auto& [key, value] : doc.Model["asset"]["extras"].items())
         if (key != "humanoid")
@@ -649,7 +735,7 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
     if (settings.Duration < .5f || settings.Duration > 10.f || settings.Lift < 0.f || settings.Lift > .03f ||
         settings.Sway < 0.f || settings.Sway > 25.f || settings.Damping < 0.f || settings.Damping > 1.f)
         return false;
-    auto editable = BuildRig(settings, nullptr, HasBeltMaterial(model));
+    auto editable = BuildRig(settings, nullptr, HasBeltMaterial(model), &model);
     auto& meshes = editable.Model["meshes"];
     if (!model.contains("meshes") || model["meshes"].size() != meshes.size())
         return false;

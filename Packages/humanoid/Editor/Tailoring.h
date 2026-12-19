@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Mathematics/Geometry.h"
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -25,6 +26,32 @@ struct Tailoring
         NLOHMANN_DEFINE_TYPE_INTRUSIVE(Stitch, From, To, Source, Target, Strength)
     };
     std::vector<Stitch> Stitches;
+    using Outline = std::vector<std::array<float,2>>;
+    std::array<std::array<Outline,2>,5> Cuts{};
+
+    bool ValidCut(int id, int side) const
+    {
+        const auto& cut = Cuts[id][side];
+        if (cut.size() < 3 || cut.size() > 48)
+            return false;
+        auto at = [&](size_t i) {
+            const auto& v = cut[i % cut.size()];
+            return Mathematics::Vector2(v[0],v[1]);
+        };
+        float area = 0;
+        for (size_t i = 0; i < cut.size(); ++i)
+        {
+            const auto a = at(i), b = at(i+1);
+            if (!(a.x >= 0 && a.x <= 1 && a.y >= 0 && a.y <= 1) ||
+                std::abs(a.x-b.x)+std::abs(a.y-b.y) < .001f)
+                return false;
+            area += a.x*b.y-b.x*a.y;
+            for (size_t j = i+2; j < cut.size(); ++j)
+                if ((i || j+1 < cut.size()) && Mathematics::SegmentsIntersect(a,b,at(j),at(j+1)))
+                    return false;
+        }
+        return std::abs(area) > .001f;
+    }
     struct Fabric
     {
         const char* Name;
@@ -49,6 +76,8 @@ struct Tailoring
     {
         auto& data = model["asset"]["extras"]["tailoring"];
         data = *this;
+        if (Cuts != decltype(Cuts){})
+            data["cuts"] = Cuts;
         if (!Stitches.empty())
             data["stitches"] = Stitches;
     }
@@ -75,6 +104,14 @@ struct Tailoring
                             return {};
             }
             const auto& data = model["asset"]["extras"]["tailoring"];
+            if (data.contains("cuts"))
+            {
+                data.at("cuts").get_to(result.Cuts);
+                for (int id = 0; id < 5; ++id)
+                    for (int side = 0; side < 2; ++side)
+                        if (!result.Cuts[id][side].empty() && !result.ValidCut(id,side))
+                            return {};
+            }
             if (data.contains("stitches") && data["stitches"].is_array() && data["stitches"].size() <= 16)
                 for (const auto& raw : data["stitches"])
                 {

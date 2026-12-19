@@ -3,6 +3,7 @@
 #include "GlbBuilder.h"
 #include "FaceShape.h"
 #include "StrandGroom.h"
+#include "ShoulderSeam.h"
 #include "../Native/HairDynamics.h"
 #include "Assets/ModelAsset.h"
 #include "Image/Encode.h"
@@ -17,6 +18,12 @@ namespace GameEngine::Humanoid
 class SceneHead : private GlbBuilder
 {
     using Json = nlohmann::json;
+    ShoulderSeam m_Seam;
+    glm::vec3 m_Center{};
+    size_t m_FirstMesh = 0;
+    int m_Skin = -1;
+    uint16_t m_Head = 0, m_Neck = 0;
+    glm::vec3 m_Offset{}, m_Eyes{};
     struct Geometry
     {
         std::vector<glm::vec3> Positions, Normals, Left, Right;
@@ -49,8 +56,33 @@ class SceneHead : private GlbBuilder
         surface["metallicFactor"] = 0;
         surface["roughnessFactor"] = .58f;
         surface["baseColorFactor"] = {color.x, color.y, color.z, 1};
-        Json attributes = {{"POSITION", Positions(geometry.Positions)},
-                           {"NORMAL", Buffer(geometry.Normals, "VEC3", 5126)}};
+        if (m_Skin >= 0)
+            for (auto& point : geometry.Positions)
+                point += m_Offset;
+        Json attributes;
+        if (m_Skin >= 0)
+        {
+            std::vector<std::array<uint16_t,4>> joints;
+            std::vector<glm::vec4> weights;
+            for (const auto& point : geometry.Positions)
+            {
+                const float w = id == m_FirstMesh ? glm::smoothstep(-.23f,-.115f,point.y-m_Eyes.y) : 1.f;
+                joints.push_back({m_Head,m_Neck,0,0});
+                weights.emplace_back(w,1.f-w,0,0);
+            }
+            std::vector<ShoulderSeam::Joints> extra;
+            std::vector<glm::vec4> factors;
+            if (id == m_FirstMesh && m_Seam.Fit(geometry.Positions,geometry.Normals,geometry.Indices,m_Center,
+                                                joints,weights,extra,factors))
+            {
+                attributes["JOINTS_1"] = Buffer(extra,"VEC4",5123);
+                attributes["WEIGHTS_1"] = Buffer(factors,"VEC4",5126);
+            }
+            attributes["JOINTS_0"] = Buffer(joints,"VEC4",5123);
+            attributes["WEIGHTS_0"] = Buffer(weights,"VEC4",5126);
+        }
+        attributes["POSITION"] = Positions(geometry.Positions);
+        attributes["NORMAL"] = Buffer(geometry.Normals,"VEC3",5126);
         if (image && image->Valid)
         {
             auto png = Image::EncodePng(image->Pixels, image->Width, image->Height);
@@ -63,12 +95,12 @@ class SceneHead : private GlbBuilder
                 m_Data.append(reinterpret_cast<const char*>(png.data()), png.size());
                 m_Model["images"].push_back({{"bufferView", view}, {"mimeType", "image/png"}});
                 m_Model["textures"].push_back({{"source", index}});
-                surface["baseColorTexture"] = {{"index", index}};
+                surface["baseColorTexture"] = {{"index", m_Model["textures"].size()-1}};
                 attributes["TEXCOORD_0"] = Buffer(geometry.UV, "VEC2", 5126);
             }
         }
         m_Model["materials"].push_back(std::move(material));
-        Json primitive = {{"attributes", attributes}, {"material", id},
+        Json primitive = {{"attributes", attributes}, {"material", m_Model["materials"].size()-1},
                           {"indices", Buffer(geometry.Indices, "SCALAR", 5125)}};
         Json mesh = {{"name", name}};
         if (motion)
@@ -81,8 +113,14 @@ class SceneHead : private GlbBuilder
         }
         mesh["primitives"].push_back(std::move(primitive));
         m_Model["meshes"].push_back(std::move(mesh));
-        m_Model["nodes"][0]["children"].push_back(id + 1);
+        const auto node = m_Model["nodes"].size();
+        if (m_Skin < 0)
+            m_Model["nodes"][0]["children"].push_back(node);
+        else
+            m_Model["scenes"][m_Model.value("scene",0u)]["nodes"].push_back(node);
         m_Model["nodes"].push_back({{"name", name}, {"mesh", id}});
+        if (m_Skin >= 0)
+            m_Model["nodes"].back()["skin"] = m_Skin;
     }
 
 public:
@@ -92,6 +130,80 @@ public:
         m_Model["scene"] = 0;
         m_Model["scenes"][0]["nodes"] = {0};
         m_Model["nodes"][0]["name"] = "Head";
+    }
+
+    // Append to the body's existing buffer so all of its accessor, material,
+    // clip and skeleton indices remain valid. Bind space is Y-up in meters.
+    bool BindHead(const CharacterDocument& body, const FaceShape& face, glm::vec3 adjustment = {})
+    {
+        const auto& model = body.Model;
+        if (body.Binary.size() < 8 || body.Binary.substr(4,4) != std::string("BIN\0",4) ||
+            !model.contains("skins") || !model.contains("scenes") || !model.contains("buffers") || model.at("buffers").size() != 1)
+            return false;
+        try
+        {
+            if (model.value("scene",0u) >= model.at("scenes").size())
+                return false;
+            for (size_t s = 0; s < model.at("skins").size(); ++s)
+            {
+                const auto& skin = model.at("skins")[s];
+                if (!skin.contains("inverseBindMatrices"))
+                    continue;
+                const auto& joints = skin.at("joints");
+                size_t head = joints.size(), neck = joints.size();
+                if (joints.size() > 65535)
+                    continue;
+                for (size_t i = 0; i < joints.size(); ++i)
+                {
+                    auto name = model.at("nodes").at(joints[i].get<size_t>()).value("name","");
+                    name = name.substr(name.find_last_of(":|")+1);
+                    if (name == "head" || name == "Head" || name == "HEAD")
+                        head = i;
+                    if (name == "neck_02" || name == "Neck" || name == "neck" ||
+                        (name == "neck_01" && neck == joints.size()))
+                        neck = i;
+                }
+                if (head == joints.size())
+                    continue;
+                const auto& a = model.at("accessors").at(skin.at("inverseBindMatrices").get<size_t>());
+                const auto& v = model.at("bufferViews").at(a.at("bufferView").get<size_t>());
+                const size_t base = v.value("byteOffset",size_t{}), offset = a.value("byteOffset",size_t{});
+                const size_t length = v.at("byteLength").get<size_t>();
+                if (a.value("type","") != "MAT4" || a.value("componentType",0) != 5126 ||
+                    a.value("count",size_t{}) < joints.size() || v.value("byteStride",64) != 64 ||
+                    v.value("buffer",-1) != 0 || base > body.Binary.size()-8 ||
+                    length > body.Binary.size()-8-base || offset > length || (length-offset)/64 < joints.size())
+                    continue;
+                glm::mat4 bind;
+                std::memcpy(glm::value_ptr(bind),body.Binary.data()+8+base+offset+64*head,64);
+                const auto anchor = glm::vec3(glm::inverse(bind)[3]);
+                if (!std::isfinite(glm::length(anchor)))
+                    continue;
+                m_Eyes = anchor + face.Scale * glm::vec3(0,.045f,.075f) + adjustment;
+                m_Offset = m_Eyes - .01f*face.Eyes;
+                m_Skin = int(s);
+                m_Head = uint16_t(head);
+                m_Neck = uint16_t(neck < joints.size() ? neck : head);
+                m_Model = model;
+                m_FirstMesh = m_Model["meshes"].size();
+                m_Data = body.Binary.substr(8);
+                m_Center = {anchor.x,m_Eyes.y,anchor.z};
+                if (model.at("skins").size() == 1)
+                {
+                    ModelAsset asset(GUID::Generate(),"Body.glb");
+                    const auto bytes = body.Encode();
+                    if (asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}))
+                        for (const auto& mesh : asset.GetMeshes())
+                            m_Seam.Read(mesh,m_Center);
+                }
+                return true;
+            }
+        }
+        catch (const Json::exception&)
+        {
+            return false;
+        }
+        return false;
     }
 
     void Surface(const Mesh& mesh, size_t index, const FaceShape& face, const Image::Image8* texture,
