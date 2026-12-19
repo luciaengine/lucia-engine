@@ -39,7 +39,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config git curl zip unzip tar \
+            build-essential cmake ninja-build pkg-config git curl zip unzip tar gdb \
             autoconf autoconf-archive automake libtool nasm python3 \
             libxinerama-dev libxcursor-dev xorg-dev libglu1-mesa-dev libwayland-dev \
             mesa-vulkan-drivers vulkan-tools vulkan-validationlayers libvulkan1 \
@@ -151,6 +151,9 @@ jobs:
       # manager, so the suites below cannot pass here; they stay registered and run on a
       # machine with that hardware (Tools/LinuxTestRunner).
       - name: Run ctest
+        env:
+          # Two CTest processes share the four cores with Mesa's software renderer.
+          LP_NUM_THREADS: '2'
         run: |
           needs_hardware=(
             # A GPU: these crash or exceed the time limit on lavapipe.
@@ -174,6 +177,27 @@ jobs:
             --timeout 300 \
             -j 2 \
             -E "$exclude"
+
+      # A signal inside the software Vulkan driver also terminates the editor
+      # suite. Repeat the crashing case with a backtrace, preserving CTest's failure.
+      - name: Diagnose editor crashes
+        if: failure() && steps.build.outcome == 'success'
+        working-directory: build/linux-x64-local
+        timeout-minutes: 5
+        env:
+          LP_NUM_THREADS: '2'
+        run: |
+          log=Testing/Temporary/LastTest.log
+          if [[ ! -f "$log" ]]; then exit 0; fi
+          failed_case=$(awk '
+            /^[0-9]+\/[0-9]+ Testing: / { editor = ($3 == "EditorTests"); test = "" }
+            editor && /^\[ RUN +\]/ { test = $4 }
+            editor && /Test executable failed rc=Segmentation fault/ { print test; exit }
+          ' "$log")
+          if [[ "$failed_case" =~ ^[[:alnum:]_./]+$ ]]; then
+            gdb --batch -ex run -ex 'thread apply all bt 16' --args \
+              ./bin/DebugFast/Tests/EditorTests --gtest_filter="$failed_case"
+          fi
 
       - name: Upload the test report
         if: always()
