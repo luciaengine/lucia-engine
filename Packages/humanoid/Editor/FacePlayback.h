@@ -70,6 +70,7 @@ struct FacePlayback
     std::vector<FaceClip> Clips;
     size_t Selected = 0;
     float Time = 0;
+    float Speed = 1.f;
     std::array<std::vector<DnaPoint>, 4> Pose;
     bool Active = false;
 

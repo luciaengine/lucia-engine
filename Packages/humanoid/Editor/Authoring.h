@@ -108,6 +108,7 @@ class CharacterPreview
         const Image::Image8* Image = nullptr;
         float Cutoff = 0.f;
         glm::vec2 UV[3]{};
+        glm::vec3 Tongue{};
 
         // Repeat across UV seams and filter the mask with the color.
         glm::vec4 Sample(glm::vec2 uv) const
@@ -170,6 +171,16 @@ class CharacterPreview
                 m_Depth[k] = z;
                 m_Parts[k] = m_Current;
                 m_Points[k] = u * p + v * q + w * r;
+                if (Face && m_Current == 1 && !Clay)
+                {
+                    const float forward = 100.f * m_Points[k].z - Face->Eyes.z;
+                    pixel = glm::vec3(203, 191, 173) * Exposure *
+                            (.25f + .75f * glm::clamp((forward + 2.15f) * .49f, 0.f, 1.f));
+                    if (forward < -1.65f)
+                        pixel *= glm::vec3(1.f, .51f, .5f);
+                    if (glm::dot(surface.Tongue, glm::vec3(u, v, w)) > .01f)
+                        pixel *= glm::vec3(.85f, .33f, .41f);
+                }
                 if (Face && m_Current >= 2 && m_Current < 4 && !Clay)
                 {
                     const auto rest = u * EyeRest[0] + v * EyeRest[1] + w * EyeRest[2];
@@ -534,10 +545,10 @@ public:
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = glm::make_vec3(vertices[v].Position);
+                if (Face && i == 0)
+                    Head[v] = p;
                 if (Face)
                     p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
-                if (Face && i == 0)
-                    Head[v] = p * 100.f;
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
                 if (animated)
@@ -603,14 +614,20 @@ public:
                     EyeRest[1] = glm::make_vec3(mesh.Vertices[b].Position);
                     EyeRest[2] = glm::make_vec3(mesh.Vertices[c].Position);
                 }
+                if (animated && i == 1)
+                    surface.Tongue = {Playback.Pose[i][a].Tongue, Playback.Pose[i][b].Tongue,
+                                      Playback.Pose[i][c].Tongue};
                 Triangle(projected[a], projected[b], projected[c], tint, points[a], points[b], points[c],
                          {lighting[a], lighting[b], lighting[c]}, surface);
             }
         }
         if (Face && Hair)
         {
-            Scalp.Draw(Head, project, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
-            Brows.Draw(Head, project, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
+            // Bind to the rig first, then apply the same continuous shape field
+            // as the skin, including loose locks outside the contact radius.
+            const auto projectHair = [&](glm::vec3 p) { return project(.01f * Face->Apply(p)); };
+            Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
+            Brows.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
         }
         if (Reference && Photo.Valid)
         {

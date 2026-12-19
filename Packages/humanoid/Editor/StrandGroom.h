@@ -52,16 +52,21 @@ public:
             low = glm::min(low, v);
             high = glm::max(high, v);
         }
-        const glm::vec3 center = (low + high) * .5f;
+        glm::vec3 center = (low + high) * .5f;
+        // A face mesh can extend down to the shoulders. Keep the crown in the grid.
+        center.y = std::max(center.y, high.y - 14.f);
         const auto grid = [center](glm::vec3 v) {
             return glm::ivec3(glm::clamp((v - center) / cell + float(side / 2), 0.f, float(side - 1)));
         };
         const auto key = [](int x, int y, int z) { return x + side * (y + side * z); };
         std::vector<int> nearest(side * side * side, -1);
+        std::vector<std::vector<uint32_t>> columns(brows ? side * side : 0);
         std::vector<float> distance(nearest.size(), 4.f);
         for (size_t i = 0; i < head.size(); ++i)
         {
             const auto v = grid(head[i]);
+            if (brows)
+                columns[v.x + side * v.y].push_back(uint32_t(i));
             for (int z = std::max(0, v.z - 3); z <= std::min(side - 1, v.z + 3); ++z)
                 for (int y = std::max(0, v.y - 3); y <= std::min(side - 1, v.y + 3); ++y)
                     for (int x = std::max(0, v.x - 3); x <= std::min(side - 1, v.x + 3); ++x)
@@ -90,7 +95,7 @@ public:
         StrandGroom next;
         next.m_Brows = brows;
         // Keep a deterministic preview subset for dense production grooms.
-        const auto stride = std::max<size_t>(1, (count + 15999) / 16000);
+        const auto stride = std::max<size_t>(1, (count + 79999) / 80000);
         for (size_t i = 0; i < count; ++i)
         {
             uint16_t n;
@@ -110,13 +115,31 @@ public:
                 if (!(glm::length(p) < 10000.f))
                     return false;
                 const auto v = grid(p);
-                const int id = nearest[key(v.x,v.y,v.z)];
+                int id = nearest[key(v.x,v.y,v.z)];
+                if (!j && brows && id >= 0)
+                {
+                    // Resolve the fine brow surface within the coarse cell.
+                    float best = 4.f;
+                    for (int y = std::max(0, v.y - 1); y <= std::min(side - 1, v.y + 1); ++y)
+                        for (int x = std::max(0, v.x - 1); x <= std::min(side - 1, v.x + 1); ++x)
+                            for (auto k : columns[x + side * y])
+                            {
+                                auto d = head[k] - p;
+                                d.z *= .38f;
+                                const float squared = glm::dot(d, d);
+                                if (squared < best)
+                                {
+                                    id = int(k);
+                                    best = squared;
+                                }
+                            }
+                }
                 if (!j && id < 0)
                     break;
                 const uint32_t index = id < 0 ? next.m_Points[start].Vertex : uint32_t(id);
                 const auto anchor = head[index];
                 if (!j && brows)
-                    correction.z = anchor.z - p.z + .055f;
+                    correction.z = anchor.z - p.z + .09f;
                 p += correction;
                 const float weight = brows ? 0.f : 1.f - glm::smoothstep(.2f, 1.8f, glm::distance(anchor,p));
                 next.m_Points.push_back({p,anchor,index,weight});
@@ -134,23 +157,23 @@ public:
     void Draw(const std::vector<glm::vec3>& head, Project project, int width, int height,
               std::vector<float>& depth, std::vector<uint8_t>& pixels, bool clay, float exposure) const
     {
-        const auto base = clay ? glm::vec3(155) : m_Brows ? glm::vec3(48,26,21) : glm::vec3(74,42,30);
+        const auto base = clay ? glm::vec3(155) : m_Brows ? glm::vec3(48,26,21) : glm::vec3(60,34,25);
         for (size_t i = 0; i < m_Strands.size(); ++i)
         {
             const auto& strand = m_Strands[i];
             const auto shift = Root(i, head) - m_Points[strand.Begin].Rest;
-            auto a = project(.01f * (m_Points[strand.Begin].Rest + shift));
+            auto a = project(m_Points[strand.Begin].Rest + shift);
             for (size_t j = strand.Begin + 1; j < strand.End; ++j)
             {
                 const auto& p = m_Points[j];
                 const auto pos = p.Rest + glm::mix(shift, head[p.Vertex] - p.Anchor, p.Contact);
-                const auto b = project(.01f * pos);
+                const auto b = project(pos);
                 const auto d = b - a;
                 const int steps = int(std::clamp(std::ceil(std::max(std::abs(d.x),std::abs(d.y))),1.f,512.f));
                 const auto increment = d / float(steps);
                 const float sheen = glm::clamp(1.f - std::abs(d.z) / (glm::length(d) + .001f),0.f,1.f);
                 const auto color = base * (exposure * strand.Shade * (.71f + .46f * sheen));
-                const float opacity = (m_Brows ? .46f : 1.8f) * std::min(1.f, float(strand.End - j) / 3.f);
+                const float opacity = (m_Brows ? .7f : 2.15f) * std::min(1.f, float(strand.End - j) / 3.f);
                 auto q = a;
                 for (int k = 0; k < steps; ++k, q += increment)
                 {
@@ -161,13 +184,15 @@ public:
                         for (int dx = 0; dx <= 1; ++dx)
                         {
                             const int index = (y + dy) * width + x + dx;
-                            if (depth[index] > q.z)
+                            if (depth[index] > q.z + .45f)
                                 continue;
                             const float alpha = std::min(1.f, opacity * (1 - std::abs(q.x - x - dx)) *
                                                          (1 - std::abs(q.y - y - dy)));
                             if (alpha < .025f)
                                 continue;
-                            depth[index] = q.z;
+                            // Faint edge samples must leave room for deeper strands.
+                            if (alpha >= .28f)
+                                depth[index] = std::max(depth[index], q.z);
                             for (int c = 0; c < 3; ++c)
                             {
                                 auto& value = pixels[index * 4 + c];

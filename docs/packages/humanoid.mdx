@@ -29,7 +29,7 @@ The default provider is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dy
 
 ### Preview facial motion and strands
 
-Use **Animation** to pick a facial clip. **Play** loops it. Pause or drag **Time** to inspect a pose, switch to **Face** to make shape changes, and use **Reset to neutral** to clear the expression. Saving DNA writes neutral edits only. The animation player requires the local provider with the three V1 player exports. To upgrade an older macOS provider, run `bash Tools/setup-dna.sh <RigLogic-plugin-directory>` from the package and restart the editor.
+Use **Animation** to pick a facial clip. **Play** loops it. Adjust **Speed** from 0.1× to 2×. Pause or drag **Time** to inspect a pose, switch to **Face** to make shape changes, and use **Reset to neutral** to clear the expression. Saving DNA writes neutral edits only. The animation player requires the local provider with the three V1 player exports. To upgrade an older macOS provider, run `bash Tools/setup-dna.sh <RigLogic-plugin-directory>` from the package and restart the editor.
 
 Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track contains uniformly sampled raw control values. All tracks within a clip must have the same number of samples. The player matches names without regard to case and treats underscores and dots as equivalent. With no library, the player offers a built-in smile and blink.
 
@@ -37,7 +37,7 @@ Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track conta
 [{"name":"Blink","fps":8,"tracks":{"CTRL_expressions.eyeBlinkL":[0,0,1,0,0],"CTRL_expressions.eyeBlinkR":[0,0,1,0,0]}}]
 ```
 
-For groom strands, supply `Alex.hair.strands` and optionally `Alex.brows.strands`. Each binary record starts with an unsigned little-endian 16-bit point count followed by that many XYZ triples of little-endian 32-bit floats. Use at least two points per strand, root first, in face space (Y up, centimeters). Align roots to the head before export. The preview binds the groom to the moving mesh and samples up to 16,000 strands per file. This is a fitted preview without hair physics. When scalp strands load successfully, they take priority over the GLB hair cards.
+For groom strands, supply `Alex.hair.strands` and optionally `Alex.brows.strands`. Each binary record starts with an unsigned little-endian 16-bit point count followed by that many XYZ triples of little-endian 32-bit floats. Use at least two points per strand, root first, in face space (Y up, centimeters). Align roots to the head before export. The preview binds the groom to the moving mesh and samples up to 80,000 strands per file. This is a fitted preview without hair physics. When scalp strands load successfully, they take priority over the GLB hair cards.
 
 ## Scene View tools
 

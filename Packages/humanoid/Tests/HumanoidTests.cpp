@@ -342,6 +342,7 @@ TEST(Humanoid, StrandRootTracksTheMovingHeadAndRejectsTruncation)
     std::vector<glm::vec3> rest{{0, 0, 0}}, moved{{.6f, .8f, 0}};
     EXPECT_FALSE(groom.Load(bytes.substr(0, bytes.size() - 1), rest, false));
     ASSERT_TRUE(groom.Load(bytes, rest, false));
+    ASSERT_TRUE(groom.Load(bytes, {{0, 0, 0}, {0, -42, 0}}, false));
     const auto root = groom.Root(0, rest);
     EXPECT_NEAR(glm::distance(groom.Root(0, moved) - root, moved[0]), 0.f, .0001f);
 }

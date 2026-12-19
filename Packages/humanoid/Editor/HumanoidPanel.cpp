@@ -749,6 +749,10 @@ void HumanoidPanel::AddFacePlayback(UIElement& fields)
     AddPropertyIcon(*row.Label, "Time");
     row.Slider->SetId("FaceTime");
     row.ValueField->SetId("FaceSeconds");
+    auto rate = [this](float speed) { m_View.Playback.Speed = std::clamp(speed, .1f, 2.f); };
+    auto speed = InspectorDrag::AddFloatSliderRow(&controls, "Speed", playback.Speed, .1f, 2.f,
+                                                   rate, rate, "Speed");
+    AddPropertyIcon(*speed.Label, "Speed");
     InspectorUI::AddActionButton(&controls, "humanoid-template", "Reset to neutral", [this] {
         m_Play = m_View.Playback.Active = false;
         m_View.Playback.Time = 0;
@@ -1372,11 +1376,11 @@ void HumanoidPanel::UpdateSceneTools(float delta)
             if (m_Play && m_Player)
             {
                 auto& playback = m_View.Playback;
-                playback.Time = std::fmod(playback.Time + m_Elapsed, playback.Clips[playback.Selected].Duration());
+                playback.Time = std::fmod(playback.Time + m_Elapsed * playback.Speed, playback.Clips[playback.Selected].Duration());
                 if (auto* slider = FindById<Slider>("FaceTime"_sid).Get())
                     slider->SetValueWithoutNotify(playback.Time);
                 if (auto* seconds = FindById<FloatField>("FaceSeconds"_sid).Get())
-                    seconds->SetValueWithoutNotify(playback.Time);
+                    seconds->SetValueWithoutNotify(std::round(playback.Time * 100.f) / 100.f);
             }
             else if (m_Play)
                 m_View.Phase = std::fmod(m_View.Phase + 6.283185f * m_Elapsed / m_Settings.Duration, 6.283185f);

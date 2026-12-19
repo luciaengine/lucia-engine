@@ -21,7 +21,7 @@ using WriteDna = bool (*)(const void*, size_t, void*, AdjustPoint, ReceiveBytes)
 // A player owns one decoded rig. Sampled meshes follow the same layout order as ReadDna.
 struct DnaPoint
 {
-    float X, Y, Z;
+    float X, Y, Z, Tongue = 0.f;
 };
 using ReceivePose = bool (*)(void*, size_t, const DnaPoint*, size_t);
 using CreatePlayer = void* (*)(const void*, size_t);

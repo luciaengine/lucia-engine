@@ -261,6 +261,7 @@ struct AnimatedMesh
     std::vector<Influence> influences;
     std::vector<Target> targets;
     std::vector<DnaPoint> output;
+    std::vector<float> tongue;
 
     bool load(Reader &reader, uint16_t m)
     {
@@ -269,6 +270,7 @@ struct AnimatedMesh
         for (uint32_t i = 0; i < reader.getVertexPositionCount(m); ++i)
         {
             neutral.push_back(xyz(reader.getVertexPosition(m, i)));
+            tongue.push_back(0.f);
             offsets.push_back(influences.size());
             auto ids = reader.getSkinWeightsJointIndices(m, i);
             auto weights = reader.getSkinWeightsValues(m, i);
@@ -279,6 +281,8 @@ struct AnimatedMesh
                 if (ids[j] >= reader.getJointCount())
                     return false;
                 influences.push_back({ids[j], weights[j]});
+                if (std::string_view(reader.getJointName(ids[j]).data()).find("Tongue") != std::string_view::npos)
+                    tongue.back() += weights[j];
             }
         }
         offsets.push_back(influences.size());
@@ -339,7 +343,7 @@ struct AnimatedMesh
             auto p = points[layout[i]];
             if (!std::isfinite(simd_length_squared(p)))
                 return false;
-            output[i] = {p.x, p.y, p.z};
+            output[i] = {p.x, p.y, p.z, tongue[layout[i]]};
         }
         return true;
     }
