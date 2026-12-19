@@ -1,9 +1,11 @@
 #version 450
 
-// Unpacks PathTracingService's 3-vec4-per-pixel PTGuideBuffer into the individual
+// Unpacks PathTracingService's 32-byte-per-pixel PTGuideBuffer into the individual
 // guide textures required by MTLFXTemporalDenoisedScaler and MTLFXTemporalScaler
 // (reverse-Z depth, pixel-space motion, diffuse/specular albedo, world normal,
 // roughness, and specular hit distance).
+
+#include "Includes/path_trace_guide.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -33,7 +35,7 @@ layout(std140, set = 0, binding = 7) uniform PtGuidePackParams
 
 layout(std430, set = 0, binding = 8) readonly buffer PTGuideBuffer
 {
-    vec4 ge_ptGuide[];
+    GE_PTGuide ge_ptGuide[];
 };
 
 layout(set = 0, binding = 9) uniform sampler2D uMotionVectors;
@@ -56,9 +58,9 @@ void main()
     }
 
     uint idx = uint(px.y) * uDims.x + uint(px.x);
-    vec4 g0 = ge_ptGuide[idx * 3u + 0u]; // xyz = world normal, w = Euclidean ray hit distance (<= 0 sky)
-    vec4 g1 = ge_ptGuide[idx * 3u + 1u]; // rgb = diffuse albedo, w = packedHitMeta (<0 glass else bounce1Dist)
-    vec4 g2 = ge_ptGuide[idx * 3u + 2u]; // rgb = specular albedo, w = roughness
+    vec4 g0 = ge_ptGuide[idx].Surface; // xyz = world normal, w = Euclidean ray hit distance (<= 0 sky)
+    vec4 g1 = PtMaterialLobe(ge_ptGuide[idx].Material, 0u); // rgb = diffuse albedo, w = packedHitMeta (<0 glass else bounce1Dist)
+    vec4 g2 = PtMaterialLobe(ge_ptGuide[idx].Material, 1u); // rgb = specular albedo, w = roughness
 
     vec2 dimsF = vec2(max(uDims.xy, uvec2(1u)));
     vec2 uv = (vec2(px) + 0.5) / dimsF;

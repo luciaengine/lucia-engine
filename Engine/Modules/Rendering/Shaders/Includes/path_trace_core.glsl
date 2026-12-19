@@ -11,6 +11,7 @@
 #define GE_EXPOSURE_HISTORY_NAME uExposure
 #include "Includes/exposure_history.glsl"
 
+#include "Includes/path_trace_guide.glsl"
 #include "Includes/ray_mesh_geometry.glsl"
 
 struct GE_PTInstance
@@ -106,7 +107,7 @@ layout(std430, set = 0, binding = 6) buffer PTAccumBuffer
 
 layout(std430, set = 0, binding = 7) buffer PTGuideBuffer
 {
-    vec4 ge_ptGuide[];
+    GE_PTGuide ge_ptGuide[];
 };
 
 layout(set = 0, binding = 8) uniform sampler2D uSourceHdr;
@@ -121,7 +122,7 @@ layout(std430, set = 0, binding = 12) readonly buffer PTPrevAccumBuffer
 
 layout(std430, set = 0, binding = 13) readonly buffer PTPrevGuideBuffer
 {
-    vec4 ge_ptPrevGuide[];
+    GE_PTGuide ge_ptPrevGuide[];
 };
 
 layout(std430, set = 0, binding = 14) readonly buffer PTPrevMomentsBuffer
@@ -2619,7 +2620,7 @@ bool PtConfirmedSky(uint pixel)
 {
     if (uFlags.x != 0u || uFlags.w != 0u || any(notEqual(uDims.xy, uPrevDims.xy)))
         return false;
-    return ge_ptPrevGuide[pixel * 3u].w <= 0.0;
+    return ge_ptPrevGuide[pixel].Surface.w <= 0.0;
 }
 
 // A jittered pixel can sample several surfaces. Once coverage is mixed,
@@ -2631,13 +2632,13 @@ bool PtMixedCoverage(uint pixel, vec3 normal, float depth, vec3 diffuse, vec3 sp
         return false; // Inactive checkerboard guides can be raster proxies.
     if (previousGradient < 0.0)
         return true;
-    vec4 previous = ge_ptPrevGuide[pixel * 3u];
+    vec4 previous = ge_ptPrevGuide[pixel].Surface;
     // A crease can have continuous depth and identical albedo on both faces.
     return previous.w > 0.0 &&
            (dot(previous.xyz, normal) < 0.88 ||
             abs(previous.w - depth) > 0.05 * depth ||
-            distance(ge_ptPrevGuide[pixel * 3u + 1u].rgb, diffuse) > 0.35 ||
-            distance(ge_ptPrevGuide[pixel * 3u + 2u].rgb, specular) > 0.35);
+            distance(PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 0u).rgb, diffuse) > 0.35 ||
+            distance(PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 1u).rgb, specular) > 0.35);
 }
 
 void PtAccumulateCoverage(vec3 current, inout vec3 albedo, vec4 previous, vec3 previousAlbedo,
@@ -2660,7 +2661,7 @@ void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
                             inout float diffCount, inout float specCount,
                             inout float diffGrad, inout float specGrad)
 {
-    vec4 oldSurface = ge_ptPrevGuide[pixel * 3u];
+    vec4 oldSurface = ge_ptPrevGuide[pixel].Surface;
     vec4 oldDiff = ge_ptPrevAccum[pixel * 2u];
     bool miss = depth <= 0.0;
     bool wasSky = oldSurface.w <= 0.0;
@@ -2672,8 +2673,8 @@ void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
     float oldWeight = wasSky ? 1.0 : max(0.0, -PtPreviousMoments(pixel, 0u).w - 1.0);
     float alpha = 1.0 / diffCount;
     float sky = mix(oldWeight, miss ? 1.0 : 0.0, alpha);
-    vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * ge_ptPrevGuide[pixel * 3u + 1u].rgb;
-    vec3 oldS = wasSky ? vec3(0.0) : ge_ptPrevAccum[pixel * 2u + 1u].rgb * ge_ptPrevGuide[pixel * 3u + 2u].rgb;
+    vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 0u).rgb;
+    vec3 oldS = wasSky ? vec3(0.0) : ge_ptPrevAccum[pixel * 2u + 1u].rgb * PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 1u).rgb;
     diffMean = mix(oldD, miss ? vec3(0.0) : diffMean * diffuse, alpha);
     specMean = mix(oldS, miss ? vec3(0.0) : specMean * specular, alpha);
     diffuse = specular = vec3(1.0);
@@ -2859,21 +2860,21 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
             return false;
         q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
     }
-    vec4 surface = ge_ptPrevGuide[q * 3u];
+    vec4 surface = ge_ptPrevGuide[q].Surface;
     float depth = length(previousHit - uPrevCameraPos.xyz);
     // Stay inside both resolve lobes' acceptance bounds. The nearest tap
     // must contribute to both histories when we defer direct shading.
     if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.93 ||
         abs(surface.w - depth) > 0.018 * depth ||
-        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.25 ||
-        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.14)
+        distance(PtMaterialLobe(ge_ptPrevGuide[q].Material, 0u).rgb, diffuse) > 0.25 ||
+        distance(PtMaterialLobe(ge_ptPrevGuide[q].Material, 1u), vec4(specular, roughness)) > 0.14)
         return false;
     vec4 d = PtPreviousMoments(q, 0u);
     vec4 s = PtPreviousMoments(q, 1u);
     if (stationary)
         return min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0 &&
                dot(surface.xyz, normal) > 0.999 && abs(surface.w - depth) < 0.002 * depth &&
-               distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) < 0.01;
+               distance(PtMaterialLobe(ge_ptPrevGuide[q].Material, 0u).rgb, diffuse) < 0.01;
     // Only fully supported rough surfaces can carry a longer history.
     // Keep the existing refresh cadence at boundaries and on young histories.
     bool mature = roughness >= 0.85 && d.z >= 24.0 && s.z >= 12.0 && d.w == 0.0 && s.w == 0.0 &&

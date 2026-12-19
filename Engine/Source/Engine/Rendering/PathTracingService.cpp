@@ -2010,7 +2010,7 @@ PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t 
     ViewBuffers& vb = m_ViewBuffers.GetOrInsert(viewId);
     const size_t pixelBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u * sizeof(float);
     const size_t splitBytes = pixelBytes * 2u;    // diffuse + specular vec4 pairs per pixel
-    const size_t guideBytes = pixelBytes * 3u;    // (N,depth), (diffAlbedo,roughness), (specAlbedo,specRough)
+    const size_t guideBytes = static_cast<size_t>(width) * height * kGuideStride;
     const size_t reservoirBytes = pixelBytes * 2u; // 2 vec4s (32 bytes) per pixel
     const size_t giReservoirBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 48u; // GE_PTGiReservoir (3 vec4s)
 
@@ -3776,7 +3776,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                 writer.AddCombinedImageSampler("uMotion", ctx.GetTexture(ptMotionRG), m_PointSampler);
                                 writer.AddCombinedImageSampler("uForecast", ctx.GetTexture(reuse ? previousForecast : tsrColorInputRG),
                                                                m_PointSampler);
-                                const size_t bytes = size_t(width) * height * 3u * sizeof(Mathematics::Vector4);
+                                const size_t bytes = size_t(width) * height * kGuideStride;
                                 writer.AddStorageBuffer("CurrentGuide", ctx.GetBuffer(guideRG), 0, bytes);
                                 writer.AddStorageBuffer("PreviousGuide", ctx.GetBuffer(prevGuideRG), 0, bytes);
                                 writer.Flush();

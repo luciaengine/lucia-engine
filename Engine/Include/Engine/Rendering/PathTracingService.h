@@ -142,6 +142,9 @@ class PathTracingService
         uint64_t FrameStamp = 0;
     };
 
+    // Match GE_PTGuide in path_trace_guide.glsl for every storage buffer binding.
+    static constexpr size_t kGuideStride = 32u;
+
     struct ViewBuffers
     {
         uint32_t Width = 0;

@@ -49458,7 +49458,7 @@ TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
     EXPECT_LT(raygen.find("if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))"),
               raygen.find("ge_ptReservoirs[pxIdx] = outRes"));
     EXPECT_LT(resolve.find("if (cg0.w > 0.0)"), resolve.find("ge_ptGiReservoirs[pxIdx] = outGiReservoir"));
-    const std::string checked = "prevIdx = ge_ptPrevGuide[pxIdx * 3u].w > 0.0 ? int(pxIdx) : -1";
+    const std::string checked = "prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1";
     const auto direct = fallback.find(checked);
     ASSERT_NE(direct, std::string::npos);
     EXPECT_LT(direct, fallback.find("GE_PTReservoir prevR ="));
@@ -52573,7 +52573,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                                             kEdgePixels * 4u * sizeof(float), "PTSC.EdgeMoments");
                     FormatViewName(name, "PathTracing.Guide0.View", viewId, "");
                     guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
-                                                          kEdgePixels * 12u * sizeof(float), "PTSC.EdgeGuide");
+                                                          kEdgePixels * 8u * sizeof(float), "PTSC.EdgeGuide");
                 }
                 if (executed == 215)
                 {
@@ -52608,15 +52608,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     if (executed == 104)
                     {
                         std::vector<float> metadata(kEdgePixels * 4u);
-                        std::vector<float> guides(kEdgePixels * 12u);
+                        std::vector<float> guides(kEdgePixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
                         ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(float)));
                         for (size_t pixel = 0; pixel < kEdgePixels; ++pixel)
                         {
+                            // Each surface has two RGB10 colors followed by hit metadata and roughness.
+                            if (guides[pixel * 8u + 3u] > 0.0f)
+                            {
+                                for (size_t channel = 4; channel <= 5; ++channel)
+                                    ASSERT_LE(std::bit_cast<uint32_t>(guides[pixel * 8u + channel]), 0x3fffffffu);
+                                ASSERT_GE(guides[pixel * 8u + 7u], 0.0f);
+                                ASSERT_LE(guides[pixel * 8u + 7u], 1.0f);
+                            }
                             if (metadata[pixel * 4u + 1u] >= -1.0f)
                                 continue;
                             ++mixedPixels;
-                            if (!(guides[pixel * 12u + 3u] > 0.0f))
+                            if (!(guides[pixel * 8u + 3u] > 0.0f))
                                 ++missingDepth;
                         }
                         EXPECT_GT(mixedPixels, 0u);

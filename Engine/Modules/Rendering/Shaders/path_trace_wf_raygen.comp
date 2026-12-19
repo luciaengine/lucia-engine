@@ -395,7 +395,7 @@ void main()
                             if (havePrev)
                             {
                                 uint prevIdx = uint(pPrevPx.y) * prevW + uint(pPrevPx.x);
-                                vec4 pg0 = ge_ptPrevGuide[prevIdx * 3u + 0u];
+                                vec4 pg0 = ge_ptPrevGuide[prevIdx].Surface;
                                 float pDepth = length(primaryHs.PrevHitPos - uPrevCameraPos.xyz);
                                 if (pg0.w > 0.0 && dot(primaryHs.Surf.N, pg0.xyz) > 0.90 && abs(pDepth - pg0.w) <= max(0.08 * pDepth, 0.08))
                                 {
@@ -607,9 +607,8 @@ void main()
     {
         bool isGlassPx = ((stateFlags & kWfStateIsGlass) != 0u);
         float packedHitMeta = isGlassPx ? -1.0 : 0.0;
-        ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
-        ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-        ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+        ge_ptGuide[pxIdx].Surface = vec4(gNormal, gDepth);
+        ge_ptGuide[pxIdx].Material = PtPackMaterial(gDiffAlbedo, gSpecAlbedo, packedHitMeta, gSpecRough);
         // Resolve carries the validated reservoir for deferred matte hits.
         // A nonpositive guide depth invalidates both lighting reservoirs.
         if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))

@@ -30,7 +30,7 @@ void WfConvertGlassHistory(vec3 factor, inout vec4 mean, inout vec4 moments)
 // Reject silhouettes, concave surfaces and inconsistent normal gradients.
 float WfConvexCurvature(uint pixel, uint stride, vec3 hit, vec3 normal, float depth)
 {
-    vec4 guide = ge_ptGuide[(pixel + stride) * 3u];
+    vec4 guide = ge_ptGuide[pixel + stride].Surface;
     if (guide.w <= 0.0 || abs(guide.w - depth) > 0.02 * depth || dot(guide.xyz, normal) < 0.99)
         return 0.0;
     vec3 chord = ge_wfState[WfIndex(pixel + stride, kWfPrevHitAndFlags)].xyz - hit;
@@ -104,9 +104,9 @@ void main()
     uint prevW = max(1u, uPrevDims.x);
     uint prevH = max(1u, uPrevDims.y);
 
-    vec4 cg0 = inBounds ? ge_ptGuide[pxIdx * 3u + 0u] : vec4(0.0, 0.0, 0.0, -1.0);
-    vec4 cg1 = inBounds ? ge_ptGuide[pxIdx * 3u + 1u] : vec4(0.0);
-    vec4 cg2 = inBounds ? ge_ptGuide[pxIdx * 3u + 2u] : vec4(1.0);
+    vec4 cg0 = inBounds ? ge_ptGuide[pxIdx].Surface : vec4(0.0, 0.0, 0.0, -1.0);
+    vec4 cg1 = inBounds ? PtMaterialLobe(ge_ptGuide[pxIdx].Material, 0u) : vec4(0.0);
+    vec4 cg2 = inBounds ? PtMaterialLobe(ge_ptGuide[pxIdx].Material, 1u) : vec4(1.0);
 
     vec3 gNormal = cg0.xyz;
     float gDepth = cg0.w;
@@ -283,7 +283,7 @@ void main()
                     }
                     if (prevIdx >= 0)
                     {
-                        vec4 pg0 = ge_ptPrevGuide[uint(prevIdx) * 3u + 0u];
+                        vec4 pg0 = ge_ptPrevGuide[uint(prevIdx)].Surface;
                         GE_PTGiReservoir prevGi = ge_ptPrevGiReservoirs[uint(prevIdx)];
                         float expD = length(gPrevHitPos - uPrevCameraPos.xyz);
                         if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
@@ -462,7 +462,7 @@ void main()
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
     bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
     if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx].Surface.w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
         PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
                                outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
@@ -482,13 +482,13 @@ void main()
             // changing beneath a smooth interface is not a silhouette.
             vec3 coverageTint = gSpecAlbedo;
             if (gIsGlass && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-                ge_ptPrevGuide[pxIdx * 3u + 1u].w <= kGlassMotionHit)
-                coverageTint = ge_ptPrevGuide[pxIdx * 3u + 2u].rgb;
+                ge_ptPrevGuide[pxIdx].Material.HitAndRoughness.x <= kGlassMotionHit)
+                coverageTint = PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb;
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
             {
-                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
+                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 0u).rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
-                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, ge_ptPrevGuide[pxIdx * 3u + 2u].rgb,
+                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb,
                                      outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
             }
             else if (traceThisPixel)
@@ -584,9 +584,9 @@ void main()
                         vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                         vec4 pmD = PtPreviousMoments(qIdx, 0u);
                         vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                        vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                        vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                        vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                        vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                        vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                         float normalDot = dot(gNormal, pg0.xyz);
                         float roughDelta = abs(gSpecRough - pg2.w);
                         bool valid = all(equal(q, bounded)) && pg0.w > 0.0 && normalDot > 0.88 &&
@@ -621,9 +621,9 @@ void main()
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
                                 vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
                                 vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                                vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                                vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                                vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                                vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                                vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                                 bool reject = pg0.w <= 0.0 ||
                                     dot(gNormal, pg0.xyz) <= 0.88 ||
                                     abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
@@ -734,9 +734,9 @@ void main()
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
                     vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                     vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                    vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                    vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                    vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                    vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                    vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                    vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                     if (pg0.w <= 0.0 ||
                         dot(gNormal, pg0.xyz) <= 0.90 ||
                         abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
@@ -790,8 +790,8 @@ void main()
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
                             vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                             vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                            vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                            vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                             bool reject = pg0.w <= 0.0 ||
                                 dot(gNormal, pg0.xyz) <= 0.88 ||
                                 abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
@@ -1105,7 +1105,7 @@ void main()
     // Motion reprojection reads adjacent guides, so leave those untouched.
     if (sameResStatic && cg0.w <= 0.0 && gDepth > 0.0)
     {
-        ge_ptGuide[pxIdx * 3u] = vec4(gNormal, gDepth);
+        ge_ptGuide[pxIdx].Surface = vec4(gNormal, gDepth);
         // Ray generation skipped the miss. A positive guide now makes both
         // slots readable, so invalidate the lighting left by an older frame.
         ge_ptReservoirs[pxIdx] = GE_PTReservoir(vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0), vec4(0.0));
@@ -1114,10 +1114,8 @@ void main()
     // A deferred matte hit already has its final guide from ray generation.
     if (hasPrimary || traceThisPixel)
     {
-        if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)))
-            ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-        if (any(notEqual(gSpecAlbedo, cg2.xyz)))
-            ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+        if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)) || any(notEqual(gSpecAlbedo, cg2.xyz)))
+            ge_ptGuide[pxIdx].Material = PtPackMaterial(gDiffAlbedo, gSpecAlbedo, packedHitMeta, gSpecRough);
     }
     // Use the original ray depth. A mixed silhouette can inherit a foreground depth.
     if (cg0.w > 0.0)

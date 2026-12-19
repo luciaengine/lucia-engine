@@ -5,6 +5,8 @@
 // from path_trace.comp, preserves sky/ocean/terrain background pixels verbatim from
 // uSourceHdr, and re-modulates dual-lobe albedos + pre-exposure into uOutputHdr.
 
+#include "Includes/path_trace_guide.glsl"
+
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #define GE_EXPOSURE_HISTORY_BINDING 5
@@ -24,7 +26,7 @@ layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer PtDenoiseIn   { vec4 ge_dnIn[]; };
-layout(std430, set = 0, binding = 2) readonly buffer PtGuide       { vec4 ge_dnGuide[]; };
+layout(std430, set = 0, binding = 2) readonly buffer PtGuide       { GE_PTGuide ge_dnGuide[]; };
 layout(std430, set = 0, binding = 3) writeonly buffer PtDenoiseOut { vec4 ge_dnOut[]; };
 
 layout(set = 0, binding = 4) uniform sampler2D uSourceHdr;
@@ -70,7 +72,7 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
 {
     ivec2 c = clamp(coord, ivec2(0), dims - ivec2(1));
     uint idx = uint(c.y * dims.x + c.x);
-    return ge_dnGuide[idx * 3u].w;
+    return ge_dnGuide[idx].Surface.w;
 }
 
 // Zero selects the general pipeline. IDs 1..3 select native motion scales.
@@ -163,8 +165,8 @@ float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint l
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
             int tap = DenoiseTap(dx, dy);
-            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u + 0u];
-            vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : ge_dnGuide[qIdx * 3u + 1u + lobe];
+            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
+            vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, lobe);
             if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qgAl.xyz) < 0.35)
             {
                 float lum = Luminance(tiled ? tileColor[uint(tap) + lobe * kTileSize].rgb : DenoiseInput(qIdx, lobe).rgb);
@@ -235,18 +237,18 @@ vec3 SuppressIsolatedFireflies(
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
             int tap = DenoiseTap(dx, dy);
-            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
+            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
             if (qg0.w <= 0.0 || dot(cN, qg0.xyz) <= 0.85)
                 continue;
             float depthTol = smoothSpec ? max(0.10 * cDepth, 0.06) : max(0.08 * cDepth, 0.05);
             if (abs(cDepth - qg0.w) > depthTol)
                 continue;
             // The neighboring background is not a sample of the transmitted light.
-            if (glassStartup > 0.0 && (tiled ? tileAlbedo[tap].w : ge_dnGuide[qIdx * 3u + 1u].w) >= 0.0)
+            if (glassStartup > 0.0 && (tiled ? tileAlbedo[tap].w : ge_dnGuide[qIdx].Material.HitAndRoughness.x) >= 0.0)
                 continue;
             if (!smoothSpec)
             {
-                vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : ge_dnGuide[qIdx * 3u + 1u + lobe];
+                vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, lobe);
                 if (length(cAlbedo - qgAl.xyz) >= 0.35)
                     continue;
             }
@@ -338,7 +340,7 @@ vec3 FilterMixedDiffuse(ivec2 p, ivec2 dims, vec3 center, float depth)
             uint j = uint(b.y * dims.x + b.x);
             if (DenoiseHistory(i, 0u).y >= 0.0 || DenoiseHistory(j, 0u).y >= 0.0)
                 break;
-            vec2 depths = vec2(ge_dnGuide[i * 3u].w, ge_dnGuide[j * 3u].w);
+            vec2 depths = vec2(ge_dnGuide[i].Surface.w, ge_dnGuide[j].Surface.w);
             if (any(greaterThan(abs(depths - depth), vec2(0.05 * depth))))
                 break;
             float w = float(3 - radius);
@@ -451,9 +453,9 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
                     int tap = DenoiseTap(dx, dy);
-                    vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
-                    vec4 qg2 = localTap ? tileAlbedo[uint(tap) + kTileSize] : ge_dnGuide[qIdx * 3u + 2u];
-                    float qHit = localTap ? tileAlbedo[tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
+                    vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
+                    vec4 qg2 = localTap ? tileAlbedo[uint(tap) + kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 1u);
+                    float qHit = localTap ? tileAlbedo[tap].w : ge_dnGuide[qIdx].Material.HitAndRoughness.x;
                     // At a reflected silhouette, rejecting every sky/geometry pair
                     // leaves a binary estimate of pixel coverage. Count only the
                     // inner ring on the same smooth primary surface, in radiance
@@ -545,8 +547,8 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                     if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
-                    vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
-                    vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
+                    vec4 qg0 = ge_dnGuide[qIdx].Surface;
+                    vec4 qg2 = PtMaterialLobe(ge_dnGuide[qIdx].Material, 1u);
                     if (qg0.w <= 0.0 || qg2.w < 0.10)
                         continue;
                     float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
@@ -578,7 +580,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
 
     // Keep each wavelet scale during motion with a smaller spatial footprint.
     bool mature = DenoiseFlags().x != 0u && histLen >= 80.0 && history.y == 0.0 &&
-                  ge_dnGuide[pxIdx * 3u + 2u].w >= 0.8;
+                  ge_dnGuide[pxIdx].Material.HitAndRoughness.y >= 0.8;
     // Remove low-frequency blotches without widening the glossy lobe.
     bool wideDiffuse = uDims.w != 0u && !isSpecular;
     int radius = wideDiffuse ? 2 : (moving || mature) ? 1 : 2;
@@ -595,8 +597,8 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
 
             uint qIdx = uint(q.y * dims.x + q.x);
             int tap = DenoiseTap(dx, dy);
-            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
-            vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : ge_dnGuide[qIdx * 3u + 1u + lobe];
+            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
+            vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, lobe);
             float qDepth = qg0.w;
             if (qDepth <= 0.0)
                 continue;
@@ -680,7 +682,7 @@ void main()
 
         ivec2 centerT = clamp(ivec2(round(tCoord)), ivec2(0), traceDims - ivec2(1));
         uint cIdx = uint(centerT.y * traceDims.x + centerT.x);
-        vec4 cg0 = ge_dnGuide[cIdx * 3u + 0u];
+        vec4 cg0 = ge_dnGuide[cIdx].Surface;
         float cDepth = cg0.w;
         vec3 cN = cg0.xyz;
 
@@ -699,14 +701,14 @@ void main()
         {
             ivec2 q = clamp(baseT + offs[i], ivec2(0), traceDims - ivec2(1));
             uint qIdx = uint(q.y * traceDims.x + q.x);
-            vec4 qg0 = ge_dnGuide[qIdx * 3u + 0u];
+            vec4 qg0 = ge_dnGuide[qIdx].Surface;
             if (qg0.w <= 0.0)
                 continue;
             float wN = pow(max(0.0, dot(cN, qg0.xyz)), 8.0);
             float wZ = exp(-abs(cDepth - qg0.w) / max(0.05 * cDepth, 0.05));
             float w = max(1e-4, bW[i] * wN * wZ);
-            vec4 qg1 = ge_dnGuide[qIdx * 3u + 1u];
-            vec4 qg2 = ge_dnGuide[qIdx * 3u + 2u];
+            vec4 qg1 = PtMaterialLobe(ge_dnGuide[qIdx].Material, 0u);
+            vec4 qg2 = PtMaterialLobe(ge_dnGuide[qIdx].Material, 1u);
             sumDiff += DenoiseInput(qIdx, 0u).rgb * qg1.xyz * w;
             sumSpec += DenoiseInput(qIdx, 1u).rgb * qg2.xyz * w;
             sumSky += max(0.0, -DenoiseHistory(qIdx, 0u).y - 1.0) * w;
@@ -715,8 +717,8 @@ void main()
 
         if (sumW <= 1e-5)
         {
-            vec4 cg1 = ge_dnGuide[cIdx * 3u + 1u];
-            vec4 cg2 = ge_dnGuide[cIdx * 3u + 2u];
+            vec4 cg1 = PtMaterialLobe(ge_dnGuide[cIdx].Material, 0u);
+            vec4 cg2 = PtMaterialLobe(ge_dnGuide[cIdx].Material, 1u);
             sumDiff = DenoiseInput(cIdx, 0u).rgb * cg1.xyz;
             sumSpec = DenoiseInput(cIdx, 1u).rgb * cg2.xyz;
             sumW = 1.0;
@@ -727,8 +729,8 @@ void main()
         if (sky > 0.0)
             hdr += sky * texelFetch(uSourceHdr, pOut, 0).rgb;
         imageStore(uOutputHdr, pOut, vec4(hdr, 1.0));
-        vec4 cCg1 = ge_dnGuide[cIdx * 3u + 1u];
-        vec4 cCg2 = ge_dnGuide[cIdx * 3u + 2u];
+        vec4 cCg1 = PtMaterialLobe(ge_dnGuide[cIdx].Material, 0u);
+        vec4 cCg2 = PtMaterialLobe(ge_dnGuide[cIdx].Material, 1u);
         bool isGlassC = (cCg1.w < -0.5);
         float gradMaxC = max(DenoiseHistory(cIdx, 0u).y, DenoiseHistory(cIdx, 1u).y);
         float reactiveC = ComputeReactiveMaskValue(isGlassC, cCg2.w, gradMaxC);
@@ -761,9 +763,9 @@ void main()
             ivec2 offset = ivec2(i % pitch, i / pitch) - int(radius);
             ivec2 q = clamp(origin + offset * ivec2(stride), ivec2(0), dims - 1);
             uint idx = uint(q.y * dims.x + q.x);
-            tileDepth[i] = ge_dnGuide[idx * 3u];
-            tileAlbedo[i] = ge_dnGuide[idx * 3u + 1u];
-            tileAlbedo[i + kTileSize] = ge_dnGuide[idx * 3u + 2u];
+            tileDepth[i] = ge_dnGuide[idx].Surface;
+            tileAlbedo[i] = PtMaterialLobe(ge_dnGuide[idx].Material, 0u);
+            tileAlbedo[i + kTileSize] = PtMaterialLobe(ge_dnGuide[idx].Material, 1u);
             tileColor[i] = DenoiseInput(idx, 0u);
             tileColor[i + kTileSize] = DenoiseInput(idx, 1u);
         }
@@ -774,7 +776,7 @@ void main()
 
     uint pxIdx = uint(p.y * dims.x + p.x);
     uint center = uint(DenoiseTap(0, 0));
-    vec4 cg0 = tiled ? tileDepth[center] : ge_dnGuide[pxIdx * 3u];
+    vec4 cg0 = tiled ? tileDepth[center] : ge_dnGuide[pxIdx].Surface;
     if (DenoiseFlags().y != 0u && cg0.w <= 0.0)
     {
         vec2 bgUv = (vec2(p) + vec2(0.5)) / vec2(dims);
@@ -789,8 +791,8 @@ void main()
         ge_dnOut[VariancePlaneIndex(pxIdx)] = vec4(0.0);
         return;
     }
-    vec4 cg1 = tiled ? tileAlbedo[center] : ge_dnGuide[pxIdx * 3u + 1u];
-    vec4 cg2 = tiled ? tileAlbedo[center + kTileSize] : ge_dnGuide[pxIdx * 3u + 2u];
+    vec4 cg1 = tiled ? tileAlbedo[center] : PtMaterialLobe(ge_dnGuide[pxIdx].Material, 0u);
+    vec4 cg2 = tiled ? tileAlbedo[center + kTileSize] : PtMaterialLobe(ge_dnGuide[pxIdx].Material, 1u);
     vec3 cN = cg0.xyz;
     float cDepth = cg0.w;
     vec3 cDiffAlbedo = cg1.xyz;
@@ -863,7 +865,7 @@ void main()
             for (int i = 0; i < 4; ++i)
             {
                 ivec2 q = clamp(p + offset[i], ivec2(0), dims - 1);
-                if (ge_dnGuide[3u * uint(q.y * dims.x + q.x)].w <= 0.0)
+                if (ge_dnGuide[uint(q.y * dims.x + q.x)].Surface.w <= 0.0)
                 {
                     skyUv = (vec2(q) + 0.5) / vec2(dims);
                     break;

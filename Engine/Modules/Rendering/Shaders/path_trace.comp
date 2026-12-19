@@ -311,7 +311,7 @@ void main()
                                 int prevIdx = -1;
                                 if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                                 {
-                                    prevIdx = ge_ptPrevGuide[pxIdx * 3u].w > 0.0 ? int(pxIdx) : -1;
+                                    prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1;
                                 }
                                 else
                                 {
@@ -321,8 +321,8 @@ void main()
                                     {
                                         ivec2 rp = clamp(ivec2(pUv * vec2(prevW, prevH)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                                         uint rIdx = uint(rp.y) * prevW + uint(rp.x);
-                                        vec4 pg0 = ge_ptPrevGuide[rIdx * 3u + 0u];
-                                        vec4 pg1 = ge_ptPrevGuide[rIdx * 3u + 1u];
+                                        vec4 pg0 = ge_ptPrevGuide[rIdx].Surface;
+                                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[rIdx].Material, 0u);
                                         float expD = length(primaryHs.PrevHitPos - uPrevCameraPos.xyz);
                                         float dTol = max(0.08 * expD, 0.08);
                                         if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
@@ -677,7 +677,7 @@ void main()
                         int prevIdx = -1;
                         if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                         {
-                            prevIdx = ge_ptPrevGuide[pxIdx * 3u].w > 0.0 ? int(pxIdx) : -1;
+                            prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1;
                         }
                         else
                         {
@@ -687,8 +687,8 @@ void main()
                             {
                                 ivec2 rp = clamp(ivec2(pUv * vec2(prevW, prevH)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                                 uint rIdx = uint(rp.y) * prevW + uint(rp.x);
-                                vec4 pg0 = ge_ptPrevGuide[rIdx * 3u + 0u];
-                                vec4 pg1 = ge_ptPrevGuide[rIdx * 3u + 1u];
+                                vec4 pg0 = ge_ptPrevGuide[rIdx].Surface;
+                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[rIdx].Material, 0u);
                                 float expD = length(gPrevHitPos - uPrevCameraPos.xyz);
                                 float dTol = max(0.08 * expD, 0.08);
                                 if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
@@ -887,7 +887,7 @@ void main()
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
     bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
     if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx].Surface.w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
         PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
                                outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
@@ -904,9 +904,9 @@ void main()
 
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
             {
-                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
+                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 0u).rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
-                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, ge_ptPrevGuide[pxIdx * 3u + 2u].rgb,
+                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb,
                                      outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
             }
             else if (traceThisPixel)
@@ -982,9 +982,9 @@ void main()
                         if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                             continue;
                         uint qIdx = uint(q.y) * prevW + uint(q.x);
-                        vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                        vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                        vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                        vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                        vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                         if (pg0.w <= 0.0 ||
                             dot(gNormal, pg0.xyz) <= 0.88 ||
                             abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
@@ -1015,9 +1015,9 @@ void main()
                                 if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                     continue;
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
-                                vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                                vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                                vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                                vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                                vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                                 if (pg0.w <= 0.0 ||
                                     dot(gNormal, pg0.xyz) <= 0.88 ||
                                     abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
@@ -1091,9 +1091,9 @@ void main()
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                         continue;
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
-                    vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                    vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                    vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                    vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                    vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                    vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                     if (pg0.w <= 0.0 ||
                         dot(gNormal, pg0.xyz) <= 0.90 ||
                         abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
@@ -1126,8 +1126,8 @@ void main()
                             if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                 continue;
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
-                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                            vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                            vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                             if (pg0.w <= 0.0 ||
                                 dot(gNormal, pg0.xyz) <= 0.88 ||
                                 abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
@@ -1327,9 +1327,8 @@ void main()
                    vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad));
 
     float packedHitMeta = gIsGlass ? -1.0 : max(0.0, gBounce1Dist);
-    ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
-    ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-    ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+    ge_ptGuide[pxIdx].Surface = vec4(gNormal, gDepth);
+    ge_ptGuide[pxIdx].Material = PtPackMaterial(gDiffAlbedo, gSpecAlbedo, packedHitMeta, gSpecRough);
     ge_ptReservoirs[pxIdx] = outReservoir;
     ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 
