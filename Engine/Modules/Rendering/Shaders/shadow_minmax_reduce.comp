@@ -76,13 +76,34 @@ void main()
     if (pc.mode == 0)
     {
         const ivec3 srcSize = textureSize(uSrcDepth, 0);
-        for (int y = 0; y < 4; ++y)
-        for (int x = 0; x < 4; ++x)
+#ifndef GE_COMPAT_PROFILE
+        // At the center of each 2x2 quad, gather returns all four raw depths.
+        // Include cleared texels in both extrema, just like the clamped path.
+        if (all(equal(srcSize.xy, pc.dstSize * 4)))
         {
-            const ivec2 c = clamp(dst * 4 + ivec2(x, y), ivec2(0), srcSize.xy - ivec2(1));
-            const float d = texelFetch(uSrcDepth, ivec3(c, layer), 0).r;
-            lo = min(lo, d);
-            hi = max(hi, d);
+            vec2 stepUV = 1.0 / vec2(srcSize.xy);
+            vec2 a = vec2(dst * 4 + 1) * stepUV;
+            vec2 b = vec2(dst * 4 + 3) * stepUV;
+            vec4 d00 = textureGather(uSrcDepth, vec3(a, layer));
+            vec4 d10 = textureGather(uSrcDepth, vec3(b.x, a.y, layer));
+            vec4 d01 = textureGather(uSrcDepth, vec3(a.x, b.y, layer));
+            vec4 d11 = textureGather(uSrcDepth, vec3(b, layer));
+            vec4 low = min(min(d00, d10), min(d01, d11));
+            vec4 high = max(max(d00, d10), max(d01, d11));
+            lo = min(min(low.x, low.y), min(low.z, low.w));
+            hi = max(max(high.x, high.y), max(high.z, high.w));
+        }
+        else
+#endif
+        {
+            for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < 4; ++x)
+            {
+                const ivec2 c = clamp(dst * 4 + ivec2(x, y), ivec2(0), srcSize.xy - ivec2(1));
+                const float d = texelFetch(uSrcDepth, ivec3(c, layer), 0).r;
+                lo = min(lo, d);
+                hi = max(hi, d);
+            }
         }
     }
     else
