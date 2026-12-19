@@ -65,10 +65,16 @@ class AuthoringHistory
         auto state = nlohmann::json::from_cbor(bytes);
         const auto current = Tailoring::Read(target->Document.Model);
         const auto restored = Tailoring::Read(state[0]);
+        auto geometry = [](const nlohmann::json& model) -> const nlohmann::json& {
+            static const nlohmann::json empty;
+            const auto& extras = model.at("asset").at("extras");
+            return extras.contains("garmentGeometry") ? extras["garmentGeometry"] : empty;
+        };
         const bool changedMesh = target->Settings.Skirt != state[5].get<bool>() ||
             (state[0].contains("asset") && state[0]["asset"].contains("extras") &&
              state[0]["asset"]["extras"].contains("humanoid") &&
-             (current.Cuts != restored.Cuts || current.Join != restored.Join));
+             (current.Cuts != restored.Cuts || current.Join != restored.Join || current.Pieces != restored.Pieces ||
+              geometry(target->Document.Model) != geometry(state[0])));
         target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
                             state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};
         target->Document.Model = std::move(state[0]);
@@ -489,11 +495,11 @@ public:
                 }
             output.Surface(m_Model->GetMesh(2 + eye), 2 + eye, shape, &image, EyeCenters[eye]);
         }
+        output.Hair(Brows, shape, true);
+        output.Hair(Scalp, shape, false);
         if (sample && (Playback.Selected >= Playback.Clips.size() ||
                        !output.Animate(Playback.Clips[Playback.Selected],player,sample,shape)))
             return {};
-        output.Hair(Brows, shape, true);
-        output.Hair(Scalp, shape, false);
         return output.Finish();
     }
 

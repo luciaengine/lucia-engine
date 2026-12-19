@@ -29,6 +29,16 @@ struct Tailoring
     using Outline = std::vector<std::array<float,2>>;
     std::array<std::array<Outline,2>,5> Cuts{};
 
+    struct Piece
+    {
+        int Side = 0;
+        bool Opening = false;
+        Outline Corners;
+        bool operator==(const Piece&) const = default;
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(Piece, Side, Opening, Corners)
+    };
+    std::array<std::vector<Piece>,5> Pieces{};
+
     using EdgePair = std::array<int,2>;
     std::array<std::vector<EdgePair>,5> Join{};
 
@@ -71,7 +81,11 @@ struct Tailoring
 
     bool ValidCut(int id, int side) const
     {
-        const auto& cut = Cuts[id][side];
+        return ValidOutline(Cuts[id][side]);
+    }
+
+    static bool ValidOutline(const Outline& cut)
+    {
         if (cut.size() < 3 || cut.size() > 48)
             return false;
         auto at = [&](size_t i) {
@@ -92,6 +106,46 @@ struct Tailoring
         }
         return std::abs(area) > .001f;
     }
+    bool ValidPieces(int id) const
+    {
+        using namespace Mathematics;
+        auto vertices = [](const Outline& cut) {
+            std::vector<Vector2> points;
+            for (auto v : cut)
+                points.emplace_back(v[0],v[1]);
+            return points;
+        };
+        auto intersects = [](const auto& a, const auto& b) {
+            for (size_t i = 0; i < a.size(); ++i)
+                for (size_t j = 0; j < b.size(); ++j)
+                    if (SegmentsIntersect(a[i],a[(i+1)%a.size()],b[j],b[(j+1)%b.size()]))
+                        return true;
+            return false;
+        };
+        // Include repeated bridge vertices in the subdivision budget.
+        size_t count = 0;
+        for (const auto& cut : Cuts[id])
+            count += cut.empty() ? 4 : cut.size();
+        std::array<std::vector<std::vector<Vector2>>,2> holes;
+        for (const auto& piece : Pieces[id])
+        {
+            count += piece.Corners.size()+2;
+            if (count > 320 || piece.Side < 0 || piece.Side > 1 || !ValidOutline(piece.Corners))
+                return false;
+            if (!piece.Opening)
+                continue;
+            const auto hole = vertices(piece.Corners);
+            const auto outer = vertices(Cuts[id][piece.Side]);
+            if (outer.empty() || !PointInPolygon(hole.front(),outer) || intersects(outer,hole))
+                return false;
+            for (const auto& other : holes[piece.Side])
+                if (intersects(hole,other) || PointInPolygon(hole.front(),other) || PointInPolygon(other.front(),hole))
+                    return false;
+            holes[piece.Side].push_back(hole);
+        }
+        return true;
+    }
+
     struct Fabric
     {
         const char* Name;
@@ -118,6 +172,8 @@ struct Tailoring
         data = *this;
         if (Cuts != decltype(Cuts){})
             data["cuts"] = Cuts;
+        if (Pieces != decltype(Pieces){})
+            data["pieces"] = Pieces;
         if (Join != decltype(Join){})
             data["join"] = Join;
         if (!Stitches.empty())
@@ -153,6 +209,13 @@ struct Tailoring
                     for (int side = 0; side < 2; ++side)
                         if (!result.Cuts[id][side].empty() && !result.ValidCut(id,side))
                             return {};
+            }
+            if (data.contains("pieces"))
+            {
+                data.at("pieces").get_to(result.Pieces);
+                for (int id = 0; id < 5; ++id)
+                    if (!result.ValidPieces(id))
+                        return {};
             }
             if (data.contains("join"))
             {

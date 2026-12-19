@@ -123,6 +123,23 @@ public:
                     continue;
                 // Solve the signed volume at impact, interpolating all three
                 // corners independently so a rotating triangle can catch a fold.
+                if (t.OldA == t.A && t.OldB == t.B && t.OldC == t.C)
+                {
+                    const float a = glm::dot(start-t.A,t.Normal);
+                    const float time = a/(a-b);
+                    if (time >= earliest)
+                        continue;
+                    const auto hit = glm::mix(start,end,time);
+                    using Mathematics::Vector3;
+                    const auto nearest = Mathematics::ClosestPointOnTriangle(Vector3(hit),
+                        Vector3(t.A),Vector3(t.B),Vector3(t.C));
+                    if (glm::distance(hit,static_cast<glm::vec3>(nearest)) < .0001f)
+                    {
+                        earliest = time;
+                        result = end+(gap-b)*t.Normal;
+                    }
+                    continue;
+                }
                 const bool reversed = glm::dot(glm::cross(t.B-t.A,t.C-t.A),t.Normal) < 0;
                 float lo = 0, hi = 1;
                 for (int iteration = 0; iteration < 16; ++iteration)
@@ -150,10 +167,22 @@ public:
                 result = end + (gap-b)*t.Normal;
             }
         }
-        return Resolve(id,result,gap);
+        return LocalContact(id,result,gap);
     }
 
     glm::vec3 Resolve(int id, glm::vec3 point, float gap) const
+    {
+        // At first settle there is no previous vertex. Cast inward along
+        // the panel radius to find an enclosing layer beyond the local grid.
+        const glm::vec3 radius(point.x,0,point.z);
+        const float r = glm::length(radius);
+        if (m_Triangles.empty() || r < .04f || r > .34f)
+            return LocalContact(id,point,gap);
+        return Sweep(id,point+radius*(.15f/r),point,gap);
+    }
+
+private:
+    glm::vec3 LocalContact(int id, glm::vec3 point, float gap) const
     {
         using Mathematics::Vector3;
         const auto it = m_Cells.find(Key(Cell(point)));

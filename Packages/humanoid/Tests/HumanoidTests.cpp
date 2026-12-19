@@ -1232,6 +1232,8 @@ TEST(Humanoid, FacialClipDrivesImportedRuntimeMorphWeights)
     ModelAsset asset(GUID::Generate(),"Expression.glb");
     ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}));
     ASSERT_EQ(asset.GetEmbeddedClipGuids().size(),1u);
+    EXPECT_NE(asset.GetSkeletonId(),0u);
+    EXPECT_TRUE(asset.GetMesh(0).IsSkinned());
     auto& store = Engine::Renderer::ClipStore::Instance();
     const auto animation = store.Get(store.GetIndexIfPresent(asset.GetEmbeddedClipGuids()[0]));
     ASSERT_TRUE(animation);
@@ -1333,5 +1335,95 @@ TEST(Humanoid, FoldContactIgnoresSewnNeighborsButSeparatesRemoteFabric)
     fold.Resolve(p,p,.005f);
     EXPECT_EQ(fold.Resolve(p,p,.005f),p);
     EXPECT_NEAR(glm::distance(fold.Resolve(-p,p,.005f),p),.005f,.0001f);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, CustomPanelsSupportOpeningsAndSeparatePieces)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    Tailoring fit;
+    fit.Cuts[4][0] = {{0,0},{1,0},{1,1},{0,1}};
+    fit.Pieces[4].push_back({0,true,{{.3f,.3f},{.3f,.7f},{.7f,.7f},{.7f,.3f}}});
+    fit.Pieces[4].push_back({1,false,{{.2f,.4f},{.4f,.4f},{.3f,.75f}}});
+    ASSERT_TRUE(fit.ValidPieces(4));
+    fit.Store(doc.Model);
+    RebuildPanels(doc,settings);
+    auto baked = BakeStarter(doc,settings);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(baked.Encode(),error)) << error;
+    ASSERT_TRUE(ReadStarterSettings(loaded,settings));
+    EXPECT_EQ(Tailoring::Read(loaded.Model).Pieces,fit.Pieces);
+    fit.Pieces[4].push_back({0,true,{{.4f,.4f},{.4f,.9f},{.5f,.5f}}});
+    EXPECT_FALSE(fit.ValidPieces(4));
+    fit.Pieces[4].back().Side = 9;
+    EXPECT_FALSE(fit.ValidPieces(4));
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ImportedGarmentPreservesDisconnectedGeometryAndRig)
+{
+    SceneHead source;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[0].Position[1] = 100;
+    mesh.Vertices[1].Position[0] = 15;
+    mesh.Vertices[1].Position[1] = 100;
+    mesh.Vertices[2].Position[1] = 120;
+    mesh.Indices = {0,1,2};
+    source.Surface(mesh,0,{},nullptr);
+    mesh.Vertices[1].Position[0] = -15;
+    source.Surface(mesh,1,{},nullptr);
+    auto doc = MakeStarterRig();
+    const auto rest = doc.Binary;
+    Editor::UndoRedoService undo;
+    AuthoringHistory history;
+    StarterSettings editSettings;
+    history.Attach(doc,editSettings,{});
+    history.Begin(&undo,"Import garment");
+    ASSERT_TRUE(ImportGarment(doc,{},1,source.Finish().Encode()));
+    history.Commit();
+    const auto custom = doc.Binary;
+    undo.Undo();
+    EXPECT_TRUE(doc.Binary == rest);
+    undo.Redo();
+    EXPECT_TRUE(doc.Binary == custom);
+    auto output = BakeStarter(doc,{}).Encode();
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(output,error)) << error;
+    auto& model = loaded.Model;
+    for (const auto& m : model["meshes"])
+        if (m.at("name") == "Jacket")
+        {
+            const auto& attrs = m.at("primitives")[0].at("attributes");
+            ASSERT_TRUE(attrs.contains("JOINTS_0"));
+            EXPECT_EQ(model["accessors"].at(attrs.at("POSITION").get<size_t>())["count"],6);
+        }
+    StarterSettings settings;
+    ASSERT_TRUE(ReadStarterSettings(loaded,settings));
+    const auto fitted = loaded.Binary;
+    EXPECT_FALSE(ImportGarment(loaded,settings,1,"bad"));
+    EXPECT_TRUE(loaded.Binary == fitted);
+    ASSERT_TRUE(ImportGarment(loaded,settings,1,{}));
+    EXPECT_TRUE(loaded.Binary == rest);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, SettlingRecoversADeepInitialOverlapWithoutMovingAnExteriorPoint)
+{
+    LayerContact layers;
+    layers.Add(0,{-.15f,0,.2f},{.15f,0,.2f},{0,.3f,.2f});
+    EXPECT_NEAR(layers.Resolve(1,{0,.1f,.12f},.004f).z,.204f,.0001f);
+    EXPECT_NEAR(layers.Resolve(1,{0,.1f,.27f},.004f).z,.27f,.0001f);
+    EXPECT_NEAR(layers.Resolve(0,{0,.1f,.12f},.004f).z,.12f,.0001f);
 }
 }

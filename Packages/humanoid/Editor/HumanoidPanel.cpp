@@ -1112,12 +1112,27 @@ void HumanoidPanel::AddPattern(UIElement& fields)
     auto& cut = ToolRow(section);
     auto apply = [this,id](const Tailoring::Outline& points) {
         auto draft = Tailoring::Read(m_Document.Model);
-        draft.Join[id].clear();
-        draft.Cuts[id][m_PanelSide] = points;
-        if (!points.empty() && !draft.ValidCut(id,m_PanelSide))
+        if (!points.empty() && !Tailoring::ValidOutline(points))
             return Status("Use at least three corners without crossing edges.");
-        if (draft.Linked[id])
-            draft.Cuts[id][1-m_PanelSide] = points;
+        if (m_CutLayer == id && m_DraftMode != DraftMode::Outline)
+        {
+            if (points.empty())
+                return Status("Draw a closed outline first.");
+            draft.Pieces[id].push_back({m_PanelSide,m_DraftMode == DraftMode::Opening,points});
+        }
+        else
+        {
+            draft.Join[id].clear();
+            draft.Cuts[id][m_PanelSide] = points;
+            if (draft.Linked[id])
+                draft.Cuts[id][1-m_PanelSide] = points;
+            if (points.empty())
+                std::erase_if(draft.Pieces[id],[&](const auto& piece) {
+                    return draft.Linked[id] || piece.Side == m_PanelSide;
+                });
+        }
+        if (!draft.ValidPieces(id))
+            return Status("Keep openings separate and inside the panel. Simplify dense outlines.");
         m_History.Begin(m_Undo,"Cut garment");
         draft.Store(m_Document.Model);
         RebuildPanels(m_Document,m_Settings);
@@ -1140,10 +1155,11 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         auto* pad = canvas.get();
         pad->SetId("CutPad");
         pad->AddClass("humanoid-draft");
-        for (int i = 0; i < 48*10; ++i)
+        const bool overlay = m_DraftMode != DraftMode::Outline;
+        for (int i = 0; i < (overlay ? 96 : 48)*10; ++i)
         {
             auto dot = std::make_unique<UIElement>();
-            dot->AddClass(i%10 ? "humanoid-draft-line" : "humanoid-draft-edge");
+            dot->AddClass(i%10 || i >= 480 ? "humanoid-draft-line" : "humanoid-draft-edge");
             pad->AddChild(std::move(dot));
         }
         pad->RegisterEventHandler(kEventMouseDown,[this,pad](UIEvent& e) {
@@ -1160,6 +1176,7 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         return;
     }
     ToolButton(cut,"humanoid-option","Draw cut",[this,id] {
+        m_DraftMode = DraftMode::Outline;
         m_CutLayer = id;
         m_CutPoints.clear();
         Refresh();
@@ -1167,11 +1184,42 @@ void HumanoidPanel::AddPattern(UIElement& fields)
     if (!fit.Cuts[id][m_PanelSide].empty())
     {
         ToolButton(cut,"humanoid-option","Edit cut",[this,id] {
+            m_DraftMode = DraftMode::Outline;
             m_CutLayer = id;
             m_CutPoints = Tailoring::Read(m_Document.Model).Cuts[id][m_PanelSide];
             Refresh();
         });
         ToolButton(cut,"humanoid-option","Reset cut",[apply] { apply({}); });
+    }
+    if (!fit.Cuts[id][m_PanelSide].empty())
+    {
+        auto& shapes = ToolRow(section);
+        for (auto mode : {DraftMode::Piece,DraftMode::Opening})
+            ToolButton(shapes,"humanoid-option",mode == DraftMode::Piece ? "Add piece" : "Cut opening",[this,id,mode] {
+                m_DraftMode = mode;
+                m_CutLayer = id;
+                m_CutPoints.clear();
+                Refresh();
+            });
+        for (size_t i = 0; i < fit.Pieces[id].size(); ++i)
+        {
+            const auto& piece = fit.Pieces[id][i];
+            if (piece.Side != m_PanelSide)
+                continue;
+            const auto label = std::format("Remove {} {}",piece.Opening ? "opening" : "piece",i+1);
+            InspectorUI::AddActionButton(&section,"humanoid-template",label,[this,id,i] {
+                auto draft = Tailoring::Read(m_Document.Model);
+                if (i >= draft.Pieces[id].size())
+                    return;
+                draft.Pieces[id].erase(draft.Pieces[id].begin()+i);
+                m_History.Begin(m_Undo,"Remove pattern detail");
+                draft.Store(m_Document.Model);
+                RebuildPanels(m_Document,m_Settings);
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            });
+        }
     }
     auto area = std::make_unique<UIElement>();
     auto* pad = area.get();
@@ -1340,18 +1388,21 @@ void HumanoidPanel::UpdatePattern()
     if (auto* canvas = FindById<UIElement>("CutPad"_sid).Get())
     {
         const auto size = glm::vec2(canvas->GetLayoutWidth(),canvas->GetLayoutHeight())-10.f;
+        const auto pattern = Tailoring::Read(m_Document.Model);
+        const auto& outline = pattern.Cuts[m_View.Fabric.Selected][m_PanelSide];
         size_t index = 0;
         for (const auto& dot : canvas->GetChildren())
         {
-            const auto corner = index/10;
+            const auto& points = index < 480 ? m_CutPoints : outline;
+            const auto corner = (index%480)/10;
             const float t = float(index++%10)*.1f;
-            if (corner >= m_CutPoints.size())
+            if (corner >= points.size())
             {
                 UI::Layout::SetAbsolutePosition(*dot,{0,0,0,0});
                 continue;
             }
-            const auto& a = m_CutPoints[corner];
-            const auto& b = m_CutPoints[(corner+1)%m_CutPoints.size()];
+            const auto& a = points[corner];
+            const auto& b = points[(corner+1)%points.size()];
             const float d = t == 0 ? 8.f : 4.f;
             const auto p = 5.f + size*glm::mix(glm::vec2(a[0],a[1]),glm::vec2(b[0],b[1]),t)-.5f*d;
             UI::Layout::SetAbsolutePosition(*dot,{p.x,p.y,d,d});
@@ -1505,6 +1556,9 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         if (m_OutfitTab == i)
             button->AddClass("segmented-button-selected");
     }
+    const auto& extras = m_Document.Model["asset"]["extras"];
+    const bool imported = extras.contains("garmentGeometry") &&
+                          extras["garmentGeometry"].contains(FabricInspection::Names[fabric.Selected]);
     if (m_OutfitTab == 3)
     {
         auto& library = Section(fields, "Garment library", "humanoid-symbol-clothing");
@@ -1519,6 +1573,32 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
                 Refresh();
             })->SetId("ChangeSkirt");
         const auto id = fabric.Selected;
+        auto& geometry = ToolRow(library);
+        ToolButton(geometry,"humanoid-option","Import garment GLB…",[this,id] {
+            const auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(),"Garment","*.glb");
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path,bytes) || bytes.empty())
+                return Status("Could not read the garment.");
+            m_History.Begin(m_Undo,"Import garment mesh");
+            const bool ok = ImportGarment(m_Document,m_Settings,id,bytes);
+            m_History.Commit();
+            if (!ok)
+                return Status("Choose a triangulated garment in meters with baked transforms.");
+            m_View.Fabric.Visible[id] = true;
+            m_View.Load(m_Document);
+            Refresh();
+        });
+        if (imported)
+            ToolButton(geometry,"humanoid-option","Restore draft",[this,id] {
+                m_History.Begin(m_Undo,"Restore garment draft");
+                ImportGarment(m_Document,m_Settings,id,{});
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            });
+        Caption(library,"Import a garment fitted to the starter T-pose in meters. The layer supplies dye and fabric.");
         const auto folder = FaceFolder(false).parent_path() / "Garments";
         auto& actions = ToolRow(library);
         ToolButton(actions, "humanoid-option", "Save design…", [this,id,folder] {
@@ -1555,6 +1635,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             auto current = Tailoring::Read(m_Document.Model);
             current.Panels[id] = saved.Panels[id];
             current.Cuts[id] = saved.Cuts[id];
+            current.Pieces[id] = saved.Pieces[id];
             current.Join[id] = saved.Join[id];
             current.Material[id] = saved.Material[id];
             current.Linked[id] = saved.Linked[id];
@@ -1574,7 +1655,12 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             m_History.Commit();
             Refresh();
         });
-        Caption(library, "A design stores the selected garment’s panel dimensions, fabric and dye.");
+        Caption(library, "Designs store patterns, fabric and dye. Save a project to keep imported geometry.");
+        return;
+    }
+    if (m_OutfitTab == 1 && imported)
+    {
+        Caption(fields,"An imported mesh is active. Choose Library → Restore draft to edit its underlying pattern.");
         return;
     }
     if (m_OutfitTab == 1)

@@ -29,6 +29,8 @@ class SceneHead : private GlbBuilder
         std::vector<uint32_t> Indices;
     };
     std::array<FacialPart,4> m_Parts;
+    size_t m_BrowMesh = 0, m_BrowNode = 0;
+    std::vector<uint32_t> m_BrowRoots;
     size_t m_FirstMesh = 0;
     int m_Skin = -1;
     uint16_t m_Head = 0, m_Neck = 0;
@@ -243,6 +245,25 @@ public:
     {
         if (!player || !sample || clip.Tracks.empty() || clip.Tracks.front().empty())
             return false;
+        if (m_Skin < 0)
+        {
+            // A standalone expression uses an identity skin. The animation
+            // system can now bind every submesh to the same runtime skeleton.
+            m_Skin = 0;
+            const int bind = Buffer(std::vector<glm::mat4>{glm::mat4(1)},"MAT4",5126);
+            m_Model["skins"][0] = {{"joints",{0}},{"skeleton",0},{"inverseBindMatrices",bind}};
+            for (auto& node : m_Model["nodes"])
+            {
+                if (!node.contains("mesh"))
+                    continue;
+                node["skin"] = 0;
+                auto& mesh = m_Model["meshes"][node["mesh"].get<size_t>()];
+                auto& attrs = mesh["primitives"][0]["attributes"];
+                const auto n = m_Model["accessors"][attrs["POSITION"].get<size_t>()]["count"].get<size_t>();
+                attrs["JOINTS_0"] = Buffer(std::vector<std::array<uint8_t,4>>(n),"VEC4",5121);
+                attrs["WEIGHTS_0"] = Buffer(std::vector<glm::vec4>(n,glm::vec4(1,0,0,0)),"VEC4",5126);
+            }
+        }
         const auto frames = clip.KeyFrames(Components::MorphTargetWeights::kMaxWeights);
         FacePlayback playback;
         playback.Clips.push_back(clip);
@@ -269,6 +290,21 @@ public:
                     if (!std::isfinite(glm::dot(p,p)))
                         return false;
                     deltas.push_back(.01f*(part == 0 ? face.Apply(p) : p)-base.Rest[deltas.size()]);
+                }
+                if (part == 0 && !m_BrowRoots.empty())
+                {
+                    std::vector<glm::vec3> brow;
+                    brow.reserve(m_BrowRoots.size());
+                    for (auto root : m_BrowRoots)
+                    {
+                        if (root >= deltas.size())
+                            return false;
+                        brow.push_back(deltas[root]);
+                    }
+                    auto& brows = m_Model["meshes"][m_BrowMesh];
+                    brows["primitives"][0]["targets"].push_back({{"POSITION",Positions(brow)}});
+                    brows["extras"]["targetNames"].push_back("Expression "+std::to_string(key+1));
+                    brows["weights"].push_back(0.f);
                 }
                 std::vector<glm::vec3> normals(pose.size(),glm::vec3(0));
                 for (size_t i = 2; i < base.Indices.size(); i += 3)
@@ -306,6 +342,8 @@ public:
         animation["samplers"].push_back({{"input",input},{"output",output},{"interpolation","LINEAR"}});
         for (const auto& part : m_Parts)
             animation["channels"].push_back({{"sampler",0},{"target",{{"node",part.Node},{"path","weights"}}}});
+        if (!m_BrowRoots.empty())
+            animation["channels"].push_back({{"sampler",0},{"target",{{"node",m_BrowNode},{"path","weights"}}}});
         m_Model["animations"].push_back(std::move(animation));
         return true;
     }
@@ -318,6 +356,11 @@ public:
         atlas.Width = static_cast<uint32_t>(std::min<size_t>(3200, groom.Count()));
         atlas.Height = 1;
         atlas.Channels = 4;
+        if (brows)
+        {
+            m_BrowMesh = m_Model["meshes"].size();
+            m_BrowNode = m_Model["nodes"].size();
+        }
         groom.Ribbons([&](bool root, float width, glm::vec3 rest, glm::vec3 left, glm::vec3 right, uint32_t tint) {
             if (root)
             {
@@ -347,7 +390,7 @@ public:
             if (!root)
                 geometry.Indices.insert(geometry.Indices.end(), {first - 2, first, first - 1, first, first + 1, first - 1});
             previous = rest;
-        });
+        }, brows ? &m_BrowRoots : nullptr);
         Part(brows ? "Brows" : "Hair", geometry, atlas.Valid ? glm::vec3(1) : glm::vec3(.053f, .021f, .012f),
              atlas.Valid ? &atlas : nullptr, brows ? nullptr : &groom);
     }

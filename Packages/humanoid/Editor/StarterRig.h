@@ -28,6 +28,9 @@ glm::quat SampleMotion(Motion action, std::string_view joint, float phase);
 /// Create a skinned character with independently editable parts.
 CharacterDocument MakeStarterRig(const StarterSettings& motion = {});
 
+/// Replace a layer with a baked meter-space GLB, or restore its draft with empty input.
+bool ImportGarment(CharacterDocument& doc, const StarterSettings& settings, int id, std::string_view bytes);
+
 void RebuildPanels(CharacterDocument& doc, const StarterSettings& settings);
 
 void SetSkirt(CharacterDocument& doc, StarterSettings& settings, bool enabled);

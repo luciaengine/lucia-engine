@@ -5,6 +5,8 @@
 #include "StarterRig.h"
 #include "CharacterDocument.h"
 #include "GlbBuilder.h"
+#include "Assets/ModelAsset.h"
+#include "Types/StringUtils.h"
 
 #include "Mathematics/Angle.h"
 #include "Mathematics/Triangulation.h"
@@ -70,7 +72,7 @@ class RigBuilder : private GlbBuilder
 {
 public:
     RigBuilder(const CharacterDocument* source, const Json* draft)
-        : m_Source(source), m_Cut(draft ? Tailoring::Read(*draft) : Tailoring{})
+        : m_Source(source), m_Draft(draft), m_Cut(draft ? Tailoring::Read(*draft) : Tailoring{})
     {
         m_Model["asset"] = {{"version", "2.0"}, {"generator", "Lucia Humanoid"}};
         m_Model["scene"] = 0;
@@ -97,19 +99,81 @@ public:
         m_Model["materials"].push_back({{"name", name}, {"pbrMetallicRoughness", pbr}});
     }
 
+    bool Imported(int id, int joint, int material, const char* target)
+    {
+        if (!m_Draft || !m_Draft->at("asset").at("extras").contains("garmentGeometry"))
+            return false;
+        const auto& library = m_Draft->at("asset").at("extras").at("garmentGeometry");
+        const auto name = FabricInspection::Names[id];
+        if (!library.contains(name))
+            return false;
+        const auto& stored = library.at(name);
+        if (!stored.contains("vertices") || !stored.at("vertices").is_string() ||
+            !stored.contains("indices") || !stored.at("indices").is_string())
+            return false;
+        auto raw = Base64Decode(stored.at("vertices").get_ref<const std::string&>());
+        auto faces = Base64Decode(stored.at("indices").get_ref<const std::string&>());
+        if (!raw || !faces || raw->empty() || raw->size()%24 || raw->size()>24000000 ||
+            faces->empty() || faces->size()%12 || faces->size()>24000000)
+            return false;
+        std::vector<uint32> indices(faces->size()/4);
+        std::memcpy(indices.data(),faces->data(),faces->size());
+        for (auto index : indices)
+            if (index >= raw->size()/24)
+                return false;
+        std::vector<Vector3> positions, normals, primary, secondary;
+        std::vector<uint8> joints;
+        std::vector<Vector4> weights;
+        for (size_t i = 0; i < raw->size(); i += 24)
+        {
+            float v[6];
+            std::memcpy(v,raw->data()+i,24);
+            for (float value : v)
+                if (!(std::abs(value) <= 5.f))
+                    return false;
+            positions.emplace_back(v[0],v[1],v[2]);
+            normals.emplace_back(v[3],v[4],v[5]);
+            const float t = std::clamp((Tailoring::TopY[id]-v[1])/Tailoring::Height[id],0.f,1.f);
+            primary.push_back(id == 4 ? Vector3(0,-.18f*t,0) : Vector3(.04f*v[3],0,.03f*v[5]));
+            secondary.emplace_back(.1f*v[3]*t,0,.1f*v[5]*t);
+            // The starter rig is rigid per part. Map sleeves and trouser legs
+            // to the corresponding chain, keeping skirts attached to the hips.
+            int bind = joint;
+            const int side = v[0] < 0 ? 6 : 13;
+            if (id == 1 && std::abs(v[0]) > .235f && v[1] > 1.05f)
+                bind = side+(std::abs(v[0]) < .49f ? 1 : 2);
+            else if (id == 3 && v[1] < .81f)
+                bind = side+(v[1] > .46f ? 4 : 5);
+            joints.insert(joints.end(),{uint8(bind),0,0,0});
+            weights.emplace_back(1,0,0,0);
+        }
+        if (id == 1 || id == 4)
+            ApplyShape(positions,secondary,1);
+        AddMesh(name,material,positions,normals,joints,weights,indices,target,primary);
+        if (id == 1 || id == 4)
+            AddTarget(id == 1 ? "Muscle" : "Flare",secondary);
+        return true;
+    }
+
     // Subdivide in pattern space before wrapping. A single triangle spanning
     // a whole front would otherwise cut straight through the torso.
     bool Cut(int id, int joint, int material, const char* target)
     {
-        if (id < 0 || (m_Cut.Cuts[id][0].empty() && m_Cut.Cuts[id][1].empty()))
+        if (id >= 0 && Imported(id,joint,material,target))
+            return true;
+        if (id < 0 || (m_Cut.Cuts[id][0].empty() && m_Cut.Cuts[id][1].empty() && m_Cut.Pieces[id].empty()))
             return false;
         std::vector<Vector3> positions, normals, primary, secondary;
         std::vector<uint16> indices;
         std::vector<uint8> joints;
         std::vector<Vector4> weights;
-        for (int side = 0; side < 2; ++side)
+        const auto& pieces = m_Cut.Pieces[id];
+        for (size_t panel = 0; panel < 2+pieces.size(); ++panel)
         {
-            auto outline = m_Cut.Cuts[id][side];
+            if (panel >= 2 && pieces[panel-2].Opening)
+                continue;
+            const int side = panel < 2 ? int(panel) : pieces[panel-2].Side;
+            auto outline = panel < 2 ? m_Cut.Cuts[id][side] : pieces[panel-2].Corners;
             if (outline.empty())
                 outline = {{0,0},{1,0},{1,1},{0,1}};
             std::vector<Vector2> points;
@@ -119,9 +183,40 @@ public:
             std::iota(polygon.begin(),polygon.end(),0u);
             if (PolygonDoubledSignedArea(points) < 0)
                 std::reverse(polygon.begin(),polygon.end());
+            if (panel < 2)
+            {
+                std::vector<std::vector<uint32>> holes;
+                for (const auto& piece : pieces)
+                {
+                    if (piece.Side != side || !piece.Opening)
+                        continue;
+                    auto& hole = holes.emplace_back();
+                    const auto first = points.size();
+                    for (auto corner : piece.Corners)
+                    {
+                        hole.push_back(uint32(points.size()));
+                        points.emplace_back(corner[0],corner[1]);
+                    }
+                    if (PolygonDoubledSignedArea(std::span<const Vector2>(points).subspan(first)) > 0)
+                        std::reverse(hole.begin(),hole.end());
+                }
+                auto rightmost = [&](const auto& hole) {
+                    float right = 0;
+                    for (auto index : hole)
+                        right = std::max(right,points[index].x);
+                    return right;
+                };
+                std::stable_sort(holes.begin(),holes.end(),[&](const auto& a,const auto& b) {
+                    return rightmost(a) > rightmost(b);
+                });
+                for (const auto& hole : holes)
+                    BridgeHole(points,polygon,hole);
+            }
             EarClip(points,std::move(polygon),triangles);
             auto emit = [&](Vector2 uv) {
-                const auto p = m_Cut.JoinedPoint(id,side,{uv.x,uv.y});
+                auto p = m_Cut.JoinedPoint(id,side,{uv.x,uv.y});
+                if (panel >= 2)
+                    p += .005f * glm::vec3(p.x,0,p.z)/std::max(.001f,glm::length(glm::vec2(p.x,p.z)));
                 positions.emplace_back(p.x,p.y,p.z);
                 const float t = (Tailoring::TopY[id]-p.y)/Tailoring::Height[id];
                 const float flare = id == 4 ? .085f*t : 0.f;
@@ -363,9 +458,10 @@ private:
             positions[i] = positions[i] + deltas[i] * amount;
     }
 
+    template<class Index>
     void AddMesh(const std::string& name, int material, std::vector<Vector3>& positions,
                  const std::vector<Vector3>& normals, const std::vector<uint8>& joints,
-                 const std::vector<Vector4>& weights, const std::vector<uint16>& indices,
+                 const std::vector<Vector4>& weights, const std::vector<Index>& indices,
                  const char* target, const std::vector<Vector3>& deltas)
     {
         if (target)
@@ -410,7 +506,7 @@ private:
                            {"JOINTS_0", Buffer(joints, "VEC4", kUnsignedByte, 4)},
                            {"WEIGHTS_0", Buffer(weights, "VEC4", kFloat)}};
         Json primitive = {{"attributes", attributes}, {"material", material},
-                          {"indices", Buffer(indices, "SCALAR", kUnsignedShort)}};
+                          {"indices", Buffer(indices, "SCALAR", sizeof(Index) == 2 ? kUnsignedShort : 5125)}};
         Json mesh = {{"name", name}};
         if (target)
         {
@@ -497,6 +593,7 @@ private:
     }
 
     const CharacterDocument* m_Source;
+    const Json* m_Draft;
     Tailoring m_Cut;
     std::vector<Vector3> m_Centers;
     std::vector<Matrix4x4> m_Bind;
@@ -645,6 +742,67 @@ CharacterDocument MakeStarterRig(const StarterSettings& motion)
     return BuildRig(motion, nullptr);
 }
 
+bool ImportGarment(CharacterDocument& doc, const StarterSettings& settings, int id, std::string_view bytes)
+{
+    if (id < 0 || id >= (settings.Skirt ? 5 : 4))
+        return false;
+    auto& extras = doc.Model["asset"]["extras"];
+    const auto name = FabricInspection::Names[id];
+    if (extras.contains("garmentGeometry") && !extras["garmentGeometry"].is_object())
+        return false;
+    if (bytes.empty())
+    {
+        if (!extras.contains("garmentGeometry"))
+            return false;
+        extras["garmentGeometry"].erase(name);
+        if (extras["garmentGeometry"].empty())
+            extras.erase("garmentGeometry");
+    }
+    else
+    {
+        CharacterDocument source;
+        std::string error;
+        if (!source.Open(bytes,error))
+            return false;
+        ModelAsset model(GUID::Generate(),"Garment.glb");
+        if (!model.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}))
+            return false;
+        std::vector<float> vertices;
+        std::vector<uint32> indices;
+        for (const auto& mesh : model.GetMeshes())
+        {
+            const size_t first = vertices.size()/6;
+            if (first+mesh.Vertices.size() > 1000000 || indices.size()+mesh.Indices.size() > 6000000 ||
+                mesh.Indices.size()%3)
+                return false;
+            for (const auto& v : mesh.Vertices)
+            {
+                for (int j = 0; j < 3; ++j)
+                    if (!(std::abs(v.Position[j]) <= 5.f && std::abs(v.Normal[j]) <= 5.f))
+                        return false;
+                vertices.insert(vertices.end(),{-v.Position[0],v.Position[1],v.Position[2],
+                                                 -v.Normal[0],v.Normal[1],v.Normal[2]});
+            }
+            for (size_t i = 0; i < mesh.Indices.size(); i += 3)
+                for (size_t j : {i,i+2,i+1})
+                {
+                    if (mesh.Indices[j] >= mesh.Vertices.size())
+                        return false;
+                    indices.push_back(uint32(first)+mesh.Indices[j]);
+                }
+        }
+        if (vertices.empty() || indices.empty())
+            return false;
+        auto encode = [](const auto& stream) {
+            return Base64Encode(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(stream.data()),
+                                                         stream.size()*sizeof(stream.front())));
+        };
+        extras["garmentGeometry"][name] = {{"vertices",encode(vertices)},{"indices",encode(indices)}};
+    }
+    RebuildPanels(doc,settings);
+    return true;
+}
+
 void RebuildPanels(CharacterDocument& doc, const StarterSettings& settings)
 {
     auto base = BuildRig(settings,nullptr,HasBeltMaterial(doc.Model),&doc.Model);
@@ -699,7 +857,7 @@ CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSett
     for (size_t i = 0; i < meshes.size(); ++i)
         if (meshes[i].contains("weights"))
             meshes[i]["extras"]["authoredWeights"] = source.Model["meshes"][i]["weights"];
-    for (const char* key : {"palette", "digits", "profiles", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
+    for (const char* key : {"garmentGeometry", "palette", "digits", "profiles", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
         if (source.Model["asset"]["extras"].contains(key))
             result.Model["asset"]["extras"][key] = source.Model["asset"]["extras"][key];
     if (source.Model["asset"]["extras"].contains("tailoring"))
@@ -777,7 +935,7 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
         }
         editable.Model[key] = model[key];
     }
-    for (const char* key : {"palette", "digits", "profiles", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
+    for (const char* key : {"garmentGeometry", "palette", "digits", "profiles", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
         if (model["asset"]["extras"].contains(key))
             editable.Model["asset"]["extras"][key] = model["asset"]["extras"][key];
     if (model["asset"]["extras"].contains("tailoring"))

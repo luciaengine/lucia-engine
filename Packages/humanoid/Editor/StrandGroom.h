@@ -316,7 +316,7 @@ public:
     // Export a deterministic subset as tapered, double-sided ribbons. The
     // extreme poses share the rest contact planes and keep their roots pinned.
     template<class Emit>
-    void Ribbons(Emit emit) const
+    void Ribbons(Emit emit, std::vector<uint32_t>* ribbonRoots = nullptr) const
     {
         const size_t budget = m_Brows ? 650 : 3200;
         const size_t count = std::min(budget, m_Strands.size());
@@ -336,6 +336,8 @@ public:
                     const auto shift = glm::vec3(side * 7.f, 1.1f * std::abs(side), side) * freedom;
                     return j ? m_Contact.Resolve(p.Rest - edit.Comb * (t*t), p.Rest + shift, width + .08f) : p.Rest;
                 };
+                if (ribbonRoots)
+                    ribbonRoots->insert(ribbonRoots->end(),2,m_Points[strand.Begin].Vertex);
                 emit(j == 0, width, pose(0), pose(-1), pose(1), edit.Tint);
             }
         }
