@@ -35,6 +35,13 @@ constexpr uint32_t kRefineUniformExtraPasses = 2u;
 // uniform seed evaluated flat.
 constexpr uint32_t kRefineToViewExtraPasses = 1u;
 
+// Pyramid construction and the Deck leaf cache both write binding 21.
+void OrderHeightRangeWrites(CommandList& cl, BufferHandle range)
+{
+    cl.Barrier(ResourceBarrier::CreateBufferBarrier(range, ResourceState::UnorderedAccess,
+                                                   ResourceState::UnorderedAccess));
+}
+
 // The level-0 samples a UV rect reaches along an axis of `samples`, one sample past each side: the
 // rect comes from a texel rect padded one texel (TerrainRenderFeature::MarkHeightChangeTexels),
 // and the extra sample keeps a rounding at either end inside it.
@@ -605,7 +612,8 @@ void CBTInstance::RecordUpdate(CommandList& cl, const CBTClassifyDesc& classify,
     const bool editRect = classify.TexelCells.HasArea();
     const bool chainRebuiltWhole =
         RecordHeightChainBuild(cl, classify, params, pc, frameCounter, refreshBeforeClassify, editRect);
-    RecordHeightRangeBuild(cl, classify, params, pc, frameCounter, refreshBeforeClassify || chainRebuiltWhole, editRect);
+    [[maybe_unused]] const bool rangeChanged = RecordHeightRangeBuild(
+        cl, classify, params, pc, frameCounter, refreshBeforeClassify || chainRebuiltWhole, editRect);
 
     // 2. Classify drives the deterministic depth-target metric. It reads the
     //    CurrentVertexBuffer written by the PREVIOUS frame's vertex-eval (step
@@ -614,7 +622,17 @@ void CBTInstance::RecordUpdate(CommandList& cl, const CBTClassifyDesc& classify,
     //    and forced changes; it never replaces the post-topology evaluation below.
     cl.SetMarker("CBT.Classify");
     // Over the live count: Reset seeds the stage slot with it before anything rewrites it.
+#if defined(GE_STEAMDECK_BUILD)
+    // Classify uses the pass index to reject stale ranges, including edits outside a leaf
+    // whose pyramid block overlaps the edit.
+    CBTPushConstants classification = pc;
+    classification.PassIndex = rangeChanged ? 1u : 0u;
+    DispatchIndirectKernel(cl, CBTKernel::Classify, classification, kDispatchSlotStage);
+    if (m_Resources.GetHeightRangeBuffer().IsValid())
+        OrderHeightRangeWrites(cl, m_Resources.GetHeightRangeBuffer());
+#else
     DispatchIndirectKernel(cl, CBTKernel::Classify, pc, kDispatchSlotStage);
+#endif
     RecordDataBarrier(cl);
 
     // 3. Split path: compatibility-chain claim -> allocate free slots -> bisect.
@@ -718,14 +736,14 @@ void CBTInstance::RecordUpdate(CommandList& cl, const CBTClassifyDesc& classify,
     m_NeighborsReadIsA = !m_NeighborsReadIsA;
 }
 
-void CBTInstance::RecordHeightRangeBuild(CommandList& cl, const CBTClassifyDesc& classify,
+bool CBTInstance::RecordHeightRangeBuild(CommandList& cl, const CBTClassifyDesc& classify,
                                          const CBTFrameParams& params, CBTPushConstants pc,
                                          uint32_t frameCounter, bool forced, bool edited)
 {
     const BufferHandle range = m_Resources.GetHeightRangeBuffer();
     if (!range.IsValid() || classify.Mode != kClassifyScreenSpace || m_DomainMode != kDomainPlanar ||
         params.AtlasParams1[2] == 1.0f)
-        return; // the atlas arm binds no unified height texture; the unified and paged arms bind the
+        return false; // the atlas arm binds no unified height texture; the unified and paged arms bind the
                 // terrain's when it has one (an atlas-backed terrain on its pages binds the 1x1
                 // default, and the size check below declines it)
     const TextureHandle source = m_Resources.GetBoundHeightSource(frameCounter);
@@ -740,16 +758,16 @@ void CBTInstance::RecordHeightRangeBuild(CommandList& cl, const CBTClassifyDesc&
                                      : 0u;
     const bool whole = forced || source != m_HeightRangeSource || chainLevels != m_HeightRangeChainLevels;
     if (!whole && !edited)
-        return;
+        return false;
     m_HeightRangeSource = source;
     m_HeightRangeChainLevels = chainLevels;
     if (width < 2u || height < 2u)
-        return;
+        return false;
     const uint32_t cellsX = width - 1u;
     const uint32_t cellsY = height - 1u;
     const uint32_t first = CBTHeightRangeFirstLevel(cellsX, cellsY);
     if (first == 0u)
-        return;
+        return false;
     const uint32_t top = std::max(CBTHeightRangeTopLevel(cellsX, cellsY), first);
 
     // An edit rebuilds the blocks that read its samples at the first level and at each chain level's base
@@ -774,9 +792,6 @@ void CBTInstance::RecordHeightRangeBuild(CommandList& cl, const CBTClassifyDesc&
         edit.MaxZ = std::min(chainSamples[0].MaxZ + 1u, cellsY);
     }
 
-    const ResourceBarrier written =
-        ResourceBarrier::CreateBufferBarrier(range, ResourceState::UnorderedAccess,
-                                             ResourceState::UnorderedAccess);
     cl.SetMarker(whole ? "CBT.HeightRangeBuild" : "CBT.HeightRangeBuildEdit");
     CBTHeightBuildRegion region;
     for (uint32_t level = first; level <= top; ++level)
@@ -806,8 +821,9 @@ void CBTInstance::RecordHeightRangeBuild(CommandList& cl, const CBTClassifyDesc&
         pc.BuildRegionExtent = regionX | (regionZ << 16u);
         DispatchDirect(cl, CBTKernel::HeightRangeBuild, pc,
                        CeilDiv(regionX * regionZ * sets, kComputeWorkgroupSize));
-        cl.Barrier(written);
+        OrderHeightRangeWrites(cl, range);
     }
+    return true;
 }
 
 bool CBTInstance::RecordHeightChainBuild(CommandList& cl, const CBTClassifyDesc& classify,

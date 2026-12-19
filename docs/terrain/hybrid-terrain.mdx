@@ -1,0 +1,33 @@
+---
+title: Carve a tunnel in the desktop Player
+description: Use a JSON terrain patch to cut through a planar heightfield or sculpt a raised outcrop during playback.
+---
+
+Launch the desktop Player with `--terrain-patch tunnel.json`. A relative file name resolves from the launch folder. The Player samples the startup scene once and keeps the edits for that run. Omit the option to leave the scene unchanged.
+
+## Cut below ground
+
+Start with a flat terrain at world height zero covering at least 32 meters around the origin in both horizontal directions. Use terrain samples spaced one meter apart or closer. Put this file in the launch folder.
+
+```json title="tunnel.json"
+{
+  "origin": [-16, 0, -16],
+  "cells": [32, 16, 32],
+  "cellSize": 1,
+  "excavate": true,
+  "edits": [
+    {"op": "subtract", "start": [16, 1, 10], "end": [16, -4, 16], "radius": 2},
+    {"op": "subtract", "start": [16, -4, 16], "end": [16, 1, 22], "radius": 2, "frame": 180}
+  ]
+}
+```
+
+The first stroke cuts an entrance. The second opens the far end at update 180 or later. Each stroke sweeps a sphere along a line between two patch-local points, in meters. Use `add` for solid rock and `subtract` for empty space. The Player applies up to 4,096 strokes in file order. Keep frame numbers in ascending order, with equal numbers for strokes that must appear together. The default frame is zero. Frame zero builds during loading. Later groups prepare one group ahead on a worker. The previous mesh and collision stay active until the next group is ready.
+
+## Place the patch
+
+- Use one planar patch. X and Z start at the world-space origin of the patch. Set each horizontal cell count to a multiple of 16 from 16 through 256. Choose 16 or 32 vertical cells and a positive cell size of at most 1,024 meters. The entire footprint needs [ground height](ground-height.mdx) at the finest resolution.
+- With `excavate` enabled, the vertical range centers on the origin's Y coordinate. The first stroke must be at frame zero. Leave a margin of three times the larger of terrain sample spacing and cell size around each horizontal edge. Keep one cell clear at the top and bottom. Include the brush radius in these margins. A temporary modifier lowers the ground and suppresses grass inside the patch. The rock material can meet the surrounding grass at a visible edge.
+- With `excavate` omitted or false, Y starts at the bottom of the volume. The patch base follows the sampled ground two cells below its surface. Keep that base strictly inside the vertical range. Use this mode to build an outcrop above the existing ground, which stays solid.
+- Supply either `materialPath` relative to the project asset root, ending in `.material`, or `material` as a GUID. Omit both for the default material. Use a tileable surface. Excavations repeat every five meters and raised patches every meter.
+- To shelter an untagged rain emitter, set `rainStack` to its particle stack GUID. Weather-tagged emitters keep the scene shelter map. Fine edges may fall between samples.

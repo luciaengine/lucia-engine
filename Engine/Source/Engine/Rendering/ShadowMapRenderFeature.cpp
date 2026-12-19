@@ -2573,6 +2573,52 @@ void ShadowMapRenderFeature::ComputeClampedLightSpaceBounds(
     }
 }
 
+std::optional<Mathematics::RectInt> ShadowMapRenderFeature::CascadeReceiverScissor(
+    const CascadeFrameData& fit, uint32_t cascade, uint32_t resolution)
+{
+    if (cascade == 0 || cascade >= fit.NumCascades || cascade >= kMaxShadowCascades ||
+        !fit.CasterFootprintApplies[cascade] || !(fit.OrthoHalfExtent[cascade] > 1e-4f) ||
+        resolution == 0 || resolution > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()))
+        return std::nullopt;
+
+    // The footprint already includes the blend band, normal bias and filter reach.
+    // Always include the freeze allowance, so a freeze toggle cannot change the
+    // raster bounds for an otherwise identical cache key.
+    const auto& box = fit.CasterFootprint[cascade];
+    if (!std::isfinite(box.x) || !std::isfinite(box.y) || !std::isfinite(box.z) ||
+        !std::isfinite(box.w) || box.x >= box.z || box.y >= box.w)
+        return std::nullopt;
+    const auto pixel = [resolution](double ndc)
+    {
+        return (std::clamp(ndc, -1.0, 1.0) * 0.5 + 0.5) * resolution;
+    };
+    // Match GE_CascadeShadowUV: the top row is positive light NDC Y.
+    constexpr double kSlack = kFreezeFootprintDriftFraction;
+    const int32_t left = static_cast<int32_t>(std::floor(pixel(box.x - kSlack)));
+    const int32_t top = static_cast<int32_t>(std::floor(pixel(-box.w - kSlack)));
+    const int32_t right = static_cast<int32_t>(std::ceil(pixel(box.z + kSlack)));
+    const int32_t bottom = static_cast<int32_t>(std::ceil(pixel(-box.y + kSlack)));
+    const Mathematics::RectInt rect{left, top, right - left, bottom - top};
+    if (rect.IsEmpty() || (rect.Width == static_cast<int32_t>(resolution) &&
+                           rect.Height == static_cast<int32_t>(resolution)))
+        return std::nullopt;
+    return rect;
+}
+
+bool ShadowMapRenderFeature::CascadeContentFit::CoversReceivers(
+    const CascadeFrameData& fit, uint32_t cascade, uint32_t resolution) const
+{
+    if (!ReceiverScissor)
+        return true;
+    // The motion scheduler can defer a changed camera. Never expose the
+    // cleared border of a retained layer through a moved or wider fit.
+    if (Sector != fit.RenderOriginSector ||
+        std::memcmp(LightVPRel.Data(), fit.LightVPRel[cascade].Data(), 16 * sizeof(float)) != 0)
+        return false;
+    const auto current = CascadeReceiverScissor(fit, cascade, resolution);
+    return current && ReceiverScissor->Intersection(*current) == *current;
+}
+
 void ShadowMapRenderFeature::CascadeCasterPlanes(const CascadeFrameData& fit, uint32_t cascade,
                                                  Mathematics::Vector4 outPlanes[6]) const
 {

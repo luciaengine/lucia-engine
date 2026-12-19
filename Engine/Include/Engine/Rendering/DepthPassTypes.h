@@ -8,6 +8,7 @@
 
 #include "Engine/Rendering/DrawCommandProducer.h" // DepthPassType
 #include "Engine/Rendering/PassBindingContext.h"  // ResolvedPassResources
+#include "Mathematics/RectInt.h"
 #include "Rendering/Camera/CameraTypes.h"                 // ViewId
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/GPUDrawStreamBuilder.h"    // GPUDrawStreamBuilder::SlicePhase
@@ -60,6 +61,8 @@ struct DepthOnlyPassParamsRG
     uint32_t ViewportY = 0;
     uint32_t ViewportWidth = 0;
     uint32_t ViewportHeight = 0;
+    // Restrict rasterization only. The viewport and attachment clear stay full size.
+    std::optional<Mathematics::RectInt> Scissor;
     bool DepthBiasEnable = false;
     // Pancaking. Casters nearer the light than the shadow camera's near plane
     // rasterize CLAMPED to the near depth instead of being clipped away, so the

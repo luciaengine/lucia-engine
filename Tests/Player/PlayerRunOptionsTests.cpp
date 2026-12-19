@@ -248,3 +248,13 @@ TEST(PlayerRunOptions, BenchmarkOutputCannotOverwriteItsPlan)
 {
     EXPECT_FALSE(Parse({"--benchmark", "tour.json", "--benchmark-output", "./tour.json"}));
 }
+
+TEST(PlayerRunOptions, TerrainPatchRequiresAPathAndARenderDevice)
+{
+    const auto root = std::filesystem::current_path();
+    const auto options = Parse({"--terrain-patch", "hill.json"}, root);
+    ASSERT_TRUE(options);
+    EXPECT_EQ(options->TerrainPatch, root / "hill.json");
+    EXPECT_FALSE(Parse({"--terrain-patch"}));
+    EXPECT_FALSE(Parse({"--terrain-patch", "hill.json", "--headless"}));
+}

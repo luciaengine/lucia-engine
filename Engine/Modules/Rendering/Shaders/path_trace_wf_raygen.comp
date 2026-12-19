@@ -52,11 +52,8 @@ void main()
     uint seed = pxIdx * 1973u + (uTraceCfg.z * 9277u + s * 6271u) + 26699u;
 
 #ifndef GE_PT_DIRECT_LIGHTS
-    s_WgRes[lid].Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
-    s_WgRes[lid].Meta = vec4(0.0);
-    s_WgPosD[lid] = vec4(0.0, 0.0, 0.0, -1.0);
-    s_WgNormR[lid] = vec4(0.0);
-    s_WgDiffAl[lid] = vec4(0.0);
+    // A neighbor checks depth before reading the rest of the candidate.
+    s_WgPosD[lid].w = -1.0;
 #endif
 
     vec3 frameDiffAcc = vec3(0.0);
@@ -72,8 +69,8 @@ void main()
 
     if (uWfPush.SampleIndex > 0u && inBounds)
     {
-        frameDiffAcc = ge_wfState[pxIdx].FrameDiff.rgb;
-        frameSpecAcc = ge_wfState[pxIdx].FrameSpec.rgb;
+        frameDiffAcc = ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb;
+        frameSpecAcc = ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb;
     }
 
     vec3 ro = vec3(0.0);
@@ -133,7 +130,7 @@ void main()
             float maxD = max(dC, max(max(dR, dL), max(dU, dD)));
             float minD = min(dC, min(min(dR, dL), min(dU, dD)));
             bool mayHitTransmission = PtMayHitTransmission(ro, rd);
-            if (maxD <= 1e-6 && !mayHitTransmission)
+            if (maxD <= 1e-6 && !mayHitTransmission && PtConfirmedSky(pxIdx))
             {
                 skipPrimaryRayForSky = true;
             }
@@ -151,7 +148,7 @@ void main()
             // A stable rough dielectric can reuse lighting without first tracing
             // the same surface. Keep fresh visibility at depth edges and on the
             // rotating refresh phase. Reconstruct the raster sample at its center.
-            if (traceThisPixel && uFlags.w == 1u && hasNormalRoughness && !useCheckerboard && !mayHitTransmission &&
+            if (traceThisPixel && uFlags.w <= 1u && hasNormalRoughness && !useCheckerboard && !mayHitTransmission &&
                 all(equal(uDims.xy, uPrevDims.zw)) && dC > 1e-6 && maxD - minD < 0.01 * dC &&
                 (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && !PtSubmerged())
             {
@@ -542,11 +539,13 @@ void main()
 
         // Preserve the sampled specular lobe. Refresh at least a quarter of
         // diffuse paths during motion and all paths while converging.
-        if (needNextBounce && !sampleTookPrimarySpec && useRadianceCache && spp == 1u &&
+        if (needNextBounce && useRadianceCache && spp == 1u &&
             uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
         {
             vec3 indirect;
-            if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
+            if (sampleTookPrimarySpec)
+                stateFlags |= kWfStateMatteReceiver;
+            else if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtReadSurface(primaryHs, indirect))
             {
                 sampleDiff += indirect;
@@ -577,22 +576,39 @@ void main()
         ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
         ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
         ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
-        ge_ptReservoirs[pxIdx] = outRes;
+        // Resolve carries the validated reservoir for deferred matte hits.
+        if (traceThisPixel || useCheckerboard)
+        {
+            // Stagger the first forced refresh across tiles after a stationary
+            // view. Charge against the age budget, never extend the hard limit.
+            if (uFlags.w == 0u && spp == 1u && !useCheckerboard && gSpecRough >= 0.8)
+            {
+                uint tile = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+                outRes.Meta.z = float(PcgHash(tile ^ 0x9e3779b9u) & 15u);
+            }
+            ge_ptReservoirs[pxIdx] = outRes;
+        }
     }
 
     // Deferred matte pixels only need the reprojected position and flags.
-    ge_wfState[pxIdx].PrevHitAndFlags = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
+    ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)] = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
     if (!traceThisPixel && !useCheckerboard)
         return;
 
-    ge_wfState[pxIdx].SampleDiff = vec4(sampleDiff, -1.0);
-    ge_wfState[pxIdx].SampleSpec = vec4(sampleSpec, gHitPos.x);
-    ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
-    ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, gHitPos.z);
-    ge_wfState[pxIdx].B0StartDiff = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
-    ge_wfState[pxIdx].B0AfterTp = vec4(throughput, 0.0);
-    ge_wfState[pxIdx].B1Pos = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
-    ge_wfState[pxIdx].B1Norm = vec4(0.0, 1.0, 0.0, 0.0);
+    if (!needNextBounce && traceThisPixel && gDepth > 0.0)
+    {
+        float clampLim = max(1.0, uScalarParams.y);
+        frameDiffAcc += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
+        frameSpecAcc += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
+    }
+    ge_wfState[WfIndex(pxIdx, kWfSampleDiff)] = vec4(sampleDiff, -1.0);
+    ge_wfState[WfIndex(pxIdx, kWfSampleSpec)] = vec4(sampleSpec, gHitPos.x);
+    ge_wfState[WfIndex(pxIdx, kWfFrameDiff)] = vec4(frameDiffAcc, gHitPos.y);
+    ge_wfState[WfIndex(pxIdx, kWfFrameSpec)] = vec4(frameSpecAcc, gHitPos.z);
+    ge_wfState[WfIndex(pxIdx, kWfB0StartDiff)] = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
+    ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)] = vec4(throughput, 0.0);
+    ge_wfState[WfIndex(pxIdx, kWfB1Pos)] = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
+    ge_wfState[WfIndex(pxIdx, kWfB1Norm)] = vec4(0.0, 1.0, 0.0, 0.0);
     // The diffuse bounce initializes cache fields when it sets kWfStateHasB1Cache.
 
     if (needNextBounce)
@@ -608,11 +624,5 @@ void main()
         ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));
         ge_wfRays[pxIdx].Meta = uvec4(pxIdx, 1u, rayFlags, floatBitsToUint(prevLobeRoughness));
         WfEnqueueRay(uWfPush.WriteBank, nextQueue, pxIdx, totalPx);
-    }
-    else if (traceThisPixel && gDepth > 0.0)
-    {
-        float clampLim = max(1.0, uScalarParams.y);
-        ge_wfState[pxIdx].FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-        ge_wfState[pxIdx].FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
     }
 }

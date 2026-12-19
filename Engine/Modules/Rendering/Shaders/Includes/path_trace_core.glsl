@@ -134,6 +134,21 @@ layout(std430, set = 0, binding = 15) buffer PTMomentsBuffer
     vec4 ge_ptMoments[];
 };
 
+// Store both lobes' counts and gradients together. Ray generation and
+// coarse filters can skip the plane of first and second luminance moments.
+vec4 PtPreviousMoments(uint pixel, uint lobe)
+{
+    vec4 meta = ge_ptPrevMoments[pixel];
+    vec4 values = ge_ptPrevMoments[uPrevDims.x * uPrevDims.y + pixel];
+    return lobe == 0u ? vec4(values.xy, meta.xy) : vec4(values.zw, meta.zw);
+}
+
+void PtStoreMoments(uint pixel, vec4 diffuse, vec4 specular)
+{
+    ge_ptMoments[pixel] = vec4(diffuse.zw, specular.zw);
+    ge_ptMoments[uDims.x * uDims.y + pixel] = vec4(diffuse.xy, specular.xy);
+}
+
 layout(std430, set = 0, binding = 16) readonly buffer PTSkinnedRowMapBuffer
 {
     uint ge_ptSkinnedRowMap[];
@@ -479,18 +494,18 @@ float PtHemiOctInvJacobian(vec3 localDir)
     return 0.5 * qLen * qLen * qLen;
 }
 
+// Mix signed axes independently. Consecutive xor/multiply steps give
+// mirrored cells the same tag, so opposite walls can share a lighting sample.
+uint PtCellHash(ivec3 cell)
+{
+    uint key = PcgHash(uint(cell.x) ^ PcgHash(uint(cell.y)));
+    return PcgHash(key ^ uint(cell.z));
+}
+
 uint PtRadCacheHash(ivec3 cell, uint nFace, int level)
 {
-    uint h = 2166136261u;
-    h = (h ^ uint(cell.x)) * 16777619u;
-    h = (h ^ uint(cell.y)) * 16777619u;
-    h = (h ^ uint(cell.z)) * 16777619u;
-    h = (h ^ nFace) * 16777619u;
-    h = (h ^ uint(level)) * 16777619u;
-    h ^= (h >> 13u);
-    h *= 0x5bd1e995u;
-    h ^= (h >> 15u);
-    return h | 1u;
+    uint key = PcgHash(PtCellHash(cell) ^ nFace);
+    return PcgHash(key ^ uint(level)) | 1u;
 }
 
 void PtRadCacheComputeLevelBand(vec3 posWS, out int level0, out int level1, out float blend)
@@ -519,7 +534,10 @@ void PtRadCacheLocateLevel(
     out uint outTag,
     out uint outNFace)
 {
-    float cellSize = 0.25 * float(1 << clamp(level, 0, 6));
+    // Keep approximately the same number of traced samples per surface cell.
+    // Quantize the footprint so minor changes to the render extent preserve history.
+    uint footprint = uint(round(16.0 * float(uPrevDims.z) / float(uDims.x)));
+    float cellSize = 0.25 * float(1 << clamp(level, 0, 6)) * (float(footprint) / 16.0);
     float nLenSq = dot(geomN, geomN);
     vec3 safeN = (nLenSq > 1e-6) ? (geomN * inversesqrt(nLenSq)) : vec3(0.0, 1.0, 0.0);
     vec3 biasedPos = posWS + safeN * (0.04 * cellSize);
@@ -534,7 +552,8 @@ void PtRadCacheLocateLevel(
     ivec3 cell = ivec3(floor((biasedPos * squish) / cellSize));
     uint h = PtRadCacheHash(cell, nFace, level);
     outSlotStart = h & kRadCacheMask;
-    outTag = h;
+    // Separate grids sharing a slot without changing the odd radiance tag.
+    outTag = h ^ ((footprint - 16u) << 16u);
     outNFace = nFace;
 }
 
@@ -623,9 +642,13 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
     return false;
 }
 
-void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
+// Surface snapshots live much longer than path guiding entries. Give
+// colliding receivers more slots without changing the guiding table.
+const uint kSurfaceProbes = 6u;
+
+void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad, vec3 direct)
 {
-    for (uint probe = 0u; probe < 2u; ++probe)
+    for (uint probe = 0u; probe < (base == kRadCacheEntries ? kSurfaceProbes : 2u); ++probe)
     {
         uint slot = base + ((slot0 + probe) & kRadCacheMask);
         uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
@@ -637,6 +660,15 @@ void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
+                // Surface entries have no directional guide. Store their fresh
+                // demodulated direct term with the same sample count as indirect.
+                if (base == kRadCacheEntries)
+                {
+                    uvec3 d = uvec3(direct * 1024.0 + 0.5);
+                    atomicAdd(ge_ptRadCache[slot].GuideBins[0], d.x);
+                    atomicAdd(ge_ptRadCache[slot].GuideBins[1], d.y);
+                    atomicAdd(ge_ptRadCache[slot].GuideBins[2], d.z);
+                }
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
             }
             ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
@@ -649,7 +681,7 @@ void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
 {
     uint slot0, tag, nFace;
     PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
-    PtInsertLighting(0u, slot0, tag, clampedRad);
+    PtInsertLighting(0u, slot0, tag, clampedRad, vec3(0.0));
 }
 
 void PtRadCacheInsert(vec3 posWS, vec3 geomN, vec3 radLout)
@@ -1953,9 +1985,9 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
 
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
-        // Pair opposite halves of the emitter CDF on the first sharp reflection.
+        // Pair opposite halves of the emitter CDF after a sharp reflection or glass exit.
         // Average the same MIS estimator without shifting later random draws.
-        bool pair = bounce == 1u && sampleTookPrimarySpec && prevRoughness < 0.06 &&
+        bool pair = (bounce == 1u || bounce == 2u) && sampleTookPrimarySpec && prevRoughness < 0.06 &&
                     uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
         float pick = Rand01(seed);
         vec2 uv = vec2(Rand01(seed), Rand01(seed));
@@ -2600,6 +2632,16 @@ float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float
     return pdfNee / max(1e-6, pdfNee + pdfSpecCoat);
 }
 
+// A cleared raster depth can precede the first visible draw after a camera
+// change. A false sky sample would persist as mixed silhouette coverage for
+// the entire accumulation. Only skip the ray for a previously confirmed miss.
+bool PtConfirmedSky(uint pixel)
+{
+    if (uFlags.x != 0u || uFlags.w != 0u || any(notEqual(uDims.xy, uPrevDims.xy)))
+        return false;
+    return ge_ptPrevGuide[pixel * 3u].w <= 0.0;
+}
+
 // A jittered pixel can sample several surfaces. Once coverage is mixed,
 // average reflected radiance instead of applying the latest hit's albedo
 // to the whole history. Negative gradient marks this until reprojection.
@@ -2647,7 +2689,7 @@ void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
     if (miss && wasSky)
         return;
 
-    float oldWeight = wasSky ? 1.0 : max(0.0, -ge_ptPrevMoments[pixel * 2u].w - 1.0);
+    float oldWeight = wasSky ? 1.0 : max(0.0, -PtPreviousMoments(pixel, 0u).w - 1.0);
     float alpha = 1.0 / diffCount;
     float sky = mix(oldWeight, miss ? 1.0 : 0.0, alpha);
     vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * ge_ptPrevGuide[pixel * 3u + 1u].rgb;
@@ -2738,7 +2780,7 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
 }
 
 // A fixed 10 cm footprint keeps the same address across camera distances.
-// Only the indirect diffuse term is shared. Direct visibility stays per ray.
+// Secondary hits reuse indirect lighting only. Direct visibility stays per ray.
 uint PtSurfaceKey(vec3 pos, vec3 normal)
 {
     ivec3 cell = ivec3(floor(pos * 10.0 + normal * 0.04));
@@ -2755,7 +2797,7 @@ bool PtSurfaceReceiver(GE_HitSurface hit)
 bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
 {
     uint key = PtSurfaceKey(hit.HitPos, hit.Surf.N);
-    for (uint probe = 0u; probe < 2u; ++probe)
+    for (uint probe = 0u; probe < kSurfaceProbes; ++probe)
     {
         uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
         if (ge_ptRadCache[slot].KeyAndFrameRgb.x == key && ge_ptRadCache[slot].FrameCountMeta.z >= 16u)
@@ -2765,6 +2807,21 @@ bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
         }
     }
     return false;
+}
+
+// Keep the exact reflected intersection and its direct light.
+// Only replace the remaining diffuse path when this receiver has been seen.
+bool PtReuseSpecularReceiver(GE_HitSurface hit, vec3 throughput, inout vec3 specular)
+{
+    if (uFlags.w != 1u || uFlags.y == 0u || uTraceCfg.y != 1u || !PtSurfaceReceiver(hit))
+        return false;
+
+    vec3 indirect;
+    if (!PtReadSurface(hit, indirect))
+        return false;
+
+    specular += throughput * indirect;
+    return true;
 }
 
 bool PtUseLightReservoirs()
@@ -2779,24 +2836,35 @@ bool PtUseLightReservoirs()
 // The history stores lighting divided by the surface tint. Allow small texture
 // differences on rough dielectrics and apply the current primary tint at resolve.
 // Keep primary visibility current. Only defer secondary work on mature matte
-// surfaces. Rotate 8x4 workgroups across eight phases for coherent tracing.
+// surfaces. Refresh rough surfaces in coherent 8x4 groups while the camera moves.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
 bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
-    if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
-        uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & 7u) == ((uTraceCfg.z * 5u) & 7u))
+    // Bound the cost of stationary frames already queued when the camera
+    // starts moving. Keep tracing visibility and progressively refine both lobes.
+    bool stationary = uFlags.w == 0u && roughness >= 0.8 && (uFlags.z & 4u) != 0u;
+    if ((!stationary && uFlags.w != 1u) || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
+        uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)))
+        return false;
+    uint tile = (uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u);
+    uint phase = PcgHash(tile) ^ (uTraceCfg.z * 5u);
+    uint phaseMask = roughness >= 0.8 ? (stationary ? 31u : 127u) : 7u;
+    if ((phase & phaseMask) == 0u)
         return false;
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
-    vec2 prevUv;
-    if (!ComputePrevUv(uv, previousHit, prevUv))
-        return false;
-    vec2 prevPixel = prevUv * vec2(uDims.xy);
-    if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
-        distance(prevPixel, vec2(p) + 0.5) > 48.0)
-        return false;
-    uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
+    uint q = uint(p.y) * uDims.x + uint(p.x);
+    if (!stationary)
+    {
+        vec2 prevUv;
+        if (!ComputePrevUv(uv, previousHit, prevUv))
+            return false;
+        vec2 prevPixel = prevUv * vec2(uDims.xy);
+        if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
+            distance(prevPixel, vec2(p) + 0.5) > 48.0)
+            return false;
+        q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
+    }
     vec4 surface = ge_ptPrevGuide[q * 3u];
     float depth = length(previousHit - uPrevCameraPos.xyz);
     // Stay inside both resolve lobes' acceptance bounds. The nearest tap
@@ -2806,11 +2874,20 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
         distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.25 ||
         distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.14)
         return false;
-    vec4 d = ge_ptPrevMoments[q * 2u];
-    vec4 s = ge_ptPrevMoments[q * 2u + 1u];
-    // Force a refresh within eight frames, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 2.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
-           ge_ptPrevReservoirs[q].Meta.z < 7.0;
+    vec4 d = PtPreviousMoments(q, 0u);
+    vec4 s = PtPreviousMoments(q, 1u);
+    if (stationary)
+        return min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0 &&
+               dot(surface.xyz, normal) > 0.999 && abs(surface.w - depth) < 0.002 * depth &&
+               distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) < 0.01;
+    // Only fully supported rough surfaces can carry a longer history.
+    // Keep the existing refresh cadence at boundaries and on young histories.
+    bool mature = roughness >= 0.85 && d.z >= 24.0 && s.z >= 12.0 && d.w == 0.0 && s.w == 0.0 &&
+                  dot(surface.xyz, normal) > 0.995 && abs(surface.w - depth) < 0.01 * depth;
+    float ageLimit = mature ? 95.0 : (roughness >= 0.8 ? 47.0 : 7.0);
+    return (mature || (phase & 63u) != 0u) &&
+           min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+           ge_ptPrevReservoirs[q].Meta.z < ageLimit;
 }
 
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
@@ -2907,6 +2984,7 @@ void PtAccumulateMotionLobe(
     vec3 histRgb,
     float histCount,
     vec2 histMom,
+    bool stableHistory,
     float maxHist,
     bool isSpec,
     bool stableMirror,
@@ -2918,6 +2996,16 @@ void PtAccumulateMotionLobe(
     out float outM2,
     out float outGrad)
 {
+    if (stableHistory)
+    {
+        // Limit the influence of resampled history without treating a noisy
+        // individual path as a change in illumination.
+        vec4 prior = vec4(histRgb, min(histCount, 95.0));
+        PtAccumulateStaticLobe(frameVal, curLum, prior, vec4(histMom, 0.0, 0.0), isSpec,
+                               outMean, outCount, outM1, outM2);
+        outGrad = 0.0;
+        return;
+    }
     float hStd = sqrt(max(0.0, histMom.y - histMom.x * histMom.x));
     if (histCount >= 3.0)
     {

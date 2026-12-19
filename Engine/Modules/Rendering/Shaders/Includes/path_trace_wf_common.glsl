@@ -47,28 +47,42 @@ const uint kWfStatePrimaryRestir  = 1u << 10;
 
 const uint kWfStateSurfaceReuse   = 1u << 11;
 const uint kWfStateSurfaceUpdate  = 1u << 12;
+const uint kWfStateMatteReceiver  = 1u << 13;
 
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;
 const uint kWfRayInWater          = 1u << 2;
 const uint kWfRayThroughGlass     = 1u << 3;
 
-struct GE_PTWfState
+// A pixel uses thirteen vec4 values across four regions. Keep frequently
+// accessed fields together without loading bounce data for deferred hits.
+const uint kWfSampleDiff = 0u; // rgb = sampleDiff, w = gBounce1Dist
+const uint kWfSampleSpec = 1u; // rgb = sampleSpec, w = first primary hit x
+const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y
+const uint kWfFrameSpec = 3u; // rgb = frameSpec, w = first primary hit z
+const uint kWfPrevHitAndFlags = 4u; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
+const uint kWfB0StartDiff = 5u; // xyz = b0StartDiff, w = diffuse PDF
+const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = 0
+const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
+const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero
+const uint kWfCachePos = 9u; // xyz = b1CachePos, w = 0
+const uint kWfCacheNorm = 10u; // xyz = b1CacheNorm, w = 0
+const uint kWfCacheTp = 11u; // xyz = b1CacheTp, w = 0
+const uint kWfCacheStart = 12u; // xyz = b1CacheStartSum, w = 0
+
+uint WfIndex(uint pixel, uint field)
 {
-    vec4 SampleDiff;      // rgb = sampleDiff, w = gBounce1Dist
-    vec4 SampleSpec;      // rgb = sampleSpec, w = first primary hit x
-    vec4 FrameDiff;       // rgb = frameDiff, w = first primary hit y
-    vec4 FrameSpec;       // rgb = frameSpec, w = first primary hit z
-    vec4 PrevHitAndFlags; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
-    vec4 B0StartDiff;     // xyz = b0StartDiff, w = 0
-    vec4 B0AfterTp;       // xyz = b0AfterTp, w = 0
-    vec4 B1Pos;           // xyz = b1FirstPos, w = moving glass receiver or zero
-    vec4 B1Norm;          // xyz = b1FirstNorm, w = packed path tint or zero
-    vec4 CachePos;        // xyz = b1CachePos, w = 0
-    vec4 CacheNorm;       // xyz = b1CacheNorm, w = 0
-    vec4 CacheTp;         // xyz = b1CacheTp, w = 0
-    vec4 CacheStart;      // xyz = b1CacheStartSum, w = 0
-};
+    // Separate the previous hit and flags from the three 64-byte records.
+    // Use the exact trace dimensions so odd resolutions need no padding.
+    uint pixels = uDims.x * uDims.y;
+    if (field < kWfPrevHitAndFlags)
+        return pixel * 4u + field;
+    if (field == kWfPrevHitAndFlags)
+        return pixels * 4u + pixel;
+    if (field < kWfCachePos)
+        return pixels * kWfB0StartDiff + pixel * 4u + (field - kWfB0StartDiff);
+    return pixels * kWfCachePos + pixel * 4u + (field - kWfCachePos);
+}
 
 struct GE_PTWfRay
 {
@@ -100,14 +114,16 @@ layout(std430, set = 0, binding = 32) buffer PTWfCountersBuffer
 
 layout(std430, set = 0, binding = 33) buffer PTWfStateBuffer
 {
-    GE_PTWfState ge_wfState[];
+    vec4 ge_wfState[];
 };
 
 // Keep the exact jittered sample position across bounces without expanding
-// the per-pixel ge_wfState[pixel]. Bounce kernels accumulate into the RGB lanes only.
+// the per-pixel wavefront state. Bounce kernels accumulate into the RGB lanes only.
 vec3 WfPrimaryHit(uint pixel)
 {
-    return vec3(ge_wfState[pixel].SampleSpec.w, ge_wfState[pixel].FrameDiff.w, ge_wfState[pixel].FrameSpec.w);
+    return vec3(ge_wfState[WfIndex(pixel, kWfSampleSpec)].w,
+                ge_wfState[WfIndex(pixel, kWfFrameDiff)].w,
+                ge_wfState[WfIndex(pixel, kWfFrameSpec)].w);
 }
 
 layout(std430, set = 0, binding = 34) buffer PTWfRayPoolBuffer

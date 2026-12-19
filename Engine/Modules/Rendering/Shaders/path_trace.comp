@@ -128,7 +128,7 @@ void main()
                 float dD = textureLod(uSceneDepth, clamp(centerUv - vec2(0.0, pxStep.y), vec2(0.0), vec2(1.0)), 0.0).r;
                 float maxD = max(dC, max(max(dR, dL), max(dU, dD)));
                 float minD = min(dC, min(min(dR, dL), min(dU, dD)));
-                if (maxD <= 1e-6 && ((uFlags.z & 128u) == 0u))
+                if (maxD <= 1e-6 && ((uFlags.z & 128u) == 0u) && PtConfirmedSky(pxIdx))
                 {
                     skipPrimaryRayForSky = true;
                 }
@@ -884,7 +884,7 @@ void main()
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
     bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
     if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || ge_ptPrevMoments[pxIdx * 2u].w < -1.0))
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
         PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
                                outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
@@ -895,8 +895,8 @@ void main()
         {
             vec4 prevDiffA = ge_ptPrevAccum[pxIdx * 2u + 0u];
             vec4 prevSpecA = ge_ptPrevAccum[pxIdx * 2u + 1u];
-            vec4 prevDiffM = ge_ptPrevMoments[pxIdx * 2u + 0u];
-            vec4 prevSpecM = ge_ptPrevMoments[pxIdx * 2u + 1u];
+            vec4 prevDiffM = PtPreviousMoments(pxIdx, 0u);
+            vec4 prevSpecM = PtPreviousMoments(pxIdx, 1u);
             cbHadHistory = true;
 
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
@@ -991,7 +991,7 @@ void main()
 
                         float w = bWeights[ti];
                         vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                        vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                        vec4 pmD = PtPreviousMoments(qIdx, 0u);
                         if (pmD.w < 0.0)
                             continue;
                         histDiffRgb += paD.rgb * w;
@@ -1022,7 +1022,7 @@ void main()
                                     abs(gSpecRough - pg2.w) >= 0.25)
                                     continue;
                                 vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                                vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
+                                vec4 pmD = PtPreviousMoments(qIdx, 0u);
                                 if (pmD.w < 0.0)
                                     continue;
                                 histDiffRgb += paD.rgb;
@@ -1102,7 +1102,7 @@ void main()
                     if (w <= 1e-5)
                         continue;
                     vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                    vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                    vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     if (pmS.w < 0.0)
                         continue;
                     histSpecRgb += paS.rgb * w;
@@ -1131,7 +1131,7 @@ void main()
                                 abs(gSpecRough - pg2.w) >= 0.22)
                                 continue;
                             vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                            vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                            vec4 pmS = PtPreviousMoments(qIdx, 1u);
                             if (pmS.w < 0.0)
                                 continue;
                             histSpecRgb += paS.rgb;
@@ -1155,6 +1155,11 @@ void main()
                 // Allow a longer history only on validated mirror paths. The
                 // view-angle cap below still cuts it back during fast turns.
                 bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
+                // Reprojected matte lighting stays valid on turns. Require a
+                // full footprint so newly revealed pixels and edges react quickly.
+                bool stableMatte = uFlags.w == 1u && !surfaceMovedSelf && gSpecRough >= 0.8 &&
+                                   any(greaterThan(gDiffAlbedo, vec3(0.041))) &&
+                                   min(totalDiffW, totalSpecW) >= 0.97 && histDiffCount >= 7.0;
                 float historyLimit = mirror ? 32.0 : 16.0;
                 if (totalDiffW > 1e-4)
                 {
@@ -1180,7 +1185,11 @@ void main()
                 // Deferred matte pixels have no fresh center sample for the clamp.
                 if ((uFlags.w & 3u) != 0u && (traceThisPixel || useCheckerboard))
                 {
-                    PtBoxClampMotionHistory(gNormal, gDepth, totalDiffW, totalSpecW, histDiffRgb, histSpecRgb,
+                    // A single Fresnel sample may switch paths. A fully supported
+                    // transmission should retain its mean across such a switch.
+                    bool stableGlass = glassHistory && totalSpecW >= 0.97 && histSpecCount >= 4.0;
+                    PtBoxClampMotionHistory(gNormal, gDepth, stableMatte ? 0.0 : totalDiffW,
+                                            stableGlass ? 0.0 : totalSpecW, histDiffRgb, histSpecRgb,
                                             hasBoxStats, boxMeanDLum, boxMeanSLum);
                 }
 
@@ -1197,14 +1206,14 @@ void main()
                 {
                     if (totalDiffW > 1e-4)
                     {
-                        PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom,
+                        PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom, stableMatte,
                                                32.0, false, false, hasBoxStats, boxMeanDLum,
                                                outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
                     }
 
                     if (totalSpecW > 1e-4)
                     {
-                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom,
+                        PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom, false,
                                                maxSpecHist, true, mirror && totalSpecW >= 0.85, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
                     }
@@ -1311,8 +1320,8 @@ void main()
 
     ge_ptAccum[pxIdx * 2u + 0u] = vec4(outDiffMean, outDiffCount);
     ge_ptAccum[pxIdx * 2u + 1u] = vec4(outSpecMean, outSpecCount);
-    ge_ptMoments[pxIdx * 2u + 0u] = vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad);
-    ge_ptMoments[pxIdx * 2u + 1u] = vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad);
+    PtStoreMoments(pxIdx, vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad),
+                   vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad));
 
     float packedHitMeta = gIsGlass ? -1.0 : max(0.0, gBounce1Dist);
     ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);

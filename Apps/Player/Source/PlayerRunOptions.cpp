@@ -93,7 +93,7 @@ bool ValidateBenchmarkPaths(const PlayerRunOptions& options)
 // A headless run has no render device, so these flags ask for output it cannot make.
 constexpr const char* kDeviceOnlyFlags[] = {"--write-movie",       "--screenshot",    "--texture-list",
                                             "--hdr",               "--hdr-mode",      "--hdr-bit-depth",
-                                            "--hdr-swapchain-bit-depth", "--allow-hdr-toggle"};
+                                            "--hdr-swapchain-bit-depth", "--allow-hdr-toggle", "--terrain-patch"};
 } // namespace
 
 uint32_t PlayerScreenshotWarmupFrames(const char* text)
@@ -160,6 +160,7 @@ std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* cons
     }
 
     if (!ReadPath(argc, argv, "--config", launchFolder, options.ConfigPath) ||
+        !ReadPath(argc, argv, "--terrain-patch", launchFolder, options.TerrainPatch) ||
         !ReadPath(argc, argv, "--asset-root", launchFolder, options.AssetRoot) ||
         !ReadPath(argc, argv, "--screenshot", launchFolder, options.ScreenshotPath) ||
         !ReadPath(argc, argv, "--write-movie", launchFolder, options.MoviePath) ||

@@ -9,6 +9,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Logger/Logger.h"
+#include "Platform/Environment.h"
 
 #include <cassert>
 #include <cmath>
@@ -309,7 +310,12 @@ bool CBTResources::Initialize(IDevice& device, const CBTKernelSet& kernelSet, ui
     // Kernel_HeightRangeBuild writes it from the bound height texture before Classify reads it.
     if (!kernelSet.IsNarrowHeap())
     {
-        const uint64_t bytes = static_cast<uint64_t>(kCBTHeightRangeBufferWords) * sizeof(uint32_t);
+        uint64_t bytes = kCBTHeightRangeBufferWords * sizeof(uint32_t);
+#if defined(GE_STEAMDECK_BUILD)
+        // The wide Deck kernel stores two heights and four differences per leaf after the pyramid.
+        if (Platform::EnvironmentSwitchEnabled("GE_CBT_LEAF_CACHE", true))
+            bytes += 6ull * poolSize * sizeof(uint32_t);
+#endif
         m_HeightRange = CreateStorageBuffer(bytes, 0u, "CBT.HeightRange");
         if (!m_HeightRange.IsValid())
         {

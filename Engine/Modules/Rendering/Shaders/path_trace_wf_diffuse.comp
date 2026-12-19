@@ -40,9 +40,9 @@ void main()
     bool inWaterMedium = (rFlags & kWfRayInWater) != 0u;
     float prevLobeRoughness = uintBitsToFloat(ray.Meta.w);
 
-    uint stateFlags = floatBitsToUint(ge_wfState[pxIdx].PrevHitAndFlags.w);
-    vec3 sampleDiff = ge_wfState[pxIdx].SampleDiff.rgb;
-    vec3 sampleSpec = ge_wfState[pxIdx].SampleSpec.rgb;
+    uint stateFlags = floatBitsToUint(ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w);
+    vec3 sampleDiff = ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb;
+    vec3 sampleSpec = ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb;
     bool isGlass = (stateFlags & kWfStateIsGlass) != 0u;
     bool useRadianceCache = ((uFlags.z & 4u) != 0u);
     uint maxBounces = max(1u, uTraceCfg.x);
@@ -55,12 +55,12 @@ void main()
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
-            ge_wfState[pxIdx].SampleDiff.w = PtSegmentLighting() ? kPtSkyDistance : 100.0;
+            ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].w = PtSegmentLighting() ? kPtSkyDistance : 100.0;
         if (bounce == 1u)
         {
             stateFlags |= kWfStateB1Sky;
-            ge_wfState[pxIdx].B1Pos.xyz = rd;
-            ge_wfState[pxIdx].PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
+            ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz = rd;
+            ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
         }
         PtIntegrateSegment(ro, rd, 10000.0, pxIdx, sampleTookPrimarySpec,
                            bounce == 1u && sampleTookPrimarySpec && !isGlass, throughput, sampleDiff, sampleSpec);
@@ -81,19 +81,19 @@ void main()
         if (useRadianceCache && (stateFlags & kWfStateHasB1Cache) != 0u && (stateFlags & kWfStateTermByCache) == 0u)
         {
             vec3 endSum = sampleDiff + sampleSpec;
-            PtRadCacheInsert(ge_wfState[pxIdx].CachePos.xyz, ge_wfState[pxIdx].CacheNorm.xyz,
-                             (endSum - ge_wfState[pxIdx].CacheStart.xyz) / max(ge_wfState[pxIdx].CacheTp.rgb, vec3(1e-4)));
+            PtRadCacheInsert(ge_wfState[WfIndex(pxIdx, kWfCachePos)].xyz, ge_wfState[WfIndex(pxIdx, kWfCacheNorm)].xyz,
+                             (endSum - ge_wfState[WfIndex(pxIdx, kWfCacheStart)].xyz) / max(ge_wfState[WfIndex(pxIdx, kWfCacheTp)].rgb, vec3(1e-4)));
         }
         float clampLim = max(1.0, uScalarParams.y);
-        ge_wfState[pxIdx].FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-        ge_wfState[pxIdx].FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
-        ge_wfState[pxIdx].SampleDiff.rgb = sampleDiff;
-        ge_wfState[pxIdx].SampleSpec.rgb = sampleSpec;
+        ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
+        ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
+        ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb = sampleDiff;
+        ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb = sampleSpec;
         return;
     }
 
     if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
-        ge_wfState[pxIdx].SampleDiff.w = hs.HitT;
+        ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].w = hs.HitT;
 
     PtIntegrateSegment(ro, rd, hs.HitT, pxIdx, sampleTookPrimarySpec,
                        bounce == 1u && sampleTookPrimarySpec && !isGlass, throughput, sampleDiff, sampleSpec);
@@ -113,8 +113,8 @@ void main()
     if (bounce == 1u)
     {
         stateFlags |= kWfStateB1Valid;
-        ge_wfState[pxIdx].B1Pos.xyz = hs.HitPos;
-        ge_wfState[pxIdx].B1Norm.xyz = hs.GeomN;
+        ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz = hs.HitPos;
+        ge_wfState[WfIndex(pxIdx, kWfB1Norm)].xyz = hs.GeomN;
     }
 
     bool terminateViaCache = false;
@@ -145,10 +145,10 @@ void main()
             hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)
         {
             stateFlags |= kWfStateHasB1Cache;
-            ge_wfState[pxIdx].CachePos.xyz = hs.HitPos;
-            ge_wfState[pxIdx].CacheNorm.xyz = hs.GeomN;
-            ge_wfState[pxIdx].CacheTp.rgb = throughput;
-            ge_wfState[pxIdx].CacheStart.rgb = sampleDiff + sampleSpec;
+            ge_wfState[WfIndex(pxIdx, kWfCachePos)].xyz = hs.HitPos;
+            ge_wfState[WfIndex(pxIdx, kWfCacheNorm)].xyz = hs.GeomN;
+            ge_wfState[WfIndex(pxIdx, kWfCacheTp)].rgb = throughput;
+            ge_wfState[WfIndex(pxIdx, kWfCacheStart)].rgb = sampleDiff + sampleSpec;
         }
 
         bool skipBounce1RestirEmissive =
@@ -223,9 +223,9 @@ void main()
             ge_wfRays[pxIdx].DirAndPrevPdf = vec4(rd, prevBsdfPdf);
             ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));
             ge_wfRays[pxIdx].Meta = uvec4(pxIdx, bounce + 1u, nextFlags, floatBitsToUint(prevLobeRoughness));
-            ge_wfState[pxIdx].SampleDiff.rgb = sampleDiff;
-            ge_wfState[pxIdx].SampleSpec.rgb = sampleSpec;
-            ge_wfState[pxIdx].PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
+            ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb = sampleDiff;
+            ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb = sampleSpec;
+            ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
             WfEnqueueRay(uWfPush.WriteBank, nextQ, pxIdx, totalPx);
             return;
         }
@@ -234,13 +234,13 @@ void main()
     if (useRadianceCache && (stateFlags & kWfStateHasB1Cache) != 0u && (stateFlags & kWfStateTermByCache) == 0u)
     {
         vec3 endSum = sampleDiff + sampleSpec;
-        PtRadCacheInsert(ge_wfState[pxIdx].CachePos.xyz, ge_wfState[pxIdx].CacheNorm.xyz,
-                         (endSum - ge_wfState[pxIdx].CacheStart.xyz) / max(ge_wfState[pxIdx].CacheTp.rgb, vec3(1e-4)));
+        PtRadCacheInsert(ge_wfState[WfIndex(pxIdx, kWfCachePos)].xyz, ge_wfState[WfIndex(pxIdx, kWfCacheNorm)].xyz,
+                         (endSum - ge_wfState[WfIndex(pxIdx, kWfCacheStart)].xyz) / max(ge_wfState[WfIndex(pxIdx, kWfCacheTp)].rgb, vec3(1e-4)));
     }
     float clampLim = max(1.0, uScalarParams.y);
-    ge_wfState[pxIdx].FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-    ge_wfState[pxIdx].FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
-    ge_wfState[pxIdx].SampleDiff.rgb = sampleDiff;
-    ge_wfState[pxIdx].SampleSpec.rgb = sampleSpec;
-    ge_wfState[pxIdx].PrevHitAndFlags.w = uintBitsToFloat(stateFlags);
+    ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
+    ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
+    ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb = sampleDiff;
+    ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb = sampleSpec;
+    ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
 }

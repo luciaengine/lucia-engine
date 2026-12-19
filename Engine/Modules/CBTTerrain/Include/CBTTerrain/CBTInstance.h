@@ -401,7 +401,7 @@ class CBTInstance
     // (`forced`: a forced corner refresh or a whole chain rebuild); only the blocks that read the edit
     // rect, and the blocks above them, when `edited`. No-op for the atlas source, a spherical domain, the
     // narrow-heap arm and a lattice too large for the buffer.
-    void RecordHeightRangeBuild(Rendering::CommandList& cl, const CBTClassifyDesc& classify,
+    bool RecordHeightRangeBuild(Rendering::CommandList& cl, const CBTClassifyDesc& classify,
                                 const CBTFrameParams& params, CBTPushConstants pc,
                                 uint32_t frameCounter, bool forced, bool edited);
     // The draw's prefiltered height chain (CBTLayout.h kCBTHeightChain*), level by level beside the

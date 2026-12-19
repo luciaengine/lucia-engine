@@ -602,7 +602,7 @@ if(GLSLC_EXECUTABLE)
             set(_ge_target_env VULKAN13)
         endif()
         set(_ge_compute_defines "")
-        if(GE_STEAMDECK_BUILD AND SHADER STREQUAL "sssr_prefilter.comp")
+        if(GE_STEAMDECK_BUILD AND (SHADER STREQUAL "sssr_prefilter.comp" OR SHADER STREQUAL "depth_resolve.comp"))
             set(_ge_compute_defines -DGE_STEAMDECK_BUILD=1)
         endif()
         if(EXISTS "${SHADER_SOURCE}")
@@ -846,7 +846,13 @@ if(GLSLC_EXECUTABLE)
             ge_compile_shader(VULKAN13
                 OUTPUT ${SHADER_OUTPUT_DIR}/${_pt_rq_shader}.spv SOURCE ${_PT_RQ_SRC}
                 COMMENT "Compiling compute shader (vulkan1.3): ${_pt_rq_shader}")
-            if(_pt_rq_shader STREQUAL "path_trace_wf_raygen.comp")
+            if(_pt_rq_shader MATCHES "^path_trace_wf_(diffuse|glossy)[.]comp$")
+                get_filename_component(_bounce_name "${_pt_rq_shader}" NAME_WE)
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/${_bounce_name}_opaque.comp.spv SOURCE ${_PT_RQ_SRC}
+                    DEFINES -DGE_PT_OPAQUE_GEOMETRY
+                    COMMENT "Compiling opaque ${_bounce_name}")
+            elseif(_pt_rq_shader STREQUAL "path_trace_wf_raygen.comp")
                 ge_compile_shader(VULKAN13
                     OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_wf_raygen_direct.comp.spv SOURCE ${_PT_RQ_SRC}
                     DEFINES -DGE_PT_DIRECT_LIGHTS
@@ -2029,7 +2035,9 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_wf_raygen_analytic path_trace_wf_raygen_analytic.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_prep path_trace_wf_prep.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_diffuse path_trace_wf_diffuse.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_diffuse_opaque path_trace_wf_diffuse_opaque.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_glossy path_trace_wf_glossy.comp)
+    _ge_add_shaderpkg_compute(path_trace_wf_glossy_opaque path_trace_wf_glossy_opaque.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_delta path_trace_wf_delta.comp)
     _ge_add_shaderpkg_compute(path_trace_wf_resolve path_trace_wf_resolve.comp)
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)

@@ -11,11 +11,7 @@ bool PtTraceCaustics()
 
 uint PtFluxTag(ivec3 cell, uint face)
 {
-    // Mix signed axes independently. Mirrored coordinates otherwise collide
-    // under successive xor/multiply steps, producing a second light patch.
-    uint key = PcgHash(uint(cell.x) ^ PcgHash(uint(cell.y)));
-    key = PcgHash(key ^ uint(cell.z));
-    return max(2u, PcgHash(key ^ face) & ~1u);
+    return max(2u, PcgHash(PtCellHash(cell) ^ face) & ~1u);
 }
 
 void PtDepositFlux(vec3 pos, vec3 normal, vec3 flux)

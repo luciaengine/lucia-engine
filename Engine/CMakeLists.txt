@@ -232,6 +232,7 @@ set(ENGINE_SOURCES
 
     # LevelDesign runtime conversion bridge
     Source/Engine/LevelDesign/LevelMeshConversion.cpp
+    Source/Engine/HybridTerrainMesh.cpp
     Source/Engine/GaussianSplatting/SplatSurfaceBaker.cpp
 
     # Engine-level UI integration helpers
@@ -413,6 +414,7 @@ set(ENGINE_HEADERS
     Include/Engine/Audio/AcousticWorldService.h
     Include/Engine/Audio/PhysicsAudioBridge.h
     Include/Engine/LevelDesign/LevelMeshConversion.h
+    Include/Engine/HybridTerrainMesh.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialAssetCook.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialGpuPool.h
     Include/Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h
@@ -2682,6 +2684,7 @@ endif()
                 Tests/FarMatchCheckTests.cpp
                 Tests/FarPlacementResultsTests.cpp
                 Tests/PrimitiveGeneratorTests.cpp
+                Tests/HybridTerrainMeshTests.cpp
                 Tests/MeshReloadBoundsRefreshTests.cpp
                 Tests/RenderOriginTests.cpp
                 Tests/RenderOriginDecodeComputeTests.cpp

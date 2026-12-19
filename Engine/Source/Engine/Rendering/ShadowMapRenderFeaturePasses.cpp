@@ -509,6 +509,9 @@ void ShadowMapRenderFeature::PlanCascadeMotionFrame(Rendering::RenderGraph::RGFr
         {
             hasCameraChanged = true;
         }
+        if (classes[c] == CascadeUpdateClass::Motion && fits && (*fits)[c].Valid &&
+            !(*fits)[c].CoversReceivers(*frameData, c, res))
+            classes[c] = CascadeUpdateClass::Correctness;
         if (fits && (*fits)[c].Valid)
             staleness[c] = frame.FrameIndex() - (*fits)[c].FrameStamp;
     }
@@ -851,6 +854,10 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
     params.ViewportHeight = res;
     params.Resources = rs.BuildShadowPassResources(ctx.Seam, frame, viewId, cam.Buffer, cam.Offset);
 
+    static const bool s_UseReceiverScissor = Platform::EnvironmentSwitchEnabled("GE_SHADOW_RECEIVER_SCISSOR", true);
+    if (s_UseReceiverScissor)
+        params.Scissor = CascadeReceiverScissor(*frameData, cascadeIndex, res);
+
     CascadeContentFit scheduledFit{};
     scheduledFit.LightVP = frameData->LightVP[cascadeIndex];
     scheduledFit.LightVPRel = frameData->LightVPRel[cascadeIndex];
@@ -859,6 +866,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
     scheduledFit.DepthSpan = frameData->DepthSpan[cascadeIndex];
     scheduledFit.FrameStamp = frame.FrameIndex();
     scheduledFit.Valid = true;
+    scheduledFit.ReceiverScissor = params.Scissor;
     // Reserve the view serially. Distinct cascade callbacks write distinct slots.
     m_CascadeContentFit.try_emplace(viewId);
     const auto expectedPhysical = frame.PhysicalTexture(shadowArr);

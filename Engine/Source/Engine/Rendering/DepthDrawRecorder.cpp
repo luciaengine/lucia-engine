@@ -2088,8 +2088,14 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
                               static_cast<float>(params.ViewportY),
                               static_cast<float>(params.ViewportWidth),
                               static_cast<float>(params.ViewportHeight));
-        commands->SetScissor(params.ViewportX, params.ViewportY,
-                             params.ViewportWidth, params.ViewportHeight);
+        if (params.Scissor)
+        {
+            const auto& rect = *params.Scissor;
+            commands->SetScissor(rect.X, rect.Y, rect.Width, rect.Height);
+        }
+        else
+            commands->SetScissor(params.ViewportX, params.ViewportY,
+                                 params.ViewportWidth, params.ViewportHeight);
     }
 
     if (slice == DepthDrawSlice::Original && data.UnderDrew && data.UnderDraw && casters != CascadeCasters::Rigid)

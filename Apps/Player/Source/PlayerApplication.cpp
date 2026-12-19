@@ -1,5 +1,8 @@
 #include "PlayerApplication.h"
 #include "PlayerWorldStream.h"
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+#include "PlayerTerrainPatch.h"
+#endif
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerRunOptions.h"
 
@@ -833,6 +836,25 @@ void PlayerApplication::Update(float64 deltaTime)
 
     if (auto* world = EngineCore::GetInstance().GetPrimaryWorld())
         FinishStartupResolve(*world, deltaTime);
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (!m_TerrainPatchPath.empty() && !m_StartupScene.IsPending())
+    {
+        auto* world = EngineCore::GetInstance().GetPrimaryWorld();
+        auto* context = m_Host->GetRenderDeviceContext();
+        auto* services = context ? context->GetRenderServices() : nullptr;
+        if (!m_TerrainPatch)
+            m_TerrainPatch = std::make_unique<PlayerTerrainPatch>();
+        if (!world || !services || !m_TerrainPatch->Advance(*world, services->GetMeshGPURegistry(), m_TerrainPatchPath))
+        {
+            Logger::Log::Error("Player: could not publish terrain patch '{}'. Check the planar footprint, edit bounds "
+                               "and render resources.", m_TerrainPatchPath.string());
+            RequestGameExit(kStartupFailedExitCode);
+            return;
+        }
+        if (m_TerrainPatch->Finished())
+            m_TerrainPatchPath.clear();
+    }
+#endif
     if (m_TextureList.IsWaiting() && !m_StartupScene.IsPending())
         PollTextureList();
 
@@ -1484,6 +1506,20 @@ void PlayerApplication::FinishMovieCapture()
 void PlayerApplication::OnShutdown()
 {
     m_WorldStream.reset();
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_TerrainPatch)
+    {
+        auto* context = m_Host->GetRenderDeviceContext();
+        auto* world = EngineCore::GetInstance().GetPrimaryWorld();
+        if (world && context && context->GetRenderServices())
+        {
+            if (auto* device = context->GetDevice())
+                device->WaitForIdle();
+            m_TerrainPatch->Clear(*world, context->GetRenderServices()->GetMeshGPURegistry());
+        }
+        m_TerrainPatch.reset();
+    }
+#endif
 #if GE_PLAYER_MOVIE_RECORDER
     StopMovieAudioCapture();
     // Idle first, so every frame the movie declared has finished and its capture

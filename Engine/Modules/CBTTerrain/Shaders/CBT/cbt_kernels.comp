@@ -874,6 +874,59 @@ bool CBT_HeightRangeOverUV(vec2 uvMin, vec2 uvMax, out vec2 lowHigh)
     return true;
 }
 
+#if defined(GE_CBT_REUSE_PLANAR_BOUNDS)
+// A split or promoted parent replaces the slot flags with CBT_FLAG_VIS_MOD.
+// Only the live leaf owns its cache entry. Parent and twin queries always read the pyramid.
+const uint kLeafRangeValid = 0x80000000u;
+const uint kLeafCacheStart = CBT_HEIGHT_PLANE_FIRST_WORD + 4u * CBT_HEIGHT_RANGE_ENTRIES;
+uint leafCacheWord;
+bool leafCacheHit;
+bool leafCacheEnabled;
+bool leafQuery;
+
+// The lowest and highest normalized height over the lattice cells a UV box touches, from the pyramid
+// alone: at most 2 x 2 blocks of the coarsest level that holds the box to two blocks per axis, never
+// finer than the first stored level. The planar split reads its boxes here, so it sees the heights
+// the pyramid was last built from, the build the update triggers with VertexEval's own refresh (a
+// rebound texture, a forced refresh, an edit rect): a height change nobody announced stays out of the
+// split as it stays out of the cached corners. Nests like CBT_HeightRangeOverUV. `differences` is the
+// largest of each first and second difference in the same blocks when they are the first stored
+// level's (CBTLayout.h kCBTHeightDifferencesFirstWord) and measureRange is set, else 3e38 in every
+// component. Call only where CBT_PlanarCriterionOn holds (a pyramid for the bound lattice).
+vec2 CBT_PyramidRangeOverUV(uvec2 cells, vec2 uvMin, vec2 uvMax, bool measureRange, out vec4 differences)
+{
+    bool useCache = leafQuery && leafCacheEnabled;
+    leafQuery = false;
+    uint word = leafCacheWord;
+    if (useCache && leafCacheHit)
+    {
+        differences = uintBitsToFloat(uvec4(gHeightRange.Range[word + 2u], gHeightRange.Range[word + 3u],
+                                            gHeightRange.Range[word + 4u], gHeightRange.Range[word + 5u]));
+        return uintBitsToFloat(uvec2(gHeightRange.Range[word], gHeightRange.Range[word + 1u]));
+    }
+    uint firstTop = gHeightRange.Range[1];
+    uint first = firstTop & 0xFFu;
+    uint top = firstTop >> 8u;
+    uvec2 c0, c1;
+    uint level = min(max(CBT_RangeCells(uvMin, uvMax, cells, c0, c1), first), top);
+    differences = vec4(3.0e38);
+    if (measureRange && level == first)
+    {
+        uvec4 blocks = CBT_RangeBlocks(cells, c0, c1, first);
+        differences = max(max(CBT_LoadHeightDifferences(blocks.x), CBT_LoadHeightDifferences(blocks.y)),
+                          max(CBT_LoadHeightDifferences(blocks.z), CBT_LoadHeightDifferences(blocks.w)));
+    }
+    vec2 heights = CBT_RangeOverBlocks(cells, c0, c1, level, gHeightRange.Range[2u + level]);
+    if (useCache)
+    {
+        gHeightRange.Range[word] = floatBitsToUint(heights.x);
+        gHeightRange.Range[word + 1u] = floatBitsToUint(heights.y);
+        for (uint component = 0u; component < 4u; ++component)
+            gHeightRange.Range[word + 2u + component] = floatBitsToUint(differences[component]);
+    }
+    return heights;
+}
+#else
 // The lowest and highest normalized height over the lattice cells a UV box touches, from the pyramid
 // alone: at most 2 x 2 blocks of the coarsest level that holds the box to two blocks per axis, never
 // finer than the first stored level. The planar split reads its boxes here, so it sees the heights
@@ -899,6 +952,7 @@ vec2 CBT_PyramidRangeOverUV(uvec2 cells, vec2 uvMin, vec2 uvMax, out vec4 differ
     }
     return CBT_RangeOverBlocks(cells, c0, c1, level, gHeightRange.Range[2u + level]);
 }
+#endif
 
 // The width of a slab about a plane that holds the level-0 surface over the lattice cells a UV box
 // touches (normalized height): the plane width of the smallest stored block of the level-0 pyramid
@@ -1193,6 +1247,64 @@ CBTPlanarCriterion CBT_MakePlanarCriterion(CBTFrameParams fp, vec3 origin, vec3 
     return c;
 }
 
+#if defined(GE_CBT_REUSE_PLANAR_BOUNDS)
+struct CBTPlanarNodeBounds
+{
+    vec3 Min;
+    vec3 Max;
+    float RangeM;
+};
+
+// A node's box (render-origin-relative): its UV box in XZ, the level-0 pyramid's range over it in Y
+// (CBT_PyramidRangeOverUV). `rangeM` bounds the level-0 surface's distance from the facet's plane
+// (meters): the box's height, or when the box is small against its blocks the step bound
+// (CBT_PlanarStepBoundRange) or the curvature bound (CBT_PlanarCurvatureBound) if smaller.
+CBTPlanarNodeBounds CBT_PlanarNodeBox(CBTPlanarCriterion c, CBTFrameParams fp, vec2 uvMin, vec2 uvMax,
+                                     bool measureRange)
+{
+    vec4 differences;
+    vec2 range = CBT_PyramidRangeOverUV(c.Cells, uvMin, uvMax, measureRange, differences);
+    precise vec2 xzMin = c.OriginXZ + uvMin * fp.terrainSize.xy;
+    precise vec2 xzMax = c.OriginXZ + uvMax * fp.terrainSize.xy;
+    precise float y0 = range.x * c.HeightScale + c.BaseY;
+    precise float y1 = range.y * c.HeightScale + c.BaseY;
+    CBTPlanarNodeBounds bounds;
+    bounds.Min = vec3(xzMin.x, min(y0, y1), xzMin.y);
+    bounds.Max = vec3(xzMax.x, max(y0, y1), xzMax.y);
+    bounds.RangeM = 0.0;
+    if (!measureRange)
+        return bounds;
+
+    precise vec2 cellMin = max(uvMin, vec2(0.0)) * vec2(c.Cells);
+    precise vec2 cellMax = min(uvMax, vec2(1.0)) * vec2(c.Cells);
+    precise vec2 extentCells = max(cellMax - cellMin, vec2(0.0));
+    precise vec4 differencesM = differences * abs(c.HeightScale);
+    bounds.RangeM = CBT_PlanarStepBoundRange(bounds.Max.y - bounds.Min.y, differencesM.x, extentCells.x, extentCells.y);
+    // Only the first stored level's blocks carry second differences (3e38 elsewhere).
+    if (differences.y < 3.0e38)
+    {
+        vec2 knots = max(ceil(cellMax) - floor(cellMin) - 1.0, vec2(0.0));
+        bounds.RangeM = min(bounds.RangeM, CBT_PlanarCurvatureBound(differencesM.y, differencesM.z, differencesM.w,
+                                                                   extentCells.x, extentCells.y, knots.x, knots.y));
+    }
+    return bounds;
+}
+
+// Whether a node splits at `thresholdPx`, from its UV box and its split edge in UV alone (section 5.1
+// of the monotone split design): its demand above the threshold times the near-bias, pool-pressure and
+// water-plane scales, and its r above the flat veto. r, the surface's distance from the facet's plane,
+// is the smallest of the level-0 range over the box, the plane width over the box
+// (CBT_PlaneWidthOverUV), and the range of every chain level the draw reads there over the box widened
+// by the draw's reach. Kernel_Classify asks it of a facet, its parent and its parent's twin
+// with the corners each of them rebuilds bit for bit, so the four children of a diamond reach one
+// answer.
+bool CBT_PlanarNodeSplits(CBTPlanarCriterion c, CBTFrameParams fp, vec2 uvMin, vec2 uvMax, float uvEdge,
+                          float thresholdPx, CBTPlanarNodeBounds bounds)
+{
+    vec3 lo = bounds.Min;
+    vec3 hi = bounds.Max;
+    float boxRangeM = bounds.RangeM;
+#else
 // A node's box (render-origin-relative): its UV box in XZ, the level-0 pyramid's range over it in Y
 // (CBT_PyramidRangeOverUV). `rangeM` bounds the level-0 surface's distance from the facet's plane
 // (meters): the box's height, or when the box is small against its blocks the step bound
@@ -1236,6 +1348,7 @@ bool CBT_PlanarNodeSplits(CBTPlanarCriterion c, CBTFrameParams fp, vec2 uvMin, v
     vec3 lo, hi;
     float boxRangeM;
     CBT_PlanarNodeBox(c, fp, uvMin, uvMax, lo, hi, boxRangeM);
+#endif
     float dist = CBT_DistanceToBox(lo, hi, c.CamRel);
     // Plane and chain bounds only reduce the box range. Skip their lookups
     // when the box alone already proves that the node is flat.
@@ -1337,6 +1450,72 @@ int CBT_PlanarBoxGate(CBTPlanarView v, vec3 camRel, vec3 lo, vec3 hi, out float 
 // holds still (pc.settle) both thresholds are the second, so the tree a pose asks for is one tree: the
 // demand is monotone, the facets that want a split are closed under taking parents, and the only
 // stable conforming tree is their conforming closure.
+#if defined(GE_CBT_REUSE_PLANAR_BOUNDS)
+int CBT_PlanarClassify(CBTPlanarCriterion c, CBTFrameParams fp, CBT_HEAPID_T h, uint depth, uint maxDepth,
+                       vec2 uv0, vec2 uv1, vec2 uv2, out bool wantSplit, out bool wantMerge,
+                       out float ndcExcess, out float keepExcess, out bool behind, out bool across)
+{
+    float mergePx = fp.screen.w * CBT_LEB_PARENT_EDGE_SCALE;
+    float splitPx = pc.settle != 0u ? mergePx : fp.screen.z;
+    int gate;
+    {
+        vec2 uvMin = min(uv0, min(uv1, uv2));
+        vec2 uvMax = max(uv0, max(uv1, uv2));
+        bool canSplit = depth < maxDepth;
+        CBTPlanarNodeBounds bounds = CBT_PlanarNodeBox(c, fp, uvMin, uvMax, canSplit);
+        precise float uvEdge = distance(uv0, uv2);
+        wantSplit = canSplit && CBT_PlanarNodeSplits(c, fp, uvMin, uvMax, uvEdge, splitPx, bounds);
+        gate = CBT_PlanarBoxGate(c.View, c.CamRel, bounds.Min, bounds.Max, ndcExcess, behind, across);
+    }
+    // The parent shares one box between its demand test and the keep gate.
+    wantMerge = false;
+    keepExcess = 0.0;
+    if (depth <= pc.baseDepth)
+        return gate;
+    bool testParentSplit = !wantSplit && depth - 1u < maxDepth;
+    bool testParentGate = gate == CBT_GATE_FRUSTUM;
+    if (!testParentSplit && !testParentGate)
+    {
+        wantMerge = !wantSplit;
+        return gate;
+    }
+
+    // The dyadic midpoint reflects the child's held endpoint onto the parent's other endpoint.
+    bool odd = (uint(h) & 1u) != 0u;
+    vec2 p0 = odd ? uv2 : 2.0 * uv1 - uv0;
+    vec2 p1 = odd ? uv0 : uv2;
+    vec2 p2 = odd ? 2.0 * uv1 - uv2 : uv0;
+    precise float parentEdge = distance(p0, p2);
+    vec2 parentMin = min(p0, min(p1, p2));
+    vec2 parentMax = max(p0, max(p1, p2));
+    CBTPlanarNodeBounds parent = CBT_PlanarNodeBox(c, fp, parentMin, parentMax, testParentSplit);
+    bool parentSplits = testParentSplit && CBT_PlanarNodeSplits(c, fp, parentMin, parentMax, parentEdge,
+                                                               mergePx, parent);
+    if (testParentGate)
+    {
+        // A gate merge needs the parent's box past the band, so the parent cannot split straight back.
+        bool parentBehind, parentAcross;
+        float parentExcess;
+        int parentGate = CBT_PlanarBoxGate(c.View, c.CamRel, parent.Min, parent.Max, parentExcess,
+                                           parentBehind, parentAcross);
+        keepExcess = parentGate == CBT_GATE_FRUSTUM ? parentExcess : 0.0;
+    }
+    if (wantSplit || parentSplits)
+        return gate;
+
+    vec2 q1 = p0 + p2 - p1;
+    bool twin = q1.x >= 0.0 && q1.y >= 0.0 && q1.x <= 1.0 && q1.y <= 1.0;
+    wantMerge = true;
+    if (twin && depth - 1u < maxDepth)
+    {
+        vec2 twinMin = min(p0, min(q1, p2));
+        vec2 twinMax = max(p0, max(q1, p2));
+        CBTPlanarNodeBounds twinBounds = CBT_PlanarNodeBox(c, fp, twinMin, twinMax, true);
+        wantMerge = !CBT_PlanarNodeSplits(c, fp, twinMin, twinMax, parentEdge, mergePx, twinBounds);
+    }
+    return gate;
+}
+#else
 void CBT_PlanarClassify(CBTPlanarCriterion c, CBTFrameParams fp, CBT_HEAPID_T h, uint depth, uint maxDepth,
                         vec2 uv0, vec2 uv1, vec2 uv2, out bool wantSplit, out bool wantMerge)
 {
@@ -1363,6 +1542,7 @@ void CBT_PlanarClassify(CBTPlanarCriterion c, CBTFrameParams fp, CBT_HEAPID_T h,
     wantMerge = !twin || depth - 1u >= maxDepth ||
                 !CBT_PlanarNodeSplits(c, fp, min(p0, min(q1, p2)), max(p0, max(q1, p2)), parentEdge, mergePx);
 }
+#endif
 #endif
 
 // One live leaf into the pool census (CBT_WQ_CENSUS_*): its level in view or off view, and an off-view leaf's class.
@@ -1560,6 +1740,12 @@ void CBT_ClassifyLeaf()
             }
         }
     }
+#endif
+#if defined(GE_CBT_REUSE_PLANAR_BOUNDS) && !defined(CBT_DECODE_INT32)
+    leafCacheHit = pc.passIndex == 0u && (gBisector.Bisector[slot].flags & kLeafRangeValid) != 0u;
+    leafQuery = false;
+    leafCacheEnabled = false;
+    leafCacheWord = 0u;
 #endif
     gBisector.Bisector[slot].flags = flags;
 
@@ -1786,6 +1972,18 @@ void CBT_ClassifyLeaf()
             vec2 uv1 = vec2(gVertex.Vertex[slot].corner1.w, gVertex.Vertex[slot].meta.y);
             vec2 uv2 = vec2(gVertex.Vertex[slot].corner2.w, gVertex.Vertex[slot].meta.z);
             CBTPlanarCriterion criterion = CBT_MakePlanarCriterion(fp, origin, camRel, contention, pressureScale);
+#if defined(GE_CBT_REUSE_PLANAR_BOUNDS)
+            leafCacheWord = kLeafCacheStart + 6u * slot;
+            leafCacheEnabled = depth < maxDepth && leafCacheWord + 6u <= uint(gHeightRange.Range.length());
+            leafQuery = leafCacheEnabled;
+            if (leafCacheEnabled)
+                gBisector.Bisector[slot].flags |= kLeafRangeValid;
+            gate = CBT_PlanarClassify(criterion, fp, h, depth, maxDepth, uv0, uv1, uv2, wantSplit, wantMerge,
+                                      ndcExcess, keepExcess, gateBehind, gateAcross);
+            eyePlaneFacetWantsMerge = gateBehind && wantMerge;
+            gateDecided = true;
+            countMergeCandidate = pc.settle != 0u;
+#else
             CBT_PlanarClassify(criterion, fp, h, depth, maxDepth, uv0, uv1, uv2, wantSplit, wantMerge);
             vec3 lo, hi;
             float boxRangeM;
@@ -1821,6 +2019,7 @@ void CBT_ClassifyLeaf()
                                                    parentBehind, parentAcross);
                 keepExcess = parentGate == CBT_GATE_FRUSTUM ? parentExcess : 0.0;
             }
+#endif
         }
         else
 #endif

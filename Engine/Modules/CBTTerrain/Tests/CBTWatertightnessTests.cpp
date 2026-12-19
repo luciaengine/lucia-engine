@@ -22,6 +22,8 @@
 
 #include <gtest/gtest.h>
 
+#include "../../Rendering/Tests/ScopedEnvVar.h"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -443,6 +445,9 @@ struct FrameTrace
 {
     std::vector<uint64_t> Signature;
     std::vector<uint32_t> Live;
+#if defined(GE_STEAMDECK_BUILD)
+    bool CachedRangeSeen = false;
+#endif
     std::vector<int32_t> OverflowTotal; // cumulative over-committed splits (kWQOverflowCounter)
 };
 } // namespace
@@ -470,6 +475,15 @@ class CBTPathDeterminism : public CBTWatertightness
             {
                 RunFrame(inst, classify, p, frame);
                 const CBTTreeSnapshot snap = ReadTreeSnapshot(inst, false);
+#if defined(GE_STEAMDECK_BUILD)
+                if (!trace.CachedRangeSeen)
+                    for (const uint32_t slot : snap.IndicesAll)
+                        if ((snap.Bisectors[slot].Flags & 0x80000000u) != 0u)
+                        {
+                            trace.CachedRangeSeen = true;
+                            break;
+                        }
+#endif
                 trace.Signature.push_back(TreeSignature(snap));
                 trace.Live.push_back(snap.AllCount);
                 trace.OverflowTotal.push_back(inst.ReadTessellationStats().OverflowTotal);
@@ -511,6 +525,25 @@ TEST_F(CBTPathDeterminism, ShippedTargetIsDeterministicOnEveryFrame)
     EXPECT_EQ(b.OverflowTotal.back(), 0);
     EXPECT_EQ(first, a.Signature.size()) << "the logical tree differs between two runs at frame " << first;
 }
+
+#if defined(GE_STEAMDECK_BUILD)
+TEST_F(CBTPathDeterminism, CachedBoundsKeepEveryLeafAcrossCameraMoves)
+{
+    CreateRelief();
+    if (HasFatalFailure())
+        return;
+    const auto path = PlanarPath();
+    const GameEngine::Rendering::Tests::ScopedEnvVar uncached("GE_CBT_LEAF_CACHE", "0");
+    const auto reference = TracePath(kSplitPx, path);
+    EXPECT_FALSE(reference.CachedRangeSeen);
+    const GameEngine::Rendering::Tests::ScopedEnvVar cached("GE_CBT_LEAF_CACHE", nullptr);
+    const auto candidate = TracePath(kSplitPx, path);
+    ASSERT_TRUE(candidate.CachedRangeSeen);
+    EXPECT_EQ(reference.Live, candidate.Live);
+    EXPECT_EQ(reference.OverflowTotal, candidate.OverflowTotal);
+    EXPECT_EQ(reference.Signature, candidate.Signature);
+}
+#endif
 
 // The audit's red states. Every test above rests on CBTTreeAudit: an audit that went blind to one
 // defect class would leave them all green. One real tree (the fly-mid pose after a settle) is read

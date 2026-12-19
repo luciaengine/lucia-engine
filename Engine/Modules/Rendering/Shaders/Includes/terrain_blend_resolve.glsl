@@ -96,6 +96,12 @@ vec4 CBT_FoldDuplicateRoles(vec4 weights, uint roles[4])
 // the array to per-invocation scratch instead.
 vec4 CBT_SelectTopWeights(vec4 weights)
 {
+#if CBT_MAX_BLEND_MATERIALS == 3
+    // With four nonnegative channels the strongest loser is the minimum.
+    // Subtraction zeros every tied minimum, including the omitted channel.
+    float dropMax = min(min(weights.x, weights.y), min(weights.z, weights.w));
+    vec4 kept = weights;
+#else
     vec4 kept = vec4(0.0f);
     float sum = 0.0f;
     for (int k = 0; k < CBT_MAX_BLEND_MATERIALS; ++k)
@@ -123,6 +129,7 @@ vec4 CBT_SelectTopWeights(vec4 weights)
     for (int i = 0; i < 4; ++i)
         dropMax = max(dropMax, weights[i]);
 
+#endif
     vec4 soft = vec4(0.0f);
     float softSum = 0.0f;
     for (int i = 0; i < 4; ++i)
@@ -133,6 +140,11 @@ vec4 CBT_SelectTopWeights(vec4 weights)
 
     if (softSum > 0.0f)
         return soft / softSum;
+#if CBT_MAX_BLEND_MATERIALS == 3
+    // All four tied. The strict comparison in the general path keeps the first three.
+    kept.w = 0.0f;
+    float sum = kept.x + kept.y + kept.z;
+#endif
     return sum > 0.0f ? kept / sum : kept;
 }
 
