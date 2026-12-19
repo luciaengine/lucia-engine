@@ -3,6 +3,9 @@
 #include "NativeScripting/UserModuleHandle.h"
 
 #include <cstdlib>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 
 #include "Assets/AssetManager.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -138,6 +141,51 @@ HumanoidPanel::HumanoidPanel()
 
 namespace
 {
+#ifdef __APPLE__
+std::filesystem::path SetupScript()
+{
+    Dl_info info{};
+    if (!dladdr(reinterpret_cast<const void*>(&SetupScript), &info) || !info.dli_fname)
+        return {};
+    auto root = std::filesystem::path(info.dli_fname).parent_path();
+    // Binaries/Editor/<abi>/Humanoid.Editor.dylib
+    const auto script = root.parent_path().parent_path().parent_path() / "Tools/setup-dna.sh";
+    std::error_code error;
+    return std::filesystem::is_regular_file(script, error) ? script : std::filesystem::path{};
+}
+
+std::filesystem::path LocalRigLogic()
+{
+    const auto* home = std::getenv("HOME");
+    if (!home || SetupScript().empty())
+        return {};
+    std::vector<std::filesystem::path> roots;
+    if (const auto* configured = std::getenv("UE_ROOT"))
+        roots.emplace_back(configured);
+    for (const auto* version : {"5.9", "5.8", "5.7", "5.6"})
+    {
+        roots.emplace_back(std::filesystem::path(home) / "GitHub" / (std::string("Unreal-") + version));
+        roots.emplace_back(std::string("/Users/Shared/Epic Games/UE_") + version);
+    }
+    for (const auto& root : roots)
+    {
+        if (!root.is_absolute())
+            continue;
+        const auto plugin = root / "Engine/Plugins/Animation/RigLogic";
+        const auto sdk = plugin / "Source/RigLogicLib";
+        std::error_code error;
+        if (std::filesystem::is_regular_file(sdk / "Public/dna/BinaryStreamReader.h", error) &&
+            std::filesystem::is_regular_file(sdk / "Public/dna/BinaryStreamWriter.h", error) &&
+            std::filesystem::is_directory(sdk / "Private/dna", error) &&
+            std::filesystem::is_directory(sdk / "Private/trio", error) &&
+            std::filesystem::is_directory(sdk / "Private/pma", error) &&
+            std::filesystem::is_directory(sdk / "Private/status", error))
+            return plugin;
+    }
+    return {};
+}
+#endif
+
 std::filesystem::path ProviderPath()
 {
     std::filesystem::path path;
@@ -192,9 +240,29 @@ void HumanoidPanel::OnLayoutBound()
         });
     if (auto* button = FindById<Button>("OpenDNA"_sid).Get())
     {
-        if (ProviderPath().empty())
-            button->AddClass("humanoid-quiet");
-        button->SetOnClick([this](UIEvent&) { OpenDna(); });
+        button->AddClass("humanoid-quiet");
+        if (!ProviderPath().empty())
+        {
+            button->RemoveClass("humanoid-quiet");
+            button->SetText("Open DNA…");
+            button->SetOnClick([this](UIEvent&) { OpenDna(); });
+        }
+#ifdef __APPLE__
+        else if (auto plugin = LocalRigLogic(); !plugin.empty())
+        {
+            button->SetTooltip("Build the DNA provider locally using your licensed RigLogic SDK");
+            button->RemoveClass("humanoid-quiet");
+            button->SetText(m_DnaSetup ? "Setting up…" : "Set up DNA");
+            button->SetOnClick([this, plugin](UIEvent&) {
+                if (m_DnaSetup)
+                    return;
+                m_DnaSetup = Platform::LaunchDetachedGetPid("/bin/bash", {SetupScript().string(), plugin.string()});
+                if (auto* action = FindById<Button>("OpenDNA"_sid).Get())
+                    action->SetText(m_DnaSetup ? "Setting up…" : "Set up DNA");
+                Status(m_DnaSetup ? "Building the local DNA provider…" : "Could not start DNA setup.");
+            });
+        }
+#endif
     }
     if (auto* button = FindById<Button>("OpenCharacter"_sid).Get())
         button->SetOnClick([this](UIEvent&) { Open(); });
@@ -229,14 +297,23 @@ void HumanoidPanel::OpenDna()
     if (!ReadFileTextShared(path, doc.Binary) || !doc.Binary.starts_with("DNA"))
         return Status("Choose a binary face DNA file.");
     std::string bytes;
-    Image::Image8 color;
-    auto sidecar = path;
-    if (ReadFileTextShared(sidecar.replace_extension(".face.png"), bytes))
-        color = Image::Decode8({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()},
-                               "Face base color", Image::DecodeChannels::Rgba);
+    auto sidecar = [&](const char* suffix) {
+        auto file = path;
+        return ReadFileTextShared(file.replace_extension(suffix), bytes);
+    };
+    auto image = [&](const char* suffix) {
+        if (!sidecar(suffix))
+            return Image::Image8{};
+        return Image::Decode8({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()},
+                              "Face texture", Image::DecodeChannels::Rgba);
+    };
     CharacterPreview preview;
-    if (!preview.LoadFace(doc, read, std::move(color)))
+    if (!preview.LoadFace(doc, read, image(".face.png")))
         return Status("This provider could not load the face geometry.");
+    preview.Iris = {image(".IrisL.png"), image(".IrisR.png")};
+    preview.Sclera = {image(".ScleraL.png"), image(".ScleraR.png")};
+    const bool hairFailed = sidecar(".hair.glb") && !preview.LoadHair(doc, bytes);
+    m_CanRefit = provider.GetFunction<WriteDna>("LuciaRefitDnaV1") != nullptr;
     m_Document = std::move(doc);
     m_Starter = false;
     m_Page = "Face";
@@ -244,6 +321,8 @@ void HumanoidPanel::OpenDna()
     m_View = std::move(preview);
     ResetPreview(true);
     Refresh();
+    if (hairFailed)
+        Status("Could not load hair. Use an embedded GLB with baked transforms.");
 }
 
 void HumanoidPanel::SaveDna()
@@ -272,12 +351,12 @@ void HumanoidPanel::SaveDna()
         static_cast<Edit*>(context)->Bytes.assign(static_cast<const char*>(data), count);
     };
     NativeScripting::UserModuleHandle provider(ProviderPath());
-    auto write = provider.GetFunction<WriteDna>("LuciaWriteDnaV1");
+    auto write = provider.GetFunction<WriteDna>(m_CanRefit ? "LuciaRefitDnaV1" : "LuciaWriteDnaV1");
     const auto& original = m_Document.Binary;
     if (!write || !write(original.data(), original.size(), &edit, adjust, receive) ||
         !edit.Bytes.starts_with("DNA") || !FileSystem::ReplaceFileContents(path, edit.Bytes))
         return Status("Unable to save the edited DNA.");
-    Status("Saved " + PathToUtf8(path.filename()) + " with neutral face edits.");
+    Status("Saved " + PathToUtf8(path.filename()) + (m_CanRefit ? " with refitted joints and expressions." : " with neutral face edits."));
 }
 
 void HumanoidPanel::Open()
@@ -376,7 +455,10 @@ void HumanoidPanel::Refresh()
     }
     if (auto* scroll = FindById<ScrollView>("HumanoidScroll"_sid).Get())
         scroll->SetScrollY(0);
-    Status(m_View.Face ? "Neutral face edits save to a new DNA file." : "Save to Assets, then drag the model into a scene.");
+    if (m_View.Face)
+        Status(m_CanRefit ? "Save a copy to refit facial joints and expressions." : "Neutral face edits only. Rig refitting unavailable.");
+    else
+        Status("Save to Assets, then drag the model into a scene.");
     if (m_ViewSettings)
     {
         auto& view = Section(*fields, "View settings");
@@ -889,7 +971,7 @@ void HumanoidPanel::UpdateButtons()
         auto* button = id == "CreateCharacter"_sid ? FindById(id) : m_Stage->FindById(id);
         if (!button)
             continue;
-        if (m_View.Face)
+        if (m_View.Face && !(id == "HHair"_sid && m_View.HasHairCards()))
             button->AddClass("humanoid-quiet");
         else
             button->RemoveClass("humanoid-quiet");
@@ -1143,6 +1225,22 @@ void HumanoidPanel::BindTools()
 
 void HumanoidPanel::UpdateSceneTools(float delta)
 {
+#ifdef __APPLE__
+    if (m_DnaSetup && !Platform::IsProcessRunning(m_DnaSetup))
+    {
+        m_DnaSetup = 0;
+        const bool ready = !ProviderPath().empty();
+        if (auto* button = FindById<Button>("OpenDNA"_sid).Get())
+        {
+            button->SetText(ready ? "Open DNA…" : "Set up DNA");
+            if (ready)
+                button->SetTooltip("Open a local MetaHuman face DNA file");
+            if (ready)
+                button->SetOnClick([this](UIEvent&) { OpenDna(); });
+        }
+        Status(ready ? "DNA editing is ready." : "Setup failed. See ~/Library/Application Support/Lucia/Humanoid/setup.log.");
+    }
+#endif
     if (!m_Show || !m_Stage || !GetOwnerManager())
         return;
     auto* image = m_Stage->FindById("HImage"_sid);

@@ -294,3 +294,30 @@ TEST(Humanoid, NeutralFaceUsesEyeSpaceAndLeavesNeckFixed)
     EXPECT_EQ(shape.Apply({0, 146, 3}), glm::vec3(0, 146, 3));
     EXPECT_EQ(shape.Apply({-6, 158, 11}).x, -shape.Apply({6, 158, 11}).x);
 }
+
+TEST(Humanoid, HairSidecarUsesTheHairToggleAndSurvivesFaceEdits)
+{
+    using namespace GameEngine::Humanoid;
+    CharacterPreview preview;
+    CharacterDocument doc;
+    auto read = [](const void*, size_t, void* context, ReceiveMesh receive) {
+        const uint32_t indices[]{0, 1, 2};
+        for (float x : {0.f, 0.f, 3.2f, -3.2f})
+        {
+            DnaVertex vertices[]{{x, 0, 0, 0, 0, 1, 0, 0}, {x + 1, 0, 0, 0, 0, 1, 1, 0},
+                                 {x, 1, 0, 0, 0, 1, 0, 1}};
+            if (!receive(context, vertices, 3, indices, 3))
+                return false;
+        }
+        return true;
+    };
+    ASSERT_TRUE(preview.LoadFace(doc, read, {}));
+    EXPECT_FALSE(preview.HasHairCards());
+    EXPECT_FALSE(preview.LoadHair(doc, "invalid"));
+    EXPECT_EQ(doc.Model["meshes"].size(), 4u);
+    EXPECT_TRUE(preview.LoadHair(doc, MakeStarterRig().Encode()));
+    EXPECT_TRUE(preview.HasHairCards());
+    doc.Model["face"][0] = .5f;
+    preview.Hair = false;
+    EXPECT_FALSE(preview.Render(doc, {}, "Face").empty());
+}

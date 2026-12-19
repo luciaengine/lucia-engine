@@ -15,13 +15,17 @@ Enable **Humanoid** in Package Manager and open **Humanoid** from the toolbar. A
 
 ## Edit a MetaHuman face
 
-**Open DNA** appears with a local native face DNA provider. Install a trusted provider separately under your own license. Set `LUCIA_HUMANOID_DNA_PROVIDER` to its absolute library path before starting the editor. On macOS, the default is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dylib`. The library must export `LuciaReadDnaV1` and `LuciaWriteDnaV1` using the signatures in `Editor/DnaProvider.h`.
+For GLB editing, choose **Open GLB**. The DNA actions stay hidden unless Humanoid finds a native provider or a supported local SDK.
 
-1. Choose **Open DNA** and select a binary face file with neutral head, teeth and eye geometry. For skin color, place a matching base color map beside it, for example `Alex.face.png` next to `Alex.dna`. The preview uses simplified eyes and omits hair.
-2. Adjust the face, jaw, cheeks, nose, mouth and chin. Use the editor's undo and redo commands. The sliders start at zero for each file.
-3. Choose **Save DNA as** and enter a new filename. The provider should apply the neutral shape to every head detail level. The texture stays separate. Reopen the copy to continue from its new shape.
+On macOS, **Set up DNA** builds a provider on your Mac from a separately licensed RigLogic source installation and the Apple command line tools. The package includes the adapter source, with no character data or SDK binaries. It checks source trees under `~/GitHub/Unreal-5.x` and `/Users/Shared/Epic Games/UE_5.x` for versions 5.6 through 5.9. Only 5.9 has been tested. For another location, set `UE_ROOT` to the installation directory containing `Engine`. Binary-only installations can lack the required source files.
 
-The edits leave joint locations, expression deltas and rig behavior unchanged. Check expressions and attachments in your character pipeline before using a heavily reshaped face.
+1. Choose **Open DNA** and select an exported binary face file with neutral head, teeth and eye geometry. A character archive needs to be exported first.
+2. Adjust the face, jaw, cheeks, nose, mouth and chin. Use the editor's undo and redo commands. Sliders start at zero for each file.
+3. Choose **Save DNA as** and enter a new filename. The local adapter refits the facial joint positions and sparse expression deltas when saving the edited head across all detail levels. Existing joint orientations, eye anchors, skin weights and driver logic stay in place. Check animations and attachments in your character pipeline before production use.
+
+For `Alex.dna`, place optional preview files beside it. Use `Alex.face.png` for skin, `Alex.IrisL.png`, `Alex.IrisR.png`, `Alex.ScleraL.png` and `Alex.ScleraR.png` for eye color maps, and `Alex.hair.glb` for static hair and brow cards with embedded base color and opacity. Bake transforms into Y-up vertices in meters aligned to the neutral head. The Hair button toggles the cards. These files stay separate. To preview a saved copy with the same materials, supply the matching files under its new name.
+
+The default provider is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dylib`. For a custom trusted library, set `LUCIA_HUMANOID_DNA_PROVIDER` to its absolute path. It must export `LuciaReadDnaV1` and `LuciaWriteDnaV1` using `Editor/DnaProvider.h`. Providers without the optional `LuciaRefitDnaV1` writer save neutral geometry only.
 
 ## Scene View tools
 

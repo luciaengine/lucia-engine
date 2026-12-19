@@ -1,0 +1,229 @@
+// Local macOS adapter. Compiles against the user’s separately licensed RigLogic SDK.
+#include "DnaProvider.h"
+#include <dna/BinaryStreamReader.h>
+#include <dna/BinaryStreamWriter.h>
+#include <memory>
+#include <status/Status.h>
+#include <string_view>
+#include <trio/streams/MemoryStream.h>
+#include <vector>
+using namespace GameEngine::Humanoid;
+using Stream = trio::MemoryStream;
+using Reader = dna::BinaryStreamReader;
+using Writer = dna::BinaryStreamWriter;
+template <class T, class... A> auto make(A... args)
+{
+    return std::unique_ptr<T, decltype(&T::destroy)>(T::create(args...), T::destroy);
+}
+struct Input
+{
+    decltype(make<Stream>()) stream = make<Stream>();
+    decltype(make<Reader>(stream.get())) reader = make<Reader>(stream.get());
+    bool load(const void *data, size_t n)
+    {
+        stream->open();
+        stream->write(static_cast<const char *>(data), n);
+        stream->seek(0);
+        reader->read();
+        return sc::Status::isOk() && reader->getMeshCount() >= 4 && int(reader->getTranslationUnit()) == 0;
+    }
+};
+extern "C" __attribute__((visibility("default"))) bool LuciaReadDnaV1(const void *data, size_t n, void *context,
+                                                                      ReceiveMesh send)
+try
+{
+    Input input;
+    if (!input.load(data, n))
+        return false;
+    auto &r = *input.reader;
+    for (auto name : {"head_lod0_mesh", "teeth_lod0_mesh", "eyeLeft_lod0_mesh", "eyeRight_lod0_mesh"})
+    {
+        uint16_t m = 0;
+        while (m < r.getMeshCount() && std::string_view(r.getMeshName(m).data()) != name)
+            ++m;
+        if (m == r.getMeshCount())
+            return false;
+        std::vector<DnaVertex> vertices;
+        std::vector<uint32_t> indices;
+        for (uint32_t j = 0; j < r.getVertexLayoutCount(m); j++)
+        {
+            auto l = r.getVertexLayout(m, j);
+            if (l.position >= r.getVertexPositionCount(m) || l.normal >= r.getVertexNormalCount(m) ||
+                l.textureCoordinate >= r.getVertexTextureCoordinateCount(m))
+                return false;
+            auto p = r.getVertexPosition(m, l.position), normal = r.getVertexNormal(m, l.normal);
+            auto t = r.getVertexTextureCoordinate(m, l.textureCoordinate);
+            vertices.push_back({p.x, p.y, p.z, normal.x, normal.y, normal.z, t.u, 1 - t.v});
+        }
+        for (uint32_t f = 0; f < r.getFaceCount(m); f++)
+        {
+            auto a = r.getFaceVertexLayoutIndices(m, f);
+            for (size_t j = 2; j < a.size(); j++)
+                indices.insert(indices.end(), {a[0], a[j - 1], a[j]});
+        }
+        if (!send(context, vertices.data(), vertices.size(), indices.data(), indices.size()))
+            return false;
+    }
+    return true;
+}
+catch (...)
+{
+    return false;
+}
+#include <cmath>
+#include <simd/simd.h>
+#include <string>
+struct Joint
+{
+    simd_float3 position{};
+    simd_quatf orientation = simd_quaternion(0.f, 0.f, 0.f, 1.f);
+};
+simd_float3 xyz(dna::Vector3 v)
+{
+    return {v.x, v.y, v.z};
+}
+std::vector<Joint> skeleton(Reader &reader)
+{
+    std::vector<Joint> joints;
+    for (uint16_t i = 0; i < reader.getJointCount(); i++)
+    {
+        const auto parent = reader.getJointParentIndex(i);
+        if (parent > i)
+            return {};
+        const Joint base = parent == i ? Joint{} : joints[parent];
+        const auto t = xyz(reader.getNeutralJointTranslation(i));
+        const auto a = xyz(reader.getNeutralJointRotation(i)) * (float(M_PI) / 180.f);
+        auto rotation = simd_mul(
+            simd_quaternion(a.z, simd_float3{0, 0, 1}),
+            simd_mul(simd_quaternion(a.y, simd_float3{0, 1, 0}), simd_quaternion(a.x, simd_float3{1, 0, 0})));
+        joints.push_back(
+            {base.position + simd_act(base.orientation, t), simd_normalize(simd_mul(base.orientation, rotation))});
+    }
+    return joints;
+}
+
+// Evaluate the same deformation at each joint in bind space. Convert the
+// difference of child and parent displacements back to the parent's axes.
+bool refit(Reader &reader, Writer &writer, void *context, AdjustPoint adjust)
+{
+    if (int(reader.getRotationUnit()) != 0)
+        return false;
+    auto joints = skeleton(reader);
+    if (joints.empty())
+        return false;
+    std::vector<simd_float3> offsets(joints.size());
+    std::vector<dna::Vector3> translations;
+    for (uint16_t i = 0; i < joints.size(); ++i)
+    {
+        const std::string_view name(reader.getJointName(i).data());
+        auto p = joints[i].position;
+        if (name.starts_with("FACIAL_") && name.find("Eye") == std::string_view::npos)
+        {
+            float x = p.x, y = p.y, z = p.z;
+            adjust(context, &x, &y, &z);
+            offsets[i] = simd_float3{x, y, z} - p;
+        }
+        auto t = reader.getNeutralJointTranslation(i);
+        const auto parent = reader.getJointParentIndex(i);
+        auto delta = simd_act(simd_inverse(joints[parent].orientation), offsets[i] - offsets[parent]);
+        t.x += delta.x;
+        t.y += delta.y;
+        t.z += delta.z;
+        translations.push_back(t);
+    }
+    writer.setNeutralJointTranslations(translations.data(), translations.size());
+    return true;
+}
+
+static bool saveFace(const void *data, size_t n, void *context, AdjustPoint adjust, ReceiveBytes send,
+                     bool calibrate)
+try
+{
+    Input input;
+    if (!input.load(data, n))
+        return false;
+    auto &r = *input.reader;
+    auto output = make<Stream>();
+    output->open();
+    auto w = make<Writer>(output.get());
+    w->setFrom(&r);
+    if (calibrate && !refit(r, *w, context, adjust))
+        return false;
+    unsigned heads = 0;
+    for (uint16_t m = 0; m < r.getMeshCount(); m++)
+    {
+        if (!std::string_view(r.getMeshName(m).data()).starts_with("head_lod"))
+            continue;
+        ++heads;
+        std::vector<dna::Position> pos;
+        for (uint32_t j = 0; j < r.getVertexPositionCount(m); j++)
+        {
+            auto p = r.getVertexPosition(m, j);
+            adjust(context, &p.x, &p.y, &p.z);
+            pos.push_back(p);
+        }
+        w->setVertexPositions(m, pos.data(), pos.size());
+        if (!calibrate)
+            continue;
+        // Transfer each sparse expression endpoint through the same map.
+        // Subtract the edited neutral to avoid applying the shape twice.
+        for (uint16_t t = 0; t < r.getBlendShapeTargetCount(m); ++t)
+        {
+            auto ids = r.getBlendShapeTargetVertexIndices(m, t);
+            if (ids.size() != r.getBlendShapeTargetDeltaCount(m, t))
+                return false;
+            std::vector<dna::Delta> deltas;
+            deltas.reserve(ids.size());
+            for (uint32_t j = 0; j < ids.size(); ++j)
+            {
+                auto i = ids[j];
+                if (i >= pos.size())
+                    return false;
+                auto p = r.getVertexPosition(m, i);
+                auto delta = r.getBlendShapeTargetDelta(m, t, j);
+                auto x = p.x + delta.x, y = p.y + delta.y, z = p.z + delta.z;
+                const auto beforeX = x, beforeY = y, beforeZ = z;
+                adjust(context, &x, &y, &z);
+                delta.x += (x - beforeX) - (pos[i].x - p.x);
+                delta.y += (y - beforeY) - (pos[i].y - p.y);
+                delta.z += (z - beforeZ) - (pos[i].z - p.z);
+                deltas.push_back(delta);
+            }
+            if (!deltas.empty())
+                w->setBlendShapeTargetDeltas(m, t, deltas.data(), deltas.size());
+        }
+    }
+    if (heads != r.getLODCount())
+        return false;
+    w->write();
+    if (!sc::Status::isOk())
+        return false;
+    std::vector<char> bytes(output->size());
+    output->seek(0);
+    output->read(bytes.data(), bytes.size());
+    Input check;
+    if (!check.load(bytes.data(), bytes.size()) || check.reader->getJointCount() != r.getJointCount() ||
+        check.reader->getMeshCount() != r.getMeshCount() ||
+        check.reader->getBlendShapeChannelCount() != r.getBlendShapeChannelCount())
+        return false;
+    send(context, bytes.data(), bytes.size());
+    return true;
+}
+catch (...)
+{
+    return false;
+}
+
+extern "C" __attribute__((visibility("default"))) bool LuciaWriteDnaV1(const void *data, size_t size,
+                                                                       void *context, AdjustPoint adjust,
+                                                                       ReceiveBytes send)
+{
+    return saveFace(data, size, context, adjust, send, false);
+}
+
+extern "C" __attribute__((visibility("default"))) bool LuciaRefitDnaV1(const void *data, size_t size,
+                                                                       void *context, AdjustPoint adjust,
+                                                                       ReceiveBytes send)
+{
+    return saveFace(data, size, context, adjust, send, true);
+}

@@ -70,6 +70,10 @@ private:
     StarterSettings m_Settings;
     CharacterDocument m_Document;
     AuthoringHistory m_History;
+#ifdef __APPLE__
+    int m_DnaSetup = 0;
+#endif
+    bool m_CanRefit = false;
     bool m_Starter = true;
     std::string m_Page = "Body";
     std::string m_Name = "Starter";

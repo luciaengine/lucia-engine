@@ -162,18 +162,30 @@ class CharacterPreview
                     const auto sample = surface.Sample(uv);
                     if (sample.a < surface.Cutoff)
                         continue;
-                    pixel *= glm::vec3(sample) / 255.f;
+                    if (!Clay)
+                        pixel *= glm::vec3(sample) / 255.f;
                 }
                 m_Depth[k] = z;
                 m_Parts[k] = m_Current;
                 m_Points[k] = u * p + v * q + w * r;
-                if (Face && m_Current >= 2 && !Clay)
+                if (Face && m_Current >= 2 && m_Current < 4 && !Clay)
                 {
                     const auto offset = (100.f * m_Points[k] - EyeCenters[m_Current - 2]) / Face->Scale;
                     const float radius = glm::length(glm::vec2(offset));
+                    const auto eye = m_Current - 2;
+                    const auto uv = glm::vec2(offset.x, -offset.y);
+                    if (Sclera[eye].Valid)
+                        pixel = glm::vec3(Surface{&Sclera[eye]}.Sample(.5f + uv / 3.6f)) * Exposure;
                     if (offset.z > 0 && radius < .59f)
                     {
-                        pixel = radius < .25f || radius > .54f ? glm::vec3(22, 18, 16) : glm::vec3(89, 61, 43);
+                        if (Iris[eye].Valid)
+                        {
+                            const auto texel = Surface{&Iris[eye]}.Sample(.5f + uv / 1.22f);
+                            pixel = glm::vec3(texel) * glm::vec3(1.13f, .85f, .65f) * Exposure;
+                            pixel *= 1.f - .72f * glm::smoothstep(.48f, .59f, radius);
+                        }
+                        else
+                            pixel = radius < .25f || radius > .54f ? glm::vec3(22, 18, 16) : glm::vec3(89, 61, 43);
                         if (glm::length(glm::vec2(offset) - glm::vec2(-.15f, .22f)) < .07f)
                             pixel = glm::vec3(241);
                     }
@@ -183,7 +195,7 @@ class CharacterPreview
                 if (Illustrated)
                     brightness = brightness < .75f ? .62f : brightness < .92f ? .87f : 1.f;
                 for (int channel = 0; channel < 3; ++channel)
-                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(pixel[channel] * brightness);
+                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(std::clamp(pixel[channel] * brightness, 0.f, 255.f));
                 m_Pixels[k * 4 + 3] = 255;
             }
     }
@@ -228,6 +240,36 @@ public:
 
     std::optional<FaceShape> Face;
     std::array<glm::vec3, 2> EyeCenters{};
+
+    std::array<Image::Image8, 2> Iris, Sclera;
+
+    bool HasHairCards() const { return Face && m_MeshIds.size() > 4; }
+
+    bool LoadHair(CharacterDocument& doc, std::string_view bytes)
+    {
+        CharacterDocument sidecar;
+        CharacterPreview cards;
+        std::string error;
+        if (!Face || HasHairCards() || !sidecar.Open(bytes, error) || !cards.Load(sidecar))
+            return false;
+        const auto firstImage = m_BaseColors.size();
+        for (auto& image : cards.m_BaseColors)
+            m_BaseColors.push_back(std::move(image));
+        for (auto& mesh : cards.m_Model->GetMeshesMutable())
+        {
+            // Sidecar coordinates are baked in meters. Face edits operate in centimeters.
+            for (auto& v : mesh.Vertices)
+                for (int axis = 0; axis < 3; ++axis)
+                    v.Position[axis] *= 100.f;
+            const size_t material = mesh.MaterialIndex;
+            m_ColorIndices.push_back(material < cards.m_ColorIndices.size()
+                ? firstImage + cards.m_ColorIndices[material] : m_BaseColors.size());
+            m_MeshIds.push_back(doc.Model["meshes"].size());
+            doc.Model["meshes"].push_back({{"name", "Hair"}});
+            m_Model->GetMeshesMutable().push_back(std::move(mesh));
+        }
+        return HasHairCards();
+    }
 
     bool LoadFace(CharacterDocument& doc, ReadDna read, Image::Image8 color)
     {
@@ -425,6 +467,15 @@ public:
             }
             if (Face && i == 0 && !Clay && m_BaseColors.front().Valid)
                 surface.Image = &m_BaseColors.front();
+            if (Face && i >= 4)
+            {
+                const auto index = m_ColorIndices[i - 4];
+                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
+                {
+                    surface.Image = &m_BaseColors[index];
+                    surface.Cutoff = 80.f;
+                }
+            }
             glm::vec3 tint(surface.Image ? 1.f : .62f);
             if (model.contains("materials") && mesh.MaterialIndex < model["materials"].size())
             {
@@ -449,7 +500,7 @@ public:
             {
                 auto p = glm::make_vec3(vertices[v].Position);
                 if (Face)
-                    p = .01f * (i == 0 ? Face->Apply(p) : p);
+                    p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
                 for (const auto& stroke : strokes)
