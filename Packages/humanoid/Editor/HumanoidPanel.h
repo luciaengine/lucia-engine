@@ -35,7 +35,9 @@ public:
 
 private:
     void BindTools();
-    void ResetPreview();
+    void ResetPreview(bool keepFace = false);
+    void OpenDna();
+    void SaveDna();
     void UpdateButtons();
     void Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
                  float low = 0.f, float high = 1.f, std::string_view icon = {});

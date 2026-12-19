@@ -2,8 +2,9 @@
   <UIElement class="humanoid-actions">
     <Button id="NewCharacter" class="secondary humanoid-scene-tool humanoid-tool-newcharacter" text="New starter" tooltip="Start a new character" />
     <Button id="OpenCharacter" class="secondary humanoid-scene-tool humanoid-tool-opencharacter" text="Open GLB…" tooltip="Open an embedded GLB" />
+    <Button id="OpenDNA" class="secondary humanoid-scene-tool humanoid-tool-opencharacter" text="Open DNA…" tooltip="Open a local MetaHuman face DNA file" />
     <Button id="CreateCharacter" text="Add to Assets" class="humanoid-scene-tool humanoid-tool-createcharacter" tooltip="Create a new GLB in Assets" />
-    <Button id="SaveCharacter" text="Save as…" class="humanoid-scene-tool humanoid-tool-savecharacter" tooltip="Save to a chosen GLB file" />
+    <Button id="SaveCharacter" text="Save as…" class="humanoid-scene-tool humanoid-tool-savecharacter" tooltip="Save a character copy" />
   </UIElement>
   <UIElement class="humanoid-bar">
     <Button class="small secondary humanoid-scene-tool humanoid-tool-preview" id="HPreview" tooltip="Toggle character preview" text="Preview" />

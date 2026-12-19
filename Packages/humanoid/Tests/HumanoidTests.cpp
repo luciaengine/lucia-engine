@@ -280,3 +280,17 @@ TEST(Humanoid, EmbeddedColorAndMaskedPixelsAffectStudioPreview)
     EXPECT_TRUE(preview.Render(doc, {}, "Face") != colored);
 }
 }
+
+TEST(Humanoid, NeutralFaceUsesEyeSpaceAndLeavesNeckFixed)
+{
+    using namespace GameEngine::Humanoid;
+    FaceShape shape;
+    shape.Eyes = {0, 164, 10};
+    const glm::vec3 tip(0, 161, 14);
+    EXPECT_EQ(shape.Apply(tip), tip);
+    shape.Weights[3] = 1.f;
+    EXPECT_GT(shape.Apply(tip).z, tip.z);
+    shape.Weights.fill(1.f);
+    EXPECT_EQ(shape.Apply({0, 146, 3}), glm::vec3(0, 146, 3));
+    EXPECT_EQ(shape.Apply({-6, 158, 11}).x, -shape.Apply({6, 158, 11}).x);
+}

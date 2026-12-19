@@ -63,3 +63,8 @@
     flex-direction: row;
     gap: 6px;
 }
+.humanoid-skins {
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 0;
+}

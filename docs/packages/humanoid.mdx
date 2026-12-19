@@ -13,6 +13,16 @@ Enable **Humanoid** in Package Manager and open **Humanoid** from the toolbar. A
 4. Choose **Add to Assets** for an automatically numbered GLB, or **Save as** for a specific filename inside the project's **Assets** folder. Drag the model from Assets into a scene to inspect it. Save the configured hierarchy as a prefab to reuse it.
 5. Reopen the saved GLB to continue editing. Save before starting another character. An animation that keys a weight can override its default during playback.
 
+## Edit a MetaHuman face
+
+**Open DNA** appears with a local native face DNA provider. Install a trusted provider separately under your own license. Set `LUCIA_HUMANOID_DNA_PROVIDER` to its absolute library path before starting the editor. On macOS, the default is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dylib`. The library must export `LuciaReadDnaV1` and `LuciaWriteDnaV1` using the signatures in `Editor/DnaProvider.h`.
+
+1. Choose **Open DNA** and select a binary face file with neutral head, teeth and eye geometry. For skin color, place a matching base color map beside it, for example `Alex.face.png` next to `Alex.dna`. The preview uses simplified eyes and omits hair.
+2. Adjust the face, jaw, cheeks, nose, mouth and chin. Use the editor's undo and redo commands. The sliders start at zero for each file.
+3. Choose **Save DNA as** and enter a new filename. The provider should apply the neutral shape to every head detail level. The texture stays separate. Reopen the copy to continue from its new shape.
+
+The edits leave joint locations, expression deltas and rig behavior unchanged. Check expressions and attachments in your character pipeline before using a heavily reshaped face.
+
 ## Scene View tools
 
 Dock **Humanoid** beside **Scene View** in the same window. Selecting Humanoid mounts its preview and bottom toolbar. Select another tab in the same dock to hide them. Toggle **Preview** to hide or restore the character and its toolbar without closing the document. These features require the Editor with package Scene View and color picker support.

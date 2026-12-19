@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CharacterDocument.h"
+#include "DnaProvider.h"
+#include "FaceShape.h"
 #include "StarterRig.h"
 #include "Sculpt.h"
 #include "PreviewRig.h"
@@ -165,6 +167,17 @@ class CharacterPreview
                 m_Depth[k] = z;
                 m_Parts[k] = m_Current;
                 m_Points[k] = u * p + v * q + w * r;
+                if (Face && m_Current >= 2 && !Clay)
+                {
+                    const auto offset = (100.f * m_Points[k] - EyeCenters[m_Current - 2]) / Face->Scale;
+                    const float radius = glm::length(glm::vec2(offset));
+                    if (offset.z > 0 && radius < .59f)
+                    {
+                        pixel = radius < .25f || radius > .54f ? glm::vec3(22, 18, 16) : glm::vec3(89, 61, 43);
+                        if (glm::length(glm::vec2(offset) - glm::vec2(-.15f, .22f)) < .07f)
+                            pixel = glm::vec3(241);
+                    }
+                }
                 const bool edge = Wire && std::min({u, v, w}) < .085f;
                 float brightness = u * light.x + v * light.y + w * light.z;
                 if (Illustrated)
@@ -211,6 +224,62 @@ public:
     {
         return glm::angleAxis(glm::radians(Pitch), glm::vec3(1, 0, 0)) *
             glm::angleAxis(glm::radians(Yaw), glm::vec3(0, 1, 0));
+    }
+
+    std::optional<FaceShape> Face;
+    std::array<glm::vec3, 2> EyeCenters{};
+
+    bool LoadFace(CharacterDocument& doc, ReadDna read, Image::Image8 color)
+    {
+        m_Model = std::make_unique<ModelAsset>(GUID::Generate(), "Face.dna");
+        auto receive = [](void* context, const DnaVertex* data, size_t count, const uint32_t* indices, size_t size) {
+            auto& view = *static_cast<CharacterPreview*>(context);
+            const size_t id = view.m_MeshIds.size();
+            if (id >= 4 || !count || !size || size % 3 || *std::max_element(indices, indices + size) >= count)
+                return false;
+            Mesh mesh;
+            mesh.Vertices.resize(count);
+            glm::vec3 low(1e9f), high(-1e9f);
+            for (size_t i = 0; i < count; ++i)
+            {
+                const auto& v = data[i];
+                auto& target = mesh.Vertices[i];
+                const glm::vec3 p(v.X, v.Y, v.Z);
+                if (!std::isfinite(glm::dot(p, p)) || !std::isfinite(v.Nx + v.Ny + v.Nz))
+                    return false;
+                low = glm::min(low, p);
+                high = glm::max(high, p);
+                target.Position[0] = v.X;
+                target.Position[1] = v.Y;
+                target.Position[2] = v.Z;
+                target.Normal[0] = v.Nx;
+                target.Normal[1] = v.Ny;
+                target.Normal[2] = v.Nz;
+                target.TexCoords[0] = v.U;
+                target.TexCoords[1] = v.V;
+            }
+            if (id >= 2)
+                view.EyeCenters[id - 2] = (low + high) * .5f;
+            mesh.Indices.assign(indices, indices + size);
+            view.m_Model->GetMeshesMutable().push_back(std::move(mesh));
+            view.m_MeshIds.push_back(id);
+            return true;
+        };
+        if (!read(doc.Binary.data(), doc.Binary.size(), this, receive) || m_MeshIds.size() != 4)
+            return false;
+        const float distance = EyeCenters[0].x - EyeCenters[1].x;
+        if (distance < 3.f || distance > 10.f)
+            return false;
+        Face.emplace();
+        Face->Scale = distance / 6.4f;
+        Face->Eyes = (EyeCenters[0] + EyeCenters[1]) * .5f;
+        m_Center = .01f * (Face->Eyes - glm::vec3(0, 1, 5) * Face->Scale);
+        m_Span = .29f * Face->Scale;
+        m_BaseColors.push_back(std::move(color));
+        doc.Model["face"] = Face->Weights;
+        for (auto name : {"Face", "Teeth", "Left eye", "Right eye"})
+            doc.Model["meshes"].push_back({{"name", name}});
+        return true;
     }
 
     bool Load(const CharacterDocument& doc)
@@ -321,6 +390,8 @@ public:
         Landmarks.clear();
         const auto strokes = Strokes(doc);
         const auto& model = doc.Model;
+        if (Face)
+            model.at("face").get_to(Face->Weights);
         PreviewRig rig;
         rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
         if (Rig)
@@ -352,6 +423,8 @@ public:
                 if (material.AlphaMode == AlphaMode::Mask)
                     surface.Cutoff = material.AlphaCutoff * 255.f;
             }
+            if (Face && i == 0 && !Clay && m_BaseColors.front().Valid)
+                surface.Image = &m_BaseColors.front();
             glm::vec3 tint(surface.Image ? 1.f : .62f);
             if (model.contains("materials") && mesh.MaterialIndex < model["materials"].size())
             {
@@ -375,6 +448,8 @@ public:
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = glm::make_vec3(vertices[v].Position);
+                if (Face)
+                    p = .01f * (i == 0 ? Face->Apply(p) : p);
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
                 for (const auto& stroke : strokes)

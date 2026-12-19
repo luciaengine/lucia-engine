@@ -1,5 +1,8 @@
 #include "HumanoidPanel.h"
 #include "StarterRig.h"
+#include "NativeScripting/UserModuleHandle.h"
+
+#include <cstdlib>
 
 #include "Assets/AssetManager.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -133,6 +136,22 @@ HumanoidPanel::HumanoidPanel()
 {
 }
 
+namespace
+{
+std::filesystem::path ProviderPath()
+{
+    std::filesystem::path path;
+    if (const auto* configured = std::getenv("LUCIA_HUMANOID_DNA_PROVIDER"))
+        path = configured;
+#ifdef __APPLE__
+    else if (const auto* home = std::getenv("HOME"))
+        path = std::filesystem::path(home) / "Library/Application Support/Lucia/Humanoid/FaceDNA.dylib";
+#endif
+    std::error_code error;
+    return path.is_absolute() && std::filesystem::is_regular_file(path, error) ? path : std::filesystem::path{};
+}
+}
+
 void HumanoidPanel::OnLayoutBound()
 {
     BindTools();
@@ -171,6 +190,12 @@ void HumanoidPanel::OnLayoutBound()
             ResetPreview();
             Refresh();
         });
+    if (auto* button = FindById<Button>("OpenDNA"_sid).Get())
+    {
+        if (ProviderPath().empty())
+            button->AddClass("humanoid-quiet");
+        button->SetOnClick([this](UIEvent&) { OpenDna(); });
+    }
     if (auto* button = FindById<Button>("OpenCharacter"_sid).Get())
         button->SetOnClick([this](UIEvent&) { Open(); });
     if (auto* button = FindById<Button>("CreateCharacter"_sid).Get())
@@ -189,6 +214,70 @@ void HumanoidPanel::Status(const std::string& message)
 {
     if (auto* label = FindById<Label>("CharacterStatus"_sid).Get())
         label->SetText(message);
+}
+
+void HumanoidPanel::OpenDna()
+{
+    const auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Character DNA", "*.dna");
+    if (path.empty())
+        return;
+    NativeScripting::UserModuleHandle provider(ProviderPath());
+    auto read = provider.GetFunction<ReadDna>("LuciaReadDnaV1");
+    if (!read || !provider.GetFunction<WriteDna>("LuciaWriteDnaV1"))
+        return Status("Install a compatible local DNA provider.");
+    CharacterDocument doc;
+    if (!ReadFileTextShared(path, doc.Binary) || !doc.Binary.starts_with("DNA"))
+        return Status("Choose a binary face DNA file.");
+    std::string bytes;
+    Image::Image8 color;
+    auto sidecar = path;
+    if (ReadFileTextShared(sidecar.replace_extension(".face.png"), bytes))
+        color = Image::Decode8({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()},
+                               "Face base color", Image::DecodeChannels::Rgba);
+    CharacterPreview preview;
+    if (!preview.LoadFace(doc, read, std::move(color)))
+        return Status("This provider could not load the face geometry.");
+    m_Document = std::move(doc);
+    m_Starter = false;
+    m_Page = "Face";
+    m_Name = PathToUtf8(path.stem());
+    m_View = std::move(preview);
+    ResetPreview(true);
+    Refresh();
+}
+
+void HumanoidPanel::SaveDna()
+{
+    auto path = Platform::SaveFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Character DNA", "*.dna");
+    if (path.empty())
+        return;
+    if (!path.has_extension())
+        path.replace_extension(".dna");
+    std::error_code error;
+    if (LowerCaseExtension(path) != ".dna" || std::filesystem::exists(path, error) || error)
+        return Status("Choose a new .dna filename to keep the original.");
+    struct Edit
+    {
+        FaceShape Shape;
+        std::string Bytes;
+    } edit{*m_View.Face, {}};
+    m_Document.Model.at("face").get_to(edit.Shape.Weights);
+    auto adjust = [](void* context, float* x, float* y, float* z) {
+        const auto p = static_cast<Edit*>(context)->Shape.Apply({*x, *y, *z});
+        *x = p.x;
+        *y = p.y;
+        *z = p.z;
+    };
+    auto receive = [](void* context, const void* data, size_t count) {
+        static_cast<Edit*>(context)->Bytes.assign(static_cast<const char*>(data), count);
+    };
+    NativeScripting::UserModuleHandle provider(ProviderPath());
+    auto write = provider.GetFunction<WriteDna>("LuciaWriteDnaV1");
+    const auto& original = m_Document.Binary;
+    if (!write || !write(original.data(), original.size(), &edit, adjust, receive) ||
+        !edit.Bytes.starts_with("DNA") || !FileSystem::ReplaceFileContents(path, edit.Bytes))
+        return Status("Unable to save the edited DNA.");
+    Status("Saved " + PathToUtf8(path.filename()) + " with neutral face edits.");
 }
 
 void HumanoidPanel::Open()
@@ -210,6 +299,8 @@ void HumanoidPanel::Open()
 
 void HumanoidPanel::Save(bool create)
 {
+    if (m_View.Face)
+        return SaveDna();
     auto& engine = EngineCore::GetInstance();
     const auto& root = engine.GetResolvedAssetRoot();
     auto path = create ? root / "Humanoid.glb" : Platform::SaveFile(root, "Character", "*.glb");
@@ -273,6 +364,10 @@ void HumanoidPanel::Refresh()
     {
         if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
         {
+            if (m_View.Face && m_Page != page)
+                button->AddClass("humanoid-quiet");
+            else
+                button->RemoveClass("humanoid-quiet");
             if (m_Page == page)
                 button->AddClass("humanoid-page-current");
             else
@@ -281,12 +376,13 @@ void HumanoidPanel::Refresh()
     }
     if (auto* scroll = FindById<ScrollView>("HumanoidScroll"_sid).Get())
         scroll->SetScrollY(0);
-    Status("Save to Assets, then drag the model into a scene.");
+    Status(m_View.Face ? "Neutral face edits save to a new DNA file." : "Save to Assets, then drag the model into a scene.");
     if (m_ViewSettings)
     {
         auto& view = Section(*fields, "View settings");
         Control(view, "Exposure", m_View.Exposure, [this](float v) { m_View.Exposure = v; }, .2f, 2.f);
-        Control(view, "Brush radius", m_Brush, [this](float v) { m_Brush = v; }, .005f, .25f);
+        if (!m_View.Face)
+            Control(view, "Brush radius", m_Brush, [this](float v) { m_Brush = v; }, .005f, .25f);
         Control(view, "Yaw", m_View.Yaw, [this](float v) { m_View.Yaw = v; }, -180, 180);
         Control(view, "Pitch", m_View.Pitch, [this](float v) { m_View.Pitch = v; }, -90, 90);
         InspectorUI::AddActionButton(&view, "humanoid-template", "Reset view", [this] {
@@ -296,7 +392,14 @@ void HumanoidPanel::Refresh()
             m_View.Zoom = 1;
             Refresh();
         });
-        Caption(view, "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+        Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+    }
+    else if (m_View.Face)
+    {
+        auto& section = Section(*fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+            Control(section, FaceShape::Labels[i], m_Document.Model.at("face")[i].get<float>(),
+                    [this, i](float value) { m_Document.Model["face"][i] = value; }, -1.f, 1.f, "Face");
     }
     else if (m_Page == "Presets")
         AddPresets(*fields);
@@ -402,10 +505,13 @@ void HumanoidPanel::AddPose(UIElement& fields)
     }
     const auto& skins = model["skins"];
     if (skins.size() > 1)
+    {
+        auto selectors = std::make_unique<UIElement>();
+        selectors->AddClass("humanoid-skins");
         for (size_t i = 0; i < skins.size(); ++i)
         {
             const std::string title = Name(skins[i], "Skin " + std::to_string(i + 1));
-            auto* button = InspectorUI::AddActionButton(&fields, "humanoid-template", title, [this, i] {
+            auto* button = InspectorUI::AddActionButton(selectors.get(), "humanoid-template", title, [this, i] {
                 m_Skin = i;
                 m_JointPage = 0;
                 Refresh();
@@ -418,6 +524,8 @@ void HumanoidPanel::AddPose(UIElement& fields)
                     button->AddClass("humanoid-on");
             }
         }
+        fields.AddChild(std::move(selectors));
+    }
     const auto& skin = skins[m_Skin];
     if (!skin.contains("joints"))
         return;
@@ -719,7 +827,7 @@ HumanoidPanel::~HumanoidPanel()
         services->Textures().DiscardTextureDeferred(m_Texture);
 }
 
-void HumanoidPanel::ResetPreview()
+void HumanoidPanel::ResetPreview(bool keepFace)
 {
     m_History.Attach(m_Document, m_Settings, [this] {
         m_Play = m_Dragging = false;
@@ -728,11 +836,12 @@ void HumanoidPanel::ResetPreview()
     });
     m_Skin = m_JointPage = 0;
     m_JointFilter.clear();
-    m_View = {};
+    if (!keepFace)
+        m_View = {};
     m_View.Starter = m_Starter;
     m_Dirty = m_Show = true;
     m_Play = m_Turn = m_ViewSettings = m_Find = false;
-    if (!m_View.Load(m_Document))
+    if (!keepFace && !m_View.Load(m_Document))
         Status("Could not load preview geometry.");
 }
 
@@ -770,6 +879,18 @@ void HumanoidPanel::UpdateButtons()
         }
     };
     show("HPlay"_sid, m_Starter);
+    show("HRig"_sid, !m_View.Face);
+    show("HFind"_sid, !m_View.Face);
+    for (auto id : {"HFrame"_sid, "HHair"_sid, "HClothes"_sid, "HMarkers"_sid, "HMirror"_sid, "CreateCharacter"_sid})
+    {
+        auto* button = id == "CreateCharacter"_sid ? FindById(id) : m_Stage->FindById(id);
+        if (!button)
+            continue;
+        if (m_View.Face)
+            button->AddClass("humanoid-quiet");
+        else
+            button->RemoveClass("humanoid-quiet");
+    }
     show("HSplit"_sid, m_View.Photo.Valid);
     toggle(*m_Bottom, "HSplit"_sid, m_View.Reference && m_View.Split);
     toggle(*this, "HPreview"_sid, m_Show);
@@ -779,6 +900,7 @@ void HumanoidPanel::UpdateButtons()
         if (auto* button = root.FindById<Button>(id).Get())
             button->SetText(value);
     };
+    text(*this, "SaveCharacter"_sid, m_View.Face ? "Save DNA as…" : "Save as…");
     text(*m_Stage, "HProjection"_sid, m_View.Perspective ? "Persp" : "Ortho");
     text(*m_Stage, "HFrame"_sid, m_View.Frame.empty() ? "Auto" : m_View.Frame == "Face" ? "Head" : m_View.Frame);
     text(*m_Bottom, "HZoom"_sid, std::to_string(int(m_View.Zoom * 100)) + "%");
