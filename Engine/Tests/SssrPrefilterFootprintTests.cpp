@@ -24,7 +24,8 @@
 //     upstream FidelityFX uses — would pin the filter at its bias floor exactly
 //     where it is needed. The spatial term is what makes it act.
 
-#include <gtest/gtest.h>
+#include "SssrShaderSource.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <bit>
@@ -38,7 +39,7 @@
 #include <utility>
 #include <vector>
 
-#include "SssrShaderSource.h"
+#include <gtest/gtest.h>
 
 using GE::Tests::ReadSssrNodeSource;
 using GE::Tests::ReadSssrShaderSource;
@@ -169,11 +170,7 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
                     (declaration > normalEnd && declaration != std::string::npos)) << plane;
     }
 
-    long long arrayCount = 0;
-    for (std::size_t at = prefilter.find("[kTileTexels]"); at != std::string::npos;
-         at = prefilter.find("[kTileTexels]", at + 1))
-        ++arrayCount;
-    EXPECT_EQ(arrayCount, 7);
+    EXPECT_EQ(GameEngine::CountOccurrences(prefilter, "[kTileTexels]"), 7u);
     // Only one normal layout is compiled. Deck has three normal planes, generic has one.
     constexpr long long kGuaranteedSharedMemory = 16384;
     for (const long long planes : {6LL, 4LL})
@@ -332,10 +329,8 @@ TEST(SssrPrefilterFootprint, BlockReferenceIsPremultipliedAndDividedAfterInterpo
            "the filter falls back to its narrow footprint instead of indexing LDS with garbage";
 }
 
-// The reduction added to reproject put barriers in a shader that used to return
-// early on its bounds test. A `return` ahead of a barrier is non-uniform control
-// flow: undefined behaviour, and in practice a hang or a corrupted block average
-// on the partial groups at the right and bottom edges.
+// All threads must reach the reproject barriers. An early return at the image
+// edge can hang a partial group or corrupt its block average.
 TEST(SssrPrefilterFootprint, ReprojectReachesItsBarriersInUniformControlFlow)
 {
     const std::string reproject = ReadSssrShaderSource("ScreenSpaceReflections/sssr_reproject.comp");
