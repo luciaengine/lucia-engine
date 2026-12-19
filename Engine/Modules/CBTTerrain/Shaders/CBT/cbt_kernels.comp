@@ -1236,9 +1236,13 @@ bool CBT_PlanarNodeSplits(CBTPlanarCriterion c, CBTFrameParams fp, vec2 uvMin, v
     vec3 lo, hi;
     float boxRangeM;
     CBT_PlanarNodeBox(c, fp, uvMin, uvMax, lo, hi, boxRangeM);
+    float dist = CBT_DistanceToBox(lo, hi, c.CamRel);
+    // Plane and chain bounds only reduce the box range. Skip their lookups
+    // when the box alone already proves that the node is flat.
+    if (CBT_PlanarBoxFlat(c.View, boxRangeM, dist, c.FlatPx))
+        return false;
     precise float planeM = CBT_PlaneWidthOverUV(c.Cells, uvMin, uvMax) * abs(c.HeightScale);
     float rangeM = min(boxRangeM, planeM);
-    float dist = CBT_DistanceToBox(lo, hi, c.CamRel);
     uint levels = c.ChainLevels > 0u ? CBT_DrawnRangeChainLevels(CBT_ChainLevel(dist, c.ChainScale), c.ChainLevels) : 0u;
     if (levels > 0u)
     {
