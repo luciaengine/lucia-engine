@@ -479,18 +479,18 @@ float PtHemiOctInvJacobian(vec3 localDir)
     return 0.5 * qLen * qLen * qLen;
 }
 
+// Mix signed axes independently. Consecutive xor/multiply steps give
+// mirrored cells the same tag, so opposite walls can share a lighting sample.
+uint PtCellHash(ivec3 cell)
+{
+    uint key = PcgHash(uint(cell.x) ^ PcgHash(uint(cell.y)));
+    return PcgHash(key ^ uint(cell.z));
+}
+
 uint PtRadCacheHash(ivec3 cell, uint nFace, int level)
 {
-    uint h = 2166136261u;
-    h = (h ^ uint(cell.x)) * 16777619u;
-    h = (h ^ uint(cell.y)) * 16777619u;
-    h = (h ^ uint(cell.z)) * 16777619u;
-    h = (h ^ nFace) * 16777619u;
-    h = (h ^ uint(level)) * 16777619u;
-    h ^= (h >> 13u);
-    h *= 0x5bd1e995u;
-    h ^= (h >> 15u);
-    return h | 1u;
+    uint key = PcgHash(PtCellHash(cell) ^ nFace);
+    return PcgHash(key ^ uint(level)) | 1u;
 }
 
 void PtRadCacheComputeLevelBand(vec3 posWS, out int level0, out int level1, out float blend)
