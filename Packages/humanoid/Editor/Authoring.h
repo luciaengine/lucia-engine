@@ -287,14 +287,30 @@ public:
     {
         Image::Image8 Photo;
         float Scale = 1.f, Alpha = .5f, Crown = 0.f, Floor = 1.f;
+        DrawingFit::Pins Pins{};
         glm::vec2 Offset{};
     };
     std::array<ReferenceView, 4> Drawings;
     bool CalibrateDrawings = true, ProfileArms = false;
-    int DrawingIndex = 0;
+    int DrawingIndex = 0, PinIndex = -1;
+    bool PinDrawing(glm::vec2 pixel)
+    {
+        auto& d = Drawing();
+        if (!d.Photo.Valid || !Reference || PinIndex < 0 || PinIndex >= int(d.Pins.size()))
+            return false;
+        const glm::vec2 size(Width,Height), photo(d.Photo.Width,d.Photo.Height);
+        const float scale = d.Scale*std::min(size.x/photo.x,size.y/photo.y);
+        const auto uv = (pixel-size*(.5f+d.Offset))/(scale*photo)+.5f;
+        if (!(uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1) || (Split && pixel.x >= Width*.5f))
+            return false;
+        d.Pins[PinIndex] = {uv.x,uv.y};
+        PinIndex = -1;
+        return true;
+    }
     ReferenceView& Drawing() { return Drawings[DrawingIndex]; }
     void SelectDrawing(int i)
     {
+        PinIndex = -1;
         DrawingIndex = std::clamp(i, 0, 3);
         Yaw = DrawingIndex == 3 ? 180.f : 45.f * DrawingIndex;
         Pitch = 0;
@@ -314,7 +330,7 @@ public:
             if (png.empty())
                 return {};
             views.push_back({{"png", Base64Encode(std::span<const uint8_t>(png))},
-                             {"crown",d.Crown},{"floor",d.Floor},{"scale",d.Scale},{"alpha",d.Alpha},{"x",d.Offset.x},{"y",d.Offset.y}});
+                             {"pins",d.Pins},{"crown",d.Crown},{"floor",d.Floor},{"scale",d.Scale},{"alpha",d.Alpha},{"x",d.Offset.x},{"y",d.Offset.y}});
         }
         return {{"calibrate",CalibrateDrawings},{"profileArms",ProfileArms},{"views",views},{"index",DrawingIndex},{"show",Reference},{"split",Split}};
     }
@@ -341,6 +357,14 @@ public:
                 d.Photo = Image::Decode8(*bytes,"Drawing reference",Image::DecodeChannels::Rgba);
                 if (!d.Photo.Valid)
                     return false;
+                if (view.contains("pins"))
+                {
+                    view.at("pins").get_to(d.Pins);
+                    for (auto pin : d.Pins)
+                        for (float v : pin)
+                            if (!(v >= 0 && v <= 1))
+                                return false;
+                }
                 d.Crown = view.value("crown",0.f);
                 d.Floor = view.value("floor",1.f);
                 if (!(d.Crown >= 0 && d.Floor <= 1 && d.Floor-d.Crown >= .05f))
@@ -370,7 +394,7 @@ public:
             return false;
         DrawingFit fit;
         for (int i = 0; i < int(Drawings.size()); ++i)
-            fit.Measure(Drawings[i].Photo,i,Drawings[i].Crown,Drawings[i].Floor);
+            fit.Measure(Drawings[i].Photo,i,Drawings[i].Crown,Drawings[i].Floor,Drawings[i].Pins);
         return fit.Apply(doc,pose);
     }
 
@@ -431,9 +455,9 @@ public:
     bool AutoFit = true;
 
     CharacterDocument SceneModel(const CharacterDocument& doc, const CharacterDocument* body = nullptr,
-                                 glm::vec3 offset = {}) const
+                                 glm::vec3 offset = {}, void* player = nullptr, PosePlayer sample = nullptr) const
     {
-        if (!Face || (!body && Scalp.Empty()) || !m_Model)
+        if (!Face || !m_Model)
             return {};
         auto shape = *Face;
         doc.Model.at("face").get_to(shape.Weights);
@@ -465,6 +489,9 @@ public:
                 }
             output.Surface(m_Model->GetMesh(2 + eye), 2 + eye, shape, &image, EyeCenters[eye]);
         }
+        if (sample && (Playback.Selected >= Playback.Clips.size() ||
+                       !output.Animate(Playback.Clips[Playback.Selected],player,sample,shape)))
+            return {};
         output.Hair(Brows, shape, true);
         output.Hair(Scalp, shape, false);
         return output.Finish();
@@ -907,6 +934,7 @@ public:
         NailContacts = 0;
         std::vector<std::pair<glm::vec3,glm::vec3>> nails;
         LayerContact layers;
+        std::array<ClothFoldContact,5> folds;
         std::vector<std::vector<glm::vec3>> nextCloth;
         if (Starter && SimulateCloth)
             nextCloth.resize(m_Model->GetMeshCount());
@@ -1080,6 +1108,7 @@ public:
                 {
                     const float gap = std::max(.002f, pattern.Spacing);
                     p = previous ? layers.Sweep(garment, (*previous)[v], p, gap) : layers.Resolve(garment,p,gap);
+                    p = folds[garment].Resolve(glm::make_vec3(vertices[v].Position),p,.003f);
                     contacts.push_back(p);
                 }
                 normal = turn * normal;
@@ -1110,9 +1139,11 @@ public:
                     const auto a = mesh.Indices[j-2], b = mesh.Indices[j-1], c = mesh.Indices[j];
                     if (std::max({a,b,c}) < contacts.size())
                     {
-                        const auto motion = previous ? ((contacts[a]-(*previous)[a]) + (contacts[b]-(*previous)[b]) +
-                                                       (contacts[c]-(*previous)[c])) / 3.f : glm::vec3(0);
-                        layers.Add(garment,contacts[a],contacts[b],contacts[c],motion);
+                        if (previous)
+                            layers.AddMoving(garment,contacts[a],contacts[b],contacts[c],
+                                             (*previous)[a],(*previous)[b],(*previous)[c]);
+                        else
+                            layers.Add(garment,contacts[a],contacts[b],contacts[c]);
                     }
                 }
             if (!contacts.empty())
@@ -1235,6 +1266,18 @@ public:
                     m_Pixels[k + 3] = 255;
                 }
         };
+        if (Reference && photo.Valid && !output)
+        {
+            const glm::vec2 size(Width,Height), image(photo.Width,photo.Height);
+            const float scale = drawing.Scale*std::min(size.x/image.x,size.y/image.y);
+            for (auto pin : drawing.Pins)
+                if (pin[0] != 0 || pin[1] != 0)
+                {
+                    const auto pos = size*(.5f+drawing.Offset)+scale*image*(glm::vec2(pin[0],pin[1])-.5f);
+                    if (!Split || pos.x < Width*.5f)
+                        dot(pos,5);
+                }
+        }
         if (Guide && Starter && page == "Hands")
             for (const auto& mesh : model["meshes"])
             {

@@ -383,6 +383,7 @@ void HumanoidPanel::OpenDna()
         }
     }
 
+    m_ExportFaceClip = false;
     m_CanRefit = provider.GetFunction<WriteDna>("LuciaRefitDnaV1") != nullptr;
     m_Document = std::move(doc);
     m_Starter = false;
@@ -442,6 +443,11 @@ CharacterDocument HumanoidPanel::BakeView(bool visibleOnly) const
     if (visibleOnly && !m_View.Clothing)
         source.Model["asset"]["extras"]["bareFootExport"] = true;
     return BakeStarter(source, m_Settings);
+}
+
+CharacterDocument HumanoidPanel::SceneExport(const CharacterDocument* body) const
+{
+    return m_View.SceneModel(m_Document,body,.01f*m_BodyOffset,m_Player.get(),m_ExportFaceClip ? m_Sample : nullptr);
 }
 
 void HumanoidPanel::AddOutput(UIElement& fields)
@@ -521,6 +527,21 @@ void HumanoidPanel::AddOutput(UIElement& fields)
     };
     if (m_View.Face)
     {
+        const auto& playback = m_View.Playback;
+        if (m_Player && m_Sample && playback.Selected < playback.Clips.size())
+        {
+            auto* row = InspectorUI::AddRow(&exports);
+            InspectorUI::AddLabel(row,"Include facial clip");
+            InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row),m_ExportFaceClip)
+                ->SetOnValueChanged([this](bool value) { m_ExportFaceClip = value; });
+            Caption(exports,"Selected in Animation · "+playback.Clips[playback.Selected].Name);
+            InspectorUI::AddActionButton(&exports,"humanoid-template","Export head GLB…",[this,save] {
+                const auto head = SceneExport();
+                if (head.Binary.empty())
+                    return Status("Could not sample this face clip.");
+                save(".glb",head.Encode());
+            });
+        }
         auto& body = Section(fields,"Full body","humanoid-symbol-body");
         Caption(body,"Use a headless, rigged GLB in meters. Adjust the head offset in centimeters.");
         for (int i = 0; i < 3; ++i)
@@ -534,9 +555,9 @@ void HumanoidPanel::AddOutput(UIElement& fields)
             std::string bytes,error;
             if (!ReadFileTextShared(path,bytes) || !rig.Open(bytes,error))
                 return Status("Choose a rigged GLB with embedded resources.");
-            const auto result = m_View.SceneModel(m_Document,&rig,.01f*m_BodyOffset);
+            const auto result = SceneExport(&rig);
             if (result.Binary.empty())
-                return Status("The body needs a Head joint and inverse bind matrices.");
+                return Status("Check the body Head joint, inverse bind matrices and selected facial clip.");
             save(".glb",result.Encode());
         });
     }
@@ -671,8 +692,6 @@ void HumanoidPanel::Save(bool create)
 {
     if (m_View.Face && !create)
         return SaveDna();
-    if (m_View.Face && m_View.Scalp.Empty())
-        return Status("Load a fitted scalp groom before creating a scene head.");
     auto& engine = EngineCore::GetInstance();
     const auto& root = engine.GetResolvedAssetRoot();
     auto path = create ? root / "Humanoid.glb" : Platform::SaveFile(root, "Character", "*.glb");
@@ -695,8 +714,10 @@ void HumanoidPanel::Save(bool create)
     }
     if (LowerCaseExtension(path) != ".glb" || RelativePathUnderRoot(path, root).empty())
         return Status("Choose a .glb file inside the project's Assets folder.");
-    auto output = m_View.Face ? m_View.SceneModel(m_Document) :
+    auto output = m_View.Face ? SceneExport() :
                   m_Starter ? BakeView() : m_Document;
+    if (m_View.Face && output.Binary.empty())
+        return Status("Could not export this face. Check the selected clip.");
     if (!m_View.Face && !m_Starter && !Strokes(output).empty())
     {
         if (!ApplySculpt(output))
@@ -1891,6 +1912,27 @@ void HumanoidPanel::Refresh()
                 option("Calibrate views",m_View.CalibrateDrawings);
                 if (m_View.DrawingIndex == 2)
                     option("Lower side arms",m_View.ProfileArms);
+                if (m_View.DrawingIndex == 0 || m_View.DrawingIndex == 3)
+                {
+                    Caption(refs,"For hidden joints, choose a pin and click its position on the drawing.");
+                    auto& pins = ToolRow(refs);
+                    pins.AddClass("humanoid-grid");
+                    for (int i = 0; i < int(DrawingFit::Labels.size()); ++i)
+                    {
+                        auto* pin = ToolButton(pins,"humanoid-option",DrawingFit::Labels[i],[this,i] {
+                            m_View.PinIndex = m_View.PinIndex == i ? -1 : i;
+                            m_View.Reference = true;
+                            Refresh();
+                        });
+                        if (m_View.PinIndex == i)
+                            pin->AddClass("humanoid-on");
+                    }
+                    InspectorUI::AddActionButton(&refs,"humanoid-template","Clear joint pins",[this] {
+                        m_View.Drawing().Pins = {};
+                        m_View.PinIndex = -1;
+                        Refresh();
+                    });
+                }
                 auto& fit = ToolRow(refs);
                 for (bool pose : {false,true})
                     ToolButton(fit,"humanoid-option",pose ? "Fit body + pose" : "Fit body",[this,pose,alignViews] {
@@ -2765,7 +2807,7 @@ void HumanoidPanel::UpdateButtons()
         if (!button)
             continue;
         if (m_View.Face && !(id == "HHair"_sid && m_View.HasHair()) &&
-            !(id == "CreateCharacter"_sid && !m_View.Scalp.Empty()))
+            id != "CreateCharacter"_sid)
             button->AddClass("humanoid-quiet");
         else
             button->RemoveClass("humanoid-quiet");
@@ -2950,6 +2992,15 @@ void HumanoidPanel::BindTools()
     });
     image->RegisterEventHandler(kEventMouseDown, [this, image, point](UIEvent& e) {
         m_Start = m_Last = point(e);
+        if (m_ViewSettings && m_Starter && m_View.PinIndex >= 0 && e.Button == 0)
+        {
+            if (m_View.PinDrawing(m_Start))
+                Refresh();
+            else
+                Status("Click inside the visible drawing.");
+            e.Stop();
+            return;
+        }
         if (m_Find)
         {
             if (auto part = m_View.Part(int(m_Start.x), int(m_Start.y)))

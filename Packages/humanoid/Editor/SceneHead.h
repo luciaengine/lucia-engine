@@ -2,6 +2,8 @@
 
 #include "GlbBuilder.h"
 #include "FaceShape.h"
+#include "FacePlayback.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "StrandGroom.h"
 #include "ShoulderSeam.h"
 #include "../Native/HairDynamics.h"
@@ -20,6 +22,13 @@ class SceneHead : private GlbBuilder
     using Json = nlohmann::json;
     ShoulderSeam m_Seam;
     glm::vec3 m_Center{};
+    struct FacialPart
+    {
+        size_t Mesh = 0, Node = 0;
+        std::vector<glm::vec3> Rest;
+        std::vector<uint32_t> Indices;
+    };
+    std::array<FacialPart,4> m_Parts;
     size_t m_FirstMesh = 0;
     int m_Skin = -1;
     uint16_t m_Head = 0, m_Neck = 0;
@@ -223,8 +232,82 @@ public:
             geometry.UV.push_back(index < 2 ? glm::make_vec2(vertex.TexCoords) :
                                   .5f + glm::vec2(eye.x, -eye.y) / 3.6f);
         }
+        m_Parts[index] = {m_Model["meshes"].size(),m_Model["nodes"].size(),geometry.Positions,geometry.Indices};
         Part(names[index], geometry, texture && texture->Valid ? glm::vec3(1.f) :
             index == 0 ? glm::vec3(.5f, .29f, .19f) : glm::vec3(.73f, .69f, .64f), texture);
+    }
+
+    // Export ordinary glTF weights. RigLogic runs only during authoring.
+    // Key selection retains short actions such as a blink on longer clips.
+    bool Animate(const FaceClip& clip, void* player, PosePlayer sample, const FaceShape& face)
+    {
+        if (!player || !sample || clip.Tracks.empty() || clip.Tracks.front().empty())
+            return false;
+        const auto frames = clip.KeyFrames(Components::MorphTargetWeights::kMaxWeights);
+        FacePlayback playback;
+        playback.Clips.push_back(clip);
+        std::vector<float> times, weights;
+        for (size_t key = 0; key < frames.size(); ++key)
+        {
+            playback.Time = float(frames[key])/clip.Rate;
+            if (!playback.Evaluate(player,sample))
+                return false;
+            times.push_back(playback.Time);
+            for (size_t j = 0; j < frames.size(); ++j)
+                weights.push_back(j == key ? 1.f : 0.f);
+            for (size_t part = 0; part < m_Parts.size(); ++part)
+            {
+                const auto& base = m_Parts[part];
+                const auto& pose = playback.Pose[part];
+                if (pose.empty() || pose.size() != base.Rest.size())
+                    return false;
+                std::vector<glm::vec3> deltas;
+                deltas.reserve(pose.size());
+                for (const auto& v : pose)
+                {
+                    const glm::vec3 p(v.X,v.Y,v.Z);
+                    if (!std::isfinite(glm::dot(p,p)))
+                        return false;
+                    deltas.push_back(.01f*(part == 0 ? face.Apply(p) : p)-base.Rest[deltas.size()]);
+                }
+                std::vector<glm::vec3> normals(pose.size(),glm::vec3(0));
+                for (size_t i = 2; i < base.Indices.size(); i += 3)
+                {
+                    const auto a = base.Indices[i-2], b = base.Indices[i-1], c = base.Indices[i];
+                    const auto ab = base.Rest[b]-base.Rest[a], ac = base.Rest[c]-base.Rest[a];
+                    const auto before = glm::cross(ab,ac);
+                    const auto after = glm::cross(ab+deltas[b]-deltas[a],ac+deltas[c]-deltas[a]);
+                    if (glm::length(before) < 1.e-10f || glm::length(after) < 1.e-10f)
+                        continue;
+                    const auto change = glm::normalize(after)-glm::normalize(before);
+                    for (auto v : {a,b,c})
+                        normals[v] += change;
+                }
+                std::vector<uint32_t> counts(pose.size());
+                for (auto v : base.Indices)
+                    ++counts[v];
+                for (size_t v = 0; v < normals.size(); ++v)
+                    normals[v] /= float(std::max(1u,counts[v]));
+                auto& mesh = m_Model["meshes"][base.Mesh];
+                mesh["primitives"][0]["targets"].push_back({{"POSITION",Positions(deltas)},
+                    {"NORMAL",Buffer(normals,"VEC3",5126)}});
+                mesh["extras"]["targetNames"].push_back("Expression "+std::to_string(key+1));
+                mesh["weights"].push_back(0.f);
+            }
+        }
+        times.push_back(clip.Duration());
+        for (size_t j = 0; j < frames.size(); ++j)
+            weights.push_back(j+1 == frames.size() ? 1.f : 0.f);
+        const int input = Buffer(times,"SCALAR",5126);
+        m_Model["accessors"][input]["min"] = {0.f};
+        m_Model["accessors"][input]["max"] = {times.back()};
+        const int output = Buffer(weights,"SCALAR",5126);
+        Json animation{{"name",clip.Name}};
+        animation["samplers"].push_back({{"input",input},{"output",output},{"interpolation","LINEAR"}});
+        for (const auto& part : m_Parts)
+            animation["channels"].push_back({{"sampler",0},{"target",{{"node",part.Node},{"path","weights"}}}});
+        m_Model["animations"].push_back(std::move(animation));
+        return true;
     }
 
     void Hair(const StrandGroom& groom, const FaceShape& face, bool brows)

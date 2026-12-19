@@ -1,3 +1,7 @@
+#include "Engine/Rendering/AnimationSampling.h"
+#include "ECSModules/Rendering/ClipStore.h"
+#include "Components/Rendering/MorphTargetWeights.h"
+#include "Assets/AnimationClip.h"
 #include "RigTools.h"
 #include "PosePresets.h"
 #include "Authoring.h"
@@ -1199,5 +1203,135 @@ TEST(Humanoid, PairedCutEdgesMeetAtCorrespondingPoints)
     auto baked = BakeStarter(doc,settings);
     ASSERT_TRUE(ReadStarterSettings(baked,settings));
     EXPECT_EQ(Tailoring::Read(baked.Model).Join,pattern.Join);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, FacialClipDrivesImportedRuntimeMorphWeights)
+{
+    SceneHead scene;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[1].Position[0] = 1;
+    mesh.Vertices[2].Position[1] = 1;
+    mesh.Indices = {0,1,2};
+    for (size_t i = 0; i < 4; ++i)
+        scene.Surface(mesh,i,{},nullptr);
+    FaceClip clip;
+    ASSERT_TRUE(clip.Load({{"name","Blink"},{"fps",10},{"tracks",{{"a",{0,1,0}}}}}));
+    auto sample = [](void*, const char* const*, const float* values, size_t, void* context, ReceivePose receive) {
+        const DnaPoint points[] = {{0,0,0},{1,0,0},{0,1+values[0],0}};
+        for (size_t i = 0; i < 4; ++i)
+            if (!receive(context,i,points,3))
+                return false;
+        return true;
+    };
+    ASSERT_TRUE(scene.Animate(clip,&scene,sample,{}));
+    const auto bytes = scene.Finish().Encode();
+    ModelAsset asset(GUID::Generate(),"Expression.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}));
+    ASSERT_EQ(asset.GetEmbeddedClipGuids().size(),1u);
+    auto& store = Engine::Renderer::ClipStore::Instance();
+    const auto animation = store.Get(store.GetIndexIfPresent(asset.GetEmbeddedClipGuids()[0]));
+    ASSERT_TRUE(animation);
+    auto data = animation->GetRuntimeData();
+    ASSERT_TRUE(data);
+    for (const auto& part : asset.GetMeshes())
+    {
+        Components::MorphTargetWeights weights;
+        weights.weightCount = uint32(part.MorphTargets.size());
+        ASSERT_TRUE(Engine::Renderer::SampleMorphWeights(*data,.1f,part,weights));
+        Vector<Vertex> moved;
+        ApplyMorphTargets(part,weights.weights,weights.weightCount,moved);
+        EXPECT_NEAR(moved[2].Position[1],.02f,.00001f);
+        ASSERT_TRUE(Engine::Renderer::SampleMorphWeights(*data,.15f,part,weights));
+        ApplyMorphTargets(part,weights.weights,weights.weightCount,moved);
+        EXPECT_NEAR(moved[2].Position[1],.015f,.00001f);
+    }
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, LongExpressionClipRetainsSingleFrameBlink)
+{
+    FaceClip clip;
+    clip.Names = {"blink"};
+    clip.Tracks.emplace_back(300,0.f);
+    clip.Tracks[0][91] = 1.f;
+    auto keys = clip.KeyFrames(64);
+    EXPECT_EQ(keys.front(),0u);
+    EXPECT_EQ(keys.back(),299u);
+    EXPECT_TRUE(std::ranges::find(keys,91u) != keys.end());
+    EXPECT_LE(keys.size(),64u);
+}
+
+TEST(Humanoid, TwoLinkDrawingFitDetectsRaisedForearmAndIgnoresStrayMarks)
+{
+    CharacterPreview preview;
+    auto& image = preview.Drawing().Photo;
+    image.Width = image.Height = 200;
+    image.Valid = true;
+    image.Channels = 4;
+    image.Pixels.resize(200*200*4);
+    auto fill = [&](int x0,int y0,int x1,int y1) {
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+                image.Pixels[(y*200+x)*4+3] = 255;
+    };
+    fill(83,10,117,189);
+    fill(116,51,155,66);
+    fill(144,26,156,62);
+    fill(199,55,199,55);
+    auto doc = MakeStarterRig();
+    ASSERT_TRUE(preview.Reconstruct(doc,true));
+    const auto& nodes = doc.Model.at("nodes");
+    auto find = [&](std::string_view name) {
+        for (const auto& node : nodes)
+            if (node.at("name") == name)
+                return node.value("rotation",std::array<float,4>{0,0,0,1})[2];
+        return 0.f;
+    };
+    EXPECT_LT(std::abs(find("LeftUpperArm")),.21f);
+    EXPECT_GT(find("LeftLowerArm"),.48f);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, DrawingPinUsesRegisteredCoordinatesAndSurvivesSave)
+{
+    CharacterPreview preview, loaded;
+    preview.Resize(400,400);
+    auto& d = preview.Drawing();
+    d.Photo = {{12,45,80,255},1,1,4,true};
+    d.Scale = .5f;
+    d.Offset = {.1f,.1f};
+    preview.Reference = true;
+    preview.PinIndex = 3;
+    ASSERT_FALSE(preview.PinDrawing({1,1}));
+    ASSERT_TRUE(preview.PinDrawing({preview.Width*.6f,preview.Height*.6f}));
+    ASSERT_TRUE(loaded.LoadDrawings(preview.SaveDrawings()));
+    EXPECT_NEAR(loaded.Drawing().Pins[3][0],.5f,.001f);
+    EXPECT_NEAR(loaded.Drawing().Pins[3][1],.5f,.001f);
+}
+
+TEST(Humanoid, RotatingTriangleStopsACrossingNearItsMovingCorner)
+{
+    LayerContact layers;
+    layers.AddMoving(0,{-.15f,0,.2f},{.15f,0,.2f},{0,.3f,.2f},
+                       {-.15f,0,.26f},{.15f,0,.26f},{0,.3f,.08f});
+    const glm::vec3 still(0,.27f,.145f);
+    EXPECT_NEAR(layers.Sweep(1,still,still,.003f).z,.203f,.0001f);
+}
+
+TEST(Humanoid, FoldContactIgnoresSewnNeighborsButSeparatesRemoteFabric)
+{
+    ClothFoldContact fold;
+    glm::vec3 p(.2f,.8f,.1f);
+    fold.Resolve(p,p,.005f);
+    EXPECT_EQ(fold.Resolve(p,p,.005f),p);
+    EXPECT_NEAR(glm::distance(fold.Resolve(-p,p,.005f),p),.005f,.0001f);
 }
 }

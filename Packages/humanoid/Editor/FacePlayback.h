@@ -51,6 +51,58 @@ struct FaceClip
         return true;
     }
 
+    std::vector<size_t> KeyFrames(size_t capacity) const
+    {
+        if (Tracks.empty() || Tracks.front().empty() || capacity < 2)
+            return {};
+        const size_t count = Tracks.front().size();
+        std::vector<size_t> keys{0};
+        if (count > 1)
+            keys.push_back(count-1);
+        // Subdivide the interval whose linear reconstruction misses the
+        // largest control excursion. Recompute only the two new intervals.
+        struct Interval { size_t First, Last, Peak; float Error; };
+        std::vector<Interval> intervals;
+        auto inspect = [&](size_t a,size_t b) {
+            if (b <= a+1)
+                return;
+            Interval interval{a,b,a,0};
+            for (const auto& track : Tracks)
+                for (size_t i = a+1; i < b; ++i)
+                {
+                    const float t = float(i-a)/float(b-a);
+                    const float error = std::abs(track[i]-std::lerp(track[a],track[b],t));
+                    if (error > interval.Error)
+                    {
+                        interval.Peak = i;
+                        interval.Error = error;
+                    }
+                }
+            if (interval.Error > .00001f)
+                intervals.push_back(interval);
+        };
+        if (count <= capacity)
+        {
+            keys.resize(count);
+            for (size_t i = 0; i < count; ++i)
+                keys[i] = i;
+            return keys;
+        }
+        inspect(0,count-1);
+        while (!intervals.empty() && keys.size() < capacity)
+        {
+            const auto peak = std::max_element(intervals.begin(),intervals.end(),
+                [](auto a,auto b) { return a.Error < b.Error; });
+            const auto range = *peak;
+            intervals.erase(peak);
+            keys.push_back(range.Peak);
+            inspect(range.First,range.Peak);
+            inspect(range.Peak,range.Last);
+        }
+        std::sort(keys.begin(),keys.end());
+        return keys;
+    }
+
     float Duration() const { return Tracks.empty() ? 0.f : float(Tracks.front().size()) / Rate; }
 
     std::vector<float> Sample(float time) const
