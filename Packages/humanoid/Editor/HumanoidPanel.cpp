@@ -261,6 +261,13 @@ void HumanoidPanel::Refresh()
         Control(view, "Brush radius", m_Brush, [this](float v) { m_Brush = v; }, .005f, .25f);
         Control(view, "Yaw", m_View.Yaw, [this](float v) { m_View.Yaw = v; }, -180, 180);
         Control(view, "Pitch", m_View.Pitch, [this](float v) { m_View.Pitch = v; }, -90, 90);
+        InspectorUI::AddActionButton(&view, "humanoid-template", "Reset view", [this] {
+            m_View.Markers = m_Turn = false;
+            m_View.Pan = {};
+            m_View.Yaw = m_View.Pitch = 0;
+            m_View.Zoom = 1;
+            Refresh();
+        });
         Caption(view, "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
     }
     else if (m_Page == "Presets")
@@ -723,7 +730,18 @@ void HumanoidPanel::UpdateButtons()
     toggle(*m_Bottom, "HRig"_sid, m_View.Rig);
     toggle(*m_Bottom, "HStudio"_sid, !m_View.Rig && !m_View.Wire && !m_View.Clay);
     toggle(*m_Bottom, "HRefs"_sid, m_View.Reference);
-    toggle(*m_Bottom, "HSplit"_sid, m_View.Split);
+    auto show = [this](StringId id, bool visible) {
+        if (auto* button = m_Bottom->FindById(id))
+        {
+            if (visible)
+                button->RemoveClass("humanoid-quiet");
+            else
+                button->AddClass("humanoid-quiet");
+        }
+    };
+    show("HPlay"_sid, m_Starter);
+    show("HSplit"_sid, m_View.Photo.Valid);
+    toggle(*m_Bottom, "HSplit"_sid, m_View.Reference && m_View.Split);
     toggle(*this, "HPreview"_sid, m_Show);
     toggle(*this, "HTurn"_sid, m_Turn);
     toggle(*this, "HSettings"_sid, m_ViewSettings);
@@ -735,7 +753,6 @@ void HumanoidPanel::UpdateButtons()
     text(*m_Stage, "HFrame"_sid, m_View.Frame.empty() ? "Auto" : m_View.Frame == "Face" ? "Head" : m_View.Frame);
     text(*m_Bottom, "HZoom"_sid, std::to_string(int(m_View.Zoom * 100)) + "%");
     text(*m_Bottom, "HPlay"_sid, m_Play ? "Pause" : "Play");
-    text(*m_Bottom, "HHide"_sid, m_Show ? "Scene" : "Preview");
 }
 
 void HumanoidPanel::BindTools()
@@ -773,7 +790,6 @@ void HumanoidPanel::BindTools()
     bind("HRedo"_sid, [this] { if (m_History.Step(m_Document, m_Settings, true)) Refresh(); });
     bind("HSettings"_sid, [this] { m_ViewSettings = !m_ViewSettings; Refresh(); });
     bind("HPreview"_sid, [this] { m_Show = !m_Show; });
-    bind("HHide"_sid, [this] { m_Show = !m_Show; });
     bind("HFrame"_sid, [this] {
         auto& frame = m_View.Frame;
         frame = frame.empty() ? "Face" : frame == "Face" ? "Hands" : frame == "Hands" ? "Feet" :
@@ -790,8 +806,6 @@ void HumanoidPanel::BindTools()
     bind("HClothes"_sid, [this] { m_View.Clothing = !m_View.Clothing; });
     bind("HMarkers"_sid, [this] { m_View.Markers = !m_View.Markers; });
     bind("HMirror"_sid, [this] { m_Mirror = !m_Mirror; });
-    bind("HMinus"_sid, [this] { m_View.Zoom = std::max(.25f, m_View.Zoom / 1.25f); });
-    bind("HPlus"_sid, [this] { m_View.Zoom = std::min(12.f, m_View.Zoom * 1.25f); });
     bind("HZoom"_sid, [this] { m_View.Zoom = 1; m_View.Pan = {}; });
     bind("HTurn"_sid, [this] { m_Turn = !m_Turn; });
     bind("HPlay"_sid, [this] {
@@ -808,14 +822,13 @@ void HumanoidPanel::BindTools()
         else
             Refresh();
     });
-    bind("HOrbit"_sid, [this] { m_View.Markers = m_Turn = false; m_View.Pan = {}; m_View.Yaw = m_View.Pitch = 0; });
     bind("HStudio"_sid, [this] { m_View.Clay = m_View.Wire = m_View.Rig = false; });
     bind("HClay"_sid, [this] { m_View.Clay = true; m_View.Wire = m_View.Rig = false; });
     bind("HWire"_sid, [this] { m_View.Wire = true; m_View.Clay = m_View.Rig = false; });
     bind("HRig"_sid, [this] { m_View.Rig = true; m_View.Clay = m_View.Wire = false; });
     bind("HExpand"_sid, [this] {
         m_Expanded = !m_Expanded;
-        if (auto* tip = m_Stage->FindById("HTip"_sid))
+        if (auto* tip = m_Stage->FindById("SceneExtensionPill"_sid))
         {
             if (m_Expanded)
                 tip->AddClass("humanoid-quiet");
@@ -827,7 +840,7 @@ void HumanoidPanel::BindTools()
     bind("HRefs"_sid, [this] {
         if (m_View.Reference)
         {
-            m_View.Reference = false;
+            m_View.Reference = m_View.Split = false;
             return;
         }
         auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Reference", "*.png");
@@ -925,7 +938,7 @@ void HumanoidPanel::BindTools()
                 for (const auto& [pos, name] : m_View.Landmarks)
                     if (glm::distance(pos, p) < 9)
                         hint = name;
-                if (auto* tip = m_Stage->FindById<Label>("HTip"_sid).Get())
+                if (auto* tip = m_Stage->FindById<Label>("SceneExtensionPill"_sid).Get())
                     tip->SetText(hint);
             }
             return;

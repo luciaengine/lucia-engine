@@ -201,11 +201,11 @@
     min-height: 0;
     background-color: var(--ui_color_bg_panel);
 }
-.humanoid-tip {
-    padding: 6px;
-    font-size: 13px;
-    color: var(--ui_color_text_secondary);
-    background-color: var(--ui_color_bg_toolbar);
+.humanoid-modes {
+    flex-direction: row;
+    align-items: center;
+    gap: 1px;
+    flex-shrink: 0;
 }
 .humanoid-on {
     background-color: var(--ui_color_accent_translucent);
@@ -282,12 +282,6 @@
 .humanoid-tool-expand {
     background-image: url("editor:Icons/expand.svg");
 }
-.humanoid-tool-minus {
-    background-image: url("humanoid:Editor/Icons/minus.svg");
-}
-.humanoid-tool-plus {
-    background-image: url("editor:Icons/plus.svg");
-}
 .humanoid-tool-find {
     background-image: url("editor:Icons/search.svg");
 }
@@ -309,14 +303,8 @@
 .humanoid-tool-split {
     background-image: url("editor:Icons/layout3split.svg");
 }
-.humanoid-tool-orbit {
-    background-image: url("editor:Icons/navgizmo.svg");
-}
 .humanoid-tool-play {
     background-image: url("editor:Icons/play-symbol.svg");
-}
-.humanoid-tool-hide {
-    background-image: url("editor:Icons/3d.svg");
 }
 .humanoid-tool-newcharacter {
     background-image: url("humanoid:Editor/Icons/body.svg");

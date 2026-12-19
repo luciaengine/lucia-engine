@@ -49,24 +49,23 @@
             </UIElement>
           </ScrollView>
         </UIElement>
-        <UIElement id="HImage" class="humanoid-image" />
+        <UIElement id="HImage" class="humanoid-image">
+          <SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill" text="Drag to orbit · Scroll to zoom · Markers to sculpt" />
+        </UIElement>
       </UIElement>
-      <Label id="HTip" class="humanoid-tip" text="Drag to orbit. Scroll to zoom. Enable Markers to sculpt." />
     </UIElement>
     <UIElement id="HumanoidBottom" class="humanoid-bar">
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-minus humanoid-icon-only" id="HMinus" tooltip="Zoom out" />
-      <Button class="small secondary" id="HZoom" text="100%" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-plus humanoid-icon-only" id="HPlus" tooltip="Zoom in" />
+      <Button class="small secondary" id="HZoom" tooltip="Reset zoom and pan" text="100%" />
       <Button class="small secondary humanoid-scene-tool humanoid-tool-find" id="HFind" tooltip="Pick a character part to open its controls" text="Find controls" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-studio" id="HStudio" tooltip="Studio" text="Studio" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-clay" id="HClay" tooltip="Clay" text="Clay" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-wire" id="HWire" tooltip="Wire" text="Wire" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-rig" id="HRig" tooltip="Rig" text="Rig" />
+      <UIElement class="humanoid-modes">
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-studio" id="HStudio" tooltip="Studio" text="Studio" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-clay" id="HClay" tooltip="Clay" text="Clay" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-wire" id="HWire" tooltip="Wire" text="Wire" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-rig" id="HRig" tooltip="Rig" text="Rig" />
+      </UIElement>
       <Button class="small secondary humanoid-scene-tool humanoid-tool-refs" id="HRefs" tooltip="Open or hide a PNG reference" text="References" />
       <Button class="small secondary humanoid-scene-tool humanoid-tool-split humanoid-icon-only" id="HSplit" tooltip="Compare with the loaded reference" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-orbit humanoid-icon-only" id="HOrbit" tooltip="Reset the view and orbit with the mouse" />
       <Button class="small secondary humanoid-scene-tool humanoid-tool-play" id="HPlay" tooltip="Play" text="Play" />
-      <Button class="small secondary humanoid-scene-tool humanoid-tool-hide" id="HHide" tooltip="Switch between the scene and the character" text="Scene" />
     </UIElement>
   </UIElement>
   <UIElement class="humanoid-workspace">

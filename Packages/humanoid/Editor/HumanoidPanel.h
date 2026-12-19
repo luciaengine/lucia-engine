@@ -26,7 +26,7 @@ public:
 
     HumanoidPanel();
     ~HumanoidPanel() override;
-    UIElement* SceneBottomToolbar() override { return m_Bottom.get(); }
+    UIElement* SceneBottomToolbar() override { return m_Show ? m_Bottom.get() : nullptr; }
     UIElement* SceneViewportOverlay() override { return m_Show ? m_Stage.get() : nullptr; }
     void UpdateSceneTools(float delta) override;
     void SetOpenColorPickerWindow(OpenColorPickerWindowFn open) override { m_OpenPicker = std::move(open); }

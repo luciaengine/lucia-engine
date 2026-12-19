@@ -231,6 +231,7 @@
 #include "SceneView/SceneViewRenderCoordinator.h"
 #include "SceneView/SceneViewController.h"
 #include "Rendering/Core/ReverseZ.h"
+#include "SceneView/SceneViewport/SceneViewHoverPill.h"
 #include "SceneView/SceneViewport/SceneViewport.h"
 #include "SceneView/SceneViewport/SceneViewportRegistry.h"
 
@@ -369,7 +370,13 @@ void SyncSceneTools(UIElement& scene, DockingManager& docking, float delta)
         }
     }
     MountSceneTools(scene.FindById("SceneExtensionToolbar"_sid), tools ? tools->SceneBottomToolbar() : nullptr);
-    MountSceneTools(scene.FindById("SceneExtensionOverlay"_sid), tools ? tools->SceneViewportOverlay() : nullptr);
+    auto* overlay = tools ? tools->SceneViewportOverlay() : nullptr;
+    MountSceneTools(scene.FindById("SceneExtensionOverlay"_sid), overlay);
+    if (overlay)
+    {
+        if (auto* pill = overlay->FindById<SceneViewHoverPill>("SceneExtensionPill"_sid).Get())
+            pill->Show(pill->GetText(), false, {}, {});
+    }
     if (tools)
         tools->UpdateSceneTools(delta);
 }

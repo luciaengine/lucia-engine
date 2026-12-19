@@ -15,6 +15,7 @@ public:
     virtual ~ISceneViewTools() = default;
     virtual int SceneToolPriority() const { return 0; }
     virtual UIElement* SceneBottomToolbar() = 0;
+    /// A SceneViewHoverPill named SceneExtensionPill shows its text at the bottom center of its parent.
     virtual UIElement* SceneViewportOverlay() { return nullptr; }
     virtual void UpdateSceneTools(float /*deltaSeconds*/) {}
 };
