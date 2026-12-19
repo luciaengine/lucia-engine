@@ -19,7 +19,7 @@
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Audio/AudioListener.h"
 #include "Components/Transform.h"
-#include "ECS/World.h"
+#include "ECS/ECSTemplates.h"
 #include "ECSModules/Audio/Systems/AudioEmitterSystem.h"
 #include "ECSModules/Audio/Systems/AudioListenerSystem.h"
 #include "ECSModules/Audio/Systems/PhysicsAudioSystem.h"

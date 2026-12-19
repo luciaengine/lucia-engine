@@ -21,6 +21,7 @@
 #include "JobSystem/TaskSlabPool.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Memory/AllocationCountScope.h"
+#include "Memory/Testing/ScopedAllocationRecord.h"
 
 #include <gtest/gtest.h>
 
@@ -1180,11 +1181,14 @@ TEST(ParallelFor, AChunkedRunRethrowsAChunksThrowOnEveryPath)
 // on its first slab release, so the window counts this thread only.
 TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
 {
+    // Start with the pool's own provisioned slabs regardless of prior suites.
+    const HeldSlabFreelist emptied;
     WorkStealingThreadPool pool(4);
     constexpr size_t kMinBatchSize = 64;
     constexpr size_t kParallelCount = 16 * kMinBatchSize;
-    constexpr size_t kWarmupCalls = 16;
     constexpr size_t kCalls = 1000;
+    // Exercise a full window so the caller crosses queue block boundaries during warmup.
+    constexpr size_t kWarmupCalls = kCalls;
     std::atomic<size_t> covered{0};
     const auto cover = [&covered](size_t begin, size_t end) { covered.fetch_add(end - begin); };
     const auto callEveryPath = [&pool, &cover] {
@@ -1194,16 +1198,34 @@ TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
     };
     for (size_t call = 0; call < kWarmupCalls; ++call)
         callEveryPath();
+    const auto slabsBefore = JobSystem::Detail::GetTaskSlabStatsForTests();
 
+    // The recorder observes process windows. Only the caller's requests count against the contract.
+    const Memory::Testing::ScopedAllocationRecord record;
     uint64_t allocations = 0;
     {
+        const Memory::AllocationCountScope process(Memory::CountWindow::Process);
         const Memory::AllocationCountScope scope(Memory::CountWindow::ThisThread);
         for (size_t call = 0; call < kCalls; ++call)
             callEveryPath();
         allocations = scope.Count();
     }
     EXPECT_EQ(covered.load(), (kWarmupCalls + kCalls) * (2 * kParallelCount + kMinBatchSize));
-    EXPECT_EQ(allocations, 0u);
+    std::string callerRequests;
+    if (allocations != 0)
+    {
+        const auto count = record.RecordedCount();
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto request = record.At(i);
+            if (request.Thread == std::this_thread::get_id())
+                callerRequests += std::to_string(request.Bytes) + " bytes ";
+        }
+    }
+    EXPECT_EQ(allocations, 0u)
+        << "recorded caller requests: " << callerRequests << "\n"
+        << "task slab heap allocations across all threads: "
+        << JobSystem::Detail::GetTaskSlabStatsForTests().HeapAllocs - slabsBefore.HeapAllocs;
 }
 
 } // namespace

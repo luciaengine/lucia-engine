@@ -2996,8 +2996,8 @@ TEST(OceanQueryTests, UnrecordedGPUQueryStaysAheadOfNewerRequests)
     const Mathematics::WorldPosition first{12.0, 0.0, -8.0}, second{50.0, 0.0, 60.0};
     const auto token = query.Enqueue(&first, 1u);
     query.Enqueue(&second, 1u);
-    ASSERT_EQ(query.PrepareNext({}, {}, OceanAnchor{}, false), token);
-    ASSERT_EQ(query.PrepareNext({}, {}, OceanAnchor{}, false), token);
+    ASSERT_EQ(query.PrepareNext(OceanParamsGPU{}, OceanCascadeLayoutGPU{}, OceanAnchor{}, false), token);
+    ASSERT_EQ(query.PrepareNext(OceanParamsGPU{}, OceanCascadeLayoutGPU{}, OceanAnchor{}, false), token);
     OceanGPUQueryParamsGPU params{};
     query.FillParams(params);
     EXPECT_FLOAT_EQ(params.Points[0][0], static_cast<float>(first.X));

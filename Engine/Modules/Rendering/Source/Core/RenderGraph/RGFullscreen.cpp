@@ -38,7 +38,7 @@ struct FullscreenPassData
     uint32_t Width = 0;
     uint32_t Height = 0;
     GraphicsPipelineId PipelineId{};
-    DescriptorSetLayoutDesc Layout;
+    const DescriptorSetLayoutDesc* Layout = nullptr;
     PipelineHandle Pipeline{};
     DescriptorSetHandle DescriptorSet{};
 };
@@ -82,8 +82,11 @@ bool PrepareFullscreenPass(RGPrepareContext& context, FullscreenPassData& data)
         if (!data.Buffers[index].Buffer.IsValid())
             return false;
 
+    if (data.Layout == nullptr)
+        return false;
+
     DescriptorSetDesc descriptorDesc{};
-    descriptorDesc.layout = data.Layout;
+    descriptorDesc.layout = *data.Layout;
     descriptorDesc.transient = true;
     descriptorDesc.debugName = "RGFullscreen.DS";
     data.DescriptorSet = device->CreateDescriptorSet(descriptorDesc);
@@ -187,7 +190,7 @@ RGPass AddFullscreenPass(RGFrame& frame, const RGFullscreenDesc& desc)
     std::copy_n(desc.Textures.begin(), data->TextureCount, data->Textures.begin());
     std::copy_n(desc.Buffers.begin(), data->BufferCount, data->Buffers.begin());
     data->PipelineId = desc.Pipeline;
-    data->Layout = *desc.Layout;
+    data->Layout = desc.Layout;
     data->Width = width;
     data->Height = height;
 

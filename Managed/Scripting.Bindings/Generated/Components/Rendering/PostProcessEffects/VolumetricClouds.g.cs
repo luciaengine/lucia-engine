@@ -22,7 +22,15 @@ namespace GameEngine.Scripting
         BrokenCeiling = 6,
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 148)]
+    public enum VolumetricCloudsQuality : int
+    {
+        Low = 0,
+        Medium = 1,
+        High = 2,
+        Ultra = 3,
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 152)]
     [BuiltInComponent("GameEngine::Components::VolumetricClouds")]
     public partial struct VolumetricClouds : IComponent
     {
@@ -48,30 +56,40 @@ namespace GameEngine.Scripting
         }
 
         [FieldOffset(8)]
-        public float Radius;
+        private VolumetricCloudsQuality m_Quality;
+        public VolumetricCloudsQuality Quality
+        {
+            readonly get => m_Quality;
+            set => m_Quality = (uint)value <= 3u
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "VolumetricClouds.Quality is Low, Medium, High or Ultra.");
+        }
 
         [FieldOffset(12)]
-        public float Altitude;
+        public float Radius;
 
         [FieldOffset(16)]
-        public float Thickness;
+        public float Altitude;
 
         [FieldOffset(20)]
-        public int NumStepsLight;
+        public float Thickness;
 
         [FieldOffset(24)]
-        public float StepSize;
+        public int NumStepsLight;
 
         [FieldOffset(28)]
-        public float RayOffsetStrength;
+        public float StepSize;
 
         [FieldOffset(32)]
-        public float CloudScale;
+        public float RayOffsetStrength;
 
         [FieldOffset(36)]
-        public float DensityMultiplier;
+        public float CloudScale;
 
         [FieldOffset(40)]
+        public float DensityMultiplier;
+
+        [FieldOffset(44)]
         public float DensityOffset;
 
         [InlineArray(3)]
@@ -80,7 +98,7 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(44)]
+        [FieldOffset(48)]
         public ShapeOffsetArray ShapeOffset;
 
         [InlineArray(4)]
@@ -89,13 +107,13 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(56)]
+        [FieldOffset(60)]
         public ShapeNoiseWeightsArray ShapeNoiseWeights;
 
-        [FieldOffset(72)]
+        [FieldOffset(76)]
         public float DetailNoiseScale;
 
-        [FieldOffset(76)]
+        [FieldOffset(80)]
         public float DetailNoiseWeight;
 
         [InlineArray(3)]
@@ -104,7 +122,7 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(80)]
+        [FieldOffset(84)]
         public DetailNoiseWeightsArray DetailNoiseWeights;
 
         [InlineArray(3)]
@@ -113,40 +131,40 @@ namespace GameEngine.Scripting
             private float m_Element;
         }
 
-        [FieldOffset(92)]
+        [FieldOffset(96)]
         public DetailOffsetArray DetailOffset;
 
-        [FieldOffset(104)]
+        [FieldOffset(108)]
         public float LightAbsorptionThroughCloud;
 
-        [FieldOffset(108)]
+        [FieldOffset(112)]
         public float LightAbsorptionTowardSun;
 
-        [FieldOffset(112)]
+        [FieldOffset(116)]
         public float DarknessThreshold;
 
-        [FieldOffset(116)]
+        [FieldOffset(120)]
         public float ForwardScattering;
 
-        [FieldOffset(120)]
+        [FieldOffset(124)]
         public float BackScattering;
 
-        [FieldOffset(124)]
+        [FieldOffset(128)]
         public float BaseBrightness;
 
-        [FieldOffset(128)]
+        [FieldOffset(132)]
         public float PhaseFactor;
 
-        [FieldOffset(132)]
+        [FieldOffset(136)]
         public float TimeScale;
 
-        [FieldOffset(136)]
+        [FieldOffset(140)]
         public float BaseSpeed;
 
-        [FieldOffset(140)]
+        [FieldOffset(144)]
         public float DetailSpeed;
 
-        [FieldOffset(144)]
+        [FieldOffset(148)]
         public float HistoryWeight;
     }
 }

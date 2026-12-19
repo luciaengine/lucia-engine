@@ -97,8 +97,8 @@ namespace
 // The parameters the bit-for-bit pins sample: t outside [0, 1] arrives at a segment as an end.
 constexpr float32 kPinParameters[] = {-0.25f, 0.0f, 0.2f, 0.37f, 0.5f, 0.81f, 1.0f, 1.5f};
 
-// a + (b - a) * t of the segment that global t falls in, on a three-point spline. It clamps t and
-// splits it into a segment and a local t as the evaluator does.
+// Mathematics::Lerp(a, b, t) of the segment that global t falls in, on a three-point spline. It
+// clamps t and splits it into a segment and a local t as the evaluator does.
 Vector3 SegmentLerp(const std::array<Vector3, 3>& values, float32 t)
 {
     const float32 scaled = Math::Clamp01(t) * 2.0f;
@@ -106,7 +106,7 @@ Vector3 SegmentLerp(const std::array<Vector3, 3>& values, float32 t)
     const float32 local = scaled - static_cast<float32>(segment);
     const Vector3& a = values[segment];
     const Vector3& b = values[segment + 1u];
-    return a + (b - a) * local;
+    return Mathematics::Lerp(a, b, local);
 }
 
 void ExpectSameBits(const Vector3& actual, const Vector3& expected, float32 t, const char* what)

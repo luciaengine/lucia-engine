@@ -134,7 +134,7 @@ if(BUILD_TESTING)
         file(GLOB _ge_twin_sources CONFIGURE_DEPENDS "${_ge_twin_dir}/*.cs" "${_ge_twin_dir}/*.csproj")
         add_custom_command(
             OUTPUT "${_ge_twin_stamp}"
-            COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=Platform
+            COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
                 "${DOTNET_EXECUTABLE}" build "${_ge_twin_dir}/AiBenchmarkTwin.csproj" -c "${_ge_twin_config}"
             COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${_ge_twin_dir}/bin/${_ge_twin_config}"
                 "$<TARGET_FILE_DIR:AiTickBenchmark>"

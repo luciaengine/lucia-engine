@@ -282,7 +282,7 @@ TEST(AudioDecodeBound, FlacLoadedFromDiskWithHugeDeclaredLengthDecodesWithinActu
 
 TEST(AudioDecodeBound, FlacWithUnknownOrShortDeclaredLengthDecodesAllFrames)
 {
-    for (const std::uint64_t declaredFrames : {0ull, 100ull})
+    for (const std::uint64_t declaredFrames : {std::uint64_t{0}, std::uint64_t{100}})
     {
         SCOPED_TRACE(declaredFrames);
         AudioAsset asset(GUID::Generate(), "short-or-unknown.flac");

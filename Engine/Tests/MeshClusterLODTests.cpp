@@ -5,6 +5,7 @@
 #include "AssetCore/DepEdge.h"
 #include "Assets/AssetDecodeCancellation.h"
 #include "Assets/AssetManager.h"
+#include "FileSystem/FileReadQueue.h"
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
 #include "Assets/ImportedMaterialCache.h"
 #include "Assets/MeshLODGenerator.h"
@@ -1227,6 +1228,17 @@ TEST_F(MeshClusterLODAssetTest, RefusesNonopaqueNonfiniteAndUnresolvedTextureMat
     }
 }
 
+// The same triangles as a sorted list, so two index lists compare equal when they hold the
+// same triangles in any order; the vertex cache reorders a cut, which keeps its triangles.
+std::vector<std::array<uint32, 3>> SortedTriangles(const Vector<uint32>& indices)
+{
+    std::vector<std::array<uint32, 3>> triangles;
+    for (size_t tri = 0; tri < indices.size() / 3; ++tri)
+        triangles.push_back({indices[tri * 3], indices[tri * 3 + 1], indices[tri * 3 + 2]});
+    std::sort(triangles.begin(), triangles.end());
+    return triangles;
+}
+
 // The far chain simplifies the whole coarse mesh. LOD0 stays the resident cut that streamed
 // units refine, and every generated level carries the error of that cut on top of its own.
 TEST_F(MeshClusterLODAssetTest, LodGenerationBuildsAFarChainOverTheUnchangedResidentCut)
@@ -1247,7 +1259,7 @@ TEST_F(MeshClusterLODAssetTest, LodGenerationBuildsAFarChainOverTheUnchangedResi
     EXPECT_GT(model.GenerateLODs({}, false), 1u);
     EXPECT_EQ(model.GetClusterLODManifest(), original);
     const Mesh& mesh = model.GetMesh(0);
-    EXPECT_EQ(mesh.Indices, coarseIndices);
+    EXPECT_EQ(SortedTriangles(mesh.Indices), SortedTriangles(coarseIndices));
     ASSERT_FALSE(mesh.ExtraLODErrors.empty());
     for (size_t level = 0; level < mesh.ExtraLODErrors.size(); ++level)
         if (mesh.ExtraLODSloppy.empty() || mesh.ExtraLODSloppy[level] == 0)

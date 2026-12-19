@@ -75,7 +75,7 @@ void LightningSystem::EmitBoltChannel(const Mathematics::Vector3& start, const M
         return;
 
     std::vector<Mathematics::Vector3> points;
-    points.reserve(static_cast<size_t>(1 << std::clamp(subdivisions, 0, 5)) + 1u);
+    points.reserve((size_t{1} << std::clamp(subdivisions, 0, 5)) + 1u);
     points.push_back(start);
     points.push_back(end);
 

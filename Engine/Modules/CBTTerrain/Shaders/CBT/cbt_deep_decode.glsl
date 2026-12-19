@@ -110,10 +110,10 @@ CBTDf CBT_DfMulF(CBTDf a, float b)
 // the residual on every backend; signed upper plus unsigned limbs avoids it.
 CBTDf CBT_DfFromI64(int64_t v)
 {
-    precise float upper = float(int(v >> 32)) * 4294967296.0;
-    precise float middle = float(uint((uint64_t(v) >> 16) & uint64_t(65535))) * 65536.0;
+    precise float upper = float(int(v >> 32)) * 4294967296.0f;
+    precise float middle = float(uint((uint64_t(v) >> 16) & uint64_t(65535))) * 65536.0f;
     precise float lower = float(uint(uint64_t(v) & uint64_t(65535)));
-    return CBT_DfAdd(CBTDf(upper, 0.0), CBT_DfTwoSum(middle, lower));
+    return CBT_DfAdd(CBTDf(upper, 0.0f), CBT_DfTwoSum(middle, lower));
 }
 
 // r(t) of the page store's equal-angle map (mirror PageStreaming::EqualAngleFaceCoordinate,

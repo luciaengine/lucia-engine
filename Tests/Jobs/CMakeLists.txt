@@ -177,9 +177,12 @@ if(BUILD_MANAGED_HOTRELOAD)
 
 if (NOT TARGET BuildManagedHotReload)
   add_custom_target(BuildManagedHotReload ALL
-      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj -c ${GE_MANAGED_TEST_CFG}
-      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj -c ${GE_MANAGED_TEST_CFG}
-	      COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj -c ${GE_MANAGED_TEST_CFG}
+      COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj -c ${GE_MANAGED_TEST_CFG}
 
       WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
       COMMENT "Building managed HotReload and CoreBridge projects")
@@ -192,11 +195,18 @@ if(BUILD_MANAGED_HOTRELOAD)
 add_dependencies(HotReloadPipelineTests BuildManagedHotReload)
 endif()
 
-# Optional managed interop test project (NUnit)
-add_custom_target(BuildManagedInteropTests ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    COMMENT "Building managed interop tests")
+# Optional managed interop test project (NUnit). Tests/ManagedInterop creates
+# this target first when scripting is on, so only create and register it here
+# when no earlier subdirectory already defined it.
+set(_ge_jobs_owns_managed_interop FALSE)
+if(NOT TARGET BuildManagedInteropTests)
+    set(_ge_jobs_owns_managed_interop TRUE)
+    add_custom_target(BuildManagedInteropTests ALL
+        COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+            ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj -c ${GE_MANAGED_TEST_CFG}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        COMMENT "Building managed interop tests")
+endif()
 
 # The client starts the compile server only from beside the executable (FindStagedCompileServerHost), and this
 # exe has an output folder of its own that StageTestCompileServerHost does not reach. A target of its own, so the
@@ -212,7 +222,8 @@ add_dependencies(HotReloadPipelineTests StageHotReloadPipelineCompileServerHost)
 add_dependencies(HotReloadPipelineTests BuildManagedInteropTests)
 # Managed CoreBridge tests (NUnit)
 add_custom_target(BuildManagedCoreBridgeTests ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj -c ${GE_MANAGED_TEST_CFG}
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+        ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/CoreBridgeTests.csproj -c ${GE_MANAGED_TEST_CFG}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed CoreBridge tests")
 add_dependencies(HotReloadPipelineTests BuildManagedCoreBridgeTests)
@@ -252,22 +263,24 @@ set_tests_properties(ManagedCoreBridgeTests PROPERTIES
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     ENVIRONMENT "DOTNET_ROLL_FORWARD=LatestPatch;DOTNET_ROOT=${DOTNET_DIR};GE_NATIVE_DIR=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;PATH=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;${DOTNET_DIR};$ENV{PATH}")
 
-# Ensure native shim is available next to managed interop tests
-add_dependencies(BuildManagedInteropTests GameEngine.NativeShim)
-add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        $<TARGET_FILE:GameEngine.NativeShim>
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
-    COMMENT "Copying GameEngine.Native to Managed InteropTests output")
+if(_ge_jobs_owns_managed_interop)
+    # Ensure native shim is available next to managed interop tests
+    add_dependencies(BuildManagedInteropTests GameEngine.NativeShim)
+    add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:GameEngine.NativeShim>
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
+        COMMENT "Copying GameEngine.Native to Managed InteropTests output")
 
-add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E remove -f
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/hostfxr.dll
-    COMMAND ${CMAKE_COMMAND} -E remove -f
-        ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/nethost.dll
-    COMMENT "Preparing Managed InteropTests output")
+    add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E remove -f
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/hostfxr.dll
+        COMMAND ${CMAKE_COMMAND} -E remove -f
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/nethost.dll
+        COMMENT "Preparing Managed InteropTests output")
+endif()
 
 
 # Derive the dotnet installation directory for PATH augmentation
@@ -280,17 +293,20 @@ get_filename_component(DOTNET_DIR "${DOTNET_EXECUTABLE}" DIRECTORY)
 # shim staged into it, the binding fell back to GE_NATIVE_DIR — the real GameEngine.Native.dll,
 # which has no vcpkg runtime dependencies staged beside it — and the suite reported 44 of 75
 # tests failing with DllNotFoundException. A false red that looks exactly like a broken change.
-add_test(NAME ManagedInteropTests
-    COMMAND ${DOTNET_EXECUTABLE} test ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj
-            -c ${GE_MANAGED_TEST_CFG})
-# Run from repo root and set env so native shim is discoverable and correct dotnet is used
-set_tests_properties(ManagedInteropTests PROPERTIES
-    TIMEOUT 120
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    ENVIRONMENT "DOTNET_ROLL_FORWARD=LatestPatch;DOTNET_ROOT=${DOTNET_DIR};GE_NATIVE_DIR=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;PATH=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;${DOTNET_DIR};$ENV{PATH}")
+if(_ge_jobs_owns_managed_interop)
+    add_test(NAME ManagedInteropTests
+        COMMAND ${DOTNET_EXECUTABLE} test ${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj
+                -c ${GE_MANAGED_TEST_CFG})
+    # Run from repo root and set env so native shim is discoverable and correct dotnet is used
+    set_tests_properties(ManagedInteropTests PROPERTIES
+        TIMEOUT 120
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+        ENVIRONMENT "DOTNET_ROLL_FORWARD=LatestPatch;DOTNET_ROOT=${DOTNET_DIR};GE_NATIVE_DIR=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;PATH=${CMAKE_BINARY_DIR}/bin/$<CONFIG>;${DOTNET_DIR};$ENV{PATH}")
+endif()
 # Build and run a tiny managed smoke to validate DllImport resolution
 add_custom_target(ManagedInteropSmoke ALL
-    COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/InteropSmoke.csproj -c Debug
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+        ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/InteropSmoke.csproj -c Debug
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Building managed interop smoke")
 

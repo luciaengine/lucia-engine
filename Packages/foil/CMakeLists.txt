@@ -30,7 +30,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
             IMPORTED_LOCATION "${_foil_static_lib}")
         if(WIN32)
             set_target_properties(FoilFFI PROPERTIES
-                INTERFACE_LINK_LIBRARIES "ws2_32;userenv;bcrypt;ntdll;advapi32")
+                INTERFACE_LINK_LIBRARIES "ws2_32;userenv;bcrypt;ntdll;advapi32;synchronization")
         elseif(UNIX AND NOT APPLE)
             set_target_properties(FoilFFI PROPERTIES
                 INTERFACE_LINK_LIBRARIES "pthread;dl;m")

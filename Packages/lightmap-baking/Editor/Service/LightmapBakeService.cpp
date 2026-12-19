@@ -346,15 +346,15 @@ Snapshot SnapshotMesh(ECS::World& world, uint64_t id, bool receiver, AssetManage
         return s;
     };
     // Resolve existing texture references before moving the material to the bake folder.
-    for (auto& [name,value] : doc.textures)
+    for (auto& [texSlot, value] : doc.textures)
     {
-        if (name=="shadowLightmapMap" || name=="indirectLightmapMap") continue;
-        const auto path = TexturePath(assets,doc,materialPath,name);
+        if (texSlot=="shadowLightmapMap" || texSlot=="indirectLightmapMap") continue;
+        const auto path = TexturePath(assets,doc,materialPath,texSlot);
         if (!path.empty())
         {
             result.SourceStamps.emplace_back(path,fs::last_write_time(path));
             value = assets.GetRegistry().GetOrCreateAssetGUID(path).ToString();
-            doc.texturePaths[name] = fs::relative(path,assets.GetAssetRoot()).generic_string();
+            doc.texturePaths[texSlot] = fs::relative(path,assets.GetAssetRoot()).generic_string();
         }
     }
     return result;
@@ -614,7 +614,7 @@ json LightmapBakeService::Start(const json& p)
             });
         const float fadeStart=p.value("fadeStart",40.0f), fadeEnd=p.value("fadeEnd",50.0f);
         const std::string modeName=p.value("shadowMode",std::string("Overlay"));
-        const float mode=modeName=="Replace"?1:modeName=="Overlay"?2:modeName=="Only"?3:0;
+        const float mode=modeName=="Replace"?1.0f:modeName=="Overlay"?2.0f:modeName=="Only"?3.0f:0.0f;
         if (!mode || !std::isfinite(fadeStart) || !std::isfinite(fadeEnd) || fadeStart<0 || fadeEnd<=fadeStart)
             return {{"error","Use Replace, Overlay or Only and a finite increasing fade range within the live shadow distance."}};
         job->Future=std::async(std::launch::async,[job,options,fadeStart,fadeEnd,mode] { return RunBake(job,options,fadeStart,fadeEnd,mode); });

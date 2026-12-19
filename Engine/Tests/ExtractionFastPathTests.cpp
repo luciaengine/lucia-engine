@@ -4619,7 +4619,7 @@ TEST_F(ExtractionFastPathTest, GroundSortingMeshEnableAndMembershipChangesRefres
         if (submission.SortingOwner == actor.GetHandle())
         {
             found = true;
-            EXPECT_FLOAT_EQ(submission.Sorting.SortY, 7);
+            EXPECT_DOUBLE_EQ(submission.Sorting.SortY, 7.0);
         }
     EXPECT_TRUE(found);
     actor.Remove<MeshRenderer>();
@@ -4636,7 +4636,7 @@ TEST_F(ExtractionFastPathTest, GroundSortingMeshEnableAndMembershipChangesRefres
         if (submission.SortingOwner == actor.GetHandle())
         {
             found = true;
-            EXPECT_FLOAT_EQ(submission.Sorting.SortY, 9);
+            EXPECT_DOUBLE_EQ(submission.Sorting.SortY, 9.0);
         }
     EXPECT_TRUE(found);
 }

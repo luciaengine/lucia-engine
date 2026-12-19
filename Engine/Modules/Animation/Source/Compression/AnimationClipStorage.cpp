@@ -4,8 +4,8 @@
 #include "Logger/Logger.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
+#include <mutex>
 #include <variant>
 
 namespace GameEngine::Animation
@@ -22,7 +22,8 @@ void AnimationClip::SetDuration(float32 duration)
 
 SharedPtr<const AnimationClipData> AnimationClip::GetRuntimeData() const
 {
-    return std::atomic_load_explicit(&m_RuntimeData, std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(m_RuntimeDataMutex);
+    return m_RuntimeData;
 }
 
 const std::vector<AnimChannel>& AnimationClip::GetChannels() const
@@ -87,7 +88,10 @@ void AnimationClip::AdoptLoadedData(AnimationClip& loaded, SharedPtr<const Anima
     m_Settings = std::move(loaded.m_Settings);
     m_EventTrack = std::move(loaded.m_EventTrack);
     std::vector<AnimChannel>().swap(m_Channels);
-    std::atomic_store_explicit(&m_RuntimeData, std::move(runtime), std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> dataLock(m_RuntimeDataMutex);
+        m_RuntimeData = std::move(runtime);
+    }
     SetState(AssetState::Loaded);
 }
 
@@ -101,7 +105,10 @@ bool AnimationClip::RebuildRuntimeData()
         return false;
     }
     m_PublishedDuration = m_Duration;
-    std::atomic_store_explicit(&m_RuntimeData, std::move(runtime), std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(m_RuntimeDataMutex);
+        m_RuntimeData = std::move(runtime);
+    }
     return true;
 }
 

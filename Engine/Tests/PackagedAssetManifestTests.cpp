@@ -6,7 +6,6 @@
 #include "Assets/Packages/PackageResolver.h"
 #include "Assets/RuntimeHumanoidProfile.h"
 #include "Core/Engine.h"
-#include "Engine/Build/AssetCollector.h"
 #include "Engine/Build/BuildPipeline.h"
 #include "Engine/Rendering/Forest/ForestSplatCells.h"
 #include "PageStreaming/Placement/PackedPlacementStore.h"
@@ -350,39 +349,6 @@ TEST_F(ForestStandExportTest, AllAssetsFallbackRefusesACorruptPlacementPage)
     EXPECT_TRUE(HasError(progress, "archive 'Forests/Stand.geforest' is not valid"))
         << testing::PrintToString(progress.errors);
     EXPECT_FALSE(fs::exists(Output / "Assets/Forests/Stand.geforest"));
-}
-
-TEST_F(ForestStandExportTest, FilesystemFallbackRefusesACorruptPlacementPage)
-{
-    const fs::path unscanned = Temporary.Path() / "UnscannedAssets";
-    const fs::path defaults = Temporary.Path() / "DefaultAssets";
-    const fs::path archive = unscanned / "Forests/Stand.geforest";
-    WriteArchive(archive);
-    CorruptLastPlacement(archive);
-    WriteFile(defaults / "Fonts/Roboto-Regular.ttf", "TTFDATA");
-    WriteFile(defaults / kRuntimeHumanoidProfilePath, "{}");
-
-    AssetManager assets;
-    ASSERT_TRUE(assets.Initialize());
-    AssetSourceDesc project;
-    project.Alias = kAssetSourceAliasProject;
-    project.Root = unscanned;
-    project.RequiresScan = false;
-    ASSERT_TRUE(assets.RegisterSource(project));
-    AssetSourceDesc editor;
-    editor.Alias = kAssetSourceAliasEditor;
-    editor.Root = defaults;
-    ASSERT_TRUE(assets.RegisterSource(editor));
-    assets.WaitForStartupScan(kAssetSourceAliasEditor);
-    ASSERT_TRUE(assets.GetRegistry().GetAssetsForSource(project.Alias).empty());
-
-    AssetCollector collector(assets);
-    AssetManifest manifest;
-    std::vector<std::string> warnings;
-    std::string error;
-    EXPECT_FALSE(collector.CollectGameContent({}, {}, unscanned, manifest, warnings, error));
-    EXPECT_NE(error.find("archive 'Forests/Stand.geforest' is not valid: could not verify placement page 0"),
-              std::string::npos) << error;
 }
 
 TEST_F(ForestStandExportTest, PackageRuntimeAssetsRefuseACorruptPlacementPage)

@@ -563,9 +563,15 @@ TEST_F(NavigationGridJobTest, AMeshBakesTilesDoNotDelayALaterNormalJob)
     entity.Set(surface);
     world->ProcessCommands();
 
-    // The bake's geometry job ends first, so the held update submits a full update of tiles.
+    // StartBake and StepMeshBake run in the same update. Hold the geometry job
+    // until that update returns so it cannot also submit the tiles under test.
     const uint32 jobsBefore = BackgroundJobs();
-    Update();
+    {
+        Tests::HeldWorkers hold(pool);
+        ASSERT_FALSE(HasFailure()) << "not every worker was held";
+        Update();
+        ASSERT_EQ(BackgroundJobs(), jobsBefore + 1);
+    }
     ASSERT_TRUE(WaitForBackgroundJobs(jobsBefore)) << "the Background jobs did not end in ten seconds";
     std::atomic<int64> waitingAtProbe{-1};
     {

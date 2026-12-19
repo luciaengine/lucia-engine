@@ -1023,7 +1023,9 @@ if(NOT DOTNET_EXECUTABLE)
 endif()
 
 add_custom_target(BuildDomainRoutingTest ALL
-  COMMAND ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Tests/ManagedTestAssemblies/DomainRoutingTest/DomainRoutingTest.csproj -c ${GE_MANAGED_FIXTURE_CONFIG}
+  COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=TARGET_NAME
+          --unset=Platform --unset=PLATFORM
+          ${DOTNET_EXECUTABLE} build ${CMAKE_SOURCE_DIR}/Tests/ManagedTestAssemblies/DomainRoutingTest/DomainRoutingTest.csproj -c ${GE_MANAGED_FIXTURE_CONFIG}
   WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
   COMMENT "Building DomainRoutingTest managed test assembly")
 add_dependencies(ScriptingAbiIntegrationTests BuildDomainRoutingTest)

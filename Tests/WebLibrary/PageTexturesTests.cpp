@@ -115,14 +115,14 @@ TEST(PageTexturesTests, AnInPlaceUpdateRepublishesTheTexture)
     PageTextureDesc desc = TargetDesc(8, 8);
     desc.Mips = 0;
     const std::vector<uint8_t> pixels(8 * 8 * 4, 0);
-    const uint32_t handle = scene.Textures.Create(scene.Services.get(), desc, pixels.data(), pixels.size(),
-                                                  "ge_texture_create");
+    const uint32_t handle = scene.Textures.Create(scene.Services.get(), desc, pixels.data(),
+                                                  static_cast<uint32_t>(pixels.size()), "ge_texture_create");
     ASSERT_NE(handle, 0u);
     const uint64 before = PublishedRevision(scene, handle);
     ASSERT_GT(before, 0u) << "ge_texture_create did not publish the texture";
     bool replaced = true;
-    ASSERT_TRUE(scene.Textures.Update(scene.Services.get(), handle, pixels.data(), pixels.size(), "ge_texture_update",
-                                      replaced));
+    ASSERT_TRUE(scene.Textures.Update(scene.Services.get(), handle, pixels.data(),
+                                      static_cast<uint32_t>(pixels.size()), "ge_texture_update", replaced));
     EXPECT_FALSE(replaced) << "a mip-less texture is written in place, not replaced";
     EXPECT_EQ(PublishedRevision(scene, handle), before + 1u) << "the in-place update republished the texture";
 }

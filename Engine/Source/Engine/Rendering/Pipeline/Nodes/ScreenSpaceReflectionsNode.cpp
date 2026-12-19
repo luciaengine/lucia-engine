@@ -89,8 +89,11 @@ struct RtReflectPushConstantsCPU
     Mathematics::Vector4 SunDirMaxDist;
     Mathematics::Vector4 SunColorRayBias;
     uint32_t FrameIndex = 0u;
+    uint32_t Pad0 = 0u;
+    uint32_t Pad1 = 0u;
+    uint32_t Pad2 = 0u;
 };
-static_assert(sizeof(RtReflectPushConstantsCPU) == 116u,
+static_assert(sizeof(RtReflectPushConstantsCPU) == 128u,
               "Must match RtReflectPC in rt_reflections_trace.comp");
 } // namespace
 

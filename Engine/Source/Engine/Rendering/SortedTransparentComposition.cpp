@@ -42,7 +42,9 @@ bool TryPackMeshSortKeys(std::span<const RenderSortKey> keys, std::span<const EC
         // The wide comparator treats positive and negative zero as equal.
         const uint32 bits = std::bit_cast<uint32>(depth == 0.0f ? 0.0f : depth);
         const uint32 sortable = (bits & kFloatSignBit) ? ~bits : bits ^ kFloatSignBit;
-        packed.push_back({(uint64(~sortable) << 32) | entities[index].Index, index});
+        // The inversion stays 32-bit; widening first is what MSVC C4319 names.
+        const uint32 inverted = ~sortable;
+        packed.push_back({(static_cast<uint64>(inverted) << 32) | entities[index].Index, index});
     }
     return true;
 }

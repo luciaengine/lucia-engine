@@ -14991,6 +14991,12 @@ TEST(SceneIO, EverySchemaReportsAnUnknownFieldWithTheOneMessage)
     for (const Scene::ISceneComponentSchema* schema : schemas)
     {
         const std::string name(schema->GetComponentName());
+        // ReflectionSceneSchema intentionally skips and warns on unknown fields outside a load
+        // (see ReflectionSchema_AKeyMatchesItsFieldInAnyAsciiLetterCase); test probes in sibling
+        // suites register ReflectionSceneSchema instances in SceneSchemaRegistry (and LateHandlerlessProbe
+        // intentionally has no ECS component handler).
+        if (dynamic_cast<const Scene::ReflectionSceneSchema*>(schema) != nullptr)
+            continue;
         ECS::World w;
         const ECS::EntityHandle e = w.CreateEntity();
 

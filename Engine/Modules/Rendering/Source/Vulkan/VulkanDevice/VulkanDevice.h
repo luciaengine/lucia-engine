@@ -1235,6 +1235,7 @@ class VulkanDevice : public IDevice
     WindowTargetState* FindWindowTargetState(uint64_t id) const;
     // Stores `state` as the state of window target `id`. An existing entry keeps its allocation.
     void StoreWindowTargetState(uint64_t id, WindowTargetState&& state);
+    void DrainSubmittedWorkForTeardown();
     bool EnsureGlobalGpuIdle(uint64_t timeoutNs = UINT64_MAX);
 
     // Q6 unified device-loss observation. Every site that can see a lost or hung

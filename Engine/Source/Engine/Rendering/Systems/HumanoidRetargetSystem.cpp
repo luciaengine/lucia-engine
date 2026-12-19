@@ -687,8 +687,15 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
         }
 
         uint32 desiredSrcId = 0;
-        const bool modelSource = clip->NamesSourceModel() ||
-                                 GetAssetTypeFromExtension(clip->GetPath().extension().string()) == AssetType::Model;
+        if (entry.SourceModelCheckClip != clip.get() || entry.SourceModelCheckClipIndex != rc.SourceClipIndex)
+        {
+            entry.SourceModelCheckClip = clip.get();
+            entry.SourceModelCheckClipIndex = rc.SourceClipIndex;
+            entry.SourceModelCheckResult =
+                clip->NamesSourceModel() ||
+                GetAssetTypeFromExtension(clip->GetPath().extension().string()) == AssetType::Model;
+        }
+        const bool modelSource = entry.SourceModelCheckResult;
         if (modelSource)
         {
             auto found = std::find_if(m_FrameSources.begin(), m_FrameSources.end(),

@@ -257,8 +257,14 @@ TEST_F(EZTreeAssetRequestTest, TheFrameDoesNotWaitOnAMaterialLoadThatIsNotReady)
     EXPECT_FALSE(m_FrameGate.IsReleased()) << "the frame waited for a held material";
     ASSERT_NE(world.GetComponent<Components::EZTree>(tree)->RuntimeBranchMeshHandleId, 0u)
         << "the frame made no tree mesh";
-    // Only the frame has asked for the materials so far: their three loads reach the gate.
-    EXPECT_TRUE(m_FrameGate.WaitForEntered(3)) << "the frame did not request the tree's materials";
+    // AssetDecodeGate caps total concurrent decodes to max(poolWorkers - 2, 1), so a 4-core
+    // runner can admit 2 decodes concurrently while keeping all 3 loads in flight.
+    const size_t workers = EngineCore::GetInstance().GetJobSystem().GetWorkerCount();
+    const int expectedConcurrent = std::min<int>(3, static_cast<int>(workers > 2 ? workers - 2 : 1));
+    EXPECT_TRUE(m_FrameGate.WaitForEntered(expectedConcurrent)) << "the frame did not request the tree's materials";
+    EXPECT_EQ(StateOf(bark), AssetRequestState::Loading);
+    EXPECT_EQ(StateOf(leaf), AssetRequestState::Loading);
+    EXPECT_EQ(StateOf(trellis), AssetRequestState::Loading);
     // While a material loads, its part has the material of a part with no authored material.
     EXPECT_EQ(TreeMaterialName(world, tree, "bark"), "Tree Generator Bark");
     EXPECT_EQ(TreeMaterialName(world, tree, "leaves"), "Tree Generator Leaves");

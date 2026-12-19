@@ -210,8 +210,13 @@ class ShadowSliceScene
         instance.boundingCenter = Mathematics::Vector3(0.0f, 1.0f, 0.0f);
         instance.boundingRadius = Mathematics::Vector3(1.0f, 1.0f, 1.0f).Length();
         const uint32_t instanceIndex = rs.GetGPUScene()->AddInstance(instance);
-        const WorldSubmissionRecord submission{view,     handle, material, instanceIndex, RenderLayerMask::Default(),
-                                               kSubmissionFlagCastShadows};
+        WorldSubmissionRecord submission{};
+        submission.viewId = view;
+        submission.meshHandle = handle;
+        submission.material = material;
+        submission.instanceIndex = instanceIndex;
+        submission.renderLayerMask = RenderLayerMask::Default();
+        submission.flags = kSubmissionFlagCastShadows;
 
         ExtractedLight sun{};
         sun.type = GameEngine::Components::LightType::Directional;
@@ -248,7 +253,7 @@ class ShadowSliceScene
             if (rs.GetGPUScene()->IsDirty())
                 rs.GetGPUScene()->FlushGPUBuffers();
             rs.ScheduleViewCullingDispatches(frame, 1.0f / 60.0f);
-            OverrideCascadeHalfExtents(feature, view);
+            ApplyTestCascadeOverrides(feature, view);
             rs.ScheduleWorldBucketerDispatches(frame);
             // The bucketer read back the previous frame, which the previous iteration waited for.
             if (frameIndex > 0u)
@@ -266,14 +271,20 @@ class ShadowSliceScene
     }
 
   private:
-    void OverrideCascadeHalfExtents(ShadowMapRenderFeature& feature, ViewId view) const
+    void ApplyTestCascadeOverrides(ShadowMapRenderFeature& feature, ViewId view) const
     {
         const CascadeFrameData* fit = feature.GetCachedFrameData(view);
-        if (!m_Options.CascadeHalfExtents || fit == nullptr)
+        if (fit == nullptr)
             return;
         CascadeFrameData changed = *fit;
+        // Isolate shadow caster detail and cascade texel density from Lucia's per-cascade
+        // LodMinDistance floor (covered by CascadeReceiverFitTests and BatchScatterComputeTests).
         for (uint32_t c = 0; c < kCascades; ++c)
-            changed.OrthoHalfExtent[c] = (*m_Options.CascadeHalfExtents)[c];
+        {
+            changed.LodMinDistance[c] = 0.0f;
+            if (m_Options.CascadeHalfExtents)
+                changed.OrthoHalfExtent[c] = (*m_Options.CascadeHalfExtents)[c];
+        }
         feature.CacheFrameData(view, changed);
     }
 

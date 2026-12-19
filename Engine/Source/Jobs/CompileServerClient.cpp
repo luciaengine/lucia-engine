@@ -408,6 +408,11 @@ void* GetCompileServerHostJobHandleForTests()
 #endif
 }
 
+void* GetCompileServerEphemeralJobHandleForTests()
+{
+    return GetCompileServerHostJobHandleForTests();
+}
+
 // Launch the managed CompileServerHost process for the given pipe name.
 static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesystem::path& hostDll, const std::string& pipeNameUtf8)
 {

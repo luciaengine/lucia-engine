@@ -1,4 +1,6 @@
+#if !defined(_MSC_VER)
 #pragma STDC FP_CONTRACT OFF
+#endif
 
 #include "Components/Transform.h"
 #include "Mathematics/Geometry.h"

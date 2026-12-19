@@ -1571,6 +1571,25 @@ foreach(_ge_mod IN LISTS GE_ENGINE_MODULES)
     target_compile_definitions(Engine INTERFACE
         $<TARGET_PROPERTY:${_ge_mod},INTERFACE_COMPILE_DEFINITIONS>)
 endforeach()
+
+# OBJECT/STATIC modules spliced into Engine.dll compile with Engine's export macro
+# so GE_API symbols resolve as dllexport rather than dllimport on Windows.
+# Deferred until root configure finishes because some GE_ENGINE_MODULES
+# (GameEngineRendering, UI, Text, etc.) are added after Engine/ in CMakeLists.txt.
+function(ge_mark_engine_modules_build_dll)
+    foreach(_ge_mod IN LISTS ARGN)
+        if(TARGET "${_ge_mod}")
+            get_target_property(_ge_mod_type "${_ge_mod}" TYPE)
+            if(NOT _ge_mod_type STREQUAL "INTERFACE_LIBRARY")
+                target_compile_definitions("${_ge_mod}" PRIVATE GAMEENGINE_BUILD_DLL)
+            endif()
+        endif()
+    endforeach()
+endfunction()
+if(NOT GE_WASM AND NOT GE_MOBILE)
+    cmake_language(EVAL CODE
+        "cmake_language(DEFER DIRECTORY \"${CMAKE_SOURCE_DIR}\" CALL ge_mark_engine_modules_build_dll ${GE_ENGINE_MODULES})")
+endif()
 # Engine holds the process's allocation counter (the Memory module's), and links Memory
 # privately, so it carries Memory's link-interface marker itself (cmake/AllocationHook.cmake).
 set_target_properties(Engine PROPERTIES INTERFACE_GE_ALLOCATION_COUNTER_LINKED ON)
@@ -2220,6 +2239,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     ge_set_output_tests(PackagedAssetManifestTests)
     ge_stage_runtime_dependencies(PackagedAssetManifestTests)
     add_test(NAME PackagedAssetManifestTests COMMAND PackagedAssetManifestTests)
+    set_tests_properties(PackagedAssetManifestTests PROPERTIES RESOURCE_LOCK MaterialVariantCook)
 endif()
 
 # Engine tests: automatic LOD generation (meshoptimizer)
@@ -4744,6 +4764,7 @@ if(BUILD_TESTING AND TARGET GTest::gtest_main)
     ge_set_output_tests(PackagedTextureExportTests)
     ge_stage_runtime_dependencies(PackagedTextureExportTests)
     add_test(NAME PackagedTextureExportTests COMMAND PackagedTextureExportTests)
+    set_tests_properties(PackagedTextureExportTests PROPERTIES RESOURCE_LOCK MaterialVariantCook)
 
     add_executable(ShipRulesExportTests Tests/ShipRulesExportTests.cpp)
     target_link_libraries(ShipRulesExportTests PRIVATE Engine GTest::gtest_main)
@@ -4758,6 +4779,7 @@ if(BUILD_TESTING AND TARGET GTest::gtest_main)
     ge_set_output_tests(ShipRulesExportTests)
     ge_stage_runtime_dependencies(ShipRulesExportTests)
     add_test(NAME ShipRulesExportTests COMMAND ShipRulesExportTests)
+    set_tests_properties(ShipRulesExportTests PROPERTIES RESOURCE_LOCK MaterialVariantCook)
 endif()
 
 if(BUILD_TESTING AND TARGET GTest::gtest_main)

@@ -20,6 +20,7 @@ ColorGradeEffect: game data, a full mirror
 ContactShadowCaster: game data, a full mirror
 ContactShadowReceiver: game data, a full mirror
 ContrastAdaptiveSharpenEffect: game data, a full mirror
+ConvexMeshCollider: game data, a full mirror
 ConveyorBelt: game data, a full mirror
 CrtEffect: game data, a full mirror
 CubeLutEffect: game data, a full mirror
@@ -39,6 +40,7 @@ GameLogicGraphRef: game data, a full mirror
 GameplayTags: game data, a full mirror
 GaussianSplatRenderer: game data, a full mirror
 GeneratedEntity: engine-internal, no mirror (@ge-engine-internal)
+GranularEmitter: game data, a full mirror
 GroundStreamingSource: game data, a full mirror
 HLODProxy: engine-internal, no mirror (@ge-engine-internal)
 HLODVolume: game data, a full mirror
@@ -120,6 +122,7 @@ RenderLayer: game data, a full mirror
 RenderSorting: game data, a full mirror
 RotorDownwash: game data, a full mirror
 RuntimeOnlyEntity: engine-internal, no mirror (@ge-engine-internal)
+RuntimeVirtualTextureVolume: game data, a full mirror
 SceneBlueprintInstance: game data, a full mirror
 SceneEntityTag: engine-internal, no mirror (@ge-engine-internal)
 SceneSubsceneInstance: engine-internal, no mirror (@ge-engine-internal)

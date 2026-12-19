@@ -170,12 +170,17 @@ path ... must be an existing directory").
 
 ### harfbuzz (Linux) — the debug variant links
 
-The baseline registry port (harfbuzz 15.0.0, registry baseline `a4f7741c`)
-fails to link its debug variant with GCC 13 and 14: meson's debug build defines
-`_GLIBCXX_ASSERTIONS`, and harfbuzz links with the C driver, so
-`std::__glibcxx_assert_fail` from libstdc++ is missing. The overlay is the
-registry port with `-Db_ndebug=true` for the debug variant only, which drops
-the libstdc++ assertions there. Release is unchanged.
+The baseline registry port fails to link its debug variant with GCC 13 and 14:
+meson's debug build defines `_GLIBCXX_ASSERTIONS`, and harfbuzz links with the
+C driver, so `std::__glibcxx_assert_fail` from libstdc++ is missing. The
+overlay is the registry port with `-Db_ndebug=true` for the debug variant
+only, which drops the libstdc++ assertions there. Release is unchanged.
+GCC 15, on the Ubuntu 26.04 runner image, keeps the assertion references even
+with `-Db_ndebug=true`, so the overlay also passes `-Dwith_libstdcxx=true` on
+Linux: meson then links the library with the C++ driver, which carries
+libstdc++. Android has used that option for its dynamic variant all along.
+The overlay carries harfbuzz 15.2.0, ahead of the 15.1.0 the registry baseline
+resolves: neither release changes the link, so the two options stay the fix.
 
 ### directxtex and directx-headers — the BC encoder on macOS hosts
 

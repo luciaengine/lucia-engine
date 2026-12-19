@@ -80,6 +80,20 @@ foreach(_kind IN ITEMS current stale)
             "${OUT_DIR}/${_kind}-$<CONFIG>/$<TARGET_LINKER_FILE_NAME:${_target}>"
         VERBATIM)
 endforeach()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/NativeShim.cpp"
+        "extern \"C\" __attribute__((visibility(\"default\"))) int GeNativeShimProbe() { return 0; }\n")
+    add_library(NativeShim SHARED "${CMAKE_CURRENT_BINARY_DIR}/NativeShim.cpp")
+    set_target_properties(NativeShim PROPERTIES
+        OUTPUT_NAME "GameEngine.Native"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/native")
+    add_custom_command(TARGET NativeShim POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${OUT_DIR}/native"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:NativeShim>"
+            "${OUT_DIR}/native/$<TARGET_FILE_NAME:NativeShim>"
+        VERBATIM)
+endif()
 ]=])
 
 execute_process(
@@ -129,6 +143,10 @@ function(stage_stub_sdk sdk_dir expected_debug_instrumentation)
                         "${sdk_dir}/include/Logger" "${sdk_dir}/include/UI/Controls")
     file(COPY_FILE "${SDK_CONFIG}" "${sdk_dir}/cmake/GameEngineConfig.cmake")
     file(COPY_FILE "${PLAYER_TEMPLATE}" "${sdk_dir}/templates/Player/GeneratedCMakeLists.txt.in")
+    # The Linux arm of the template configures the runtime install script beside it, as the real SDK stages it.
+    get_filename_component(_player_template_dir "${PLAYER_TEMPLATE}" DIRECTORY)
+    file(COPY_FILE "${_player_template_dir}/InstallLinuxPlayerRuntime.cmake.in"
+                   "${sdk_dir}/templates/Player/InstallLinuxPlayerRuntime.cmake.in")
     file(WRITE "${sdk_dir}/include/Logger/LogChannel.h" [=[
 #pragma once
 namespace SdkStubLog { template <typename... Args> inline void Consume(const Args&...) {} }
@@ -148,6 +166,7 @@ namespace SdkStubLog { template <typename... Args> inline void Consume(const Arg
         "#else\n"
         "int main() { return SdkProbeCurrentSymbol() == 42 ? 0 : 1; }\n"
         "#endif\n")
+    file(WRITE "${sdk_dir}/templates/Player/DesktopSources.txt" "main.cpp\n")
 endfunction()
 
 function(stage_stub_lib sdk_dir config_name stub_subdir)
@@ -157,6 +176,10 @@ function(stage_stub_lib sdk_dir config_name stub_subdir)
         message(FATAL_ERROR "EngineSdkPlayerLinkConfigTest: no stub library in '${_stub_out}/${stub_subdir}'")
     endif()
     file(COPY ${_files} DESTINATION "${sdk_dir}/lib/${config_name}")
+    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${_stub_out}/native/libGameEngine.Native.so")
+        file(COPY_FILE "${_stub_out}/native/libGameEngine.Native.so"
+                       "${sdk_dir}/lib/${config_name}/libGameEngine.Native.so")
+    endif()
 endfunction()
 
 function(run_link_test case_name sdk_dir config_arg out_rc out_text)
@@ -237,6 +260,8 @@ set(_sdk_mismatch "${WORK}/sdk-mismatch")
 stage_stub_sdk("${_sdk_mismatch}" 1)
 stage_stub_lib("${_sdk_mismatch}" DebugFast current-Release)
 file(WRITE "${_sdk_mismatch}/cmake/GameEngineConfig.cmake" [=[
+get_filename_component(_GE_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(_GE_LIB_DIR "${_GE_SDK_DIR}/lib/Release")
 add_library(GameEngine::Engine INTERFACE IMPORTED)
 file(WRITE "${CMAKE_BINARY_DIR}/GameEngineLinkConfig.txt" "Release")
 ]=])

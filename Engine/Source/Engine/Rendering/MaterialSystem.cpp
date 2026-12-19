@@ -3031,7 +3031,8 @@ void MaterialSystem::DrainPrewarmJobs()
     }
     if (!everSubmitted)
         return;
-    GameEngine::EngineCore::GetInstance().GetJobSystem().Wait(m_PrewarmCounter);
+    if (auto* jobSystem = GameEngine::EngineCore::GetInstance().FindJobSystem())
+        jobSystem->Wait(m_PrewarmCounter);
     std::lock_guard<std::mutex> lk(m_PrewarmDrainMutex);
     if (m_PrewarmShutdown)
         m_PrewarmEverSubmitted = false;

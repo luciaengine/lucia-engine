@@ -86,6 +86,10 @@ struct OceanSprayGPU::History
     std::chrono::steady_clock::time_point LastUsed{};
 };
 
+#if defined(_MSC_VER)
+    #    pragma warning(push)
+    #    pragma warning(disable: 4324) // the TypedUpload members carry a 16-byte alignment; the padding is the point
+#endif
 struct OceanSprayGPU::FramePlan
 {
     std::shared_ptr<History> Lease;
@@ -116,6 +120,9 @@ struct OceanSprayGPU::FramePlan
     DescriptorSetHandle ShapeSet{}, DrawSet{};
     PipelineHandle DrawPipeline{};
 };
+#if defined(_MSC_VER)
+    #    pragma warning(pop)
+#endif
 
 OceanSprayGPU::OceanSprayGPU() = default;
 OceanSprayGPU::~OceanSprayGPU()

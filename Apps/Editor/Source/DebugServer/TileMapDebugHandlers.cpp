@@ -539,10 +539,6 @@ void RegisterTileMapDebugHandlers(EditorDebugServer& server, EditorApplication& 
                                    {"maxX", selection.MaxX}, {"maxY", selection.MaxY}}}};
     });
 
-    // tilemap_fill_rect — fill a cell rectangle with the active stamp, tiled (or
-    // scattered), as one undo entry. The Rect tool's gesture without a viewport.
-    //
-    // Params: x0, y0, x1, y1 (required inclusive corner cells)
     // tilemap_replace_tile — rewrite every cell holding one tile id to another,
     // on the target layer or (scope = "map") on every unlocked layer, as one
     // undo entry. Params: fromTileId (required), toTileId (0 clears), scope.
@@ -583,6 +579,10 @@ void RegisterTileMapDebugHandlers(EditorDebugServer& server, EditorApplication& 
         return json{{"ok", true}, {"cells", cells}, {"layers", layers.size()}};
     });
 
+    // tilemap_fill_rect — fill a cell rectangle with the active stamp, tiled (or
+    // scattered), as one undo entry. The Rect tool's gesture without a viewport.
+    //
+    // Params: x0, y0, x1, y1 (required inclusive corner cells)
     server.RegisterHandler("tilemap_fill_rect",
                            [&app](const EditorDebugServer::RequestContext& ctx) -> json
     {

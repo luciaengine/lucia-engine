@@ -3,7 +3,7 @@ set(testOutput "${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_C
 
 # VS developer shells export Platform and TargetName, and MSBuild reads them as properties.
 add_custom_target(BuildManagedInteropTests ALL
-    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=Platform
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
         "${DOTNET_EXECUTABLE}" build "${testProject}" -c "${GE_MANAGED_TEST_CFG}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:GameEngine.NativeShim> "${testOutput}/$<TARGET_FILE_NAME:GameEngine.NativeShim>"

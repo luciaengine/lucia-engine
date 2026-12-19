@@ -363,6 +363,11 @@ INSTANTIATE_TEST_SUITE_P(
     ThreadCountOptimizationTest,
     ::testing::Values(1, 2, 4, 8, std::thread::hardware_concurrency()),
     [](const ::testing::TestParamInfo<size_t>& info) {
+        // The machine's width can equal a fixed width (a 4-core runner), and gtest refuses a duplicate name.
+        constexpr size_t kMachineWidthIndex = 4;
+        if (info.index == kMachineWidthIndex) {
+            return std::string("MachineThreads");
+        }
         return std::to_string(info.param) + "Threads";
     }
 );

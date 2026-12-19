@@ -1514,13 +1514,13 @@ void ValidateBlueprint(RenderPipelineBlueprint& bp, const RenderPipelineNodeRegi
                 addIssue(PipelineIssueSeverity::Error,
                          "resource '" + r.name +
                              "': extent basis \"resolve\" needs scope PerView: it follows one view's color.");
-            for (size_t i = 0; i < bp.passes.size(); ++i)
-                if (bp.passes[i].type == "RenderScaleUpscale" && passJson[i].value("output", "") == r.name)
+            for (size_t passIndex = 0; passIndex < bp.passes.size(); ++passIndex)
+                if (bp.passes[passIndex].type == "RenderScaleUpscale" && passJson[passIndex].value("output", "") == r.name)
                     addIssue(PipelineIssueSeverity::Error,
                              "resource '" + r.name + "': extent basis \"resolve\" cannot size the output of '" +
-                                 bp.passes[i].id +
+                                 bp.passes[passIndex].id +
                                  "': the pass sizes its output before it upscales. Declare it \"output\".",
-                             bp.passes[i].id);
+                             bp.passes[passIndex].id);
         }
 
         if (isTexture)

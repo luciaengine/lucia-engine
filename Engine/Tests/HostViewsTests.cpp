@@ -534,12 +534,20 @@ TEST(HostViewsTests, AFailedCubeCapturePublishesNoRevision)
         views.Record({.Camera = camera, .Viewport = rect, .Clear = kTransparent});
     };
     // The face GE_CUBE_CAPTURE_FAIL_FACE names is not drawn: the capture fails after the earlier faces.
+#ifdef _WIN32
+    _putenv_s("GE_CUBE_CAPTURE_FAIL_FACE", "3");
+#else
     setenv("GE_CUBE_CAPTURE_FAIL_FACE", "3", 1);
+#endif
     HostFrameRunner runner(scene, kViewSize, kViewSize);
     HostFrameRunner::Images images{};
     for (uint32_t frame = 0; frame < 8; ++frame)
         ASSERT_TRUE(runner.Render(record, {}, images, [](RenderGraph::RGFrame&) {}));
+#ifdef _WIN32
+    _putenv_s("GE_CUBE_CAPTURE_FAIL_FACE", "");
+#else
     unsetenv("GE_CUBE_CAPTURE_FAIL_FACE");
+#endif
     EXPECT_EQ(PublishedRevision(*scene.Services, cubeGuid), 0u) << "a failed capture published no revision";
     const TextureHandle cube = scene.Views->Targets().Texture(target);
     constexpr uint32_t kPlusX = 0;

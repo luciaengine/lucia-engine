@@ -2022,6 +2022,9 @@ void SerializeFieldTable(std::string_view prefix,
 {
     for (const auto& f : fields)
     {
+        // SceneIO writes the component's switch line from ComponentDisabled when switched off.
+        if (f.lowerKey == "enabled")
+            continue;
         std::string line(prefix);
         line.push_back('.');
         line.append(f.sceneKey);

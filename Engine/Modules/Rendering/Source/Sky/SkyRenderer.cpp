@@ -444,7 +444,6 @@ bool SkyRenderer::Initialize(IDevice* device, const Config& config)
     m_Device = device;
     m_Config = config;
     m_TransmittanceComputed = false;
-    const TextureFormat skyViewFormat = SkyViewLutFormat();
 
     {
         TextureDesc d{};

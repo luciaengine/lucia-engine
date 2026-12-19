@@ -144,50 +144,51 @@ GE_API GUID PageResourceGuid(PageHandleSpace space, uint32_t handle, uint32_t na
 
 /// Every call checks its arguments and handles first, then that `renderServices` is not null (the
 /// renderer ge_create brings up), and fails with the last error naming `call`.
-class GE_API PageRenderResources
+class PageRenderResources
 {
 public:
     explicit PageRenderResources(uint32_t namespaceId = 0) : m_NamespaceId(namespaceId) {}
 
     /// Registers a GPU mesh from `data`; 0, with the last error naming `call`, on bad data.
-    uint32_t CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
-                        std::string_view call);
-    bool DestroyMesh(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
+    GE_API uint32_t CreateMesh(Engine::Renderer::RenderServices* renderServices, const PageMeshData& data,
+                               std::string_view call);
+    GE_API bool DestroyMesh(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
     /// The GUID of a live mesh handle; the null GUID, with the last error naming `call`, otherwise.
-    GUID MeshGuid(uint32_t handle, std::string_view call) const;
+    GE_API GUID MeshGuid(uint32_t handle, std::string_view call) const;
     size_t MeshCount() const { return m_Meshes.Size(); }
 
     /// Registers a material from `params`; 0, with the last error naming `call`, on failure.
-    uint32_t CreateMaterial(Engine::Renderer::RenderServices* renderServices, const PageMaterialParams& params,
-                            std::string_view call);
+    GE_API uint32_t CreateMaterial(Engine::Renderer::RenderServices* renderServices, const PageMaterialParams& params,
+                                   std::string_view call);
     /// Writes the values of `params` to a live material. Fails when `params` asks for another
     /// shader (Shading, AlphaMode, DoubleSided or VertexColors differ): make a new material then.
-    bool UpdateMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
-                        const PageMaterialParams& params, std::string_view call);
+    GE_API bool UpdateMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
+                               const PageMaterialParams& params, std::string_view call);
     /// Ends the handle. The engine material stays registered and serves the next material created with
     /// the same shader: a registered material is never freed while a frame may still draw it.
-    bool DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle, std::string_view call);
+    GE_API bool DestroyMaterial(Engine::Renderer::RenderServices* renderServices, uint32_t handle,
+                                std::string_view call);
     /// The GUID of a live material handle; the null GUID, with the last error naming `call`, otherwise.
-    GUID MaterialGuid(uint32_t handle, std::string_view call) const;
+    GE_API GUID MaterialGuid(uint32_t handle, std::string_view call) const;
     size_t MaterialCount() const { return m_Materials.Size(); }
 
     /// Binds page texture `texture` (its GPU texture `gpuTexture`) to `slot` of a live material, sampled
     /// as `sampling` says. Texture 0 clears the slot to its default.
-    bool SetMaterialTexture(Engine::Renderer::RenderServices* renderServices, uint32_t material, uint32_t slot,
-                            uint32_t texture, Rendering::TextureHandle gpuTexture,
-                            const PageTextureSampling& sampling, std::string_view call);
+    GE_API bool SetMaterialTexture(Engine::Renderer::RenderServices* renderServices, uint32_t material, uint32_t slot,
+                                   uint32_t texture, Rendering::TextureHandle gpuTexture,
+                                   const PageTextureSampling& sampling, std::string_view call);
     /// Binds the new GPU texture of page texture `texture` to every slot that binds it.
-    void RebindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture,
-                       Rendering::TextureHandle gpuTexture);
+    GE_API void RebindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture,
+                              Rendering::TextureHandle gpuTexture);
     /// Clears every slot that binds page texture `texture`.
-    void UnbindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture);
+    GE_API void UnbindTexture(Engine::Renderer::RenderServices& renderServices, uint32_t texture);
 
     /// Unregisters every live mesh and recycles every live material into the free pool while the
     /// renderer is still alive (e.g., on script reload / stop in Editor).
-    void DestroyAll(Engine::Renderer::RenderServices* renderServices);
+    GE_API void DestroyAll(Engine::Renderer::RenderServices* renderServices);
 
     /// Forgets every handle. The renderer that owned the resources is already gone.
-    void Clear();
+    GE_API void Clear();
 
 private:
     struct MaterialEntry

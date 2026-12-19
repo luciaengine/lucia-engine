@@ -263,7 +263,10 @@ class AnimationClip : public ::GameEngine::Asset
     float32 m_Duration = 0.0f;
     mutable std::vector<AnimChannel> m_Channels;
     mutable std::mutex m_AuthoringMutex;
+    // The load thread swaps runtime data while playback threads copy it; a mutex
+    // guards the swap and copy because libc++ lacks std::atomic<std::shared_ptr>.
     SharedPtr<const AnimationClipData> m_RuntimeData;
+    mutable std::mutex m_RuntimeDataMutex;
     float32 m_PublishedDuration = 0.0f;
     std::atomic<uint64> m_ChannelsStamp{0}; // set with release order by ChannelsWritten
     AnimationClipSettings m_Settings;

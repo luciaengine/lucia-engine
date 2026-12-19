@@ -184,6 +184,12 @@ private:
         // as the clip's source model resolves, so a later failure reports again.
         bool SourceUnusableLogged = false;
 
+        // Cached source-model check for the character's current clip so warm frames
+        // do not copy clip->GetPath() to inspect its extension.
+        const Animation::AnimationClip* SourceModelCheckClip = nullptr;
+        uint32 SourceModelCheckClipIndex = 0;
+        bool SourceModelCheckResult = false;
+
         // The inputs of the last evaluated pose. PoseHold reports these, so
         // a held character keeps its record while its clip time advances.
         PaletteInputs EvaluatedInputs;

@@ -983,7 +983,7 @@ struct RenderingDeviceCapabilities
     // to take BufferHandle addresses via IDevice::GetBufferDeviceAddress.
     bool supportsBufferDeviceAddress = false;
     // True when the backend supports push descriptor sets (Vulkan
-    // VK_KHR_push_descriptor / core 1.4). Allows writing ephemeral descriptors
+    // KHR push_descriptor / core 1.4). Allows writing ephemeral descriptors
     // inline in the command stream without allocating or caching a set.
     bool supportsPushDescriptors = false;
     uint32_t maxPushDescriptors = 0;
@@ -992,7 +992,7 @@ struct RenderingDeviceCapabilities
     // (Vulkan 1.3 core extended dynamic state 1/2, or Metal encoder state).
     bool supportsDynamicRasterState = false;
     // True when the backend supports dynamic depth clamp per draw
-    // (VK_EXT_extended_dynamic_state3 depthClampEnable, or Metal setDepthClipMode).
+    // (Vulkan EXT extended_dynamic_state3 depthClampEnable, or Metal setDepthClipMode).
     bool supportsDynamicDepthClamp = false;
     // True when DrawIndexedIndirectCount honors the GPU-side count buffer
     // (Vulkan 1.2 drawIndirectCount; Metal through an indirect command buffer
