@@ -239,12 +239,8 @@ public:
             index == 0 ? glm::vec3(.5f, .29f, .19f) : glm::vec3(.73f, .69f, .64f), texture);
     }
 
-    // Export ordinary glTF weights. RigLogic runs only during authoring.
-    // Key selection retains short actions such as a blink on longer clips.
-    bool Animate(const FaceClip& clip, void* player, PosePlayer sample, const FaceShape& face)
+    void BindRuntime()
     {
-        if (!player || !sample || clip.Tracks.empty() || clip.Tracks.front().empty())
-            return false;
         if (m_Skin < 0)
         {
             // A standalone expression uses an identity skin. The animation
@@ -264,6 +260,69 @@ public:
                 attrs["WEIGHTS_0"] = Buffer(std::vector<glm::vec4>(n,glm::vec4(1,0,0,0)),"VEC4",5126);
             }
         }
+    }
+
+    // Animate the rig's inputs, leaving the nonlinear response to the local
+    // runtime provider. The first target carries a stable DNA vertex index
+    // even if the importer changes vertex order. Its displacement is subpixel.
+    bool Live(const FaceClip& clip)
+    {
+        if (clip.Tracks.empty() || clip.Tracks.front().empty() || clip.Names.size() != clip.Tracks.size())
+            return false;
+        BindRuntime();
+        const bool external = clip.Names.size() >= Components::MorphTargetWeights::kMaxWeights;
+        std::vector<float> times, values;
+        const size_t count = clip.Tracks.front().size();
+        for (size_t i = 0; i <= count; ++i)
+        {
+            times.push_back(float(i)/clip.Rate);
+            values.push_back(1.f);
+            if (external)
+                values.push_back(times.back());
+            else
+                for (const auto& track : clip.Tracks)
+                    values.push_back(track[std::min(i,count-1)]);
+        }
+        const int input = Buffer(times,"SCALAR",5126);
+        m_Model["accessors"][input]["min"] = {0.f};
+        m_Model["accessors"][input]["max"] = {times.back()};
+        Json animation{{"name",clip.Name}};
+        animation["samplers"].push_back({{"input",input},{"output",Buffer(values,"SCALAR",5126)},{"interpolation","LINEAR"}});
+        for (size_t i = 0; i < (m_BrowRoots.empty() ? 4u : 5u); ++i)
+        {
+            const bool brow = i == 4;
+            const size_t n = brow ? m_BrowRoots.size() : m_Parts[i].Rest.size();
+            if (!n)
+                return false;
+            auto& mesh = m_Model["meshes"][brow ? m_BrowMesh : m_Parts[i].Mesh];
+            std::vector<glm::vec3> index(n,glm::vec3(0));
+            for (size_t j = 0; j < n; ++j)
+                index[j].y = float(1+(brow ? m_BrowRoots[j] : j))*1.e-10f;
+            auto add = [&](const std::string& name,int buffer,float weight) {
+                mesh["primitives"][0]["targets"].push_back({{"POSITION",buffer}});
+                mesh["extras"]["targetNames"].push_back(name);
+                mesh["weights"].push_back(weight);
+            };
+            add("Humanoid.DNA."+std::to_string(i),Positions(index),1.f);
+            const int zero = Positions(std::vector<glm::vec3>(n,glm::vec3(0)));
+            if (external)
+                add("Humanoid.Time."+clip.Name,zero,0);
+            else
+                for (const auto& name : clip.Names)
+                    add(name,zero,0);
+            animation["channels"].push_back({{"sampler",0},{"target",{{"node",brow ? m_BrowNode : m_Parts[i].Node},{"path","weights"}}}});
+        }
+        m_Model["animations"].push_back(std::move(animation));
+        return true;
+    }
+
+    // Export ordinary glTF weights. RigLogic runs only during authoring.
+    // Key selection retains short actions such as a blink on longer clips.
+    bool Animate(const FaceClip& clip, void* player, PosePlayer sample, const FaceShape& face)
+    {
+        if (!player || !sample || clip.Tracks.empty() || clip.Tracks.front().empty())
+            return false;
+        BindRuntime();
         const auto frames = clip.KeyFrames(Components::MorphTargetWeights::kMaxWeights);
         FacePlayback playback;
         playback.Clips.push_back(clip);

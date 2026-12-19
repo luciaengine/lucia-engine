@@ -49,7 +49,7 @@ private:
     void AddOutput(UIElement& fields);
     bool m_Output = false;
     glm::vec3 m_BodyOffset{};
-    bool m_ExportFaceClip = false;
+    bool m_ExportFaceClip = false, m_LiveDNA = false;
     CharacterDocument SceneExport(const CharacterDocument* body = nullptr) const;
     std::array<bool, 4> m_Clips{true, false, false, false};
     void Save(bool create = false);

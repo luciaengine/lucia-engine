@@ -1,3 +1,4 @@
+#include "../Native/LiveFace.h"
 #include "HumanoidPanel.h"
 #include "StarterRig.h"
 #include "PosePresets.h"
@@ -201,18 +202,6 @@ std::filesystem::path LocalRigLogic()
 }
 #endif
 
-std::filesystem::path ProviderPath()
-{
-    std::filesystem::path path;
-    if (const auto* configured = std::getenv("LUCIA_HUMANOID_DNA_PROVIDER"))
-        path = configured;
-#ifdef __APPLE__
-    else if (const auto* home = std::getenv("HOME"))
-        path = std::filesystem::path(home) / "Library/Application Support/Lucia/Humanoid/FaceDNA.dylib";
-#endif
-    std::error_code error;
-    return path.is_absolute() && std::filesystem::is_regular_file(path, error) ? path : std::filesystem::path{};
-}
 }
 
 void HumanoidPanel::OnLayoutBound()
@@ -447,7 +436,7 @@ CharacterDocument HumanoidPanel::BakeView(bool visibleOnly) const
 
 CharacterDocument HumanoidPanel::SceneExport(const CharacterDocument* body) const
 {
-    return m_View.SceneModel(m_Document,body,.01f*m_BodyOffset,m_Player.get(),m_ExportFaceClip ? m_Sample : nullptr);
+    return m_View.SceneModel(m_Document,body,.01f*m_BodyOffset,m_Player.get(),m_ExportFaceClip ? m_Sample : nullptr,m_LiveDNA);
 }
 
 void HumanoidPanel::AddOutput(UIElement& fields)
@@ -533,7 +522,13 @@ void HumanoidPanel::AddOutput(UIElement& fields)
             auto* row = InspectorUI::AddRow(&exports);
             InspectorUI::AddLabel(row,"Include facial clip");
             InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row),m_ExportFaceClip)
-                ->SetOnValueChanged([this](bool value) { m_ExportFaceClip = value; });
+                ->SetOnValueChanged([this](bool value) { m_ExportFaceClip = value; if (value) m_LiveDNA = false; Refresh(); });
+            auto* live = InspectorUI::AddRow(&exports);
+            InspectorUI::AddLabel(live,"Live DNA");
+            InspectorUI::AddToggle(InspectorUI::AddFieldContainer(live),m_LiveDNA)
+                ->SetOnValueChanged([this](bool value) { m_LiveDNA = value; if (value) m_ExportFaceClip = false; Refresh(); });
+            if (m_LiveDNA)
+                Caption(exports,"Set LUCIA_HUMANOID_DNA to the matching local DNA file before launching playback.");
             Caption(exports,"Selected in Animation · "+playback.Clips[playback.Selected].Name);
             InspectorUI::AddActionButton(&exports,"humanoid-template","Export head GLB…",[this,save] {
                 const auto head = SceneExport();
@@ -1500,6 +1495,7 @@ void HumanoidPanel::AddClothControls(UIElement& fields)
         auto* button = ToolButton(play, "segmented-button", names[mode], [this,mode] {
             m_View.SimulateCloth = mode != 0;
             m_Flow = mode == 2;
+            m_View.RuntimeCloth = m_Flow;
             m_View.ClothPhase = 0;
             Refresh();
         });
@@ -1521,10 +1517,15 @@ void HumanoidPanel::AddClothControls(UIElement& fields)
                 m_View.PreviousCloth.clear();
             }
             m_Flow = false;
+            m_View.RuntimeCloth = false;
             m_Play = false;
             Refresh();
         });
-    Caption(section,"Export the visible rig or OBJ to keep the current drape.");
+    auto* live = InspectorUI::AddRow(&section);
+    InspectorUI::AddLabel(live,"Runtime cloth");
+    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(live),m_View.RuntimeCloth)
+        ->SetOnValueChanged([this](bool value) { m_View.RuntimeCloth = value; });
+    Caption(section,"Export the visible rig for scene playback. OBJ keeps the current drape.");
 }
 
 void HumanoidPanel::AddOutfit(UIElement& fields)

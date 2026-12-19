@@ -1,4 +1,10 @@
 #include "HairDynamics.h"
+#include "LiveCloth.h"
+#include "LiveFace.h"
+#include "Logger/Logger.h"
+#include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/LocalBounds.h"
+#include "ECSModules/Rendering/SkeletonStore.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
@@ -37,9 +43,140 @@ class HairSystem : public ECS::ISystem
     uint64 m_Frame = 0;
     Engine::Renderer::RenderServices* m_Services;
 
+    struct Character
+    {
+        std::unique_ptr<LiveFace> Face;
+        bool Warned = false, ActiveFace = false, ActiveCloth = false;
+        FlatMap<uint64,LiveCloth> Garments;
+        uint64 Stamp = 0, Generation = 0;
+        GUID Model{};
+    };
+    FlatMap<Key,Character> m_Characters;
+    Vector<Vertex> m_Vertices;
+
+    void UpdateSurfaces(ECS::World& world,float delta)
+    {
+        using namespace Components;
+        if (!m_Services || !std::isfinite(delta))
+            return;
+        struct Surface
+        {
+            ECS::EntityHandle Entity;
+            uint32 Runtime;
+            int Layer, Id;
+            const Mesh* Source;
+            SharedPtr<Asset> Owner;
+            const MorphTargetWeights* Weights;
+            const WorldTransform* Pose;
+            GUID Model;
+        };
+        std::vector<Surface> surfaces;
+        world.Query<ECS::Read<MeshRenderer>,ECS::Read<MorphTargetWeights>,ECS::Read<WorldTransform>,
+                    ECS::Read<SkeletonRef>>()
+            .Each([&](ECS::EntityHandle entity,const MeshRenderer& renderer,const MorphTargetWeights& weights,
+                      const WorldTransform& pose,const SkeletonRef& skeleton) {
+                if (!weights.runtimeMeshGpuHandleId || weights.weightCount < 2 || !skeleton.runtimeId)
+                    return;
+                const auto guid = renderer.modelAssetGuid.ToGuid();
+                auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(guid);
+                auto* model = dynamic_cast<ModelAsset*>(asset.get());
+                if (!model || renderer.meshId >= model->GetMeshCount())
+                    return;
+                const auto& mesh = model->GetMesh(renderer.meshId);
+                const auto& targets = mesh.MorphTargets;
+                if (targets.size() != weights.weightCount || weights.weightCount > MorphTargetWeights::kMaxWeights)
+                    return;
+                const auto& name = targets.back().Name;
+                int layer = -1, id = -1;
+                if (name.starts_with("Humanoid.Cloth.") && name.size() == 17 && targets.size() >= 4)
+                {
+                    layer = name[15]-'0';
+                    id = name[16]-'0';
+                    if (layer < 0 || layer > 4 || id < 0 || id > 4 || !(weights.weights[weights.weightCount-1] > 0))
+                        return;
+                }
+                else if (!targets.front().Name.starts_with("Humanoid.DNA."))
+                    return;
+                surfaces.push_back({entity,skeleton.runtimeId,layer,id,&mesh,asset,&weights,&pose,guid});
+            });
+        const auto worldId = world.GetWorldId();
+        auto& store = Engine::Renderer::SkeletonStore::Instance();
+        auto& registry = m_Services->GetMeshGPURegistry();
+        const auto wind = WindECS::SceneWindQuery(world);
+        std::stable_sort(surfaces.begin(),surfaces.end(),[](const Surface& a,const Surface& b) {
+            return std::tie(a.Runtime,a.Layer) < std::tie(b.Runtime,b.Layer);
+        });
+        LayerContact contacts;
+        uint32 previous = 0;
+        for (const auto& surface : surfaces)
+        {
+            auto& state = m_Characters.GetOrInsert({worldId,surface.Runtime});
+            const auto generation = store.GetRuntimeGeneration(surface.Runtime);
+            if (state.Generation != generation || state.Model != surface.Model)
+            {
+                state = {};
+                state.Generation = generation;
+                state.Model = surface.Model;
+            }
+            state.Stamp = m_Frame;
+            if (previous != surface.Runtime)
+            {
+                contacts = {};
+                previous = surface.Runtime;
+            }
+            const auto& weights = *surface.Weights;
+            const auto& mesh = *surface.Source;
+            FollowMaterial(weights);
+            if (surface.Id < 0)
+            {
+                if (!state.Face)
+                    state.Face = std::make_unique<LiveFace>();
+                if (!state.Face->Apply(mesh,{weights.weights,weights.weightCount},m_Vertices))
+                {
+                    if (!state.Warned)
+                        Logger::Log::Warning("Humanoid: live face unavailable. Check LUCIA_HUMANOID_DNA, local provider and matching control tracks.");
+                    state.Warned = true;
+                    continue;
+                }
+                SurfaceNormals(mesh,m_Vertices);
+            }
+            else
+            {
+                const auto* runtime = store.GetRuntime(surface.Runtime);
+                if (!runtime)
+                    continue;
+                const auto& pose = *surface.Pose;
+                const auto air = wind.SampleNow(pose.Position);
+                const auto* w = weights.weights+weights.weightCount-4;
+                if (!std::isfinite(w[0]+w[1]+w[2]))
+                    continue;
+                const auto local = glm::transpose(glm::mat3(pose.Basis))*glm::vec3(air.x,air.y,air.z);
+                auto& cloth = state.Garments.GetOrInsert(surface.Entity.Bits());
+                cloth.Step(mesh,runtime->CompactSkinMatrices,delta,local+glm::vec3(w[2],0,0),
+                           std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),surface.Id,contacts,m_Vertices);
+            }
+            const Rendering::MeshGPUHandle handle(weights.runtimeMeshGpuHandleId);
+            Rendering::MeshGPURegistry::TableScope scope(registry);
+            if (!registry.RewriteSubmeshVertices(handle,mesh,m_Vertices))
+                continue;
+            bool& active = surface.Id < 0 ? state.ActiveFace : state.ActiveCloth;
+            if (!active)
+                Logger::Log::Debug("Humanoid: first {} vertex upload on skeleton {}",
+                                   surface.Id < 0 ? "live DNA" : "cloth",surface.Runtime);
+            active = true;
+            if (const auto* entry = registry.Find(handle))
+                if (const auto* bounds = world.GetComponent<LocalBounds>(surface.Entity))
+                    if (std::memcmp(&bounds->Box,&entry->bounds,sizeof(bounds->Box)) != 0)
+                        world.GetComponentForWrite<LocalBounds>(surface.Entity)->Box = entry->bounds;
+        }
+        m_Characters.EraseIf([&](const Key& key,const Character& state) {
+            return key.first == worldId && state.Stamp != m_Frame;
+        });
+    }
+
     // The morph uploader gives the animated mesh a private, single-submesh
     // identity. Carry over the source slot without overriding user materials.
-    void FollowHairMaterial(const Components::MorphTargetWeights& weights)
+    void FollowMaterial(const Components::MorphTargetWeights& weights)
     {
         if (!m_Services || !weights.runtimeMeshGpuHandleId)
             return;
@@ -65,6 +202,7 @@ public:
         const auto id = world.GetWorldId();
         const auto wind = WindECS::SceneWindQuery(world);
         ++m_Frame;
+        UpdateSurfaces(world,delta);
         world.Query<ECS::Read<MeshRenderer>, ECS::Read<MorphTargetWeights>, ECS::Read<WorldTransform>>()
             .Each([&](ECS::EntityHandle entity, const MeshRenderer& renderer, const MorphTargetWeights& weights,
                       const WorldTransform& pose) {
@@ -76,7 +214,7 @@ public:
                 if (!model || renderer.meshId >= model->GetMeshCount() ||
                     !HairChannels::Matches(model->GetMesh(renderer.meshId).MorphTargets))
                     return;
-                FollowHairMaterial(weights);
+                FollowMaterial(weights);
                 auto& state = m_Instances.GetOrInsert({id, entity.Bits()});
                 const auto scale = glm::length(pose.Basis[0]);
                 if (!(scale > .00001f))

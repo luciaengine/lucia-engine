@@ -277,7 +277,7 @@ public:
     std::array<DrapedCloth,5> Cloth;
     std::vector<std::vector<glm::vec3>> PreviousCloth;
     std::vector<glm::mat4> ClothToBind;
-    bool SimulateCloth = false;
+    bool SimulateCloth = false, RuntimeCloth = false;
     float ClothPhase = 0, ClothWind = .65f;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
@@ -461,7 +461,7 @@ public:
     bool AutoFit = true;
 
     CharacterDocument SceneModel(const CharacterDocument& doc, const CharacterDocument* body = nullptr,
-                                 glm::vec3 offset = {}, void* player = nullptr, PosePlayer sample = nullptr) const
+                                 glm::vec3 offset = {}, void* player = nullptr, PosePlayer sample = nullptr, bool live = false) const
     {
         if (!Face || !m_Model)
             return {};
@@ -497,7 +497,9 @@ public:
         }
         output.Hair(Brows, shape, true);
         output.Hair(Scalp, shape, false);
-        if (sample && (Playback.Selected >= Playback.Clips.size() ||
+        if (live && (Playback.Selected >= Playback.Clips.size() || !output.Live(Playback.Clips[Playback.Selected])))
+            return {};
+        if (!live && sample && (Playback.Selected >= Playback.Clips.size() ||
                        !output.Animate(Playback.Clips[Playback.Selected],player,sample,shape)))
             return {};
         return output.Finish();
@@ -768,6 +770,7 @@ public:
         if (!Starter || doc.Binary.empty())
             return doc;
         BakeDrape(doc);
+        const auto pattern = Tailoring::Read(doc.Model);
         auto& model = doc.Model;
         auto& meshes = model["meshes"];
         Json retained = Json::array();
@@ -790,6 +793,31 @@ public:
             }
             if (!Clothing && (toe || name.ends_with("foot") || garment >= 0))
                 mesh["primitives"][0]["material"] = 0;
+            if (Clothing && RuntimeCloth && garment >= 0)
+            {
+                auto& primitive = mesh["primitives"][0];
+                const size_t count = model["accessors"].at(primitive["attributes"]["POSITION"].get<size_t>())["count"];
+                const size_t size = count*12;
+                const auto view = model["bufferViews"].size();
+                const auto zero = model["accessors"].size();
+                model["bufferViews"].push_back({{"buffer",0},{"byteOffset",doc.Binary.size()-8},{"byteLength",size}});
+                model["accessors"].push_back({{"bufferView",view},{"componentType",5126},{"count",count},
+                    {"type","VEC3"},{"min",{0,0,0}},{"max",{0,0,0}}});
+                doc.Binary.append(size,'\0');
+                const auto length = uint32_t(doc.Binary.size()-8);
+                std::memcpy(doc.Binary.data(),&length,4);
+                model["buffers"][0]["byteLength"] = length;
+                auto add = [&](std::string name,float value) {
+                    primitive["targets"].push_back({{"POSITION",zero}});
+                    mesh["extras"]["targetNames"].push_back(name);
+                    mesh["weights"].push_back(value);
+                };
+                const auto& fabric = Tailoring::Fabrics[pattern.Material[garment]];
+                add("Cloth stiffness",fabric.Stiffness);
+                add("Cloth retention",fabric.Damping);
+                add("Cloth wind",ClothWind);
+                add("Humanoid.Cloth."+std::to_string(pattern.Layer(garment))+std::to_string(garment),1);
+            }
             node["mesh"] = retained.size();
             retained.push_back(std::move(mesh));
         }
@@ -1122,7 +1150,7 @@ public:
                     normal = {normal.x, normal.z, normal.y};
                 const float diffuse = glm::dot(normal, glm::vec3(-.34f, .55f, .76f));
                 lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
-                if (output)
+                if (output && contacts.empty())
                     output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
                 projected.push_back(project(p));
             }
@@ -1138,6 +1166,24 @@ public:
                     if (glm::all(glm::lessThan(glm::max(low,a),glm::min(high,b))))
                         ++NailContacts;
                 nails.emplace_back(low,high);
+            }
+            if (!contacts.empty())
+            {
+                if (previous)
+                    for (size_t j = 2; j < mesh.Indices.size(); j+=3)
+                        for (size_t k = 0; k < 3; ++k)
+                        {
+                            const auto a = mesh.Indices[j-2+k], b = mesh.Indices[j-2+(k+1)%3];
+                            if (std::max(a,b) < contacts.size())
+                                layers.SweepEdge(garment,(*previous)[a],(*previous)[b],contacts[a],contacts[b],
+                                                 std::max(.002f,pattern.Spacing));
+                        }
+                for (size_t v = 0; v < contacts.size(); ++v)
+                {
+                    projected[v] = project(contacts[v]);
+                    if (output)
+                        output->Vertex(contacts[v],glm::make_vec2(vertices[v].TexCoords));
+                }
             }
             if (!contacts.empty())
                 for (size_t j = 2; j < mesh.Indices.size(); j += 3)

@@ -1,3 +1,4 @@
+#include "../Native/LiveCloth.h"
 #include "Engine/Rendering/AnimationSampling.h"
 #include "ECSModules/Rendering/ClipStore.h"
 #include "Components/Rendering/MorphTargetWeights.h"
@@ -1448,5 +1449,97 @@ TEST(Humanoid, SeamGraphJoinsPiecesAcrossLayersAndReindexesAfterRemoval)
     fit.RemovePiece(4,0);
     ASSERT_EQ(fit.Seams.size(),1u);
     EXPECT_EQ(fit.Seams[0].B.Panel,2);
+}
+
+TEST(Humanoid, LiveDnaExportsRawControlsAndMapsImportedVertices)
+{
+    SceneHead scene;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[1].Position[0] = 1;
+    mesh.Vertices[2].Position[1] = 1;
+    mesh.Indices = {0,1,2};
+    for (size_t i = 0; i < 4; ++i)
+        scene.Surface(mesh,i,{},nullptr);
+    FaceClip clip;
+    ASSERT_TRUE(clip.Load({{"name","Blink"},{"fps",10},{"tracks",{{"blink",{0,1,0}}}}}));
+    ASSERT_TRUE(scene.Live(clip));
+    auto bytes = scene.Finish().Encode();
+    ModelAsset asset(GUID::Generate(),"Live.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}));
+    ASSERT_EQ(asset.GetEmbeddedClipGuids().size(),1u);
+    auto& store = Engine::Renderer::ClipStore::Instance();
+    auto data = store.Get(store.GetIndexIfPresent(asset.GetEmbeddedClipGuids()[0]))->GetRuntimeData();
+    ASSERT_TRUE(data);
+    for (const auto& part : asset.GetMeshes())
+    {
+        ASSERT_EQ(part.MorphTargets.size(),2u);
+        EXPECT_EQ(part.MorphTargets[1].Name,"blink");
+        Components::MorphTargetWeights weights;
+        weights.weightCount = 2;
+        ASSERT_TRUE(Engine::Renderer::SampleMorphWeights(*data,.05f,part,weights));
+        EXPECT_FLOAT_EQ(weights.weights[0],1.f);
+        EXPECT_NEAR(weights.weights[1],.5f,.00001f);
+        EXPECT_EQ(part.MorphTargets[0].VertexIndices.size(),3u);
+    }
+}
+
+TEST(Humanoid, DynamicOutfitRunsWindAndSkinOnImportedGeometry)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    preview.SimulateCloth = true;
+    preview.RuntimeCloth = true;
+    auto bytes = preview.VisibleRig(BakeStarter(doc,settings)).Encode();
+    ModelAsset asset(GUID::Generate(),"Clothing.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}));
+    std::array<bool,5> found{};
+    for (const auto& mesh : asset.GetMeshes())
+    {
+        if (mesh.MorphTargets.empty() || !mesh.MorphTargets.back().Name.starts_with("Humanoid.Cloth."))
+            continue;
+        ASSERT_TRUE(mesh.IsSkinned());
+        const int id = mesh.MorphTargets.back().Name.back()-'0';
+        ASSERT_GE(id,0);
+        ASSERT_LT(id,5);
+        found[id] = true;
+        LiveCloth cloth;
+        Vector<Vertex> out;
+        LayerContact contacts;
+        std::vector<float> bones(1024*16);
+        auto pose = glm::mat4(1);
+        for (size_t j = 0; j < bones.size(); j+=16)
+            std::copy_n(glm::value_ptr(pose),16,bones.data()+j);
+        cloth.Step(mesh,bones,1.f/60,{},.6f,.94f,id,contacts,out);
+        for (size_t j = 0; j < bones.size(); j+=16)
+            bones[j+12] = .025f;
+        cloth.Step(mesh,bones,1.f/60,{8,0,1},.6f,.94f,id,contacts,out);
+        ASSERT_EQ(out.size(),mesh.Vertices.size());
+        float distance = 0;
+        for (size_t i = 0; i < out.size(); ++i)
+        {
+            float d = glm::distance(glm::make_vec3(out[i].Position),glm::make_vec3(mesh.Vertices[i].Position));
+            ASSERT_TRUE(std::isfinite(d));
+            distance = std::max(distance,d);
+        }
+        EXPECT_GT(distance,.0001f);
+        EXPECT_LT(distance,.15f);
+    }
+    EXPECT_TRUE(std::ranges::all_of(found,[](bool present) { return present; }));
+}
+
+TEST(Humanoid, MovingEdgeHitsNarrowTriangleBetweenClearEndpoints)
+{
+    LayerContact layers;
+    layers.Add(0,{-.012f,0,.2f},{.012f,0,.2f},{0,.08f,.2f});
+    glm::vec3 a(-.05f,.02f,.18f), b(.05f,.02f,.18f);
+    const glm::vec3 travel(0,0,.04f);
+    EXPECT_EQ(layers.Sweep(1,a+travel,a,.003f),a);
+    EXPECT_EQ(layers.Sweep(1,b+travel,b,.003f),b);
+    layers.SweepEdge(1,a+travel,b+travel,a,b,.003f);
+    EXPECT_GE((a.z+b.z)*.5f,.2029f);
 }
 }

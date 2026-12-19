@@ -170,6 +170,27 @@ public:
         return LocalContact(id,result,gap);
     }
 
+    // Sweep intermediate material points too. A thin obstacle can pass
+    // between both endpoints. Distribute its correction by barycentric weight.
+    void SweepEdge(int id,glm::vec3 oldA,glm::vec3 oldB,glm::vec3& a,glm::vec3& b,float gap) const
+    {
+        if (m_Triangles.empty())
+            return;
+        const float span = std::max(glm::distance(oldA,oldB),glm::distance(a,b));
+        if (!(span > .012f))
+            return;
+        const int steps = 2*int(std::clamp(std::ceil(span/.024f),1.f,16.f));
+        for (int i = 1; i < steps; ++i)
+        {
+            const float t = float(i)/steps;
+            const auto p = glm::mix(a,b,t);
+            const auto d = Sweep(id,glm::mix(oldA,oldB,t),p,gap)-p;
+            const auto correction = d/((1-t)*(1-t)+t*t);
+            a += (1-t)*correction;
+            b += t*correction;
+        }
+    }
+
     glm::vec3 Resolve(int id, glm::vec3 point, float gap) const
     {
         // At first settle there is no previous vertex. Cast inward along
