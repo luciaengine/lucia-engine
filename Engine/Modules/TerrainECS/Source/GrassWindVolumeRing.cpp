@@ -122,14 +122,18 @@ void GrassVolumeRing<Record>::ForgetAfterDeviceRebuild()
     m_ZeroRecord = {};
 }
 
-// Engine.dll filters template members from its generated exports. Consumers
-// cannot instantiate these two rings because the definitions live here.
+// The DLL export filter omits template members. Export the two out-of-line
+// wind operations used outside Engine without exporting private handle types.
 #if defined(_WIN32)
-template class __declspec(dllexport) GrassVolumeRing<Rendering::WindVolumeGPU>;
-template class __declspec(dllexport) GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>;
+template __declspec(dllexport) void GrassVolumeRing<Rendering::WindVolumeGPU>::Upload(
+    Rendering::IDevice&, uint32, const Rendering::WindVolumeGPU*, uint32);
+template __declspec(dllexport) Rendering::BufferHandle GrassVolumeRing<Rendering::WindVolumeGPU>::Buffer(uint32) const;
+template void GrassVolumeRing<Rendering::WindVolumeGPU>::Initialize(Rendering::IDevice&);
+template void GrassVolumeRing<Rendering::WindVolumeGPU>::Destroy(Rendering::IDevice&);
+template void GrassVolumeRing<Rendering::WindVolumeGPU>::ForgetAfterDeviceRebuild();
 #else
 template class GrassVolumeRing<Rendering::WindVolumeGPU>;
-template class GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>;
 #endif
+template class GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>;
 
 } // namespace GameEngine
