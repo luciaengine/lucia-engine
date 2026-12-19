@@ -259,6 +259,21 @@ TEST(ImpostorSurfaceCompose, PackedCardRejoinsCrownSamplingAfterDemoteOnlyOnSupp
     }
 }
 
+// Implicit depth samples require the whole quad. Only explicit mip reads may follow the cutout.
+TEST(ImpostorSurfaceCompose, DepthCardsReadBaseDepthBeforeTheAlphaCutout)
+{
+    std::string source;
+    ASSERT_TRUE(GameEngine::Rendering::Tests::ReadTextFromShaders("Surfaces/impostor.glsl", source));
+    const auto sample = source.find("cardDepth[i] = explicitLod ?");
+    ASSERT_NE(sample, std::string::npos);
+    const auto cutoff = source.find("if (o.opacity < clamp(Props.alphaCutoff", sample);
+    ASSERT_NE(cutoff, std::string::npos);
+    const auto discard = source.find("discard;", cutoff);
+    ASSERT_NE(discard, std::string::npos);
+    EXPECT_NE(source.find("filtered ? textureLod(normalMap, cardUv[i], mip).w : cardDepth[i]", discard),
+              std::string::npos);
+}
+
 TEST(ImpostorSurfaceCompose, PackedCardDemoteLeavesTheDepthProgramIdentical)
 {
     auto card = ImpostorDocument();
