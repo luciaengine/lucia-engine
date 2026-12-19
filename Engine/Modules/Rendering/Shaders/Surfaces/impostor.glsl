@@ -118,6 +118,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 cardDx[3];
     vec2 cardDy[3];
     vec4 frameColor[3];
+#if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
+    float cardDepth[3];
+#endif
     vec4 cardColor = vec4(0.0);
     for (int i = 0; i < 3; ++i)
     {
@@ -135,6 +138,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             : textureGrad(albedoMap, cardUv[i], cardDx[i], cardDy[i]);
 #else
         frameColor[i] = explicitLod ? textureLod(albedoMap, cardUv[i], mip) : texture(albedoMap, cardUv[i]);
+#endif
+#if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
+        // Base-level cards need implicit derivatives. Issue both reads together before the cutout.
+        if (!filtered)
+            cardDepth[i] = explicitLod ? textureLod(normalMap, cardUv[i], mip).w : texture(normalMap, cardUv[i]).w;
 #endif
         cardColor += frameColor[i] * weights[i];
     }
@@ -156,7 +164,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         discard;
 #endif
 #if defined(ALPHA_TEST) && (defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS))
+#if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
+    if (o.opacity < clamp(Props.alphaCutoff, 0.0, 1.0))
+#else
     if (filtered && o.opacity < clamp(Props.alphaCutoff, 0.0, 1.0))
+#endif
         discard;
 #endif
 
@@ -173,6 +185,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         float storedDepth = (filtered || frameRect[i].z < 1.0)
             ? textureLod(normalMap, cardUv[i], mip).w
             : textureGrad(normalMap, cardUv[i], cardDx[i], cardDy[i]).w;
+#elif defined(GE_DEPTH_ONLY_FRAGMENT)
+        float storedDepth = filtered ? textureLod(normalMap, cardUv[i], mip).w : cardDepth[i];
 #else
         float storedDepth = filtered || frameRect[i].z < 1.0
             ? textureLod(normalMap, cardUv[i], mip).w : texture(normalMap, cardUv[i]).w;

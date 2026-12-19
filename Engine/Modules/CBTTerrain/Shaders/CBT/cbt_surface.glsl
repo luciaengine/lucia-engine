@@ -512,6 +512,14 @@ vec3 CBT_DecodeProjNormal(uint layerOrd, TerrainMaterialRecordData mat, vec2 uv,
         mat.NormalStrength);
 }
 
+vec3 CBT_DecodeProjNormal(uint layerOrd, TerrainMaterialRecordData mat, vec2 uv,
+                          vec2 ddx, vec2 ddy, CBTHexProjection projection)
+{
+    return CBT_ProjNormalFromSample(
+        CBT_GroundTap(CBT_LAYER_SLOT(layerOrd, 1u), mat.NormalTex, mat.HexRotStrength, uv, ddx, ddy, projection),
+        mat.NormalStrength);
+}
+
 // A material's detail normal, in world space, composed onto the surface normal the terrain already
 // has (baked normalmap / atlas tap for a heightfield, analytic for a sphere).
 //
@@ -552,7 +560,7 @@ vec3 CBT_MaterialNormal(uint layerOrd, TerrainMaterialRecordData mat, CBTTriplan
     }
     if (w.y > 0.0) // Y-facing: U = world X, V = world Z, axis = world Y
     {
-        vec3 t = CBT_DecodeProjNormal(layerOrd, mat, uv.XZ, uv.dXZdx, uv.dXZdy);
+        vec3 t = CBT_DecodeProjNormal(layerOrd, mat, uv.XZ, uv.dXZdx, uv.dXZdy, uv.hexXZ);
         acc += w.y * vec3(t.xy + n.xz, abs(t.z) * n.y).xzy;
     }
     if (w.x > 0.0) // X-facing: U = world Y, V = world Z, axis = world X
