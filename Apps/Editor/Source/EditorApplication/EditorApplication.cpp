@@ -196,6 +196,9 @@
 #include "Panels/SaveSceneChangesModal.h"
 #include "EditorDockNodeJson.h"
 #include "SceneView/SceneViewPanel.h"
+#include "Editor/SceneViewTools.h"
+#include "Editor/PanelColorPicker.h"
+#include "UI/Controls/Mount.h"
 #include "Panels/Script/ScriptEditorPanel.h"
 #include "Panels/GraphPanel.h"
 #include "Graph/GraphKindChrome.h"
@@ -322,6 +325,56 @@
 
 namespace GameEngine
 {
+namespace
+{
+void MountSceneTools(UIElement* slot, UIElement* target)
+{
+    if (!slot)
+        return;
+    auto* mount = slot->GetChildren().empty() ? nullptr : dynamic_cast<Mount*>(slot->GetChildren().front().get());
+    if (!target)
+    {
+        if (mount)
+            mount->SetTarget(nullptr);
+        if (!slot->HasClass("hidden"))
+            slot->AddClass("hidden");
+        return;
+    }
+    if (!mount)
+    {
+        auto host = std::make_unique<Mount>();
+        host->AddClass("scene-extension-mount");
+        mount = host.get();
+        slot->AddChild(std::move(host));
+    }
+    mount->SetTarget(target);
+    if (slot->HasClass("hidden"))
+        slot->RemoveClass("hidden");
+}
+
+void SyncSceneTools(UIElement& scene, DockingManager& docking, float delta)
+{
+    Editor::ISceneViewTools* tools = nullptr;
+    std::string_view selected;
+    for (const auto& [id, panel] : docking.GetPanels())
+    {
+        auto* candidate = dynamic_cast<Editor::ISceneViewTools*>(panel);
+        if (!candidate || !docking.IsPanelActiveTab(id))
+            continue;
+        if (!tools || candidate->SceneToolPriority() > tools->SceneToolPriority() ||
+            (candidate->SceneToolPriority() == tools->SceneToolPriority() && id < selected))
+        {
+            tools = candidate;
+            selected = id;
+        }
+    }
+    MountSceneTools(scene.FindById("SceneExtensionToolbar"_sid), tools ? tools->SceneBottomToolbar() : nullptr);
+    MountSceneTools(scene.FindById("SceneExtensionOverlay"_sid), tools ? tools->SceneViewportOverlay() : nullptr);
+    if (tools)
+        tools->UpdateSceneTools(delta);
+}
+}
+
 
 using namespace Rendering;
 using namespace UI;
@@ -5739,6 +5792,8 @@ void EditorApplication::ConsumePackagePanelDescriptor(const Editor::EditorPanelD
                            descriptor.PanelId);
         return;
     }
+    if (auto* consumer = dynamic_cast<Editor::IPanelColorPicker*>(panel.get()); consumer && m_ColorPicker)
+        consumer->SetOpenColorPickerWindow(m_ColorPicker->AsOpenCallback());
     if (auto* dockPanel = dynamic_cast<DockPanel*>(panel.get()))
     {
         if (!descriptor.Title.empty())
@@ -7388,6 +7443,8 @@ void EditorApplication::Update(float64 deltaTime)
                     perf.presentMs = m_LastSceneViewPerf.presentMs;
                     svPanel->UpdatePerformanceOverlay(uiDeltaTime, perf);
                     svPanel->UpdateFPS(static_cast<float>(uiDeltaTime));
+                    if (win->docking)
+                        SyncSceneTools(*svPanel, *win->docking, static_cast<float>(uiDeltaTime));
                 }
 
                 bool interactiveUiUpdate = true;
