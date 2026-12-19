@@ -48,6 +48,19 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
+// Coarse wavelets on Radeon Vulkan benefit from keeping neighboring taps
+// in cache. Keep ordinary scheduling on devices without a measured profile.
+constexpr bool UseDenoiseStrips(Rendering::GraphicsAPI api, Rendering::GpuVendor vendor)
+{
+    return api == Rendering::GraphicsAPI::Vulkan && vendor == Rendering::GpuVendor::Amd;
+}
+
+static_assert(UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Amd));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Nvidia));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Intel));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Unknown));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Metal, Rendering::GpuVendor::Unknown));
+
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
 constexpr uint32_t kTransmissionFlag = 1u << 0;
 
@@ -1006,7 +1019,7 @@ void PathTracingService::LoadShaders()
 
     auto loadCompute = [this](const char* pkgPath, const char* debugName, Rendering::ComputePipelineId& outPipe,
                               std::unique_ptr<Rendering::ShaderMeta>& outMeta,
-                              Rendering::DescriptorSetLayoutDesc& outLayout) {
+                              Rendering::DescriptorSetLayoutDesc& outLayout, bool denoiseStrips = false) {
         Rendering::ShaderPackage pkg{};
         std::string err;
         if (!Rendering::LoadShaderPkg(pkgPath, m_Device->PreferredShaderSource(), pkg, &err))
@@ -1043,23 +1056,34 @@ void PathTracingService::LoadShaders()
             outMeta.reset();
             return;
         }
+        if (denoiseStrips)
+            cd.Specialization.emplace().AddConstant(1u, 1u);
         outPipe = m_Device->InternComputePipeline(std::move(cd));
     };
 
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
+    const auto vendor = m_Device->GetCapabilities().vendor;
+    const bool denoiseStrips = UseDenoiseStrips(m_Device->GetAPI(), vendor);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
-                m_DenoiseSet0Layout);
+                m_DenoiseSet0Layout, denoiseStrips);
     // Specialize the three native motion scales so coarse passes can drop
     // reflection reconstruction and the first pass can drop variance reads.
     if (m_DenoisePipeline.IsValid())
     {
+        const auto hardware = m_Device->GetHardwareDescription();
+        Logger::Log::Info("PathTracing: wavelet denoiser on {} uses {}",
+                          hardware.empty() ? Rendering::GpuVendorName(vendor) : hardware.c_str(),
+                          denoiseStrips ? "16-column strips" : "native workgroup order");
         for (uint32_t passIndex = 0; passIndex < m_MotionDenoisePipelines.size(); ++passIndex)
         {
             const auto* desc = m_Device->LookupComputePipeline(m_DenoisePipeline);
             if (!desc)
                 break;
             auto motion = *desc;
-            motion.Specialization.emplace().AddConstant(0u, passIndex + 1u);
+            // Preserve the device schedule when specializing the motion scale.
+            if (!motion.Specialization)
+                motion.Specialization.emplace();
+            motion.Specialization->AddConstant(0u, passIndex + 1u);
             motion.DebugName += ".Motion";
             m_MotionDenoisePipelines[passIndex] = m_Device->InternComputePipeline(motion);
         }
@@ -2507,6 +2531,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dDesc.SpecularHitDistanceFormat = Rendering::TextureFormat::R16_FLOAT;
             if (auto denoised = m_Device->CreateTemporalDenoisedUpscaler(dDesc))
             {
+                Logger::Log::Info("PathTracing: device denoised reconstruction available on {} for {}x{}",
+                                  m_Device->GetHardwareDescription(), width, height);
                 vb->MetalFXDenoised = std::shared_ptr<Rendering::ITemporalDenoisedUpscaler>(std::move(denoised));
             }
             else if (useSubRes)
