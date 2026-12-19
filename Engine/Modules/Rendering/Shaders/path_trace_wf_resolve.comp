@@ -825,7 +825,7 @@ void main()
                         // Hold the average only inside a supported transmission.
                         // A new receiver or large angular change needs fresh paths.
                         if (matchedGlass || stableRough)
-                            histSpecCount = min(histSpecCount, matchedGlass ? 47.0 : 31.0);
+                            histSpecCount = min(histSpecCount, matchedGlass ? 47.0 : 95.0);
                         PtAccumulateMotionLobe(frameSpec, curSpecLum, histSpecRgb, histSpecCount, histSpecMom, matchedGlass || stableRough,
                                                maxSpecHist, true, stableSpecular, hasBoxStats, boxMeanSLum,
                                                outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
@@ -843,7 +843,7 @@ void main()
                     if (totalSpecW > 1e-4)
                     {
                         outSpecMean = histSpecRgb;
-                        outSpecCount = min(max(1.0, histSpecCount), stableRough ? 32.0 : maxSpecHist);
+                        outSpecCount = min(max(1.0, histSpecCount), stableRough ? 96.0 : maxSpecHist);
                         outSpecM1 = histSpecMom.x;
                         outSpecM2 = histSpecMom.y;
                     }
@@ -852,21 +852,27 @@ void main()
         }
     }
 
-    // Keep an independent snapshot of converged diffuse light. Only a
+    // Keep independent snapshots of converged matte lighting. Only a
     // stationary view can publish it. Never feed moving estimates back in.
+    bool publishSpec = (uTraceCfg.z & 4u) != 0u;
     if (sameResStatic && history && outDiffCount >= 32.0 && outDiffGrad >= 0.0 &&
-        (stateFlags & kWfStateSurfaceUpdate) != 0u && (uTraceCfg.z & 7u) == 0u)
+        (!publishSpec || (gSpecRough >= 0.85 && outSpecCount >= 32.0 && outSpecGrad >= 0.0)) &&
+        (stateFlags & kWfStateSurfaceUpdate) != 0u && (uTraceCfg.z & 3u) == 0u)
     {
         uint key = PtSurfaceKey(gHitPos, gNormal);
-        for (uint probe = 0u; probe < 2u; ++probe)
+        for (uint probe = 0u; probe < kSurfaceProbes; ++probe)
         {
             uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
             if (ge_ptRadCache[slot].GuideBins[6] != key)
                 continue;
             // Keep the fixed-point RGB sums in range on large close-ups.
-            if (atomicAdd(ge_ptRadCache[slot].GuideBins[10], 1u) >= 4096u)
+            uint index = atomicAdd(ge_ptRadCache[slot].GuideBins[10], 1u) & 0x7fffffffu;
+            if (index >= 4096u)
                 break;
-            uvec3 q = uvec3(clamp(outDiffMean, vec3(0.0), vec3(min(uScalarParams.y, 1023.0))) * 1024.0 + 0.5);
+            if (index == 0u && publishSpec)
+                atomicOr(ge_ptRadCache[slot].GuideBins[10], 0x80000000u);
+            vec3 lighting = publishSpec ? outSpecMean : outDiffMean;
+            uvec3 q = uvec3(clamp(lighting, vec3(0.0), vec3(min(uScalarParams.y, 1023.0))) * 1024.0 + 0.5);
             atomicAdd(ge_ptRadCache[slot].GuideBins[7], q.x);
             atomicAdd(ge_ptRadCache[slot].GuideBins[8], q.y);
             atomicAdd(ge_ptRadCache[slot].GuideBins[9], q.z);
@@ -875,13 +881,13 @@ void main()
     }
 
     // A disocclusion loses screen history, but the same matte receiver may
-    // have been lit in another view. Seed only diffuse, keeping the current
-    // visibility sample and leaving glass, glossy paths and edges independent.
+    // have been lit in another view. Keep the current visibility sample.
+    // Glass and glossy paths always need their own view-dependent history.
     if (history && uFlags.w == 1u && outDiffCount == 1.0 && (uFlags.z & 20u) == 4u &&
         (stateFlags & (kWfStateSurfaceReuse | kWfStateSurfaceUpdate | kWfStateMatteReceiver)) != 0u)
     {
         uint key = PtSurfaceKey(gHitPos, gNormal);
-        for (uint probe = 0u; probe < 2u; ++probe)
+        for (uint probe = 0u; probe < kSurfaceProbes; ++probe)
         {
             uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
             if (ge_ptRadCache[slot].GuideBins[6] != key || ge_ptRadCache[slot].FrameCountMeta.z < 64u)
@@ -890,18 +896,35 @@ void main()
                                                ge_ptRadCache[slot].GuideBins[4],
                                                ge_ptRadCache[slot].GuideBins[5]));
             vec3 prior = direct + ge_ptRadCache[slot].MeanAndShortR.rgb;
-            bool settled = ge_ptRadCache[slot].GuideBins[14] == key;
+            uint counts = ge_ptRadCache[slot].GuideBins[14] == key ? ge_ptRadCache[slot].GuideBins[15] : 0u;
+            bool settled = (counts & 0xffffu) != 0u;
             if (settled)
-                prior = uintBitsToFloat(uvec3(ge_ptRadCache[slot].GuideBins[11],
-                                               ge_ptRadCache[slot].GuideBins[12],
-                                               ge_ptRadCache[slot].GuideBins[13]));
+            {
+                vec2 r = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[11]);
+                vec2 g = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[12]);
+                vec2 b = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[13]);
+                prior = vec3(r.x, g.x, b.x);
+                // Only seed the broad lobe if it also lost screen history.
+                if (outSpecCount == 1.0 && gSpecRough >= 0.85 && (counts >> 16u) >= 32u)
+                {
+                    vec3 broad = vec3(r.y, g.y, b.y);
+                    float lum = Luminance(broad);
+                    outSpecCount = 12.0;
+                    float a = 1.0 / min(64.0, float(counts >> 16u));
+                    outSpecMean = mix(broad, frameSpec, a);
+                    outSpecM1 = mix(lum, curSpecLum, a);
+                    outSpecM2 = mix(lum * lum, curSpecLum * curSpecLum, a);
+                }
+            }
             float priorLum = Luminance(prior);
-            // Leave room for fresh paths before declaring a pixel converged.
+            // The cache can give a reliable initial value, but it cannot
+            // establish screen-space convergence for the denoiser.
             outDiffCount = settled ? 24.0 : 16.0;
-            float alpha = 1.0 / outDiffCount;
+            float priorSamples = settled ? clamp(float(counts & 0xffffu), 24.0, 96.0) : 16.0;
+            float alpha = 1.0 / priorSamples;
             // A lone high-energy path on a newly visible surface should not
             // dominate a mature estimate. Keep hue and leave direct edges alone.
-            if (settled && curDiffLum > 0.0 && ge_ptRadCache[slot].GuideBins[15] >= 64u)
+            if (settled && curDiffLum > 0.0 && (counts & 0xffffu) >= 64u)
             {
                 float cap = 4.5 * priorLum + 1.5;
                 frameDiff *= min(1.0, cap / curDiffLum);

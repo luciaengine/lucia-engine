@@ -623,9 +623,13 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
     return false;
 }
 
+// Surface snapshots live much longer than path guiding entries. Give
+// colliding receivers more slots without changing the guiding table.
+const uint kSurfaceProbes = 6u;
+
 void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad, vec3 direct)
 {
-    for (uint probe = 0u; probe < 2u; ++probe)
+    for (uint probe = 0u; probe < (base == kRadCacheEntries ? kSurfaceProbes : 2u); ++probe)
     {
         uint slot = base + ((slot0 + probe) & kRadCacheMask);
         uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
@@ -2774,7 +2778,7 @@ bool PtSurfaceReceiver(GE_HitSurface hit)
 bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
 {
     uint key = PtSurfaceKey(hit.HitPos, hit.Surf.N);
-    for (uint probe = 0u; probe < 2u; ++probe)
+    for (uint probe = 0u; probe < kSurfaceProbes; ++probe)
     {
         uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
         if (ge_ptRadCache[slot].KeyAndFrameRgb.x == key && ge_ptRadCache[slot].FrameCountMeta.z >= 16u)
@@ -2821,12 +2825,13 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
     // Bound the cost of stationary frames already queued when the camera
     // starts moving. Keep tracing visibility and progressively refine both lobes.
     bool stationary = uFlags.w == 0u && roughness >= 0.8 && (uFlags.z & 4u) != 0u;
-    // With staggered age limits, fewer camera-only refreshes need the
-    // extra scheduled path. Keep the same maximum age and stationary rate.
-    uint phaseMask = roughness >= 0.8 ? (stationary ? 31u : 63u) : 7u;
     if ((!stationary && uFlags.w != 1u) || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
-        uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & phaseMask) == ((uTraceCfg.z * 5u) & phaseMask))
+        uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)))
+        return false;
+    uint tile = (uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u);
+    uint phase = PcgHash(tile) ^ (uTraceCfg.z * 5u);
+    uint phaseMask = roughness >= 0.8 ? (stationary ? 31u : 127u) : 7u;
+    if ((phase & phaseMask) == 0u)
         return false;
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
     uint q = uint(p.y) * uDims.x + uint(p.x);
@@ -2856,10 +2861,14 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
         return min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0 &&
                dot(surface.xyz, normal) > 0.999 && abs(surface.w - depth) < 0.002 * depth &&
                distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) < 0.01;
-    // A reprojected pixel can miss the scheduled refresh. Limit its age
-    // independently and keep the original limit on less diffuse surfaces.
-    return min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
-           ge_ptPrevReservoirs[q].Meta.z < (roughness >= 0.8 ? 47.0 : 7.0);
+    // Only fully supported rough surfaces can carry a longer history.
+    // Keep the existing refresh cadence at boundaries and on young histories.
+    bool mature = roughness >= 0.85 && d.z >= 24.0 && s.z >= 12.0 && d.w == 0.0 && s.w == 0.0 &&
+                  dot(surface.xyz, normal) > 0.995 && abs(surface.w - depth) < 0.01 * depth;
+    float ageLimit = mature ? 95.0 : (roughness >= 0.8 ? 47.0 : 7.0);
+    return (mature || (phase & 63u) != 0u) &&
+           min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+           ge_ptPrevReservoirs[q].Meta.z < ageLimit;
 }
 
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
