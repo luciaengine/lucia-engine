@@ -141,27 +141,48 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
     const long long span = 8 + 2 * static_cast<long long>(*apron);
     EXPECT_NE(prefilter.find("shared uint sConfidentTaps[kTileSpan];"), std::string::npos);
 
-    constexpr std::string_view kTilePlanes[] = {
+    constexpr std::string_view kDeckGuard = "#if defined(GE_STEAMDECK_BUILD)";
+    const auto normalStart = prefilter.find(kDeckGuard);
+    ASSERT_NE(normalStart, std::string::npos);
+    const auto genericStart = prefilter.find("#else", normalStart);
+    ASSERT_NE(genericStart, std::string::npos);
+    const auto normalEnd = prefilter.find("#endif", genericStart);
+    ASSERT_NE(normalEnd, std::string::npos);
+
+    const std::string_view shader = prefilter;
+    const auto deckPlanes = shader.substr(normalStart, genericStart - normalStart);
+    const auto genericPlanes = shader.substr(genericStart, normalEnd - genericStart);
+    EXPECT_NE(deckPlanes.find("shared float sTileNormalX[kTileTexels];"), std::string::npos);
+    EXPECT_NE(deckPlanes.find("shared float sTileNormalY[kTileTexels];"), std::string::npos);
+    EXPECT_NE(deckPlanes.find("shared float sTileNormalZ[kTileTexels];"), std::string::npos);
+    EXPECT_NE(genericPlanes.find("shared uint sTileNormalOct[kTileTexels];"), std::string::npos);
+
+    constexpr std::string_view kCommonPlanes[] = {
         "shared uint sTileRadianceRG[kTileTexels];",
         "shared uint sTileRadianceBA[kTileTexels];",
         "shared uint sTileRoughDepth[kTileTexels];",
-        "shared float sTileNormalX[kTileTexels];",
-        "shared float sTileNormalY[kTileTexels];",
-        "shared float sTileNormalZ[kTileTexels];",
     };
-    for (const std::string_view plane : kTilePlanes)
-        EXPECT_NE(prefilter.find(plane), std::string::npos) << plane;
+    for (const std::string_view plane : kCommonPlanes)
+    {
+        const auto declaration = shader.find(plane);
+        EXPECT_TRUE(declaration < normalStart ||
+                    (declaration > normalEnd && declaration != std::string::npos)) << plane;
+    }
+    EXPECT_NE(prefilter.find("shared uint sConfidentTaps[kTileSpan];"), std::string::npos);
 
     long long arrayCount = 0;
     for (std::size_t at = prefilter.find("[kTileTexels]"); at != std::string::npos;
          at = prefilter.find("[kTileTexels]", at + 1))
         ++arrayCount;
-    EXPECT_EQ(arrayCount, 6);
-    const long long bytes = (arrayCount * span * span + span) * 4;
-    // VkPhysicalDeviceLimits::maxComputeSharedMemorySize floor.
+    EXPECT_EQ(arrayCount, 7);
+    // Only one normal layout is compiled. Deck has three normal planes, generic has one.
     constexpr long long kGuaranteedSharedMemory = 16384;
-    EXPECT_LE(bytes, kGuaranteedSharedMemory)
-        << "groupshared tile is " << bytes << " B for span " << span;
+    for (const long long planes : {6LL, 4LL})
+    {
+        const long long bytes = (planes * span * span + span) * 4;
+        EXPECT_LE(bytes, kGuaranteedSharedMemory)
+            << "groupshared tile is " << bytes << " B for span " << span;
+    }
 }
 
 TEST(SssrPrefilterFootprint, NeighborNormalsDecodeDuringTileLoad)
@@ -169,12 +190,23 @@ TEST(SssrPrefilterFootprint, NeighborNormalsDecodeDuringTileLoad)
     const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
     ASSERT_FALSE(prefilter.empty());
 
-    const std::size_t decode = prefilter.find("GE_OctDecode(");
-    ASSERT_NE(decode, std::string::npos);
-    EXPECT_EQ(prefilter.find("GE_OctDecode(", decode + 1), std::string::npos);
-    EXPECT_LT(prefilter.find("for (uint i = gl_LocalInvocationIndex;"), decode);
-    EXPECT_LT(decode, prefilter.find("barrier();"));
-    EXPECT_EQ(prefilter.find("GE_OctDecode(unpackHalf2x16(packHalf2x16(normalRoughness.rg)))"), decode);
+    const auto load = prefilter.find("for (uint i = gl_LocalInvocationIndex;");
+    ASSERT_NE(load, std::string::npos);
+    const auto deckLoad = prefilter.find("#if defined(GE_STEAMDECK_BUILD)", load);
+    ASSERT_NE(deckLoad, std::string::npos);
+    const auto genericLoad = prefilter.find("#else", deckLoad);
+    ASSERT_NE(genericLoad, std::string::npos);
+
+    const auto deckDecode = prefilter.find(
+        "GE_OctDecode(unpackHalf2x16(packHalf2x16(normalRoughness.rg)))", deckLoad);
+    EXPECT_LT(deckDecode, genericLoad);
+    EXPECT_LT(genericLoad, prefilter.find("barrier();", load));
+    EXPECT_LT(prefilter.find("sTileNormalOct[i] = packHalf2x16(normalRoughness.rg);", genericLoad),
+              prefilter.find("#endif", genericLoad));
+
+    EXPECT_NE(prefilter.find(
+        "#else\n    s.NormalVS = GE_OctDecode(oct);\n#endif"), std::string::npos);
+    EXPECT_EQ(prefilter.find("GE_OctDecode(", deckDecode + 1), std::string::npos);
 }
 
 TEST(SssrPrefilterFootprint, RowMasksVisitEveryContributingNeighborInOrder)

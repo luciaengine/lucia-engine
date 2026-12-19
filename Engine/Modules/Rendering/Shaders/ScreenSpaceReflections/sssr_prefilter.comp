@@ -79,11 +79,15 @@ const int kTileTexels = kTileSpan * kTileSpan;
 // Radiance, roughness and raw depth occupy two halves per word.
 shared uint sTileRadianceRG[kTileTexels];
 shared uint sTileRadianceBA[kTileTexels];
+#if defined(GE_STEAMDECK_BUILD)
 // Each tile texel can be read by many taps. Decode its half-precision octahedral
 // input once and share the full-precision result in three scalar planes.
 shared float sTileNormalX[kTileTexels];
 shared float sTileNormalY[kTileTexels];
 shared float sTileNormalZ[kTileTexels];
+#else
+shared uint sTileNormalOct[kTileTexels];
+#endif
 shared uint sTileRoughDepth[kTileTexels];
 // One bit per column. A zero-confidence tap contributes no weight.
 shared uint sConfidentTaps[kTileSpan];
@@ -154,11 +158,18 @@ struct TileSample
 TileSample LoadTileSample(int index, vec2 ba)
 {
     vec2 rg = unpackHalf2x16(sTileRadianceRG[index]);
+#if !defined(GE_STEAMDECK_BUILD)
+    vec2 oct = unpackHalf2x16(sTileNormalOct[index]);
+#endif
     vec2 roughDepth = unpackHalf2x16(sTileRoughDepth[index]);
     TileSample s;
     s.Radiance = vec3(rg, ba.x);
     s.Confidence = ba.y;
+#if defined(GE_STEAMDECK_BUILD)
     s.NormalVS = vec3(sTileNormalX[index], sTileNormalY[index], sTileNormalZ[index]);
+#else
+    s.NormalVS = GE_OctDecode(oct);
+#endif
     s.Roughness = roughDepth.x;
     s.LinearZ = LinearizeReverseZ(roughDepth.y, ge_depthTerms);
     return s;
@@ -223,10 +234,14 @@ void main()
         float rawDepth = texelFetch(uDepth, q, 0).r;
         sTileRadianceRG[i] = packHalf2x16(radiance.rg);
         sTileRadianceBA[i] = packHalf2x16(radiance.ba);
+#if defined(GE_STEAMDECK_BUILD)
         vec3 normal = GE_OctDecode(unpackHalf2x16(packHalf2x16(normalRoughness.rg)));
         sTileNormalX[i] = normal.x;
         sTileNormalY[i] = normal.y;
         sTileNormalZ[i] = normal.z;
+#else
+        sTileNormalOct[i] = packHalf2x16(normalRoughness.rg);
+#endif
         sTileRoughDepth[i] = packHalf2x16(vec2(GE_Roughness(normalRoughness), rawDepth));
     }
     barrier();
