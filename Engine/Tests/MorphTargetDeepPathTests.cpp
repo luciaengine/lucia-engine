@@ -22,6 +22,7 @@
 #include "ECS/ECSTemplates.h"
 
 #include "Components/Rendering/LocalBounds.h"
+#include "Components/SceneEntityTag.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/MorphTargetWeights.h"
 
@@ -128,6 +129,10 @@ TEST(MorphTargetDeepPathTests, SynthesizedModelDrivesGatedWritesAndReRegisters)
     e.Set(mr);
     e.Set(Components::MorphTargetWeights{});
     e.Set(Components::LocalBounds{});
+    ECS::Entity pending = world.Create();
+    pending.Set(mr);
+    pending.Set(Components::SceneEntityTag{"pending"});
+    pending.Set(Components::MorphTargetWeights{});
     world.ProcessCommands();
 
     size_t unregisterNotifications = 0;
@@ -137,6 +142,9 @@ TEST(MorphTargetDeepPathTests, SynthesizedModelDrivesGatedWritesAndReRegisters)
     // First frame: zero weights -> the SOURCE mesh is registered and the
     // first gated writes fire (handle assignment + bounds from the entry).
     morphSystem.Update(world, kDt);
+    // A deserialized renderer must stay discoverable by the scene resolver
+    // until it has installed materials and bounds.
+    EXPECT_EQ(world.GetComponent<Components::MeshRenderer>(pending.GetHandle())->meshGpuHandleId, 0u);
     const auto* mrRead = world.GetComponent<Components::MeshRenderer>(e.GetHandle());
     ASSERT_NE(mrRead, nullptr);
     ASSERT_NE(mrRead->meshGpuHandleId, 0u) << "first-frame source handle write missing";

@@ -5,6 +5,7 @@
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/MorphTargetWeights.h"
+#include "Components/SceneEntityTag.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
@@ -220,6 +221,11 @@ void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
         const Mesh* source = retainedSource.get();
         if (!source)
         {
+            // A saved renderer with no handle still needs the scene resolver
+            // to install bounds and materials. A premature morph handle would
+            // hide it from CollectUnresolvedModelEntities.
+            if (!meshRenderer.meshGpuHandleId && world.GetComponent<Components::SceneEntityTag>(entity))
+                return;
             modelAsset = m_ModelResolverForTest ? m_ModelResolverForTest(modelGuid) : ResidentModelAsset(modelGuid);
             if (!modelAsset || !modelAsset->IsLoaded() || meshRenderer.meshId >= modelAsset->GetMeshCount())
                 return;
