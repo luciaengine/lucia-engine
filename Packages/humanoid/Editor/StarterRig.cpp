@@ -1,3 +1,4 @@
+#include "DigitDetail.h"
 #include "Sculpt.h"
 #include "Tailoring.h"
 #include "FabricInspection.h"
@@ -294,6 +295,26 @@ private:
     {
         if (target)
             ApplyShape(positions, deltas, 0);
+        if (m_Source && (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint")) &&
+            m_Source->Model["asset"]["extras"].contains("gaze"))
+        {
+            const auto& gaze = m_Source->Model["asset"]["extras"]["gaze"];
+            if (gaze.is_array() && gaze.size() == 2 && gaze[0].is_number() && gaze[1].is_number())
+            {
+                const glm::vec2 aim = glm::clamp(glm::vec2(gaze[0].get<float>(), gaze[1].get<float>()), -1.f, 1.f);
+                for (auto& p : positions)
+                    p = p + Vector3(-.011f * aim.x, -.006f * aim.y, -.002f * glm::dot(aim, aim));
+            }
+        }
+        if (m_Source && (name.ends_with(" nail") || name.find("finger ") != std::string::npos))
+        {
+            const DigitDetail detail(m_Source->Model, name);
+            for (auto& position : positions)
+            {
+                const auto p = detail.Apply({position.x, position.y, position.z});
+                position = Vector3(p.x, p.y, p.z);
+            }
+        }
         const int garment = FabricInspection::Garment(name);
         if (m_Source && garment >= 0)
         {
@@ -332,6 +353,8 @@ public:
         m_Model["asset"]["extras"]["humanoid"] = {
             {"duration", motion.Duration}, {"lift", motion.Lift}, {"sway", motion.Sway},
             {"damping", motion.Damping}, {"skirt", motion.Skirt}, {"action", static_cast<int>(motion.Action)}};
+        if (motion.Detailed)
+            m_Model["asset"]["extras"]["humanoid"]["detailed"] = true;
         m_Model["skins"][0]["inverseBindMatrices"] = Buffer(m_Bind, "MAT4", kFloat);
         constexpr int kFrames = 60;
         const Vector3 rest = m_Centers[spine] - m_Centers[0];
@@ -462,7 +485,7 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
     rig.Part("Scarf", neck, Trim, {0, 1.375f, 0}, {.153f, .073f, .138f}, "Fold", {.03f, .016f, .02f});
     rig.Part("Jacket", chest, Jacket, {0, 1.14f, 0}, {.24f, .28f, .15f}, "Chest", {.046f, 0, .04f});
     rig.Part("Waist", spine, Jacket, {0, .98f, 0}, {.205f, .181f, .146f}, "Fit", {.04f, 0, .02f});
-    rig.Part("Belt", hips, separateBelt ? int(SkirtFabric) + int(motion.Skirt) : int(Leather), {0, .9f, 0}, {.219f, .065f, .155f});
+    rig.Part("Belt", hips, separateBelt ? int(SkirtFabric) + int(motion.Skirt) + int(motion.Detailed) : int(Leather), {0, .9f, 0}, {.219f, .065f, .155f});
     rig.Part("Pants", hips, Denim, {0, .821f, 0}, {.211f, .142f, .143f}, "Hips", {.035f, 0, .024f});
     for (size_t i = 0; i < limbs.size(); ++i)
     {
@@ -494,9 +517,16 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
                      {side * (.789f + length * .65f), 1.27f, offset}, {length, .013f, .012f},
                      "Fan", {}, {0, 0, offset * .42f});
             rig.SetFingerMeasurement(reach, offset);
+            if (motion.Detailed)
+                rig.Part(prefix + "finger " + std::to_string(finger + 1) + " nail", limb.Hand,
+                         SkirtFabric + int(motion.Skirt), {side * (.72f + reach - .011f), 1.278f, offset},
+                         {.011f, .0027f, .0078f});
         }
         rig.Part(prefix + "thumb", limb.Hand, Skin, {side * .765f, 1.25f, .052f},
                  {.037f, .019f, .02f}, "Spread", {}, {0, -.01f, .012f});
+        if (motion.Detailed)
+            rig.Part(prefix + "thumb nail", limb.Hand, SkirtFabric + int(motion.Skirt),
+                     {side * .793f, 1.263f, .052f}, {.011f, .003f, .009f});
         rig.Part(prefix + "thigh", limb.Thigh, Denim, {side * .11f, .645f, 0}, {.106f, .255f, .112f});
         rig.Part(prefix + "shin", limb.Knee, Denim, {side * .11f, .345f, 0}, {.087f, .203f, .09f});
         rig.Part(prefix + "boot", limb.Knee, Leather, {side * .11f, .184f, 0}, {.096f, .134f, .098f});
@@ -508,6 +538,11 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
             rig.Part(prefix + "toe " + std::to_string(toe + 1), limb.Foot, Leather,
                      {side * (.05f + .031f * toe), .057f, .186f - toe * .006f},
                      {size, size, size * 1.4f}, "Curl", {}, {0, .02f, -.015f});
+            if (motion.Detailed)
+                rig.Part(prefix + "toe " + std::to_string(toe + 1) + " nail", limb.Foot,
+                         SkirtFabric + int(motion.Skirt),
+                         {side * (.05f + .031f * toe), .057f + size * .82f, .186f - toe * .006f + size * .8f},
+                         {size * .59f, .003f, size * .58f});
         }
     }
     if (motion.Skirt)
@@ -515,6 +550,8 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
         rig.Material("Skirt", {.18f, .34f, .19f}, .82f);
         rig.Skirt(hips, SkirtFabric);
     }
+    if (motion.Detailed)
+        rig.Material("Nails", {.91f, .55f, .43f}, .27f);
     if (separateBelt)
         rig.Material("Belt", {.055f, .028f, .026f}, .4f);
     return rig.Finish(spine, hair, motion);
@@ -537,6 +574,9 @@ CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSett
     for (size_t i = 0; i < meshes.size(); ++i)
         if (meshes[i].contains("weights"))
             meshes[i]["extras"]["authoredWeights"] = source.Model["meshes"][i]["weights"];
+    for (const char* key : {"palette", "digits", "gaze"})
+        if (source.Model["asset"]["extras"].contains(key))
+            result.Model["asset"]["extras"][key] = source.Model["asset"]["extras"][key];
     if (source.Model["asset"]["extras"].contains("tailoring"))
         Tailoring::Read(source.Model).Store(result.Model);
     if (source.Model["asset"]["extras"].contains("luciaSculpt"))
@@ -564,9 +604,10 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
         saved["action"] > 3 || !model.contains("animations") || !model["animations"].is_array() ||
         model["animations"].empty() || !model["animations"][0].contains("name"))
         return false;
-    const StarterSettings settings{saved["duration"].get<float>(), saved["lift"].get<float>(),
+    StarterSettings settings{saved["duration"].get<float>(), saved["lift"].get<float>(),
                                  saved["sway"].get<float>(), saved["damping"].get<float>(),
                                  saved["skirt"].get<bool>(), static_cast<Motion>(saved["action"].get<int>())};
+    settings.Detailed = saved.contains("detailed") && saved["detailed"] == true;
     if (settings.Duration < .5f || settings.Duration > 10.f || settings.Lift < 0.f || settings.Lift > .03f ||
         settings.Sway < 0.f || settings.Sway > 25.f || settings.Damping < 0.f || settings.Damping > 1.f)
         return false;
@@ -611,6 +652,9 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
         }
         editable.Model[key] = model[key];
     }
+    for (const char* key : {"palette", "digits", "gaze"})
+        if (model["asset"]["extras"].contains(key))
+            editable.Model["asset"]["extras"][key] = model["asset"]["extras"][key];
     if (model["asset"]["extras"].contains("tailoring"))
         Tailoring::Read(model).Store(editable.Model);
     if (model["asset"]["extras"].contains("luciaSculpt"))

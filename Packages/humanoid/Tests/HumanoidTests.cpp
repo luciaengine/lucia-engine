@@ -661,6 +661,7 @@ namespace GameEngine::Humanoid
 TEST(Humanoid, BeltDyeIsIndependentAndLegacyStartersStillOpen)
 {
     StarterSettings settings;
+    settings.Detailed = false;
     auto doc = MakeStarterRig(settings);
     auto& materials = doc.Model["materials"];
     ASSERT_EQ(materials.back()["name"], "Belt");
@@ -704,5 +705,57 @@ TEST(Humanoid, ClothLoopPinsTheWaistAndRespondsToFabric)
     EXPECT_LT(glm::distance(cloth.Sample(waist, 0), waist), .00001f);
     EXPECT_GT(glm::distance(cloth.Sample(hem, 0), cloth.Sample(hem, 1.5f)), .001f);
     EXPECT_LT(glm::distance(cloth.Sample(hem, 0), cloth.Sample(hem, 6.283185f)), .0001f);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, DigitDetailsFollowMotionAndPersistWithPalette)
+{
+    StarterSettings settings;
+    auto doc = MakeStarterRig(settings);
+    size_t nails = 0;
+    for (auto& mesh : doc.Model["meshes"])
+        if (mesh["name"].get<std::string>().ends_with(" nail"))
+            ++nails;
+    ASSERT_EQ(nails, 20u);
+    auto& extras = doc.Model["asset"]["extras"];
+    extras["palette"] = {0xff112233u};
+    extras["digits"] = {.4f, .8f, .5f};
+    auto baked = BakeStarter(doc, settings);
+    EXPECT_NE(baked.Binary, doc.Binary);
+    ASSERT_TRUE(ReadStarterSettings(baked, settings));
+    EXPECT_EQ(baked.Model["asset"]["extras"]["palette"], extras["palette"]);
+    CharacterPreview preview;
+    preview.Starter = true;
+    ASSERT_TRUE(preview.Load(doc));
+    preview.Resize(480, 360);
+    const auto hand = preview.Render(doc, settings, "Hands");
+    preview.Guide = true;
+    EXPECT_NE(hand, preview.Render(doc, settings, "Hands"));
+    const auto front = preview.Render(doc, settings, "Face");
+    preview.Illustrated = true;
+    const auto ink = preview.Render(doc, settings, "Face");
+    EXPECT_NE(front, ink);
+    EXPECT_GT(preview.InkPixels, 0u);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ExportPreservesScreenSideAndEyeAim)
+{
+    auto doc = MakeStarterRig();
+    auto& extras = doc.Model["asset"]["extras"];
+    extras["gaze"] = {.75f, -.3f};
+    extras["luciaSculpt"] = {{.13f, 1.56f, .08f, .025f, 0, 0, .08f, 0}};
+    auto output = BakeStarter(doc, {});
+    output.Model["asset"]["extras"].erase("luciaSculpt");
+    CharacterPreview preview, baked;
+    preview.Starter = baked.Starter = true;
+    ASSERT_TRUE(preview.Load(doc));
+    ASSERT_TRUE(baked.Load(output));
+    preview.Gaze = {.75f, -.3f};
+    EXPECT_EQ(preview.Render(doc, {}, "Face"), baked.Render(output, {}, "Face"));
 }
 }

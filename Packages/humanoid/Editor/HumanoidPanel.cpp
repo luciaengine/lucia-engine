@@ -434,6 +434,13 @@ void HumanoidPanel::SaveDna()
     Status("Saved " + PathToUtf8(path.filename()) + (m_CanRefit ? " with refitted joints and expressions." : " with neutral face edits."));
 }
 
+CharacterDocument HumanoidPanel::BakeView() const
+{
+    auto source = m_Document;
+    source.Model["asset"]["extras"]["gaze"] = {m_View.Gaze.x, m_View.Gaze.y};
+    return BakeStarter(source, m_Settings);
+}
+
 void HumanoidPanel::AddOutput(UIElement& fields)
 {
     const auto root = EngineCore::GetInstance().GetResolvedAssetRoot();
@@ -447,7 +454,7 @@ void HumanoidPanel::AddOutput(UIElement& fields)
                 return;
             if (LowerCaseExtension(path) != ".humanoid")
                 return Status("Use the .humanoid extension.");
-            auto copy = m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+            auto copy = m_Starter ? BakeView() : m_Document;
             if (copy.Binary.empty())
                 return Status("Could not assemble the editable character.");
             copy.Model["asset"]["extras"]["luciaProject"] = {
@@ -507,7 +514,7 @@ void HumanoidPanel::AddOutput(UIElement& fields)
     InspectorUI::AddActionButton(&clips, "humanoid-template", "Export selected clips…", [this, save] {
         if (!std::ranges::any_of(m_Clips, [](bool value) { return value; }))
             return Status("Select at least one clip.");
-        auto doc = m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+        auto doc = m_Starter ? BakeView() : m_Document;
         doc.Model.erase("animations");
         auto result = RigTools::AddClips(doc, m_Clips, m_Settings.Duration);
         if (result.Binary.empty())
@@ -569,6 +576,12 @@ void HumanoidPanel::Open(bool project)
     ResetPreview();
     m_Clips = clips;
     m_View.Fabric = outfit;
+    if (!project && m_Starter && m_Document.Model["asset"]["extras"].contains("gaze"))
+    {
+        const auto& aim = m_Document.Model["asset"]["extras"]["gaze"];
+        if (aim.is_array() && aim.size() == 2 && aim[0].is_number() && aim[1].is_number())
+            gaze = glm::clamp(glm::vec2(aim[0].get<float>(), aim[1].get<float>()), -1.f, 1.f);
+    }
     m_View.Gaze = gaze;
     m_View.Frame = frame;
     m_View.Hair = hair;
@@ -610,7 +623,7 @@ void HumanoidPanel::Save(bool create)
     if (LowerCaseExtension(path) != ".glb" || RelativePathUnderRoot(path, root).empty())
         return Status("Choose a .glb file inside the project's Assets folder.");
     auto output = m_View.Face ? m_View.SceneModel(m_Document) :
-                  m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+                  m_Starter ? BakeView() : m_Document;
     if (!m_View.Face && !m_Starter && !Strokes(output).empty())
     {
         if (!ApplySculpt(output))
@@ -704,10 +717,116 @@ void HumanoidPanel::ApplyFace(const std::filesystem::path& path)
             const auto part = Name(mesh, "");
             if (IsFacePart(part) && mesh.contains("weights"))
                 mesh["weights"] = shape[part];
+            if (PageFor(part) == "Eyes" && mesh.contains("weights") && preset.contains("eyes") &&
+                preset["eyes"].contains(part) && valid(preset["eyes"][part], mesh["weights"].size(), 0.f))
+                mesh["weights"] = preset["eyes"][part];
         }
+        if (preset.contains("appearance"))
+            for (auto& material : m_Document.Model["materials"])
+            {
+                const auto name = Name(material,"");
+                if (!(name == "Skin" || name == "Eyes" || name == "Iris" || name == "Pupil" ||
+                      name == "Lips" || name == "Hair") || !preset["appearance"].contains(name))
+                    continue;
+                const auto& source = preset["appearance"][name];
+                auto& dest = material["pbrMetallicRoughness"];
+                if (source.contains("baseColorFactor") && valid(source["baseColorFactor"], 4, 0.f))
+                    dest["baseColorFactor"] = source["baseColorFactor"];
+                if (source.contains("roughnessFactor") && source["roughnessFactor"].is_number() &&
+                    source["roughnessFactor"] >= 0 && source["roughnessFactor"] <= 1)
+                    dest["roughnessFactor"] = source["roughnessFactor"];
+            }
+    }
+    if (preset.contains("exposure") && preset["exposure"].is_number())
+        m_View.Exposure = std::clamp(preset["exposure"].get<float>(), .2f, 2.f);
+    if (preset.contains("gaze") && valid(preset["gaze"], 2, -1.f))
+    {
+        m_EyeMode = 0;
+        m_View.Gaze = {preset["gaze"][0].get<float>(), preset["gaze"][1].get<float>()};
     }
     m_History.Commit();
     Refresh();
+}
+
+void HumanoidPanel::AddDigits(UIElement& fields)
+{
+    const bool hands = m_Page == "Hands";
+    auto& section = Section(fields, hands ? "Hand details" : "Foot details");
+    if (hands)
+    {
+        auto& bar = ToolRow(section, "inspector-subtab-row");
+        for (bool right : {false, true})
+        {
+            auto* button = ToolButton(bar, "segmented-button", right ? "Right" : "Left", [this,right] {
+                m_View.RightHand = right;
+                m_View.Frame.clear();
+                m_View.Pan = {};
+                Refresh();
+            });
+            if (right == m_View.RightHand)
+                button->AddClass("segmented-button-selected");
+        }
+        auto* row = InspectorUI::AddRow(&section);
+        InspectorUI::AddLabel(row, "Show guide");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_View.Guide)->SetOnValueChanged([this](bool on) {
+            m_View.Guide = on;
+            m_Dirty = true;
+        });
+        Caption(section, "Wrist → knuckle → tip in the rest pose");
+    }
+    const auto shape = DigitDetail::Read(m_Document.Model);
+    constexpr const char* labels[] = {"Nail extension", "Nail width", "Knuckle relief"};
+    for (int i = 0; i < (hands ? 3 : 2); ++i)
+        Control(section, labels[i], shape[i], [this,i](float value) {
+            auto d = DigitDetail::Read(m_Document.Model);
+            d[i] = value;
+            m_Document.Model["asset"]["extras"]["digits"] = {d.x,d.y,d.z};
+        }, 0, 1, hands ? "hands" : "feet");
+    Caption(section, "Nail shape and polish apply to both hands and feet.");
+    auto& actions = ToolRow(section);
+    const auto folder = FaceFolder(false).parent_path() / (hands ? "Hands" : "Feet");
+    const auto page = m_Page;
+    ToolButton(actions, "humanoid-option", "Save preset…", [this,folder,page] {
+        std::error_code error;
+        std::filesystem::create_directories(folder, error);
+        const auto path = Platform::SaveFile(folder, "Digit preset", "*.json");
+        if (path.empty())
+            return;
+        const auto d = DigitDetail::Read(m_Document.Model);
+        Json preset{{"page",page},{"digits",{d.x,d.y,d.z}}};
+        for (const auto& mesh : m_Document.Model["meshes"])
+            if (PageFor(Name(mesh, "")) == page && mesh.contains("weights"))
+                preset["weights"][Name(mesh, "")] = mesh["weights"];
+        if (!FileSystem::ReplaceFileContents(path, preset.dump()))
+            Status("Could not save this preset.");
+    });
+    ToolButton(actions, "humanoid-option", "Load preset…", [this,folder,page] {
+        const auto path = Platform::SelectFile(folder, "Digit preset", "*.json");
+        if (path.empty())
+            return;
+        std::string bytes;
+        if (!ReadFileTextShared(path, bytes) || bytes.size() > 16384)
+            return Status("Could not read the preset.");
+        auto data = Json::parse(bytes, nullptr, false);
+        auto valid = [](const Json& values, size_t count) {
+            return values.is_array() && values.size() == count &&
+                std::ranges::all_of(values, [](const Json& v) { return v.is_number() && v >= 0 && v <= 1; });
+        };
+        if (!data.is_object() || data["page"] != page || !valid(data["digits"], 3) || !data["weights"].is_object())
+            return Status("Choose a matching preset.");
+        auto& meshes = m_Document.Model["meshes"];
+        for (const auto& mesh : meshes)
+            if (PageFor(Name(mesh,"")) == page && mesh.contains("weights") &&
+                !valid(data["weights"][Name(mesh,"")], mesh["weights"].size()))
+                return Status("This preset has incompatible controls.");
+        m_History.Begin(m_Undo, "Apply digit preset");
+        for (auto& mesh : meshes)
+            if (PageFor(Name(mesh,"")) == page && mesh.contains("weights"))
+                mesh["weights"] = data["weights"][Name(mesh,"")];
+        m_Document.Model["asset"]["extras"]["digits"] = data["digits"];
+        m_History.Commit();
+        Refresh();
+    });
 }
 
 void HumanoidPanel::AddFaces(UIElement& fields)
@@ -728,7 +847,21 @@ void HumanoidPanel::AddFaces(UIElement& fields)
             for (const auto& mesh : m_Document.Model["meshes"])
                 if (IsFacePart(Name(mesh, "")) && mesh.contains("weights"))
                     shape[Name(mesh, "")] = mesh["weights"];
-        const Json data{{"type", m_View.Face ? "dna-face-1" : "starter-face-1"}, {"shape", shape}};
+        Json data{{"type", m_View.Face ? "dna-face-1" : "starter-face-1"}, {"shape", shape},
+                  {"exposure", m_View.Exposure}, {"gaze", {m_View.Gaze.x, m_View.Gaze.y}}};
+        if (m_Starter)
+        {
+            for (const auto& material : m_Document.Model["materials"])
+            {
+                const auto name = Name(material, "");
+                if (name == "Skin" || name == "Eyes" || name == "Iris" || name == "Pupil" ||
+                    name == "Lips" || name == "Hair")
+                    data["appearance"][name] = material["pbrMetallicRoughness"];
+            }
+            for (const auto& mesh : m_Document.Model["meshes"])
+                if (PageFor(Name(mesh,"")) == "Eyes" && mesh.contains("weights"))
+                    data["eyes"][Name(mesh,"")] = mesh["weights"];
+        }
         std::error_code error;
         std::filesystem::create_directories(folder, error);
         const auto key = GUID::Generate().ToString();
@@ -1337,6 +1470,8 @@ void HumanoidPanel::Refresh()
         if (m_Page == "Style")
             InspectorUI::AddActionButton(fields, "humanoid-template", m_View.Illustrated ? "Smooth shading" : "Illustrated shading",
                 [this] { m_View.Illustrated = !m_View.Illustrated; Refresh(); });
+        if (m_Starter && m_Settings.Detailed && (m_Page == "Hands" || m_Page == "Feet"))
+            AddDigits(*fields);
         if (m_Page != "Style")
             AddMorphs(Section(*fields, m_Page));
         AddMaterials(*fields);
@@ -1764,7 +1899,8 @@ void HumanoidPanel::AddMorphs(UIElement& fields)
                         if (auto* text = weak.Get())
                         {
                             const Mathematics::Vector3 delta{reach, 0, offset * (1.f + .42f * fan)};
-                            text->SetText(std::format("Wrist to tip   {:.1f} mm", delta.Length() * 1000.f));
+                            const float chain = std::hypot(.069f, offset) + std::hypot(reach - .069f, .42f * offset * fan);
+                            text->SetText(std::format("Tip {:.1f} mm   Chain {:.1f} mm", delta.Length() * 1000.f, chain * 1000.f));
                         }
                     };
                     update(value);
@@ -1813,6 +1949,7 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
                 continue;
         }
         else if (m_Page != "Style" && m_Page != PageFor(title) &&
+            !(title == "Nails" && (m_Page == "Hands" || m_Page == "Feet")) &&
             !(m_Page == "Clothing" && title == "Jacket") &&
             !(m_Page == "Face" && title == "Skin"))
             continue;
@@ -1861,7 +1998,10 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
                 label.Get()->SetText(std::format("#{:06X}", value & 0xffffff));
                 owner->m_Dirty = true;
                 if (commit)
+                {
                     owner->m_History.Commit();
+                    owner->Refresh();
+                }
             };
             ColorPickerCallbacks callbacks;
             callbacks.onValueChanging = [apply](uint32 color, float) { apply(color, false); };
@@ -1883,10 +2023,18 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         const auto& palette = title == "Skin" ? skin : PageFor(title) == "Hair" ? hair : colors;
         const auto current = InspectorUI::HdrColorToPickerState(linear, 1.f).Argb;
         row.Value->SetText(std::format("#{:06X}", current & 0xffffff));
-        for (size_t line = 0; line < 2; ++line)
+        std::vector<uint32> custom;
+        if (model.contains("asset") && model["asset"].contains("extras") &&
+            model["asset"]["extras"].contains("palette"))
+            for (const auto& shade : model["asset"]["extras"]["palette"])
+                if (shade.is_number_unsigned() && shade <= 0xffffffffu && custom.size() < 16)
+                    custom.push_back(shade.get<uint32>() | 0xff000000u);
+        std::vector<uint32> shades(palette.begin(), palette.end());
+        shades.insert(shades.end(), custom.begin(), custom.end());
+        for (size_t first = 0; first < shades.size(); first += 8)
         {
             auto& strip = ToolRow(section);
-            for (const uint32 shade : std::span(palette).subspan(line * 8, 8))
+            for (const uint32 shade : std::span(shades).subspan(first, std::min<size_t>(8, shades.size() - first)))
             {
                 auto chip = std::make_unique<Button>();
                 chip->AddClass("humanoid-chip");
@@ -1905,7 +2053,29 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
                 strip.AddChild(std::move(chip));
             }
         }
-
+        if (m_Page == "Style" && model.contains("asset") &&
+            (!model["asset"].contains("extras") || model["asset"]["extras"].is_object()))
+        {
+            const bool saved = std::ranges::find(custom, current) != custom.end();
+            InspectorUI::AddActionButton(&section, "humanoid-template", saved ? "Remove swatch" : "Save swatch",
+                [this,index,custom,saved] {
+                    const auto& c = m_Document.Model["materials"][index]["pbrMetallicRoughness"]["baseColorFactor"];
+                    if (!c.is_array() || c.size() != 4)
+                        return Status("Choose a color first.");
+                    const auto shade = InspectorUI::HdrColorToPickerState(ColorLinear(c[0],c[1],c[2],1.f), 1.f).Argb;
+                    auto list = custom;
+                    if (saved && std::ranges::find(list, shade) != list.end())
+                        std::erase(list, shade);
+                    else if (list.size() < 16 && std::ranges::find(list, shade) == list.end())
+                        list.push_back(shade);
+                    else
+                        return Status("Choose a new color or remove a saved swatch.");
+                    m_History.Begin(m_Undo, "Edit character palette");
+                    m_Document.Model["asset"]["extras"]["palette"] = list;
+                    m_History.Commit();
+                    Refresh();
+                });
+        }
     }
 }
 }

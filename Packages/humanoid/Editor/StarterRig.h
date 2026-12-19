@@ -18,6 +18,7 @@ struct StarterSettings
     float Damping = .5f;
     bool Skirt = false;
     Motion Action = Motion::Idle;
+    bool Detailed = true;
     bool operator==(const StarterSettings&) const = default;
 };
 

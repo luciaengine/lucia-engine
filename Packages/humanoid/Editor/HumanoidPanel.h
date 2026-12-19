@@ -53,6 +53,8 @@ private:
     void Status(const std::string& message);
     void AddPresets(UIElement& fields);
     void ApplyFace(const std::filesystem::path& path);
+    CharacterDocument BakeView() const;
+    void AddDigits(UIElement& fields);
     void AddFaces(UIElement& fields);
     void AddPattern(UIElement& fields);
     void UpdatePattern();

@@ -10,6 +10,7 @@
 #include "SceneHead.h"
 #include "StarterRig.h"
 #include "Sculpt.h"
+#include "DigitDetail.h"
 #include "PreviewRig.h"
 #include "Image/PixelImage.h"
 #include "Image/Decode.h"
@@ -47,7 +48,7 @@ class AuthoringHistory
             return false;
         const auto& s = target->Settings;
         bytes = nlohmann::json::to_cbor({target->Document.Model, s.Duration, s.Lift, s.Sway,
-                                         s.Damping, s.Skirt, s.Action});
+                                         s.Damping, s.Skirt, s.Action, s.Detailed});
         return true;
     }
 
@@ -58,7 +59,7 @@ class AuthoringHistory
             return false;
         auto state = nlohmann::json::from_cbor(bytes);
         target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
-                            state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>()};
+                            state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};
         target->Document.Model = std::move(state[0]);
         return true;
     }
@@ -252,6 +253,8 @@ public:
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
     bool Starter = true;
     bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
+    bool Guide = false, RightHand = false;
+    size_t InkPixels = 0;
     bool Reference = false, Split = false;
     float Pitch = 0, Exposure = 1;
     glm::vec2 Pan{}, Gaze{};
@@ -297,7 +300,7 @@ public:
                 for (int x = 0; x < size; ++x)
                 {
                     const auto uv = (glm::vec2(x, y) + .5f) / float(size);
-                    const auto offset = (uv - .5f) * 3.6f;
+                    const auto offset = (uv - .5f) * 3.6f - glm::vec2(.46f, .32f) * Gaze;
                     const float radius = glm::length(offset);
                     auto color = Sclera[eye].Valid ? glm::vec3(Surface{&Sclera[eye]}.Sample(uv)) : glm::vec3(218);
                     if (radius < .59f)
@@ -575,7 +578,7 @@ public:
             }
             if (page == "Hands" || page == "Feet")
             {
-                center = page == "Hands" ? glm::vec3(-.79f, 1.27f, 0) : glm::vec3(0, .14f, 0);
+                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .14f, 0);
                 span = page == "Hands" ? .21f : .34f;
             }
         }
@@ -611,6 +614,7 @@ public:
             m_Current = m_MeshIds[i];
             const auto& def = model["meshes"][m_Current];
             const auto name = def.value("name", std::string{});
+            const auto detail = Starter ? DigitDetail(model, name) : DigitDetail{};
             const int garment = Starter ? FabricInspection::Garment(name) : -1;
             if (garment >= 0 && SimulateCloth)
                 Cloth[garment].Solve(pattern, garment, ClothWind);
@@ -695,7 +699,7 @@ public:
             lighting.reserve(vertices.size());
             for (size_t v = 0; v < vertices.size(); ++v)
             {
-                auto p = glm::make_vec3(vertices[v].Position);
+                auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
                 if (Face && i == 0)
                     Head[v] = p;
                 if (Face)
@@ -805,6 +809,24 @@ public:
             Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure, page == "Hair");
             Brows.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
         }
+        InkPixels = 0;
+        if (Illustrated)
+            for (int y = 1; y < Height - 1; ++y)
+                for (int x = 1; x < Width - 1; ++x)
+                {
+                    const int k = y * Width + x;
+                    if (m_Depth[k] <= -1e20f)
+                        continue;
+                    for (int step : {1, -1, Width, -Width})
+                        if (m_Depth[k] - m_Depth[k + step] > 4.f ||
+                            m_Parts[k] != m_Parts[k + step])
+                        {
+                            for (int c = 0; c < 3; ++c)
+                                m_Pixels[k * 4 + c] = 12 + m_Pixels[k * 4 + c] / 5;
+                            ++InkPixels;
+                            break;
+                        }
+                }
         if (Reference && Photo.Valid)
         {
             const float scale = std::min(float(Width) / Photo.Width, float(Height) / Photo.Height);
@@ -841,6 +863,23 @@ public:
                     m_Pixels[k + 3] = 255;
                 }
         };
+        if (Guide && Starter && page == "Hands")
+            for (const auto& mesh : model["meshes"])
+            {
+                const auto name = mesh["name"].get<std::string>();
+                if (!name.starts_with(RightHand ? "Right finger " : "Left finger ") ||
+                    !mesh.contains("extras") || !mesh["extras"].contains("wristToTip"))
+                    continue;
+                const auto& tip = mesh["extras"]["wristToTip"];
+                const float side = RightHand ? 1.f : -1.f;
+                const float offset = tip[1].get<float>();
+                const glm::vec3 wrist(side * .72f, 1.27f, 0);
+                const glm::vec3 base(side * .789f, 1.27f, offset);
+                const glm::vec3 end(side * (.72f + tip[0].get<float>()), 1.27f,
+                                    offset * (1.f + .42f * mesh["weights"][0].get<float>()));
+                bones.emplace_back(project(wrist), project(base));
+                bones.emplace_back(project(base), project(end));
+            }
         for (auto [start, end] : bones)
         {
             const float length = std::clamp(glm::distance(start, end), 1.f, 2048.f);

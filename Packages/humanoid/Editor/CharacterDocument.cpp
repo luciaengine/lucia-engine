@@ -140,7 +140,10 @@ bool ApplySculpt(CharacterDocument& doc)
                 std::memcpy(&original.x, data, 12);
                 auto point = original;
                 for (const auto& stroke : strokes)
-                    point += stroke.Move(original);
+                {
+                    constexpr glm::vec3 toPreview(-1, 1, 1);
+                    point += toPreview * stroke.Move(original * toPreview);
+                }
                 std::memcpy(data, &point.x, 12);
                 low = glm::min(low, point);
                 high = glm::max(high, point);
