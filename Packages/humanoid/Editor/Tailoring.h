@@ -139,6 +139,33 @@ struct Tailoring
                 if (distance >= closest)
                     continue;
                 closest = distance;
+                // A corner can join more than two panels. Follow every
+                // incident thread and give that entire junction one position.
+                if (distance < .000001f && (t < .000001f || t > .999999f))
+                {
+                    auto endpoint = [&](Edge edge,bool end) {
+                        if (end)
+                            edge.Index = (edge.Index+1)%int(Boundary(edge.Garment,edge.Panel).size());
+                        return edge;
+                    };
+                    std::vector<Edge> junction{endpoint(from,t > .5f)};
+                    for (size_t j = 0; j < junction.size(); ++j)
+                        for (const auto& link : Seams)
+                            for (bool end : {false,true})
+                            {
+                                const auto left = endpoint(link.A,end);
+                                const auto right = endpoint(link.B,end != link.Reverse);
+                                if (junction[j] != left && junction[j] != right)
+                                    continue;
+                                const auto adjacent = junction[j] == left ? right : left;
+                                if (std::find(junction.begin(),junction.end(),adjacent) == junction.end())
+                                    junction.push_back(adjacent);
+                            }
+                    glm::vec3 sum(0);
+                    for (const auto& edge : junction)
+                        sum += wrap(edge.Garment,actual(edge.Garment,edge.Panel),corner(edge,0));
+                    return sum/float(junction.size());
+                }
                 const auto remote = glm::mix(corner(to,seam.Reverse),corner(to,!seam.Reverse),t);
                 const auto partner = wrap(to.Garment,actual(to.Garment,to.Panel),remote);
                 result = point+.5f*(1.f-glm::smoothstep(0.f,.16f,distance))*(partner-wrap(id,surface,local));

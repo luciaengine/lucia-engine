@@ -74,6 +74,7 @@ class AuthoringHistory
             (state[0].contains("asset") && state[0]["asset"].contains("extras") &&
              state[0]["asset"]["extras"].contains("humanoid") &&
              (current.Cuts != restored.Cuts || current.Join != restored.Join || current.Pieces != restored.Pieces ||
+              current.Seams != restored.Seams ||
               geometry(target->Document.Model) != geometry(state[0])));
         target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
                             state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};

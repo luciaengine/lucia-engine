@@ -1542,4 +1542,35 @@ TEST(Humanoid, MovingEdgeHitsNarrowTriangleBetweenClearEndpoints)
     layers.SweepEdge(1,a+travel,b+travel,a,b,.003f);
     EXPECT_GE((a.z+b.z)*.5f,.2029f);
 }
+
+TEST(Humanoid, ThreeWaySeamSharesOneCornerAndUndoRestoresGeometry)
+{
+    Tailoring fit;
+    Tailoring::Outline box{{.15f,0},{.85f,0},{.85f,1},{.15f,1}};
+    fit.Cuts[1] = {box,box};
+    fit.Pieces[1].push_back({0,false,{{.3f,.2f},{.5f,.2f},{.4f,.4f}}});
+    auto doc = MakeStarterRig();
+    StarterSettings settings;
+    fit.Store(doc.Model);
+    RebuildPanels(doc,settings);
+    const auto rest = doc.Binary;
+    Editor::UndoRedoService undo;
+    AuthoringHistory history;
+    history.Attach(doc,settings,{});
+    history.Begin(&undo,"Sew panels");
+    ASSERT_TRUE(fit.Sew({1,0,0},{1,1,0},false));
+    ASSERT_TRUE(fit.Sew({1,0,3},{1,2,2},false));
+    fit.Store(doc.Model);
+    RebuildPanels(doc,settings);
+    history.Commit();
+    const auto sewn = doc.Binary;
+    EXPECT_TRUE(rest != sewn);
+    undo.Undo();
+    EXPECT_TRUE(doc.Binary == rest);
+    undo.Redo();
+    EXPECT_TRUE(doc.Binary == sewn);
+    const auto corner = fit.JoinedPoint(1,0,{.15f,0});
+    EXPECT_LT(glm::distance(corner,fit.JoinedPoint(1,1,{.15f,0})),.00001f);
+    EXPECT_LT(glm::distance(corner,fit.JoinedPoint(1,2,{.3f,.2f})),.00001f);
+}
 }
