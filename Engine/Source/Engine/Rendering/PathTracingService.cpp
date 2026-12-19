@@ -652,6 +652,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_NetworkMeta.reset();
     m_NetworkWeights = {};
     m_DenoisePipeline = {};
+    m_MotionDenoisePipelines = {};
     m_EnvCdfPipeline = {};
     m_CacheDecayPipeline = {};
     m_WfRayGenPipeline = {};
@@ -661,7 +662,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfAnalyticPipeline = {};
     m_WfPrepPipeline = {};
     m_WfDiffusePipeline = {};
+    m_WfOpaqueDiffusePipeline = {};
     m_WfGlossyPipeline = {};
+    m_WfOpaqueGlossyPipeline = {};
     m_WfDeltaPipeline = {};
     m_WfResolvePipeline = {};
     m_TraceMeta.reset();
@@ -674,7 +677,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfAnalyticMeta.reset();
     m_WfPrepMeta.reset();
     m_WfDiffuseMeta.reset();
+    m_WfOpaqueDiffuseMeta.reset();
     m_WfGlossyMeta.reset();
+    m_WfOpaqueGlossyMeta.reset();
     m_WfDeltaMeta.reset();
     m_WfResolveMeta.reset();
     m_CacheDecaySet0Layout = {};
@@ -684,7 +689,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfAnalyticSet0Layout = {};
     m_WfPrepSet0Layout = {};
     m_WfDiffuseSet0Layout = {};
+    m_WfOpaqueDiffuseSet0Layout = {};
     m_WfGlossySet0Layout = {};
+    m_WfOpaqueGlossySet0Layout = {};
     m_WfDeltaSet0Layout = {};
     m_WfResolveSet0Layout = {};
     m_DeformPipeline = {};
@@ -1042,6 +1049,21 @@ void PathTracingService::LoadShaders()
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
                 m_DenoiseSet0Layout);
+    // Specialize the three native motion scales so coarse passes can drop
+    // reflection reconstruction and the first pass can drop variance reads.
+    if (m_DenoisePipeline.IsValid())
+    {
+        for (uint32_t passIndex = 0; passIndex < m_MotionDenoisePipelines.size(); ++passIndex)
+        {
+            const auto* desc = m_Device->LookupComputePipeline(m_DenoisePipeline);
+            if (!desc)
+                break;
+            auto motion = *desc;
+            motion.Specialization.emplace().AddConstant(0u, passIndex + 1u);
+            motion.DebugName += ".Motion";
+            m_MotionDenoisePipelines[passIndex] = m_Device->InternComputePipeline(motion);
+        }
+    }
     if (const char* neural = std::getenv("GE_PT_NEURAL_DENOISE"); neural && std::strcmp(neural, "1") == 0)
         loadCompute("Shaders/path_trace_rdnn.shaderpkg", "PathTracing.RayDenoiser", m_NetworkPipeline,
                     m_NetworkMeta, m_NetworkSet0Layout);
@@ -1061,14 +1083,19 @@ void PathTracingService::LoadShaders()
                 m_WfPrepSet0Layout);
     loadCompute("Shaders/path_trace_wf_diffuse.shaderpkg", "PathTracing.WF.Diffuse", m_WfDiffusePipeline,
                 m_WfDiffuseMeta, m_WfDiffuseSet0Layout);
+    loadCompute("Shaders/path_trace_wf_diffuse_opaque.shaderpkg", "PathTracing.WF.Diffuse.Opaque",
+                m_WfOpaqueDiffusePipeline, m_WfOpaqueDiffuseMeta, m_WfOpaqueDiffuseSet0Layout);
     loadCompute("Shaders/path_trace_wf_glossy.shaderpkg", "PathTracing.WF.Glossy", m_WfGlossyPipeline, m_WfGlossyMeta,
                 m_WfGlossySet0Layout);
+    loadCompute("Shaders/path_trace_wf_glossy_opaque.shaderpkg", "PathTracing.WF.Glossy.Opaque",
+                m_WfOpaqueGlossyPipeline, m_WfOpaqueGlossyMeta, m_WfOpaqueGlossySet0Layout);
     loadCompute("Shaders/path_trace_wf_delta.shaderpkg", "PathTracing.WF.Delta", m_WfDeltaPipeline, m_WfDeltaMeta,
                 m_WfDeltaSet0Layout);
     // Keep the full pipeline available for material edits. The specialization
     // shares its shader and layouts, including every texture binding.
     for (const auto full : {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline,
-                            m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline})
+                            m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
+                            m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline})
     {
         if (!full.IsValid())
             continue;
@@ -1903,7 +1930,15 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (m_TracePipeline.IsValid())
         m_Device->RequestComputePipeline(m_TracePipeline);
     if (settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid())
+    {
         m_Device->RequestComputePipeline(m_DenoisePipeline);
+        if (settings.DenoiseIterations == static_cast<int32>(m_MotionDenoisePipelines.size()))
+        {
+            for (const auto pipeline : m_MotionDenoisePipelines)
+                if (pipeline.IsValid())
+                    m_Device->RequestComputePipeline(pipeline);
+        }
+    }
     if (m_EnvCdfPipeline.IsValid())
         m_Device->RequestComputePipeline(m_EnvCdfPipeline);
     if (settings.TemporalUpscale && m_PredictPipeline.IsValid())
@@ -1918,7 +1953,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     {
         for (Rendering::ComputePipelineId pid :
              {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline, m_WfPrepPipeline,
-              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
+              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
+              m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
                 m_Device->RequestComputePipeline(MaterialPipeline(pid));
@@ -2725,7 +2761,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t gxTrace = (traceW + 7u) / 8u;
     const uint32_t gyTrace = (traceH + 3u) / 4u;
     const uint32_t gxFull = (width + 7u) / 8u;
-    const uint32_t gyFull = (height + 3u) / 4u;
     const uint64_t lightBytes = static_cast<uint64_t>(uploadLightSlots) * sizeof(PathTraceLightGPU);
 
     const bool useWavefront =
@@ -2966,8 +3001,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             rayGenName = "PathTracing.WF.RayGen.Direct.S";
         }
         rayGen = MaterialPipeline(rayGen);
-        const auto diffuse = MaterialPipeline(m_WfDiffusePipeline);
-        const auto glossy = MaterialPipeline(m_WfGlossyPipeline);
+        const bool opaqueDiffuse = opaque && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
+        const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline);
+        const bool opaqueGlossy = opaque && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
+        const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline);
         const auto delta = MaterialPipeline(m_WfDeltaPipeline);
         for (uint32_t s = 0u; s < spp; ++s)
         {
@@ -3035,8 +3072,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     uint32_t QueueId;
                 };
                 const BounceStageDesc stages[3] = {
-                    {"PathTracing.WF.Diff", diffuse, m_WfDiffuseMeta.get(), &m_WfDiffuseSet0Layout, 0u},
-                    {"PathTracing.WF.Gloss", glossy, m_WfGlossyMeta.get(), &m_WfGlossySet0Layout, 1u},
+                    {opaqueDiffuse ? "PathTracing.WF.Diff.Opaque" : "PathTracing.WF.Diff", diffuse,
+                     opaqueDiffuse ? m_WfOpaqueDiffuseMeta.get() : m_WfDiffuseMeta.get(),
+                     opaqueDiffuse ? &m_WfOpaqueDiffuseSet0Layout : &m_WfDiffuseSet0Layout, 0u},
+                    {opaqueGlossy ? "PathTracing.WF.Gloss.Opaque" : "PathTracing.WF.Gloss", glossy,
+                     opaqueGlossy ? m_WfOpaqueGlossyMeta.get() : m_WfGlossyMeta.get(),
+                     opaqueGlossy ? &m_WfOpaqueGlossySet0Layout : &m_WfGlossySet0Layout, 1u},
                     {"PathTracing.WF.Delta", delta, m_WfDeltaMeta.get(), &m_WfDeltaSet0Layout, 2u},
                 };
                 const WfPushConstants bPush{s, b, readBank, writeBank};
@@ -3231,7 +3272,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const RG::RGTexture passOutTexRG = isFinal ? (useTsrUpscale ? tsrColorInputRG : outputHdr) : dummyOutRG;
             const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
             const uint32_t dnGx = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
-            const uint32_t dnGy = (isFinal && !useTsrUpscale) ? gyFull : gyTrace;
+            const uint32_t dnHeight = (isFinal && !useTsrUpscale) ? height : traceH;
+            const uint32_t dnGy = (dnHeight + 7u) / 8u;
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
@@ -3257,12 +3299,17 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                                    applyAirFog ? 1.0f : 0.0f);
             *dpUb.Ptr = dp;
 
+            auto denoisePipeline = m_DenoisePipeline;
+            if (nativeMotion && passCount == m_MotionDenoisePipelines.size() &&
+                m_MotionDenoisePipelines[passIdx].IsValid())
+                denoisePipeline = m_MotionDenoisePipelines[passIdx];
+
             char dnPassName[kRenderViewNameCapacity];
             FormatIndexedViewName(dnPassName, "PathTracing.Denoise", passIdx, ".View", viewId);
             frame.AddComputePass(
                 dnPassName, Rendering::PassPhase::kPostProcess,
                 [&](RG::RGPassBuilder& p) {
-                    p.UsePipeline(m_DenoisePipeline);
+                    p.UsePipeline(denoisePipeline);
                     p.Read(inRG, RG::RGBufferRead::Storage);
                     p.Read(guideRG, RG::RGBufferRead::Storage);
                     p.Read(momRG, RG::RGBufferRead::Storage);
@@ -3277,7 +3324,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     p.Write(passOutTexRG, RG::RGTextureWrite::Storage);
                     p.Write(passReactRG, RG::RGTextureWrite::Storage);
                 },
-                [this, dpUb, inBuf, inBytes, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
+                [this, denoisePipeline, dpUb, inBuf, inBytes, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
                  momBuf = vb->MomentsBuf[curSlot], momBytes = vb->MomentsBytes[curSlot], outBuf, outBytes,
                  sourceHdr, exposure, passOutTexRG, passReactRG, dnGx, dnGy, fogBuf, fogOffset, fogBytes,
                  hasSkyBackdrop, skyBackdrop, fallbackBlack](RG::RGContext& ctx) {
@@ -3325,7 +3372,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     }
                     wd.Flush();
 
-                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_DenoisePipeline);
+                    const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(denoisePipeline);
                     if (!pipe.IsValid())
                         return;
                     cl->SetPipeline(pipe);
