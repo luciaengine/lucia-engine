@@ -137,7 +137,8 @@ jobs:
           CCACHE_DIR: ${{ runner.temp }}/ccache
         run: |
           ccache --zero-stats
-          cmake --build --preset linux-x64-local --parallel 4
+          # Let Ninja report independent errors in one run and cache successful compiles.
+          cmake --build --preset linux-x64-local --parallel 4 -- -k 0
           ccache -s || true
 
       - name: Save ccache
@@ -331,7 +332,8 @@ jobs:
         run: |
           call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
           set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
-          cmake --build --preset %PRESET% --parallel 4
+          rem Let Ninja report independent errors in one run and cache successful compiles.
+          cmake --build --preset %PRESET% --parallel 4 -- -k 0
           set "buildExit=%ERRORLEVEL%"
           sccache --show-stats
           sccache --stop-server
