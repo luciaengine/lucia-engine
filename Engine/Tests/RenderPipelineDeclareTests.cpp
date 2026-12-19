@@ -9972,7 +9972,8 @@ struct SssrGateRig
         return true;
     }
 
-    void DeclareFrame(Rendering::IDevice* device, uint64_t frameIndex)
+    void DeclareFrame(Rendering::IDevice* device, uint64_t frameIndex,
+                      const Engine::Renderer::ResolvedPathTracingSettings* pt = nullptr)
     {
         // The deforming-motion producer differences against the last submitted
         // frame, which only a frame stream that outlives one frame counts: with
@@ -9988,6 +9989,8 @@ struct SssrGateRig
             Frame->ImportPersistentTexture("SssrGate.Depth", DepthTargetDesc(Samples));
 
         Services.BeginWorldDrawFrame();
+        if (pt)
+            Services.SetWorldPathTracingSettings(0u, *pt);
         if (Deforming != nullptr)
         {
             WorldSubmissionRecord rec{};
@@ -10380,6 +10383,44 @@ TEST(RenderPipelineDeclareTests, SssrMsaaWithholdsWorldMrtAndWrittenSignalAndNod
 
         rig.Finish(device);
     }
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingHybridPrimaryOwnsAlbedoOnlyWithoutScreenReflections)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No graphics device available";
+    SssrGateRig rig;
+    ASSERT_TRUE(rig.Init(device, 1));
+    rig.ExecuteFrame(device);
+    Engine::Renderer::ResolvedPathTracingSettings pt{};
+    pt.Enabled = true;
+    rig.SetReflectionsActive(false);
+    rig.DeclareFrame(device, 1, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    pt.RasterAlbedoReuse = true;
+    rig.DeclareFrame(device, 2, &pt);
+    const auto albedo = rig.Tex("View.PathTracingAlbedo.Written");
+    EXPECT_TRUE(albedo.IsValid());
+    if (albedo.IsValid())
+        EXPECT_TRUE(rig.Attached(albedo));
+    EXPECT_TRUE(rig.Tex("View.NormalRoughness.Written").IsValid());
+    EXPECT_FALSE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    rig.SetReflectionsActive(true);
+    rig.DeclareFrame(device, 3, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    EXPECT_TRUE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    rig.ExecuteFrame(device);
+
+    rig.SetReflectionsActive(false);
+    pt.HybridGBufferPrimary = false;
+    rig.DeclareFrame(device, 4, &pt);
+    EXPECT_FALSE(rig.Tex("View.PathTracingAlbedo.Written").IsValid());
+    rig.Finish(device);
 }
 
 // Single-sample control for the gate above: the provider attaches both slices
@@ -41067,6 +41108,7 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         ptComp.RestirGi = false;
         ptComp.CheckerboardTracing = true;
         ptComp.HybridGBufferPrimary = false;
+        ptComp.RasterAlbedoReuse = true;
         ptComp.InternalResolutionScale = 0.72f;
         ptComp.TemporalUpscale = false;
         world.AddComponentImmediate(volEnt, ptComp);
@@ -41091,6 +41133,7 @@ TEST(RenderPipelineDeclareTests, PathTracingNodePassthroughAndWorldSettings)
         EXPECT_FALSE(extracted.PathTracing.RestirGi);
         EXPECT_TRUE(extracted.PathTracing.CheckerboardTracing);
         EXPECT_FALSE(extracted.PathTracing.HybridGBufferPrimary);
+        EXPECT_TRUE(extracted.PathTracing.RasterAlbedoReuse);
     }
     f.Down();
 }
@@ -45043,6 +45086,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         sun.color[2] = 1.0f;
         sun.castsLight = 1u;
         sun.castsShadows = 0u;
+        // Exercise general ray generation with a masked instance in the TLAS.
+        sun.intensity /= 3.0f;
+        rs.SubmitLight(1u, sun);
+        rs.SubmitLight(1u, sun);
         rs.SubmitLight(1u, sun);
 
         rs.Materials().BeginFrame();
@@ -45116,6 +45163,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
                     const auto outHdr =
                         ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
                     frame.MarkOutput(outHdr);
+                    bool generalRayGen = false;
+                    for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                        generalRayGen |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.RayGen.S");
+                    EXPECT_TRUE(generalRayGen);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTexMask.Readback");
                 }
                 frame.Execute();
@@ -49149,6 +49200,81 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     device->Shutdown();
 }
 
+// Two translated samples of the same scalar gradient put rough glass
+// microfacets on a diagonal. Use the same 2D sequence as opaque reflections.
+TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamples)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool SampleNextBounceCoordWithDiffPdf(");
+    ASSERT_NE(start, std::string::npos);
+    const auto glass = core.find("SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness,", start);
+    ASSERT_NE(glass, std::string::npos);
+    const std::string_view primary(core.data() + start, glass - start);
+    EXPECT_NE(primary.find("sampleIndex * 6u"), std::string_view::npos);
+    EXPECT_NE(primary.find("PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
+    EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
+}
+
+// Every wavefront hit stage must accept the same material specialization.
+TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
+{
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
+                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+                             "path_trace_wf_delta"})
+    {
+        SCOPED_TRACE(name);
+        Rendering::ShaderPackage package{};
+        std::string error;
+        const auto path = std::string("Shaders/") + name + ".shaderpkg";
+        ASSERT_TRUE(Rendering::LoadShaderPkg(path, Rendering::ShaderSourceKind::SpirV, package, &error)) << error;
+        EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 0u; }));
+    }
+}
+
+// The guide depth starts at the eye, while a primary ray starts on the
+// near plane. GI visibility must start at the stored jittered surface.
+TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
+    ASSERT_FALSE(resolve.empty());
+    EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
+    EXPECT_NE(resolve.find("hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u)"),
+              std::string::npos) << "deferred matte pixels have no current hit lanes";
+    EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
+              std::string::npos);
+    EXPECT_NE(resolve.find("PtSurfaceKey(gHitPos, gNormal)"), std::string::npos);
+    EXPECT_NE(resolve.find("TraceShadowRay(gHitPos + gNormal"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingProtectsSharedNeighborsAcrossResolvePhases)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto publish = core.find("void PtPublishMotionTile(");
+    ASSERT_NE(publish, std::string::npos);
+    const auto body = core.substr(publish, core.find("\n}", publish) - publish);
+    // GI can still be reading a slower neighbor's surface. Only initialize
+    // those lanes when GI did not publish them, and keep albedo untouched.
+    EXPECT_NE(body.find("if (!useRestirGi)"), std::string::npos);
+    EXPECT_EQ(body.find("s_WgDiffAl["), std::string::npos);
+    EXPECT_NE(body.find("barrier();"), std::string::npos);
+
+    for (const char* shader : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(shader);
+        const std::string source = GE::Tests::ReadSssrShaderSource(shader);
+        const auto read = source.find("GE_PTGiReservoir qGi = s_WgGiRes[nLid]");
+        const auto clamp = source.find("PtBoxClampMotionHistory(", read);
+        const auto fill = source.find("s_WgDiffOut[lid] = vec4(outDiffMean", clamp);
+        ASSERT_NE(fill, std::string::npos);
+        EXPECT_LT(source.find("PtPublishMotionTile(", read), clamp);
+        EXPECT_GT(source.find("s_WgPosD[lid] =", read), clamp);
+        EXPECT_LT(source.find("barrier();", clamp), fill)
+            << "checkerboard fill must wait for the last reader of motion samples";
+    }
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMegakernelAndDispatchesIndirect)
 {
     namespace fs = std::filesystem;
@@ -51647,6 +51773,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     cfg.SkyIntensity = 0.02f;
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, activeView, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    if (wavefront && executed + 1 == targetFrames)
+                    {
+                        uint32_t resets = 0u;
+                        for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                        {
+                            if (std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.PrepInit."))
+                                ++resets;
+                        }
+                        EXPECT_EQ(resets, static_cast<uint32_t>(cfg.SamplesPerPixel));
+                    }
                     if (checkSurface && executed + 1 == targetFrames)
                     {
                         char name[kRenderViewNameCapacity];
@@ -51749,6 +51885,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         const float megaLum = meanUpperWallLum(megaLit);
         const float wfLum = meanUpperWallLum(wfLit);
         const float darkLum = meanUpperWallLum(wfDark);
+        RecordProperty("singleKernelWall", std::to_string(megaLum));
+        RecordProperty("wavefrontWall", std::to_string(wfLum));
 
         EXPECT_GT(megaLum, 0.04f);
         EXPECT_GT(wfLum, 0.04f);
@@ -54228,6 +54366,26 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
             EXPECT_TRUE(hasPassPrefix(passNames, "TSR.Resolve"));
             EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"));
             EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.DeviceTemporalUpscale.View"));
+        }
+
+        if (!failingEncoder)
+        {
+            rs.SubmitLight(1u, dirLight);
+            rs.SubmitLight(1u, dirLight);
+            std::vector<std::string> passNames;
+            ViewReadbackResult rb{};
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+
+            for (int i = 0; i < 6; ++i)
+                rs.SubmitLight(1u, dirLight);
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
+            runUpscaleSequence(passNames, rb, 4);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
         }
 
         rs.Shutdown();

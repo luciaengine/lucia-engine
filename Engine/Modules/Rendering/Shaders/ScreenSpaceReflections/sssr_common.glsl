@@ -18,6 +18,7 @@ layout(push_constant) uniform SssrParams
     int sampleQuality;   // stochastic ray density: 0=Low, 1=Medium, 2=High
     int multiBounce;     // 1 = hits sample last frame's composited color
     uint hasPlanarMask;  // planar-owned pixels bypass SSR composition
+    uint polishedOnly;   // use the forward environment for rough surfaces
     // The camera's viewport inside the render target, in target UV: origin in
     // .xy, extent in .zw. A letterboxed view rasterizes the world into a
     // sub-rectangle of a full-size target, so a target UV is NOT an NDC of the
@@ -80,6 +81,13 @@ const float kSssrMinRawDepth = 1e-7;
 // no denoising.
 const float kSssrMaxRoughness = 0.92;
 
+// The optional polished tier leaves rough lobes to the forward probe
+// response. Keep the cutoff shared by ray tracing, filtering and composition.
+float GE_SssrRoughnessLimit()
+{
+    return sssr.polishedOnly != 0u ? 0.45 : kSssrMaxRoughness;
+}
+
 // Reflection eligibility. Every pass that decides whether a pixel matters must
 // agree on this set: classify traces it, the prefilter dispatches only the tiles
 // that contain it, and the composite fades to zero outside it. Diverging copies
@@ -87,7 +95,7 @@ const float kSssrMaxRoughness = 0.92;
 // discards, or skip pixels it does not.
 bool GE_SssrIsReflective(float rawDepth, float roughness)
 {
-    return rawDepth > kSssrMinRawDepth && roughness < kSssrMaxRoughness;
+    return rawDepth > kSssrMinRawDepth && roughness < GE_SssrRoughnessLimit();
 }
 
 // Spatiotemporal blue noise. A precomputed void-and-cluster tile (RG8, bound as

@@ -33,7 +33,7 @@ void main()
     vec3 throughput = ray.ThroughputAndRng.rgb;
     uint seed = floatBitsToUint(ray.ThroughputAndRng.w);
     uint bounce = uWfPush.BounceIndex;
-    uint s = uWfPush.SampleIndex;
+    uint s = WfSampleIndex();
     uint rFlags = ray.Meta.z;
     bool sampleTookPrimarySpec = (rFlags & kWfRayPrimarySpec) != 0u;
     bool prevWasDelta = (rFlags & kWfRayPrevWasDelta) != 0u;
@@ -118,7 +118,7 @@ void main()
     }
 
     bool terminateViaCache = false;
-    bool isCacheUpdateRay = (((pxIdx + uTraceCfg.z + bounce + s) & 3u) == 0u);
+    bool isCacheUpdateRay = (((PtRefreshPhase(pxIdx) + uTraceCfg.z + bounce + s) & 3u) == 0u);
     bool reuseDiffuse = useRadianceCache && PtReuseDiffuseBounce(hs, bounce, sampleTookPrimarySpec, pxIdx);
     if (useRadianceCache && (bounce >= 2u || reuseDiffuse) && hs.TransWeight <= 0.01 &&
         hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)

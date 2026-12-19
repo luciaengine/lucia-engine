@@ -122,14 +122,11 @@ void main()
     bool gHasGbufferProxy = ((stateFlags & kWfStateGbufferProxy) != 0u);
 
     vec2 curFullUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
-    vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
-    vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
-    vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
-    vNear.xyz /= vNear.w;
-    vMid.xyz  /= vMid.w;
-    vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
-    vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
-    vec3 gHitPos = (gDepth > 0.0) ? (ro + rd * gDepth) : vec3(0.0);
+    // Ray generation stores distance from the camera, not from the near plane.
+    // Reuse its exact jittered hit for GI connections and cache deposits.
+    // Deferred matte pixels only store the validated previous position.
+    bool hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u);
+    vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
     GE_PTGiReservoir outGiReservoir;
@@ -172,7 +169,7 @@ void main()
                 {
                     // Deposit only fresh paths, before any temporal or spatial filtering.
                     vec3 indirect = max(vec3(0.0), ge_wfState[pxIdx].SampleDiff.rgb - start.rgb) / gDiffAlbedo;
-                    uint key = PtSurfaceKey(WfPrimaryHit(pxIdx), gNormal);
+                    uint key = PtSurfaceKey(gHitPos, gNormal);
                     if (!any(isnan(indirect)) && !any(isinf(indirect)))
                         PtInsertLighting(kRadCacheEntries, key >> 1u, key, min(indirect, vec3(uScalarParams.y)));
                 }
@@ -386,13 +383,10 @@ void main()
         }
     }
 
-    s_WgDiffOut[lid] = vec4(frameDiff, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgSpecOut[lid] = vec4(frameSpec, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
-    s_WgNormR[lid] = vec4(gNormal, gSpecRough);
-    s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
-    memoryBarrierShared();
-    barrier();
+    // Uniform across the group, including out-of-bounds lanes.
+    if ((uFlags.w & 3u) != 0u)
+        PtPublishMotionTile(lid, useRestirGi, traceThisPixel, gHitPos, gDepth,
+                            gNormal, gSpecRough, frameDiff, frameSpec);
 
     float curDiffLum = Luminance(frameDiff);
     float curSpecLum = Luminance(frameSpec);
@@ -477,13 +471,17 @@ void main()
             float totalSpecW = 0.0;
 
             float expectedPrevSurfDepth = length(gPrevHitPos - uPrevCameraPos.xyz);
-            // Match the exact jittered primary sample for reflection motion.
-            // Keep the diffuse cache on its existing pixel-center grid.
-            vec3 primaryHit = traceThisPixel || (uFlags.z & 16u) != 0u ? WfPrimaryHit(pxIdx) : gPrevHitPos;
-            bool surfaceMovedSelf = length(gPrevHitPos - primaryHit) > 1e-4;
+            bool surfaceMovedSelf = length(gPrevHitPos - gHitPos) > 1e-4;
 
+            float parallaxW = (!surfaceMovedSelf && gBounce1Dist > 0.0)
+                ? clamp((1.0 - gSpecRough) * (1.0 - gSpecRough), 0.0, 1.0)
+                : 0.0;
+            // When rough reflections use surface motion, their four taps are a subset
+            // of the valid diffuse taps before checking each lobe for mixed coverage.
+            bool sharedFootprint = !gIsGlass && gSpecRough >= 0.22 && parallaxW <= 0.05;
             vec2 prevUv;
-            if (ComputePrevUv(curFullUv, gPrevHitPos, prevUv))
+            bool hasPrevUv = ComputePrevUv(curFullUv, gPrevHitPos, prevUv);
+            if (hasPrevUv)
             {
                 if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
                 {
@@ -528,6 +526,19 @@ void main()
                             continue;
 
                         float w = bWeights[ti];
+                        if (sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
+                            abs(gSpecRough - pg2.w) < 0.18)
+                        {
+                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 pmS = ge_ptPrevMoments[qIdx * 2u + 1u];
+                            if (pmS.w >= 0.0)
+                            {
+                                histSpecRgb += paS.rgb * w;
+                                histSpecCount += paS.a * w;
+                                histSpecMom += pmS.xy * w;
+                                totalSpecW += w;
+                            }
+                        }
                         vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
                         vec4 pmD = ge_ptPrevMoments[qIdx * 2u + 0u];
                         if (pmD.w < 0.0)
@@ -580,10 +591,7 @@ void main()
                 }
             }
 
-            float parallaxW = (!surfaceMovedSelf && gBounce1Dist > 0.0)
-                ? clamp((1.0 - gSpecRough) * (1.0 - gSpecRough), 0.0, 1.0)
-                : 0.0;
-            vec3 virtualPos = uCameraPos.xyz + normalize(primaryHit - uCameraPos.xyz) * (gDepth + max(0.0, gBounce1Dist));
+            vec3 virtualPos = uCameraPos.xyz + normalize(gHitPos - uCameraPos.xyz) * (gDepth + max(0.0, gBounce1Dist));
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
@@ -594,20 +602,30 @@ void main()
             if (parallaxW > 0.05 || glassHistory)
             {
                 float imageDistance = gBounce1Dist;
-                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.06 && gBounce1Dist > 0.0 &&
+                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.14 && gBounce1Dist > 0.0 &&
                     uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
                 {
-                    float kx = WfConvexCurvature(pxIdx, 2u, primaryHit, gNormal, gDepth);
-                    float ky = WfConvexCurvature(pxIdx, 2u * uDims.x, primaryHit, gNormal, gDepth);
+                    float kx = WfConvexCurvature(pxIdx, 2u, gHitPos, gNormal, gDepth);
+                    float ky = WfConvexCurvature(pxIdx, 2u * uDims.x, gHitPos, gNormal, gDepth);
                     if (min(kx, ky) > 0.7 * max(kx, ky))
                     {
-                        // The paraxial mirror equation uses twice the mean curvature.
-                        imageDistance = 1.0 / (1.0 / gBounce1Dist + kx + ky);
-                        specReprojPos = primaryHit + normalize(primaryHit - uCameraPos.xyz) * imageDistance;
+                        // A convex mirror has different tangential and sagittal
+                        // focal lengths at oblique incidence. Project the eye
+                        // translation onto the two axes of the reflected image.
+                        vec3 ray = normalize(gHitPos - uCameraPos.xyz);
+                        float cosine = clamp(-dot(ray, gNormal), 0.15, 1.0);
+                        float power = kx + ky;
+                        float tangential = 1.0 / (1.0 / gBounce1Dist + power / cosine);
+                        imageDistance = 1.0 / (1.0 / gBounce1Dist + power * cosine);
+                        vec3 axis = gNormal - ray * dot(ray, gNormal);
+                        vec3 travel = uCameraPos.xyz - uPrevCameraPos.xyz;
+                        float shift = (imageDistance - tangential) / (gDepth + tangential);
+                        specReprojPos = gHitPos + ray * imageDistance +
+                            axis * (dot(axis, travel) * shift / max(dot(axis, axis), 1e-5));
                     }
                 }
-                vec4 vClip = PtPreviousReflection(specReprojPos, primaryHit, imageDistance, gSpecRough);
+                vec4 vClip = PtPreviousReflection(specReprojPos, gHitPos, imageDistance, gSpecRough);
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
@@ -615,10 +633,14 @@ void main()
                     hasSpecUv = (specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0);
                 }
             }
-            if (!hasSpecUv)
-                hasSpecUv = ComputePrevUv(curFullUv, gPrevHitPos, specPrevUv);
+            if (!hasSpecUv && hasPrevUv)
+            {
+                hasSpecUv = true;
+                specPrevUv = prevUv;
+            }
 
-            if (hasSpecUv && specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0)
+            if ((!sharedFootprint || totalSpecW <= 1e-4) && hasSpecUv &&
+                specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0)
             {
                 vec2 sPx = specPrevUv * vec2(prevW, prevH) - vec2(0.5);
                 ivec2 sBase = ivec2(floor(sPx));
@@ -633,7 +655,7 @@ void main()
                 float sDepthTol = (parallaxW > 0.05)
                     ? max(0.15 * expectedPrevSurfDepth, 0.15)
                     : max(0.06 * expectedPrevSurfDepth, 0.05);
-                for (int si = 0; si < 4; ++si)
+                for (int si = 0; si < 4 && !sharedFootprint; ++si)
                 {
                     ivec2 q = sBase + sOffsets[si];
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
@@ -759,7 +781,7 @@ void main()
                                             hasBoxStats, boxMeanDLum, boxMeanSLum);
                 }
 
-                vec3 curV = normalize(uCameraPos.xyz - primaryHit);
+                vec3 curV = normalize(uCameraPos.xyz - gHitPos);
                 vec3 prevV = normalize(uPrevCameraPos.xyz - gPrevHitPos);
                 float viewAngleDelta = acos(clamp(dot(curV, prevV), -1.0, 1.0));
                 float baseMaxSpecHist = mix(historyLimit, 24.0, smoothstep(0.05, 0.35, gSpecRough));
@@ -806,6 +828,8 @@ void main()
 
     if ((uFlags.z & 16u) != 0u)
     {
+        // Finish GI and motion reads before repurposing the tile for fill.
+        barrier();
         s_WgDiffOut[lid] = vec4(outDiffMean, (inBounds && traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
         s_WgSpecOut[lid] = vec4(outSpecMean, (inBounds && traceThisPixel && gDepth > 0.0) ? outDiffM1 : -1.0);
         s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
@@ -905,6 +929,13 @@ void main()
         {
             vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
             float sky = max(0.0, -outDiffGrad - 1.0);
+            vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
+            vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
+            vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
+            vNear.xyz /= vNear.w;
+            vMid.xyz  /= vMid.w;
+            vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
+            vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
             sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv, 1.0 - sky);
             vec3 hdr = sceneLin * GE_PreExposure();
             if (sky > 0.0)

@@ -283,6 +283,15 @@ void RegisterPathTracingEffectInspector()
             },
             "Use raster depth and motion vectors to skip sky primary rays, tighten primary trace intervals, and reproject movers.");
 
+        AddToggleRow(ctx.Parent, "Reuse Raster Albedo", effect->RasterAlbedoReuse,
+            [w, e, n, undo](bool v)
+            {
+                CommitComponentWithUndo<PT>(w, e, n, undo, "Toggle Path Tracing Raster Albedo Reuse",
+                    [v](PT& p) { p.RasterAlbedoReuse = v; });
+            },
+            "Cache raster colors for stable matte surfaces during camera motion. Requires Hybrid G-Buffer Primary "
+            "and wavefront tracing at one sample per pixel. Uses extra render targets.");
+
         AddToggleRow(ctx.Parent, "Wavefront Ray Sorting", effect->WavefrontSorting,
             [w, e, n, undo](bool v)
             {
