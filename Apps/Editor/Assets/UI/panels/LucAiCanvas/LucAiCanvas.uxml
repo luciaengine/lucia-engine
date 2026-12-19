@@ -1,0 +1,48 @@
+<UIElement class="lucai-workspace">
+  <UIElement class="lucai-toolbar">
+    <Button id="LucAiGraphView" class="secondary" text="Graph" />
+    <Button id="LucAiListView" class="secondary" text="Workflow List" />
+    <Button id="LucAiFit" class="secondary" text="Frame Nodes" />
+    <Button id="LucAiAddPrompt" class="secondary" text="Add Prompt" />
+    <Button id="LucAiAddReference" class="secondary" text="Add Reference" />
+    <Button id="LucAiAddGenerator" class="secondary" text="Add Generate Image" />
+    <Button id="LucAiSave" class="secondary" text="Save Workflow" />
+    <Button id="LucAiRun" text="Run with Gemini" />
+    <Button id="LucAiStop" class="secondary hidden" text="Stop" />
+  </UIElement>
+  <UIElement class="lucai-body">
+    <UIElement id="LucAiGraphHost" class="lucai-main-view" />
+    <UIElement id="LucAiListHost" class="lucai-main-view hidden">
+      <Label id="LucAiListHeading" class="lucai-heading" text="All tasks" />
+      <ScrollView id="LucAiTasks" class="lucai-task-list" />
+    </UIElement>
+    <UIElement id="LucAiDetails" class="lucai-details">
+      <Label id="LucAiSelected" class="lucai-heading" text="Select a task" />
+      <UIElement id="LucAiNameGroup" class="lucai-detail-group hidden">
+        <Label text="Task name" />
+        <TextField id="LucAiTaskName" class="lucai-field" />
+      </UIElement>
+      <UIElement id="LucAiPromptGroup" class="lucai-detail-group hidden">
+        <Label text="Prompt" />
+        <TextArea id="LucAiPrompt" class="lucai-field lucai-prompt" />
+      </UIElement>
+      <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">
+        <Button id="LucAiChooseReference" class="secondary" text="Choose Project Image" />
+        <Label id="LucAiReferenceName" text="Choose a PNG, JPEG, or WebP under Assets." />
+      </UIElement>
+      <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
+        <Label text="Aspect ratio" />
+        <Dropdown id="LucAiRatio" />
+      </UIElement>
+      <UIElement id="LucAiPreviewGroup" class="lucai-detail-group hidden">
+        <UIElement id="LucAiPreviewImage" class="lucai-preview" />
+        <Button id="LucAiOpenPreview" class="secondary" text="Open in Asset View" />
+      </UIElement>
+      <Button id="LucAiDelete" class="secondary hidden" text="Delete Selected" />
+    </UIElement>
+  </UIElement>
+  <UIElement class="lucai-run-strip">
+    <ProgressBar id="LucAiProgress" class="lucai-progress hidden" />
+    <Label id="LucAiStatus" class="lucai-status" />
+  </UIElement>
+</UIElement>
