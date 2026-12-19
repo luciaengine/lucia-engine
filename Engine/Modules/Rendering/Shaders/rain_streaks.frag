@@ -1,9 +1,9 @@
 #version 450
 #include "Includes/rain_streak_params.glsl"
 layout(location = 0) noperspective in vec2 vCoord;
-layout(location = 1) flat in vec3 vShape;
+layout(location = 1) flat in vec4 vShape;
 // Relative to the render origin, the frame of ge_cameraPosRel and of the LightBuffer's posRange.
-layout(location = 2) in vec3 vPositionRel;
+layout(location = 2) flat in vec3 vPositionRel;
 layout(location = 0) out vec4 oColor;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
@@ -13,8 +13,6 @@ layout(set = 0, binding = 5) uniform samplerCube ge_irradianceCube;
 #include "Includes/env_data_ubo.glsl"
 #include "Includes/sky_light.glsl"
 #include "Includes/view_origin.glsl"
-#define GE_WEATHER_LIGHT RainLights
-#include "Includes/water_weather.glsl"
 struct RainLocalLight
 {
 #include "Includes/light_packed_fields.glsl"
@@ -48,20 +46,17 @@ void main()
     vec2 ndc = vec2(depthUv.x * 2.0 - 1.0, 1.0 - depthUv.y * 2.0);
     vec4 sceneView = ViewParams.ge_invProj * vec4(ndc, depth, 1.0);
     float sceneDistance = abs(sceneView.z / max(abs(sceneView.w), 1e-7));
-    float dropDistance = (ViewParams.ge_viewRel * vec4(vPositionRel, 1.0)).z;
     // Reverse-Z far (zero) is sky. Feather intersections with opaque geometry.
     if (depth > 0.000001)
-        alpha *= smoothstep(0.0, 0.12, sceneDistance - dropDistance);
+        alpha *= smoothstep(0.0, 0.12, sceneDistance - vShape.w);
     if (alpha < 0.002)
-        discard;
-    vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-    if (GE_RainSheltered(positionWS))
         discard;
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.25;
     // A droplet gathers light over a broad solid angle. The convolved sky cube
     // supplies that fill in scene HDR units, before the camera's exposure.
     vec3 skyDirection = normalize(vec3(toEye.x, max(toEye.y, 0.35), toEye.z));
+    vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
     radiance += max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 0.65;
     if (RainLights.direction.w > 0.0)
         radiance += max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w *
@@ -88,7 +83,7 @@ void main()
                     attenuation * Phase(fromLight, toEye) * 0.05;
     }
     // Most streaks only scatter light. Close drops retain a restrained lens cue.
-    float lens = 1.0 - smoothstep(1.0, 3.0, dropDistance);
+    float lens = 1.0 - smoothstep(1.0, 3.0, vShape.w);
     if (lens > 0.0)
     {
         vec2 bend = vec2(clamp(vCoord.x / filterRadius, -1.0, 1.0), 0.0) /

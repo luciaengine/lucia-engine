@@ -1,5 +1,6 @@
 #include "Engine/HybridTerrainMesh.h"
 
+#include "../Core/WorldResources.h"
 #include "Assets/ModelAsset.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -8,6 +9,7 @@
 #include "ECS/ECSTemplates.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Weather/TerrainRainCover.h"
 #include "Mathematics/Geometry.h"
 #include "Physics/PhysicsShapes.h"
 #include "PhysicsECS/Components/MeshColliderShape.h"
@@ -106,10 +108,12 @@ struct HybridTerrainMesh::Prepared
         Physics::MeshShapeDef Collision;
     };
     FlatMap<uint64, Data> Bricks;
+    TerrainRainCover Rain;
 };
 
 SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
-    std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision)
+    std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision, const GUID& rainStack,
+    const Mathematics::Vector3& origin)
 {
     auto result = MakeShared<Prepared>();
     for (const auto& brick : bricks)
@@ -121,7 +125,15 @@ SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
             return {};
         result->Bricks.InsertOrAssign(brick.Revision, {BuildRenderMesh(brick), BuildCollision(brick)});
     }
+    result->Rain.Stack = rainStack;
+    if (!rainStack.IsNull())
+        BuildTerrainRainCover(result->Rain.Field, bricks, origin);
     return result;
+}
+
+const TerrainRainCover* FindTerrainRainCover(const ECS::World& world)
+{
+    return ECS::WorldResources::Find<TerrainRainCover>(world);
 }
 
 bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistry& meshes,
@@ -129,6 +141,7 @@ bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistr
                                     const Mathematics::Vector3& origin, Prepared* prepared)
 {
     const GUID material = materialGuid.IsNull() ? Renderer::PrimitiveGenerator::DefaultMaterialGuid() : materialGuid;
+    const uint64 beforeRevision = meshes.GetContentRevision();
     decltype(m_Bricks) staged;
     staged.Reserve(bricks.size());
 
@@ -177,6 +190,13 @@ bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistr
             RemoveBrick(world, meshes, published);
     }
     m_Bricks = std::move(staged);
+    auto& rain = ECS::WorldResources::GetOrCreate<TerrainRainCover>(world, [] { return MakeShared<TerrainRainCover>(); });
+    if (prepared)
+        rain = std::move(prepared->Rain);
+    else
+        rain.Stack = {};
+    rain.BeforeRevision = beforeRevision;
+    rain.AfterRevision = meshes.GetContentRevision();
     return true;
 }
 
@@ -245,6 +265,8 @@ void HybridTerrainMesh::Clear(ECS::World& world, Rendering::MeshGPURegistry& mes
     for (const auto& entry : m_Bricks)
         RemoveBrick(world, meshes, entry.second);
     m_Bricks.Clear();
+    if (ECS::WorldResources::Find<TerrainRainCover>(world))
+        ECS::WorldResources::GetOrCreate<TerrainRainCover>(world, [] { return MakeShared<TerrainRainCover>(); }) = {};
 }
 
 } // namespace GameEngine::Engine

@@ -8,7 +8,9 @@
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Weather/TerrainRainCover.h"
 #include "Mathematics/Geometry.h"
+#include "Terrain/HybridTerrain.h"
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 
@@ -227,7 +229,20 @@ bool HasSample(const HeightRaster& raster, const Matrix4x4& transform, const Mat
     return overlaps(0, raster.X) && overlaps(2, raster.Z);
 }
 
-void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
+void PackHeights(RainShelterField& field, const HeightRaster& raster)
+{
+    for (uint32 i = 0; i < kRainMapCells; ++i)
+    {
+        if (!std::isfinite(raster.Top[i]))
+            continue;
+        const uint32 code = 1u + static_cast<uint32>(std::clamp((raster.Top[i] - field.Map.Elevation.x) / field.Map.Elevation.y, 0.f, 65534.f));
+        field.Map.Heights[i / 2] |= code << (16 * (i % 2));
+    }
+}
+
+using RangeTrees = FlatMap<const Mesh*, std::vector<RainRange>>;
+
+void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees)
 {
     field.Map = {};
     if (meshes.empty())
@@ -260,7 +275,7 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
     raster.Top.fill(-std::numeric_limits<float>::infinity());
     field.Below.fill(-std::numeric_limits<float>::infinity());
     field.Owners.fill(0);
-    FlatMap<const Mesh*, std::vector<RainRange>> trees;
+
     for (const auto& source : meshes)
     {
         const auto& indices = source.Geometry->Indices;
@@ -289,14 +304,43 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
             node = range.Next;
         }
     }
-    for (uint32 i = 0; i < kRainMapCells; ++i)
-    {
-        if (!std::isfinite(raster.Top[i]))
-            continue;
-        const uint32 code = 1u + static_cast<uint32>(std::clamp((raster.Top[i] - bounds.min.y) / step, 0.f, 65534.f));
-        field.Map.Heights[i / 2] |= code << (16 * (i % 2));
-    }
+    PackHeights(field, raster);
 }
+}
+
+void BuildTerrainRainCover(RainShelterField& field, std::span<const Terrain::HybridTerrainBrick> bricks,
+                           const Mathematics::Vector3& origin)
+{
+    field.Map = {};
+    auto bounds = Mathematics::AABB::Empty();
+    for (const auto& brick : bricks)
+        for (const auto& vertex : brick.Vertices)
+            bounds.Expand(vertex.Position + origin);
+    if (bounds.IsEmpty() || bounds.min.x >= bounds.max.x || bounds.min.z >= bounds.max.z)
+        return;
+
+    field.Map.Footprint = {bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z};
+    field.Map.Elevation = {bounds.min.y, std::max((bounds.max.y - bounds.min.y) / 65534.0f, 0.00001f), 0, 0};
+    for (uint32 i = 0; i < kRainMapSize; ++i)
+    {
+        const float fraction = static_cast<float>(i) / kRainMapSize;
+        field.Map.Columns[i] = std::lerp(bounds.min.x, bounds.max.x, fraction);
+        field.Map.Rows[i] = std::lerp(bounds.min.z, bounds.max.z, fraction);
+    }
+    HeightRaster raster{field, {}, CellCenters(field.Map.Columns, bounds.max.x), CellCenters(field.Map.Rows, bounds.max.z)};
+    raster.Top.fill(-std::numeric_limits<float>::infinity());
+    field.Below.fill(-std::numeric_limits<float>::infinity());
+    field.Owners.fill(0);
+    for (const auto& brick : bricks)
+    {
+        const auto& indices = brick.Indices;
+        const auto& vertices = brick.Vertices;
+        for (size_t i = 0; i + 2 < indices.size(); i += 3)
+            if (indices[i] < vertices.size() && indices[i + 1] < vertices.size() && indices[i + 2] < vertices.size())
+                raster.Triangle(1, vertices[indices[i]].Position + origin, vertices[indices[i + 1]].Position + origin,
+                                vertices[indices[i + 2]].Position + origin);
+    }
+    PackHeights(field, raster);
 }
 
 bool RainShelterField::Covers(const Mathematics::Vector3& point, uint64 ignoreEntity) const
@@ -370,6 +414,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         FlatSet<GUID> PendingModels;
         std::vector<RainMesh> Sources, Previous;
         RainShelterField Field;
+        RangeTrees Trees;
     };
     static thread_local Cache cache;
     auto* services = EngineCore::GetInstance().GetRenderServices();
@@ -415,7 +460,22 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
     tableScope.reset();
     if (cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() || cache.MeshRevision != revision || sources != cache.Previous)
     {
-        BuildMap(cache.Field, sources);
+        // Reuse only over a known terrain-only publication. Previous keeps the
+        // old geometry alive until all new pointers have been checked.
+        const auto* patch = FindTerrainRainCover(world);
+        if (!patch || cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() ||
+            patch->BeforeRevision != cache.MeshRevision || patch->AfterRevision != revision)
+            cache.Trees.Clear();
+        else
+        {
+            FlatSet<const Mesh*> current;
+            for (const auto& source : sources)
+                current.Insert(source.Geometry.get());
+            cache.Trees.EraseIf([&](const Mesh* mesh, const auto&) { return !current.Contains(mesh); });
+        }
+        BuildMap(cache.Field, sources, cache.Trees);
+        if (!patch)
+            cache.Trees.Clear();
         cache.Previous.swap(sources);
         cache.World = world.GetWorldId();
         cache.Epoch = world.GetEntityHandleEpoch();

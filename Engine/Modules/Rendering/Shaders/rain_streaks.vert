@@ -7,8 +7,8 @@
 #include "Includes/view_origin.glsl"
 
 layout(location = 0) noperspective out vec2 vCoord;
-layout(location = 1) flat out vec3 vShape;
-layout(location = 2) out vec3 vPositionRel;
+layout(location = 1) flat out vec4 vShape;
+layout(location = 2) flat out vec3 vPositionRel;
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 
 // relative: a position relative to the render origin.
@@ -23,7 +23,7 @@ vec4 Project(vec3 relative)
 void main()
 {
     vCoord = vec2(0.0);
-    vShape = vec3(0.0);
+    vShape = vec4(0.0);
     vPositionRel = vec3(0.0);
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     int columns = max(pc.cellCountX, 1);
@@ -60,8 +60,6 @@ void main()
         float angle = 6.2831853 * GE_RainHash(id + cycle + 12.7);
         vec2 lateral = vec2(cos(angle), sin(angle)) * 0.30;
         tip = landing + vec3(lateral.x, launch - 4.905 * age, lateral.y) * age;
-        if (GE_RainSheltered(tip))
-            return;
         tail = tip;
         visibility = 1.0 - smoothstep(0.55 * lifetime, lifetime, age);
     }
@@ -100,7 +98,7 @@ void main()
     vec2 deltaPx = (tailNdc - tipNdc) * screen * 0.5;
     float streakPixels = length(deltaPx);
     vec2 axis = streakPixels > 0.001 ? deltaPx / streakPixels : vec2(0.0, 1.0);
-    float drawnPixels = min(streakPixels, 96.0);
+    streakPixels = min(streakPixels, 96.0);
     vec2 side = vec2(-axis.y, axis.x);
     float diameter = clamp(pc.dropDiameter, 0.0005, 0.006) *
                      GE_WaterDropScale(pc.waterDropSize, pc.fallingRainSizeOffset) * mix(0.7, 1.3, GE_RainHash(id + cycle));
@@ -111,17 +109,13 @@ void main()
     const vec2 corners[6] = vec2[6](vec2(-1, 0), vec2(1, 0), vec2(1, 1),
                                   vec2(-1, 0), vec2(1, 1), vec2(-1, 1));
     vec2 corner = corners[gl_VertexIndex % 6];
-    float along = mix(-rasterRadius, drawnPixels + rasterRadius, corner.y);
+    float along = mix(-rasterRadius, streakPixels + rasterRadius, corner.y);
     vec2 ndc = tipNdc + (side * corner.x * rasterRadius + axis * along) * 2.0 / screen;
     float distanceToCamera = length(tipRel - ViewParams.ge_cameraPosRel.xyz);
     float fade = smoothstep(0.12, 0.65, distanceToCamera) *
                  (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
     vCoord = vec2(corner.x * rasterRadius, along);
-    vShape = vec3(radius, drawnPixels, clamp(pc.opacity, 0.0, 1.0) * fade * visibility);
-    // Interpolate depth and world position down the streak, including at a clamped tail.
-    float screenFraction = corner.y * drawnPixels / max(streakPixels, 0.001);
-    float segmentFraction = screenFraction * tipClip.w / mix(tailClip.w, tipClip.w, screenFraction);
-    vec4 clip = mix(tipClip, tailClip, segmentFraction);
-    vPositionRel = mix(tipRel, tailRel, segmentFraction);
-    gl_Position = vec4(ndc * clip.w, clip.z, clip.w);
+    vShape = vec4(radius, streakPixels, clamp(pc.opacity, 0.0, 1.0) * fade * visibility, tipClip.w);
+    vPositionRel = tipRel;
+    gl_Position = vec4(ndc * tipClip.w, tipClip.z, tipClip.w);
 }

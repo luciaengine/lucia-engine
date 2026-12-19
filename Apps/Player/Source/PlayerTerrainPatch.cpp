@@ -126,6 +126,14 @@ bool PlayerTerrainPatch::Load(ECS::World& world, const std::filesystem::path& pa
         if (m_Material.IsNull())
             return false;
     }
+    if (doc.contains("rainStack"))
+    {
+        if (!doc["rainStack"].is_string())
+            return false;
+        m_RainStack = GUID(doc["rainStack"].get<std::string>());
+        if (m_RainStack.IsNull())
+            return false;
+    }
     for (const auto& operation : doc["edits"])
     {
         Change change{};
@@ -224,13 +232,14 @@ bool PlayerTerrainPatch::QueueBatch()
     m_Pending = MakeShared<Batch>();
     m_Pending->Surface = std::move(m_Surface);
     m_Pending->End = end;
-    auto build = [batch = m_Pending, edits = std::move(edits), revision = m_Revision]
+    auto build = [batch = m_Pending, edits = std::move(edits), revision = m_Revision,
+                  rain = m_RainStack, origin = m_Origin]
     {
         for (const auto& edit : edits)
             if (!batch->Surface.AppendEdit(edit))
                 return;
         batch->Rebuilt = batch->Surface.RebuildDirtyBricks();
-        batch->Prepared = Engine::HybridTerrainMesh::Prepare(batch->Surface.GetBricks(), revision);
+        batch->Prepared = Engine::HybridTerrainMesh::Prepare(batch->Surface.GetBricks(), revision, rain, origin);
     };
     if (due == 0)
     {

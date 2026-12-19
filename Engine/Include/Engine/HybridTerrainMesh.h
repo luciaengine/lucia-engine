@@ -37,7 +37,8 @@ public:
 
     /// Worker-side geometry for a single publication. No world, physics or device access.
     struct Prepared;
-    static SharedPtr<Prepared> Prepare(std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision);
+    static SharedPtr<Prepared> Prepare(std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision,
+                                       const GUID& rainStack = {}, const Mathematics::Vector3& origin = {});
 
     /// Call on the world-owning thread between schedule runs. Unchanged revisions retain their entities.
     /// A null material uses the built-in default. A registration failure retains the preceding publication.

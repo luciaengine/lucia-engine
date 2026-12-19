@@ -49,6 +49,7 @@ private:
     Engine::HybridTerrainMesh m_Publication;
     Mathematics::Vector3 m_Origin;
     GUID m_Material;
+    GUID m_RainStack;
     std::vector<Change> m_Changes;
     size_t m_Next = 0;
     uint64 m_Frame = 0;
