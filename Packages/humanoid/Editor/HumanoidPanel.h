@@ -3,6 +3,7 @@
 #include "Authoring.h"
 #include "Editor/SceneViewTools.h"
 #include "Editor/PanelColorPicker.h"
+#include "Editor/Registries/EditorPanelRegistry.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "StarterRig.h"
 #include "UI/AssetBoundDockPanel.h"
@@ -18,7 +19,7 @@ namespace GameEngine::Humanoid
 void AddPropertyIcon(Label& label, std::string_view subject);
 
 class HumanoidPanel final : public Editor::AssetBoundDockPanel, public Editor::ISceneViewTools,
-                            public Editor::IPanelColorPicker
+                            public Editor::IPanelColorPicker, public Editor::IPanelUndoRedo
 {
 public:
     static constexpr auto kLayout = "Editor/UI/Humanoid.uxml";
@@ -29,6 +30,7 @@ public:
     UIElement* SceneBottomToolbar() override { return m_Show ? m_Bottom.get() : nullptr; }
     UIElement* SceneViewportOverlay() override { return m_Show ? m_Stage.get() : nullptr; }
     void UpdateSceneTools(float delta) override;
+    void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
     void SetOpenColorPickerWindow(OpenColorPickerWindowFn open) override { m_OpenPicker = std::move(open); }
 
 private:
@@ -54,7 +56,7 @@ private:
     size_t m_Skin = 0, m_JointPage = 0;
     std::string m_JointFilter;
     CharacterPreview m_View;
-    AuthoringHistory m_History;
+    Editor::UndoRedoService* m_Undo = nullptr;
     std::unique_ptr<UIElement> m_Bottom, m_Stage;
     Rendering::TextureHandle m_Texture{};
     std::string m_TextureName;
@@ -65,6 +67,7 @@ private:
     std::optional<glm::vec3> m_Hit;
     StarterSettings m_Settings;
     CharacterDocument m_Document;
+    AuthoringHistory m_History;
     bool m_Starter = true;
     std::string m_Page = "Body";
     std::string m_Name = "Starter";

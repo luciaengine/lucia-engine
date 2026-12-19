@@ -195,6 +195,9 @@
     background-color: var(--ui_color_bg_toolbar);
     padding: 3px;
 }
+.humanoid-scene-bar {
+    justify-content: center;
+}
 .humanoid-image {
     flex-grow: 1;
     flex-basis: 0px;
@@ -233,12 +236,6 @@
 }
 .humanoid-tool-preview {
     background-image: url("editor:Icons/eye.svg");
-}
-.humanoid-tool-undo {
-    background-image: url("editor:Icons/undo.svg");
-}
-.humanoid-tool-redo {
-    background-image: url("humanoid:Editor/Icons/redo.svg");
 }
 .humanoid-tool-turn {
     background-image: url("editor:Icons/GizmoRotate.svg");

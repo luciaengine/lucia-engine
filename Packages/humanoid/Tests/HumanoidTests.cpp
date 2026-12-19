@@ -3,6 +3,7 @@
 #include "StarterRig.h"
 
 #include "Assets/ModelAsset.h"
+#include "UndoRedo/UndoRedoService.h"
 
 #include <gtest/gtest.h>
 
@@ -133,20 +134,33 @@ TEST(Humanoid, AuthoringHistoryAndPreviewFollowEdits)
 {
     auto doc = MakeStarterRig();
     StarterSettings settings;
+    Editor::UndoRedoService undo;
     AuthoringHistory history;
+    int refreshes = 0;
+    history.Attach(doc, settings, [&] { ++refreshes; });
     CharacterPreview preview;
     ASSERT_TRUE(preview.Load(doc));
     const auto rest = preview.Render(doc, settings, "Face");
-    history.Begin(doc, settings);
-    doc.Model["meshes"][0]["weights"][0] = .8f;
-    history.Begin(doc, settings);
-    doc.Model["meshes"][0]["weights"][0] = 1.f;
-    history.Commit(doc, settings);
+    history.Begin(&undo, "Change face");
+    history.Preview([&] { doc.Model["meshes"][0]["weights"][0] = .8f; });
+    history.Begin(&undo, "Change face");
+    history.Preview([&] { doc.Model["meshes"][0]["weights"][0] = 1.f; });
+    history.Commit();
+    ASSERT_EQ(undo.GetUndoCount(), 1u);
     EXPECT_NE(preview.Render(doc, settings, "Face"), rest);
-    ASSERT_TRUE(history.Step(doc, settings, false));
+    undo.Undo();
     EXPECT_EQ(preview.Render(doc, settings, "Face"), rest);
-    ASSERT_TRUE(history.Step(doc, settings, true));
+    undo.Redo();
+    EXPECT_EQ(refreshes, 2);
     EXPECT_EQ(doc.Model["meshes"][0]["weights"][0], 1.f);
+    history.Begin(&undo, "Change duration");
+    settings.Duration = 6.f;
+    history.Commit();
+    undo.Undo();
+    EXPECT_EQ(settings.Duration, 3.f);
+    history.Attach(doc, settings, {});
+    undo.Redo();
+    EXPECT_EQ(settings.Duration, 3.f);
 }
 }
 

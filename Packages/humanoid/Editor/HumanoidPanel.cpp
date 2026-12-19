@@ -95,14 +95,19 @@ void Caption(UIElement& fields, const std::string& text)
 void HumanoidPanel::Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
              float low, float high, std::string_view icon)
 {
-    auto apply = [this, change](float value) {
-        m_History.Begin(m_Document, m_Settings);
-        change(value);
+    auto apply = [this, change, name](float value) {
+        if (m_ViewSettings)
+            change(value);
+        else
+        {
+            m_History.Begin(m_Undo, "Humanoid: " + name);
+            m_History.Preview([&] { change(value); });
+        }
         m_Dirty = true;
     };
     auto commit = [this, apply](float value) {
         apply(value);
-        m_History.Commit(m_Document, m_Settings);
+        m_History.Commit();
     };
     auto row = InspectorDrag::AddFloatSliderRow(&fields, name, current, std::min(low, current),
                                                std::max(high, current), apply, commit, name.c_str());
@@ -338,7 +343,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
         auto& presets = Section(fields, "Pose");
         for (const std::string pose : {"Rest", "Relaxed", "Reach", "Hands up", "Mirror pose"})
             InspectorUI::AddActionButton(&presets, "humanoid-template", pose, [this, pose] {
-                m_History.Begin(m_Document, m_Settings);
+                m_History.Begin(m_Undo, "Humanoid pose: " + pose);
                 auto& nodes = m_Document.Model["nodes"];
                 const auto before = nodes;
                 for (const auto& id : m_Document.Model["skins"][0]["joints"])
@@ -368,7 +373,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
                     }
                 }
                 m_Play = false;
-                m_History.Commit(m_Document, m_Settings);
+                m_History.Commit();
                 Refresh();
             });
     }
@@ -467,9 +472,9 @@ void HumanoidPanel::AddAnimation(UIElement& fields)
         field->SetOnValueChanged([this, i](const std::string& name) {
             if (!name.empty())
             {
-                m_History.Begin(m_Document, m_Settings);
+                m_History.Begin(m_Undo, "Rename Humanoid clip");
                 m_Document.Model["animations"][i]["name"] = name;
-                m_History.Commit(m_Document, m_Settings);
+                m_History.Commit();
             }
         });
     }
@@ -485,16 +490,16 @@ void HumanoidPanel::AddAnimation(UIElement& fields)
         for (const auto& [title, action] : std::initializer_list<std::pair<std::string, Motion>>{
                  {"Idle", Motion::Idle}, {"Nod", Motion::Nod}, {"Wave", Motion::Wave}, {"Walk", Motion::Walk}})
             InspectorUI::AddActionButton(&library, "humanoid-template", title, [this, title, action] {
-                m_History.Begin(m_Document, m_Settings);
+                m_History.Begin(m_Undo, "Select Humanoid motion");
                 m_Settings.Action = action;
                 m_Document.Model["animations"][0]["name"] = title;
                 m_View.Phase = 0;
                 m_Play = m_Show = true;
-                m_History.Commit(m_Document, m_Settings);
+                m_History.Commit();
                 Refresh();
             });
         InspectorUI::AddActionButton(&library, "humanoid-template", "Keep this frame", [this] {
-            m_History.Begin(m_Document, m_Settings);
+            m_History.Begin(m_Undo, "Keep Humanoid pose");
             m_Play = false;
             for (auto& node : m_Document.Model["nodes"])
             {
@@ -508,7 +513,7 @@ void HumanoidPanel::AddAnimation(UIElement& fields)
             m_Settings.Action = Motion::Idle;
             m_Document.Model["animations"][0]["name"] = "Idle";
             m_View.Phase = 0;
-            m_History.Commit(m_Document, m_Settings);
+            m_History.Commit();
             m_Page = "Pose";
             Refresh();
         });
@@ -654,7 +659,7 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
                 auto* owner = panel.Get();
                 if (!owner || !swatch.Get() || !label.Get())
                     return;
-                owner->m_History.Begin(owner->m_Document, owner->m_Settings);
+                owner->m_History.Begin(owner->m_Undo, "Change Humanoid color");
                 auto& material = owner->m_Document.Model["materials"][index]["pbrMetallicRoughness"];
                 const auto rgb = InspectorUI::PickerStateToHdrColor(value, 1.f, 1.f);
                 if (value == argb && !hadColor)
@@ -665,7 +670,7 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
                 label.Get()->SetText(InspectorUI::FormatColorRgb(rgb.r, rgb.g, rgb.b));
                 owner->m_Dirty = true;
                 if (commit)
-                    owner->m_History.Commit(owner->m_Document, owner->m_Settings);
+                    owner->m_History.Commit();
             };
             ColorPickerCallbacks callbacks;
             callbacks.onValueChanging = [apply](uint32 color, float) { apply(color, false); };
@@ -695,7 +700,11 @@ HumanoidPanel::~HumanoidPanel()
 
 void HumanoidPanel::ResetPreview()
 {
-    m_History = {};
+    m_History.Attach(m_Document, m_Settings, [this] {
+        m_Play = m_Dragging = false;
+        m_Hit.reset();
+        Refresh();
+    });
     m_Skin = m_JointPage = 0;
     m_JointFilter.clear();
     m_View = {};
@@ -786,8 +795,6 @@ void HumanoidPanel::BindTools()
                 break;
             }
     };
-    bind("HUndo"_sid, [this] { if (m_History.Step(m_Document, m_Settings, false)) Refresh(); });
-    bind("HRedo"_sid, [this] { if (m_History.Step(m_Document, m_Settings, true)) Refresh(); });
     bind("HSettings"_sid, [this] { m_ViewSettings = !m_ViewSettings; Refresh(); });
     bind("HPreview"_sid, [this] { m_Show = !m_Show; });
     bind("HFrame"_sid, [this] {
@@ -918,7 +925,7 @@ void HumanoidPanel::BindTools()
             }
             if (m_Hit)
             {
-                m_History.Begin(m_Document, m_Settings);
+                m_History.Begin(m_Undo, "Sculpt Humanoid");
                 m_Document.Model["asset"]["extras"]["luciaSculpt"].push_back(
                     {m_Hit->x, m_Hit->y, m_Hit->z, 0, 0, 0, m_Brush, m_Mirror ? 1 : 0});
             }
@@ -979,7 +986,7 @@ void HumanoidPanel::BindTools()
                 if (strokes.empty())
                     extras.erase("luciaSculpt");
             }
-            m_History.Commit(m_Document, m_Settings);
+            m_History.Commit();
         }
         m_Hit.reset();
         m_Dragging = false;

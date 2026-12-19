@@ -7,8 +7,6 @@
   </UIElement>
   <UIElement class="humanoid-bar">
     <Button class="small secondary humanoid-scene-tool humanoid-tool-preview" id="HPreview" tooltip="Toggle character preview" text="Preview" />
-    <Button class="small secondary humanoid-scene-tool humanoid-tool-undo" id="HUndo" tooltip="Undo character edit" text="Undo" />
-    <Button class="small secondary humanoid-scene-tool humanoid-tool-redo" id="HRedo" tooltip="Redo character edit" text="Redo" />
     <Button class="small secondary humanoid-scene-tool humanoid-tool-turn" id="HTurn" tooltip="Rotate the character continuously" text="Turntable" />
     <Button class="small secondary humanoid-scene-tool humanoid-tool-settings" id="HSettings" tooltip="View settings" text="View settings" />
   </UIElement>
@@ -16,7 +14,7 @@
   <Label id="CharacterStatus" class="humanoid-info" text="Save to Assets, then drag the model into a scene." />
   <UIElement class="humanoid-detached">
     <UIElement id="HumanoidStage" class="humanoid-stage">
-      <UIElement class="humanoid-bar">
+      <UIElement class="humanoid-bar humanoid-scene-bar">
         <Button class="small secondary humanoid-scene-tool humanoid-tool-frame" id="HFrame" tooltip="Cycle Auto, Head, Hands, Feet and Body" text="Auto" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-front humanoid-icon-only" id="HFront" tooltip="Front" />
         <Button class="small secondary humanoid-scene-tool humanoid-tool-side humanoid-icon-only" id="HSide" tooltip="Side" />
@@ -54,7 +52,7 @@
         </UIElement>
       </UIElement>
     </UIElement>
-    <UIElement id="HumanoidBottom" class="humanoid-bar">
+    <UIElement id="HumanoidBottom" class="humanoid-bar humanoid-scene-bar">
       <Button class="small secondary" id="HZoom" tooltip="Reset zoom and pan" text="100%" />
       <Button class="small secondary humanoid-scene-tool humanoid-tool-find" id="HFind" tooltip="Pick a character part to open its controls" text="Find controls" />
       <UIElement class="humanoid-modes">

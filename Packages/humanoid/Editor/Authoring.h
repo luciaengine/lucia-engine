@@ -6,56 +6,87 @@
 #include "PreviewRig.h"
 #include "Image/PixelImage.h"
 #include "Assets/ModelAsset.h"
+#include "UndoRedo/UndoRedoService.h"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
-#include <deque>
+#include <functional>
+#include <memory>
 #include <optional>
 
 namespace GameEngine::Humanoid
 {
+// A revision owns the editable GLB metadata, never its mesh and texture buffers.
+// Replacing the document expires the target even when the same panel stays open.
 class AuthoringHistory
 {
-    struct State
+    using History = Editor::UndoRedoService;
+    using Snapshot = History::SnapshotTarget::Snapshot;
+    struct Target
     {
-        nlohmann::json Model;
-        StarterSettings Settings;
+        CharacterDocument& Document;
+        StarterSettings& Settings;
+        std::function<void()> Refresh;
     };
-    std::deque<State> m_Undo, m_Redo;
-    std::optional<State> m_Before;
+    using Handle = std::weak_ptr<Target>;
 
-public:
-    void Begin(const CharacterDocument& doc, const StarterSettings& settings)
+    static bool Capture(const Handle& handle, Snapshot& bytes)
     {
-        if (!m_Before)
-            m_Before.emplace(State{doc.Model, settings});
-    }
-
-    void Commit(const CharacterDocument& doc, const StarterSettings& settings)
-    {
-        if (m_Before && (m_Before->Model != doc.Model || m_Before->Settings != settings))
-        {
-            if (m_Undo.size() == 40)
-                m_Undo.pop_front();
-            m_Undo.push_back(std::move(*m_Before));
-            m_Redo.clear();
-        }
-        m_Before.reset();
-    }
-
-    bool Step(CharacterDocument& doc, StarterSettings& settings, bool redo)
-    {
-        Commit(doc, settings);
-        auto& from = redo ? m_Redo : m_Undo;
-        if (from.empty())
+        auto target = handle.lock();
+        if (!target)
             return false;
-        (redo ? m_Undo : m_Redo).push_back({std::move(doc.Model), settings});
-        doc.Model = std::move(from.back().Model);
-        settings = from.back().Settings;
-        from.pop_back();
+        const auto& s = target->Settings;
+        bytes = nlohmann::json::to_cbor({target->Document.Model, s.Duration, s.Lift, s.Sway,
+                                         s.Damping, s.Skirt, s.Action});
         return true;
     }
+
+    static bool Restore(const Handle& handle, const Snapshot& bytes)
+    {
+        auto target = handle.lock();
+        if (!target)
+            return false;
+        auto state = nlohmann::json::from_cbor(bytes);
+        target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
+                            state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>()};
+        target->Document.Model = std::move(state[0]);
+        return true;
+    }
+
+    static void Notify(const Handle& handle, Editor::EditChangeKind kind)
+    {
+        if (auto target = handle.lock(); target && target->Refresh && kind == Editor::EditChangeKind::UndoRedo)
+            target->Refresh();
+    }
+
+    History::InteractiveEdit m_Edit;
+    std::shared_ptr<Target> m_Target;
+
+public:
+    void Attach(CharacterDocument& doc, StarterSettings& settings, std::function<void()> refresh)
+    {
+        m_Target.reset();
+        m_Edit.Cancel();
+        m_Target = std::make_shared<Target>(Target{doc, settings, std::move(refresh)});
+    }
+
+    void Begin(History* undo, const std::string& name)
+    {
+        if (undo && !m_Edit)
+            m_Edit = undo->BeginInteractiveEdit(name, History::SnapshotTarget(Handle(m_Target), Capture, Restore, Notify));
+    }
+
+    template <typename Apply>
+    void Preview(Apply apply)
+    {
+        if (m_Edit)
+            m_Edit.Preview(apply);
+        else
+            apply();
+    }
+
+    void Commit() { m_Edit.Commit(); }
 };
 
 class CharacterPreview

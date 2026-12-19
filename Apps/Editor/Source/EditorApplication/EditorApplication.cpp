@@ -5799,6 +5799,8 @@ void EditorApplication::ConsumePackagePanelDescriptor(const Editor::EditorPanelD
                            descriptor.PanelId);
         return;
     }
+    if (auto* consumer = dynamic_cast<Editor::IPanelUndoRedo*>(panel.get()))
+        consumer->SetUndoRedoService(m_UndoRedo.get());
     if (auto* consumer = dynamic_cast<Editor::IPanelColorPicker*>(panel.get()); consumer && m_ColorPicker)
         consumer->SetOpenColorPickerWindow(m_ColorPicker->AsOpenCallback());
     if (auto* dockPanel = dynamic_cast<DockPanel*>(panel.get()))

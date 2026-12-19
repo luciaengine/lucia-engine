@@ -19,6 +19,15 @@ class UIElement;
 namespace GameEngine::Editor
 {
 class EditorModuleRegistries;
+class UndoRedoService;
+
+/// Implement on a package panel to record edits in the editor's shared history.
+class IPanelUndoRedo
+{
+public:
+    virtual ~IPanelUndoRedo() = default;
+    virtual void SetUndoRedoService(UndoRedoService* undo) = 0;
+};
 
 // What a package module registers to add a dockable panel to the editor —
 // the module-facing mirror of the layout.uxml <DockablePanel> inventory row,

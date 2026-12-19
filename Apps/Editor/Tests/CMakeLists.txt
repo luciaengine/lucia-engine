@@ -561,7 +561,7 @@ add_executable(HumanoidTests
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Tests/HumanoidTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/CharacterDocument.cpp
     ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/StarterRig.cpp)
-target_include_directories(HumanoidTests PRIVATE ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor)
+target_include_directories(HumanoidTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Include ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor)
 target_link_libraries(HumanoidTests PRIVATE Engine PlatformTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
 target_compile_features(HumanoidTests PRIVATE cxx_std_20)
 ge_set_output_tests(HumanoidTests)
