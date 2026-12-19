@@ -655,10 +655,10 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             Refresh();
         });
         eye->AddClass("humanoid-scene-tool");
-        eye->AddClass("humanoid-tool-preview");
+        eye->AddClass(fabric.Visible[i] ? "humanoid-tool-preview" : "humanoid-tool-hidden");
         eye->SetTooltip(fabric.Visible[i] ? "Hide in preview" : "Show in preview");
         if (fabric.Visible[i])
-            eye->AddClass("humanoid-on");
+            eye->AddClass("humanoid-visible");
     }
     auto& inspection = Section(fields, "Fabric properties");
     auto& tabs = ToolRow(inspection);

@@ -372,3 +372,18 @@
 .humanoid-pose-9 { background-image: url("humanoid:Editor/Icons/pose-9.svg"); }
 .humanoid-pose-10 { background-image: url("humanoid:Editor/Icons/pose-10.svg"); }
 .humanoid-pose-11 { background-image: url("humanoid:Editor/Icons/pose-11.svg"); }
+
+.button.humanoid-visibility,
+.button.humanoid-visibility:hover,
+.button.humanoid-visibility:active,
+.button.humanoid-visibility:focus {
+    padding: 0;
+    border-width: 0;
+    border-color: transparent;
+    background-color: transparent;
+    background-position: center;
+}
+.button.humanoid-visibility.humanoid-visible {
+    background-image-tint: var(--ui_color_accent);
+}
+.humanoid-tool-hidden { background-image: url("editor:Icons/eye-off.svg"); }
