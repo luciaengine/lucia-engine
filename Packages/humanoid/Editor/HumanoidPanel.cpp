@@ -132,7 +132,7 @@ void HumanoidPanel::OnLayoutBound()
     BindTools();
     for (const auto* page : kPages)
     {
-        if (auto* button = FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get())
+        if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
             button->SetOnClick([this, page](UIEvent&) {
                 m_ViewSettings = false;
                 m_View.Frame.clear();
@@ -225,7 +225,7 @@ void HumanoidPanel::Save(bool create)
         return Status("Could not save the character. Check disk space and folder permissions.");
     m_Name = PathToUtf8(path.stem());
     if (auto* label = FindById<Label>("CharacterName"_sid).Get())
-        label->SetText(m_Name);
+        label->SetText(m_Name + "  ·  " + (m_ViewSettings ? "View settings" : m_Page));
     if (!engine.GetAssetManager().GetRegistry().RegisterAsset(path))
         return Status("Saved the file. Check the asset database for import errors.");
     Status("Saved " + PathToUtf8(path.filename()) + ". Drag it from Assets into a scene.");
@@ -236,14 +236,14 @@ void HumanoidPanel::Refresh()
     m_Dirty = true;
     UpdateButtons();
     if (auto* label = FindById<Label>("CharacterName"_sid).Get())
-        label->SetText(m_Name);
+        label->SetText(m_Name + "  ·  " + (m_ViewSettings ? "View settings" : m_Page));
     auto* fields = FindById<UIElement>("CharacterFields"_sid).Get();
     if (!fields)
         return;
     fields->RemoveAllChildren();
     for (const auto* page : kPages)
     {
-        if (auto* button = FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get())
+        if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
         {
             if (m_Page == page)
                 button->AddClass("humanoid-page-current");
@@ -540,6 +540,8 @@ void HumanoidPanel::AddMorphs(UIElement& fields)
             const float value = mesh.contains("weights") && mesh["weights"].is_array() &&
                 i < mesh["weights"].size() && mesh["weights"][i].is_number() ? mesh["weights"][i].get<float>() : 0.f;
             std::string label = part + " / " + target;
+            if (m_Starter && (part == m_Page || part == "Mouth" || part == "Nose"))
+                label = target == "Smile" || part == m_Page ? target : part + " " + target;
             std::unique_ptr<Label> measurement;
             std::function<void(float)> update;
             if (m_Starter && (part.starts_with("Right ") || part.starts_with("Left ")))
@@ -674,6 +676,10 @@ namespace GameEngine::Humanoid
 {
 HumanoidPanel::~HumanoidPanel()
 {
+    if (m_Stage)
+        UI::DispatchDestructionDetach(m_Stage.get());
+    if (m_Bottom)
+        UI::DispatchDestructionDetach(m_Bottom.get());
     if (auto* ui = GetOwnerManager(); ui && !m_TextureName.empty())
         ui->RemoveExternalTexture(m_TextureName);
     if (auto* services = EngineCore::GetInstance().GetRenderServices(); services && m_Texture.IsValid())
@@ -741,7 +747,11 @@ void HumanoidPanel::BindTools()
     }
     auto take = [this](StringId id, std::unique_ptr<UIElement>& target) {
         if (auto* source = FindById(id))
+        {
+            if (target)
+                UI::DispatchDestructionDetach(target.get());
             target = source->GetParent()->TakeChild(source);
+        }
     };
     take("HumanoidBottom"_sid, m_Bottom);
     take("HumanoidStage"_sid, m_Stage);
