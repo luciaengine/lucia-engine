@@ -8,10 +8,31 @@ Enable **Humanoid** in Package Manager and open **Humanoid** from the toolbar. A
 ## Create a character
 
 1. Choose **New starter** for a stylized character with a skeleton, a breathing animation and separate clothing, hair and face meshes. **Open GLB** loads your own binary glTF 2.0 model instead. Embed its buffers and textures when exporting.
-2. Adjust the available shape keys. Each slider uses the targets from one mesh. A model without morph targets has material controls only.
+2. Adjust the available shape keys. Each slider uses the targets from one mesh. A model without morph targets skips the shape sliders.
 3. Adjust the roughness and linear red, green and blue factors for a material. The color factors multiply the base texture. All parts that share the material change together.
-4. Choose **Save as** and enter a new name ending in `.glb` inside the project's **Assets** folder. Drag the model from Assets into a scene to inspect it. Save the configured hierarchy as a prefab to reuse it.
+4. Choose **Add to Assets** for an automatically numbered GLB, or **Save as** for a specific filename inside the project's **Assets** folder. Drag the model from Assets into a scene to inspect it. Save the configured hierarchy as a prefab to reuse it.
 5. Reopen the saved GLB to continue editing. Save before starting another character. An animation that keys a weight can override its default during playback.
+
+## Authoring panels
+
+Choose a panel in the sidebar. Drag a slider or its label, or enter a number. The panel edits the asset in memory. Save and place it to see the result in the scene.
+
+| Panel | Controls |
+| --- | --- |
+| Presets | Start over with Starter, Alpine or Sunset. Sunset includes a pleated skirt. |
+| Body | Adjust torso shapes and body materials. |
+| Face | Change the face, mouth and nose using available morphs. |
+| Eyes | Blink each eye and tint the eye material. |
+| Hair | Adjust the crown, fringe and back hair and change the hair color. |
+| Hands | Adjust hand width, thumb spread and individual finger fan. Starter fingers display the straight wrist-to-tip distance in millimeters in the bind pose. |
+| Feet | Adjust each foot’s length. |
+| Style | Set roughness and color for all materials. |
+| Clothing | Adjust sleeves and fabric colors. Sunset also exposes skirt length and flare. |
+| Pose | Rotate joints on the first skin in degrees. Joints stored as matrices are skipped. Animation tracks can override these rotations. |
+| Dynamics | Set breathing lift in centimeters, hair sway in degrees and damping for the starter’s baked motion. |
+| Animation | Rename embedded clips and change the starter clip duration in seconds. Use Animator Preview on a placed character for playback. |
+
+Imported models expose their own targets. The panel groups them by target and mesh names. Unrecognized targets appear under Body. Starter motion settings are editable on reopen when the generated binary data is intact.
 
 ## Edit a placed character
 

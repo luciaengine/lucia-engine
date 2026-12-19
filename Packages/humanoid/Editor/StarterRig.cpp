@@ -1,7 +1,9 @@
 #include "StarterRig.h"
 #include "CharacterDocument.h"
 
+#include "Mathematics/Angle.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector4.h"
 #include "Types/Color.h"
 #include "Types/Types.h"
@@ -144,6 +146,58 @@ public:
         AddMesh("Fringe", material, positions, normals, joints, weights, indices, "Length", deltas);
     }
 
+    void SetFingerMeasurement(float reach, float offset)
+    {
+        m_Model["meshes"].back()["extras"]["wristToTip"] = {reach, offset};
+    }
+
+    void Skirt(int joint, int material)
+    {
+        constexpr int kPleats = 24;
+        constexpr int kSides = kPleats * 6;
+        constexpr int kRings = 8;
+        std::vector<Vector3> positions, normals, length, flare;
+        std::vector<uint16> indices;
+        std::vector<uint8> joints;
+        std::vector<Vector4> weights;
+        for (int ring = 0; ring <= kRings; ++ring)
+        {
+            const float t = static_cast<float>(ring) / kRings;
+            for (int side = 0; side < kSides; ++side)
+            {
+                const float angle = 2.f * std::numbers::pi_v<float> * side / kSides;
+                const float fold = .012f * t * std::sin(kPleats * angle);
+                const float width = .22f + .084f * t + fold;
+                const float depth = .153f + .09f * t + fold;
+                const float x = std::cos(angle), z = std::sin(angle);
+                const float slope = .012f * t * kPleats * std::cos(kPleats * angle);
+                const Vector3 along{slope * x - width * z, 0, slope * z + depth * x};
+                const Vector3 down{(.084f + .012f * std::sin(kPleats * angle)) * x, -.28f,
+                                   (.09f + .012f * std::sin(kPleats * angle)) * z};
+                positions.emplace_back(width * x, .895f - .28f * t, depth * z);
+                normals.push_back(Vector3::Cross(along, down).NormalizeOrZero());
+                length.emplace_back(0, -.18f * t, 0);
+                flare.emplace_back(.1f * x * t, 0, .1f * z * t);
+                joints.insert(joints.end(), {static_cast<uint8>(joint), 0, 0, 0});
+                weights.emplace_back(1, 0, 0, 0);
+                if (ring == kRings)
+                    continue;
+                const uint16 a = ring * kSides + side;
+                const uint16 b = ring * kSides + (side + 1) % kSides;
+                const uint16 c = a + kSides;
+                const uint16 d = b + kSides;
+                indices.insert(indices.end(), {a, b, c, b, d, c});
+            }
+        }
+        AddMesh("Skirt", material, positions, normals, joints, weights, indices, "Length", length);
+        const int delta = Buffer(flare, "VEC3", kFloat);
+        Bounds(delta, flare);
+        auto& mesh = m_Model["meshes"].back();
+        mesh["primitives"][0]["targets"].push_back({{"POSITION", delta}});
+        mesh["extras"]["targetNames"].push_back("Flare");
+        mesh["weights"].push_back(0.f);
+    }
+
 private:
     void AddMesh(const std::string& name, int material, const std::vector<Vector3>& positions,
                  const std::vector<Vector3>& normals, const std::vector<uint8>& joints,
@@ -173,18 +227,37 @@ private:
     }
 
 public:
-    CharacterDocument Finish(int spine)
+    CharacterDocument Finish(int spine, int hair, const StarterSettings& motion)
     {
+        m_Model["asset"]["extras"]["humanoid"] = {
+            {"duration", motion.Duration}, {"lift", motion.Lift}, {"sway", motion.Sway},
+            {"damping", motion.Damping}, {"skirt", motion.Skirt}};
         m_Model["skins"][0]["inverseBindMatrices"] = Buffer(m_Bind, "MAT4", kFloat);
-        const int time = Buffer(std::vector<float>{0, 1.5f, 3}, "SCALAR", kFloat);
-        m_Model["accessors"][time]["min"] = {0};
-        m_Model["accessors"][time]["max"] = {3};
+        constexpr int kFrames = 60;
         const Vector3 rest = m_Centers[spine] - m_Centers[0];
-        const int pose = Buffer(std::vector<Vector3>{rest, rest + Vector3{0, .009f, 0}, rest}, "VEC3", kFloat);
+        std::vector<float> times;
+        std::vector<Vector3> offsets;
+        std::vector<Vector4> rotations;
+        for (int i = 0; i <= kFrames; ++i)
+        {
+            const float t = static_cast<float>(i) / kFrames;
+            const float phase = t * 2.f * std::numbers::pi_v<float>;
+            times.push_back(t * motion.Duration);
+            offsets.push_back(rest + Vector3{0, motion.Lift * .5f * (1.f - std::cos(phase)), 0});
+            const float swing = std::sin(phase * 2.f) * std::exp(-motion.Damping * t * 4.f);
+            const auto rotation = Quaternion::FromAxisAngle({1, 0, 0}, ToRadians(motion.Sway * swing));
+            const auto& q = rotation.GetGLM();
+            rotations.emplace_back(q.x, q.y, q.z, q.w);
+        }
+        const int time = Buffer(times, "SCALAR", kFloat);
+        m_Model["accessors"][time]["min"] = {0};
+        m_Model["accessors"][time]["max"] = {motion.Duration};
         auto& idle = m_Model["animations"][0];
         idle["name"] = "Idle";
-        idle["samplers"].push_back({{"input", time}, {"output", pose}});
+        idle["samplers"].push_back({{"input", time}, {"output", Buffer(offsets, "VEC3", kFloat)}});
+        idle["samplers"].push_back({{"input", time}, {"output", Buffer(rotations, "VEC4", kFloat)}});
         idle["channels"].push_back({{"sampler", 0}, {"target", {{"node", spine}, {"path", "translation"}}}});
+        idle["channels"].push_back({{"sampler", 1}, {"target", {{"node", hair}, {"path", "rotation"}}}});
         const auto length = static_cast<uint32>(m_Data.size());
         m_Model["buffers"][0]["byteLength"] = length;
         std::string binary(reinterpret_cast<const char*>(&length), sizeof(length));
@@ -227,7 +300,7 @@ private:
 };
 }
 
-CharacterDocument MakeStarterRig()
+CharacterDocument MakeStarterRig(const StarterSettings& motion)
 {
     RigBuilder rig;
     const int hips = rig.Joint("Hips", -1, {0, .84f, 0});
@@ -235,6 +308,7 @@ CharacterDocument MakeStarterRig()
     const int chest = rig.Joint("Chest", spine, {0, 1.18f, 0});
     const int neck = rig.Joint("Neck", chest, {0, 1.36f, 0});
     const int head = rig.Joint("Head", neck, {0, 1.43f, 0});
+    const int hair = rig.Joint("Hair", head, {0, 1.68f, -.07f});
     struct Limb
     {
         int Arm;
@@ -259,7 +333,7 @@ CharacterDocument MakeStarterRig()
         limb.Foot = rig.Joint(prefix + "Foot", limb.Knee, {side * .11f, .12f, 0});
     }
 
-    enum Material { Skin, Hair, Jacket, Denim, Leather, Eyes, Trim };
+    enum Material { Skin, Hair, Jacket, Denim, Leather, Eyes, Trim, SkirtFabric };
     rig.Material("Skin", {.66f, .32f, .18f}, .6f);
     rig.Material("Hair", {.065f, .022f, .018f}, .48f);
     rig.Material("Jacket", {.025f, .35f, .32f}, .75f);
@@ -272,10 +346,10 @@ CharacterDocument MakeStarterRig()
     rig.Part("Nose", head, Skin, {0, 1.54f, .153f}, {.024f, .019f, .018f}, "Length", {0, 0, .016f});
     rig.Part("Mouth", head, Hair, {0, 1.49f, .144f}, {.037f, .006f, .005f}, "Width", {.016f, 0, 0});
     rig.Part("Crown", head, Hair, {0, 1.67f, -.024f}, {.183f, .127f, .173f}, "Volume", {.016f, .05f, .015f});
-    rig.Part("Back hair", head, Hair, {0, 1.56f, -.108f}, {.173f, .161f, .094f},
+    rig.Part("Back hair", hair, Hair, {0, 1.56f, -.108f}, {.173f, .161f, .094f},
              "Length", {0, .13f, 0}, {0, -.13f, 0});
     rig.Fringe(head, Hair);
-    rig.Part("Scarf", neck, Trim, {0, 1.375f, 0}, {.153f, .073f, .138f});
+    rig.Part("Scarf", neck, Trim, {0, 1.375f, 0}, {.153f, .073f, .138f}, "Fold", {.03f, .016f, .02f});
     rig.Part("Jacket", chest, Jacket, {0, 1.14f, 0}, {.24f, .28f, .15f}, "Chest", {.046f, 0, .04f});
     rig.Part("Waist", spine, Jacket, {0, .98f, 0}, {.205f, .181f, .146f}, "Fit", {.04f, 0, .02f});
     rig.Part("Belt", hips, Leather, {0, .9f, 0}, {.219f, .065f, .155f});
@@ -291,12 +365,58 @@ CharacterDocument MakeStarterRig()
         rig.Part(prefix + "sleeve", limb.Arm, Jacket, {side * .346f, 1.268f, 0}, {.189f, .099f, .099f},
                  "Puff", {0, .04f, .04f});
         rig.Part(prefix + "forearm", limb.Elbow, Jacket, {side * .589f, 1.27f, 0}, {.152f, .078f, .078f});
-        rig.Part(prefix + "hand", limb.Hand, Skin, {side * .76f, 1.27f, 0}, {.091f, .056f, .068f});
+        rig.Part(prefix + "hand", limb.Hand, Skin, {side * .76f, 1.27f, 0}, {.066f, .034f, .058f},
+                 "Width", {0, .009f, .012f});
+        for (int finger = 0; finger < 4; ++finger)
+        {
+            const float offset = (finger - 1.5f) * .026f;
+            const float length = .049f - .006f * std::abs(finger - 1.f);
+            const float reach = .789f + length * 1.65f - .72f;
+            rig.Part(prefix + "finger " + std::to_string(finger + 1), limb.Hand, Skin,
+                     {side * (.789f + length * .65f), 1.27f, offset}, {length, .013f, .012f},
+                     "Fan", {}, {0, 0, offset * .42f});
+            rig.SetFingerMeasurement(reach, offset);
+        }
+        rig.Part(prefix + "thumb", limb.Hand, Skin, {side * .765f, 1.25f, .052f},
+                 {.037f, .019f, .02f}, "Spread", {}, {0, -.01f, .012f});
         rig.Part(prefix + "thigh", limb.Thigh, Denim, {side * .11f, .645f, 0}, {.106f, .255f, .112f});
         rig.Part(prefix + "shin", limb.Knee, Denim, {side * .11f, .345f, 0}, {.087f, .203f, .09f});
         rig.Part(prefix + "boot", limb.Knee, Leather, {side * .11f, .184f, 0}, {.096f, .134f, .098f});
-        rig.Part(prefix + "foot", limb.Foot, Leather, {side * .11f, .077f, .047f}, {.101f, .077f, .154f});
+        rig.Part(prefix + "foot", limb.Foot, Leather, {side * .11f, .077f, .047f}, {.101f, .077f, .154f},
+                 "Length", {0, 0, .04f}, {0, 0, .04f});
     }
-    return rig.Finish(spine);
+    if (motion.Skirt)
+    {
+        rig.Material("Skirt", {.18f, .34f, .19f}, .82f);
+        rig.Skirt(hips, SkirtFabric);
+    }
+    return rig.Finish(spine, hair, motion);
+}
+
+bool ReadStarterSettings(const CharacterDocument& document, StarterSettings& motion)
+{
+    const auto& model = document.Model;
+    if (!model.contains("asset") || !model["asset"].contains("extras") ||
+        !model["asset"]["extras"].contains("humanoid"))
+        return false;
+    const auto& saved = model["asset"]["extras"]["humanoid"];
+    if (!saved.contains("skirt") || !saved["skirt"].is_boolean())
+        return false;
+    for (const char* key : {"duration", "lift", "sway", "damping"})
+        if (!saved.contains(key) || !saved[key].is_number())
+            return false;
+    const StarterSettings settings{saved["duration"].get<float>(), saved["lift"].get<float>(),
+                                 saved["sway"].get<float>(), saved["damping"].get<float>(),
+                                 saved["skirt"].get<bool>()};
+    if (settings.Duration < .5f || settings.Duration > 10.f || settings.Lift < 0.f || settings.Lift > .03f ||
+        settings.Sway < 0.f || settings.Sway > 25.f || settings.Damping < 0.f || settings.Damping > 1.f)
+        return false;
+    const auto rebuilt = MakeStarterRig(settings);
+    if (!model.contains("accessors") || !model.contains("bufferViews") ||
+        model["accessors"] != rebuilt.Model["accessors"] || model["bufferViews"] != rebuilt.Model["bufferViews"] ||
+        document.Binary != rebuilt.Binary)
+        return false;
+    motion = settings;
+    return true;
 }
 }

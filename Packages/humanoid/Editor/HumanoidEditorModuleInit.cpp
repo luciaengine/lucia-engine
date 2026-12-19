@@ -76,7 +76,8 @@ struct MorphEdit
     }
 };
 
-void AddMorph(const InspectorContext& context, uint32 index, const std::string& name, float current, float initial)
+void AddMorph(const InspectorContext& context, uint32 index, const std::string& name, float current, float initial,
+              std::string_view subject)
 {
     const MorphEdit target{context.World, context.Entity, context.ChangeNotifications, index};
     auto edit = std::make_shared<History::InteractiveEdit>();
@@ -102,6 +103,7 @@ void AddMorph(const InspectorContext& context, uint32 index, const std::string& 
     };
     auto row = InspectorDrag::AddFloatSliderRow(context.Parent, name, current, std::min({0.f, current, initial}),
         std::max({1.f, current, initial}), [apply](float v) { apply(v, false); }, [apply](float v) { apply(v, true); });
+    AddPropertyIcon(*row.Label, subject);
     InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, initial);
 }
 
@@ -129,7 +131,7 @@ void InspectMorphs(const InspectorContext& context)
         if (name.empty())
             name = "Target " + std::to_string(i + 1);
         const float initial = mesh && i < mesh->MorphTargetDefaultWeights.size() ? mesh->MorphTargetDefaultWeights[i] : 0.f;
-        AddMorph(context, i, name, weights->weights[i], initial);
+        AddMorph(context, i, name, weights->weights[i], initial, mesh ? mesh->Name : name);
     }
 }
 
@@ -154,7 +156,9 @@ struct Registrar
 {
     Registrar()
     {
+        Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet({"humanoid", "Editor/UI/HumanoidIcons.css"});
         Editor::EditorPanelDescriptor panel;
+        panel.TabIconClass = "humanoid-tab-icon";
         panel.PanelId = "Humanoid";
         panel.Title = "Humanoid";
         panel.AssetSourceAlias = "humanoid";

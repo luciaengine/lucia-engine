@@ -52,6 +52,29 @@ TEST(Humanoid, FringeLengthKeepsRootsFixedAndMovesTips)
     FAIL() << "Starter has no fringe mesh";
 }
 
+TEST(Humanoid, GarmentAndMotionSettingsRoundTrip)
+{
+    StarterSettings motion;
+    motion.Duration = 4.f;
+    motion.Sway = 12.f;
+    motion.Skirt = true;
+    const auto source = MakeStarterRig(motion);
+    CharacterDocument reopened;
+    std::string error;
+    ASSERT_TRUE(reopened.Open(source.Encode(), error)) << error;
+    StarterSettings restored;
+    ASSERT_TRUE(ReadStarterSettings(reopened, restored));
+    EXPECT_EQ(restored.Duration, motion.Duration);
+    EXPECT_EQ(restored.Sway, motion.Sway);
+    EXPECT_TRUE(restored.Skirt);
+    const auto& skirt = reopened.Model["meshes"].back();
+    EXPECT_EQ(skirt["name"], "Skirt");
+    EXPECT_EQ(skirt["primitives"][0]["targets"].size(), 2u);
+    EXPECT_EQ(reopened.Model["animations"][0]["channels"].size(), 2u);
+    reopened.Binary.back() ^= 1;
+    EXPECT_FALSE(ReadStarterSettings(reopened, restored));
+}
+
 TEST(Humanoid, RefusesIncompleteOrExternalAssetsAndKeepsCurrentCharacter)
 {
     auto document = MakeStarterRig();

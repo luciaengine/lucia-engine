@@ -1,0 +1,190 @@
+.humanoid-tab-icon {
+    background-image: url("humanoid:Editor/Icons/body.svg");
+    background-size: 16px 16px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--ui_color_icon);
+}
+.humanoid-property {
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+}
+.humanoid-glyph {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    background-image: url("humanoid:Editor/Icons/shape.svg");
+    background-size: 15px 15px;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-image-tint: var(--ui_color_icon);
+}
+.humanoid-symbol-presets {
+    background-image: url("humanoid:Editor/Icons/presets.svg");
+}
+.humanoid-symbol-body {
+    background-image: url("humanoid:Editor/Icons/body.svg");
+}
+.humanoid-symbol-face {
+    background-image: url("humanoid:Editor/Icons/face.svg");
+}
+.humanoid-symbol-eyes {
+    background-image: url("humanoid:Editor/Icons/eyes.svg");
+}
+.humanoid-symbol-hair {
+    background-image: url("humanoid:Editor/Icons/hair.svg");
+}
+.humanoid-symbol-hands {
+    background-image: url("humanoid:Editor/Icons/hands.svg");
+}
+.humanoid-symbol-feet {
+    background-image: url("humanoid:Editor/Icons/feet.svg");
+}
+.humanoid-symbol-style {
+    background-image: url("humanoid:Editor/Icons/style.svg");
+}
+.humanoid-symbol-clothing {
+    background-image: url("humanoid:Editor/Icons/clothing.svg");
+}
+.humanoid-symbol-pose {
+    background-image: url("humanoid:Editor/Icons/pose.svg");
+}
+.humanoid-symbol-dynamics {
+    background-image: url("humanoid:Editor/Icons/dynamics.svg");
+}
+.humanoid-symbol-animation {
+    background-image: url("humanoid:Editor/Icons/animation.svg");
+}
+.humanoid-symbol-nose {
+    background-image: url("humanoid:Editor/Icons/nose.svg");
+}
+.humanoid-symbol-mouth {
+    background-image: url("humanoid:Editor/Icons/mouth.svg");
+}
+.humanoid-symbol-crown {
+    background-image: url("humanoid:Editor/Icons/crown.svg");
+}
+.humanoid-symbol-waist {
+    background-image: url("humanoid:Editor/Icons/waist.svg");
+}
+.humanoid-symbol-pants {
+    background-image: url("humanoid:Editor/Icons/pants.svg");
+}
+.humanoid-symbol-roughness {
+    background-image: url("humanoid:Editor/Icons/roughness.svg");
+}
+.humanoid-symbol-drop {
+    background-image: url("humanoid:Editor/Icons/drop.svg");
+}
+.humanoid-symbol-shape {
+    background-image: url("humanoid:Editor/Icons/shape.svg");
+}
+.humanoid-symbol-fringe {
+    background-image: url("humanoid:Editor/Icons/fringe.svg");
+}
+.humanoid-symbol-scarf {
+    background-image: url("humanoid:Editor/Icons/scarf.svg");
+}
+.humanoid-symbol-width {
+    background-image: url("humanoid:Editor/Icons/width.svg");
+}
+.humanoid-symbol-skin {
+    background-image: url("humanoid:Editor/Icons/face.svg");
+}
+.humanoid-symbol-boots {
+    background-image: url("humanoid:Editor/Icons/feet.svg");
+}
+.humanoid-symbol-jacket {
+    background-image: url("humanoid:Editor/Icons/clothing.svg");
+}
+.humanoid-symbol-back-hair {
+    background-image: url("humanoid:Editor/Icons/hair.svg");
+}
+.humanoid-symbol-denim {
+    background-image: url("humanoid:Editor/Icons/pants.svg");
+}
+.humanoid-symbol-belt {
+    background-image: url("humanoid:Editor/Icons/waist.svg");
+}
+.humanoid-symbol-hips {
+    background-image: url("humanoid:Editor/Icons/waist.svg");
+}
+.humanoid-symbol-clips {
+    background-image: url("humanoid:Editor/Icons/animation.svg");
+}
+.humanoid-symbol-breathing {
+    background-image: url("humanoid:Editor/Icons/dynamics.svg");
+}
+.humanoid-symbol-rotation {
+    background-image: url("humanoid:Editor/Icons/pose.svg");
+}
+.humanoid-symbol-duration {
+    background-image: url("humanoid:Editor/Icons/animation.svg");
+}
+.humanoid-symbol-left-eye {
+    background-image: url("humanoid:Editor/Icons/eyes.svg");
+}
+.humanoid-symbol-left-hand {
+    background-image: url("humanoid:Editor/Icons/hands.svg");
+}
+.humanoid-symbol-left-foot {
+    background-image: url("humanoid:Editor/Icons/feet.svg");
+}
+.humanoid-symbol-left-sleeve {
+    background-image: url("humanoid:Editor/Icons/clothing.svg");
+}
+.humanoid-symbol-left-boot {
+    background-image: url("humanoid:Editor/Icons/feet.svg");
+}
+.humanoid-symbol-left-fingers {
+    background-image: url("humanoid:Editor/Icons/hands.svg");
+}
+.humanoid-symbol-right-eye {
+    background-image: url("humanoid:Editor/Icons/eyes.svg");
+}
+.humanoid-symbol-right-hand {
+    background-image: url("humanoid:Editor/Icons/hands.svg");
+}
+.humanoid-symbol-right-foot {
+    background-image: url("humanoid:Editor/Icons/feet.svg");
+}
+.humanoid-symbol-right-sleeve {
+    background-image: url("humanoid:Editor/Icons/clothing.svg");
+}
+.humanoid-symbol-right-boot {
+    background-image: url("humanoid:Editor/Icons/feet.svg");
+}
+.humanoid-symbol-right-fingers {
+    background-image: url("humanoid:Editor/Icons/hands.svg");
+}
+.humanoid-symbol-red {
+    background-image: url("humanoid:Editor/Icons/drop.svg");
+    background-image-tint: var(--ui_color_axis_x);
+}
+.humanoid-symbol-green {
+    background-image: url("humanoid:Editor/Icons/drop.svg");
+    background-image-tint: var(--ui_color_axis_y);
+}
+.humanoid-symbol-blue {
+    background-image: url("humanoid:Editor/Icons/drop.svg");
+    background-image-tint: var(--ui_color_axis_z);
+}
+.humanoid-symbol-skirt {
+    background-image: url("humanoid:Editor/Icons/clothing.svg");
+}
+.humanoid-symbol-pitch {
+    background-image: url("humanoid:Editor/Icons/pose.svg");
+}
+.humanoid-symbol-yaw {
+    background-image: url("humanoid:Editor/Icons/pose.svg");
+}
+.humanoid-symbol-roll {
+    background-image: url("humanoid:Editor/Icons/pose.svg");
+}
+.humanoid-symbol-hair-sway {
+    background-image: url("humanoid:Editor/Icons/hair.svg");
+}
+.humanoid-symbol-damping {
+    background-image: url("humanoid:Editor/Icons/dynamics.svg");
+}
