@@ -805,7 +805,6 @@ void HumanoidPanel::AddDigits(UIElement& fields)
 {
     const bool hands = m_Page == "Hands";
     auto& section = Section(fields, hands ? "Hand details" : "Foot details");
-    if (hands)
     {
         auto& bar = ToolRow(section, "inspector-subtab-row");
         for (bool right : {false, true})
@@ -819,6 +818,9 @@ void HumanoidPanel::AddDigits(UIElement& fields)
             if (right == m_View.RightHand)
                 button->AddClass("segmented-button-selected");
         }
+    }
+    if (hands)
+    {
         auto* row = InspectorUI::AddRow(&section);
         InspectorUI::AddLabel(row, "Show guide");
         InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_View.Guide)->SetOnValueChanged([this](bool on) {
@@ -838,6 +840,10 @@ void HumanoidPanel::AddDigits(UIElement& fields)
     InspectorUI::AddReadoutRow(&section, "Nail overlaps", "Pairs of nail bounds that intersect", "—", nullptr)
         ->SetId("NailContacts");
     Caption(section, "Nail shape and polish apply to both hands and feet.");
+    auto* include = InspectorUI::AddRow(&section);
+    InspectorUI::AddLabel(include, "Include pose");
+    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(include),m_IncludePose)->SetOnValueChanged(
+        [this](bool on) { m_IncludePose = on; });
     auto& actions = ToolRow(section);
     const auto folder = FaceFolder(false).parent_path() / (hands ? "Hands" : "Feet");
     const auto page = m_Page;
@@ -849,6 +855,9 @@ void HumanoidPanel::AddDigits(UIElement& fields)
             return;
         const auto d = DigitDetail::Read(m_Document.Model);
         Json preset{{"page",page},{"digits",{d.x,d.y,d.z}}};
+        const auto& extras = m_Document.Model["asset"]["extras"];
+        if (extras.contains("profiles"))
+            preset["profiles"] = extras["profiles"];
         for (const auto& mesh : m_Document.Model["meshes"])
             if (PageFor(Name(mesh, "")) == page && mesh.contains("weights"))
                 preset["weights"][Name(mesh, "")] = mesh["weights"];
@@ -874,14 +883,81 @@ void HumanoidPanel::AddDigits(UIElement& fields)
             if (PageFor(Name(mesh,"")) == page && mesh.contains("weights") &&
                 !valid(data["weights"][Name(mesh,"")], mesh["weights"].size()))
                 return Status("This preset has incompatible controls.");
+        if (data.contains("profiles"))
+        {
+            if (!data["profiles"].is_object() || data["profiles"].size() > 32)
+                return Status("Invalid digit profiles.");
+            for (const auto& values : data["profiles"])
+                if (!valid(values,8))
+                    return Status("Invalid digit profile.");
+        }
         m_History.Begin(m_Undo, "Apply digit preset");
         for (auto& mesh : meshes)
-            if (PageFor(Name(mesh,"")) == page && mesh.contains("weights"))
-                mesh["weights"] = data["weights"][Name(mesh,"")];
+        {
+            const auto part = Name(mesh,"");
+            if (PageFor(part) != page)
+                continue;
+            if (mesh.contains("weights") && (m_IncludePose || part.ends_with(" hand") || part.ends_with(" foot")))
+                mesh["weights"] = data["weights"][part];
+            if (data.contains("profiles") && data["profiles"].contains(part))
+            {
+                auto values = data["profiles"][part];
+                if (!m_IncludePose && part.find("finger ") != std::string::npos)
+                    values[0] = DigitDetail::ProfileFor(m_Document.Model,part)[0];
+                m_Document.Model["asset"]["extras"]["profiles"][part] = values;
+            }
+        }
         m_Document.Model["asset"]["extras"]["digits"] = data["digits"];
         m_History.Commit();
         Refresh();
     });
+    const std::string side = m_View.RightHand ? "Right " : "Left ";
+    auto& detail = Section(fields, hands ? "Finger shape" : "Toe shape");
+    auto& tabs = ToolRow(detail,"inspector-subtab-row");
+    constexpr const char* fingers[] = {"Little","Ring","Middle","Index","Thumb"};
+    constexpr const char* toes[] = {"Big","2","3","4","5"};
+    for (int i = 0; i < 5; ++i)
+    {
+        auto* button = ToolButton(tabs,"segmented-button",hands ? fingers[i] : toes[i],[this,i] {
+            m_DigitIndex = i;
+            Refresh();
+        });
+        if (i == m_DigitIndex)
+            button->AddClass("segmented-button-selected");
+    }
+    const auto part = side + (hands && m_DigitIndex == 4 ? std::string("thumb") :
+        (hands ? "finger " : "toe ") + std::to_string(m_DigitIndex + 1));
+    auto slider = [this,hands](UIElement& panel,const std::string& name,const char* title,int index) {
+        Control(panel,title,DigitDetail::ProfileFor(m_Document.Model,name)[index],[this,name,index](float v) {
+            auto values = DigitDetail::ProfileFor(m_Document.Model,name);
+            values[index] = v;
+            m_Document.Model["asset"]["extras"]["profiles"][name] = values;
+        },0,1,hands ? "hands" : "feet");
+    };
+    if (hands && m_DigitIndex != 4)
+    {
+        slider(detail,part,"Bend",0);
+        slider(detail,part,"Bend location",1);
+        slider(detail,part,"Shaft taper",2);
+        slider(detail,part,"Joint width",3);
+    }
+    slider(detail,part,"Free edge",4);
+    slider(detail,part,"Plate width",5);
+    slider(detail,part,"Tip taper",6);
+    slider(detail,part,"Curvature",7);
+    InspectorUI::AddActionButton(&detail,"humanoid-template","Reset digit",[this,part] {
+        m_History.Begin(m_Undo,"Reset digit");
+        m_Document.Model["asset"]["extras"]["profiles"][part] = DigitDetail::Profile{};
+        m_History.Commit();
+        Refresh();
+    });
+    if (hands)
+    {
+        auto& surface = Section(fields,"Hand surface");
+        slider(surface,side+"hand","Tendons",0);
+        slider(surface,side+"hand","Veins",1);
+        slider(surface,side+"hand","Warmth",2);
+    }
 }
 
 void HumanoidPanel::AddFaces(UIElement& fields)
@@ -2129,7 +2205,7 @@ void HumanoidPanel::AddMorphs(UIElement& fields)
             const auto part = Name(mesh, "Mesh " + std::to_string(index + 1));
             if (m_Starter && i == 1 && target == "Blink")
                 continue;
-            if (m_Starter && m_Page == "Hands" && !part.starts_with(m_View.RightHand ? "Right " : "Left "))
+            if (m_Starter && (m_Page == "Hands" || m_Page == "Feet") && !part.starts_with(m_View.RightHand ? "Right " : "Left "))
                 continue;
             const auto targetPage = PageFor(target);
             const auto page = targetPage == "Body" ? PageFor(part) : targetPage;

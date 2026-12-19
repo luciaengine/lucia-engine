@@ -306,7 +306,7 @@ private:
                     p = p + Vector3(-.011f * aim.x, -.006f * aim.y, -.002f * glm::dot(aim, aim));
             }
         }
-        if (m_Source && (name.ends_with(" nail") || name.find("finger ") != std::string::npos))
+        if (m_Source && (name.ends_with(" nail") || name.ends_with(" hand") || name.find("finger ") != std::string::npos))
         {
             const DigitDetail detail(m_Source->Model, name);
             for (auto& position : positions)
@@ -608,7 +608,7 @@ CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSett
     for (size_t i = 0; i < meshes.size(); ++i)
         if (meshes[i].contains("weights"))
             meshes[i]["extras"]["authoredWeights"] = source.Model["meshes"][i]["weights"];
-    for (const char* key : {"palette", "digits", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
+    for (const char* key : {"palette", "digits", "profiles", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
         if (source.Model["asset"]["extras"].contains(key))
             result.Model["asset"]["extras"][key] = source.Model["asset"]["extras"][key];
     if (source.Model["asset"]["extras"].contains("tailoring"))
@@ -686,7 +686,7 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
         }
         editable.Model[key] = model[key];
     }
-    for (const char* key : {"palette", "digits", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
+    for (const char* key : {"palette", "digits", "profiles", "gaze", "posePreset", "poseStrength", "poseCorrectives", "correctives"})
         if (model["asset"]["extras"].contains(key))
             editable.Model["asset"]["extras"][key] = model["asset"]["extras"][key];
     if (model["asset"]["extras"].contains("tailoring"))

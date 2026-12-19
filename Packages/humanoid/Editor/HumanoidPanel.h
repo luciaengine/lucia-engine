@@ -55,6 +55,8 @@ private:
     void ApplyFace(const std::filesystem::path& path);
     CharacterDocument BakeView() const;
     nlohmann::json m_RestRotations;
+    int m_DigitIndex = 0;
+    bool m_IncludePose = true;
     bool m_SmoothBrush = false;
     void LoadDrawing();
     void AddDigits(UIElement& fields);

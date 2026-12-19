@@ -875,6 +875,8 @@ public:
             }
             if (Clay || Rig || (!Clothing && Starter && (name == "Jacket" || name == "Pants" || name == "Waist")))
                 tint = glm::vec3(.62f);
+            if (detail.Palm && !Clay && !Rig)
+                tint *= glm::mix(glm::vec3(1), glm::vec3(1.16f,.86f,.79f),detail.Values[2]);
             tint *= Rig ? .3f : Exposure;
             std::vector<glm::vec3> points, projected;
             std::vector<float> lighting;
@@ -1098,7 +1100,10 @@ public:
                 const glm::vec3 end(side * (.72f + tip[0].get<float>()), 1.27f,
                                     offset * (1.f + .42f * mesh["weights"][0].get<float>()));
                 bones.emplace_back(project(wrist), project(base));
-                bones.emplace_back(project(base), project(end));
+                const DigitDetail digit(model,name);
+                const auto joint = glm::mix(base,end,.45f);
+                bones.emplace_back(project(base),project(digit.Apply(joint)));
+                bones.emplace_back(project(digit.Apply(joint)),project(digit.Apply(end)));
             }
         for (auto [start, end] : bones)
         {

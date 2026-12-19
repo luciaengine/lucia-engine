@@ -909,3 +909,25 @@ TEST(Humanoid, FaceProjectRestoresControlsWithoutSourceAssets)
     EXPECT_FLOAT_EQ(view.Scalp.Wind, -.4f);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, DigitProfileMovesOnlyTheSelectedFingerAndItsPlate)
+{
+    auto doc = MakeStarterRig();
+    const auto& model = doc.Model;
+    const glm::vec3 tip(.855f,1.27f,-.039f);
+    const glm::vec3 plate(.848f,1.278f,-.039f);
+    const auto before = DigitDetail(model,"Left finger 1 nail").Apply(plate);
+    doc.Model["asset"]["extras"]["profiles"]["Left finger 1"] = {1.f,0.f,.2f,.4f,.7f,0.f,.2f,.2f};
+    const auto moved = DigitDetail(model,"Left finger 1").Apply(tip);
+    const auto nail = DigitDetail(model,"Left finger 1 nail").Apply(plate);
+    EXPECT_LT(moved.y,tip.y);
+    EXPECT_LT(nail.y,before.y);
+    EXPECT_EQ(DigitDetail(model,"Right finger 1").Apply(tip),tip);
+    auto saved = BakeStarter(doc, {});
+    StarterSettings settings;
+    ASSERT_TRUE(ReadStarterSettings(saved, settings));
+    EXPECT_EQ(saved.Model["asset"]["extras"]["profiles"],model["asset"]["extras"]["profiles"]);
+}
+}
