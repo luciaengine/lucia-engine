@@ -261,6 +261,39 @@ float WaterAccumulatedShadow(vec2 worldXZ, float engineShadow)
     return OceanAccumulatedShadow(worldXZ, engineShadow).y * oceanSwellLight;
 }
 
+#if !defined(GE_COMPAT_PROFILE)
+bool OceanUsesDirectFFT()
+{
+    return (uCombineWavesAvailable == 0u || uCombineCascadeMeta.x == 0u) &&
+           (!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u);
+}
+
+// Normal and swell taps within each group share a footprint. Walk the direct FFT bands once per
+// group, retaining each tap's accumulation order, wave mask, seabed attenuation and displacement limits.
+void OceanSampleDirectTaps(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float minWaveSize, bool fourthTap,
+                           out vec3 d0, out vec3 d1, out vec3 d2, out vec3 d3)
+{
+    d0 = d1 = d2 = d3 = vec3(0.0);
+    uint count = min(uFFTCascadeCount, uint(GE_OCEAN_FFT_CASCADES));
+    for (uint c = 0u; c < count; ++c)
+    {
+        float band = OceanDisplacementBandWeight(OceanFFTMaxWavelength(c, count), minWaveSize);
+        if (band <= 1e-4)
+            continue;
+        d0 += OceanSampleFFTBand(p0, c) * band;
+        d1 += OceanSampleFFTBand(p1, c) * band;
+        d2 += OceanSampleFFTBand(p2, c) * band;
+        if (fourthTap)
+            d3 += OceanSampleFFTBand(p3, c) * band;
+    }
+    d0 = OceanApplyWaveShape(p0, minWaveSize, OceanSampleWaveMask(p0), d0);
+    d1 = OceanApplyWaveShape(p1, minWaveSize, OceanSampleWaveMask(p1), d1);
+    d2 = OceanApplyWaveShape(p2, minWaveSize, OceanSampleWaveMask(p2), d2);
+    if (fourthTap)
+        d3 = OceanApplyWaveShape(p3, minWaveSize, OceanSampleWaveMask(p3), d3);
+}
+#endif
+
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     oceanSwellLight = 1.0;
@@ -304,7 +337,13 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         bool sampledFast = false;
 #if !defined(GE_COMPAT_PROFILE)
         uint combineLodCount = min(uCombineCascadeMeta.x, uint(GE_OCEAN_LOD_CASCADES));
-        if (uCombineWavesAvailable != 0u && combineLodCount > 0u &&
+        if (OceanUsesDirectFFT())
+        {
+            OceanSampleDirectTaps(worldXZ - vec2(e, 0.0), worldXZ + vec2(e, 0.0),
+                                  worldXZ - vec2(0.0, e), worldXZ + vec2(0.0, e), minWaveSize, true, dL, dR, dD, dU);
+            sampledFast = true;
+        }
+        else if (uCombineWavesAvailable != 0u && combineLodCount > 0u &&
             (!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u) && uWaveMaskAvailable == 0u)
         {
             float seabedCenter = uRespectShallowAttenuation > 0.0
@@ -366,9 +405,27 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         {
             vec2 sunRay = sunXZ / sunXZLen;
             float sunSlope = clamp(uSunDirection.y / max(sunXZLen, 0.15), 0.12, 2.5);
-            float h1 = OceanShapeDisplacementFiltered(worldXZ + sunRay * 4.2, 14.0).y;
-            float h2 = OceanShapeDisplacementFiltered(worldXZ + sunRay * 10.5, 14.0).y;
-            float h3 = OceanShapeDisplacementFiltered(worldXZ + sunRay * 21.0, 14.0).y;
+            vec2 nearTap = worldXZ + sunRay * 4.2;
+            vec2 midTap = worldXZ + sunRay * 10.5;
+            vec2 farTap = worldXZ + sunRay * 21.0;
+            float h1, h2, h3;
+#if !defined(GE_COMPAT_PROFILE)
+            if (OceanUsesDirectFFT())
+            {
+                // Only three heights contribute to swell shading. Leave the fourth result unused.
+                vec3 a, b, c, unused;
+                OceanSampleDirectTaps(nearTap, midTap, farTap, vec2(0.0), 14.0, false, a, b, c, unused);
+                h1 = a.y;
+                h2 = b.y;
+                h3 = c.y;
+            }
+            else
+#endif
+            {
+                h1 = OceanShapeDisplacementFiltered(nearTap, 14.0).y;
+                h2 = OceanShapeDisplacementFiltered(midTap, 14.0).y;
+                h3 = OceanShapeDisplacementFiltered(farTap, 14.0).y;
+            }
             float occluder = max(max(h1 - 4.2 * sunSlope, h2 - 10.5 * sunSlope), h3 - 21.0 * sunSlope);
             float waveY = sIn.positionWS.y - uSeaLevel;
             oceanSwellLight = mix(0.32, 1.0, smoothstep(-1.6, 0.8, waveY - occluder));
