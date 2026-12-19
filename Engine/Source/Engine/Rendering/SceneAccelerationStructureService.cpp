@@ -16,6 +16,7 @@
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
+#include "Types/FlatSet.h"
 #include "Types/StringId.h"
 
 namespace GameEngine::Engine::Renderer
@@ -92,10 +93,8 @@ SceneAccelerationStructureService::SceneAccelerationStructureService(
     m_Backend = m_Device ? m_Device->GetAccelerationStructureBackend() : nullptr;
     if (m_MeshRegistry)
     {
-        // See BlasSourceKey's doc: this is the coarse half of the safety net
-        // (drop-all on any row-freeing notification); the sweep's per-entry
-        // BlasSourceKey revalidation covers the remaining un-notified case
-        // (in-place content swap into the same handle/row).
+        // A callback can run under the registry lock on a worker. Reconcile
+        // released rows on the render thread before the next scene sweep.
         m_ReloadSubscription = m_MeshRegistry->SubscribeReload(
             [this](const GameEngine::GUID& /*assetGuid*/)
             { m_ReloadPending.store(true, std::memory_order_relaxed); });
@@ -393,9 +392,39 @@ bool SceneAccelerationStructureService::ConfirmExecutedBuilds()
 
     if (m_ReloadPending.exchange(false, std::memory_order_relaxed))
     {
-        for (auto& [meshIndex, blas] : m_BlasByMeshIndex)
-            m_Backend->DestroyBlas(blas.Handle);
-        m_BlasByMeshIndex.clear();
+        // A brush replaces a few mesh rows. Rebuilding every unrelated static
+        // BLAS here stalls the GPU and leaves large scenes incomplete for frames.
+        // Row numbers alone are unsafe because freed slots can be reused.
+        FlatSet<uint32_t> retained;
+        Rendering::MeshGPURegistry::TableScope scope(*m_MeshRegistry);
+        m_MeshRegistry->ForEachEntry([&](const Rendering::MeshGPUEntry& entry)
+        {
+            const auto found = m_BlasByMeshIndex.find(entry.gpuMeshIndex);
+            if (found == m_BlasByMeshIndex.end() || entry.contentHash == 0 ||
+                entry.StorageDomain == Rendering::MeshGPUStorageDomain::ClusterFine ||
+                entry.topology != Rendering::PrimitiveTopology::TriangleList ||
+                (entry.vertexFlags & Rendering::VertexAttributeFlags::Skinned) != Rendering::VertexAttributeFlags::None)
+                return;
+            const auto& blas = found->second;
+            const auto& geometry = blas.Geometry;
+            if (!blas.Ready || geometry.AllowUpdate || blas.NeedsUpdate || blas.Source != MakeSourceKey(entry))
+                return;
+            Rendering::MeshGPUEntryBindings bindings{};
+            if (m_MeshRegistry->TryGetDrawableBindings(entry, bindings) &&
+                geometry.VertexStrideBytes == m_MeshRegistry->GetEntryCoreStrideBytes(entry) &&
+                geometry.VertexAddress == m_Device->GetBufferDeviceAddress(bindings.coreVB) &&
+                geometry.IndexAddress == m_Device->GetBufferDeviceAddress(bindings.indexBuffer) &&
+                blas.UV1Address == m_MeshRegistry->GetEntryUV1Address(entry, bindings))
+                retained.Insert(entry.gpuMeshIndex);
+        });
+        m_MeshRegistry->ForEachDerivedRowSource([&](uint32_t derived, uint32_t) { retained.Erase(derived); });
+        std::erase_if(m_BlasByMeshIndex, [&](const auto& pair)
+        {
+            if (retained.Contains(pair.first))
+                return false;
+            m_Backend->DestroyBlas(pair.second.Handle);
+            return true;
+        });
         m_PendingConfirmTokens.clear();  // confirmations for dropped BLASes are moot
         m_MeshGeometryPublished.clear(); // republish once the rebuilt BLASes go Ready
         m_AttributeRows.clear();  // stale pool addresses — the next sweep re-derives

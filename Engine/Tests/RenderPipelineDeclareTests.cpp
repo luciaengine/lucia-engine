@@ -37779,6 +37779,49 @@ TEST(RenderPipelineDeclareTests, SceneAsAMeshAtAReleasedDerivedRowsIndexGetsItsO
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, RemovingOneTerrainBrickPreservesUnrelatedStaticBlas)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            auto& registry = rs.GetMeshGPURegistry();
+            SceneAccelerationStructureService scene(device.get(), &registry, rs.GetGPUScene());
+            const auto channel = scene.AcquireTlasChannel("Test.Terrain");
+            const auto kept = RegisterTestTriangle(rs, true);
+            const auto removed = RegisterTestTriangle(rs, true);
+            ASSERT_NE(registry.Find(kept), nullptr);
+            ASSERT_NE(registry.Find(removed), nullptr);
+            const auto keptRow = registry.Find(kept)->gpuMeshIndex;
+            const auto removedRow = registry.Find(removed)->gpuMeshIndex;
+            MeshGPUKey removedKey{};
+            registry.ForEachKeyedEntry([&](const MeshGPUKey& key, const MeshGPUEntry& entry)
+            {
+                if (entry.gpuMeshIndex == removedRow)
+                    removedKey = key;
+            });
+            scene.BeginFrame();
+            ConfirmSceneAsBuilds(scene);
+            ASSERT_TRUE(scene.IsBlasReady(keptRow));
+            ASSERT_TRUE(scene.IsBlasReady(removedRow));
+            const auto address = scene.GetBlasAddress(keptRow);
+            ASSERT_TRUE(registry.UnregisterSubmesh(removedKey));
+            scene.BeginFrame();
+            EXPECT_FALSE(scene.IsBlasReady(removedRow));
+            EXPECT_TRUE(scene.IsBlasReady(keptRow));
+            EXPECT_EQ(scene.GetBlasAddress(keptRow), address);
+            std::shared_ptr<SceneAccelerationStructureService::BuildConfirmToken> token;
+            EXPECT_TRUE(scene.CollectPendingBuilds(token).empty());
+            scene.ReleaseTlasChannel(channel);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
 // Both consumers used to sweep, and each sweep bumped the claim frame, so the
 // second consumer claimed and recorded the first one's pending builds again.
 TEST(RenderPipelineDeclareTests, SceneAsPendingBuildIsClaimedOncePerFrame)
