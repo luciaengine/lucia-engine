@@ -1,5 +1,5 @@
 # Contract test for cmake/StageRuntimeDependencies.cmake, run by ctest as
-#   cmake -DSCRIPT=<staging script> -DWORK=<scratch dir> -P <this file>
+#   cmake -DSCRIPT=<staging script> -DWORK=<scratch dir> -DGENERATOR=<generator> -P <this file>
 # The staging step keeps the module that it scans: a file of the same name in a search dir never replaces it.
 if(NOT DEFINED SCRIPT OR NOT DEFINED WORK)
     message(FATAL_ERROR "StageRuntimeDependenciesTest.cmake: SCRIPT and WORK are required")
@@ -12,15 +12,30 @@ set(_module "${_dest}/StagedModule.dll")
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${_dest}" "${_output}")
 
-# Two valid images with different bytes: data after the end of an image does not change what a scan reads.
-file(COPY_FILE "${CMAKE_COMMAND}" "${_module}")
-file(COPY_FILE "${CMAKE_COMMAND}" "${_output}/StagedModule.dll")
+# The scanner follows imports only. A copy of cmake.exe does not import the
+# fixture DLL, so build a real pair and give the staged copies different bytes.
+file(WRITE "${WORK}/CMakeLists.txt" [=[
+cmake_minimum_required(VERSION 3.25)
+project(StagingFixture LANGUAGES CXX)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/output/$<0:>")
+add_library(StagedDependency SHARED dependency.cpp)
+add_library(StagedModule SHARED module.cpp)
+target_link_libraries(StagedModule PRIVATE StagedDependency)
+]=])
+file(WRITE "${WORK}/dependency.cpp" "__declspec(dllexport) int Value() { return 1; }\n")
+file(WRITE "${WORK}/module.cpp" [=[
+__declspec(dllimport) int Value();
+__declspec(dllexport) int ReadValue() { return Value(); }
+]=])
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}" -B "${WORK}/build"
+                -G "${GENERATOR}" COMMAND_ERROR_IS_FATAL ANY)
+execute_process(COMMAND "${CMAKE_COMMAND}" --build "${WORK}/build" COMMAND_ERROR_IS_FATAL ANY)
+file(COPY_FILE "${_output}/StagedModule.dll" "${_module}")
 file(APPEND "${_output}/StagedModule.dll" "an older link of the module")
 file(SHA256 "${_module}" _fresh_hash)
 
 set(_dependency "${_dest}/StagedDependency.dll")
-file(COPY_FILE "${CMAKE_COMMAND}" "${_dependency}")
-file(COPY_FILE "${CMAKE_COMMAND}" "${_output}/StagedDependency.dll")
+file(COPY_FILE "${_output}/StagedDependency.dll" "${_dependency}")
 file(APPEND "${_output}/StagedDependency.dll" "a newer link of the dependency")
 file(SHA256 "${_output}/StagedDependency.dll" _dependency_hash)
 

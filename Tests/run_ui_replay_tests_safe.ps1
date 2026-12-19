@@ -1,6 +1,6 @@
 param(
   [string]$EditorExe = "",
-  [ValidateSet("Debug", "RelWithDebInfo", "Release")]
+  [ValidateSet("Debug", "DebugFast", "RelWithDebInfo", "Release")]
   [string]$Config = "RelWithDebInfo",
   [string]$ProjectRoot,
   [string]$OutDir,

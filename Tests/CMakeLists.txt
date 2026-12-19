@@ -296,11 +296,12 @@ if(APPLE)
 endif()
 
 # The runtime staging of a module keeps the module's fresh link when an output folder holds an older
-# file of the same name. The fixture scans a copy of cmake.exe as the module, so it runs on Windows.
+# file of the same name. The fixture builds a Windows DLL and its imported dependency.
 if(WIN32)
   add_test(NAME StageRuntimeDependencies.KeepsTheModuleItStages
     COMMAND ${CMAKE_COMMAND}
             -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/StageRuntimeDependencies.cmake
+            "-DGENERATOR=${CMAKE_GENERATOR}"
             -DWORK=${CMAKE_BINARY_DIR}/Tests/StageRuntimeDependenciesScratch
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StageRuntimeDependenciesTest.cmake)
 endif()

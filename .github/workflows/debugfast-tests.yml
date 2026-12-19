@@ -236,6 +236,8 @@ jobs:
     env:
       PRESET: ninja-x64-sccache
       SCCACHE_CACHE_SIZE: 4G
+      # Keep the counters through long link and staging steps. The build stops the server.
+      SCCACHE_IDLE_TIMEOUT: "0"
       VCPKG_MAX_CONCURRENCY: '4'
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
@@ -316,6 +318,12 @@ jobs:
             windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
             windows-sccache-${{ runner.os }}-
 
+      - name: Use Node with test isolation support
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
       - name: Install pinned Three.js test dependencies
         working-directory: Apps/WebLibrary/ts
         run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
@@ -364,15 +372,33 @@ jobs:
           path: ${{ runner.temp }}\sccache
           key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Run ctest
+      - name: Install software graphics drivers for the hosted runner
         shell: pwsh
-        run: >
-          ctest --test-dir "build/$env:PRESET"
-          -C DebugFast
-          --output-on-failure
-          --output-junit "$env:RUNNER_TEMP\ctest-report.xml"
-          --timeout 300
-          -j 2
+        run: |
+          $archive = "$env:RUNNER_TEMP\mesa.7z"
+          $mesa = "$env:RUNNER_TEMP\mesa"
+          Invoke-WebRequest 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08') {
+            throw 'Unexpected Mesa archive digest'
+          }
+          7z x $archive "-o$mesa" 'x64/*' -y
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          $driver = (Resolve-Path "$mesa\x64\lvp_icd.x86_64.json").Path
+          "VK_DRIVER_FILES=$driver" >> $env:GITHUB_ENV
+          "VK_ICD_FILENAMES=$driver" >> $env:GITHUB_ENV
+          "$mesa\x64" >> $env:GITHUB_PATH
+          # Windows resolves system OpenGL before PATH. Bind only the staged tests to Mesa.
+          Copy-Item "$mesa\x64\opengl32.dll" "build\$env:PRESET\bin\DebugFast\Tests\"
+
+      - name: Run ctest
+        shell: cmd
+        env:
+          LP_NUM_THREADS: '2'
+        run: |
+          rem Compile probes need MSVC headers and libraries in the test process.
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          ctest --test-dir "build/%PRESET%" -C DebugFast --output-on-failure --output-junit "%RUNNER_TEMP%\ctest-report.xml" --timeout 300 -j 2
 
       - name: Upload the test report
         if: always()
