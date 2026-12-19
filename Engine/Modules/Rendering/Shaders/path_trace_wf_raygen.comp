@@ -52,11 +52,8 @@ void main()
     uint seed = pxIdx * 1973u + (uTraceCfg.z * 9277u + s * 6271u) + 26699u;
 
 #ifndef GE_PT_DIRECT_LIGHTS
-    s_WgRes[lid].Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
-    s_WgRes[lid].Meta = vec4(0.0);
-    s_WgPosD[lid] = vec4(0.0, 0.0, 0.0, -1.0);
-    s_WgNormR[lid] = vec4(0.0);
-    s_WgDiffAl[lid] = vec4(0.0);
+    // A neighbor checks depth before reading the rest of the candidate.
+    s_WgPosD[lid].w = -1.0;
 #endif
 
     vec3 frameDiffAcc = vec3(0.0);
@@ -598,6 +595,12 @@ void main()
     if (!traceThisPixel && !useCheckerboard)
         return;
 
+    if (!needNextBounce && traceThisPixel && gDepth > 0.0)
+    {
+        float clampLim = max(1.0, uScalarParams.y);
+        frameDiffAcc += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
+        frameSpecAcc += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
+    }
     ge_wfState[pxIdx].SampleDiff = vec4(sampleDiff, -1.0);
     ge_wfState[pxIdx].SampleSpec = vec4(sampleSpec, gHitPos.x);
     ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
@@ -621,11 +624,5 @@ void main()
         ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));
         ge_wfRays[pxIdx].Meta = uvec4(pxIdx, 1u, rayFlags, floatBitsToUint(prevLobeRoughness));
         WfEnqueueRay(uWfPush.WriteBank, nextQueue, pxIdx, totalPx);
-    }
-    else if (traceThisPixel && gDepth > 0.0)
-    {
-        float clampLim = max(1.0, uScalarParams.y);
-        ge_wfState[pxIdx].FrameDiff.rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-        ge_wfState[pxIdx].FrameSpec.rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
     }
 }

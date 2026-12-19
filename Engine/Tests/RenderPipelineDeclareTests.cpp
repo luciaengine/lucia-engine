@@ -49222,7 +49222,7 @@ TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
 {
     for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
                              "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
-                             "path_trace_wf_delta"})
+                             "path_trace_wf_diffuse_opaque", "path_trace_wf_glossy_opaque", "path_trace_wf_delta"})
     {
         SCOPED_TRACE(name);
         Rendering::ShaderPackage package{};
@@ -52248,8 +52248,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                     ++differentNormals;
                             }
                         }
-                        RecordProperty("GlassReceivers", static_cast<int>(receivers));
-                        RecordProperty("OtherReceiverNormals", static_cast<int>(differentNormals));
+                        ::testing::Test::RecordProperty("GlassReceivers", static_cast<int>(receivers));
+                        ::testing::Test::RecordProperty("OtherReceiverNormals", static_cast<int>(differentNormals));
                         EXPECT_GT(receivers, 1500u);
                         EXPECT_GT(differentNormals, 400u);
                     }

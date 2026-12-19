@@ -1029,8 +1029,10 @@ void main()
     // A deferred matte hit already has its final guide from ray generation.
     if (hasPrimary)
     {
-        ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-        ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+        if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)))
+            ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
+        if (any(notEqual(gSpecAlbedo, cg2.xyz)))
+            ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
     }
     ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 
