@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Engine/HybridTerrainMesh.h"
+#include "JobSystem/TaskHandle.h"
+#include "Mathematics/Vector2.h"
 #include "Terrain/HybridTerrain.h"
 
 #include <filesystem>
@@ -26,7 +28,24 @@ private:
 
     bool Load(ECS::World& world, const std::filesystem::path& path);
 
+    bool ActivateExcavation(ECS::World& world);
+
+    ECS::EntityHandle m_Excavation;
+    Mathematics::Vector3 m_ExcavationCenter{};
+    Mathematics::Vector2 m_ExcavationHalfExtent{};
+    struct Batch
+    {
+        Terrain::HybridTerrain Surface;
+        SharedPtr<Engine::HybridTerrainMesh::Prepared> Prepared;
+        uint32 Rebuilt = 0;
+        size_t End = 0;
+    };
+
+    bool QueueBatch();
     Terrain::HybridTerrain m_Surface;
+    SharedPtr<Batch> m_Pending;
+    JobSystem::TaskHandle m_Task;
+    uint64 m_Revision = 0;
     Engine::HybridTerrainMesh m_Publication;
     Mathematics::Vector3 m_Origin;
     GUID m_Material;

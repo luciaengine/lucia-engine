@@ -35,11 +35,15 @@ public:
     HybridTerrainMesh(const HybridTerrainMesh&) = delete;
     HybridTerrainMesh& operator=(const HybridTerrainMesh&) = delete;
 
+    /// Worker-side geometry for a single publication. No world, physics or device access.
+    struct Prepared;
+    static SharedPtr<Prepared> Prepare(std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision);
+
     /// Call on the world-owning thread between schedule runs. Unchanged revisions retain their entities.
     /// A null material uses the built-in default. A registration failure retains the preceding publication.
     bool Synchronize(ECS::World& world, Rendering::MeshGPURegistry& meshes,
                      std::span<const Terrain::HybridTerrainBrick> bricks, const GUID& materialGuid,
-                     const Mathematics::Vector3& origin);
+                     const Mathematics::Vector3& origin, Prepared* prepared = nullptr);
 
     /// Release the published bricks before tearing down the world or mesh registry.
     void Clear(ECS::World& world, Rendering::MeshGPURegistry& meshes);
@@ -57,7 +61,7 @@ private:
 
     static PublishedBrick CreateBrick(ECS::World& world, Rendering::MeshGPURegistry& meshes,
                                      const Terrain::HybridTerrainBrick& brick, const GUID& material,
-                                     const Mathematics::Vector3& origin);
+                                     const Mathematics::Vector3& origin, Prepared* prepared);
     static void RemoveBrick(ECS::World& world, Rendering::MeshGPURegistry& meshes, const PublishedBrick& brick);
 
     FlatMap<std::array<uint32, 3>, PublishedBrick> m_Bricks;

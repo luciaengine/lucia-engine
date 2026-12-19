@@ -3,6 +3,7 @@
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Engine/HybridTerrainMesh.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/Systems/PhysicsInitSystem.h"
 #include "PhysicsECS/Systems/PhysicsWorldHooks.h"
@@ -37,7 +38,6 @@ class HybridTerrainMeshTest : public testing::Test
         settings.maxBodyPairs = 64;
         settings.maxContactConstraints = 64;
         settings.tempAllocatorBytes = 4u * 1024u * 1024u;
-        settings.numThreads = 1;
         PhysicsECS::PhysicsWorldService::Initialize(settings, nullptr);
         if (PhysicsECS::PhysicsWorldService::Get().GetActiveBackend() != Physics::PhysicsBackend::Jolt)
             GTEST_SKIP() << "No Jolt physics backend available";
@@ -131,7 +131,16 @@ TEST_F(HybridTerrainMeshTest, TunnelPublicationReplacesEditedCollisionAndPreserv
     EXPECT_EQ(m_World.GetEntityCount(), 2u);
     EXPECT_NE(m_Meshes.FindByKey(originalMesh), nullptr);
 
-    ASSERT_TRUE(Publish(editedBricks));
+    JobSystem::WorkStealingThreadPool workers(1);
+    SharedPtr<Engine::HybridTerrainMesh::Prepared> prepared;
+    auto task = workers.Submit([&] { prepared = Engine::HybridTerrainMesh::Prepare(editedBricks, 0); });
+    task.Wait();
+    ASSERT_TRUE(task.IsCompleted());
+    ASSERT_TRUE(prepared);
+    EXPECT_TRUE(m_World.IsValid(original));
+    ASSERT_TRUE(CastDown(5.25, entranceAfterFailure));
+    EXPECT_EQ(entranceAfterFailure.body, entranceBefore.body);
+    ASSERT_TRUE(m_Bridge.Synchronize(m_World, m_Meshes, editedBricks, {}, {}, prepared.get()));
     BuildBodies();
     Physics::RayCastResult entranceAfter{};
     Physics::RayCastResult neighborAfter{};

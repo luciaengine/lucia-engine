@@ -15,6 +15,7 @@
 #include "PhysicsECS/ProceduralMeshColliders.h"
 #include "Terrain/HybridTerrain.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -60,8 +61,16 @@ Mesh BuildRenderMesh(const Terrain::HybridTerrainBrick& brick)
                     vertex.Position[axis] = source.Position[axis];
                     vertex.Normal[axis] = source.Normal[axis];
                 }
-                vertex.TexCoords[0] = plane == 0 ? source.Position.z : source.Position.x;
-                vertex.TexCoords[1] = plane == 1 ? source.Position.z : source.Position.y;
+                const float32 u = plane == 0 ? source.Position.z : source.Position.x;
+                const float32 v = plane == 1 ? source.Position.z : source.Position.y;
+                // Rotate the tile grid and vary its spacing in patch space across brick boundaries.
+                constexpr float32 kRotationCosine = 0.8f;
+                constexpr float32 kRotationSine = 0.6f;
+                constexpr float32 kWarpAmplitude = 0.45f;
+                const float32 rotatedU = kRotationCosine * u - kRotationSine * v;
+                const float32 rotatedV = kRotationSine * u + kRotationCosine * v;
+                vertex.TexCoords[0] = rotatedU + kWarpAmplitude * std::sin(0.31f * rotatedV);
+                vertex.TexCoords[1] = rotatedV + kWarpAmplitude * std::sin(0.23f * rotatedU);
                 bounds.Expand(source.Position);
                 slot = static_cast<uint32>(mesh.Vertices.size());
             }
@@ -77,11 +86,47 @@ Mesh BuildRenderMesh(const Terrain::HybridTerrainBrick& brick)
     return mesh;
 }
 
+Physics::MeshShapeDef BuildCollision(const Terrain::HybridTerrainBrick& brick)
+{
+    Physics::MeshShapeDef collision;
+    collision.indices = brick.Indices;
+    collision.vertices.reserve(brick.Vertices.size());
+    for (const auto& vertex : brick.Vertices)
+        collision.vertices.push_back(vertex.Position);
+    return collision;
+}
+
 } // namespace
+
+struct HybridTerrainMesh::Prepared
+{
+    struct Data
+    {
+        Mesh Geometry;
+        Physics::MeshShapeDef Collision;
+    };
+    FlatMap<uint64, Data> Bricks;
+};
+
+SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
+    std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision)
+{
+    auto result = MakeShared<Prepared>();
+    for (const auto& brick : bricks)
+    {
+        if (brick.Indices.empty() || brick.Revision <= afterRevision)
+            continue;
+        if (brick.Indices.size() % 3 != 0 || std::ranges::any_of(brick.Indices, [&](uint32 index)
+            { return index >= brick.Vertices.size(); }))
+            return {};
+        result->Bricks.InsertOrAssign(brick.Revision, {BuildRenderMesh(brick), BuildCollision(brick)});
+    }
+    return result;
+}
 
 bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistry& meshes,
                                     std::span<const Terrain::HybridTerrainBrick> bricks, const GUID& materialGuid,
-                                    const Mathematics::Vector3& origin)
+                                    const Mathematics::Vector3& origin, Prepared* prepared)
 {
     const GUID material = materialGuid.IsNull() ? Renderer::PrimitiveGenerator::DefaultMaterialGuid() : materialGuid;
     decltype(m_Bricks) staged;
@@ -116,7 +161,7 @@ bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistr
             continue;
         }
 
-        const PublishedBrick replacement = CreateBrick(world, meshes, brick, material, origin);
+        const PublishedBrick replacement = CreateBrick(world, meshes, brick, material, origin, prepared);
         if (!replacement.Entity.IsValid())
         {
             discardStaged();
@@ -138,20 +183,18 @@ bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistr
 HybridTerrainMesh::PublishedBrick HybridTerrainMesh::CreateBrick(ECS::World& world, Rendering::MeshGPURegistry& meshes,
                                                                  const Terrain::HybridTerrainBrick& brick,
                                                                  const GUID& material,
-                                                                 const Mathematics::Vector3& origin)
+                                                                 const Mathematics::Vector3& origin, Prepared* prepared)
 {
-    Physics::MeshShapeDef collision;
-    collision.indices = brick.Indices;
-    collision.vertices.reserve(brick.Vertices.size());
-    for (const Terrain::HybridTerrainVertex& vertex : brick.Vertices)
-        collision.vertices.push_back(vertex.Position);
+    auto* cached = prepared ? prepared->Bricks.Find(brick.Revision) : nullptr;
+    auto collision = cached ? std::move(cached->Collision) : BuildCollision(brick);
     const auto colliderHandle = PhysicsECS::ProceduralMeshColliders::Register(std::move(collision));
     if (!colliderHandle.IsValid())
         return {};
 
     const GUID meshGuid = GUID::Generate();
     const Rendering::MeshGPUKey meshKey{meshGuid, 0};
-    const auto renderHandle = meshes.RegisterSubmesh(meshKey, BuildRenderMesh(brick), /*retainCpuMesh=*/true);
+    const auto renderHandle = cached ? meshes.RegisterSubmesh(meshKey, cached->Geometry, true)
+                                     : meshes.RegisterSubmesh(meshKey, BuildRenderMesh(brick), true);
     const auto* entry = renderHandle.IsValid() ? meshes.FindByKey(meshKey) : nullptr;
     if (!entry)
     {

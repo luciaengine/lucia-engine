@@ -177,6 +177,41 @@ TEST(HybridTerrainTests, AddAndSubtractEditsChangeSurface)
     EXPECT_NEAR(CenterHeight(terrain), 2.0f, 1e-4f);
 }
 
+TEST(HybridTerrainTests, RoundsSubtractRimBelowTheUncutSurface)
+{
+    HybridTerrain terrain;
+    const auto heights = FlatHeights();
+    ASSERT_TRUE(terrain.Initialize(Config(), heights));
+    ASSERT_TRUE(terrain.AppendEdit(Capsule(HybridTerrainOperation::Subtract, {8.0f, 0.0f, 8.0f},
+                                           {8.0f, 0.0f, 8.0f}, 2.0f)));
+    ASSERT_GT(terrain.RebuildDirtyBricks(), 0u);
+
+    bool foundRim = false;
+    bool foundUncutSurface = false;
+    for (const auto& brick : terrain.GetBricks())
+    {
+        for (const auto& vertex : brick.Vertices)
+        {
+            const auto& position = vertex.Position;
+            if (position.x != 8.0f)
+                continue;
+            if (position.z == 10.0f)
+            {
+                EXPECT_GT(position.y, -1.0f);
+                EXPECT_LT(position.y, -0.1f);
+                foundRim = true;
+            }
+            if (position.z == 12.0f)
+            {
+                EXPECT_FLOAT_EQ(position.y, 0.0f);
+                foundUncutSurface = true;
+            }
+        }
+    }
+    EXPECT_TRUE(foundRim);
+    EXPECT_TRUE(foundUncutSurface);
+}
+
 TEST(HybridTerrainTests, RejectsInvalidInputsWithoutReplacingTerrain)
 {
     HybridTerrain terrain;

@@ -128,9 +128,18 @@ double FieldAt(const HybridTerrainConfig& config, std::span<const float32> heigh
             field = -step * std::numeric_limits<double>::epsilon();
             continue;
         }
-        field = edit.Operation == HybridTerrainOperation::Add
-            ? std::min(field, boundedDistance)
-            : std::max(field, -boundedDistance);
+        if (edit.Operation == HybridTerrainOperation::Add)
+        {
+            field = std::min(field, boundedDistance);
+            continue;
+        }
+
+        // Round the lip where the cut meets the solid field. The positive correction
+        // removes material, and falls smoothly to zero as the two fields diverge.
+        const double cutField = -boundedDistance;
+        const double blendWidth = 1.5 * step;
+        const double overlap = std::max(blendWidth - std::abs(field - cutField), 0.0);
+        field = std::max(field, cutField) + overlap * overlap / (4.0 * blendWidth);
     }
     return field;
 }
