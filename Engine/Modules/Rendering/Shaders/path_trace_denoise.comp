@@ -18,16 +18,16 @@ layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 {
     uvec4 uDims;         // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uvec4 uFlags;        // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
-    vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = 0
+    vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = compact scratch
     uvec4 uOutDims;      // x = fullW, y = fullH, z = traceW, w = traceH
     mat4  uInvProj;      // clip -> view (reverse-Z, LH)
     mat4  uInvView;      // view -> world
     vec4  uCameraPosRel; // xyz = camera pos relative to render origin, w = hasHeightFog (>0.5)
 };
 
-layout(std430, set = 0, binding = 1) readonly buffer PtDenoiseIn   { vec4 ge_dnIn[]; };
+layout(std430, set = 0, binding = 1) readonly buffer PtDenoiseIn   { uvec4 ge_dnIn[]; };
 layout(std430, set = 0, binding = 2) readonly buffer PtGuide       { GE_PTGuide ge_dnGuide[]; };
-layout(std430, set = 0, binding = 3) writeonly buffer PtDenoiseOut { vec4 ge_dnOut[]; };
+layout(std430, set = 0, binding = 3) writeonly buffer PtDenoiseOut { uvec4 ge_dnOut[]; };
 
 layout(set = 0, binding = 4) uniform sampler2D uSourceHdr;
 // binding = 5 declared by exposure_history.glsl (uExposure)
@@ -133,6 +133,33 @@ uint VariancePlaneIndex(uint pixel)
     return uDims.x * uDims.y + pixel;
 }
 
+// Keep the full exponent for unclamped HDR and variance. Both quantities
+// are nonnegative, so the sign bit can carry one more mantissa bit.
+uint PackDenoisePair(vec2 v)
+{
+    // Clamp signed bit patterns first so negative zero encodes as zero.
+    uvec2 positive = uvec2(max(floatBitsToInt(v), ivec2(0)));
+    uvec2 bits = min(positive + 0x4000u, uvec2(0x7f7fffffu));
+    return (bits.x >> 15u) | ((bits.y >> 15u) << 16u);
+}
+
+vec2 UnpackDenoisePair(uint bits)
+{
+    return uintBitsToFloat(uvec2(bits & 65535u, bits >> 16u) << 15u);
+}
+
+bool CompactDenoise()
+{
+    return uParams.w > 0.5;
+}
+
+vec2 DenoiseVariance(uint pixel)
+{
+    if (CompactDenoise())
+        return UnpackDenoisePair(ge_dnIn[pixel].w);
+    return uintBitsToFloat(ge_dnIn[VariancePlaneIndex(pixel)].zw);
+}
+
 vec4 DenoiseInput(uint pixel, uint lobe)
 {
     // Pass zero reads either raw accumulation or interleaved neural output.
@@ -140,14 +167,19 @@ vec4 DenoiseInput(uint pixel, uint lobe)
     {
         // Raw alpha is a sample count. Supply luminance variance for both
         // center and neighbor weights, just like subsequent wavelet scales.
-        vec3 color = ge_dnIn[pixel * 2u + lobe].rgb;
+        vec3 color = uintBitsToFloat(ge_dnIn[pixel * 2u + lobe].rgb);
         vec4 moments = ge_dnMoments[uDims.x * uDims.y + pixel];
         vec2 m = lobe == 0u ? moments.xy : moments.zw;
         return vec4(color, max(0.0, m.y - m.x * m.x));
     }
+    if (CompactDenoise())
+    {
+        uvec4 data = ge_dnIn[pixel];
+        return vec4(UnpackDenoisePair(data[lobe]), UnpackDenoisePair(data.z)[lobe], UnpackDenoisePair(data.w)[lobe]);
+    }
     // The two planes hold (diffuse RGB, specular R) and (specular GB, both variances).
-    vec4 first = ge_dnIn[pixel];
-    vec4 second = ge_dnIn[VariancePlaneIndex(pixel)];
+    vec4 first = uintBitsToFloat(ge_dnIn[pixel]);
+    vec4 second = uintBitsToFloat(ge_dnIn[VariancePlaneIndex(pixel)]);
     return lobe == 0u ? vec4(first.rgb, second.z) : vec4(first.w, second.xy, second.w);
 }
 
@@ -194,7 +226,7 @@ vec2 FilteredVariance3x3(ivec2 p, ivec2 dims)
             ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), dims - ivec2(1));
             uint qIdx = uint(q.y * dims.x + q.x);
             float w = kG[abs(dx)] * kG[abs(dy)];
-            sumV += ge_dnIn[VariancePlaneIndex(qIdx)].zw * w;
+            sumV += DenoiseVariance(qIdx) * w;
             sumW += w;
         }
     }
@@ -787,8 +819,9 @@ void main()
     if (cg0.w <= 0.0)
     {
         // The next scale includes this pixel in its variance neighborhood.
-        ge_dnOut[pxIdx] = vec4(0.0);
-        ge_dnOut[VariancePlaneIndex(pxIdx)] = vec4(0.0);
+        ge_dnOut[pxIdx] = uvec4(0u);
+        if (!CompactDenoise())
+            ge_dnOut[VariancePlaneIndex(pxIdx)] = uvec4(0u);
         return;
     }
     vec4 cg1 = tiled ? tileAlbedo[center] : PtMaterialLobe(ge_dnGuide[pxIdx].Material, 0u);
@@ -846,8 +879,15 @@ void main()
 
     if (DenoiseFlags().y == 0u)
     {
-        ge_dnOut[pxIdx] = vec4(diffRes.rgb, specRes.r);
-        ge_dnOut[VariancePlaneIndex(pxIdx)] = vec4(specRes.gb, diffRes.a, specRes.a);
+        if (CompactDenoise())
+        {
+            ge_dnOut[pxIdx] = uvec4(PackDenoisePair(diffRes.xy), PackDenoisePair(specRes.xy),
+                                    PackDenoisePair(vec2(diffRes.z, specRes.z)),
+                                    PackDenoisePair(vec2(diffRes.a, specRes.a)));
+            return;
+        }
+        ge_dnOut[pxIdx] = floatBitsToUint(vec4(diffRes.rgb, specRes.r));
+        ge_dnOut[VariancePlaneIndex(pxIdx)] = floatBitsToUint(vec4(specRes.gb, diffRes.a, specRes.a));
         return;
     }
 

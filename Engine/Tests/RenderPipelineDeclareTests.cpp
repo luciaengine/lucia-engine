@@ -49455,8 +49455,9 @@ TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
     const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
     const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
     const std::string fallback = GE::Tests::ReadSssrShaderSource("path_trace.comp");
-    EXPECT_LT(raygen.find("if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))"),
-              raygen.find("ge_ptReservoirs[pxIdx] = outRes"));
+    const auto writeLight = raygen.find("ge_ptReservoirs[pxIdx] = outRes");
+    ASSERT_NE(writeLight, std::string::npos);
+    EXPECT_LT(raygen.find("if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))"), writeLight);
     EXPECT_LT(resolve.find("if (cg0.w > 0.0)"), resolve.find("ge_ptGiReservoirs[pxIdx] = outGiReservoir"));
     const std::string checked = "prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1";
     const auto direct = fallback.find(checked);
@@ -49474,7 +49475,7 @@ TEST(RenderPipelineDeclareTests, DenoiseNeighborVarianceUsesLuminanceMoments)
     const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
     const auto input = shader.find("vec4 DenoiseInput(");
     ASSERT_NE(input, std::string::npos);
-    const auto planes = shader.find("vec4 first = ge_dnIn[pixel]", input);
+    const auto planes = shader.find("if (CompactDenoise())", input);
     ASSERT_NE(planes, std::string::npos);
     const auto raw = shader.substr(input, planes - input);
     EXPECT_EQ(raw.find("return ge_dnIn[pixel * 2u + lobe]"), std::string::npos);
@@ -52492,6 +52493,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             std::shared_ptr<Rendering::RGBufferReadbackTicket> momentsTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> guideTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> colorTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> lightTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> denoiseTicket;
             constexpr size_t kHistoryPixels = 256u * 256u;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
             // The four-vector bounce records follow the sample and previous-hit regions.
@@ -52582,6 +52585,12 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     char name[kRenderViewNameCapacity];
                     // Both slots have been populated at this resolution. Compare
                     // the metadata plane to the sample counts in the same slot.
+                    FormatViewName(name, "PathTracing.Res0.View", viewId, "");
+                    lightTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kHistoryPixels * 5u * sizeof(uint32_t), "PTSC.LightHistory");
+                    FormatViewName(name, "PathTracing.DenoisePing.View", viewId, "");
+                    denoiseTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kHistoryPixels * 4u * sizeof(uint32_t), "PTSC.Denoise");
                     FormatViewName(name, "PathTracing.Guide0.View", viewId, "");
                     guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                           kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.EdgeCoverage");
@@ -52637,6 +52646,26 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     }
                     if (executed == 216)
                     {
+                        std::vector<uint32_t> lights(kHistoryPixels * 5u);
+                        std::vector<uint32_t> denoised(kHistoryPixels * 4u);
+                        ASSERT_TRUE(CopyResolvedReadback(lightTicket, lights.data(), lights.size() * sizeof(uint32_t)));
+                        ASSERT_TRUE(CopyResolvedReadback(denoiseTicket, denoised.data(), denoised.size() * sizeof(uint32_t)));
+                        // Reject a misread exponent or a missing color plane.
+                        size_t lit = 0;
+                        float peak = 0.0f;
+                        for (const uint32_t pair : denoised)
+                        {
+                            for (const uint32_t bits : {pair & 65535u, pair >> 16u})
+                            {
+                                const float value = std::bit_cast<float>(bits << 15u);
+                                ASSERT_TRUE(std::isfinite(value));
+                                peak = std::max(peak, value);
+                                if (value > 0.01f)
+                                    ++lit;
+                            }
+                        }
+                        EXPECT_LT(peak, 1.0e8f);
+                        EXPECT_GT(lit, kHistoryPixels);
                         // Motion coverage must point across an actual depth discontinuity.
                         std::vector<uint32_t> guides(kHistoryPixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(uint32_t)));
@@ -52644,6 +52673,12 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
                         {
                             const float depth = std::bit_cast<float>(guides[pixel * 8u + 3u]);
+                            if (depth > 0.0f)
+                            {
+                                const uint32_t counts = lights[pixel * 5u + 4u];
+                                ASSERT_LE(counts & 65535u, 20u);
+                                ASSERT_LE(counts >> 16u, 95u);
+                            }
                             if (depth <= 0.0f || (guides[pixel * 8u + 5u] >> 30u) == 0u)
                                 continue;
                             const uint32_t direction = guides[pixel * 8u + 4u] >> 30u;

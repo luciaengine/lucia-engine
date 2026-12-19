@@ -556,7 +556,7 @@ void main()
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
                         GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.Meta.z += 1.0;
+                        retained.Counts += kPtDeferredFrame;
                         ge_ptReservoirs[pxIdx] = retained;
                         if (useRestirGi)
                             outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
@@ -1108,7 +1108,7 @@ void main()
         ge_ptGuide[pxIdx].Surface = vec4(gNormal, gDepth);
         // Ray generation skipped the miss. A positive guide now makes both
         // slots readable, so invalidate the lighting left by an older frame.
-        ge_ptReservoirs[pxIdx] = GE_PTReservoir(vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0), vec4(0.0));
+        ge_ptReservoirs[pxIdx] = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
         ge_ptGiReservoirs[pxIdx] = GE_PTGiReservoir(vec4(0.0), vec4(0.0), vec4(0.0));
     }
     // A deferred matte hit already has its final guide from ray generation.

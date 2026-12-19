@@ -116,7 +116,7 @@ struct alignas(16) DenoiseParamsUBO
 {
     uint32_t Dims[4]{};      // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uint32_t Flags[4]{};     // x = isFirstPass, y = isFinalPass, z = passIndex, w = anyMoved
-    float Params[4]{};       // x = denoiseStrength, yzw = 0
+    float Params[4]{};       // x = denoiseStrength, y = neural weights, z = reflection guides, w = compact scratch
     uint32_t OutDims[4]{};   // x = fullW, y = fullH, z = traceW, w = traceH
     Mathematics::Matrix4x4 InvProj{};     // clip -> view (reverse-Z, LH)
     Mathematics::Matrix4x4 InvView{};     // view -> world
@@ -2011,7 +2011,7 @@ PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t 
     const size_t pixelBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u * sizeof(float);
     const size_t splitBytes = pixelBytes * 2u;    // diffuse + specular vec4 pairs per pixel
     const size_t guideBytes = static_cast<size_t>(width) * height * kGuideStride;
-    const size_t reservoirBytes = pixelBytes * 2u; // 2 vec4s (32 bytes) per pixel
+    const size_t reservoirBytes = static_cast<size_t>(width) * height * 5u * sizeof(uint32_t); // GE_PTReservoir
     const size_t giReservoirBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 48u; // GE_PTGiReservoir (3 vec4s)
 
     auto ensureStorage = [this](Rendering::BufferHandle& buf, size_t& cap, size_t needed, const char* dbgName,
@@ -3341,6 +3341,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Params[0] = fullNetwork ? 0.0f : denoiseStrength;
             dp.Params[1] = neuralDenoise ? 1.0f : 0.0f;
             dp.Params[2] = segmentLighting ? 1.0f : 0.0f;
+            // Keep the scratch format identical across both passes, including pipeline fallbacks.
+            dp.Params[3] = nativeMotion && passCount == 2u ? 1.0f : 0.0f;
             dp.OutDims[0] = finalOutW;
             dp.OutDims[1] = finalOutH;
             dp.OutDims[2] = traceW;

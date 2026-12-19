@@ -48,8 +48,7 @@ void main()
     bool gIsGlass = false;
     bool gHasGbufferProxy = false;
     GE_PTReservoir outReservoir;
-    outReservoir.Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
-    outReservoir.Meta = vec4(0.0);
+    outReservoir = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
     GE_PTGiReservoir outGiReservoir;
     outGiReservoir.PosAndM = vec4(0.0);
     outGiReservoir.NormAndW = vec4(0.0);
@@ -72,8 +71,7 @@ void main()
 
     for (uint s = 0u; s < spp; ++s)
     {
-        s_WgRes[lid].Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
-        s_WgRes[lid].Meta = vec4(0.0);
+        s_WgRes[lid] = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
         s_WgPosD[lid] = vec4(0.0, 0.0, 0.0, -1.0);
         s_WgNormR[lid] = vec4(0.0);
         s_WgDiffAl[lid] = vec4(0.0);
@@ -335,14 +333,14 @@ void main()
                                 if (prevIdx >= 0)
                                 {
                                     GE_PTReservoir prevR = ge_ptPrevReservoirs[uint(prevIdx)];
-                                    uint prevKey = floatBitsToUint(prevR.Info.x);
-                                    float prevM = clamp(prevR.Info.z, 0.0, 20.0);
-                                    float prevWVal = prevR.Info.w;
+                                    uint prevKey = prevR.Key;
+                                    float prevM = clamp(float(prevR.Counts & 65535u), 0.0, 20.0);
+                                    float prevWVal = prevR.Weight;
                                     if (prevKey != kInvalidLightKey && prevM > 0.0 && prevWVal > 0.0)
                                     {
                                         vec3 pDir, pDf, pSp;
                                         float pDst;
-                                        float prevTargetPdf = EvaluateLightSample(prevKey, prevR.Meta.xy, primaryHs.HitPos, primaryHs.Surf, primaryHs.V,
+                                        float prevTargetPdf = EvaluateLightSample(prevKey, vec2(prevR.U, prevR.V), primaryHs.HitPos, primaryHs.Surf, primaryHs.V,
                                                                                   pDir, pDst, pDf, pSp);
                                         float wPrev = prevTargetPdf * prevWVal * prevM;
                                         rWSum += wPrev;
@@ -350,7 +348,7 @@ void main()
                                         if (wPrev > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wPrev)
                                         {
                                             rSelKey = prevKey;
-                                            rSelUv = prevR.Meta.xy;
+                                            rSelUv = vec2(prevR.U, prevR.V);
                                             rSelTargetPdf = prevTargetPdf;
                                         }
                                         curW = (rSelTargetPdf > 0.0 && rM > 0.0) ? (rWSum / (rM * rSelTargetPdf)) : 0.0;
@@ -358,8 +356,7 @@ void main()
                                 }
                             }
 
-                            s_WgRes[lid].Info = vec4(uintBitsToFloat(rSelKey), rWSum, min(rM, 20.0), curW);
-                            s_WgRes[lid].Meta = vec4(rSelUv, 0.0, 0.0);
+                            s_WgRes[lid] = PtLightReservoir(rSelKey, rSelUv, min(rM, 20.0), curW);
                             s_WgPosD[lid] = vec4(primaryHs.HitPos, gDepth);
                             s_WgNormR[lid] = vec4(primaryHs.Surf.N, primaryHs.Surf.Roughness);
                             s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
@@ -401,21 +398,21 @@ void main()
                         abs(primaryHs.Surf.Roughness - nNormR.w) >= 0.25)
                         continue;
                     GE_PTReservoir qR = s_WgRes[nLid];
-                    uint qKey = floatBitsToUint(qR.Info.x);
-                    float qM = min(qR.Info.z, 10.0);
-                    float qW = qR.Info.w;
+                    uint qKey = qR.Key;
+                    float qM = min(float(qR.Counts & 65535u), 10.0);
+                    float qW = qR.Weight;
                     if (qKey == kInvalidLightKey || qM <= 0.0 || qW <= 0.0)
                         continue;
                     vec3 qD, qDf, qSp;
                     float qDst;
-                    float qPdf = EvaluateLightSample(qKey, qR.Meta.xy, primaryHs.HitPos, primaryHs.Surf, primaryHs.V, qD, qDst, qDf, qSp);
+                    float qPdf = EvaluateLightSample(qKey, vec2(qR.U, qR.V), primaryHs.HitPos, primaryHs.Surf, primaryHs.V, qD, qDst, qDf, qSp);
                     float wQ = qPdf * qW * qM;
                     rWSum += wQ;
                     rM += qM;
                     if (wQ > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wQ)
                     {
                         rSelKey = qKey;
-                        rSelUv = qR.Meta.xy;
+                        rSelUv = vec2(qR.U, qR.V);
                         rSelTargetPdf = qPdf;
                     }
                 }
@@ -441,8 +438,7 @@ void main()
                 }
                 if (s + 1u == spp)
                 {
-                    outReservoir.Info = vec4(uintBitsToFloat(rSelKey), rWSum, storedM, curW);
-                    outReservoir.Meta = vec4(rSelUv, 0.0, 0.0);
+                    outReservoir = PtLightReservoir(rSelKey, rSelUv, storedM, curW);
                 }
             }
 
@@ -960,7 +956,7 @@ void main()
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
                         GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.Meta.z += 1.0;
+                        retained.Counts += kPtDeferredFrame;
                         outReservoir = retained;
                         if (useRestirGi)
                             outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
