@@ -446,3 +446,23 @@ TEST(Humanoid, SceneHairRoundTripsThroughGlbWithPinnedRoots)
     targets[0].Name = "Other";
     EXPECT_FALSE(HairChannels::Matches(targets));
 }
+
+TEST(Humanoid, EmbeddedFaceImageDoesNotShiftFollowingMeshAccessors)
+{
+    using namespace GameEngine;
+    using namespace GameEngine::Humanoid;
+    SceneHead scene;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[1].Position[0] = 10;
+    mesh.Vertices[2].Position[1] = 10;
+    mesh.Indices = {0, 1, 2};
+    Image::Image8 pixel{{170, 105, 90, 255}, 1, 1, 4, true};
+    scene.Surface(mesh, 0, {}, &pixel);
+    scene.Surface(mesh, 1, {}, nullptr);
+    const auto bytes = scene.Finish().Encode();
+    ModelAsset asset(GUID::Generate(), "Portrait.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()}));
+    ASSERT_EQ(asset.GetMeshCount(), 2u);
+    EXPECT_NEAR(asset.GetMesh(1).Vertices[2].Position[1], .1f, .0001f);
+}
