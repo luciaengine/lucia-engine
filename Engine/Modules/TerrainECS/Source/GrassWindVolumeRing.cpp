@@ -122,7 +122,14 @@ void GrassVolumeRing<Record>::ForgetAfterDeviceRebuild()
     m_ZeroRecord = {};
 }
 
+// Engine.dll filters template members from its generated exports. Consumers
+// cannot instantiate these two rings because the definitions live here.
+#if defined(_WIN32)
+template class __declspec(dllexport) GrassVolumeRing<Rendering::WindVolumeGPU>;
+template class __declspec(dllexport) GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>;
+#else
 template class GrassVolumeRing<Rendering::WindVolumeGPU>;
 template class GrassVolumeRing<TerrainECS::GrassInteractionVolumeGPU>;
+#endif
 
 } // namespace GameEngine
