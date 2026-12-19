@@ -45,7 +45,7 @@ Choose **Start simulation** to preview gravity, turning and wind on pinned guide
 
 1. Open a DNA head with scalp strands. Fit the groom in **Hair**, then set **Wind**, **Stiffness** and **Damping**.
 2. Choose **Add to Assets**. This creates a separate GLB of the neutral head with the current face edits, textures, brows and up to 3,200 tapered hair ribbons. The GLB contains character geometry and textures. Keep it with the licensed project. **Save DNA as** still saves only the edited rig.
-3. Drag the GLB into Scene View. Keep Humanoid enabled for desktop playback. Select the **Hair** mesh and use the Inspector to adjust motion. Re-export older preview-only grooms once.
+3. Drag the GLB into Scene View. Use the matching Editor and Player builds with the built-in Humanoid package enabled for desktop playback. An external Editor module alone cannot update the Player’s mesh loader. Select the **Hair** mesh and use the Inspector to adjust motion. Re-export older preview-only grooms once.
 
 The native module uses a spring per placed groom. Scene wind, the local Wind setting, head turns and sideways acceleration move the tips between two constrained poses. Roots stay fixed. The preview uses individual guides. The scene version uses a reduced range of motion and a neutral head without facial playback. Contact is fitted to the head proportions, so raised shoulders, bulky clothing and external objects may intersect the hair. A viewer without the package shows the resting mesh.
 
@@ -67,14 +67,14 @@ Choose a category on the left edge of Scene View. Hover over an icon for its nam
 | --- | --- |
 | Presets | Start over with Starter, Alpine, Sunset or Anime. Sunset includes a pleated skirt. |
 | Body | Adjust torso shapes and body materials. |
-| Face | Change face width, jaw, smile, brows, mouth and nose. |
-| Eyes | Adjust blink, iris and pupil sizes and tint the eye materials. |
+| Face | Change face width, jaw, smile, brows, mouth and nose. **Save current** stores facial sliders and a local preview thumbnail. Click a thumbnail to reapply it. **Import face** reads a matching Humanoid preset JSON file. Starter and DNA presets are separate. |
+| Eyes | Drag the gaze dot to aim both eyes. **Idle** animates the dot and **Follow cursor** tracks movement over the preview. **Center gaze** resets both eyes. These preview controls work on starters and DNA heads. Starters also expose blink, iris and pupil size and material tints. |
 | Hair | Adjust the crown, fringe and back hair and change the hair color. |
 | Hands | Adjust hand width, thumb spread and individual finger fan. Starter fingers display the straight wrist-to-tip distance in millimeters in the bind pose. |
 | Feet | Adjust each foot’s length and individual toe curl. |
-| Style | Set roughness and color for all materials. |
-| Clothing | Adjust sleeves and fabric colors. Sunset also exposes skirt length and flare. |
-| Pose | Select a skin, search or page through joints and rotate them in degrees. Starters include pose presets and mirroring. Joints stored as matrices are skipped. Animation tracks can override these rotations. |
+| Style | Choose a swatch, open the color picker from the hex value or set material roughness. |
+| Clothing | Select a starter garment, toggle preview visibility and adjust fit and color. Sunset includes a skirt. **Strain** shows fitted edge length changes from the original mesh. **Contact** estimates the percentage of triangles touching simplified body volumes in the rest pose. These diagnostics do not simulate moving cloth. |
+| Pose | Select a skin, search or page through joints and rotate them in degrees. For starters, choose a pose tile and adjust strength. **Pose correctives** compensates head and foot rotation. Enable **Skeleton** to drag a joint or its twist ring. With **Mirror edits** enabled, hold Shift while dragging to edit one side. Joints stored as matrices are skipped. Animation tracks can override these rotations. |
 | Dynamics | Set breathing lift in centimeters, hair sway in degrees and damping for the starter’s baked motion. |
 | Animation | Rename embedded clips. Select Idle, Nod, Wave or Walk to play a starter motion. Adjust its duration in seconds, scrub with Time or keep the sampled joint rotations as a pose. Use Animator Preview on a placed character for playback. |
 
