@@ -127,6 +127,11 @@ vec4 GE_StandardSampleAt(GE_MaterialTexture map, vec4 st, vec4 st2, vec2 uv0, ve
 // One map at `uv` through its own tiling and the material's hex blend.
 vec4 GE_StandardSampleHex(GE_MaterialTexture map, vec2 uv, vec4 st, vec4 st2)
 {
+#if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE) && !defined(GE_WGSL_COOK)
+    // Without hex tiling both samples use the same transformed UV and the blend weight is zero.
+    if (!GE_FORWARD_HEX_TILING || Mat.uParams0.z < 0.5)
+        return texture(map, GE_TransformUV(uv, st, st2));
+#endif
     vec2 uvA, uvB;
     float blend = 0.0;
     GE_ComputeHexBlendUV(uv, st, st2, Mat.uParams0.z, Mat.uParams0.w, Mat.uParams3.x, uvA, uvB, blend);

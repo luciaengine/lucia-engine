@@ -1915,6 +1915,15 @@ TEST(StandardPbrDepthContract, DepthOnlyAndMotionReturnBeforeShadingMaps)
     const std::string source{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     ASSERT_FALSE(source.empty());
 
+    // A non-hex depth sample must return before either of the two tiled reads.
+    const size_t sample = source.find("vec4 GE_StandardSampleHex(");
+    ASSERT_NE(sample, std::string::npos);
+    const size_t blend = source.find("GE_ComputeHexBlendUV(", sample);
+    ASSERT_NE(blend, std::string::npos);
+    const size_t plain = source.find("if (!GE_FORWARD_HEX_TILING || Mat.uParams0.z < 0.5)", sample);
+    ASSERT_LT(plain, blend);
+    EXPECT_LT(source.find("return texture(map, GE_TransformUV(uv, st, st2));", plain), blend);
+
     const size_t returnGuardPos = source.find("#if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)");
     const size_t mrSamplePos = source.find("texture(metallicRoughnessMap");
     const size_t mrHexPos = source.find("GE_StandardSampleHex(metallicRoughnessMap");
