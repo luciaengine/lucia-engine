@@ -5,7 +5,7 @@
 // from path_trace.comp, preserves sky/ocean/terrain background pixels verbatim from
 // uSourceHdr, and re-modulates dual-lobe albedos + pre-exposure into uOutputHdr.
 
-layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #define GE_EXPOSURE_HISTORY_BINDING 5
 #define GE_EXPOSURE_HISTORY_NAME uExposure
@@ -89,12 +89,15 @@ uint DenoiseStride()
     return kMotionPass == 0u ? max(1u, uDims.z) : 1u << (max(1u, kMotionPass) - 1u);
 }
 
-shared vec4 tileDepth[96];
-shared vec4 tileAlbedo[192];
-shared vec4 tileColor[192];
+// Keep each lobe contiguous within shared memory. The backing buffers
+// remain interleaved so the cooperative loads fetch both lobes together.
+const uint kTileSize = 12u * 12u;
+shared vec4 tileDepth[kTileSize];
+shared vec4 tileAlbedo[2u * kTileSize];
+shared vec4 tileColor[2u * kTileSize];
 
 // Sharp reflections use a two-tap border on the first pass even in motion.
-// Later motion passes load just the 10x6 footprint of the 3x3 filter.
+// Later motion passes load just the 10x10 footprint of the 3x3 filter.
 uint DenoiseBorder()
 {
     return DenoiseFlags().x == 0u && DenoiseFlags().w != 0u ? 1u : 2u;
@@ -122,10 +125,10 @@ float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint l
             uint qIdx = uint(q.y * dims.x + q.x);
             int tap = DenoiseTap(dx, dy);
             vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u + 0u];
-            vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
+            vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qgAl.xyz) < 0.35)
             {
-                float lum = Luminance(tiled ? tileColor[2 * tap + int(lobe)].rgb : ge_dnIn[qIdx * 2u + lobe].rgb);
+                float lum = Luminance(tiled ? tileColor[uint(tap) + lobe * kTileSize].rgb : ge_dnIn[qIdx * 2u + lobe].rgb);
                 sumL += lum;
                 sumL2 += lum * lum;
                 cnt += 1.0;
@@ -138,10 +141,10 @@ float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint l
     return max(0.0, (sumL2 / cnt) - mean * mean);
 }
 
-float FilteredVariance3x3(ivec2 p, ivec2 dims, uint lobe)
+vec2 FilteredVariance3x3(ivec2 p, ivec2 dims)
 {
     const float kG[2] = float[2](0.25, 0.125);
-    float sumV = 0.0;
+    vec2 sumV = vec2(0.0);
     float sumW = 0.0;
     for (int dy = -1; dy <= 1; ++dy)
     {
@@ -150,7 +153,7 @@ float FilteredVariance3x3(ivec2 p, ivec2 dims, uint lobe)
             ivec2 q = clamp(p + ivec2(dx, dy), ivec2(0), dims - ivec2(1));
             uint qIdx = uint(q.y * dims.x + q.x);
             float w = kG[abs(dx)] * kG[abs(dy)];
-            sumV += ge_dnIn[qIdx * 2u + lobe].a * w;
+            sumV += vec2(ge_dnIn[qIdx * 2u].a, ge_dnIn[qIdx * 2u + 1u].a) * w;
             sumW += w;
         }
     }
@@ -200,15 +203,15 @@ vec3 SuppressIsolatedFireflies(
             if (abs(cDepth - qg0.w) > depthTol)
                 continue;
             // The neighboring background is not a sample of the transmitted light.
-            if (glassStartup > 0.0 && (tiled ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w) >= 0.0)
+            if (glassStartup > 0.0 && (tiled ? tileAlbedo[tap].w : ge_dnGuide[qIdx * 3u + 1u].w) >= 0.0)
                 continue;
             if (!smoothSpec)
             {
-                vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
+                vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : ge_dnGuide[qIdx * 3u + 1u + lobe];
                 if (length(cAlbedo - qgAl.xyz) >= 0.35)
                     continue;
             }
-            vec3 qColor = tiled ? tileColor[2 * tap + int(lobe)].rgb : ge_dnIn[qIdx * 2u + lobe].rgb;
+            vec3 qColor = tiled ? tileColor[uint(tap) + lobe * kTileSize].rgb : ge_dnIn[qIdx * 2u + lobe].rgb;
             float qLum = Luminance(qColor);
             if (glassStartup > 0.0)
             {
@@ -304,7 +307,7 @@ vec3 FilterMixedDiffuse(ivec2 p, ivec2 dims, vec3 center, float depth)
 }
 
 vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
-                vec3 cAlbedo, float cRough, bool isSpecular, vec3 cColor)
+                vec3 cAlbedo, float cRough, bool isSpecular, vec3 cColor, float cVar, float specHitMeta)
 {
     uint bufIdx = pxIdx * 2u + lobe;
     vec4 mom = ge_dnMoments[bufIdx];
@@ -318,7 +321,6 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     }
     float histLen = max(1.0, mom.z);
 
-    float cVar = 0.0;
     if (DenoiseFlags().x != 0u)
     {
         float temporalVar = max(0.0, mom.y - mom.x * mom.x);
@@ -332,10 +334,6 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             cVar = temporalVar;
         }
     }
-    else
-    {
-        cVar = FilteredVariance3x3(p, dims, lobe);
-    }
 
     vec3 filtered = cColor;
     float outVar = cVar;
@@ -346,7 +344,6 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     if (max(cAlbedo.r, max(cAlbedo.g, cAlbedo.b)) <= 1e-4)
         return vec4(filtered, outVar);
 
-    float specHitMeta = ge_dnGuide[pxIdx * 3u + 1u].w;
     if (DenoiseFlags().x != 0u)
     {
         float glassStartup = isSpecular && specHitMeta < 0.0 ? 1.0 - smoothstep(3.0, 9.0, histLen) : 0.0;
@@ -421,8 +418,8 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                     uint qIdx = uint(q.y * dims.x + q.x);
                     int tap = DenoiseTap(dx, dy);
                     vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
-                    vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
-                    float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
+                    vec4 qg2 = localTap ? tileAlbedo[uint(tap) + kTileSize] : ge_dnGuide[qIdx * 3u + 2u];
+                    float qHit = localTap ? tileAlbedo[tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
                     // At a reflected silhouette, rejecting every sky/geometry pair
                     // leaves a binary estimate of pixel coverage. Count only the
                     // inner ring on the same smooth primary surface, in radiance
@@ -431,7 +428,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                         abs(qg2.w - cRough) < 0.01 && dot(cN, qg0.xyz) > 0.998 &&
                         abs(qg0.w - cDepth) < 0.01 * cDepth)
                     {
-                        vec3 sampleRgb = localTap ? tileColor[2 * tap + 1].rgb : ge_dnIn[qIdx * 2u + 1u].rgb;
+                        vec3 sampleRgb = localTap ? tileColor[uint(tap) + kTileSize].rgb : ge_dnIn[qIdx * 2u + 1u].rgb;
                         coverage += sampleRgb * qg2.rgb;
                         support += 1.0;
                         opposite += (qHit > 10000.0) != (specHitT > 10000.0) ? 1.0 : 0.0;
@@ -444,7 +441,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                     float nDot = dot(cN, qg0.xyz);
                     if (qg0.w <= 0.0 || nDot <= 0.96 || abs(cRough - qg2.w) > 0.12)
                         continue;
-                    vec4 qIn = localTap ? tileColor[2 * tap + 1] : ge_dnIn[qIdx * 2u + 1u];
+                    vec4 qIn = localTap ? tileColor[uint(tap) + kTileSize] : ge_dnIn[qIdx * 2u + 1u];
                     float wN = exp(-max(0.0, 1.0 - nDot) / 0.015);
                     float expectedDz = abs(float(offset.x)) * dZx + abs(float(offset.y)) * dZy + 0.01 * cDepth + 0.005;
                     float wZ = exp(-abs(cDepth - qg0.w) / max(1e-4, expectedDz * 2.0));
@@ -563,7 +560,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             uint qIdx = uint(q.y * dims.x + q.x);
             int tap = DenoiseTap(dx, dy);
             vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
-            vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
+            vec4 qgAl = tiled ? tileAlbedo[uint(tap) + lobe * kTileSize] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             float qDepth = qg0.w;
             if (qDepth <= 0.0)
                 continue;
@@ -572,7 +569,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                 continue;
 
             float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
-            vec4 qIn = tiled ? tileColor[2 * tap + int(lobe)] : ge_dnIn[qIdx * 2u + lobe];
+            vec4 qIn = tiled ? tileColor[uint(tap) + lobe * kTileSize] : ge_dnIn[qIdx * 2u + lobe];
             float qLum = Luminance(qIn.rgb);
 
             float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
@@ -699,16 +696,16 @@ void main()
     {
         ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + gl_WorkGroupID.xy % stride);
         p = origin + ivec2(gl_LocalInvocationID.xy * stride);
-        for (uint i = gl_LocalInvocationIndex; i < pitch * (4u + radius * 2u); i += 32u)
+        for (uint i = gl_LocalInvocationIndex; i < pitch * pitch; i += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
         {
             ivec2 offset = ivec2(i % pitch, i / pitch) - int(radius);
             ivec2 q = clamp(origin + offset * ivec2(stride), ivec2(0), dims - 1);
             uint idx = uint(q.y * dims.x + q.x);
             tileDepth[i] = ge_dnGuide[idx * 3u];
-            tileAlbedo[i * 2u] = ge_dnGuide[idx * 3u + 1u];
-            tileAlbedo[i * 2u + 1u] = ge_dnGuide[idx * 3u + 2u];
-            tileColor[i * 2u] = ge_dnIn[idx * 2u];
-            tileColor[i * 2u + 1u] = ge_dnIn[idx * 2u + 1u];
+            tileAlbedo[i] = ge_dnGuide[idx * 3u + 1u];
+            tileAlbedo[i + kTileSize] = ge_dnGuide[idx * 3u + 2u];
+            tileColor[i] = ge_dnIn[idx * 2u];
+            tileColor[i + kTileSize] = ge_dnIn[idx * 2u + 1u];
         }
         barrier();
     }
@@ -718,8 +715,8 @@ void main()
     uint pxIdx = uint(p.y * dims.x + p.x);
     uint center = uint(DenoiseTap(0, 0));
     vec4 cg0 = tiled ? tileDepth[center] : ge_dnGuide[pxIdx * 3u];
-    vec4 cg1 = tiled ? tileAlbedo[center * 2u + 0u] : ge_dnGuide[pxIdx * 3u + 1u];
-    vec4 cg2 = tiled ? tileAlbedo[center * 2u + 1u] : ge_dnGuide[pxIdx * 3u + 2u];
+    vec4 cg1 = tiled ? tileAlbedo[center] : ge_dnGuide[pxIdx * 3u + 1u];
+    vec4 cg2 = tiled ? tileAlbedo[center + kTileSize] : ge_dnGuide[pxIdx * 3u + 2u];
     vec3 cN = cg0.xyz;
     float cDepth = cg0.w;
     vec3 cDiffAlbedo = cg1.xyz;
@@ -727,8 +724,8 @@ void main()
     vec3 cSpecAlbedo = cg2.xyz;
     float cSpecRough = cg2.w;
 
-    vec4 diffRes = tiled ? tileColor[center * 2u + 0u] : ge_dnIn[pxIdx * 2u + 0u];
-    vec4 specRes = tiled ? tileColor[center * 2u + 1u] : ge_dnIn[pxIdx * 2u + 1u];
+    vec4 diffRes = tiled ? tileColor[center] : ge_dnIn[pxIdx * 2u + 0u];
+    vec4 specRes = tiled ? tileColor[center + kTileSize] : ge_dnIn[pxIdx * 2u + 1u];
 
     bool converged = adaptiveFinal && cSpecRough >= 0.8 &&
                      ge_dnMoments[pxIdx * 2u].z >= (DenoiseFlags().w != 0u ? 32.0 : 64.0) &&
@@ -753,18 +750,21 @@ void main()
 
         // A constant motion flag keeps the moving kernel at 3x3 while
         // stationary views can still adapt to the amount of history.
+        // Both lobes sample the same unit-spaced variance neighborhood
+        // even when the wavelet itself has a wider stride.
+        vec2 variance = DenoiseFlags().x != 0u ? vec2(0.0) : FilteredVariance3x3(p, dims);
         bool filterSpecular = DenoiseFlags().x != 0u || DenoiseFlags().y == 0u || cSpecRough >= 0.12;
         if (DenoiseFlags().w != 0u)
         {
-            diffRes = FilterLobe(true, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb);
+            diffRes = FilterLobe(true, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb, variance.x, cg1.w);
             if (filterSpecular)
-                specRes = FilterLobe(true, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true, specRes.rgb);
+                specRes = FilterLobe(true, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true, specRes.rgb, variance.y, cg1.w);
         }
         else
         {
-            diffRes = FilterLobe(false, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb);
+            diffRes = FilterLobe(false, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb, variance.x, cg1.w);
             if (filterSpecular)
-                specRes = FilterLobe(false, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true, specRes.rgb);
+                specRes = FilterLobe(false, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true, specRes.rgb, variance.y, cg1.w);
         }
     }
 

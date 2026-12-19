@@ -2761,7 +2761,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t gxTrace = (traceW + 7u) / 8u;
     const uint32_t gyTrace = (traceH + 3u) / 4u;
     const uint32_t gxFull = (width + 7u) / 8u;
-    const uint32_t gyFull = (height + 3u) / 4u;
     const uint64_t lightBytes = static_cast<uint64_t>(uploadLightSlots) * sizeof(PathTraceLightGPU);
 
     const bool useWavefront =
@@ -3273,7 +3272,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const RG::RGTexture passOutTexRG = isFinal ? (useTsrUpscale ? tsrColorInputRG : outputHdr) : dummyOutRG;
             const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
             const uint32_t dnGx = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
-            const uint32_t dnGy = (isFinal && !useTsrUpscale) ? gyFull : gyTrace;
+            const uint32_t dnHeight = (isFinal && !useTsrUpscale) ? height : traceH;
+            const uint32_t dnGy = (dnHeight + 7u) / 8u;
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
