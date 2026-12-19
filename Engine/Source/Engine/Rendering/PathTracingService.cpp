@@ -1583,6 +1583,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
     {
         m_InstanceScratch.clear();
         m_InstanceScratch.reserve(instances.size() + m_ExtraInstances.size());
+        RebuildEmissiveTriangles(instances, materials);
         RebuildMaterialFlags(materials);
         Mathematics::Vector3 transmissionCenter{};
         float transmissionRadius = 0.0f;
@@ -1670,7 +1671,6 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         }
 
         m_TransmissionBounds = Mathematics::Vector4(transmissionCenter, transmissionRadius);
-        RebuildEmissiveTriangles(instances, materials);
 
         count = static_cast<uint32_t>(m_InstanceScratch.size());
         m_LastInstanceCount = count;
