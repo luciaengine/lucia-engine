@@ -3,6 +3,8 @@
 #include "CharacterDocument.h"
 #include "DnaProvider.h"
 #include "FaceShape.h"
+#include "FacePlayback.h"
+#include "StrandGroom.h"
 #include "StarterRig.h"
 #include "Sculpt.h"
 #include "PreviewRig.h"
@@ -170,7 +172,8 @@ class CharacterPreview
                 m_Points[k] = u * p + v * q + w * r;
                 if (Face && m_Current >= 2 && m_Current < 4 && !Clay)
                 {
-                    const auto offset = (100.f * m_Points[k] - EyeCenters[m_Current - 2]) / Face->Scale;
+                    const auto rest = u * EyeRest[0] + v * EyeRest[1] + w * EyeRest[2];
+                    const auto offset = (rest - EyeCenters[m_Current - 2]) / Face->Scale;
                     const float radius = glm::length(glm::vec2(offset));
                     const auto eye = m_Current - 2;
                     const auto uv = glm::vec2(offset.x, -offset.y);
@@ -242,6 +245,12 @@ public:
     std::array<glm::vec3, 2> EyeCenters{};
 
     std::array<Image::Image8, 2> Iris, Sclera;
+    FacePlayback Playback;
+    StrandGroom Scalp, Brows;
+    std::vector<glm::vec3> Head;
+    glm::vec3 EyeRest[3]{};
+
+    bool HasHair() const { return HasHairCards() || !Scalp.Empty() || !Brows.Empty(); }
 
     bool HasHairCards() const { return Face && m_MeshIds.size() > 4; }
 
@@ -312,11 +321,13 @@ public:
         const float distance = EyeCenters[0].x - EyeCenters[1].x;
         if (distance < 3.f || distance > 10.f)
             return false;
+        for (const auto& vertex : m_Model->GetMeshes()[0].Vertices)
+            Head.push_back(glm::make_vec3(vertex.Position));
         Face.emplace();
         Face->Scale = distance / 6.4f;
         Face->Eyes = (EyeCenters[0] + EyeCenters[1]) * .5f;
         m_Center = .01f * (Face->Eyes - glm::vec3(0, 1, 5) * Face->Scale);
-        m_Span = .29f * Face->Scale;
+        m_Span = .33f * Face->Scale;
         m_BaseColors.push_back(std::move(color));
         doc.Model["face"] = Face->Weights;
         for (auto name : {"Face", "Teeth", "Left eye", "Right eye"})
@@ -455,6 +466,30 @@ public:
             const auto weights = def.value("weights", std::vector<float>{});
             Vector<Vertex> vertices;
             ApplyMorphTargets(mesh, weights.data(), weights.size(), vertices);
+            const bool animated = Face && Playback.Active && i < Playback.Pose.size() &&
+                                  Playback.Pose[i].size() == vertices.size();
+            if (animated)
+            {
+                for (size_t j = 0; j < vertices.size(); ++j)
+                {
+                    const auto& p = Playback.Pose[i][j];
+                    auto& vertex = vertices[j];
+                    vertex.Position[0] = p.X;
+                    vertex.Position[1] = p.Y;
+                    vertex.Position[2] = p.Z;
+                    vertex.Normal[0] = vertex.Normal[1] = vertex.Normal[2] = 0;
+                }
+                for (size_t j = 2; j < mesh.Indices.size(); j += 3)
+                {
+                    const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
+                    const auto origin = glm::make_vec3(vertices[a].Position);
+                    const auto n = glm::cross(glm::make_vec3(vertices[b].Position) - origin,
+                                              glm::make_vec3(vertices[c].Position) - origin);
+                    for (auto index : {a, b, c})
+                        for (int axis = 0; axis < 3; ++axis)
+                            vertices[index].Normal[axis] += n[axis];
+                }
+            }
             Surface surface;
             if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount())
             {
@@ -501,8 +536,18 @@ public:
                 auto p = glm::make_vec3(vertices[v].Position);
                 if (Face)
                     p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
+                if (Face && i == 0)
+                    Head[v] = p * 100.f;
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
+                if (animated)
+                {
+                    const auto original = glm::make_vec3(mesh.Vertices[v].Normal);
+                    const float length = glm::length(normal);
+                    normal = length > 1e-8f ? normal / length : original;
+                    if (glm::dot(normal, original) < 0.f)
+                        normal = -normal;
+                }
                 for (const auto& stroke : strokes)
                     p += stroke.Move(points.back());
                 if (mesh.IsSkinned() && m_MeshIds[i] < rig.MeshSkins.size() &&
@@ -552,9 +597,20 @@ public:
                     surface.UV[1] = glm::make_vec2(vertices[b].TexCoords);
                     surface.UV[2] = glm::make_vec2(vertices[c].TexCoords);
                 }
+                if (Face && (i == 2 || i == 3))
+                {
+                    EyeRest[0] = glm::make_vec3(mesh.Vertices[a].Position);
+                    EyeRest[1] = glm::make_vec3(mesh.Vertices[b].Position);
+                    EyeRest[2] = glm::make_vec3(mesh.Vertices[c].Position);
+                }
                 Triangle(projected[a], projected[b], projected[c], tint, points[a], points[b], points[c],
                          {lighting[a], lighting[b], lighting[c]}, surface);
             }
+        }
+        if (Face && Hair)
+        {
+            Scalp.Draw(Head, project, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
+            Brows.Draw(Head, project, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
         }
         if (Reference && Photo.Valid)
         {

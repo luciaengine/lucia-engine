@@ -1,0 +1,96 @@
+#pragma once
+
+#include "DnaProvider.h"
+
+#include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace GameEngine::Humanoid
+{
+struct FaceClip
+{
+    std::string Name;
+    float Rate = 30;
+    std::vector<std::string> Names;
+    std::vector<std::vector<float>> Tracks;
+
+    bool Load(const nlohmann::json& clip)
+    {
+        if (!clip.is_object() || !clip.contains("name") || !clip["name"].is_string() ||
+            !clip.contains("fps") || !clip["fps"].is_number() || !clip.contains("tracks") ||
+            !clip["tracks"].is_object() || clip["tracks"].empty() || clip["tracks"].size() > 1024)
+            return false;
+        FaceClip next;
+        next.Name = clip["name"].get<std::string>();
+        next.Rate = clip["fps"].get<float>();
+        if (next.Name.empty() || next.Name.size() > 96 || !(next.Rate >= 1 && next.Rate <= 240))
+            return false;
+        for (const auto& [name, values] : clip["tracks"].items())
+        {
+            if (name.empty() || !values.is_array() || values.empty() || values.size() > 216000 ||
+                (!next.Tracks.empty() && values.size() != next.Tracks.front().size()))
+                return false;
+            auto& track = next.Tracks.emplace_back();
+            for (const auto& v : values)
+            {
+                if (!v.is_number() || !(std::abs(v.get<float>()) <= 4.f))
+                    return false;
+                track.push_back(v.get<float>());
+            }
+            next.Names.push_back(name);
+        }
+        *this = std::move(next);
+        return true;
+    }
+
+    float Duration() const { return Tracks.empty() ? 0.f : float(Tracks.front().size()) / Rate; }
+
+    std::vector<float> Sample(float time) const
+    {
+        std::vector<float> result;
+        if (Tracks.empty() || !std::isfinite(time))
+            return result;
+        const auto last = Tracks.front().size() - 1;
+        const float frame = std::clamp(time * Rate, 0.f, float(last));
+        const auto index = size_t(frame);
+        for (const auto& track : Tracks)
+            result.push_back(std::lerp(track[index], track[std::min(index + 1, last)], frame - float(index)));
+        return result;
+    }
+};
+
+struct FacePlayback
+{
+    std::vector<FaceClip> Clips;
+    size_t Selected = 0;
+    float Time = 0;
+    std::array<std::vector<DnaPoint>, 4> Pose;
+    bool Active = false;
+
+    bool Evaluate(void* player, PosePlayer sample)
+    {
+        if (!player || !sample || Selected >= Clips.size())
+            return false;
+        const auto& clip = Clips[Selected];
+        auto values = clip.Sample(Time);
+        std::vector<const char*> names;
+        for (const auto& name : clip.Names)
+            names.push_back(name.c_str());
+        auto receive = [](void* context, size_t mesh, const DnaPoint* points, size_t count) {
+            auto& pose = static_cast<FacePlayback*>(context)->Pose;
+            if (mesh >= pose.size() || !points || !count || count > 1000000)
+                return false;
+            pose[mesh].assign(points, points + count);
+            return true;
+        };
+        Active = sample(player, names.data(), values.data(), values.size(), this, receive);
+        return Active;
+    }
+};
+}

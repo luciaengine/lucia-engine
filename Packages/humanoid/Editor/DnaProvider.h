@@ -17,4 +17,14 @@ using AdjustPoint = void (*)(void*, float*, float*, float*);
 using ReceiveBytes = void (*)(void*, const void*, size_t);
 using ReadDna = bool (*)(const void*, size_t, void*, ReceiveMesh);
 using WriteDna = bool (*)(const void*, size_t, void*, AdjustPoint, ReceiveBytes);
+
+// A player owns one decoded rig. Sampled meshes follow the same layout order as ReadDna.
+struct DnaPoint
+{
+    float X, Y, Z;
+};
+using ReceivePose = bool (*)(void*, size_t, const DnaPoint*, size_t);
+using CreatePlayer = void* (*)(const void*, size_t);
+using DestroyPlayer = void (*)(void*);
+using PosePlayer = bool (*)(void*, const char* const*, const float*, size_t, void*, ReceivePose);
 }

@@ -1,6 +1,6 @@
 #include "HumanoidPanel.h"
 #include "StarterRig.h"
-#include "NativeScripting/UserModuleHandle.h"
+
 
 #include <cstdlib>
 #ifdef __APPLE__
@@ -178,6 +178,7 @@ std::filesystem::path LocalRigLogic()
         std::error_code error;
         if (std::filesystem::is_regular_file(sdk / "Public/dna/BinaryStreamReader.h", error) &&
             std::filesystem::is_regular_file(sdk / "Public/dna/BinaryStreamWriter.h", error) &&
+            std::filesystem::is_directory(sdk / "Private/riglogic", error) &&
             std::filesystem::is_directory(sdk / "Private/dna", error) &&
             std::filesystem::is_directory(sdk / "Private/trio", error) &&
             std::filesystem::is_directory(sdk / "Private/pma", error) &&
@@ -314,16 +315,69 @@ void HumanoidPanel::OpenDna()
         return Status("This provider could not load the face geometry.");
     preview.Iris = {image(".IrisL.png"), image(".IrisR.png")};
     preview.Sclera = {image(".ScleraL.png"), image(".ScleraR.png")};
-    const bool hairFailed = sidecar(".hair.glb") && !preview.LoadHair(doc, bytes);
+    const bool strandFailed = sidecar(".hair.strands") && !preview.Scalp.Load(bytes, preview.Head, false);
+    const bool browFailed = sidecar(".brows.strands") && !preview.Brows.Load(bytes, preview.Head, true);
+    const bool hairFailed = preview.Scalp.Empty() && sidecar(".hair.glb") && !preview.LoadHair(doc, bytes);
+    auto create = provider.GetFunction<CreatePlayer>("LuciaCreatePlayerV1");
+    auto destroy = provider.GetFunction<DestroyPlayer>("LuciaDestroyPlayerV1");
+    auto sample = provider.GetFunction<PosePlayer>("LuciaPosePlayerV1");
+    bool clipFailed = false;
+    m_Player.reset();
+    if (create && destroy && sample)
+    {
+        m_Player = {create(doc.Binary.data(), doc.Binary.size()), destroy};
+        if (m_Player)
+        {
+            auto& clips = preview.Playback.Clips;
+            if (sidecar(".faceanim.json"))
+            {
+                auto library = Json::parse(bytes, nullptr, false);
+                if (library.is_array())
+                    for (const auto& entry : library)
+                    {
+                        FaceClip clip;
+                        if (clip.Load(entry))
+                            clips.push_back(std::move(clip));
+                        else
+                            clipFailed = true;
+                    }
+                clipFailed |= clips.empty();
+            }
+            if (clips.empty())
+            {
+                // A short original expression exercise for faces without a library.
+                FaceClip exercise;
+                exercise.Name = "Smile and blink";
+                exercise.Rate = 4;
+                for (auto side : {"L", "R"})
+                {
+                    exercise.Names.push_back(std::string("CTRL_expressions.eyeBlink") + side);
+                    exercise.Tracks.push_back({0,0,1,0,0,0,0,0,0,0,0,0});
+                    exercise.Names.push_back(std::string("CTRL_expressions.mouthCornerPull") + side);
+                    exercise.Tracks.push_back({0,0,0,.1f,.3f,.6f,.8f,.8f,.6f,.3f,.1f,0});
+                    exercise.Names.push_back(std::string("CTRL_expressions.eyeCheekRaise") + side);
+                    exercise.Tracks.push_back({0,0,0,0,.1f,.3f,.5f,.5f,.4f,.2f,0,0});
+                }
+                clips.push_back(std::move(exercise));
+            }
+        }
+    }
+
     m_CanRefit = provider.GetFunction<WriteDna>("LuciaRefitDnaV1") != nullptr;
     m_Document = std::move(doc);
     m_Starter = false;
     m_Page = "Face";
     m_Name = PathToUtf8(path.stem());
+    m_FaceModule = std::move(provider);
+    m_Sample = sample;
     m_View = std::move(preview);
     ResetPreview(true);
     Refresh();
-    if (hairFailed)
+    if (clipFailed)
+        Status("Some facial clips could not be loaded.");
+    else if (strandFailed || browFailed)
+        Status("Check strand coordinates and point counts.");
+    else if (hairFailed)
         Status("Could not load hair. Use an embedded GLB with baked transforms.");
 }
 
@@ -445,7 +499,9 @@ void HumanoidPanel::Refresh()
     {
         if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
         {
-            if (m_View.Face && m_Page != page)
+            const bool available = std::string_view(page) == "Face" ||
+                (std::string_view(page) == "Animation" && !m_View.Playback.Clips.empty());
+            if (m_View.Face && !available)
                 button->AddClass("humanoid-quiet");
             else
                 button->RemoveClass("humanoid-quiet");
@@ -477,6 +533,11 @@ void HumanoidPanel::Refresh()
             Refresh();
         });
         Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+    }
+    else if (m_View.Face && m_Page == "Animation" && !m_View.Playback.Clips.empty())
+    {
+        Status("Select a clip to play. Drag Time to inspect a pose.");
+        AddFacePlayback(*fields);
     }
     else if (m_View.Face)
     {
@@ -669,6 +730,48 @@ void HumanoidPanel::AddDynamics(UIElement& fields)
     Control(section, "Breathing", m_Settings.Lift * 100.f, [this](float v) { m_Settings.Lift = v / 100.f; }, 0, 3);
     Control(section, "Hair sway", m_Settings.Sway, [this](float v) { m_Settings.Sway = v; }, 0, 25);
     Control(section, "Damping", m_Settings.Damping, [this](float v) { m_Settings.Damping = v; });
+}
+
+void HumanoidPanel::AddFacePlayback(UIElement& fields)
+{
+    auto& playback = m_View.Playback;
+    auto& clip = playback.Clips[playback.Selected];
+    auto& controls = Section(fields, clip.Name, "humanoid-symbol-animation");
+    auto seek = [this](float time) {
+        m_Play = false;
+        m_View.Playback.Time = time;
+        m_View.Playback.Active = true;
+        m_Dirty = true;
+        UpdateButtons();
+    };
+    auto row = InspectorDrag::AddFloatSliderRow(&controls, "Time", playback.Time, 0.f, clip.Duration(),
+                                                 seek, seek, "Time");
+    AddPropertyIcon(*row.Label, "Time");
+    row.Slider->SetId("FaceTime");
+    row.ValueField->SetId("FaceSeconds");
+    InspectorUI::AddActionButton(&controls, "humanoid-template", "Reset to neutral", [this] {
+        m_Play = m_View.Playback.Active = false;
+        m_View.Playback.Time = 0;
+        Refresh();
+    });
+    auto& library = Section(fields, "Library", "humanoid-symbol-animation");
+    for (size_t i = 0; i < playback.Clips.size(); ++i)
+    {
+        auto* button = InspectorUI::AddActionButton(&library, "humanoid-template", playback.Clips[i].Name, [this, i] {
+            m_View.Playback.Selected = i;
+            m_View.Playback.Time = m_Elapsed = 0.f;
+            m_View.Playback.Active = m_Play = true;
+            Refresh();
+        });
+        if (button)
+        {
+            button->SetId("FaceClip" + std::to_string(i));
+            button->AddClass("humanoid-scene-tool");
+            button->AddClass("humanoid-tool-play");
+            if (playback.Selected == i)
+                button->AddClass("humanoid-on");
+        }
+    }
 }
 
 void HumanoidPanel::AddAnimation(UIElement& fields)
@@ -921,7 +1024,12 @@ void HumanoidPanel::ResetPreview(bool keepFace)
     m_Skin = m_JointPage = 0;
     m_JointFilter.clear();
     if (!keepFace)
+    {
+        m_Player.reset();
+        m_FaceModule.Reset();
+        m_Sample = nullptr;
         m_View = {};
+    }
     m_View.Starter = m_Starter;
     m_Dirty = m_Show = true;
     m_Play = m_Turn = m_ViewSettings = m_Find = false;
@@ -965,7 +1073,7 @@ void HumanoidPanel::UpdateButtons()
     if (auto* pill = m_Stage->FindById<Label>("SceneExtensionPill"_sid).Get())
         pill->SetText(m_View.Face ? "Drag to orbit · Scroll to zoom · Right-drag to pan" :
                                    "Drag to orbit · Scroll to zoom · Markers sculpt");
-    show("HPlay"_sid, m_Starter);
+    show("HPlay"_sid, m_Starter || m_Player);
     show("HRig"_sid, !m_View.Face);
     show("HFind"_sid, !m_View.Face);
     for (auto id : {"HFrame"_sid, "HHair"_sid, "HClothes"_sid, "HMarkers"_sid, "HMirror"_sid, "CreateCharacter"_sid})
@@ -973,7 +1081,7 @@ void HumanoidPanel::UpdateButtons()
         auto* button = id == "CreateCharacter"_sid ? FindById(id) : m_Stage->FindById(id);
         if (!button)
             continue;
-        if (m_View.Face && !(id == "HHair"_sid && m_View.HasHairCards()))
+        if (m_View.Face && !(id == "HHair"_sid && m_View.HasHair()))
             button->AddClass("humanoid-quiet");
         else
             button->RemoveClass("humanoid-quiet");
@@ -1046,8 +1154,12 @@ void HumanoidPanel::BindTools()
     bind("HZoom"_sid, [this] { m_View.Zoom = 1; m_View.Pan = {}; });
     bind("HTurn"_sid, [this] { m_Turn = !m_Turn; });
     bind("HPlay"_sid, [this] {
-        if (m_Starter)
+        if (m_Starter || m_Player)
+        {
             m_Play = !m_Play;
+            if (m_Player)
+                m_View.Playback.Active = true;
+        }
         else
             Status("Use Animator Preview on a placed GLB for imported clips.");
     });
@@ -1257,7 +1369,16 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         m_Elapsed += delta;
         if (m_Elapsed >= 1.f / 24)
         {
-            if (m_Play)
+            if (m_Play && m_Player)
+            {
+                auto& playback = m_View.Playback;
+                playback.Time = std::fmod(playback.Time + m_Elapsed, playback.Clips[playback.Selected].Duration());
+                if (auto* slider = FindById<Slider>("FaceTime"_sid).Get())
+                    slider->SetValueWithoutNotify(playback.Time);
+                if (auto* seconds = FindById<FloatField>("FaceSeconds"_sid).Get())
+                    seconds->SetValueWithoutNotify(playback.Time);
+            }
+            else if (m_Play)
                 m_View.Phase = std::fmod(m_View.Phase + 6.283185f * m_Elapsed / m_Settings.Duration, 6.283185f);
             if (m_Turn)
                 m_View.Yaw = std::remainder(m_View.Yaw + 30.f * m_Elapsed, 360.f);
@@ -1267,6 +1388,12 @@ void HumanoidPanel::UpdateSceneTools(float delta)
     }
     if (!m_Dirty)
         return;
+    if (m_Player && m_View.Playback.Active && !m_View.Playback.Evaluate(m_Player.get(), m_Sample))
+    {
+        m_Play = false;
+        UpdateButtons();
+        Status("This clip could not drive the loaded face.");
+    }
     const auto& pixels = m_View.Render(m_Document, m_Settings, m_Page);
     const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(m_View.Width),
                                                 static_cast<uint32>(m_View.Height)};

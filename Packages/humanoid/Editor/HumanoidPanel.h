@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Authoring.h"
+#include "NativeScripting/UserModuleHandle.h"
 #include "Editor/SceneViewTools.h"
 #include "Editor/PanelColorPicker.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
@@ -49,6 +50,7 @@ private:
     void Status(const std::string& message);
     void AddPresets(UIElement& fields);
     void AddPose(UIElement& fields);
+    void AddFacePlayback(UIElement& fields);
     void AddAnimation(UIElement& fields);
     void AddDynamics(UIElement& fields);
     void AddMorphs(UIElement& fields);
@@ -57,6 +59,10 @@ private:
     OpenColorPickerWindowFn m_OpenPicker;
     size_t m_Skin = 0, m_JointPage = 0;
     std::string m_JointFilter;
+    // Destroy the player before unloading the module that owns its destructor.
+    NativeScripting::UserModuleHandle m_FaceModule;
+    std::unique_ptr<void, DestroyPlayer> m_Player{nullptr, nullptr};
+    PosePlayer m_Sample = nullptr;
     CharacterPreview m_View;
     Editor::UndoRedoService* m_Undo = nullptr;
     std::unique_ptr<UIElement> m_Bottom, m_Stage;

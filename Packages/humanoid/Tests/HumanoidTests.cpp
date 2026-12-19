@@ -321,3 +321,27 @@ TEST(Humanoid, HairSidecarUsesTheHairToggleAndSurvivesFaceEdits)
     preview.Hair = false;
     EXPECT_FALSE(preview.Render(doc, {}, "Face").empty());
 }
+
+TEST(Humanoid, FaceTracksInterpolateAndRejectMismatchedSamples)
+{
+    using namespace GameEngine::Humanoid;
+    FaceClip clip;
+    EXPECT_FALSE(clip.Load({{"name","Blink"},{"fps",30},{"tracks",{{"a",{0,1}},{"b",{1}}}}}));
+    ASSERT_TRUE(clip.Load({{"name","Blink"},{"fps",30},{"tracks",{{"a",{0,1,0}}}}}));
+    EXPECT_NEAR(clip.Sample(1.f / 60)[0], .5f, 1.e-5f);
+    EXPECT_NEAR(clip.Sample(2.f / 30)[0], 0.f, 1.e-5f);
+}
+
+TEST(Humanoid, StrandRootTracksTheMovingHeadAndRejectsTruncation)
+{
+    using namespace GameEngine::Humanoid;
+    StrandGroom groom;
+    std::string bytes("\x02\x00", 2);
+    const float points[]{0, 0, 0, 0, 1, 0};
+    bytes.append(reinterpret_cast<const char*>(points), sizeof(points));
+    std::vector<glm::vec3> rest{{0, 0, 0}}, moved{{.6f, .8f, 0}};
+    EXPECT_FALSE(groom.Load(bytes.substr(0, bytes.size() - 1), rest, false));
+    ASSERT_TRUE(groom.Load(bytes, rest, false));
+    const auto root = groom.Root(0, rest);
+    EXPECT_NEAR(glm::distance(groom.Root(0, moved) - root, moved[0]), 0.f, .0001f);
+}
