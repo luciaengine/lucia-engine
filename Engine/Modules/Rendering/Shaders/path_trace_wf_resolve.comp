@@ -1081,9 +1081,18 @@ void main()
 
     float glassMeta = movingTransmission ? min(receiver, kGlassMotionHit) : kGlassHit;
     float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
-    // Ray generation owns the normal and depth. Adjacent pixels read them during reprojection.
+    // Only the stationary silhouette path can turn a sky miss into mixed
+    // coverage. It needs foreground depth for denoising and the next sample.
+    // Motion reprojection reads adjacent guides, so leave those untouched.
+    if (sameResStatic && cg0.w <= 0.0 && gDepth > 0.0)
+    {
+        ge_ptGuide[pxIdx * 3u] = vec4(gNormal, gDepth);
+        // Ray generation skipped the miss. A positive guide now makes both
+        // slots readable, so invalidate the lighting left by an older frame.
+        ge_ptReservoirs[pxIdx] = GE_PTReservoir(vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0), vec4(0.0));
+        ge_ptGiReservoirs[pxIdx] = GE_PTGiReservoir(vec4(0.0), vec4(0.0), vec4(0.0));
+    }
     // A deferred matte hit already has its final guide from ray generation.
-    // A sky miss may acquire mixed coverage from the previous silhouette.
     if (hasPrimary || traceThisPixel)
     {
         if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)))

@@ -52270,6 +52270,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         ViewReadbackResult frame24{};
         ViewReadbackResult frame64{};
         ViewReadbackResult frame68{};
+        constexpr size_t kEdgePixels = 64u * 64u;
+        uint32_t mixedPixels = 0;
+        uint32_t missingDepth = 0;
         ViewReadbackResult silhouette32{};
         ViewReadbackResult silhouette36{};
         std::array<ViewReadbackResult, 8> startup{};
@@ -52326,6 +52329,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
             std::shared_ptr<RGReadbackTicket> ticket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> momentsTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> guideTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> colorTicket;
             constexpr size_t kHistoryPixels = 256u * 256u;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
@@ -52387,6 +52391,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.SkyIntensity = 1.0f;
 
                 const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                if (executed == 103)
+                {
+                    // Both slots have converged on the exterior view. Check the
+                    // coverage marker and foreground depth from the same slot.
+                    char name[kRenderViewNameCapacity];
+                    FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
+                    momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kEdgePixels * 4u * sizeof(float), "PTSC.EdgeMoments");
+                    FormatViewName(name, "PathTracing.Guide0.View", viewId, "");
+                    guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kEdgePixels * 12u * sizeof(float), "PTSC.EdgeGuide");
+                }
                 if (executed == 183)
                 {
                     char name[kRenderViewNameCapacity];
@@ -52417,6 +52433,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (ticket->TryGet(rb))
                 {
                     ++executed;
+                    if (executed == 104)
+                    {
+                        std::vector<float> metadata(kEdgePixels * 4u);
+                        std::vector<float> guides(kEdgePixels * 12u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
+                        ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(float)));
+                        for (size_t pixel = 0; pixel < kEdgePixels; ++pixel)
+                        {
+                            if (metadata[pixel * 4u + 1u] >= -1.0f)
+                                continue;
+                            ++mixedPixels;
+                            if (!(guides[pixel * 12u + 3u] > 0.0f))
+                                ++missingDepth;
+                        }
+                        EXPECT_GT(mixedPixels, 0u);
+                        EXPECT_EQ(missingDepth, 0u);
+                    }
                     if (executed == 184)
                     {
                         std::vector<float> metadata(kHistoryPixels * 4u);
