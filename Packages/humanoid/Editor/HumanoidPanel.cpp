@@ -501,11 +501,11 @@ Button* ToolButton(UIElement& row, const char* style, const std::string& text, s
     return raw;
 }
 
-UIElement& ToolRow(UIElement& parent)
+UIElement& ToolRow(UIElement& parent, const char* style = "humanoid-options")
 {
     auto row = std::make_unique<UIElement>();
     auto& result = *row;
-    row->AddClass("humanoid-options");
+    row->AddClass(style);
     parent.AddChild(std::move(row));
     return result;
 }
@@ -661,11 +661,11 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             eye->AddClass("humanoid-visible");
     }
     auto& inspection = Section(fields, "Fabric properties");
-    auto& tabs = ToolRow(inspection);
+    auto& tabs = ToolRow(inspection, "inspector-subtab-row");
     constexpr const char* modes[] = {"Shaded", "Strain", "Contact"};
     for (int i = 0; i < 3; ++i)
     {
-        auto* button = ToolButton(tabs, "humanoid-option", modes[i], [this, i] {
+        auto* button = ToolButton(tabs, "segmented-button", modes[i], [this, i] {
             m_View.Fabric.Mode = i;
             m_View.Fabric.Visible[m_View.Fabric.Selected] = true;
             m_View.Clothing = true;
@@ -673,13 +673,12 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             Refresh();
         });
         if (i == fabric.Mode)
-            button->AddClass("humanoid-on");
+            button->AddClass("segmented-button-selected");
     }
-    auto summary = std::make_unique<Label>();
-    summary->SetId("FabricStats");
-    summary->AddClass("humanoid-info");
-    summary->SetTooltip("Peak edge stretch and percentage of triangles touching estimated body volumes in the fitted rest pose");
-    inspection.AddChild(std::move(summary));
+    InspectorUI::AddReadoutRow(&inspection, "Peak stretch", "Largest fitted edge extension", "—", nullptr)
+        ->SetId("FabricStats");
+    InspectorUI::AddReadoutRow(&inspection, "Body contact", "Triangles touching fitted body volumes", "—", nullptr)
+        ->SetId("FabricContact");
     if (fabric.Mode == 1)
         Caption(inspection, "Blue −25%     Green rest     Red +25%");
     if (fabric.Mode == 2)
@@ -698,11 +697,11 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
 void HumanoidPanel::AddGaze(UIElement& fields)
 {
     auto& section = Section(fields, "Eye motion", "humanoid-symbol-eyes");
-    auto& modes = ToolRow(section);
+    auto& modes = ToolRow(section, "inspector-subtab-row");
     constexpr const char* names[] = {"Off", "Idle", "Follow cursor"};
     for (int i = 0; i < 3; ++i)
     {
-        auto* button = ToolButton(modes, "humanoid-option", names[i], [this, i] {
+        auto* button = ToolButton(modes, "segmented-button", names[i], [this, i] {
             m_EyeMode = i;
             Refresh();
         });
@@ -767,9 +766,9 @@ void HumanoidPanel::UpdateGaze()
         if (auto* button = FindById<UIElement>(HashStringId("EyeMode" + std::to_string(i))).Get())
         {
             if (i == m_EyeMode)
-                button->AddClass("humanoid-on");
+                button->AddClass("segmented-button-selected");
             else
-                button->RemoveClass("humanoid-on");
+                button->RemoveClass("segmented-button-selected");
         }
 }
 
@@ -1922,8 +1921,9 @@ void HumanoidPanel::UpdateSceneTools(float delta)
     if (auto* stats = FindById<Label>("FabricStats"_sid).Get())
     {
         const auto& fit = m_View.Fabric;
-        stats->SetText(fit.Faces ? std::format("Peak stretch {:.1f}%   Contact {:.1f}%", 100.f * fit.Peak,
-                                              100.f * fit.Contacts / fit.Faces) : "Garment hidden");
+        stats->SetText(fit.Faces ? std::format("{:.1f}%", 100.f * fit.Peak) : "—");
+        if (auto* contact = FindById<Label>("FabricContact"_sid).Get())
+            contact->SetText(fit.Faces ? std::format("{:.1f}%", 100.f * fit.Contacts / fit.Faces) : "—");
     }
     const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(m_View.Width),
                                                 static_cast<uint32>(m_View.Height)};
