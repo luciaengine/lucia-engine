@@ -57,7 +57,9 @@ private:
     nlohmann::json m_RestRotations;
     int m_DigitIndex = 0;
     bool m_IncludePose = true;
-    bool m_SmoothBrush = false;
+    size_t m_StrokeStart = 0;
+    int m_SmoothBrush = 0;
+    float m_SmoothStrength = .4f;
     void LoadDrawing();
     void AddDigits(UIElement& fields);
     void AddFaces(UIElement& fields);

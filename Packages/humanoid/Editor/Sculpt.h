@@ -13,7 +13,7 @@ struct SculptStroke
     glm::vec3 Center, Delta;
     float Radius;
     bool Mirror;
-    bool Smooth = false;
+    float Smooth = 0.f;
 
     glm::vec3 Move(glm::vec3 point) const
     {
@@ -29,13 +29,39 @@ struct SculptStroke
     }
 };
 
+inline void ClearSmoothing(CharacterDocument& doc)
+{
+    auto& extras = doc.Model["asset"]["extras"];
+    if (!extras.contains("luciaSculpt") || !extras["luciaSculpt"].is_array())
+        return;
+    auto& strokes = extras["luciaSculpt"];
+    auto remaining = nlohmann::json::array(), examples = nlohmann::json::object();
+    for (size_t i = 0; i < strokes.size(); ++i)
+    {
+        if (strokes[i].is_array() && strokes[i].size() == 9 && strokes[i][8] != 0)
+            continue;
+        auto key = std::to_string(i);
+        if (extras.contains("correctives") && extras["correctives"].contains(key))
+            examples[std::to_string(remaining.size())] = extras["correctives"][key];
+        remaining.push_back(strokes[i]);
+    }
+    if (examples.empty())
+        extras.erase("correctives");
+    else
+        extras["correctives"] = std::move(examples);
+    if (remaining.empty())
+        extras.erase("luciaSculpt");
+    else
+        strokes = std::move(remaining);
+}
+
 inline bool CaptureCorrective(CharacterDocument& doc)
 {
     auto& extras = doc.Model["asset"]["extras"];
     if (!extras.contains("luciaSculpt") || !extras["luciaSculpt"].is_array() || extras["luciaSculpt"].empty())
         return false;
     auto& edits = extras["luciaSculpt"];
-    if (edits.back().size() == 9 && edits.back()[8] == 1)
+    if (edits.back().size() == 9 && edits.back()[8] != 0)
         return false;
     nlohmann::json pose = nlohmann::json::array();
     for (const auto& joint : doc.Model["skins"][0]["joints"])
@@ -83,7 +109,7 @@ inline std::vector<SculptStroke> Strokes(const CharacterDocument& doc)
         if (result.size() == 128 || !s.is_array() || (s.size() != 8 && s.size() != 9) ||
             !std::ranges::all_of(s, [](const auto& n) { return n.is_number(); }) || s[6] <= 0)
             continue;
-        result.push_back({{s[0], s[1], s[2]}, {s[3], s[4], s[5]}, s[6], s[7] != 0, s.size() == 9 && s[8] == 1});
+        result.push_back({{s[0], s[1], s[2]}, {s[3], s[4], s[5]}, s[6], s[7] != 0, s.size() == 9 ? std::clamp(s[8].get<float>(), -1.f, 1.f) : 0.f});
         if (extras.contains("correctives"))
         {
             const auto key = std::to_string(result.size() - 1);
@@ -97,17 +123,24 @@ inline std::vector<SculptStroke> Strokes(const CharacterDocument& doc)
 // Smooth the preceding displacement field without eroding the underlying mesh.
 inline glm::vec3 SculptPoint(glm::vec3 point, const std::vector<SculptStroke>& edits)
 {
-    glm::vec3 offset(0);
+    glm::vec3 offset(0), original(0);
     for (const auto& stroke : edits)
     {
         if (!stroke.Smooth)
         {
-            offset += stroke.Move(point);
+            const auto displacement = stroke.Move(point);
+            offset += displacement;
+            original += displacement;
             continue;
         }
         auto mask = stroke;
         mask.Delta = {0, 1, 0};
-        const float blend = std::min(1.f, mask.Move(point).y);
+        const float blend = std::min(1.f, mask.Move(point).y) * std::abs(stroke.Smooth);
+        if (stroke.Smooth < 0.f)
+        {
+            offset = glm::mix(offset, original, blend);
+            continue;
+        }
         if (blend <= 0.f)
             continue;
         glm::vec3 average(0);

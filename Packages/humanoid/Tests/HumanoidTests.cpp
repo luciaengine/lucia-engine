@@ -952,3 +952,20 @@ TEST(Humanoid, ReferenceSetIncludesPixelsAndIndependentAlignment)
     EXPECT_EQ(loaded.Drawing().Photo.Pixels, back.Photo.Pixels);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ClearingSmoothingKeepsCorrectiveIndices)
+{
+    auto doc = MakeStarterRig();
+    auto& extras = doc.Model["asset"]["extras"];
+    extras["luciaSculpt"] = {{0,0,0,.1f,0,0,.2f,0},{0,0,0,0,0,0,.1f,0,.4f},{0,0,0,0,.1f,0,.2f,0}};
+    ASSERT_TRUE(CaptureCorrective(doc));
+    EXPECT_LT(SculptPoint({}, Strokes(doc)).x,.1f);
+    ClearSmoothing(doc);
+    EXPECT_EQ(Strokes(doc).size(),2u);
+    EXPECT_TRUE(extras["correctives"].contains("1"));
+    EXPECT_FALSE(extras["correctives"].contains("2"));
+    EXPECT_FLOAT_EQ(SculptPoint({},Strokes(doc)).x,.1f);
+}
+}

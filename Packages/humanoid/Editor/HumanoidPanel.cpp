@@ -17,6 +17,7 @@
 #include "Image/Decode.h"
 #include "Image/Encode.h"
 #include "Input/InputSystem.h"
+#include "Input/KeyCodes.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIManager.h"
 #include "Components/Rendering/MorphTargetWeights.h"
@@ -1650,13 +1651,28 @@ void HumanoidPanel::Refresh()
         Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
         if (!m_View.Face)
         {
-            auto* row = InspectorUI::AddRow(&view);
-            InspectorUI::AddLabel(row, "Smooth sculpt");
-            InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_SmoothBrush)->SetOnValueChanged([this](bool on) {
-                m_SmoothBrush = on;
-                m_View.Markers = true;
-                m_Dirty = true;
-            });
+            auto& bar = ToolRow(view,"inspector-subtab-row");
+            constexpr const char* brushes[] = {"Move","Smooth","Restore"};
+            for (int i = 0; i < 3; ++i)
+            {
+                auto* button = ToolButton(bar,"segmented-button",brushes[i],[this,i] {
+                    m_SmoothBrush = i;
+                    m_View.Markers = true;
+                    Refresh();
+                });
+                if (i == m_SmoothBrush)
+                    button->AddClass("segmented-button-selected");
+            }
+            if (m_SmoothBrush)
+            {
+                Control(view, "Strength",m_SmoothStrength,[this](float v) { m_SmoothStrength = v; }, .01f,1.f);
+                InspectorUI::AddActionButton(&view,"humanoid-template","Clear smoothing",[this] {
+                    m_History.Begin(m_Undo,"Clear sculpt smoothing");
+                    ClearSmoothing(m_Document);
+                    m_History.Commit();
+                    Refresh();
+                });
+            }
         }
         auto& refs = Section(*fields, "Drawing references");
         auto& tabs = ToolRow(refs, "inspector-subtab-row");
@@ -1679,6 +1695,20 @@ void HumanoidPanel::Refresh()
             ToolButton(actions, "humanoid-option", "Clear", [this] {
                 m_View.Drawing() = {};
                 m_View.Reference = false;
+                Refresh();
+            });
+            InspectorUI::AddActionButton(&refs, "humanoid-template", "Align all views", [this] {
+                const auto active = m_View.DrawingIndex;
+                m_Turn = false;
+                for (int i = 0; i < int(m_View.Drawings.size()); ++i)
+                {
+                    if (!m_View.Drawings[i].Photo.Valid)
+                        continue;
+                    m_View.SelectDrawing(i);
+                    m_View.Render(m_Document,m_Settings,m_Page);
+                    m_View.FitDrawing();
+                }
+                m_View.SelectDrawing(active);
                 Refresh();
             });
             const auto& d = m_View.Drawing();
@@ -2669,6 +2699,37 @@ void HumanoidPanel::BindTools()
     if (!image || image->HasClass("humanoid-bound"))
         return;
     image->AddClass("humanoid-bound");
+    image->SetFocusable(true);
+    image->RegisterEventHandler(kEventKeyDown,[this](UIEvent& e) {
+        if (e.Key == Input::kKeyCode_Escape && m_Hit)
+        {
+            auto& extras = m_Document.Model["asset"]["extras"];
+            auto& strokes = extras["luciaSculpt"];
+            if (strokes.size() > m_StrokeStart)
+                strokes.erase(strokes.begin()+m_StrokeStart,strokes.end());
+            if (strokes.empty())
+                extras.erase("luciaSculpt");
+            m_History.Commit();
+            m_Hit.reset();
+            m_Dragging = false;
+        }
+        else if (e.Key == Input::kKeyCode_Escape && (m_Play || m_View.Playback.Active))
+        {
+            m_Play = m_View.Playback.Active = false;
+            m_View.Phase = 0;
+        }
+        else if (e.Key == Input::kKeyCode_Space && (m_Starter || m_Player) && !m_Dragging)
+        {
+            m_Play = !m_Play;
+            if (m_Player)
+                m_View.Playback.Active = true;
+        }
+        else
+            return;
+        e.Stop();
+        UpdateButtons();
+        m_Dirty = true;
+    });
     auto point = [this, image](UIEvent& e) {
         const auto bounds = image->GetWindowRect();
         const float scale = std::max(.001f, std::min(bounds.Width / m_View.Width,
@@ -2737,8 +2798,10 @@ void HumanoidPanel::BindTools()
             if (m_Hit)
             {
                 m_History.Begin(m_Undo, "Sculpt Humanoid");
-                m_Document.Model["asset"]["extras"]["luciaSculpt"].push_back(
-                    {m_Hit->x, m_Hit->y, m_Hit->z, 0, 0, 0, m_Brush, m_Mirror ? 1 : 0, m_SmoothBrush ? 1 : 0});
+                auto& strokes = m_Document.Model["asset"]["extras"]["luciaSculpt"];
+                m_StrokeStart = strokes.size();
+                const float strength = m_SmoothBrush == 1 ? m_SmoothStrength : m_SmoothBrush == 2 ? -m_SmoothStrength : 0.f;
+                strokes.push_back({m_Hit->x,m_Hit->y,m_Hit->z,0,0,0,m_Brush,m_Mirror ? 1 : 0,strength});
                 m_Dirty = true;
             }
             else
@@ -2802,9 +2865,16 @@ void HumanoidPanel::BindTools()
             auto& stroke = m_Document.Model["asset"]["extras"]["luciaSculpt"].back();
             if (m_SmoothBrush)
             {
-                if (auto hit = m_View.Pick(int(p.x), int(p.y)))
+                auto& strokes = m_Document.Model["asset"]["extras"]["luciaSculpt"];
+                if (auto hit = m_View.Pick(int(p.x), int(p.y)); hit && strokes.size() < 128 &&
+                    glm::distance(*m_Hit,*hit) >= m_Brush * .35f)
+                {
+                    auto dab = stroke;
                     for (int i = 0; i < 3; ++i)
-                        stroke[i] = (*hit)[i];
+                        dab[i] = (*hit)[i];
+                    strokes.push_back(std::move(dab));
+                    m_Hit = hit;
+                }
             }
             else
             {
