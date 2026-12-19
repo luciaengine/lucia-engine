@@ -19,6 +19,8 @@ paths:
 - Generic stays generic: a base class carries only what every subtype uses; engine UI core never special-cases a control type; a view does not know whether it is "primary" or in play mode.
 
 - A control is a class on the UI control base with its layout in XML and its styling in CSS, placed in the module that owns its use under that module's UI folder (`Controls`, `Inspectors`, `Panels` as the module needs) and registered through the registries. No imperative layout inside a panel, no control assembled from raw elements in place, no control filed under a hub. A control two modules share lives in the UI module's controls.
+- Prefer icon buttons or icon-plus-text buttons with transparent backgrounds for new editor actions. Use the top toolbar's tint and brightness states for hover and press feedback. Do not use gray button fills for editor actions.
+
 - One editor design system: a badge, a pill, a notice row (text plus its fix as a button), a context-menu entry (label plus icon) and a pictured option are shared controls under `Engine/Modules/UI/Include/UI/Controls` or `Apps/Editor/Include/UI/Controls`, and a feature never styles its own. The same state reads the same in every panel: one pill color and one word for Added, for Removed, for an override. A shared control that lacks something gains it first, in a commit of its own (`CLAUDE.md`, Know what exists before you write).
 
 ## Understood without explanation
@@ -44,6 +46,10 @@ With no `--project` the project root falls back to the executable directory and 
 ## Previews and commits
 
 A field previews while the user types or drags. A preview is a function of the value the edit started from and the current input, never of the previous preview: typing 70 over 75 passes through 7. A setter that also adjusts another field (a clamp that depends on the edited value) applies that adjustment once, at commit; a row that applies it on every keystroke destroys the dependent field's stored value. A committed field shows what the component stores, with its caption.
+
+## Undo and redo
+
+- New editor features that change authored data must support undo and redo through Lucia's shared history. Cover every user-facing edit, including direct manipulation, Inspector edits, and commands. Record one step per gesture or logical operation, avoid history entries for no-op edits, and verify both directions before shipping.
 
 ## Live editor checks
 
