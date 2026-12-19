@@ -77,6 +77,7 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
 // ID 4 ends the two-pass mode at stride two with the adaptive final pass.
 const uint kAdaptiveMotionPass = 4u;
 layout(constant_id = 0) const uint kMotionPass = 0u;
+layout(constant_id = 1) const uint kUseFilterStrips = 0u;
 
 uvec4 DenoiseFlags()
 {
@@ -720,7 +721,9 @@ void main()
     }
 
     ivec2 dims = traceDims;
-    uvec2 group = DenoiseFlags().z == 0u ? gl_WorkGroupID.xy : FilterGroup();
+    uvec2 group = gl_WorkGroupID.xy;
+    if (kUseFilterStrips != 0u && DenoiseFlags().z != 0u)
+        group = FilterGroup();
     ivec2 p = ivec2(group * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy);
     // Group pixels by their phase modulo the stride. Incomplete blocks keep
     // ordinary addressing, so dispatch sizes need no extra padding.
