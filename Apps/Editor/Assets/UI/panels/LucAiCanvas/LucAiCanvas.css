@@ -1,17 +1,118 @@
 .lucai-workspace {
+    --lucai-ink: #e4f2ef;
+    --lucai-muted: #9ab6b2;
+    --lucai-divider: #28403f;
+    --lucai-side: #142121;
+    --lucai-accent: var(--menu-icon-teal);
+    --lucai-highlight: #234743;
+    --lucai-background: #111a1b;
+    --lucai-field-background: #0e1819;
+    --lucai-preview-background: #10191a;
+    --lucai-accent-text: #102222;
+    --lucai-accent-hover: #94eeea;
     flex-grow: 1;
     min-height: 0;
+    background-color: var(--lucai-background);
+    color: var(--lucai-ink);
 }
 
 .lucai-toolbar {
     flex-direction: row;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px;
-    border-style: solid;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
     border-bottom-width: 1px;
-    border-color: var(--ui_color_border);
+    border-color: var(--lucai-divider);
+    background-color: var(--lucai-side);
 }
+
+.lucai-view-group {
+    flex-direction: row;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: var(--lucai-divider);
+}
+
+.lucai-tool-group {
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+}
+
+.lucai-toolbar-spacer {
+    flex-grow: 1;
+    min-width: 0;
+}
+
+.lucai-button {
+    gap: 6px;
+    padding: 4px 8px;
+    min-height: 30px;
+    border-width: 1px;
+    border-color: transparent;
+    border-radius: 5px;
+    color: var(--lucai-ink);
+    background-color: transparent;
+}
+
+.lucai-button:hover {
+    background-color: var(--lucai-highlight);
+    border-color: var(--lucai-divider);
+}
+
+.lucai-button:disabled {
+    color: var(--ui_color_text_disabled);
+}
+
+.lucai-view-active {
+    background-color: var(--lucai-highlight);
+    border-color: var(--lucai-accent);
+}
+
+.lucai-icon-button {
+    width: 30px;
+    padding: 4px;
+}
+
+.lucai-run {
+    min-width: 70px;
+    background-color: var(--lucai-accent);
+    color: var(--lucai-accent-text);
+    border-color: var(--lucai-accent);
+}
+
+.lucai-run:hover {
+    background-color: var(--lucai-accent-hover);
+    border-color: var(--lucai-accent-hover);
+}
+
+.lucai-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-image-tint: var(--lucai-accent);
+    pointer-events: none;
+    order: -1;
+}
+
+.lucai-run-icon { background-image-tint: var(--lucai-accent-text); }
+.lucai-icon-graph { background-image: url("editor:Icons/node.svg"); }
+.lucai-icon-list { background-image: url("editor:Icons/list.svg"); }
+.lucai-icon-prompt { background-image: url("editor:Icons/document.svg"); }
+.lucai-icon-image { background-image: url("editor:Icons/image.svg"); }
+.lucai-icon-generate { background-image: url("editor:Icons/sparkles.svg"); }
+.lucai-icon-frame { background-image: url("editor:Icons/frame_all.svg"); }
+.lucai-icon-save { background-image: url("editor:Icons/save.svg"); }
+.lucai-icon-play { background-image: url("editor:Icons/play-symbol.svg"); }
+.lucai-icon-stop { background-image: url("editor:Icons/stop-symbol.svg"); }
+.lucai-icon-folder { background-image: url("editor:Icons/folder.svg"); }
+.lucai-icon-delete { background-image: url("editor:Icons/trash.svg"); }
 
 .lucai-body {
     flex-direction: row;
@@ -28,36 +129,122 @@
     overflow: hidden;
 }
 
+.lucai-list-pane {
+    width: 188px;
+    flex-shrink: 0;
+    min-height: 0;
+    background-color: var(--lucai-side);
+    border-right-width: 1px;
+    border-color: var(--lucai-divider);
+}
+
+.lucai-list-expanded {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+}
+
+.lucai-pane-header {
+    min-height: 42px;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px;
+    border-bottom-width: 1px;
+    border-color: var(--lucai-divider);
+}
+
+.lucai-heading {
+    font-size: 14px;
+    color: var(--lucai-ink);
+    font-weight: bold;
+}
+
 .lucai-task-list {
     flex-grow: 1;
     min-height: 0;
 }
 
-.lucai-details {
-    width: 270px;
-    flex-shrink: 0;
-    gap: 12px;
-    padding: 12px;
-    border-style: solid;
-    border-left-width: 1px;
-    border-color: var(--ui_color_border);
+.lucai-task-row {
+    justify-content: flex-start;
+    align-items: flex-start;
+    margin: 3px 6px;
+    padding: 6px;
+    gap: 6px;
+    min-width: 0;
 }
 
-.lucai-heading {
-    font-size: 15px;
-    color: var(--ui_color_text_bright);
-    padding: 8px;
+.lucai-task-copy {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    gap: 3px;
+    pointer-events: none;
+}
+
+.lucai-task-name {
+    color: var(--lucai-ink);
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+}
+
+.lucai-task-detail {
+    color: var(--lucai-muted);
+    font-size: 12px;
+    pointer-events: none;
+}
+
+.lucai-task-state {
+    align-self: flex-start;
+    min-height: 18px;
+    font-size: 12px;
+    pointer-events: none;
+}
+
+.lucai-details {
+    width: 250px;
+    flex-shrink: 0;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--lucai-side);
+    border-left-width: 1px;
+    border-color: var(--lucai-divider);
+}
+
+.lucai-inspector-scroll {
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.lucai-inspector-content {
+    gap: 7px;
+    padding: 9px;
+}
+
+.lucai-selection {
+    font-weight: bold;
+    font-size: 14px;
+    color: var(--lucai-ink);
 }
 
 .lucai-detail-group {
-    gap: 6px;
+    gap: 4px;
+}
+
+.lucai-field-label {
+    color: var(--lucai-muted);
+    font-size: 12px;
 }
 
 .lucai-field {
-    background-color: var(--ui_color_bg_input);
-    border-style: solid;
+    background-color: var(--lucai-field-background);
     border-width: 1px;
-    border-color: var(--ui_color_border);
+    border-color: var(--lucai-divider);
     border-radius: 4px;
     min-height: 28px;
 }
@@ -67,54 +254,49 @@
 }
 
 .lucai-preview {
-    height: 170px;
+    height: 176px;
+    border-width: 1px;
+    border-radius: 6px;
+    border-color: var(--lucai-divider);
+    background-color: var(--lucai-preview-background);
     background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
 }
 
-.lucai-task-row {
-    flex-direction: row;
-    align-items: center;
-    padding: 8px 12px;
-    gap: 12px;
-    border-style: solid;
-    border-bottom-width: 1px;
-    border-color: var(--ui_color_border);
-}
-
-.lucai-task-title {
-    --ui_button_toggle_on_border: var(--ui_color_accent);
-    width: 160px;
-    min-width: 0;
-    flex-shrink: 0;
-    overflow: hidden;
+.lucai-inspector-action {
+    align-self: flex-start;
     justify-content: flex-start;
 }
 
-.lucai-task-detail {
-    flex-grow: 1;
-    flex-shrink: 1;
-    flex-basis: 0;
-    min-width: 0;
-    color: var(--ui_color_text_dim);
-    text-overflow: ellipsis;
-    overflow: hidden;
+.lucai-results {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 5px;
 }
 
-.lucai-task-state {
-    min-width: 76px;
-    color: var(--ui_color_text);
+.lucai-result-tile {
+    padding: 2px;
+    width: 50px;
+    height: 46px;
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+    border-color: var(--lucai-divider);
+}
+
+.lucai-result-selected {
+    border-color: var(--lucai-accent);
 }
 
 .lucai-run-strip {
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    padding: 8px;
-    border-style: solid;
+    padding: 7px 10px;
     border-top-width: 1px;
-    border-color: var(--ui_color_border);
+    border-color: var(--lucai-divider);
+    background-color: var(--lucai-side);
 }
 
 .lucai-progress {
@@ -125,5 +307,31 @@
 .lucai-status {
     flex-grow: 1;
     min-width: 0;
-    color: var(--ui_color_text_dim);
+    color: var(--lucai-muted);
+}
+
+.lucai-preview-picture {
+    flex-grow: 1;
+    min-height: 0;
+    border-radius: 6px;
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.lucai-node-preview {
+    position: absolute;
+    border-radius: 4px;
+    background-color: var(--lucai-background);
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.lucai-node-picture {
+    flex-grow: 1;
+    min-height: 0;
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+    pointer-events: none;
 }

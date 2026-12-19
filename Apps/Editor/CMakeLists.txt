@@ -581,6 +581,7 @@ set(EDITOR_SOURCES
 	Source/Panels/LucAiCanvas/CanvasWorkflow.cpp
 	Source/Panels/LucAiCanvas/CanvasImageGenerator.cpp
 	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
+	Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
 	Source/Graph/GraphRouteSolver.cpp
 	Source/Graph/GraphNode/GraphNode.cpp
 	Source/Graph/GraphNode/GraphNodeIcons.cpp

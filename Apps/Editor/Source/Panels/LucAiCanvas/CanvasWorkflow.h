@@ -37,5 +37,6 @@ struct CanvasRun
 };
 
 std::string Parameter(const Graph::Node& node, std::string_view key);
+std::string ImageParameter(const Graph::Node& node);
 CanvasRun PlanRun(const Graph::Model& graph);
 } // namespace GameEngine::Editor::LucAi

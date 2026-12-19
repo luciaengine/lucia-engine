@@ -44,6 +44,8 @@ private:
     void DeleteSelection();
     void SelectView(bool list);
     void RefreshList();
+    void RefreshResults();
+    void SelectTask(const std::string& id);
     void RefreshSelection();
     void RefreshRunControls();
     void OnGraphChanged();
@@ -52,6 +54,7 @@ private:
     void ChooseReference();
     void OpenPreview();
     std::filesystem::path SelectedImage();
+    std::filesystem::path TaskImage(const Graph::Node& node) const;
     void SetStatus(const std::string& status);
 
     void StartRun();
@@ -67,10 +70,11 @@ private:
     WeakRef<GraphCanvas> m_Canvas;
     UIManagerRef m_RefreshManager;
     uint64_t m_RefreshToken = 0;
-    bool m_ListVisible = false;
+    bool m_ListExpanded = false;
     bool m_Dirty = false;
     bool m_WorkflowReadable = true;
     bool m_ListDirty = true;
+    bool m_ResultsDirty = true;
     bool m_SelectionDirty = true;
     std::string m_Status;
     std::filesystem::path m_PreviewPath;

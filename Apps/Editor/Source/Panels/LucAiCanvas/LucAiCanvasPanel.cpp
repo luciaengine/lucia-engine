@@ -1,5 +1,7 @@
 #include "LucAiCanvasPanel.h"
 
+#include "LucAiGraphNode.h"
+
 #include "Core/Engine.h"
 #include "Editor/Assets/EditorAssetActions.h"
 #include "Editor/EditorPaths.h"
@@ -105,6 +107,38 @@ void Show(UIElement* element, bool visible)
         element->AddClass("hidden");
 }
 
+const char* TaskIcon(const Graph::Node& node)
+{
+    if (node.TypeId == kPrompt)
+        return "lucai-icon-prompt";
+    if (node.TypeId == kReference)
+        return "lucai-icon-image";
+    return "lucai-icon-generate";
+}
+
+const char* TaskStateClass(std::string_view state)
+{
+    if (state == "Done" || state == "Image saved" || state == "Ready")
+        return "state-done";
+    if (state == "Running")
+        return "state-busy";
+    if (state == "Failed")
+        return "state-failed";
+    if (state == "Needs input" || state == "Blocked")
+        return "state-attention";
+    return "state-waiting";
+}
+
+void SetClass(UIElement* element, const char* name, bool enabled)
+{
+    if (!element)
+        return;
+    if (enabled)
+        element->AddClass(name);
+    else
+        element->RemoveClass(name);
+}
+
 void SetLabel(Label* label, const std::string& text)
 {
     if (label)
@@ -149,14 +183,27 @@ void LucAiCanvasPanel::BindLayout()
 {
     if (auto* host = FindById("LucAiGraphHost"_sid); host && !m_Canvas.Get())
     {
-        auto canvas = std::make_unique<GraphCanvas>(&m_Graph);
+        auto canvas = std::make_unique<GraphCanvas>(nullptr);
+        canvas->SetNodeFactory([root = m_ProjectRoot] { return std::make_unique<LucAiGraphNode>(root); });
+        canvas->SetModel(&m_Graph);
+        canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(true);
-        canvas->SetOnSelectionChanged([this](const std::string&) { m_SelectionDirty = m_ListDirty = true; });
-        canvas->SetOnLinkSelected([this](const std::string&) { m_SelectionDirty = m_ListDirty = true; });
+        canvas->SetOnSelectionChanged([this](const std::string&) { m_SelectionDirty = true; });
+        canvas->SetOnLinkSelected([this](const std::string&) { m_SelectionDirty = true; });
         canvas->SetOnGraphChanged([this] { OnGraphChanged(); });
+        const auto initialResult = std::ranges::find_if(m_Graph.Nodes, [this](const Graph::Node& node) {
+            return node.TypeId == kGenerate && !TaskImage(node).empty();
+        });
+        if (initialResult != m_Graph.Nodes.end())
+            canvas->SetSelectedNodeId(initialResult->Id);
         m_Canvas = MakeWeakRef(canvas.get());
         host->AddChild(std::move(canvas));
     }
+
+    auto scroll = FindById<ScrollView>("LucAiInspectorScroll"_sid).Get();
+    auto* inspector = FindById("LucAiInspectorContent"_sid);
+    if (scroll && inspector && inspector->GetParent() == scroll)
+        scroll->AddContent(scroll->TakeChild(inspector));
 
     auto bind = [this](StringId id, auto action) {
         if (auto button = FindById<Button>(id).Get())
@@ -184,9 +231,10 @@ void LucAiCanvasPanel::BindLayout()
         ratio->SetOnValueChanged([this](const std::string& value) { SetParameter(kRatio, value); });
     }
     m_PreviewPath.clear();
-    SelectView(m_ListVisible);
+    SelectView(m_ListExpanded);
     SetStatus(m_Status);
     RefreshRunControls();
+    RefreshResults();
     RefreshSelection();
 }
 
@@ -272,26 +320,13 @@ void LucAiCanvasPanel::DeleteSelection()
 
 void LucAiCanvasPanel::SelectView(bool list)
 {
-    m_ListVisible = list;
+    m_ListExpanded = list;
     Show(FindById("LucAiGraphHost"_sid), !list);
-    Show(FindById("LucAiListHost"_sid), list);
     Show(FindById("LucAiFit"_sid), !list);
-    if (auto* graph = FindById("LucAiGraphView"_sid))
-    {
-        if (list)
-            graph->RemoveClass("active");
-        else
-            graph->AddClass("active");
-    }
-    if (auto* tasks = FindById("LucAiListView"_sid))
-    {
-        if (list)
-            tasks->AddClass("active");
-        else
-            tasks->RemoveClass("active");
-    }
-    if (list)
-        RefreshList();
+    SetClass(FindById("LucAiListHost"_sid), "lucai-list-expanded", list);
+    SetClass(FindById("LucAiGraphView"_sid), "lucai-view-active", !list);
+    SetClass(FindById("LucAiListView"_sid), "lucai-view-active", list);
+    RefreshList();
 }
 
 void LucAiCanvasPanel::RefreshList()
@@ -318,27 +353,67 @@ void LucAiCanvasPanel::RefreshList()
             detail = Parameter(node, node.TypeId == kPrompt ? kText : kFile);
             label = detail.empty() ? "Needs input" : "Ready";
         }
-        auto title = UI::Element<Button>()
-            .Id("LucAiTask:" + node.Id)
-            .Class("secondary").Class("lucai-task-title")
-            .Set(&Button::SetText, NodeName(node)).Build();
-        if (selected == &node)
-            title->AddClass("active");
-        title->SetOnClick([this, id = node.Id](UIEvent&) {
-            if (m_Canvas.Get())
-                m_Canvas.Get()->SetSelectedNodeId(id);
-            m_SelectionDirty = true;
-        });
-
-        scroll->AddContent(UI::Element<UIElement>().Class("lucai-task-row")
+        const auto name = NodeName(node);
+        auto copy = UI::Element<UIElement>().Class("lucai-task-copy")
             .Children(
-                std::move(title),
-                UI::Element<Label>().Class("lucai-task-detail").Set(&Label::SetText, detail),
-                UI::Element<Label>().Class("lucai-task-state").Set(&Label::SetText, label))
-            .Build());
+                UI::Element<Label>().Class("lucai-task-name").Set(&Label::SetText, name),
+                UI::Element<Label>().Class("lucai-task-state", "inspector-state-pill", TaskStateClass(label))
+                    .Set(&Label::SetText, label));
+        if (m_ListExpanded && !detail.empty())
+            copy.Children(UI::Element<Label>().Class("lucai-task-detail").Set(&Label::SetText, detail));
+
+        auto row = UI::Element<Button>()
+            .Id("LucAiTask:" + node.Id)
+            .Class("lucai-button", "lucai-task-row")
+            .Set(&UIElement::SetTooltip, detail.empty() ? name : name + " · " + detail)
+            .Children(UI::Element<UIElement>().Class("lucai-icon", TaskIcon(node)), std::move(copy))
+            .Build();
+        if (!row)
+            continue;
+        SetClass(row.get(), "lucai-view-active", selected == &node);
+        row->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
+        scroll->AddContent(std::move(row));
     }
     scroll->SetScrollY(offset);
     m_ListDirty = false;
+}
+
+void LucAiCanvasPanel::RefreshResults()
+{
+    auto* gallery = FindById("LucAiResults"_sid);
+    if (!gallery)
+        return;
+    gallery->RemoveAllChildren();
+    bool hasResults = false;
+    for (const auto& node : m_Graph.Nodes)
+    {
+        if (node.TypeId != kGenerate)
+            continue;
+        const auto image = TaskImage(node);
+        if (image.empty())
+            continue;
+        auto button = UI::Element<Button>().Id("LucAiResult:" + node.Id)
+            .Class("lucai-button", "lucai-result-tile")
+            .Set(&UIElement::SetTooltip, NodeName(node))
+            .Build();
+        if (!button)
+            continue;
+        button->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
+        auto* tile = button.get();
+        gallery->AddChild(std::move(button));
+        if (const auto& show = GetEditorAssetActions().ShowThumbnail)
+            show(*tile, image, 128);
+        hasResults = true;
+    }
+    Show(gallery, hasResults);
+    m_ResultsDirty = false;
+}
+
+void LucAiCanvasPanel::SelectTask(const std::string& id)
+{
+    if (auto* canvas = m_Canvas.Get())
+        canvas->SetSelectedNodeId(id);
+    m_SelectionDirty = true;
 }
 
 Graph::Node* LucAiCanvasPanel::SelectedNode()
@@ -352,18 +427,10 @@ void LucAiCanvasPanel::RefreshSelection()
     const bool prompt = node && node->TypeId == kPrompt;
     const bool reference = node && node->TypeId == kReference;
     const bool generate = node && node->TypeId == kGenerate;
-    if (m_ListVisible)
+    for (const auto& task : m_Graph.Nodes)
     {
-        for (const auto& task : m_Graph.Nodes)
-        {
-            if (auto* row = FindById(HashStringId("LucAiTask:" + task.Id)))
-            {
-                if (&task == node)
-                    row->AddClass("active");
-                else
-                    row->RemoveClass("active");
-            }
-        }
+        SetClass(FindById(HashStringId("LucAiTask:" + task.Id)), "lucai-view-active", &task == node);
+        SetClass(FindById(HashStringId("LucAiResult:" + task.Id)), "lucai-result-selected", &task == node);
     }
     SetLabel(FindById<Label>("LucAiSelected"_sid).Get(), node ? NodeName(*node) : "Select a task");
     Show(FindById("LucAiNameGroup"_sid), node != nullptr);
@@ -401,9 +468,17 @@ void LucAiCanvasPanel::RefreshSelection()
     {
         if (auto* image = FindById("LucAiPreviewImage"_sid))
         {
-            ApplyThumbnailImage(*image, {});
+            image->RemoveAllChildren();
             if (const auto& show = GetEditorAssetActions().ShowThumbnail; show && !preview.empty())
-                show(*image, preview, 512);
+            {
+                auto picture = UI::Element<UIElement>().Class("lucai-preview-picture").Build();
+                if (picture)
+                {
+                    auto* target = picture.get();
+                    image->AddChild(std::move(picture));
+                    show(*target, preview, 512);
+                }
+            }
         }
         m_PreviewPath = preview;
     }
@@ -413,7 +488,7 @@ void LucAiCanvasPanel::RefreshSelection()
 void LucAiCanvasPanel::OnGraphChanged()
 {
     m_TaskStatus.EraseIf([this](const std::string& id, const TaskStatus&) { return !m_Graph.FindNode(id); });
-    m_ListDirty = m_SelectionDirty = true;
+    m_ListDirty = m_SelectionDirty = m_ResultsDirty = true;
     if (!m_Dirty)
     {
         m_Dirty = true;
@@ -435,6 +510,7 @@ void LucAiCanvasPanel::SetParameter(const char* key, const std::string& value)
         if (key == kName && m_Canvas.Get())
         {
             m_Canvas.Get()->RefreshBoundNodeValues();
+            m_ResultsDirty = true;
             SetLabel(FindById<Label>("LucAiSelected"_sid).Get(), NodeName(*node));
         }
     }
@@ -457,15 +533,23 @@ void LucAiCanvasPanel::ChooseReference()
         return;
     }
     SetParameter(kFile, PathToUtf8(relative));
+    if (auto* canvas = m_Canvas.Get())
+    {
+        canvas->ResolveAllNodeOverlaps();
+        canvas->RebuildNodeWidgets();
+    }
     m_SelectionDirty = true;
 }
 
 std::filesystem::path LucAiCanvasPanel::SelectedImage()
 {
-    auto* node = SelectedNode();
-    if (!node || node->TypeId == kPrompt)
-        return {};
-    return ResolveCanvasAsset(m_ProjectRoot, PathFromUtf8(Parameter(*node, node->TypeId == kReference ? kFile : kResult)));
+    const auto* node = SelectedNode();
+    return node ? TaskImage(*node) : std::filesystem::path{};
+}
+
+std::filesystem::path LucAiCanvasPanel::TaskImage(const Graph::Node& node) const
+{
+    return ResolveCanvasAsset(m_ProjectRoot, PathFromUtf8(ImageParameter(node)));
 }
 
 void LucAiCanvasPanel::OpenPreview()
@@ -608,6 +692,12 @@ void LucAiCanvasPanel::FinishTask()
             node->Parameters[kResult] = PathToUtf8(result.File);
         m_TaskStatus.InsertOrAssign(id, {"Done", PathToUtf8(result.File)});
         ++m_Succeeded;
+        m_ResultsDirty = true;
+        if (auto* canvas = m_Canvas.Get())
+        {
+            canvas->ResolveAllNodeOverlaps();
+            canvas->RebuildNodeWidgets();
+        }
     }
     else
         m_TaskStatus.InsertOrAssign(id, {m_Cancel->load() ? "Stopped" : "Failed", result.Error});
@@ -644,9 +734,14 @@ void LucAiCanvasPanel::Update()
         m_Canvas.Get()->FlushDeferredModelMutation();
     if (m_Job.IsValid() && m_Job.IsDone())
         FinishTask();
+    if (m_ListDirty)
+        RefreshList();
+    if (m_ResultsDirty)
+    {
+        RefreshResults();
+        m_SelectionDirty = true;
+    }
     if (m_SelectionDirty)
         RefreshSelection();
-    if (m_ListVisible && m_ListDirty)
-        RefreshList();
 }
 } // namespace GameEngine::Editor::LucAi

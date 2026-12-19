@@ -48,6 +48,15 @@ std::string Parameter(const Graph::Node& node, std::string_view key)
     return {};
 }
 
+std::string ImageParameter(const Graph::Node& node)
+{
+    if (node.TypeId == kReference)
+        return Parameter(node, kFile);
+    if (node.TypeId == kGenerate)
+        return Parameter(node, kResult);
+    return {};
+}
+
 CanvasRun PlanRun(const Graph::Model& graph)
 {
     FlatMap<std::string, Inputs> inputs;
