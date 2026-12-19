@@ -901,6 +901,13 @@ float OceanFFTMaxWavelength(uint cascade, uint cascadeCount)
     return (cascade + 1u == cascadeCount) ? worldSize : worldSize * 0.25;
 }
 
+vec3 OceanSampleFFTBand(vec2 pointXZ, uint cascade)
+{
+    float worldSize = 0.5 * float(1u << cascade);
+    vec2 uv = OceanFFTPatternUV(pointXZ, worldSize);
+    return textureLod(uOceanDisplacement, vec3(uv, float(cascade)), 0.0).xyz;
+}
+
 // Sum the FFT displacement cascades at `pointXZ`, relative to the view's sector (OceanFFTPatternUV). The render
 // passes a minimum wave size so sub-pixel bands do not shimmer as the camera moves; 0 keeps every cascade.
 vec3 OceanSampleDisplacementFilteredAniso(vec2 pointXZ, float minHorizontalWorldSize, float minVerticalWorldSize)
@@ -909,14 +916,12 @@ vec3 OceanSampleDisplacementFilteredAniso(vec2 pointXZ, float minHorizontalWorld
     uint count = min(uFFTCascadeCount, uint(GE_OCEAN_FFT_CASCADES));
     for (uint c = 0u; c < count; ++c)
     {
-        float worldSize = 0.5 * float(1u << c);
         float maxWavelength = OceanFFTMaxWavelength(c, count);
         float hBand = OceanDisplacementBandWeight(maxWavelength, minHorizontalWorldSize);
         float vBand = OceanDisplacementBandWeight(maxWavelength, minVerticalWorldSize);
         if (max(hBand, vBand) <= 1e-4)
             continue;
-        vec2 uv = OceanFFTPatternUV(pointXZ, worldSize);
-        vec3 d = textureLod(uOceanDisplacement, vec3(uv, float(c)), 0.0).xyz;
+        vec3 d = OceanSampleFFTBand(pointXZ, c);
         disp += vec3(d.x * hBand, d.y * vBand, d.z * hBand);
     }
     return disp;
@@ -1122,6 +1127,28 @@ vec3 OceanSampleLocalFFTDisplacement(vec2 worldXZ, uint stream)
     return OceanSampleLocalFFTDisplacementFiltered(worldXZ, stream, 0.0);
 }
 
+vec3 OceanApplyWaveShape(vec2 worldXZ, float minVerticalWorldSize, vec4 waveMask, vec3 d)
+{
+    float atten = uWeight;
+    if (uRespectShallowAttenuation > 0.0)
+    {
+        // Seabed depth: 0 at the shoreline, large in deep water (huge when no
+        // seabed cascade is present, so deep water keeps full waves). Fade the
+        // waves out as the water thins, blended by RespectShallowAttenuation.
+        // Band-limited to the displacement's own resolution: a depth edge
+        // sharper than the mesh spacing would fold into faceted walls.
+        float seabed = OceanSampleSeabedDepthAtScale(worldXZ, 0.5 * minVerticalWorldSize);
+        float shallow = clamp(seabed / max(uSubSurfaceDepthMax, 1.0), 0.0, 1.0);
+        atten *= mix(1.0, shallow, uRespectShallowAttenuation);
+    }
+    d *= atten * waveMask.x;
+    d.xz *= waveMask.y;
+    d.y += waveMask.z;
+    d.xz = clamp(d.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
+    d.y  = clamp(d.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
+    return d;
+}
+
 // FFT displacement with the Shape FFT authoring controls applied: overall Weight,
 // shallow-water attenuation (flatten toward the shoreline by the seabed depth
 // cascade), and the max horizontal/vertical displacement clamps. Used by BOTH the
@@ -1171,24 +1198,7 @@ vec3 OceanShapeDisplacementFilteredAniso(vec2 worldXZ, float minHorizontalWorldS
                            worldXZ, 7u, minHorizontalWorldSize, minVerticalWorldSize),
                     localWeights1.w);
     }
-    float atten = uWeight;
-    if (uRespectShallowAttenuation > 0.0)
-    {
-        // Seabed depth: 0 at the shoreline, large in deep water (huge when no
-        // seabed cascade is present, so deep water keeps full waves). Fade the
-        // waves out as the water thins, blended by RespectShallowAttenuation.
-        // Band-limited to the displacement's own resolution: a depth edge
-        // sharper than the mesh spacing would fold into faceted walls.
-        float seabed = OceanSampleSeabedDepthAtScale(worldXZ, 0.5 * minVerticalWorldSize);
-        float shallow = clamp(seabed / max(uSubSurfaceDepthMax, 1.0), 0.0, 1.0);
-        atten *= mix(1.0, shallow, uRespectShallowAttenuation);
-    }
-    d *= atten * waveMask.x;
-    d.xz *= waveMask.y;
-    d.y += waveMask.z;
-    d.xz = clamp(d.xz, vec2(-uMaxHorizontalDisplacement), vec2(uMaxHorizontalDisplacement));
-    d.y  = clamp(d.y, -uMaxVerticalDisplacement, uMaxVerticalDisplacement);
-    return d;
+    return OceanApplyWaveShape(worldXZ, minVerticalWorldSize, waveMask, d);
 }
 
 vec3 OceanShapeDisplacementFiltered(vec2 worldXZ, float minWorldSize)
