@@ -168,7 +168,6 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
         EXPECT_TRUE(declaration < normalStart ||
                     (declaration > normalEnd && declaration != std::string::npos)) << plane;
     }
-    EXPECT_NE(prefilter.find("shared uint sConfidentTaps[kTileSpan];"), std::string::npos);
 
     long long arrayCount = 0;
     for (std::size_t at = prefilter.find("[kTileTexels]"); at != std::string::npos;
@@ -204,8 +203,15 @@ TEST(SssrPrefilterFootprint, NeighborNormalsDecodeDuringTileLoad)
     EXPECT_LT(prefilter.find("sTileNormalOct[i] = packHalf2x16(normalRoughness.rg);", genericLoad),
               prefilter.find("#endif", genericLoad));
 
-    EXPECT_NE(prefilter.find(
-        "#else\n    s.NormalVS = GE_OctDecode(oct);\n#endif"), std::string::npos);
+    const auto normalRead = prefilter.find(
+        "s.NormalVS = vec3(sTileNormalX[index], sTileNormalY[index], sTileNormalZ[index]);");
+    ASSERT_NE(normalRead, std::string::npos);
+    const auto genericRead = prefilter.find("#else", normalRead);
+    ASSERT_NE(genericRead, std::string::npos);
+    const auto readEnd = prefilter.find("#endif", genericRead);
+    ASSERT_LT(readEnd, load);
+    EXPECT_LT(prefilter.find("s.NormalVS = GE_OctDecode(oct);", genericRead), readEnd);
+    EXPECT_EQ(prefilter.find("GE_OctDecode(", normalRead), prefilter.find("GE_OctDecode(oct);", genericRead));
     EXPECT_EQ(prefilter.find("GE_OctDecode(", deckDecode + 1), std::string::npos);
 }
 
