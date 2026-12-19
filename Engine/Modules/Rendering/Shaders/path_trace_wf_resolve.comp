@@ -520,9 +520,9 @@ void main()
                     for (int ti = 0; ti < 4; ++ti)
                     {
                         ivec2 q = basePx + bOffsets[ti];
-                        if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
-                            continue;
-                        uint qIdx = uint(q.y) * prevW + uint(q.x);
+                        // Bound the load address only. Outside taps still contribute zero weight.
+                        ivec2 bounded = clamp(q, ivec2(0), ivec2(prevW, prevH) - 1);
+                        uint qIdx = uint(bounded.y) * prevW + uint(bounded.x);
                         // Issue both history reads alongside the guides. Select each
                         // contribution separately so a rejected lobe cannot leak NaNs.
                         vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
@@ -532,7 +532,7 @@ void main()
                         vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                         vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                         vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                        bool reject = pg0.w <= 0.0 || dot(gNormal, pg0.xyz) <= 0.88 ||
+                        bool reject = any(notEqual(q, bounded)) || pg0.w <= 0.0 || dot(gNormal, pg0.xyz) <= 0.88 ||
                             abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
                             (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
                             abs(gSpecRough - pg2.w) >= 0.25;
@@ -567,18 +567,15 @@ void main()
                                 vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                                 vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                                 vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                                if (pg0.w <= 0.0 ||
+                                bool reject = pg0.w <= 0.0 ||
                                     dot(gNormal, pg0.xyz) <= 0.88 ||
                                     abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
                                     (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                                    abs(gSpecRough - pg2.w) >= 0.25)
-                                    continue;
-                                if (pmD.w < 0.0)
-                                    continue;
-                                histDiffRgb += paD.rgb;
-                                histDiffCount += paD.a;
-                                histDiffMom += pmD.xy;
-                                totalDiffW += 1.0;
+                                    abs(gSpecRough - pg2.w) >= 0.25 || pmD.w < 0.0;
+                                histDiffRgb += reject ? vec3(0.0) : paD.rgb;
+                                histDiffCount += reject ? 0.0 : paD.a;
+                                histDiffMom += reject ? vec2(0.0) : pmD.xy;
+                                totalDiffW += reject ? 0.0 : 1.0;
                             }
                         }
                         if (totalDiffW > 1e-4)
@@ -722,17 +719,14 @@ void main()
                             vec4 pmS = PtPreviousMoments(qIdx, 1u);
                             vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                             vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                            if (pg0.w <= 0.0 ||
+                            bool reject = pg0.w <= 0.0 ||
                                 dot(gNormal, pg0.xyz) <= 0.88 ||
                                 abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
-                                abs(gSpecRough - pg2.w) >= 0.22)
-                                continue;
-                            if (pmS.w < 0.0)
-                                continue;
-                            histSpecRgb += paS.rgb;
-                            histSpecCount += paS.a;
-                            histSpecMom += pmS.xy;
-                            totalSpecW += 1.0;
+                                abs(gSpecRough - pg2.w) >= 0.22 || pmS.w < 0.0;
+                            histSpecRgb += reject ? vec3(0.0) : paS.rgb;
+                            histSpecCount += reject ? 0.0 : paS.a;
+                            histSpecMom += reject ? vec2(0.0) : pmS.xy;
+                            totalSpecW += reject ? 0.0 : 1.0;
                         }
                     }
                     if (totalSpecW > 1e-4)
