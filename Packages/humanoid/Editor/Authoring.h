@@ -278,13 +278,13 @@ public:
         float Scale = 1.f, Alpha = .5f;
         glm::vec2 Offset{};
     };
-    std::array<ReferenceView, 3> Drawings;
+    std::array<ReferenceView, 4> Drawings;
     int DrawingIndex = 0;
     ReferenceView& Drawing() { return Drawings[DrawingIndex]; }
     void SelectDrawing(int i)
     {
-        DrawingIndex = std::clamp(i, 0, 2);
-        Yaw = 45.f * DrawingIndex;
+        DrawingIndex = std::clamp(i, 0, 3);
+        Yaw = DrawingIndex == 3 ? 180.f : 45.f * DrawingIndex;
         Pitch = 0;
         Reference = Drawing().Photo.Valid;
     }
@@ -528,6 +528,41 @@ public:
         return m_Parts[y * Width + x];
     }
 
+    // Export a standalone rig. Projects retain every layer, including hidden ones.
+    CharacterDocument VisibleRig(CharacterDocument doc) const
+    {
+        if (!Starter || doc.Binary.empty())
+            return doc;
+        auto& model = doc.Model;
+        auto& meshes = model["meshes"];
+        Json retained = Json::array();
+        for (auto& node : model["nodes"])
+        {
+            if (!node.contains("mesh"))
+                continue;
+            auto& mesh = meshes.at(node["mesh"].get<size_t>());
+            const auto name = mesh["name"].get<std::string>();
+            const auto garment = FabricInspection::Garment(name);
+            const bool toe = name.find("toe ") != std::string::npos;
+            if ((garment >= 0 && !Fabric.Visible[garment]) ||
+                (!Hair && (name == "Back hair" || name == "Fringe" || name == "Crown")) ||
+                (Clothing && toe && name.ends_with(" nail")) ||
+                (!Clothing && (name.ends_with("boot") || name == "Belt" || name == "Skirt" || name == "Scarf")))
+            {
+                node.erase("mesh");
+                node.erase("skin");
+                continue;
+            }
+            if (!Clothing && (toe || name.ends_with("foot") || garment >= 0))
+                mesh["primitives"][0]["material"] = 0;
+            node["mesh"] = retained.size();
+            retained.push_back(std::move(mesh));
+        }
+        meshes = std::move(retained);
+        model["asset"].erase("extras");
+        return doc;
+    }
+
     std::string SurfaceObj(const CharacterDocument& doc, const StarterSettings& settings)
     {
         CharacterOutput output(false);
@@ -614,7 +649,7 @@ public:
         m_Parts.resize(Width * Height);
         if (!m_Model)
             return m_Pixels;
-        if (!Frame.empty())
+        if (!output && !Frame.empty())
             page = Frame;
         PreviewRig rig;
         rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
@@ -636,8 +671,8 @@ public:
             }
             if (page == "Hands" || page == "Feet")
             {
-                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .14f, 0);
-                span = page == "Hands" ? .21f : .34f;
+                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .08f, .06f);
+                span = page == "Hands" ? .21f : .48f;
             }
         }
         Scale = Zoom * std::min(Height, Width) / span;
@@ -689,6 +724,12 @@ public:
             m_Current = m_MeshIds[i];
             const auto& def = model["meshes"][m_Current];
             const auto name = def.value("name", std::string{});
+            const bool foot = name.ends_with("foot") || name.find("toe ") != std::string::npos;
+            const bool inspectFeet = Starter && !output && page == "Feet";
+            if (inspectFeet && !foot)
+                continue;
+            if (Starter && !inspectFeet && Clothing && foot && name.ends_with(" nail"))
+                continue;
             const auto detail = Starter ? DigitDetail(model, name) : DigitDetail{};
             const int garment = Starter ? FabricInspection::Garment(name) : -1;
             if (garment >= 0 && SimulateCloth)
@@ -751,9 +792,10 @@ public:
                 }
             }
             glm::vec3 tint(surface.Image ? 1.f : .62f);
-            if (model.contains("materials") && mesh.MaterialIndex < model["materials"].size())
+            const auto slot = Starter && (inspectFeet || !Clothing) && foot && !detail.Nail ? 0u : mesh.MaterialIndex;
+            if (model.contains("materials") && slot < model["materials"].size())
             {
-                const auto& mat = model["materials"][mesh.MaterialIndex];
+                const auto& mat = model["materials"][slot];
                 if (mat.contains("pbrMetallicRoughness"))
                 {
                     const auto& pbr = mat["pbrMetallicRoughness"];

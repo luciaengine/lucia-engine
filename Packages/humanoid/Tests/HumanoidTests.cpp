@@ -847,3 +847,36 @@ TEST(Humanoid, WardrobeChangePreservesEditsAcrossUndoAndStitchesSurviveSave)
     EXPECT_EQ(Tailoring::Read(output.Model).Stitches, pattern.Stitches);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, FootCameraShowsBothFeetAndVisibleExportOmitsHiddenMeshes)
+{
+    StarterSettings settings;
+    auto doc = MakeStarterRig(settings);
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    preview.Resize(480, 360);
+    preview.Render(doc, settings, "Feet");
+    bool left = false, right = false;
+    for (int y = 0; y < 360; y += 6)
+        for (int x = 0; x < 480; x += 6)
+            if (auto id = preview.Part(x,y))
+            {
+                const auto name = doc.Model["meshes"][*id]["name"].get<std::string>();
+                ASSERT_TRUE(name.ends_with("foot") || name.find("toe ") != std::string::npos) << name;
+                left |= name.starts_with("Left ");
+                right |= name.starts_with("Right ");
+            }
+    EXPECT_TRUE(left && right);
+    preview.Fabric.Visible[2] = false;
+    auto output = preview.VisibleRig(BakeStarter(doc, settings));
+    for (const auto& mesh : output.Model["meshes"])
+    {
+        const auto name = mesh["name"].get<std::string>();
+        EXPECT_NE(name, "Belt");
+        EXPECT_FALSE(name.ends_with(" nail") && name.find("toe ") != std::string::npos);
+    }
+    EXPECT_TRUE(preview.Load(output));
+}
+}

@@ -482,6 +482,12 @@ void HumanoidPanel::AddOutput(UIElement& fields)
         Status(FileSystem::ReplaceFileContents(path, data) ? "Saved " + PathToUtf8(path.filename()) :
                                                             "Could not write the export.");
     };
+    if (m_Starter)
+        InspectorUI::AddActionButton(&exports, "humanoid-template", "Rigged visible outfit…", [this,save] {
+            auto visible = m_View.VisibleRig(BakeView());
+            if (!visible.Binary.empty())
+                save(".glb", visible.Encode());
+        });
     InspectorUI::AddActionButton(&exports, "humanoid-template", "Surface OBJ…", [this, save] {
         save(".obj", m_View.SurfaceObj(m_Document, m_Settings));
         m_Dirty = true;
@@ -514,7 +520,7 @@ void HumanoidPanel::AddOutput(UIElement& fields)
     InspectorUI::AddActionButton(&clips, "humanoid-template", "Export selected clips…", [this, save] {
         if (!std::ranges::any_of(m_Clips, [](bool value) { return value; }))
             return Status("Select at least one clip.");
-        auto doc = m_Starter ? BakeView() : m_Document;
+        auto doc = m_Starter ? m_View.VisibleRig(BakeView()) : m_Document;
         doc.Model.erase("animations");
         auto result = RigTools::AddClips(doc, m_Clips, m_Settings.Duration);
         if (result.Binary.empty())
@@ -790,7 +796,7 @@ void HumanoidPanel::AddDigits(UIElement& fields)
             m_View.Guide = on;
             m_Dirty = true;
         });
-        Caption(section, "Wrist → knuckle → tip in the rest pose");
+        Caption(section, "Rest pose guide from wrist through knuckle to tip");
     }
     const auto shape = DigitDetail::Read(m_Document.Model);
     constexpr const char* labels[] = {"Nail extension", "Nail width", "Knuckle relief"};
@@ -1537,8 +1543,8 @@ void HumanoidPanel::Refresh()
         }
         auto& refs = Section(*fields, "Drawing references");
         auto& tabs = ToolRow(refs, "inspector-subtab-row");
-        constexpr const char* names[] = {"Front", "Three-quarter", "Profile"};
-        for (int i = 0; i < 3; ++i)
+        constexpr const char* names[] = {"Front", "3/4", "Profile", "Back"};
+        for (int i = 0; i < 4; ++i)
         {
             auto* button = ToolButton(tabs, "segmented-button", names[i], [this,i] {
                 m_Turn = false;
@@ -2093,6 +2099,8 @@ void HumanoidPanel::AddMorphs(UIElement& fields)
                 ? (*names)[i].get<std::string>() : "Target " + std::to_string(i + 1);
             const auto part = Name(mesh, "Mesh " + std::to_string(index + 1));
             if (m_Starter && i == 1 && target == "Blink")
+                continue;
+            if (m_Starter && m_Page == "Hands" && !part.starts_with(m_View.RightHand ? "Right " : "Left "))
                 continue;
             const auto targetPage = PageFor(target);
             const auto page = targetPage == "Body" ? PageFor(part) : targetPage;
