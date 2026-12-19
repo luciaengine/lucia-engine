@@ -235,6 +235,13 @@ public:
         return true;
     }
 
+    struct JointHandle
+    {
+        glm::vec2 Center;
+        size_t Node;
+    };
+    std::vector<JointHandle> Joints;
+    std::optional<size_t> SelectedJoint;
     FabricInspection Fabric;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
@@ -507,6 +514,7 @@ public:
         };
         std::vector<std::pair<glm::vec2, glm::vec2>> bones;
         Landmarks.clear();
+        Joints.clear();
         Fabric.Faces = Fabric.Contacts = 0;
         Fabric.Peak = 0;
         const auto strokes = Strokes(doc);
@@ -517,7 +525,11 @@ public:
         rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
         if (Rig || (Skeleton && page == "Pose"))
             for (const auto& [a, b] : rig.Bones)
+            {
                 bones.emplace_back(project(a), project(b));
+                if (Starter && Skeleton && page == "Pose")
+                    Joints.push_back({bones.back().second, rig.BoneNodes[bones.size() - 1]});
+            }
         for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
         {
             const auto& mesh = m_Model->GetMeshes()[i];
@@ -740,6 +752,13 @@ public:
                 dot(glm::mix(start, end, i / length), 1);
             dot(end, 4);
         }
+        for (const auto& joint : Joints)
+            if (joint.Node == SelectedJoint)
+                for (int j = 0; j < 72; ++j)
+                {
+                    const float t = j * 6.283185f / 72;
+                    dot(joint.Center + 17.f * glm::vec2(std::cos(t), std::sin(t)), 1);
+                }
         for (const auto& landmark : Landmarks)
             dot(landmark.first, 4);
         return m_Pixels;

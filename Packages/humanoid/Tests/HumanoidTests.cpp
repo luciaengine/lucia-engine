@@ -523,3 +523,32 @@ TEST(Humanoid, FabricReportsActualEdgeGrowthAndBodyContact)
     EXPECT_EQ(FabricInspection::Garment("Right sleeve"), FabricInspection::Garment("Jacket"));
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, SkeletonTargetsFollowPoseAndStayOffOtherPages)
+{
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    preview.Resize(480, 480);
+    preview.Skeleton = true;
+    preview.Render(doc, {}, "Pose");
+    const auto rest = preview.Joints;
+    ASSERT_FALSE(rest.empty());
+    for (const auto& target : rest)
+    {
+        auto& node = doc.Model["nodes"].at(target.Node);
+        const auto rotation = Poses[0].Rotation(node.at("name").get<std::string>(), 1, true);
+        node["rotation"] = {rotation.x, rotation.y, rotation.z, rotation.w};
+    }
+    preview.Render(doc, {}, "Pose");
+    ASSERT_EQ(rest.size(), preview.Joints.size());
+    size_t moved = 0;
+    for (size_t i = 0; i < rest.size(); ++i)
+        moved += glm::distance(rest[i].Center, preview.Joints[i].Center) > 10.f;
+    EXPECT_GT(moved, 2u);
+    preview.Render(doc, {}, "Body");
+    EXPECT_TRUE(preview.Joints.empty());
+}
+}

@@ -57,6 +57,9 @@ private:
     int m_EyeMode = 0;
     float m_EyeTime = 0;
     bool m_Aiming = false;
+    void ApplyJoint(size_t index, const glm::quat& q, bool mirror);
+    std::optional<CharacterPreview::JointHandle> m_JointDrag;
+    bool m_Twist = false;
     void SetPose(int index, float strength, bool correct);
     void AddPose(UIElement& fields);
     void AddFacePlayback(UIElement& fields);

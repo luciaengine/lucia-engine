@@ -490,6 +490,17 @@ void HumanoidPanel::Save(bool create)
 
 namespace
 {
+Button* ToolButton(UIElement& row, const char* style, const std::string& text, std::function<void()> action)
+{
+    auto button = std::make_unique<Button>();
+    button->AddClass(style);
+    button->SetText(text);
+    button->SetOnClick([action = std::move(action)](UIEvent&) { action(); });
+    auto* raw = button.get();
+    row.AddChild(std::move(button));
+    return raw;
+}
+
 UIElement& ToolRow(UIElement& parent)
 {
     auto row = std::make_unique<UIElement>();
@@ -504,7 +515,9 @@ namespace
 {
 std::filesystem::path FaceFolder(bool dna)
 {
-    return ApplicationPaths::GetUserDataDirectory() / "Lucia" / "Humanoid" / (dna ? "DnaFaces" : "StarterFaces");
+    const auto* root = std::getenv("GE_EDITOR_USER_DATA_ROOT");
+    const auto base = root && *root ? std::filesystem::path(root) : ApplicationPaths::GetUserDataDirectory() / "Lucia";
+    return base / "Humanoid" / (dna ? "DnaFaces" : "StarterFaces");
 }
 
 bool IsFacePart(std::string_view name)
@@ -562,12 +575,12 @@ void HumanoidPanel::AddFaces(UIElement& fields)
     auto& library = Section(fields, "Faces", "humanoid-symbol-face");
     auto& actions = ToolRow(library);
     const auto folder = FaceFolder(bool(m_View.Face));
-    InspectorUI::AddActionButton(&actions, "humanoid-option", "Import face…", [this, folder] {
+    ToolButton(actions, "humanoid-option", "Import face…", [this, folder] {
         auto path = Platform::SelectFile(folder, "Humanoid face", "*.json");
         if (!path.empty())
             ApplyFace(path);
     });
-    InspectorUI::AddActionButton(&actions, "humanoid-option", "Save current", [this, folder] {
+    ToolButton(actions, "humanoid-option", "Save current", [this, folder] {
         Json shape;
         if (m_View.Face)
             shape = m_Document.Model.at("face");
@@ -595,7 +608,7 @@ void HumanoidPanel::AddFaces(UIElement& fields)
         if (path.extension() != ".json" || !it->is_regular_file(error))
             continue;
         const auto key = PathToUtf8(path.stem());
-        auto* tile = InspectorUI::AddActionButton(&grid, "humanoid-face-tile", "Face " + key.substr(0, 4),
+        auto* tile = ToolButton(grid, "humanoid-face-tile", "Face " + key.substr(0, 4),
             [this, path] { ApplyFace(path); });
         tile->SetTooltip(PathToUtf8(path));
         auto image = path;
@@ -627,13 +640,13 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
                 InspectorUI::HdrColorToPickerState(ColorLinear(c[0], c[1], c[2], 1.f), 1.f).Argb);
             row.AddChild(std::move(chip));
         }
-        auto* button = InspectorUI::AddActionButton(&row, "humanoid-option", title, [this, i] {
+        auto* button = ToolButton(row, "humanoid-option", title, [this, i] {
             m_View.Fabric.Selected = i;
             Refresh();
         });
         if (i == fabric.Selected)
             button->AddClass("humanoid-on");
-        auto* eye = InspectorUI::AddActionButton(&row, "humanoid-visibility", "", [this, i] {
+        auto* eye = ToolButton(row, "humanoid-visibility", "", [this, i] {
             m_View.Fabric.Visible[i] = !m_View.Fabric.Visible[i];
             Refresh();
         });
@@ -648,7 +661,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
     constexpr const char* modes[] = {"Shaded", "Strain", "Contact"};
     for (int i = 0; i < 3; ++i)
     {
-        auto* button = InspectorUI::AddActionButton(&tabs, "humanoid-option", modes[i], [this, i] {
+        auto* button = ToolButton(tabs, "humanoid-option", modes[i], [this, i] {
             m_View.Fabric.Mode = i;
             m_View.Fabric.Visible[m_View.Fabric.Selected] = true;
             m_View.Clothing = true;
@@ -685,7 +698,7 @@ void HumanoidPanel::AddGaze(UIElement& fields)
     constexpr const char* names[] = {"Off", "Idle", "Follow cursor"};
     for (int i = 0; i < 3; ++i)
     {
-        auto* button = InspectorUI::AddActionButton(&modes, "humanoid-option", names[i], [this, i] {
+        auto* button = ToolButton(modes, "humanoid-option", names[i], [this, i] {
             m_EyeMode = i;
             Refresh();
         });
@@ -696,7 +709,7 @@ void HumanoidPanel::AddGaze(UIElement& fields)
     value->SetId("GazeValue");
     value->AddClass("humanoid-option");
     heading.AddChild(std::move(value));
-    InspectorUI::AddActionButton(&heading, "humanoid-option", "Center gaze", [this] {
+    ToolButton(heading, "humanoid-option", "Center gaze", [this] {
         m_EyeMode = 0;
         m_View.Gaze = {};
         m_Dirty = true;
@@ -937,6 +950,23 @@ void HumanoidPanel::AddPresets(UIElement& fields)
     }
 }
 
+void HumanoidPanel::ApplyJoint(size_t index, const glm::quat& q, bool mirror)
+{
+    auto& nodes = m_Document.Model["nodes"];
+    nodes[index]["rotation"] = {q.x, q.y, q.z, q.w};
+    if (!m_Starter)
+        return;
+    m_Document.Model["asset"]["extras"].erase("posePreset");
+    const auto name = Name(nodes[index], "");
+    if (mirror && m_Mirror && (name.starts_with("Left") || name.starts_with("Right")))
+    {
+        const auto opposite = name.starts_with("Left") ? "Right" + name.substr(4) : "Left" + name.substr(5);
+        for (auto& sibling : nodes)
+            if (Name(sibling, "") == opposite)
+                sibling["rotation"] = {q.x, -q.y, -q.z, q.w};
+    }
+}
+
 void HumanoidPanel::SetPose(int index, float strength, bool correct)
 {
     auto& model = m_Document.Model;
@@ -962,9 +992,11 @@ void HumanoidPanel::AddPose(UIElement& fields)
     if (m_Starter)
     {
         auto& presets = Section(fields, "Pose", "humanoid-tool-rig");
+        if (m_View.Skeleton)
+            Status("Drag a joint or its twist ring. Shift edits one side.");
         auto& options = ToolRow(presets);
         auto toggle = [this, &options](const char* title, bool& flag) {
-            auto* button = InspectorUI::AddActionButton(&options, "humanoid-option", title, [this, &flag] {
+            auto* button = ToolButton(options, "humanoid-option", title, [this, &flag] {
                 flag = !flag;
                 Refresh();
             });
@@ -979,7 +1011,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
         grid.AddClass("humanoid-grid");
         for (int i = 0; i < int(Poses.size()); ++i)
         {
-            auto* button = InspectorUI::AddActionButton(&grid, "humanoid-pose", Poses[i].Name, [this, i] {
+            auto* button = ToolButton(grid, "humanoid-pose", Poses[i].Name, [this, i] {
                 m_History.Begin(m_Undo, Poses[i].Name);
                 SetPose(i, 100, true);
                 m_History.Commit();
@@ -997,7 +1029,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
             Control(presets, "Pose strength", strength, [this, selected, correct](float value) {
                 SetPose(selected, value, correct);
             }, 0, 100, "Pose");
-            auto* button = InspectorUI::AddActionButton(&presets, "humanoid-option", "Pose correctives",
+            auto* button = ToolButton(presets, "humanoid-option", "Pose correctives",
                 [this, selected, correct] {
                     m_History.Begin(m_Undo, "Pose correctives");
                     SetPose(selected, m_Document.Model["asset"]["extras"].value("poseStrength", 100.f), !correct);
@@ -1100,20 +1132,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
                 *angles = Mathematics::Vector3(xyz);
                 const Mathematics::Quaternion posed(glm::quat(glm::radians(xyz)));
                 const auto& r = posed.GetGLM();
-                auto& nodes = m_Document.Model["nodes"];
-                nodes[index]["rotation"] = {r.x, r.y, r.z, r.w};
-                if (m_Starter)
-                {
-                    m_Document.Model["asset"]["extras"].erase("posePreset");
-                    const auto name = Name(nodes[index], "");
-                    if (m_Mirror && (name.starts_with("Left") || name.starts_with("Right")))
-                    {
-                        const auto opposite = name.starts_with("Left") ? "Right" + name.substr(4) : "Left" + name.substr(5);
-                        for (auto& sibling : nodes)
-                            if (Name(sibling, "") == opposite)
-                                sibling["rotation"] = {r.x, -r.y, -r.z, r.w};
-                    }
-                }
+                ApplyJoint(index, r, true);
             }, -180, 180);
         }
     }
@@ -1464,6 +1483,7 @@ void HumanoidPanel::ResetPreview(bool keepFace)
         m_Hit.reset();
         Refresh();
     });
+    m_JointDrag.reset();
     m_EyeMode = 0;
     m_Skin = m_JointPage = 0;
     m_JointFilter.clear();
@@ -1702,7 +1722,24 @@ void HumanoidPanel::BindTools()
         m_Dragging = true;
         m_Panning = e.Button != 0;
         m_Hit.reset();
-        if (m_View.Markers && !m_Panning)
+        if (m_Starter && m_Page == "Pose" && m_View.Skeleton && !m_Panning)
+        {
+            for (const auto& joint : m_View.Joints)
+            {
+                const float distance = glm::distance(m_Start, joint.Center);
+                const bool ring = m_View.SelectedJoint == joint.Node && std::abs(distance - 17.f) <= 5.f;
+                if (distance > 8.f && !ring)
+                    continue;
+                m_View.SelectedJoint = joint.Node;
+                m_JointDrag = joint;
+                m_Twist = ring;
+                m_Play = false;
+                m_History.Begin(m_Undo, "Pose joint");
+                m_Dirty = true;
+                break;
+            }
+        }
+        if (!m_JointDrag && m_View.Markers && !m_Panning)
         {
             m_Hit = m_View.Pick(int(m_Start.x), int(m_Start.y));
             if (m_Hit && Strokes(m_Document).size() >= 128)
@@ -1742,7 +1779,24 @@ void HumanoidPanel::BindTools()
             }
             return;
         }
-        if (m_Hit)
+        if (m_JointDrag)
+        {
+            auto& nodes = m_Document.Model["nodes"];
+            auto& node = nodes.at(m_JointDrag->Node);
+            const auto name = Name(node, "");
+            const auto a = m_Last - m_JointDrag->Center;
+            const auto b = p - m_JointDrag->Center;
+            const float twist = std::atan2(a.y * b.x - a.x * b.y, glm::dot(a, b));
+            const glm::vec3 axis = name.ends_with("Arm") || name.ends_with("Hand") ?
+                glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+            const auto change = m_Twist ? glm::angleAxis(twist, axis) :
+                glm::quat(glm::vec3(p.y - m_Last.y, 0, m_Last.x - p.x) * .012f);
+            const auto r = node.value("rotation", Json::array({0, 0, 0, 1}));
+            const auto q = glm::normalize(glm::quat(r[3].get<float>(), r[0].get<float>(),
+                                                    r[1].get<float>(), r[2].get<float>()) * change);
+            ApplyJoint(m_JointDrag->Node, q, (e.Mods & Input::kModShift) == 0);
+        }
+        else if (m_Hit)
         {
             const auto displacement = (p - m_Start) / m_View.Scale;
             glm::vec3 delta(displacement.x, -displacement.y, 0);
@@ -1768,6 +1822,12 @@ void HumanoidPanel::BindTools()
         e.Stop();
     });
     auto finish = [this](UIEvent&) {
+        if (m_JointDrag)
+        {
+            m_JointDrag.reset();
+            m_History.Commit();
+            Refresh();
+        }
         if (m_Hit)
         {
             if (m_Start == m_Last)

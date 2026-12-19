@@ -135,3 +135,12 @@
     background-position: center 3px;
 }
 .button.humanoid-visibility { width: 26px; height: 26px; }
+.button.humanoid-option, .button.humanoid-chip, .button.humanoid-visibility {
+    min-height: 0;
+    min-width: 0;
+    padding: 2px;
+    font-size: 12px;
+}
+.button.humanoid-option { height: 26px; }
+.button.humanoid-chip { height: 22px; }
+.button.humanoid-on { background-color: var(--ui_color_accent_translucent); }

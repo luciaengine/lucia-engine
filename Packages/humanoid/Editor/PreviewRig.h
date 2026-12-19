@@ -16,6 +16,7 @@ struct PreviewRig
     std::vector<std::vector<glm::mat4>> Palettes;
     std::vector<size_t> MeshSkins;
     std::vector<std::pair<glm::vec3, glm::vec3>> Bones;
+    std::vector<size_t> BoneNodes;
 
     static glm::mat4 Local(const nlohmann::json& node, size_t i, const StarterSettings* settings, float phase)
     {
@@ -111,7 +112,10 @@ struct PreviewRig
                     std::memcpy(glm::value_ptr(bind), matrices + palette.size() * 64, 64);
                 palette.push_back(i < count ? world[i] * bind : glm::mat4(1));
                 if (i < count && parents[i] < count)
+                {
                     Bones.emplace_back(world[parents[i]][3], world[i][3]);
+                    BoneNodes.push_back(i);
+                }
             }
         }
     }
