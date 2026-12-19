@@ -49224,6 +49224,8 @@ TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
     ASSERT_TRUE(Rendering::LoadShaderPkg("Shaders/path_trace_denoise.shaderpkg", Rendering::ShaderSourceKind::SpirV,
                                          package, &error)) << error;
     EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 0u; }));
+    EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 1u; }))
+        << "Coarse denoise scheduling must be selectable independently of the motion pass";
 }
 
 TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
