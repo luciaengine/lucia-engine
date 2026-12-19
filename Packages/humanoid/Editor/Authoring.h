@@ -483,6 +483,8 @@ public:
             return m_Pixels;
         if (!Frame.empty())
             page = Frame;
+        PreviewRig rig;
+        rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
         glm::vec3 center = m_Center;
         float span = m_Span;
         if (!Starter && (page == "Face" || page == "Eyes" || page == "Hair") && span > .7f)
@@ -495,6 +497,8 @@ public:
             if (page == "Face" || page == "Hair" || page == "Eyes")
             {
                 center = {0, 1.56f, 0};
+                if (!rig.Palettes.empty() && rig.Palettes.front().size() > 4)
+                    center = glm::vec3(rig.Palettes.front()[4] * glm::vec4(center, 1));
                 span = page == "Eyes" ? .22f : .54f;
             }
             if (page == "Hands" || page == "Feet")
@@ -521,8 +525,6 @@ public:
         const auto& model = doc.Model;
         if (Face)
             model.at("face").get_to(Face->Weights);
-        PreviewRig rig;
-        rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
         if (Rig || (Skeleton && page == "Pose"))
             for (const auto& [a, b] : rig.Bones)
             {

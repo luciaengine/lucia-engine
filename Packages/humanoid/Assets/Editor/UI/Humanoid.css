@@ -144,3 +144,8 @@
 .button.humanoid-option { height: 26px; }
 .button.humanoid-chip { height: 22px; }
 .button.humanoid-on { background-color: var(--ui_color_accent_translucent); }
+.button.humanoid-pose, .button.humanoid-face-tile {
+    padding-left: 1px;
+    padding-right: 1px;
+    padding-bottom: 0;
+}

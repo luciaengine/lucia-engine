@@ -548,6 +548,15 @@ TEST(Humanoid, SkeletonTargetsFollowPoseAndStayOffOtherPages)
     for (size_t i = 0; i < rest.size(); ++i)
         moved += glm::distance(rest[i].Center, preview.Joints[i].Center) > 10.f;
     EXPECT_GT(moved, 2u);
+    for (const auto& target : preview.Joints)
+    {
+        if (doc.Model["nodes"][target.Node]["name"] != "LeftLowerArm")
+            continue;
+        const auto part = preview.Part(int(target.Center.x), int(target.Center.y));
+        ASSERT_TRUE(part);
+        const auto name = doc.Model["meshes"][*part]["name"];
+        EXPECT_TRUE(name == "Left sleeve" || name == "Left forearm") << name;
+    }
     preview.Render(doc, {}, "Body");
     EXPECT_TRUE(preview.Joints.empty());
 }

@@ -78,6 +78,10 @@ struct PreviewRig
                     if (child.is_number_integer() && child.get<size_t>() < count && parents[child.get<size_t>()] == i)
                         order.push_back(child.get<size_t>());
         }
+        // The GLB loader mirrors X on vertices. These transforms come from
+        // raw glTF, so express their inputs and outputs in the same frame.
+        glm::mat4 mirror(1);
+        mirror[0][0] = -1.f;
         for (const auto& skin : model["skins"])
         {
             auto& palette = Palettes.emplace_back();
@@ -110,10 +114,10 @@ struct PreviewRig
                 glm::mat4 bind(1);
                 if (matrices)
                     std::memcpy(glm::value_ptr(bind), matrices + palette.size() * 64, 64);
-                palette.push_back(i < count ? world[i] * bind : glm::mat4(1));
+                palette.push_back(i < count ? mirror * world[i] * bind * mirror : glm::mat4(1));
                 if (i < count && parents[i] < count)
                 {
-                    Bones.emplace_back(world[parents[i]][3], world[i][3]);
+                    Bones.emplace_back(mirror * world[parents[i]][3], mirror * world[i][3]);
                     BoneNodes.push_back(i);
                 }
             }

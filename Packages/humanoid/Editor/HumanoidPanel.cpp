@@ -608,7 +608,7 @@ void HumanoidPanel::AddFaces(UIElement& fields)
         if (path.extension() != ".json" || !it->is_regular_file(error))
             continue;
         const auto key = PathToUtf8(path.stem());
-        auto* tile = ToolButton(grid, "humanoid-face-tile", "Face " + key.substr(0, 4),
+        auto* tile = ToolButton(grid, "humanoid-face-tile", "#" + key.substr(0, 4),
             [this, path] { ApplyFace(path); });
         tile->SetTooltip(PathToUtf8(path));
         auto image = path;
@@ -634,7 +634,11 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             const auto name = Name(material, "");
             if (name != (i == 2 ? "Boots" : i == 3 ? "Denim" : title))
                 continue;
-            const auto& c = material.at("pbrMetallicRoughness").at("baseColorFactor");
+            if (!material.contains("pbrMetallicRoughness") || !material["pbrMetallicRoughness"].contains("baseColorFactor"))
+                continue;
+            const auto& c = material["pbrMetallicRoughness"]["baseColorFactor"];
+            if (!c.is_array() || c.size() != 4 || !std::ranges::all_of(c, [](const Json& v) { return v.is_number(); }))
+                continue;
             auto chip = std::make_unique<UIElement>();
             InspectorUI::StyleColorSwatch(chip.get(),
                 InspectorUI::HdrColorToPickerState(ColorLinear(c[0], c[1], c[2], 1.f), 1.f).Argb);
@@ -1789,8 +1793,8 @@ void HumanoidPanel::BindTools()
             const float twist = std::atan2(a.y * b.x - a.x * b.y, glm::dot(a, b));
             const glm::vec3 axis = name.ends_with("Arm") || name.ends_with("Hand") ?
                 glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
-            const auto change = m_Twist ? glm::angleAxis(twist, axis) :
-                glm::quat(glm::vec3(p.y - m_Last.y, 0, m_Last.x - p.x) * .012f);
+            const auto change = m_Twist ? glm::angleAxis(axis.x == 0 ? -twist : twist, axis) :
+                glm::quat(glm::vec3(p.y - m_Last.y, 0, p.x - m_Last.x) * .012f);
             const auto r = node.value("rotation", Json::array({0, 0, 0, 1}));
             const auto q = glm::normalize(glm::quat(r[3].get<float>(), r[0].get<float>(),
                                                     r[1].get<float>(), r[2].get<float>()) * change);
