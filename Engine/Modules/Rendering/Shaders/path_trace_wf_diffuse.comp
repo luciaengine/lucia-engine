@@ -33,7 +33,7 @@ void main()
     vec3 throughput = ray.ThroughputAndRng.rgb;
     uint seed = floatBitsToUint(ray.ThroughputAndRng.w);
     uint bounce = uWfPush.BounceIndex;
-    uint s = uWfPush.SampleIndex;
+    uint s = WfSampleIndex();
     uint rFlags = ray.Meta.z;
     bool sampleTookPrimarySpec = (rFlags & kWfRayPrimarySpec) != 0u;
     bool prevWasDelta = (rFlags & kWfRayPrevWasDelta) != 0u;

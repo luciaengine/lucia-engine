@@ -2872,10 +2872,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 });
         };
 
-        char prepInitName[kRenderViewNameCapacity];
-        FormatViewName(prepInitName, "PathTracing.WF.PrepInit.View", viewId, "");
-        addPrepPass(prepInitName, WfPushConstants{0u, 0u, 0u, 0u});
-
         // A separate shader keeps the reservoir loops and their live registers
         // out of simple lighting passes. The full pipeline is always available.
         const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
@@ -2917,6 +2913,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
         for (uint32_t s = 0u; s < spp; ++s)
         {
+            // The final bounce can leave bank zero populated. Start each
+            // sample with empty queues before ray generation appends to it.
+            char prepInitName[kRenderViewNameCapacity];
+            FormatIndexedViewName(prepInitName, "PathTracing.WF.PrepInit.S", s, ".View", viewId);
+            addPrepPass(prepInitName, WfPushConstants{s, 0u, 0u, 0u});
+
             char rgPassName[kRenderViewNameCapacity];
             FormatIndexedViewName(rgPassName, rayGenName, s, ".View", viewId);
             const WfPushConstants rgPush{s, 0u, 0u, 0u};

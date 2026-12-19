@@ -387,16 +387,11 @@ vec2 PtBlueNoise2D(ivec2 p, uint frameIdx, uint sampleDim)
 {
     uint seqIdx = (frameIdx * 17u + sampleDim * 5u) & 4095u;
     vec2 r2 = fract(vec2(0.7548776662, 0.5698402909) * float(seqIdx + 1u));
-    // Independent subpixel offsets avoid a shared gradient across both axes.
-    if (sampleDim == 0u)
-    {
-        uint bits = PcgHash(uint(p.x) + uint(p.y) * uDims.x);
-        return fract(r2 + vec2(bits & 65535u, bits >> 16u) * (1.0 / 65536.0));
-    }
-    vec2 shift = vec2(
-        PtIgNoise(vec2(p) + float(sampleDim) * vec2(11.0, 17.0)),
-        PtIgNoise(vec2(p) + float(sampleDim) * vec2(29.0, 7.0) + vec2(37.0, 13.0)));
-    return fract(r2 + shift);
+    // Translating the same scalar gradient on both axes concentrates
+    // hemisphere samples along diagonals. Rotate each dimension separately.
+    uint pixel = uint(p.x) + uint(p.y) * uDims.x;
+    uint bits = PcgHash(pixel ^ (sampleDim * 0x9e3779b9u));
+    return fract(r2 + vec2(bits & 65535u, bits >> 16u) * (1.0 / 65536.0));
 }
 
 float PtBlueNoise1D(ivec2 p, uint frameIdx, uint sampleDim)
@@ -2198,6 +2193,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     GE_HitSurface hs,
     uint bounce,
     ivec2 bnCoord,
+    uint sampleIndex,
     inout uint seed,
     inout vec3 ro,
     inout vec3 rd,
@@ -2212,7 +2208,9 @@ bool SampleNextBounceCoordWithDiffPdf(
     out float outPureDiffPdf)
 {
     outPureDiffPdf = 0.0;
-    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 4u) : Rand01(seed);
+    // Each camera sample reserves six dimensions, starting with pixel jitter.
+    uint dimension = sampleIndex * 6u;
+    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 4u) : Rand01(seed);
     // At one sample per pixel, distribute rare glass exit events across neighbors.
     // Rotate the pixel grid and advance by sqrt(2)-1 to decorrelate from the
     // entry sample. Keep the RNG draws so later bounces use the same stream.
@@ -2222,9 +2220,10 @@ bool SampleNextBounceCoordWithDiffPdf(
     if (hs.TransWeight > 0.01 && uTrans < hs.TransWeight)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
-        float u1g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
-        float u2g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 3u) : Rand01(seed);
-        vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, u1g, u2g);
+        vec2 microfacet = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)
+                                         : vec2(Rand01(seed), Rand01(seed));
+        vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N
+                                            : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, microfacet.x, microfacet.y);
         if (dot(hs.V, H) < 0.0)
             H = -H;
         float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
@@ -2265,8 +2264,8 @@ bool SampleNextBounceCoordWithDiffPdf(
 
     float nDotV = max(1e-4, dot(hs.Surf.N, hs.V));
     float cnDotV = max(1e-4, dot(hs.Surf.CoatN, hs.V));
-    float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
-    vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, 3u) : vec2(Rand01(seed), Rand01(seed));
+    float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 2u) : Rand01(seed);
+    vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u) : vec2(Rand01(seed), Rand01(seed));
     float u1 = bnDir.x;
     float u2 = bnDir.y;
 
@@ -2408,20 +2407,9 @@ bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout u
                            inout vec3 sampleDiff, inout vec3 sampleSpec, inout uint nextQueueKind)
 {
     float unusedPureDiffPdf = 0.0;
-    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, seed, ro, rd, throughput, prevBsdfPdf,
+    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, 0u, seed, ro, rd, throughput, prevBsdfPdf,
                                             prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                             sampleDiff, sampleSpec, nextQueueKind, unusedPureDiffPdf);
-}
-
-bool SampleNextBounceWithDiffPdf(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
-                                 inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
-                                 inout float prevLobeRoughness, inout bool sampleTookPrimarySpec,
-                                 inout vec3 sampleDiff, inout vec3 sampleSpec, out float outPureDiffPdf)
-{
-    uint unusedQueue = 0u;
-    return SampleNextBounceCoordWithDiffPdf(hs, bounce, ivec2(gl_GlobalInvocationID.xy), seed, ro, rd,
-                                            throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
-                                            sampleTookPrimarySpec, sampleDiff, sampleSpec, unusedQueue, outPureDiffPdf);
 }
 
 bool SampleNextBounce(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,

@@ -454,9 +454,10 @@ void main()
             vec3 b0StartDiff = sampleDiff;
 
             float b0PureDiffPdf = 0.0;
-            needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceWithDiffPdf(
-                primaryHs, 0u, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
-                sampleDiff, sampleSpec, b0PureDiffPdf);
+            uint unusedQueue = 0u;
+            needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceCoordWithDiffPdf(
+                primaryHs, 0u, p, s, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
+                sampleDiff, sampleSpec, unusedQueue, b0PureDiffPdf);
             vec3 b0Dir = rd;
 
             vec3 b0AfterTp = throughput;

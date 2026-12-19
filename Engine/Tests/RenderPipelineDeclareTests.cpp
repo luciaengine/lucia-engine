@@ -49200,6 +49200,21 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     device->Shutdown();
 }
 
+// Two translated samples of the same scalar gradient put rough glass
+// microfacets on a diagonal. Use the same 2D sequence as opaque reflections.
+TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamples)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool SampleNextBounceCoordWithDiffPdf(");
+    ASSERT_NE(start, std::string::npos);
+    const auto glass = core.find("SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness,", start);
+    ASSERT_NE(glass, std::string::npos);
+    const std::string_view primary(core.data() + start, glass - start);
+    EXPECT_NE(primary.find("sampleIndex * 6u"), std::string_view::npos);
+    EXPECT_NE(primary.find("PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
+    EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
+}
+
 // The guide depth starts at the eye, while a primary ray starts on the
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
@@ -51742,6 +51757,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     cfg.SkyIntensity = 0.02f;
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, activeView, 1u, srcHdr, dstHdr, exposure, cam, cfg);
+                    if (wavefront && executed + 1 == targetFrames)
+                    {
+                        uint32_t resets = 0u;
+                        for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                        {
+                            if (std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.PrepInit."))
+                                ++resets;
+                        }
+                        EXPECT_EQ(resets, static_cast<uint32_t>(cfg.SamplesPerPixel));
+                    }
                     if (checkSurface && executed + 1 == targetFrames)
                     {
                         char name[kRenderViewNameCapacity];
@@ -51844,6 +51869,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
         const float megaLum = meanUpperWallLum(megaLit);
         const float wfLum = meanUpperWallLum(wfLit);
         const float darkLum = meanUpperWallLum(wfDark);
+        RecordProperty("singleKernelWall", std::to_string(megaLum));
+        RecordProperty("wavefrontWall", std::to_string(wfLum));
 
         EXPECT_GT(megaLum, 0.04f);
         EXPECT_GT(wfLum, 0.04f);
