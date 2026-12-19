@@ -232,14 +232,16 @@ bool PlayerTerrainPatch::QueueBatch()
     m_Pending = MakeShared<Batch>();
     m_Pending->Surface = std::move(m_Surface);
     m_Pending->End = end;
-    auto build = [batch = m_Pending, edits = std::move(edits), revision = m_Revision,
+    // A broad replacement surface needs a longer texture repeat than a raised outcrop.
+    const float32 metersPerTile = m_ExcavationHalfExtent.x > 0.0f ? 5.0f : 1.0f;
+    auto build = [metersPerTile, batch = m_Pending, edits = std::move(edits), revision = m_Revision,
                   rain = m_RainStack, origin = m_Origin]
     {
         for (const auto& edit : edits)
             if (!batch->Surface.AppendEdit(edit))
                 return;
         batch->Rebuilt = batch->Surface.RebuildDirtyBricks();
-        batch->Prepared = Engine::HybridTerrainMesh::Prepare(batch->Surface.GetBricks(), revision, rain, origin);
+        batch->Prepared = Engine::HybridTerrainMesh::Prepare(batch->Surface.GetBricks(), revision, rain, origin, metersPerTile);
     };
     if (due == 0)
     {

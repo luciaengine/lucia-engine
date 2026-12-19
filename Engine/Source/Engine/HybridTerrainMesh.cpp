@@ -27,7 +27,7 @@ namespace GameEngine::Engine
 namespace
 {
 
-Mesh BuildRenderMesh(const Terrain::HybridTerrainBrick& brick)
+Mesh BuildRenderMesh(const Terrain::HybridTerrainBrick& brick, float32 metersPerTile = 1.0f)
 {
     Mesh mesh;
     mesh.Name = "Hybrid terrain brick";
@@ -71,8 +71,8 @@ Mesh BuildRenderMesh(const Terrain::HybridTerrainBrick& brick)
                 constexpr float32 kWarpAmplitude = 0.45f;
                 const float32 rotatedU = kRotationCosine * u - kRotationSine * v;
                 const float32 rotatedV = kRotationSine * u + kRotationCosine * v;
-                vertex.TexCoords[0] = rotatedU + kWarpAmplitude * std::sin(0.31f * rotatedV);
-                vertex.TexCoords[1] = rotatedV + kWarpAmplitude * std::sin(0.23f * rotatedU);
+                vertex.TexCoords[0] = (rotatedU + kWarpAmplitude * std::sin(0.31f * rotatedV)) / metersPerTile;
+                vertex.TexCoords[1] = (rotatedV + kWarpAmplitude * std::sin(0.23f * rotatedU)) / metersPerTile;
                 bounds.Expand(source.Position);
                 slot = static_cast<uint32>(mesh.Vertices.size());
             }
@@ -113,8 +113,10 @@ struct HybridTerrainMesh::Prepared
 
 SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
     std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision, const GUID& rainStack,
-    const Mathematics::Vector3& origin)
+    const Mathematics::Vector3& origin, float32 metersPerTile)
 {
+    if (!std::isfinite(metersPerTile) || metersPerTile <= 0.0f)
+        return {};
     auto result = MakeShared<Prepared>();
     for (const auto& brick : bricks)
     {
@@ -123,7 +125,7 @@ SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
         if (brick.Indices.size() % 3 != 0 || std::ranges::any_of(brick.Indices, [&](uint32 index)
             { return index >= brick.Vertices.size(); }))
             return {};
-        result->Bricks.InsertOrAssign(brick.Revision, {BuildRenderMesh(brick), BuildCollision(brick)});
+        result->Bricks.InsertOrAssign(brick.Revision, {BuildRenderMesh(brick, metersPerTile), BuildCollision(brick)});
     }
     result->Rain.Stack = rainStack;
     if (!rainStack.IsNull())

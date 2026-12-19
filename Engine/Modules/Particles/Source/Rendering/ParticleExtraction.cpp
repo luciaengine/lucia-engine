@@ -839,7 +839,8 @@ void ParticleExtraction::Extract(ECS::World& world, uint64 worldId, RenderServic
         const bool rain = receiver && receiver->Particles == Components::WeatherParticleKind::Rain &&
                           ECS::Entity(&world, entry.Entity).IsEnabled<Components::WeatherReceiver>();
         const bool patchRain = patch && !patch->Stack.IsNull() && patch->Stack == entry.Emitter.Stack.ToGuid();
-        const auto* cover = patchRain ? &patch->Field : (rain ? &shelters : nullptr);
+        // Tagged weather emitters already use the full shelter map, including buildings.
+        const auto* cover = rain ? &shelters : (patchRain ? &patch->Field : nullptr);
         m_Impl->ProcessEmitter(frame, m_Impl->m_EmitterCaches, entry, renderer ? *renderer : kDefaultRenderer, cover);
     }
     m_Impl->m_EmitterCaches.EraseIf([this, frameId](ECS::EntityHandle, Impl::EmitterRenderCache& cache) {
