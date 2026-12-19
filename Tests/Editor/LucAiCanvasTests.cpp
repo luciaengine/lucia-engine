@@ -3,6 +3,8 @@
 #include "Panels/LucAiCanvas/CanvasWorkflow.h"
 
 #include "AssetCore/GUID.h"
+#include "FileSystem/FileSystem.h"
+#include "../TestTempDir.h"
 
 #include <gtest/gtest.h>
 
@@ -174,6 +176,32 @@ TEST(LucAiCanvasTests, ResolvesOnlyPathsInsideProjectAssets)
     EXPECT_TRUE(ResolveCanvasAsset(root, root / "Assets/Reference.png").empty());
     EXPECT_TRUE(ResolveCanvasAsset(root, "Assets/../Private/Reference.png").empty());
     EXPECT_TRUE(ResolveCanvasAsset(root, ".Editor/LucAiCanvas.graph").empty());
+}
+
+TEST(LucAiCanvasTests, OpensAndPlansWithAnImageReceivedFromTheRoom)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("shared-reference"));
+    const std::filesystem::path source = "Assets/Reference.png";
+    auto board = Workflow();
+    const auto run = PlanRun(board);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.front().Reference, source);
+
+    const auto cache = SharedReferencePath(source);
+    EXPECT_EQ(cache, SharedReferencePath("Assets/Folders/../Reference.png"));
+    EXPECT_NE(cache, SharedReferencePath("Assets/Other/Reference.png"));
+    EXPECT_TRUE(SharedReferencePath("Assets/../Private/Reference.png").empty());
+    EXPECT_TRUE(SharedReferencePath("Assets/Clip.mp4").empty());
+    ASSERT_FALSE(cache.empty());
+    const auto cachedFile = project.Path() / cache;
+    std::filesystem::create_directories(cachedFile.parent_path());
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(cachedFile, "room asset"));
+    EXPECT_EQ(ResolveCanvasReference(project.Path(), run.Tasks.front().Reference), cachedFile);
+    EXPECT_EQ(ResolveCanvasOutput(project.Path(), source), cachedFile);
+
+    const auto localFile = project.Path() / source;
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(localFile, "local asset"));
+    EXPECT_EQ(ResolveCanvasReference(project.Path(), source), localFile);
 }
 
 TEST(LucAiCanvasTests, RerunsOnlyTheSelectionWithItsSavedUpstreamImage)

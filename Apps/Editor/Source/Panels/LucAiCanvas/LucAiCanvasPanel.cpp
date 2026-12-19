@@ -163,12 +163,6 @@ void SetClass(UIElement* element, const char* name, bool enabled)
         element->RemoveClass(name);
 }
 
-bool IsReferenceImage(const std::filesystem::path& file)
-{
-    const auto extension = LowerCaseExtension(file);
-    return extension == ".png" || extension == ".jpg" || extension == ".jpeg" || extension == ".webp";
-}
-
 void ReplacePreview(UIElement& host, const std::filesystem::path& file)
 {
     host.RemoveAllChildren();
@@ -186,7 +180,7 @@ void ReplacePreview(UIElement& host, const std::filesystem::path& file)
 
 std::filesystem::path ExistingImage(const std::filesystem::path& root, const std::filesystem::path& relative)
 {
-    const auto file = ResolveCanvasAsset(root, relative);
+    const auto file = ResolveCanvasReference(root, relative);
     std::error_code error;
     return std::filesystem::is_regular_file(file, error) && !error ? file : std::filesystem::path{};
 }
@@ -361,7 +355,7 @@ void LucAiCanvasPanel::UpdateCollaboration()
             [this](Graph::Model model, bool conflict) { return ApplySharedBoard(std::move(model), conflict); },
             [this] {
                 m_PreviewPath.clear();
-                m_ResultsDirty = m_SelectionDirty = true;
+                m_ListDirty = m_ResultsDirty = m_SelectionDirty = true;
                 if (auto* canvas = m_Canvas.Get())
                     canvas->RebuildNodeWidgets();
                 if (m_Comparing)
@@ -981,7 +975,9 @@ void LucAiCanvasPanel::AddDroppedAssets(const std::vector<std::filesystem::path>
             for (const auto& path : paths)
             {
                 std::error_code error;
-                const bool image = IsReferenceImage(path) && std::filesystem::is_regular_file(m_ProjectRoot / path, error);
+                const bool image = !ImageMime(path).empty() && std::filesystem::is_regular_file(m_ProjectRoot / path, error);
+                if (image && m_Collaboration)
+                    m_Collaboration->ShareReference(path);
                 auto node = MakeNode(GUID::Generate().ToCompactString(), image ? kReference : kAsset, location.x);
                 node.Parameters[kName] = PathToUtf8(path.filename());
                 node.Parameters[kFile] = PathToUtf8(path);
@@ -1235,7 +1231,9 @@ void LucAiCanvasPanel::RefreshList()
         else
         {
             detail = Parameter(node, node.TypeId == kPrompt ? kText : kFile);
-            label = detail.empty() ? "Needs input" : "Ready";
+            const bool missingImage = node.TypeId == kReference && !detail.empty() &&
+                ExistingImage(m_ProjectRoot, PathFromUtf8(detail)).empty();
+            label = detail.empty() || missingImage ? "Needs input" : "Ready";
         }
         const auto name = NodeName(node);
         auto copy = UI::Element<UIElement>().Class("lucai-task-copy")
@@ -1604,11 +1602,13 @@ void LucAiCanvasPanel::ChooseReference()
     if (file.empty())
         return;
     const auto relative = RelativePathUnderRoot(file, m_ProjectRoot);
-    if (ResolveCanvasAsset(m_ProjectRoot, relative).empty() || !IsReferenceImage(file))
+    if (ResolveCanvasAsset(m_ProjectRoot, relative).empty() || ImageMime(file).empty())
     {
         SetStatus("Choose a PNG, JPEG, or WebP under this project’s Assets folder.");
         return;
     }
+    if (m_Collaboration)
+        m_Collaboration->ShareReference(relative);
     SetParameter(kFile, PathToUtf8(relative));
 }
 
@@ -1701,14 +1701,14 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake)
         SetStatus(run.Error);
         return;
     }
-    if (selectedOnly && !run.Tasks.front().Reference.empty() &&
-        ExistingImage(m_ProjectRoot, run.Tasks.front().Reference).empty())
-    {
-        SetStatus("Restore the selected task’s reference or rerun its upstream image task.");
-        return;
-    }
     for (const auto& task : run.Tasks)
     {
+        if (!task.Reference.empty() && ExistingImage(m_ProjectRoot, task.Reference).empty())
+        {
+            SetStatus(m_Collaboration ? "Reference image unavailable. Wait for the shared image or choose a local copy." :
+                                       "Reference image unavailable. Choose a project image or restore the upstream take.");
+            return;
+        }
         if (task.LocalVideo)
         {
             if (const auto error = LocalVideoConfigurationError(); !error.empty())

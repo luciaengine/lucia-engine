@@ -193,7 +193,7 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
     Image::ImageHeader frameHeader;
     if (!task.Reference.empty())
     {
-        const auto reference = ResolveCanvasAsset(projectRoot, task.Reference);
+        const auto reference = ResolveCanvasReference(projectRoot, task.Reference);
         if (reference.empty() || ImageMime(reference).empty())
             return {{}, "Choose a readable PNG, JPEG, or WebP for the first frame."};
         frame = clip.Folder / "first-frame.png";

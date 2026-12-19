@@ -21,6 +21,13 @@ std::filesystem::path ResolveCanvasAsset(const std::filesystem::path& projectRoo
 
 std::string_view ImageMime(const std::filesystem::path& file);
 
+/// Project-relative cache path for a shared reference image under Assets.
+std::filesystem::path SharedReferencePath(const std::filesystem::path& relative);
+
+/// Resolve a reference image, including a cached copy received from the room.
+std::filesystem::path ResolveCanvasReference(const std::filesystem::path& projectRoot,
+                                           const std::filesystem::path& relative);
+
 /// Resolve an output, preferring the original over a locally cached room preview.
 std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRoot,
                                         const std::filesystem::path& relative);

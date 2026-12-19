@@ -93,7 +93,7 @@ GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::file
     const bool hasFirstFrame = !task.Reference.empty();
     if (hasFirstFrame)
     {
-        const auto frame = ResolveCanvasAsset(projectRoot, task.Reference);
+        const auto frame = ResolveCanvasReference(projectRoot, task.Reference);
         const auto mime = ImageMime(frame);
         ByteBuffer bytes;
         if (mime.empty() || !ReadFileBytesShared(frame, bytes, kMaxFrameBytes) || bytes.Size() == 0)

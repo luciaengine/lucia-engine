@@ -203,6 +203,28 @@ test('generated media is visible to a second editor only when complete and canno
 });
 
 
+test('reference images use the chunked room transfer independently of video originals', async () => {
+  await useRelay({}, async send => {
+    const author = (await send('scene/join', { name: 'Author' })).body.session;
+    const peer = (await send('scene/join', { name: 'Peer' })).body.session;
+    const name = 'reference-' + 'a'.repeat(64) + '.webp';
+    const bytes = Buffer.from('RIFF\x04\0\0\0WEBP', 'ascii');
+    const asset = (session, attributes = {}) =>
+      send('scene/boardAsset', { session, name, offset: 0, ...attributes });
+
+    assert.equal((await asset(peer)).code, 404);
+    assert.equal((await asset(author, { size: bytes.length, bytes: bytes.subarray(0, 6).toString('base64') })).code, 200);
+    assert.equal((await asset(peer)).code, 404);
+    assert.equal((await asset(author, {
+      offset: 6, size: bytes.length, bytes: bytes.subarray(6).toString('base64'),
+    })).code, 200);
+    assert.deepEqual((await asset(peer)).body, { size: bytes.length, bytes: bytes.toString('base64') });
+    assert.equal((await asset(peer, { original: true })).code, 400);
+    assert.equal((await asset(author, { name: 'reference-' + 'a'.repeat(64) + '.mp4' })).code, 400);
+    assert.deepEqual((await send('scene/board', { session: peer, revision: 0 })).body.originals, []);
+  });
+});
+
 test('video previews have a small limit and full-resolution downloads require an explicit variant', async () => {
   await useRelay({}, async send => {
     const sender = (await send('scene/join', { name: 'Sender' })).body;

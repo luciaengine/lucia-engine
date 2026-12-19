@@ -30,6 +30,7 @@ using Connection = SceneCollaborationSession::BoardConnection;
 constexpr size_t kBoardLimit = 1024 * 1024;
 constexpr size_t kMediaChunk = 512 * 1024;
 constexpr size_t kMediaLimit = 128 * 1024 * 1024;
+constexpr size_t kReferenceLimit = 32 * 1024 * 1024;
 constexpr size_t kVideoPreviewLimit = 8 * 1024 * 1024;
 
 struct TransferResult
@@ -70,6 +71,21 @@ FlatSet<std::filesystem::path> GeneratedMedia(const Graph::Model& graph)
             auto path = PathFromUtf8(take);
             if (IsGeneratedMedia(path))
                 files.Insert(path);
+        }
+    }
+    return files;
+}
+
+FlatSet<std::filesystem::path> ReferenceImages(const Graph::Model& graph)
+{
+    FlatSet<std::filesystem::path> files;
+    for (const auto& node : graph.Nodes)
+    {
+        if (node.TypeId == kReference)
+        {
+            const auto path = PathFromUtf8(Parameter(node, kFile));
+            if (!SharedReferencePath(path).empty())
+                files.Insert(path.lexically_normal());
         }
     }
     return files;
@@ -135,6 +151,15 @@ TransferResult Download(const Connection& connection, const std::filesystem::pat
     else
     {
         const auto data = std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+        if (name.starts_with("reference-"))
+        {
+            const auto mime = ImageMime(file);
+            const auto format = Image::ReadImageFileFormat(data);
+            if ((mime != "image/png" || format != Image::ImageFileFormat::Png) &&
+                (mime != "image/jpeg" || format != Image::ImageFileFormat::Jpeg) &&
+                (mime != "image/webp" || format != Image::ImageFileFormat::Webp))
+                return {};
+        }
         const auto info = Image::ReadImageHeader(data);
         if (!info.Valid || !info.WithinDecoderLimits || info.Width > 8192 || info.Height > 8192)
             return {};
@@ -226,6 +251,12 @@ void CanvasBoardCollaboration::ShareGeneratedTake(const std::filesystem::path& p
         m_LocalTakes.Insert(path);
 }
 
+void CanvasBoardCollaboration::ShareReference(const std::filesystem::path& path)
+{
+    if (!SharedReferencePath(path).empty())
+        m_LocalReferences.Insert(path.lexically_normal());
+}
+
 CanvasBoardCollaboration::OriginalAction CanvasBoardCollaboration::GetOriginalAction(
     const std::filesystem::path& project, const std::filesystem::path& path) const
 {
@@ -256,18 +287,28 @@ std::string CanvasBoardCollaboration::TakeMediaNotice()
 }
 
 void CanvasBoardCollaboration::StartMediaTransfer(const Connection& connection, const std::filesystem::path& localFile,
-                                                 const std::filesystem::path& relative, bool upload, bool original)
+                                                 const std::filesystem::path& relative, bool upload, bool original, bool reference)
 {
     const auto name = PathToUtf8(relative.filename());
     const bool video = !SharedVideoPreviewPath(relative).empty();
     m_Transfer = relative;
     m_TransferringOriginal = original;
-    m_MediaJob = m_Channel.Submit([connection, localFile, name, upload, video, original, cancel = m_Cancel] {
+    m_MediaJob = m_Channel.Submit([connection, localFile, name, upload, video, original, reference, cancel = m_Cancel] {
         try
         {
             if (upload && video && !original)
                 return ShareVideoPreview(connection, localFile, name, *cancel);
-            const auto limit = video && !original ? kVideoPreviewLimit : kMediaLimit;
+            const auto limit = reference ? kReferenceLimit : video && !original ? kVideoPreviewLimit : kMediaLimit;
+            if (reference && upload)
+            {
+                std::error_code error;
+                const auto size = std::filesystem::file_size(localFile, error);
+                if (error || size > limit)
+                    return TransferResult{false, false, "Shared reference images must be 32 MiB or smaller."};
+                const auto image = Image::ReadImageHeader(localFile);
+                if (!image.Valid || !image.WithinDecoderLimits || image.Width > 8192 || image.Height > 8192)
+                    return TransferResult{false, false, "A reference image could not be shared. Check its format and dimensions."};
+            }
             return upload ? Upload(connection, localFile, name, limit, original, *cancel) :
                             Download(connection, localFile, name, limit, original, *cancel);
         }
@@ -310,6 +351,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
             m_Originals.Clear();
             m_OriginalsSupported = false;
             m_LocalTakes = GeneratedMedia(current);
+            m_LocalReferences = ReferenceImages(current);
         }
         m_Endpoint = connection.Endpoint;
         m_Key = connection.Key;
@@ -436,12 +478,41 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         return;
     }
 
-    const auto files = GeneratedMedia(current);
-    for (const auto& relative : files)
+    struct MediaTransfer
     {
-        const auto* retry = m_MediaRetry.Find(relative);
-        if (retry && now < *retry)
+        std::filesystem::path File;
+        std::filesystem::path RoomPath;
+        Clock::time_point RetryAt;
+        bool Upload;
+        bool Reference;
+    };
+    std::optional<MediaTransfer> next;
+    const auto consider = [this, now, &next](std::filesystem::path file, const std::filesystem::path& roomPath,
+                                            bool upload, bool reference) {
+        const auto* retry = m_MediaRetry.Find(roomPath);
+        const auto retryAt = retry ? *retry : Clock::time_point::min();
+        if (!file.empty() && retryAt <= now && (!next || retryAt < next->RetryAt))
+            next = MediaTransfer{std::move(file), roomPath, retryAt, upload, reference};
+    };
+    for (const auto& relative : ReferenceImages(current))
+    {
+        const auto original = ResolveCanvasAsset(project, relative);
+        if (original.empty())
             continue;
+        const auto cache = SharedReferencePath(relative);
+        std::error_code error;
+        if (std::filesystem::is_regular_file(original, error))
+        {
+            if (m_LocalReferences.Contains(relative))
+                consider(original, cache, true, true);
+            continue;
+        }
+        const auto destination = ResolveCanvasAsset(project, cache);
+        if (!std::filesystem::is_regular_file(destination, error))
+            consider(destination, cache, false, true);
+    }
+    for (const auto& relative : GeneratedMedia(current))
+    {
         const auto file = ResolveCanvasAsset(project, relative);
         if (file.empty())
             continue;
@@ -451,10 +522,11 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         if (present && !m_LocalTakes.Contains(relative))
             continue;
         const auto destination = !present && !proxy.empty() ? ResolveCanvasAsset(project, proxy) : file;
-        if (destination.empty() || (!present && std::filesystem::is_regular_file(destination, error)))
+        if (!present && std::filesystem::is_regular_file(destination, error))
             continue;
-        StartMediaTransfer(connection, destination, relative, present, false);
-        break;
+        consider(destination, relative, present, false);
     }
+    if (next)
+        StartMediaTransfer(connection, next->File, next->RoomPath, next->Upload, false, next->Reference);
 }
 } // namespace GameEngine::Editor::LucAi

@@ -21,9 +21,10 @@ const boardLimit = 1024 * 1024;
 const mediaChunk = 512 * 1024;
 const mediaLimit = 128 * 1024 * 1024;
 const videoPreviewLimit = 8 * 1024 * 1024;
+const referenceLimit = 32 * 1024 * 1024;
 const originalPrefix = 'original-';
 const mediaQuota = 2 * 1024 * 1024 * 1024;
-const mediaNamePattern = /^(?:image-[a-f0-9]{32}\.(?:png|jpg)|video-[a-f0-9]{32}\.mp4)$/u;
+const mediaNamePattern = /^(?:image-[a-f0-9]{32}\.(?:png|jpg)|video-[a-f0-9]{32}\.mp4|reference-[a-f0-9]{64}\.(?:png|jpe?g|webp))$/u;
 const sessionTimeoutMs = 20_000;
 const presenceTimeoutMs = 2_000;
 const roomPattern = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -172,7 +173,8 @@ function exchangeBoardAsset(room, data, directory, roomName) {
   const video = data.name.endsWith('.mp4');
   const original = data.original === true;
   requireValid(!original || video, 'Only video takes have a separate original');
-  const limit = video && !original ? videoPreviewLimit : mediaLimit;
+  const reference = data.name.startsWith('reference-');
+  const limit = reference ? referenceLimit : video && !original ? videoPreviewLimit : mediaLimit;
   const upload = data.bytes !== undefined;
   const media = openBoardMedia(room, directory, roomName, upload);
   if (!media) throw new RequestError(404, 'Take media is not available');
@@ -190,7 +192,7 @@ function exchangeBoardAsset(room, data, directory, roomName) {
     }
     return { size: completed, bytes: bytes.toString('base64') };
   }
-  if (data.size > limit) throw new RequestError(413, 'AI Board video preview is too large');
+  if (data.size > limit) throw new RequestError(413, 'AI Board asset exceeds its size limit');
   requireValid(Number.isSafeInteger(data.size) && data.size > 0 && data.size <= limit &&
     typeof data.bytes === 'string' && data.bytes.length <= 4 * Math.ceil(mediaChunk / 3), 'Invalid take size');
   if (completed) {

@@ -26,6 +26,7 @@ public:
                 const Graph::Model& current, bool stable, const Apply& apply, const MediaReady& mediaReady);
     void Pause();
     void ShareGeneratedTake(const std::filesystem::path& path);
+    void ShareReference(const std::filesystem::path& path);
     std::string_view Status() const { return m_Status; }
 
     enum class OriginalAction { None, Share, Download };
@@ -42,7 +43,7 @@ private:
     };
     void StartMediaTransfer(const SceneCollaborationSession::BoardConnection& connection,
                             const std::filesystem::path& localFile, const std::filesystem::path& relative,
-                            bool upload, bool original);
+                            bool upload, bool original, bool reference = false);
 
     using Clock = std::chrono::steady_clock;
 
@@ -65,6 +66,7 @@ private:
     std::string m_PreviousMediaError;
     FlatMap<std::filesystem::path, Clock::time_point> m_MediaRetry;
     FlatSet<std::filesystem::path> m_LocalTakes;
+    FlatSet<std::filesystem::path> m_LocalReferences;
     uint64_t m_Revision = 0;
     Clock::time_point m_NextBoard{};
     Clock::time_point m_NextMedia{};

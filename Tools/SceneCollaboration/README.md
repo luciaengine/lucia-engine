@@ -60,7 +60,14 @@ AI Board. Video previews use FFmpeg on the generating editor and are capped at
 8 MiB. The generating editor keeps the original. Select **Share Original** to
 make the original available, then **Download Original** on a receiving editor
 to play its full-resolution copy. Receiving editors do not need the generator
-or its plugins. Reference images and other project assets need to be present in each project checkout.
+or its plugins.
+
+PNG, JPEG, and WebP files on **Reference Image** nodes sync automatically.
+A receiving editor uses its project copy when available. It saves missing
+images under `Assets/LucAI/SharedReferences` and uses them for previews and
+generation. The room keeps one shared image per project path, up to 32 MiB
+and 8192 pixels on either side. Use a new project path when sharing a revised
+reference image. Other project assets are managed by the project checkout.
 Provider credentials and clip generation stay on the editor that runs a task.
 
 Independent edits merge, including takes generated on the same node. When

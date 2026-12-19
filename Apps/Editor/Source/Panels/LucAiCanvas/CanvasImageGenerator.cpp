@@ -7,7 +7,9 @@
 #include "Platform/HttpClient.h"
 #include "Types/Base64.h"
 #include "Types/ByteBuffer.h"
+#include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
+#include "Types/Sha256.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -94,6 +96,30 @@ std::filesystem::path ResolveCanvasAsset(const std::filesystem::path& projectRoo
     return file;
 }
 
+std::filesystem::path SharedReferencePath(const std::filesystem::path& relative)
+{
+    const auto normalized = relative.lexically_normal();
+    if (normalized.has_root_path() || normalized.begin() == normalized.end() ||
+        *normalized.begin() != kAssetFolder || RelativePathUnderRoot(normalized, kAssetFolder).empty() ||
+        ImageMime(normalized).empty())
+        return {};
+    std::string name = "reference-";
+    AppendHexBytes(name, Hashing::Sha256(PathToUtf8(normalized)));
+    name += LowerCaseExtension(normalized);
+    return std::filesystem::path("Assets/LucAI/SharedReferences") / name;
+}
+
+std::filesystem::path ResolveCanvasReference(const std::filesystem::path& projectRoot,
+                                           const std::filesystem::path& relative)
+{
+    const auto original = ResolveCanvasAsset(projectRoot, relative);
+    std::error_code error;
+    if (original.empty() || std::filesystem::is_regular_file(original, error))
+        return original;
+    const auto shared = ResolveCanvasAsset(projectRoot, SharedReferencePath(relative));
+    return std::filesystem::is_regular_file(shared, error) && !error ? shared : original;
+}
+
 std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative)
 {
     if (relative.parent_path() != "Assets/LucAI/Videos" || LowerCaseExtension(relative) != ".mp4")
@@ -104,10 +130,12 @@ std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relati
 std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRoot,
                                          const std::filesystem::path& relative)
 {
-    const auto original = ResolveCanvasAsset(projectRoot, relative);
     const auto preview = SharedVideoPreviewPath(relative);
+    if (preview.empty())
+        return ResolveCanvasReference(projectRoot, relative);
+    const auto original = ResolveCanvasAsset(projectRoot, relative);
     std::error_code error;
-    if (preview.empty() || std::filesystem::is_regular_file(original, error))
+    if (std::filesystem::is_regular_file(original, error))
         return original;
     const auto shared = ResolveCanvasAsset(projectRoot, preview);
     return std::filesystem::is_regular_file(shared, error) && !error ? shared : original;
@@ -123,7 +151,7 @@ GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::file
     nlohmann::json parts = nlohmann::json::array({{{"text", task.Prompt}}});
     if (!task.Reference.empty())
     {
-        const auto reference = ResolveCanvasAsset(projectRoot, task.Reference);
+        const auto reference = ResolveCanvasReference(projectRoot, task.Reference);
         const auto mime = ImageMime(reference);
         ByteBuffer bytes;
         if (mime.empty() || !ReadFileBytesShared(reference, bytes, kMaxReferenceBytes) || bytes.Size() == 0)
