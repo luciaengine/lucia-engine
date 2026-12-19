@@ -73,7 +73,7 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
     return ge_dnGuide[idx * 3u].w;
 }
 
-// Zero selects the general pipeline. Native motion with three passes
+// Zero selects the general pipeline. Motion with three passes
 // uses one-based scale IDs, with the same flags and stride as the UBO.
 layout(constant_id = 0) const uint kMotionPass = 0u;
 layout(constant_id = 1) const uint kUseFilterStrips = 0u;
@@ -598,24 +598,30 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                 continue;
 
             float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
-            if (wideDiffuse)
-                kW = wCenter * exp(-0.15 * float(dx * dx + dy * dy));
             vec4 qIn = tiled ? tileColor[uint(tap) + lobe * kTileSize] : DenoiseInput(qIdx, lobe);
             float qLum = Luminance(qIn.rgb);
 
-            float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
+            float normalError = max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05);
             float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
-            float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
-            float wA = exp(-length(cAlbedo - qgAl.xyz) / 0.60);
-            float wL = exp(-abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL));
-
+            float depthError = abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5);
+            float albedoDelta = length(cAlbedo - qgAl.xyz);
+            // The bilateral weights share the same exponential. Keep the learned
+            // luminance confidence separate on the first neural pass.
+            float error = normalError + depthError + albedoDelta / 0.60;
             if (uParams.y > 0.5 && DenoiseFlags().x != 0u)
             {
                 float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
                 float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
-                wL = PtNeighborConfidence(delta, length(cAlbedo - qgAl.xyz));
+                kW *= PtNeighborConfidence(delta, albedoDelta);
             }
-            float w = kW * wN * wZ * wA * wL * qSpec;
+            else
+                error += abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL);
+            if (wideDiffuse)
+            {
+                kW = wCenter;
+                error += 0.15 * float(dx * dx + dy * dy);
+            }
+            float w = kW * exp(-error) * qSpec;
             sumColor += qIn.rgb * w;
             sumVar += qIn.a * w * w;
             sumWeight += w;

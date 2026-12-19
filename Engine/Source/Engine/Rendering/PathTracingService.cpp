@@ -1067,7 +1067,7 @@ void PathTracingService::LoadShaders()
     const bool denoiseStrips = UseDenoiseStrips(m_Device->GetAPI(), vendor);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
                 m_DenoiseSet0Layout, denoiseStrips);
-    // Specialize the three native motion scales so coarse passes can drop
+    // Specialize the three motion scales so coarse passes can drop
     // reflection reconstruction and the first pass can drop variance reads.
     if (m_DenoisePipeline.IsValid())
     {
@@ -3288,6 +3288,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         if (!dummyReactiveRG.IsValid() || !reactiveOutRG.IsValid())
             return outputHdr;
 
+        const bool fsrMotion = anyMoved && useSubRes && useDeviceTemporal &&
+                               vb->DeviceUpscaler->RequiresPreparedDepth();
+        const bool specializeMotion = (nativeMotion || fsrMotion) && passCount == m_MotionDenoisePipelines.size();
         for (uint32_t passIdx = 0; passIdx < passCount; ++passIdx)
         {
             const bool isFirst = !fullNetwork && (passIdx == 0u);
@@ -3316,8 +3319,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Dims[1] = traceH;
             dp.Dims[2] = 1u << passIdx;
             // Expand only the last diffuse pass of the three-scale FSR input.
-            const bool wideDiffuse = isFinal && passIdx == 2u && anyMoved && useSubRes && useDeviceTemporal &&
-                                     vb->DeviceUpscaler->RequiresPreparedDepth();
+            const bool wideDiffuse = isFinal && passIdx == 2u && fsrMotion;
             dp.Dims[3] = wideDiffuse ? 1u : 0u;
             dp.Flags[0] = isFirst ? 1u : 0u;
             dp.Flags[1] = isFinal ? 1u : 0u;
@@ -3337,8 +3339,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             *dpUb.Ptr = dp;
 
             auto denoisePipeline = m_DenoisePipeline;
-            if (nativeMotion && passCount == m_MotionDenoisePipelines.size() &&
-                m_MotionDenoisePipelines[passIdx].IsValid())
+            if (specializeMotion && m_MotionDenoisePipelines[passIdx].IsValid())
                 denoisePipeline = m_MotionDenoisePipelines[passIdx];
 
             char dnPassName[kRenderViewNameCapacity];

@@ -49279,6 +49279,19 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingCombinesBilateralWeights)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto start = shader.find("bool wideDiffuse =");
+    ASSERT_NE(start, std::string::npos);
+    const auto filter = shader.substr(start, shader.find("sumColor +=", start) - start);
+    EXPECT_NE(filter.find("normalError + depthError + albedoDelta / 0.60"), std::string::npos);
+    EXPECT_NE(filter.find("error += 0.15 * float(dx * dx + dy * dy)"), std::string::npos);
+    EXPECT_NE(filter.find("PtNeighborConfidence(delta, albedoDelta)"), std::string::npos);
+    EXPECT_NE(filter.find("exp(-error)"), std::string::npos);
+    EXPECT_EQ(filter.find("exp("), filter.rfind("exp("));
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
 {
     const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
