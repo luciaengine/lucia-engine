@@ -134,6 +134,21 @@ layout(std430, set = 0, binding = 15) buffer PTMomentsBuffer
     vec4 ge_ptMoments[];
 };
 
+// Store both lobes' counts and gradients together. Ray generation and
+// coarse filters can skip the plane of first and second luminance moments.
+vec4 PtPreviousMoments(uint pixel, uint lobe)
+{
+    vec4 meta = ge_ptPrevMoments[pixel];
+    vec4 values = ge_ptPrevMoments[uPrevDims.x * uPrevDims.y + pixel];
+    return lobe == 0u ? vec4(values.xy, meta.xy) : vec4(values.zw, meta.zw);
+}
+
+void PtStoreMoments(uint pixel, vec4 diffuse, vec4 specular)
+{
+    ge_ptMoments[pixel] = vec4(diffuse.zw, specular.zw);
+    ge_ptMoments[uDims.x * uDims.y + pixel] = vec4(diffuse.xy, specular.xy);
+}
+
 layout(std430, set = 0, binding = 16) readonly buffer PTSkinnedRowMapBuffer
 {
     uint ge_ptSkinnedRowMap[];
@@ -2670,7 +2685,7 @@ void PtAccumulateSilhouette(uint pixel, inout float depth, inout vec3 normal,
     if (miss && wasSky)
         return;
 
-    float oldWeight = wasSky ? 1.0 : max(0.0, -ge_ptPrevMoments[pixel * 2u].w - 1.0);
+    float oldWeight = wasSky ? 1.0 : max(0.0, -PtPreviousMoments(pixel, 0u).w - 1.0);
     float alpha = 1.0 / diffCount;
     float sky = mix(oldWeight, miss ? 1.0 : 0.0, alpha);
     vec3 oldD = wasSky ? vec3(0.0) : oldDiff.rgb * ge_ptPrevGuide[pixel * 3u + 1u].rgb;
@@ -2855,8 +2870,8 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
         distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.25 ||
         distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.14)
         return false;
-    vec4 d = ge_ptPrevMoments[q * 2u];
-    vec4 s = ge_ptPrevMoments[q * 2u + 1u];
+    vec4 d = PtPreviousMoments(q, 0u);
+    vec4 s = PtPreviousMoments(q, 1u);
     if (stationary)
         return min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0 &&
                dot(surface.xyz, normal) > 0.999 && abs(surface.w - depth) < 0.002 * depth &&
