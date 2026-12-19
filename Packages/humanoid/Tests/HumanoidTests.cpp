@@ -1734,4 +1734,37 @@ TEST(Humanoid, ImportedStitchRejectsAnEdgePairThatFlattensBothTriangles)
     EXPECT_FALSE(ImportedPanels(library).Valid);
 }
 
+TEST(Humanoid, FittedTrouserLegFollowsAnimatedSkinWhileWindStillMovesFabric)
+{
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    const glm::vec3 points[] = {{.13f,.24f,.105f},{.16f,.24f,.105f},{.13f,.52f,.105f}};
+    mesh.Indices = {0,1,2};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        std::copy_n(glm::value_ptr(points[i]),3,mesh.Vertices[i].Position);
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    }
+    mesh.Skinned = true;
+    ASSERT_TRUE(mesh.IsSkinned());
+    LiveCloth cloth;
+    Vector<Vertex> out;
+    float movement = 0;
+    for (int frame = 0; frame < 12; ++frame)
+    {
+        glm::mat4 pose(1.f);
+        pose[3][0] = .25f*std::sin(float(frame));
+        ClothContacts contacts;
+        cloth.Step(mesh,{glm::value_ptr(pose),16},1.f/30,{2,0,0},.93f,.36f,3,contacts,out);
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const float distance = glm::distance(points[i],glm::make_vec3(out[i].Position));
+            ASSERT_LT(distance,.006f);
+            movement = std::max(movement,distance);
+        }
+    }
+    EXPECT_GT(movement,.0001f);
+}
+
 }

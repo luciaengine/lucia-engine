@@ -131,6 +131,11 @@ public:
         out = mesh.Vertices;
         dt = std::clamp(dt,0.f,.033333f);
         const bool initial = m_Current.empty();
+        // Sleeves and trouser legs wrap moving limbs. Carry both Verlet
+        // samples into the new joint frame, keeping only relative velocity.
+        const bool fitted = mesh.IsSkinned() && (id == 1 || id == 3);
+        if (!initial)
+            m_Start = m_Current;
         for (size_t i = 0; i < n; ++i)
         {
             glm::mat4 skin(0);
@@ -144,12 +149,18 @@ public:
             const float determinant = glm::determinant(glm::mat3(skin));
             if (!(std::abs(determinant) > .001f))
                 skin = glm::mat4(1);
+            const Point target(skin*glm::vec4(m_Bind[i],1));
+            if (fitted && !initial)
+            {
+                const auto transport = glm::mat3(skin)*m_Inverse[i];
+                m_Current[i] = target+transport*(m_Current[i]-m_Target[i]);
+                m_Previous[i] = target+transport*(m_Previous[i]-m_Target[i]);
+            }
             m_Inverse[i] = glm::inverse(glm::mat3(skin));
-            m_Target[i] = Point(skin*glm::vec4(m_Bind[i],1));
+            m_Target[i] = target;
         }
         if (initial)
-            m_Previous = m_Current = m_Target;
-        m_Start = m_Current;
+            m_Start = m_Previous = m_Current = m_Target;
         const int steps = std::clamp(int(std::ceil(dt*90)),1,3);
         const float h = dt/steps;
         const auto load = glm::clamp(wind,Point(-24),Point(24))*1.6f+Point(0,-9.81f,0);
@@ -170,7 +181,10 @@ public:
                     float l = glm::length(d), w = m_Free[a]+m_Free[b];
                     if (l < .000001f || w < .00001f)
                         continue;
-                    d *= stiffness*(l-length)/(l*w);
+                    // Do not straighten a bent knee by forcing the posed
+                    // surface back to its unbent edge lengths.
+                    const float rest = fitted ? glm::distance(m_Target[a],m_Target[b]) : length;
+                    d *= stiffness*(l-rest)/(l*w);
                     m_Current[a] += d*m_Free[a];
                     m_Current[b] -= d*m_Free[b];
                 }
@@ -180,11 +194,11 @@ public:
         {
             auto& p = m_Current[i];
             auto offset = p-m_Target[i];
-            const float limit = .09f*m_Free[i];
+            const float limit = (fitted ? gap*(1.f+3.f*(1.f-stiffness)) : .09f)*m_Free[i];
             if (glm::length(offset) > limit)
                 p = m_Target[i]+glm::normalize(offset)*limit;
             p = folds.Resolve(m_Bind[i],p,gap);
-            p = initial ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
+            p = initial && !fitted ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
         }
         for (auto [a,b,length] : m_ContactEdges)
         {
@@ -202,17 +216,19 @@ public:
         {
             auto& p = m_Current[i];
             const auto offset = p-m_Target[i];
-            const float reach = .024f+.075f*m_Free[i];
+            const float reach = fitted ? gap*(2.f+3.f*(1.f-stiffness)) : .024f+.075f*m_Free[i];
             const bool limited = glm::length(offset) > reach;
             if (limited)
                 p = m_Target[i]+glm::normalize(offset)*reach;
             const auto local = m_Bind[i]+m_Inverse[i]*(p-m_Target[i]);
-            const auto projected = Project(local,m_Bind[i],id);
+            // The authored skin is the contact surface for a fitted
+            // garment. Starter ellipsoids do not follow imported limbs.
+            const auto projected = fitted ? local : Project(local,m_Bind[i],id);
             if (projected != local)
                 p += glm::inverse(m_Inverse[i])*(projected-local);
             // A fast inner surface can move farther than the tether permits.
             // Recheck the constrained path and cancel the correction velocity.
-            if (!initial && (limited || projected != local))
+            if (!initial && !fitted && (limited || projected != local))
             {
                 const auto safe = contacts.Sweep(id,m_Start[i],p,gap);
                 if (safe != p)
@@ -221,6 +237,8 @@ public:
             // The belt closes over the jacket, pants and skirt. Keep
             // this stitched band on the animated waist, fading out toward
             // the loose fabric. Contact must not pry its layers apart.
+            if (fitted && limited)
+                m_Previous[i] = p;
             if (id > 0)
             {
                 const float distance = std::abs(m_Bind[i].y-.905f);
