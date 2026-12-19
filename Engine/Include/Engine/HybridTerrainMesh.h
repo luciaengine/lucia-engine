@@ -35,7 +35,8 @@ public:
     HybridTerrainMesh(const HybridTerrainMesh&) = delete;
     HybridTerrainMesh& operator=(const HybridTerrainMesh&) = delete;
 
-    /// Worker-side geometry for a single publication. No world, physics or device access.
+    /// Worker-side geometry for one publication. Keep the source lattice alive and pass the
+    /// same brick storage, revisions and origin to Synchronize. No world, physics or device access.
     struct Prepared;
     static SharedPtr<Prepared> Prepare(std::span<const Terrain::HybridTerrainBrick> bricks, uint64 afterRevision,
                                        const GUID& rainStack = {}, const Mathematics::Vector3& origin = {},

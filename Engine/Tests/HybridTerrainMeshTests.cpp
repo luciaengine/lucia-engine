@@ -85,6 +85,26 @@ class HybridTerrainMeshTest : public testing::Test
     PhysicsECS::PhysicsInitSystem m_PhysicsInit;
 };
 
+TEST_F(HybridTerrainMeshTest, RejectsStaleOrReplayedWorkerResultsBeforeChangingTheWorld)
+{
+    Terrain::HybridTerrain terrain;
+    ASSERT_TRUE(terrain.Initialize({32, 16, 16, 1.0f, -8.0f}, std::vector<float32>(33u * 17u, 0.0f)));
+    terrain.RebuildDirtyBricks();
+    auto stale = Engine::HybridTerrainMesh::Prepare(terrain.GetBricks(), 0);
+    ASSERT_TRUE(stale);
+    ASSERT_TRUE(terrain.AppendEdit({Terrain::HybridTerrainOperation::Subtract, {5, 0, 8}, {6, -3, 8}, 2}));
+    ASSERT_GT(terrain.RebuildDirtyBricks(), 0u);
+    const auto bricks = terrain.GetBricks();
+    EXPECT_FALSE(m_Bridge.Synchronize(m_World, m_Meshes, bricks, {}, {}, stale.get()));
+    EXPECT_EQ(m_World.GetEntityCount(), 0u);
+    auto ready = Engine::HybridTerrainMesh::Prepare(bricks, 0);
+    ASSERT_TRUE(ready);
+    EXPECT_FALSE(m_Bridge.Synchronize(m_World, m_Meshes, bricks, {}, {1, 0, 0}, ready.get()));
+    ASSERT_TRUE(m_Bridge.Synchronize(m_World, m_Meshes, bricks, {}, {}, ready.get()));
+    EXPECT_FALSE(m_Bridge.Synchronize(m_World, m_Meshes, bricks, {}, {}, ready.get()));
+    EXPECT_EQ(m_World.GetEntityCount(), 2u);
+}
+
 TEST_F(HybridTerrainMeshTest, TunnelPublicationReplacesEditedCollisionAndPreservesNeighbor)
 {
     Terrain::HybridTerrain terrain;

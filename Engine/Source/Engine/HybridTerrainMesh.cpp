@@ -109,6 +109,21 @@ struct HybridTerrainMesh::Prepared
     };
     FlatMap<uint64, Data> Bricks;
     TerrainRainCover Rain;
+    Mathematics::Vector3 Origin;
+    const Terrain::HybridTerrainBrick* Source = nullptr;
+    std::vector<uint64> Revisions;
+    bool Consumed = false;
+
+    bool Matches(std::span<const Terrain::HybridTerrainBrick> bricks, const Mathematics::Vector3& origin) const
+    {
+        if (Consumed || Source != bricks.data() || Revisions.size() != bricks.size() ||
+            Origin.x != origin.x || Origin.y != origin.y || Origin.z != origin.z)
+            return false;
+        for (size_t i = 0; i < bricks.size(); ++i)
+            if (bricks[i].Revision != Revisions[i])
+                return false;
+        return true;
+    }
 };
 
 SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
@@ -118,11 +133,15 @@ SharedPtr<HybridTerrainMesh::Prepared> HybridTerrainMesh::Prepare(
     if (!std::isfinite(metersPerTile) || metersPerTile <= 0.0f)
         return {};
     auto result = MakeShared<Prepared>();
+    result->Origin = origin;
+    result->Source = bricks.data();
+    result->Revisions.reserve(bricks.size());
     for (const auto& brick : bricks)
     {
+        result->Revisions.push_back(brick.Revision);
         if (brick.Indices.empty() || brick.Revision <= afterRevision)
             continue;
-        if (brick.Indices.size() % 3 != 0 || std::ranges::any_of(brick.Indices, [&](uint32 index)
+        if (result->Bricks.Contains(brick.Revision) || brick.Indices.size() % 3 != 0 || std::ranges::any_of(brick.Indices, [&](uint32 index)
             { return index >= brick.Vertices.size(); }))
             return {};
         result->Bricks.InsertOrAssign(brick.Revision, {BuildRenderMesh(brick, metersPerTile), BuildCollision(brick)});
@@ -142,6 +161,13 @@ bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistr
                                     std::span<const Terrain::HybridTerrainBrick> bricks, const GUID& materialGuid,
                                     const Mathematics::Vector3& origin, Prepared* prepared)
 {
+    if (prepared)
+    {
+        if (!prepared->Matches(bricks, origin))
+            return false;
+        // The collider is moved out of the batch during staging, including on rollback.
+        prepared->Consumed = true;
+    }
     const GUID material = materialGuid.IsNull() ? Renderer::PrimitiveGenerator::DefaultMaterialGuid() : materialGuid;
     const uint64 beforeRevision = meshes.GetContentRevision();
     decltype(m_Bricks) staged;
