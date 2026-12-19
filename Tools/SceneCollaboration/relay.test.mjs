@@ -155,3 +155,73 @@ test('an invite fills the room and preserves reserved characters in the token', 
   assert.equal(readRoomInvite('#room=../studio&token=' + encodeURIComponent(key)), null);
   assert.equal(readRoomInvite('#room=studio&token=short'), null);
 });
+
+test('two board editors receive the same revision and stale writers cannot overwrite it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucia-board-test-'));
+  const board = { kind: 'lucai_canvas', nodes: [{ id: 'prompt', typeId: 'Prompt' }], links: [] };
+  try {
+    await useRelay({ directory }, async send => {
+      const alice = (await send('scene/join', { name: 'Alice' })).body;
+      const bob = (await send('scene/join', { name: 'Bob' })).body;
+      const request = (session, revision, graph) => send('scene/board', { session, revision, graph });
+      assert.equal((await request(alice.session, 0, board)).body.revision, 1);
+      const next = { ...board, nodes: [{ id: 'prompt', parameters: { text: 'Orbit the drone' } }] };
+      assert.equal((await request(alice.session, 1, next)).body.revision, 2);
+      const conflict = await request(bob.session, 1, board);
+      assert.equal(conflict.code, 409);
+      assert.deepEqual(conflict.body.graph, next);
+      assert.deepEqual((await request(bob.session, 1)).body.graph, next);
+      assert.equal((await request(bob.session, 2)).body.graph, undefined);
+      assert.equal((await request('not-a-peer', 2)).code, 401);
+    });
+    await useRelay({ directory }, async send => {
+      const bob = (await send('scene/join', { name: 'Bob' })).body;
+      assert.equal((await send('scene/board', { session: bob.session, revision: 0 })).body.revision, 2);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('generated media is visible to a second editor only when complete and cannot escape its room', async () => {
+  await useRelay({}, async send => {
+    const alice = (await send('scene/join', { name: 'Alice' })).body;
+    const bob = (await send('scene/join', { name: 'Bob' })).body;
+    const name = 'video-1234567890abcdef1234567890abcdef.mp4';
+    const media = Buffer.from('0000ftyp-test-media');
+    const write = (offset, end) => send('scene/boardAsset', { session: alice.session, name, offset,
+      size: media.length, bytes: media.subarray(offset, end).toString('base64') });
+    const read = (offset, file = name) => send('scene/boardAsset', { session: bob.session, name: file, offset });
+    assert.equal((await write(0, 12)).body.received, 12);
+    assert.equal((await read(0)).code, 404);
+    assert.equal((await write(0, 12)).body.received, 12);
+    assert.equal((await write(12, media.length)).body.received, media.length);
+    assert.deepEqual(Buffer.from((await read(0)).body.bytes, 'base64'), media);
+    assert.equal((await read(0, '../Example.project')).code, 400);
+    assert.equal((await send('scene/boardAsset', { session: 'not-a-peer', name, offset: 0 })).code, 401);
+  });
+});
+
+
+test('video previews have a small limit and full-resolution downloads require an explicit variant', async () => {
+  await useRelay({}, async send => {
+    const sender = (await send('scene/join', { name: 'Sender' })).body;
+    const receiver = (await send('scene/join', { name: 'Receiver' })).body;
+    const name = 'video-1234567890abcdef1234567890abcdef.mp4';
+    const proxy = Buffer.from('0000ftyp-proxy');
+    const original = Buffer.from('0000ftyp-full-resolution');
+    const upload = { session: sender.session, name, offset: 0 };
+    const download = { session: receiver.session, name, offset: 0 };
+    assert.equal((await send('scene/boardAsset', { ...upload, size: 9 * 1024 * 1024,
+      bytes: proxy.toString('base64') })).code, 413);
+    assert.equal((await send('scene/boardAsset', { ...upload, size: proxy.length,
+      bytes: proxy.toString('base64') })).code, 200);
+    assert.equal((await send('scene/boardAsset', { ...download, original: true })).code, 404);
+    assert.deepEqual((await send('scene/board', { session: receiver.session, revision: 0 })).body.originals, []);
+    assert.equal((await send('scene/boardAsset', { ...upload, size: original.length, original: true,
+      bytes: original.toString('base64') })).code, 200);
+    assert.deepEqual((await send('scene/board', { session: receiver.session, revision: 0 })).body.originals, [name]);
+    assert.deepEqual(Buffer.from((await send('scene/boardAsset', download)).body.bytes, 'base64'), proxy);
+    assert.deepEqual(Buffer.from((await send('scene/boardAsset', { ...download, original: true })).body.bytes, 'base64'), original);
+  });
+});

@@ -36,17 +36,18 @@ public:
         if (TryRedo() == ReplayResult::Written)
             NotifyReplay();
     }
-    ReplayResult TryUndo() override { return Write(m_Before); }
-    ReplayResult TryRedo() override { return Write(m_After); }
+    ReplayResult TryUndo() override { return Write(m_After, m_Before); }
+    ReplayResult TryRedo() override { return Write(m_Before, m_After); }
     void NotifyReplay() override { m_Target.Notify(EditChangeKind::UndoRedo); }
     std::size_t EstimateMemoryBytes() const override { return m_Before.size() + m_After.size(); }
 
 private:
     // A target that is gone (it cannot be read) takes no write, and the step is passed over.
     // A target that exists and refuses the write fails the step, so the replay restores where it started.
-    ReplayResult Write(const HistorySnapshotTarget::Snapshot& snapshot)
+    ReplayResult Write(const HistorySnapshotTarget::Snapshot& expected,
+                       const HistorySnapshotTarget::Snapshot& desired)
     {
-        if (m_Target.Apply(snapshot))
+        if (m_Target.Replay(expected, desired))
             return ReplayResult::Written;
         HistorySnapshotTarget::Snapshot probe;
         return m_Target.Capture(probe) ? ReplayResult::Refused : ReplayResult::PassedOver;

@@ -7,9 +7,9 @@
 
 namespace GameEngine::Editor::LucAi
 {
-struct ImageTask;
+struct GenerationTask;
 
-struct ImageResult
+struct GenerationResult
 {
     std::filesystem::path File;
     std::string Error;
@@ -19,7 +19,22 @@ struct ImageResult
 std::filesystem::path ResolveCanvasAsset(const std::filesystem::path& projectRoot,
                                         const std::filesystem::path& relative);
 
+std::string_view ImageMime(const std::filesystem::path& file);
+
+/// Resolve an output, preferring the original over a locally cached room preview.
+std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRoot,
+                                        const std::filesystem::path& relative);
+/// Project-relative cache path for a video received from collaboration.
+std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative);
+
 /// Execute on a blocking job channel. The result file is relative to the project.
-ImageResult GenerateCanvasImage(const ImageTask& task, const std::filesystem::path& projectRoot,
+GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel);
+GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                     const std::atomic<bool>& cancel);
+/// Empty when the local backend has an executable and a weights directory.
+std::string LocalVideoConfigurationError();
+GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                          const std::atomic<bool>& cancel);
+GenerationResult SaveCanvasVideo(std::string_view bytes, const std::filesystem::path& projectRoot);
 } // namespace GameEngine::Editor::LucAi

@@ -7,8 +7,6 @@
     --lucai-highlight: var(--ui_color_bg_selected);
     --lucai-background: var(--ui_color_bg_panel);
     --lucai-preview-background: var(--ui_color_bg_input);
-    --lucai-accent-text: var(--ui_color_text_bright);
-    --lucai-accent-hover: var(--ui_color_accent_blue_hover);
     flex-grow: 1;
     min-height: 0;
     background-color: var(--lucai-background);
@@ -28,17 +26,22 @@
 
 .lucai-view-group {
     flex-direction: row;
-    gap: 2px;
+    align-items: center;
+    gap: 6px;
     padding: 2px;
-    border-radius: 6px;
-    border-width: 1px;
-    border-color: var(--lucai-divider);
 }
 
 .lucai-tool-group {
     flex-direction: row;
     align-items: center;
     gap: 3px;
+}
+
+.lucai-toolbar-status {
+    align-self: center;
+    font-size: var(--ui_font_size_small);
+    color: var(--lucai-muted);
+    white-space: nowrap;
 }
 
 .lucai-toolbar-spacer {
@@ -76,16 +79,60 @@
     padding: 4px;
 }
 
-.lucai-run {
-    min-width: 70px;
-    background-color: var(--ui_color_accent_blue);
-    color: var(--lucai-accent-text);
-    border-color: var(--ui_color_accent_blue);
+.lucai-toolbar .lucai-toolbar-button {
+    height: 28px;
+    min-height: 28px;
+    gap: 6px;
+    border-width: 0;
+    background-color: transparent;
 }
 
-.lucai-run:hover {
-    background-color: var(--lucai-accent-hover);
-    border-color: var(--lucai-accent-hover);
+.lucai-toolbar .lucai-toolbar-button.icon-button {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+    gap: 0;
+    opacity: 1;
+}
+
+.lucai-toolbar .icon-button .button-text {
+    display: none;
+}
+
+.lucai-toolbar .lucai-toolbar-button:hover,
+.lucai-toolbar .lucai-toolbar-button:active,
+.lucai-toolbar .lucai-toolbar-button.pressed,
+.lucai-toolbar .lucai-toolbar-button:disabled {
+    background-color: transparent;
+}
+
+.lucai-toolbar .lucai-toolbar-button:hover {
+    color: var(--ui_icon_tint_hover);
+}
+
+.lucai-toolbar .lucai-toolbar-button:disabled:hover {
+    color: var(--ui_color_text_disabled);
+}
+
+.lucai-toolbar .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-toolbar .lucai-view-active .lucai-icon,
+.lucai-toolbar .lucai-toolbar-button.pressed .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_active);
+}
+
+.lucai-toolbar .lucai-toolbar-button:hover .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_hover);
+}
+
+.lucai-toolbar .lucai-toolbar-button:disabled .lucai-icon {
+    background-image-tint: var(--ui_color_text_disabled);
+}
+
+.lucai-run {
+    min-width: 70px;
 }
 
 .lucai-icon {
@@ -100,20 +147,28 @@
     order: -1;
 }
 
-.lucai-run-icon { background-image-tint: var(--lucai-accent-text); }
 .lucai-icon-graph { background-image: url("editor:Icons/node.svg"); }
 .lucai-icon-list { background-image: url("editor:Icons/list.svg"); }
 .lucai-icon-prompt { background-image: url("editor:Icons/document.svg"); }
 .lucai-icon-image { background-image: url("editor:Icons/image.svg"); }
 .lucai-icon-generate { background-image: url("editor:Icons/sparkles.svg"); }
+.lucai-icon-video { background-image: url("editor:Icons/film.svg"); }
+.lucai-icon-grid { background-image: url("editor:Icons/grid.svg"); }
 .lucai-icon-frame { background-image: url("editor:Icons/frame_all.svg"); }
+.lucai-icon-group { background-image: url("editor:Icons/frame.svg"); }
+.lucai-icon-note { background-image: url("editor:Icons/comment.svg"); }
+.lucai-icon-undo { background-image: url("editor:Icons/undo.svg"); }
+.lucai-icon-redo { background-image: url("editor:Icons/redo.svg"); }
 .lucai-icon-save { background-image: url("editor:Icons/save.svg"); }
 .lucai-icon-play { background-image: url("editor:Icons/play-symbol.svg"); }
 .lucai-icon-stop { background-image: url("editor:Icons/stop-symbol.svg"); }
 .lucai-icon-folder { background-image: url("editor:Icons/folder.svg"); }
 .lucai-icon-rerun { background-image: url("editor:Icons/rewind.svg"); }
 .lucai-icon-compare { background-image: url("editor:Icons/GraphNodes/compare.svg"); }
-.lucai-icon-delete { background-image: url("editor:Icons/trash.svg"); }
+.lucai-icon-delete {
+    background-image: url("editor:Icons/trash.svg");
+    background-image-tint: var(--ui_icon_tint_standard);
+}
 
 .lucai-body {
     flex-direction: row;
@@ -306,7 +361,117 @@
     border-radius: 4px;
     background-color: var(--lucai-background);
     overflow: hidden;
+    pointer-events: auto;
+}
+
+.lucai-node-prompt {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 6px 8px;
+}
+
+.lucai-text-resize {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 10px;
+    align-items: center;
+    justify-content: center;
+    cursor: row-resize;
+}
+
+.lucai-text-resize-mark {
+    width: 18px;
+    height: 2px;
+    border-radius: 1px;
+    background-color: var(--ui_icon_tint_standard);
     pointer-events: none;
+}
+
+.lucai-text-resize:hover .lucai-text-resize-mark {
+    background-color: var(--ui_icon_tint_hover);
+}
+
+.lucai-text-resize-corner {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 12px;
+    cursor: nwse-resize;
+}
+
+.lucai-text-resize-corner-mark {
+    position: absolute;
+    right: 4px;
+    bottom: 3px;
+    width: 7px;
+    height: 7px;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+    border-color: var(--ui_icon_tint_standard);
+    pointer-events: none;
+}
+
+.lucai-text-resize-corner:hover .lucai-text-resize-corner-mark {
+    border-color: var(--ui_icon_tint_hover);
+}
+
+.lucai-node-main-picture {
+    flex-grow: 120;
+    flex-basis: 0;
+    min-height: 0;
+    pointer-events: none;
+}
+
+.lucai-node-take-row {
+    flex-direction: row;
+    flex-grow: 42;
+    flex-basis: 0;
+    min-height: 0;
+    gap: 4px;
+    padding: 3px 4px;
+}
+
+.lucai-node-take {
+    width: 23%;
+    height: 100%;
+    min-height: 0;
+    padding: 1px;
+    border-width: 1px;
+    border-color: var(--lucai-divider);
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.lucai-node-take.lucai-result-selected {
+    border-color: var(--lucai-accent);
+}
+
+.lucai-new-take {
+    background-color: transparent;
+    border-style: dashed;
+}
+
+.lucai-new-take:hover {
+    background-color: transparent;
+    border-color: var(--ui_icon_tint_hover);
+}
+
+.lucai-new-take .button-text {
+    display: none;
+}
+
+.lucai-icon-new-take {
+    background-image: url("editor:Icons/plus.svg");
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-new-take:hover .lucai-icon-new-take {
+    background-image-tint: var(--ui_icon_tint_hover);
 }
 
 .lucai-node-picture {
@@ -316,6 +481,10 @@
     background-position: center;
     background-repeat: no-repeat;
     pointer-events: none;
+}
+
+.lucai-video-matte {
+    background-color: #000000;
 }
 
 .lucai-compare {
@@ -353,4 +522,103 @@
     border-width: 1px;
     border-color: var(--ui_color_border_subtle);
     background-color: var(--ui_color_bg_input);
+}
+
+.lucai-frame-layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    pointer-events: none;
+}
+
+.lucai-frame {
+    position: absolute;
+    border-width: 1px;
+    border-color: transparent;
+    border-radius: 6px;
+    background-color: rgba(57, 123, 212, 0.08);
+    pointer-events: none;
+}
+
+.lucai-frame-outline-layer {
+    z-index: 8;
+}
+
+.lucai-frame-outline {
+    position: absolute;
+    border-width: 1px;
+    border-color: var(--lucai-accent);
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+.lucai-frame-header {
+    flex-direction: row;
+    align-items: center;
+    height: 24px;
+    gap: 4px;
+    padding: 2px 6px;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    background-color: var(--lucai-side);
+    pointer-events: none;
+}
+
+.lucai-frame-title {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    pointer-events: auto;
+}
+
+.lucai-frame-action {
+    width: 22px;
+    height: 20px;
+    min-height: 20px;
+    flex-shrink: 0;
+    padding: 0;
+    border-width: 0;
+    background-color: transparent;
+    pointer-events: auto;
+}
+
+.lucai-frame-action:hover,
+.lucai-frame-action:active,
+.lucai-frame-action.pressed {
+    color: var(--ui_icon_tint_hover);
+    background-color: transparent;
+}
+
+.lucai-frame-action .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-frame-action:hover .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_hover);
+}
+
+.lucai-note .graph-node-header {
+    background-color: #ad7d31;
+}
+
+.lucai-note .graph-node-body {
+    background-color: #efcf83;
+}
+
+.lucai-note .lucai-node-preview {
+    background-color: #f9dfa1;
+    border-radius: 5px;
+}
+
+.lucai-note .lucai-node-prompt {
+    background-color: transparent;
+    color: #29231a;
+}
+
+.lucai-asset-drop {
+    outline-width: 1px;
+    outline-style: solid;
+    outline-color: var(--lucai-accent);
 }

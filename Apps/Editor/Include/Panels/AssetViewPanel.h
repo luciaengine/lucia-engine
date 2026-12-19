@@ -176,6 +176,7 @@ private:
     std::chrono::steady_clock::time_point m_VideoLastClickTime{};
 
     static bool IsVideoPath(const std::filesystem::path& p);
+    void SetVideoPreviewActive(bool active);
     void StartVideoPreview(const std::filesystem::path& path);
     void StopVideoPreview();
     void LeaveVideoPreview();

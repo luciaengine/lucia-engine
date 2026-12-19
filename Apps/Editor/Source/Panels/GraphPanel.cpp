@@ -255,11 +255,6 @@ void SaveColorPaletteNodesPreference(bool enabled)
     (void)prefs.Save(&err);
 }
 
-bool AreNodeGraphPortTypesCompatible(const std::string& sourceType, const std::string& targetType)
-{
-    return ShaderGraph::ArePortTypesCompatible(sourceType, targetType);
-}
-
 class GraphSnapshotCommand final : public Editor::IEditorCommand
 {
 public:
@@ -2830,145 +2825,6 @@ void GraphPanel::AddNodeFromPaletteAtScreen(const std::string& typeId, float scr
     m_Canvas->MarkDirty(UIElement::VisualDirty);
 }
 
-void GraphPanel::AddNodeFromWireDropAtScreen(const std::string& anchorNodeId, const std::string& anchorPortId,
-                                                 const std::string& typeId, const std::string& connectPortId,
-                                                 float screenX, float screenY, bool fromInputPort)
-{
-    if (m_Undo)
-        m_Undo->CommitPendingEdit();
-
-    if (!m_Canvas || !m_Canvas->GetModel())
-        return;
-
-    Graph::Model* model = m_Canvas->GetModel();
-    const Graph::Node* anchorNode = model->FindNode(anchorNodeId);
-    const Graph::Port* anchorPort = nullptr;
-    if (anchorNode)
-    {
-        for (const auto& port : anchorNode->Ports)
-        {
-            if (port.Id == anchorPortId)
-            {
-                anchorPort = &port;
-                break;
-            }
-        }
-    }
-    if (!anchorNode || !anchorPort)
-        return;
-    if (fromInputPort)
-    {
-        if (anchorPort->Direction != Graph::PortDirection::In)
-            return;
-    }
-    else if (anchorPort->Direction != Graph::PortDirection::Out)
-    {
-        return;
-    }
-
-    float canvasX = 0.f;
-    float canvasY = 0.f;
-    float canvasW = 0.f;
-    float canvasH = 0.f;
-    m_Canvas->GetHitTestBounds(canvasX, canvasY, canvasW, canvasH);
-    if (canvasW <= 1.f || canvasH <= 1.f)
-        return;
-    if (screenX < canvasX || screenY < canvasY || screenX > canvasX + canvasW || screenY > canvasY + canvasH)
-        return;
-
-    float panX = 0.f;
-    float panY = 0.f;
-    float zoom = 1.f;
-    m_Canvas->GetPanZoom(panX, panY, zoom);
-    zoom = std::max(0.2f, zoom);
-
-    screenX -= GraphCanvas::kNodeWidth * zoom * 0.5f;
-    screenY -= GraphCanvas::kNodeHeight * zoom * 0.5f;
-
-    std::vector<std::uint8_t> before;
-    const bool haveBefore = (m_Undo && CaptureGraphSnapshot(before));
-    const std::string nodeId = model->GenerateNodeId();
-    float px = (screenX - canvasX - panX) / zoom;
-    float py = (screenY - canvasY - panY) / zoom;
-    GraphCanvas::SnapGraphPosition(px, py);
-
-    Graph::Node node = GraphNodeRegistry::Get().CreateNode(model->KindId, typeId, nodeId, px, py);
-    const Graph::Port* newConnectPort = nullptr;
-    for (const auto& port : node.Ports)
-    {
-        if (port.Id != connectPortId)
-            continue;
-        if (fromInputPort)
-        {
-            if (port.Direction != Graph::PortDirection::Out ||
-                !AreNodeGraphPortTypesCompatible(port.DataType, anchorPort->DataType))
-                continue;
-        }
-        else if (port.Direction != Graph::PortDirection::In ||
-                 !AreNodeGraphPortTypesCompatible(anchorPort->DataType, port.DataType))
-        {
-            continue;
-        }
-        newConnectPort = &port;
-        break;
-    }
-    if (!newConnectPort)
-        return;
-
-    float resolvedX = px;
-    float resolvedY = py;
-    m_Canvas->FindNearestNonOverlappingPosition(node, px, py, {}, resolvedX, resolvedY);
-    node.PositionX = resolvedX;
-    node.PositionY = resolvedY;
-    model->Nodes.push_back(std::move(node));
-
-    if (fromInputPort)
-    {
-        model->Links.erase(std::remove_if(model->Links.begin(), model->Links.end(),
-                                          [&](const Graph::Edge& existing) {
-                                              return existing.TargetNodeId == anchorNodeId &&
-                                                     existing.TargetPortId == anchorPortId;
-                                          }),
-                           model->Links.end());
-    }
-
-    Graph::Edge link;
-    link.Id = model->GenerateLinkId();
-    if (fromInputPort)
-    {
-        link.SourceNodeId = nodeId;
-        link.SourcePortId = connectPortId;
-        link.TargetNodeId = anchorNodeId;
-        link.TargetPortId = anchorPortId;
-    }
-    else
-    {
-        link.SourceNodeId = anchorNodeId;
-        link.SourcePortId = anchorPortId;
-        link.TargetNodeId = nodeId;
-        link.TargetPortId = connectPortId;
-    }
-    model->Links.push_back(std::move(link));
-
-    m_Canvas->SetSelectedNodeId(nodeId);
-    if (m_KindHooks.SyncGraphVariables)
-        m_KindHooks.SyncGraphVariables();
-    if (haveBefore)
-    {
-        std::vector<std::uint8_t> after;
-        if (CaptureGraphSnapshot(after))
-        {
-            auto cmd = std::make_unique<GraphSnapshotCommand>(this, std::move(before),
-                                                              std::move(after), "Add Connected Node");
-            m_Undo->CommitAlreadyApplied(std::move(cmd));
-        }
-    }
-    MarkDirty();
-    ScheduleVariablesPanelRebuild();
-    m_Canvas->RebuildNodeWidgets();
-    m_Canvas->MarkDirty(UIElement::VisualDirty);
-}
-
 void GraphPanel::ShowPaletteNodeDragGhost(const std::string& typeId, float screenX, float screenY)
 {
     UIElement* bodyEl = m_Body ? m_Body : (m_Palette ? m_Palette->GetParent() : nullptr);
@@ -4125,12 +3981,9 @@ void GraphPanel::SetupUI()
     {
         OnCanvasContextMenu(x, y, onNode, nodeId);
     });
-    canvas->SetOnRequestWireDropMenu([this](float x, float y,
-                                            const std::string& anchorNodeId,
-                                            const std::string& anchorPortId,
-                                            bool fromInputPort)
+    canvas->SetOnRequestWireDropMenu([this](const GraphCanvas::WireDrop& drop)
     {
-        OnCanvasWireDropMenu(x, y, anchorNodeId, anchorPortId, fromInputPort);
+        OnCanvasWireDropMenu(drop);
     });
     canvas->SetOnGraphChanged([this]()
     {
@@ -5471,125 +5324,53 @@ void GraphPanel::OnLoadGraphButtonClicked()
     (void)OpenGraph(selected);
 }
 
-void GraphPanel::OnCanvasWireDropMenu(float screenX, float screenY,
-                                          const std::string& anchorNodeId, const std::string& anchorPortId,
-                                          bool fromInputPort)
+void GraphPanel::OnCanvasWireDropMenu(const GraphCanvas::WireDrop& drop)
 {
     if (!m_Context || !m_Context->MainWindow || !m_Canvas || !m_Canvas->GetModel())
         return;
-
-    Graph::Model* model = m_Canvas->GetModel();
-    const Graph::Node* anchorNode = model->FindNode(anchorNodeId);
-    const Graph::Port* anchorPort = nullptr;
-    if (anchorNode)
-    {
-        for (const auto& port : anchorNode->Ports)
-        {
-            if (port.Id == anchorPortId)
-            {
-                anchorPort = &port;
-                break;
-            }
-        }
-    }
-    if (!anchorNode || !anchorPort)
-        return;
-    if (fromInputPort)
-    {
-        if (anchorPort->Direction != Graph::PortDirection::In)
-            return;
-    }
-    else if (anchorPort->Direction != Graph::PortDirection::Out)
-    {
-        return;
-    }
 
     if (!m_ContextMenu)
         m_ContextMenu = CreateContextMenu();
     if (!m_ContextMenu)
         return;
 
-    m_ContextMenu->Clear();
-    m_WireDropMenuItems.clear();
-    m_WireDropAnchorNodeId = anchorNodeId;
-    m_WireDropAnchorPortId = anchorPortId;
-    m_WireDropFromInputPort = fromInputPort;
-    m_WireDropScreenX = screenX;
-    m_WireDropScreenY = screenY;
-
-    constexpr uint32_t kWireDropCommandBase = 42000;
-    ContextMenuBuilder builder;
-    const std::vector<std::string> categories = GraphNodeRegistry::Get().GetCategories(model->KindId);
-    for (const std::string& category : categories)
-    {
-        if (!IsPaletteCategoryVisible(category))
-            continue;
-        const std::vector<NodeTypeMeta> types = GraphNodeRegistry::Get().GetTypesInCategory(model->KindId, category);
-        for (const NodeTypeMeta& meta : types)
-        {
-            std::string compatiblePortId;
-            for (const NodePortTemplate& port : meta.Ports)
-            {
-                if (fromInputPort)
-                {
-                    if (port.Direction == Graph::PortDirection::Out &&
-                        AreNodeGraphPortTypesCompatible(port.DataType, anchorPort->DataType))
-                    {
-                        compatiblePortId = port.Id;
-                        break;
-                    }
-                }
-                else if (port.Direction == Graph::PortDirection::In &&
-                         AreNodeGraphPortTypesCompatible(anchorPort->DataType, port.DataType))
-                {
-                    compatiblePortId = port.Id;
-                    break;
-                }
-            }
-            if (compatiblePortId.empty())
-                continue;
-
-            const uint32_t commandId = kWireDropCommandBase + static_cast<uint32_t>(m_WireDropMenuItems.size());
-            m_WireDropMenuItems.push_back({ commandId, meta.TypeId, compatiblePortId, fromInputPort });
-            const std::string path = category.empty() ? meta.DisplayName : (category + "/" + meta.DisplayName);
-            builder.AddItem(path, commandId, MenuItemFlag_None, 0,
-                            MenuIconPathForStem(meta.IconStem));
-        }
-    }
-
-    m_ContextMenu->SetCommandHandler([this](uint32_t commandId)
-    {
-        const auto it = std::find_if(m_WireDropMenuItems.begin(), m_WireDropMenuItems.end(),
-            [commandId](const WireDropMenuItem& item) { return item.CommandId == commandId; });
-        if (it == m_WireDropMenuItems.end())
-            return;
-        if (m_Canvas)
-            m_Canvas->SetWireDropMenuOpen(false);
-        AddNodeFromWireDropAtScreen(m_WireDropAnchorNodeId, m_WireDropAnchorPortId,
-                                    it->TypeId, it->ConnectPortId,
-                                    m_WireDropScreenX, m_WireDropScreenY,
-                                    m_WireDropFromInputPort);
+    auto choices = m_Canvas->GetWireDropChoices(drop);
+    std::erase_if(choices, [this](const GraphCanvas::WireDropChoice& choice) {
+        return !IsPaletteCategoryVisible(choice.Category);
     });
 
-    if (m_WireDropMenuItems.empty())
+    m_ContextMenu->Clear();
+    if (choices.empty())
     {
         m_ContextMenu->AddItem(0, "No compatible nodes", 1, MenuItemFlag_Disabled);
         m_ContextMenu->SetItemIcon(1, EditorIcons::kInfo);
+        m_ContextMenu->SetCommandHandler({});
     }
     else
+    {
+        ContextMenuBuilder builder;
+        constexpr uint32_t kWireDropCommandBase = 42000;
+        uint32_t commandId = kWireDropCommandBase;
+        for (const auto& choice : choices)
+        {
+            const std::string path = choice.Category.empty() ? choice.DisplayName :
+                                     choice.Category + "/" + choice.DisplayName;
+            builder.AddItem(path, commandId++, MenuItemFlag_None, 0, MenuIconPathForStem(choice.IconStem));
+        }
         builder.Build(m_ContextMenu.get());
+        m_ContextMenu->SetCommandHandler([this, drop, choices = std::move(choices)](uint32_t command) {
+            if (!m_Canvas || command < kWireDropCommandBase || command - kWireDropCommandBase >= choices.size())
+                return;
+            m_Canvas->SetWireDropMenuOpen(false);
+            m_Canvas->AddNodeFromWireDrop(drop, choices[command - kWireDropCommandBase]);
+        });
+    }
 
-    /* The wire stays drawn from its port to the menu for as long as the menu is
-       up, and is retired by the menu's own close callback — Show returns before
-       the menu closes on this platform, so nothing else can time it. */
     m_ContextMenu->SetCloseHandler([this]() {
         if (m_Canvas)
             m_Canvas->SetWireDropMenuOpen(false);
     });
-    /* Armed after Show: opening a menu tears down whatever was open first, and
-       that teardown reports a close — arming before it would be undone in the
-       same breath. */
-    m_ContextMenu->Show(m_Context->MainWindow, static_cast<int>(screenX), static_cast<int>(screenY));
+    m_ContextMenu->Show(m_Context->MainWindow, static_cast<int>(drop.Position.x), static_cast<int>(drop.Position.y));
     m_Canvas->SetWireDropMenuOpen(true);
 }
 

@@ -25,19 +25,7 @@ constexpr auto kModelUrl =
 constexpr size_t kMaxReferenceBytes = 10 * 1024 * 1024;
 constexpr size_t kMaxResponseBytes = 24 * 1024 * 1024;
 
-std::string_view ImageMime(const std::filesystem::path& file)
-{
-    const auto extension = LowerCaseExtension(file);
-    if (extension == ".png")
-        return "image/png";
-    if (extension == ".jpg" || extension == ".jpeg")
-        return "image/jpeg";
-    if (extension == ".webp")
-        return "image/webp";
-    return {};
-}
-
-ImageResult SaveResponse(const nlohmann::json& reply, const std::filesystem::path& projectRoot)
+GenerationResult SaveResponse(const nlohmann::json& reply, const std::filesystem::path& projectRoot)
 {
     for (const auto& candidate : reply.at("candidates"))
     {
@@ -75,6 +63,18 @@ ImageResult SaveResponse(const nlohmann::json& reply, const std::filesystem::pat
 }
 } // namespace
 
+std::string_view ImageMime(const std::filesystem::path& file)
+{
+    const auto extension = LowerCaseExtension(file);
+    if (extension == ".png")
+        return "image/png";
+    if (extension == ".jpg" || extension == ".jpeg")
+        return "image/jpeg";
+    if (extension == ".webp")
+        return "image/webp";
+    return {};
+}
+
 std::filesystem::path ResolveCanvasAsset(const std::filesystem::path& projectRoot,
                                         const std::filesystem::path& relative)
 {
@@ -94,7 +94,26 @@ std::filesystem::path ResolveCanvasAsset(const std::filesystem::path& projectRoo
     return file;
 }
 
-ImageResult GenerateCanvasImage(const ImageTask& task, const std::filesystem::path& projectRoot,
+std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative)
+{
+    if (relative.parent_path() != "Assets/LucAI/Videos" || LowerCaseExtension(relative) != ".mp4")
+        return {};
+    return relative.parent_path() / "Shared" / relative.filename();
+}
+
+std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRoot,
+                                         const std::filesystem::path& relative)
+{
+    const auto original = ResolveCanvasAsset(projectRoot, relative);
+    const auto preview = SharedVideoPreviewPath(relative);
+    std::error_code error;
+    if (preview.empty() || std::filesystem::is_regular_file(original, error))
+        return original;
+    const auto shared = ResolveCanvasAsset(projectRoot, preview);
+    return std::filesystem::is_regular_file(shared, error) && !error ? shared : original;
+}
+
+GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel)
 {
     const char* key = std::getenv("GEMINI_API_KEY");

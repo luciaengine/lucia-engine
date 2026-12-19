@@ -579,7 +579,11 @@ set(EDITOR_SOURCES
 	Source/Graph/BlendSpace2DEditor.cpp
 	Source/Graph/GraphCanvas.cpp
 	Source/Panels/LucAiCanvas/CanvasWorkflow.cpp
+	Source/Panels/LucAiCanvas/CanvasBoardMerge.cpp
+	Source/Panels/LucAiCanvas/CanvasBoardCollaboration.cpp
 	Source/Panels/LucAiCanvas/CanvasImageGenerator.cpp
+	Source/Panels/LucAiCanvas/CanvasVideoGenerator.cpp
+	Source/Panels/LucAiCanvas/CanvasLocalVideoGenerator.cpp
 	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
 	Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
 	Source/Graph/GraphRouteSolver.cpp

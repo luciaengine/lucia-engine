@@ -70,6 +70,7 @@ constexpr ToolbarButtonInfo kToolbarButtons[] = {
     {"TopToolbarUndoHistory",    "Undo History",        "editor:Icons/undo.svg", EditorPanelIds::UndoHistory},
     {"TopToolbarRight1",         "Script Editor",       "editor:Icons/log.svg", EditorPanelIds::ScriptEditor},
     {"TopToolbarNodeGraph",      "Node Graph",          "editor:Icons/node.svg"},
+    {"TopToolbarPanel.LucAiCanvas", "AI Board",         "editor:Icons/sparkles.svg", "LucAiCanvas"},
     {"TopToolbarMixer",          "Mixer",               "editor:Icons/mixer.svg", EditorPanelIds::Mixer},
     {"TopToolbarAnimation",      "Animation",           "editor:Icons/alarm.svg", EditorPanelIds::Animation},
     {"TopToolbarTimeline",       "Timeline",            "editor:Icons/film.svg", EditorPanelIds::Timeline},
@@ -315,12 +316,17 @@ void EditorTopToolbar::WireControls(UIElement* rootEl, Platform::Window* window,
     m_GetPanelMenuEntries = cb.getPanelMenuEntries;
     m_OpenPanel = cb.onPanelMenuEntryClicked;
 
-    if (auto* button = dynamic_cast<Button*>(rootEl->FindById(HashStringId("TopToolbarPanel.PerformanceBudget"))))
+    for (const ToolbarButtonInfo& info : kToolbarButtons)
     {
-        button->SetTooltip("Performance Budget");
-        if (m_OpenPanel)
-            button->RegisterEventHandler(kEventButtonClick,
-                [open = m_OpenPanel](UIEvent&) { open(Editor::kPerformanceBudgetPanelId); });
+        if (!info.panelId || !std::string_view(info.id).starts_with("TopToolbarPanel."))
+            continue;
+        if (auto* button = dynamic_cast<Button*>(rootEl->FindById(HashStringId(info.id))))
+        {
+            button->SetTooltip(info.title);
+            if (m_OpenPanel)
+                button->RegisterEventHandler(kEventButtonClick,
+                    [open = m_OpenPanel, panelId = std::string(info.panelId)](UIEvent&) { open(panelId); });
+        }
     }
 
     // Panel launcher. Its contents are queried on every click so panels

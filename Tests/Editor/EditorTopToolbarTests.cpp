@@ -145,6 +145,43 @@ TEST_F(EditorTopToolbarTest, BudgetFollowsSearchAndOpensItsPanelOnce)
     EXPECT_EQ(opened, (std::vector<std::string>{"PerformanceBudget"}));
 }
 
+TEST_F(EditorTopToolbarTest, AiBoardSitsBesideShaderGraphAndOpensItsPanelOnce)
+{
+    std::ifstream in(GameEngine::TestPaths::ExecutableDirectory() / "Assets/UI/controls/EditorTopToolbar.uxml");
+    ASSERT_TRUE(in);
+    const std::string xml{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    GameEngine::UIRegistration::RegisterBuiltInControls();
+    std::unique_ptr<UIElement> root;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(xml, root));
+
+    EditorTopToolbar toolbar;
+    EditorTopToolbar::Callbacks callbacks;
+    callbacks.getPanelMenuEntries = [] {
+        return std::vector<EditorTopToolbar::PanelMenuEntry>{{"LucAiCanvas", "AI Board", {}, "ai-board-icon", false, {}}};
+    };
+    std::vector<std::string> opened;
+    callbacks.onPanelMenuEntryClicked = [&](const std::string& id) { opened.push_back(id); };
+    toolbar.WireControls(root.get(), nullptr, callbacks);
+    toolbar.SyncPanelButtons(root.get());
+    toolbar.SyncPanelButtons(root.get());
+
+    auto* graph = root->FindById(GameEngine::HashStringId("TopToolbarNodeGraph"));
+    auto* board = dynamic_cast<Button*>(root->FindById(GameEngine::HashStringId("TopToolbarPanel.LucAiCanvas")));
+    ASSERT_NE(graph, nullptr);
+    ASSERT_NE(board, nullptr);
+    ASSERT_EQ(board->GetParent(), graph->GetParent());
+    const auto& buttons = graph->GetParent()->GetChildren();
+    auto graphPosition = std::ranges::find_if(buttons, [graph](const auto& button) { return button.get() == graph; });
+    ASSERT_NE(graphPosition, buttons.end());
+    ASSERT_NE(std::next(graphPosition), buttons.end());
+    EXPECT_EQ(std::next(graphPosition)->get(), board);
+    EXPECT_EQ(board->GetTooltip(), "AI Board");
+    EXPECT_TRUE(board->HasClass("ai-board-icon"));
+    EXPECT_FALSE(board->HasClass("hidden"));
+    board->TriggerClick();
+    EXPECT_EQ(opened, (std::vector<std::string>{"LucAiCanvas"}));
+}
+
 TEST_F(EditorTopToolbarTest, PlayButtonTooltipMatchesAudioMuteState)
 {
     UIElement root;

@@ -1,40 +1,59 @@
 <UIElement class="lucai-workspace">
   <UIElement class="lucai-toolbar">
     <UIElement class="lucai-view-group">
-      <Button id="LucAiGraphView" class="lucai-button lucai-view" text="Graph" tooltip="Show the graph and task sidebar">
+      <Button id="LucAiGraphView" class="small secondary lucai-toolbar-button lucai-view" text="Graph" tooltip="Show the graph and task sidebar">
         <UIElement class="lucai-icon lucai-icon-graph" />
       </Button>
-      <Button id="LucAiListView" class="lucai-button lucai-view" text="Workflow List" tooltip="Expand all tasks and their input details">
+      <Button id="LucAiListView" class="small secondary lucai-toolbar-button lucai-view" text="Workflow List" tooltip="Expand all tasks and their input details">
         <UIElement class="lucai-icon lucai-icon-list" />
       </Button>
     </UIElement>
     <UIElement class="lucai-tool-group">
-      <Button id="LucAiAddPrompt" class="lucai-button" text="Prompt" tooltip="Add a prompt task">
+      <Button id="LucAiAddPrompt" class="small secondary lucai-toolbar-button" text="Prompt" tooltip="Add a prompt task">
         <UIElement class="lucai-icon lucai-icon-prompt" />
       </Button>
-      <Button id="LucAiAddReference" class="lucai-button" text="Reference" tooltip="Add a reference image task">
+      <Button id="LucAiAddReference" class="small secondary lucai-toolbar-button" text="Reference" tooltip="Add a reference image task">
         <UIElement class="lucai-icon lucai-icon-image" />
       </Button>
-      <Button id="LucAiAddGenerator" class="lucai-button" text="Generate Image" tooltip="Add an image generation task">
+      <Button id="LucAiAddGenerator" class="small secondary lucai-toolbar-button" text="Generate Image" tooltip="Add an image generation task">
         <UIElement class="lucai-icon lucai-icon-generate" />
       </Button>
+      <Button id="LucAiAddVideo" class="small secondary lucai-toolbar-button" text="Generate Video" tooltip="Add a MiniMax H3 video task">
+        <UIElement class="lucai-icon lucai-icon-video" />
+      </Button>
+      <Button id="LucAiGroup" class="small secondary icon-button lucai-toolbar-button" tooltip="Group the selected nodes in a frame">
+        <UIElement class="lucai-icon lucai-icon-group" />
+      </Button>
+      <Button id="LucAiAddNote" class="small secondary icon-button lucai-toolbar-button" tooltip="Add a yellow note">
+        <UIElement class="lucai-icon lucai-icon-note" />
+      </Button>
     </UIElement>
+    <Label id="LucAiCollaborationStatus" class="lucai-toolbar-status hidden" tooltip="Share this board with editors in the current session" />
     <UIElement class="lucai-toolbar-spacer" />
     <UIElement class="lucai-tool-group">
-      <Button id="LucAiFit" class="lucai-button lucai-icon-button" tooltip="Frame all nodes">
+      <Button id="LucAiUndo" class="small secondary icon-button lucai-toolbar-button" tooltip="Undo">
+        <UIElement class="lucai-icon lucai-icon-undo" />
+      </Button>
+      <Button id="LucAiRedo" class="small secondary icon-button lucai-toolbar-button" tooltip="Redo">
+        <UIElement class="lucai-icon lucai-icon-redo" />
+      </Button>
+      <Button id="LucAiGrid" class="small secondary icon-button lucai-toolbar-button" tooltip="Show or hide the canvas grid">
+        <UIElement class="lucai-icon lucai-icon-grid" />
+      </Button>
+      <Button id="LucAiFit" class="small secondary icon-button lucai-toolbar-button" tooltip="Frame all nodes">
         <UIElement class="lucai-icon lucai-icon-frame" />
       </Button>
-      <Button id="LucAiSave" class="lucai-button lucai-icon-button" tooltip="Save workflow">
+      <Button id="LucAiSave" class="small secondary icon-button lucai-toolbar-button" tooltip="Save workflow">
         <UIElement class="lucai-icon lucai-icon-save" />
       </Button>
-      <Button id="LucAiRerun" class="lucai-button hidden" text="Rerun selected" tooltip="Generate a new take for the selected output">
+      <Button id="LucAiRerun" class="small secondary lucai-toolbar-button hidden" text="Rerun selected" tooltip="Generate a new take for the selected output">
         <UIElement class="lucai-icon lucai-icon-rerun" />
       </Button>
-      <Button id="LucAiRun" class="lucai-button lucai-run" text="Run" tooltip="Run the workflow with Gemini">
-        <UIElement class="lucai-icon lucai-run-icon lucai-icon-play" />
+      <Button id="LucAiRun" class="small secondary lucai-toolbar-button lucai-run" text="Run" tooltip="Run all image and video generation tasks">
+        <UIElement class="lucai-icon lucai-icon-play" />
       </Button>
-      <Button id="LucAiStop" class="lucai-button lucai-run hidden" text="Stop" tooltip="Stop the active workflow">
-        <UIElement class="lucai-icon lucai-run-icon lucai-icon-stop" />
+      <Button id="LucAiStop" class="small secondary lucai-toolbar-button lucai-run hidden" text="Stop" tooltip="Stop the active workflow">
+        <UIElement class="lucai-icon lucai-icon-stop" />
       </Button>
     </UIElement>
   </UIElement>
@@ -72,7 +91,7 @@
         <UIElement class="lucai-icon lucai-icon-image" />
         <Label class="lucai-heading" text="Inspector" />
         <UIElement class="lucai-toolbar-spacer" />
-        <Button id="LucAiDelete" class="lucai-button lucai-icon-button hidden" tooltip="Delete selection">
+        <Button id="LucAiDelete" class="small secondary icon-button lucai-icon-button hidden" tooltip="Delete selection">
           <UIElement class="lucai-icon lucai-icon-delete" />
         </Button>
       </UIElement>
@@ -82,7 +101,10 @@
           <UIElement id="LucAiPreviewGroup" class="lucai-detail-group hidden">
             <UIElement id="LucAiPreviewImage" class="lucai-preview" />
             <Button id="LucAiOpenPreview" class="secondary lucai-inspector-action" text="Open in Asset View">
-              <UIElement class="button-glyph lucai-icon lucai-icon-image" />
+              <UIElement id="LucAiPreviewIcon" class="button-glyph lucai-icon lucai-icon-image" />
+            </Button>
+            <Button id="LucAiOriginalVideo" class="secondary lucai-inspector-action hidden" text="Share Original" tooltip="Transfer the full-resolution video when requested">
+              <UIElement class="button-glyph lucai-icon lucai-icon-video" />
             </Button>
           </UIElement>
           <UIElement id="LucAiResults" class="lucai-results hidden" />
@@ -95,11 +117,14 @@
               <TextField id="LucAiTaskName" />
             </UIElement>
             <UIElement id="LucAiPromptGroup" class="lucai-detail-group hidden">
-              <Label class="inspector-field-label" text="Prompt" />
+              <Label id="LucAiTextLabel" class="inspector-field-label" text="Prompt" />
               <TextArea id="LucAiPrompt" class="lucai-prompt" />
             </UIElement>
             <UIElement id="LucAiReferenceGroup" class="lucai-detail-group hidden">
               <Button id="LucAiChooseReference" class="secondary lucai-inspector-action" text="Choose Project Image">
+                <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
+              </Button>
+              <Button id="LucAiRevealAsset" class="secondary lucai-inspector-action hidden" text="Show in File Manager">
                 <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
               </Button>
               <Label id="LucAiReferenceName" class="inspector-field-label" />
@@ -107,6 +132,20 @@
             <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
               <Label class="inspector-field-label" text="Aspect ratio" />
               <Dropdown id="LucAiRatio" />
+            </UIElement>
+            <UIElement id="LucAiVideoGroup" class="lucai-detail-group hidden">
+              <Label class="inspector-field-label" text="Video backend" />
+              <Dropdown id="LucAiVideoBackend" />
+              <Label class="inspector-field-label" text="Resolution" />
+              <Dropdown id="LucAiVideoResolution" />
+              <Dropdown id="LucAiLocalVideoResolution" class="hidden" />
+              <Label class="inspector-field-label" text="Duration (seconds)" />
+              <Dropdown id="LucAiVideoDuration" />
+              <UIElement id="LucAiVideoRatioGroup" class="lucai-detail-group">
+                <Label class="inspector-field-label" text="Aspect ratio" />
+                <Dropdown id="LucAiVideoRatio" />
+              </UIElement>
+              <Label id="LucAiVideoAdaptive" class="inspector-field-label hidden" text="Aspect ratio follows the first frame" />
             </UIElement>
           </UIElement>
         </UIElement>

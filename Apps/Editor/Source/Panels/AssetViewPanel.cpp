@@ -255,6 +255,7 @@ void AssetViewPanel::EnsureUi()
 
     auto root = std::make_unique<UIElement>();
     root->AddClass("asset-view-panel-root");
+    root->RequestSubtreeStyleAssetPath("UI/panels/AssetViewPanel.css", "editor");
     root->Style()
         .Set(Style::Position, PositionType::Relative)
         .Set(Style::Width, StyleLength::Percent(100.0f))
@@ -263,6 +264,7 @@ void AssetViewPanel::EnsureUi()
     auto image = std::make_unique<UIElement>();
     image->SetId("asset-view-preview-image");
     image->AddClass("asset-view-image");
+    image->AddClass("asset-view-still");
     image->Style()
         .Set(Style::Width, StyleLength::Percent(100.0f))
         .Set(Style::Height, StyleLength::Percent(100.0f))
@@ -825,6 +827,23 @@ void AssetViewPanel::EnsureUi()
     return ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" || ext == ".m4v";
 }
 
+void AssetViewPanel::SetVideoPreviewActive(bool active)
+{
+    m_IsVideoPreview = active;
+    if (m_Root)
+    {
+        if (active)
+            m_Root->AddClass("asset-view-video");
+        else
+            m_Root->RemoveClass("asset-view-video");
+    }
+    if (m_Image)
+    {
+        m_Image->RemoveClass(active ? "asset-view-still" : "asset-view-video");
+        m_Image->AddClass(active ? "asset-view-video" : "asset-view-still");
+    }
+}
+
 void AssetViewPanel::StartVideoPreview(const std::filesystem::path& path)
 {
     if (m_IsVideoPreview && m_VideoPlayer.IsLoaded() && VideoPreviewPathsEqual(m_VideoPreviewPath, path))
@@ -845,7 +864,7 @@ void AssetViewPanel::StartVideoPreview(const std::filesystem::path& path)
     m_ForceStagingVideoUpload = true;
     m_VideoNeedsBackgroundBind = true;
 
-    m_IsVideoPreview = true;
+    SetVideoPreviewActive(true);
     ShowPreviewViewport(false);
     m_PreviewIsModel = false;
     m_PreviewIsMaterial = false;
@@ -882,7 +901,7 @@ void AssetViewPanel::StartVideoPreview(const std::filesystem::path& path)
         m_ForceStagingVideoUpload = false;
         if (!m_VideoTexture.IsValid())
         {
-            m_IsVideoPreview = false;
+            SetVideoPreviewActive(false);
             m_VideoPreviewPath.clear();
             m_VideoNeedsBackgroundBind = false;
         }
@@ -926,7 +945,7 @@ void AssetViewPanel::ReleaseVideoPreviewGpuResources()
 void AssetViewPanel::LeaveVideoPreview()
 {
     StopVideoDecoder();
-    m_IsVideoPreview = false;
+    SetVideoPreviewActive(false);
     m_VideoPreviewPath.clear();
     m_ForceStagingVideoUpload = false;
     DiscardStagingVideoTexture();
@@ -940,7 +959,7 @@ void AssetViewPanel::StopVideoPreview()
 {
     const bool hadVideoPreview = m_IsVideoPreview || m_VideoTexture.IsValid() || !m_VideoPixelScratch.empty();
     StopVideoDecoder();
-    m_IsVideoPreview = false;
+    SetVideoPreviewActive(false);
     m_VideoPreviewPath.clear();
     m_VideoTextureUploaded = false;
     m_VideoNeedsBackgroundBind = false;

@@ -216,9 +216,6 @@ private:
     void AddNodeFromPalette(const std::string& typeId);
     void AddNodeFromPaletteAtScreen(const std::string& typeId, float screenX, float screenY,
                                     bool centerOnPointer, bool rejectPaletteArea);
-    void AddNodeFromWireDropAtScreen(const std::string& anchorNodeId, const std::string& anchorPortId,
-                                     const std::string& typeId, const std::string& connectPortId,
-                                     float screenX, float screenY, bool fromInputPort);
     void ScheduleLoadTestGraph();
     void LoadTestGraph();
     void OnSaveButtonClicked();
@@ -261,9 +258,7 @@ private:
     void OnCanvasSelectionChanged(const std::string& nodeId);
     void OnCanvasLinkSelected(const std::string& linkId);
     void OnCanvasContextMenu(float screenX, float screenY, bool onNode, const std::string& nodeId);
-    void OnCanvasWireDropMenu(float screenX, float screenY,
-                              const std::string& anchorNodeId, const std::string& anchorPortId,
-                              bool fromInputPort);
+    void OnCanvasWireDropMenu(const GraphCanvas::WireDrop& drop);
 
     void ToggleExpandedNodes();
     void UpdateExpandedNodesToggleButton();
@@ -415,25 +410,12 @@ private:
     std::unique_ptr<INativeContextMenu> m_ContextMenu;
     std::unique_ptr<INativeContextMenu> m_VariablesContextMenu;
 
-    struct WireDropMenuItem
-    {
-        uint32_t CommandId = 0;
-        std::string TypeId;
-        std::string ConnectPortId;
-        bool FromInputPort = false;
-    };
     struct CanvasContextMenuItem
     {
         uint32_t CommandId = 0;
         std::string TypeId;
     };
-    std::vector<WireDropMenuItem> m_WireDropMenuItems;
     std::vector<CanvasContextMenuItem> m_CanvasContextMenuItems;
-    std::string m_WireDropAnchorNodeId;
-    std::string m_WireDropAnchorPortId;
-    bool m_WireDropFromInputPort = false;
-    float m_WireDropScreenX = 0.f;
-    float m_WireDropScreenY = 0.f;
     float m_CanvasContextMenuScreenX = 0.f;
     float m_CanvasContextMenuScreenY = 0.f;
 

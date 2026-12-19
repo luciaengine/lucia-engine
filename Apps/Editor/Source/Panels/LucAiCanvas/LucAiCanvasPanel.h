@@ -2,13 +2,16 @@
 
 #include "CanvasImageGenerator.h"
 #include "CanvasWorkflow.h"
+#include "Graph/GraphCanvas.h"
 #include "UI/AssetBoundDockPanel.h"
-#include "UI/UIManagerRef.h"
+#include "UI/Interaction/DropTarget.h"
+#include "UndoRedo/UndoRedoService.h"
 #include "JobSystem/TaskHandle.h"
 #include "Types/FlatMap.h"
 
 #include <atomic>
 #include <memory>
+#include <optional>
 
 namespace JobSystem
 {
@@ -17,16 +20,23 @@ class JobChannel;
 
 namespace GameEngine
 {
-class GraphCanvas;
+class INativeContextMenu;
+
+namespace Editor { class SceneCollaborationSession; }
 
 namespace Editor::LucAi
 {
-class LucAiCanvasPanel final : public AssetBoundDockPanel
+class CanvasBoardCollaboration;
+enum class TextResizePhase;
+class LucAiCanvasPanel final : public AssetBoundDockPanel, public UI::Interaction::IDropTarget
 {
 public:
     LucAiCanvasPanel();
     ~LucAiCanvasPanel() override;
-    std::string_view DeclaredTabIconClass() const override { return "node-icon"; }
+    void SetUndoRedoService(UndoRedoService* undo);
+    void Update();
+    void SetCollaborationSession(SceneCollaborationSession* session) { m_Session = session; }
+    std::string_view DeclaredTabIconClass() const override { return "ai-board-icon"; }
 
 private:
     struct TaskStatus
@@ -35,13 +45,50 @@ private:
         std::string Detail;
     };
 
+    struct TextResize
+    {
+        std::string NodeId;
+        Mathematics::Vector2 StartSize;
+        float Zoom;
+        std::optional<Graph::GraphValue> OriginalHeight;
+        std::optional<Graph::GraphValue> OriginalWidth;
+        UndoRedoService::InteractiveEdit Undo;
+    };
+
+    UndoRedoService::SnapshotTarget MakeHistoryTarget();
+    void ApplyBoardModel(Graph::Model model);
+    bool ApplySharedBoard(Graph::Model model, bool conflict);
+    void UpdateCollaboration();
+    void Edit(std::string title, std::function<void()> mutate);
+    void EditText(std::string title, std::string key, std::function<void()> mutate);
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void BindLayout();
     void LoadWorkflow();
     bool SaveWorkflow();
-    void AddNode(const char* type);
+    void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();
+    void GroupSelection();
+    void SelectFrame(const std::string& id);
+    void RemoveFrame(const std::string& id);
+    void RefreshFrames(bool reconcile);
+    std::unique_ptr<UIElement> MakeFrame(const std::string& id, const std::string& name);
+    bool AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const override;
+    bool HitTestDropTarget(float x, float y, UI::Interaction::DropHit& hit) const override;
+    UI::Interaction::DropFeedback CanDrop(const UI::Interaction::DropRequest& request) const override;
+    void PerformDrop(const UI::Interaction::DropRequest& request) override;
+    void SetDropPreview(const UI::Interaction::DropPreviewState& state) override;
+    void AddDroppedAssets(const std::vector<std::filesystem::path>& paths, Mathematics::Vector2 location, size_t total);
+    void OnWireDrop(const GraphCanvas::WireDrop& drop);
+    struct CanvasMenuItem
+    {
+        std::string Label;
+        const char* Icon = nullptr;
+        StringId Tint = {};
+        std::function<void()> Action;
+    };
+    void ShowCanvasMenu(Mathematics::Vector2 position, std::vector<CanvasMenuItem> items, bool wireDrop = false);
+    void OpenCreateMenu(Mathematics::Vector2 position, const std::string& nodeId);
     void SelectView(bool list);
     void ApplyView();
     void OpenComparison();
@@ -50,21 +97,24 @@ private:
     void RefreshList();
     void RefreshResults();
     void SelectTask(const std::string& id);
+    void EditNodePrompt(const std::string& id, const std::string& value);
+    bool ResizeTextNode(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta);
+    void SelectNodeTake(const std::string& id, const std::string& file);
     void RefreshSelection();
     void RefreshRunControls();
+    void RefreshHistoryButtons();
     void OnGraphChanged();
     void SetParameter(const char* key, const std::string& value);
     Graph::Node* SelectedNode();
     void ChooseReference();
     void OpenPreview();
-    std::filesystem::path SelectedImage();
-    std::filesystem::path TaskImage(const Graph::Node& node) const;
+    std::filesystem::path SelectedOutput();
+    std::filesystem::path TaskOutput(const Graph::Node& node) const;
     void SetStatus(const std::string& status);
 
-    void StartRun(bool selectedOnly);
+    void StartRun(bool selectedOnly, bool compareTake = true);
     void StopRun();
     void StartNextTask();
-    void Update();
     void FinishTask();
     void FinishRun();
 
@@ -72,14 +122,26 @@ private:
     std::filesystem::path m_ProjectRoot;
     std::filesystem::path m_WorkflowPath;
     WeakRef<GraphCanvas> m_Canvas;
-    UIManagerRef m_RefreshManager;
-    uint64_t m_RefreshToken = 0;
+    WeakRef<UIElement> m_FrameLayer;
+    WeakRef<UIElement> m_FrameOutlineLayer;
+    mutable Mathematics::Vector2 m_DropPosition;
+    std::unique_ptr<INativeContextMenu> m_ContextMenu;
+    SceneCollaborationSession* m_Session = nullptr;
+    std::unique_ptr<CanvasBoardCollaboration> m_Collaboration;
+    UndoRedoService* m_Undo = nullptr;
+    EventSubscription m_HistoryChanged;
+    UndoRedoService::InteractiveEdit m_MoveEdit;
+    std::optional<TextResize> m_TextResize;
+    UndoRedoService::InteractiveEdit m_TextEdit;
+    std::string m_TextEditKey;
+    std::string m_TextEditorFocus;
     bool m_ListExpanded = false;
     bool m_Comparing = false;
     std::string m_CompareNodeId;
     std::vector<std::string> m_CompareTakes;
     bool m_Dirty = false;
     bool m_WorkflowReadable = true;
+    bool m_FramesDirty = true;
     bool m_ListDirty = true;
     bool m_ResultsDirty = true;
     bool m_SelectionDirty = true;
@@ -89,10 +151,10 @@ private:
     std::unique_ptr<JobSystem::JobChannel> m_Channel;
     JobSystem::TaskHandle m_Job;
     std::shared_ptr<std::atomic<bool>> m_Cancel;
-    std::vector<ImageTask> m_Tasks;
+    std::vector<GenerationTask> m_Tasks;
     FlatMap<std::string, TaskStatus> m_TaskStatus;
     FlatMap<std::string, std::filesystem::path> m_RunImages;
-    bool m_RerunningSelection = false;
+    bool m_OpenComparisonAfterRun = false;
     size_t m_NextTask = 0;
     size_t m_Completed = 0;
     size_t m_Succeeded = 0;

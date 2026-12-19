@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
+  readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -15,6 +17,13 @@ const maxPeers = 12;
 const maxChanges = 8192;
 const maxChat = 128;
 const requestLimit = 96 * 1024;
+const boardLimit = 1024 * 1024;
+const mediaChunk = 512 * 1024;
+const mediaLimit = 128 * 1024 * 1024;
+const videoPreviewLimit = 8 * 1024 * 1024;
+const originalPrefix = 'original-';
+const mediaQuota = 2 * 1024 * 1024 * 1024;
+const mediaNamePattern = /^(?:image-[a-f0-9]{32}\.(?:png|jpg)|video-[a-f0-9]{32}\.mp4)$/u;
 const sessionTimeoutMs = 20_000;
 const presenceTimeoutMs = 2_000;
 const roomPattern = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -41,15 +50,15 @@ function boundedString(value, limit) {
   return typeof value === 'string' && value.length > 0 && value.length <= limit;
 }
 
-async function readJson(request) {
-  if (Number(request.headers['content-length']) > requestLimit) {
+async function readJson(request, limit = requestLimit) {
+  if (Number(request.headers['content-length']) > limit) {
     throw new RequestError(413, 'Request too large');
   }
   const chunks = [];
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    if (bytes > requestLimit) throw new RequestError(413, 'Request too large');
+    if (bytes > limit) throw new RequestError(413, 'Request too large');
     chunks.push(chunk);
   }
   try {
@@ -104,6 +113,110 @@ function roomState(directory, name) {
     if (error.code !== 'ENOENT') throw error;
   }
   return room;
+}
+
+function exchangeBoard(room, data, directory, roomName) {
+  requireValid(Number.isSafeInteger(data.revision) && data.revision >= 0, 'Invalid board revision');
+  if (!room.board) {
+    room.board = { revision: 0 };
+    if (directory) {
+      try {
+        room.board = JSON.parse(readFileSync(resolve(directory, roomName + '.board.json'), 'utf8'));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+    }
+  }
+  if (data.graph === undefined) {
+    return { status: 200, board: data.revision === room.board.revision ?
+      { revision: room.board.revision } : room.board };
+  }
+  if (data.revision !== room.board.revision) return { status: 409, board: room.board };
+  const graph = data.graph;
+  requireValid(graph?.kind === 'lucai_canvas' && Array.isArray(graph.nodes) && Array.isArray(graph.links),
+    'Expected an AI Board graph');
+  const board = { revision: room.board.revision + 1, graph };
+  const text = JSON.stringify(board);
+  if (Buffer.byteLength(text) > boardLimit) throw new RequestError(413, 'AI Board is too large');
+  if (directory) {
+    const file = resolve(directory, roomName + '.board.json');
+    writeFileSync(file + '.tmp', text, { mode: 0o600, flush: true });
+    renameSync(file + '.tmp', file);
+  }
+  room.board = board;
+  return { status: 200, board: { revision: board.revision } };
+}
+
+function fileSize(file) {
+  return statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+}
+
+function openBoardMedia(room, directory, roomName, create = false) {
+  if (room.media) return room.media;
+  if (!create && !directory) return null;
+  const folder = directory ? resolve(directory, roomName + '.board-media') :
+    mkdtempSync(resolve(tmpdir(), 'lucia-board-'));
+  if (!create && !statSync(folder, { throwIfNoEntry: false })) return null;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const files = readdirSync(folder);
+  room.media = { folder, transient: !directory,
+    originals: new Set(files.filter(name => name.startsWith(originalPrefix) &&
+      mediaNamePattern.test(name.slice(originalPrefix.length))).map(name => name.slice(originalPrefix.length))),
+    bytes: files.reduce((total, name) => total + fileSize(resolve(folder, name)), 0) };
+  return room.media;
+}
+
+function exchangeBoardAsset(room, data, directory, roomName) {
+  requireValid(typeof data.name === 'string' && mediaNamePattern.test(data.name) &&
+    Number.isSafeInteger(data.offset) && data.offset >= 0, 'Invalid AI Board asset name or offset');
+  const video = data.name.endsWith('.mp4');
+  const original = data.original === true;
+  requireValid(!original || video, 'Only video takes have a separate original');
+  const limit = video && !original ? videoPreviewLimit : mediaLimit;
+  const upload = data.bytes !== undefined;
+  const media = openBoardMedia(room, directory, roomName, upload);
+  if (!media) throw new RequestError(404, 'Take media is not available');
+  const file = resolve(media.folder, original ? originalPrefix + data.name : data.name);
+  const completed = fileSize(file);
+  if (!upload) {
+    if (completed === 0 || completed > limit) throw new RequestError(404, 'Take media is not available');
+    requireValid(data.offset < completed, 'Invalid read offset');
+    const bytes = Buffer.alloc(Math.min(mediaChunk, completed - data.offset));
+    const fd = openSync(file, 'r');
+    try {
+      if (readSync(fd, bytes, 0, bytes.length, data.offset) !== bytes.length) throw new Error('Incomplete take read');
+    } finally {
+      closeSync(fd);
+    }
+    return { size: completed, bytes: bytes.toString('base64') };
+  }
+  if (data.size > limit) throw new RequestError(413, 'AI Board video preview is too large');
+  requireValid(Number.isSafeInteger(data.size) && data.size > 0 && data.size <= limit &&
+    typeof data.bytes === 'string' && data.bytes.length <= 4 * Math.ceil(mediaChunk / 3), 'Invalid take size');
+  if (completed) {
+    if (completed !== data.size) throw new RequestError(409, 'Take filename already exists');
+    return { received: completed };
+  }
+  const bytes = Buffer.from(data.bytes, 'base64');
+  requireValid(bytes.length > 0 && bytes.length <= mediaChunk && data.offset + bytes.length <= data.size &&
+    bytes.toString('base64') === data.bytes, 'Invalid take chunk');
+  const partial = file + '.part';
+  const received = fileSize(partial);
+  if (data.offset !== received) return { received };
+  if (received === 0 && video) {
+    requireValid(bytes.length >= 12 && bytes.toString('ascii', 4, 8) === 'ftyp', 'Expected MP4 video');
+  }
+  if (received + bytes.length > limit || media.bytes + bytes.length > mediaQuota) {
+    throw new RequestError(507, 'AI Board media storage is full');
+  }
+  appendFileSync(partial, bytes, { mode: 0o600, flush: true });
+  media.bytes += bytes.length;
+  const total = received + bytes.length;
+  if (total === data.size) {
+    renameSync(partial, file);
+    if (original) media.originals.add(data.name);
+  }
+  return { received: total };
 }
 
 function expire(room, now) {
@@ -170,10 +283,10 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       if (!authMatches(request.headers.authorization, 'Bearer ' + token)) throw new RequestError(401, 'Invalid room token');
       const [, api, roomsSegment, requestedRoom, operation, ...rest] = (request.url || '').split('/');
       if (api !== 'v1' || roomsSegment !== 'rooms' || rest.length || requestedRoom !== roomName ||
-          !['join', 'sync', 'leave', 'chat', 'signal', 'edit'].includes(operation)) {
+          !['join', 'sync', 'leave', 'chat', 'signal', 'edit', 'board', 'boardAsset'].includes(operation)) {
         throw new RequestError(404, 'Unknown room endpoint');
       }
-      const data = await readJson(request);
+      const data = await readJson(request, ['board', 'boardAsset'].includes(operation) ? boardLimit + 4096 : requestLimit);
       const now = clock();
       if (!room) {
         if (operation !== 'join') throw new RequestError(401, 'Join the room again');
@@ -184,6 +297,12 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       const peer = room.peers.get(data.session);
       if (!peer) throw new RequestError(401, 'Join the room again');
       peer.lastSeen = now;
+      if (operation === 'board') {
+        const { status, board } = exchangeBoard(room, data, directory, roomName);
+        const media = openBoardMedia(room, directory, roomName);
+        return send(status, { ...board, originals: media ? [...media.originals] : [] });
+      }
+      if (operation === 'boardAsset') return send(200, exchangeBoardAsset(room, data, directory, roomName));
       if (operation === 'leave') {
         room.peers.delete(data.session);
         return send(200, {});
@@ -230,6 +349,9 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       }
       return send(error.status, { error: error.message, current: error.current });
     }
+  });
+  server.once('close', () => {
+    if (room?.media?.transient) rmSync(room.media.folder, { recursive: true, force: true });
   });
   server.maxConnections = 128;
   return server;
