@@ -800,6 +800,8 @@ void HumanoidPanel::AddDigits(UIElement& fields)
             d[i] = value;
             m_Document.Model["asset"]["extras"]["digits"] = {d.x,d.y,d.z};
         }, 0, 1, hands ? "hands" : "feet");
+    InspectorUI::AddReadoutRow(&section, "Nail overlaps", "Pairs of nail bounds that intersect", "—", nullptr)
+        ->SetId("NailContacts");
     Caption(section, "Nail shape and polish apply to both hands and feet.");
     auto& actions = ToolRow(section);
     const auto folder = FaceFolder(false).parent_path() / (hands ? "Hands" : "Feet");
@@ -1008,6 +1010,53 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         pattern.Seam[id] = value;
         pattern.Store(m_Document.Model);
     }, 0, 1, "Clothing");
+    auto& stitches = Section(fields, "Stitch to garment");
+    Caption(stitches, "Choose a target. Each row runs from the top (0) to the hem (100).");
+    auto& targets = ToolRow(stitches);
+    targets.AddClass("humanoid-grid");
+    for (int other = 0; other < (m_Settings.Skirt ? 5 : 4); ++other)
+        if (other != id)
+            ToolButton(targets, "humanoid-option", FabricInspection::Names[other], [this,id,other] {
+                auto p = Tailoring::Read(m_Document.Model);
+                if (p.Stitches.size() >= 16)
+                    return Status("Remove a stitch before adding another.");
+                const float y = std::min(Tailoring::TopY[id], Tailoring::TopY[other]);
+                auto at = [y](int i) { return std::clamp((Tailoring::TopY[i]-y)/Tailoring::Height[i],0.f,1.f); };
+                p.Stitches.push_back({id,other,at(id),at(other),.5f});
+                m_History.Begin(m_Undo,"Stitch garments");
+                p.Store(m_Document.Model);
+                m_History.Commit();
+                Refresh();
+            });
+    for (size_t i = 0; i < fit.Stitches.size(); ++i)
+    {
+        const auto& seam = fit.Stitches[i];
+        if (seam.From != id)
+            continue;
+        auto adjust = [&](const char* title, float Tailoring::Stitch::*key) {
+            Control(stitches,title,100.f*(seam.*key),[this,i,key](float value) {
+                auto p = Tailoring::Read(m_Document.Model);
+                if (i < p.Stitches.size())
+                {
+                    p.Stitches[i].*key = .01f * value;
+                    p.Store(m_Document.Model);
+                }
+            },0,100,"Clothing");
+        };
+        adjust(FabricInspection::Names[id], &Tailoring::Stitch::Source);
+        adjust(FabricInspection::Names[seam.To], &Tailoring::Stitch::Target);
+        adjust("Strength", &Tailoring::Stitch::Strength);
+        InspectorUI::AddActionButton(&stitches,"humanoid-template","Remove stitch",[this,i] {
+            auto p = Tailoring::Read(m_Document.Model);
+            if (i >= p.Stitches.size())
+                return;
+            m_History.Begin(m_Undo,"Remove stitch");
+            p.Stitches.erase(p.Stitches.begin()+i);
+            p.Store(m_Document.Model);
+            m_History.Commit();
+            Refresh();
+        });
+    }
 }
 
 void HumanoidPanel::UpdatePattern()
@@ -1140,12 +1189,80 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         button->SetEnabled(next >= 0 && next < count);
     }
     auto& tools = ToolRow(fields, "inspector-subtab-row");
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
-        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation"};
+        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation", "Library"};
         auto* button = ToolButton(tools, "segmented-button", pages[i], [this,i] { m_OutfitTab = i; Refresh(); });
         if (m_OutfitTab == i)
             button->AddClass("segmented-button-selected");
+    }
+    if (m_OutfitTab == 3)
+    {
+        auto& library = Section(fields, "Garment library", "humanoid-symbol-clothing");
+        InspectorUI::AddActionButton(&library, "humanoid-template",
+            m_Settings.Skirt ? "Remove pleated skirt" : "Add pleated skirt", [this] {
+                m_History.Begin(m_Undo, "Change skirt");
+                SetSkirt(m_Document, m_Settings, !m_Settings.Skirt);
+                m_View.Fabric.Selected = m_Settings.Skirt ? 4 : 0;
+                m_View.Fabric.Visible[4] = true;
+                m_History.Commit();
+                m_View.Load(m_Document);
+                Refresh();
+            })->SetId("ChangeSkirt");
+        const auto id = fabric.Selected;
+        const auto folder = FaceFolder(false).parent_path() / "Garments";
+        auto& actions = ToolRow(library);
+        ToolButton(actions, "humanoid-option", "Save design…", [this,id,folder] {
+            std::error_code error;
+            std::filesystem::create_directories(folder,error);
+            auto path = Platform::SaveFile(folder, "Garment", "*.json");
+            if (path.empty())
+                return;
+            Json data{{"garment",id}};
+            Tailoring::Read(m_Document.Model).Store(data);
+            auto& materials = m_Document.Model["materials"];
+            for (const auto& material : materials)
+                if (Name(material,"") == GarmentMaterial(materials,id))
+                    data["dye"] = material["pbrMetallicRoughness"]["baseColorFactor"];
+            if (!FileSystem::ReplaceFileContents(path, data.dump()))
+                Status("Could not save garment.");
+        });
+        ToolButton(actions, "humanoid-option", "Load design…", [this,id,folder] {
+            const auto path = Platform::SelectFile(folder, "Garment", "*.json");
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path,bytes) || bytes.size() > 32768)
+                return Status("Could not read garment.");
+            auto data = Json::parse(bytes,nullptr,false);
+            if (!data.is_object() || data["garment"] != id || !data["dye"].is_array() || data["dye"].size() != 4 ||
+                !std::ranges::all_of(data["dye"], [](const Json& n) { return n.is_number() && n >= 0 && n <= 1; }))
+                return Status("Choose a design for the selected garment.");
+            const auto saved = Tailoring::Read(data);
+            Json check;
+            saved.Store(check);
+            if (check["asset"] != data["asset"])
+                return Status("Invalid garment measurements.");
+            auto current = Tailoring::Read(m_Document.Model);
+            current.Panels[id] = saved.Panels[id];
+            current.Material[id] = saved.Material[id];
+            current.Linked[id] = saved.Linked[id];
+            current.Seam[id] = saved.Seam[id];
+            m_History.Begin(m_Undo,"Load garment");
+            current.Store(m_Document.Model);
+            auto& materials = m_Document.Model["materials"];
+            for (auto& material : materials)
+                if (Name(material,"") == GarmentMaterial(materials,id))
+                {
+                    auto& pbr = material["pbrMetallicRoughness"];
+                    pbr["baseColorFactor"] = data["dye"];
+                    pbr["roughnessFactor"] = Tailoring::Fabrics[current.Material[id]].Roughness;
+                }
+            m_History.Commit();
+            Refresh();
+        });
+        Caption(library, "A design stores the selected garment’s panel dimensions, fabric and dye.");
+        return;
     }
     if (m_OutfitTab == 1)
         return AddPattern(fields);
@@ -2210,6 +2327,8 @@ void HumanoidPanel::ResetPreview(bool keepFace)
 {
     m_History.Attach(m_Document, m_Settings, [this] {
         m_Play = m_Dragging = m_Painting = false;
+        if (m_Starter && m_View.MeshCount() != m_Document.Model["meshes"].size())
+            m_View.Load(m_Document);
         if (m_View.Face)
             m_View.Scalp.SetEdits(m_Document.Model.value("groom", Json::array()));
         m_Hit.reset();
@@ -2684,6 +2803,8 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         Status("This clip could not drive the loaded face.");
     }
     const auto& pixels = m_View.Render(m_Document, m_Settings, m_Page);
+    if (auto* nails = FindById<Label>("NailContacts"_sid).Get())
+        nails->SetText(std::to_string(m_View.NailContacts));
     if (auto* stats = FindById<Label>("FabricStats"_sid).Get())
     {
         const auto& fit = m_View.Fabric;

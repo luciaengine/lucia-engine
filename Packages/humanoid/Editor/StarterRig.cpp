@@ -564,6 +564,40 @@ CharacterDocument MakeStarterRig(const StarterSettings& motion)
     return BuildRig(motion, nullptr);
 }
 
+void SetSkirt(CharacterDocument& doc, StarterSettings& settings, bool enabled)
+{
+    if (settings.Skirt == enabled)
+        return;
+    settings.Skirt = enabled;
+    auto next = BuildRig(settings, nullptr, HasBeltMaterial(doc.Model));
+    auto& extras = next.Model["asset"]["extras"];
+    for (const auto& [key, value] : doc.Model["asset"]["extras"].items())
+        if (key != "humanoid")
+            extras[key] = value;
+    for (auto& material : next.Model["materials"])
+        for (const auto& previous : doc.Model["materials"])
+            if (previous["name"] == material["name"])
+                material = previous;
+    for (const auto& joint : next.Model["skins"][0]["joints"])
+    {
+        const auto i = joint.get<size_t>();
+        if (doc.Model["nodes"][i].contains("rotation"))
+            next.Model["nodes"][i]["rotation"] = doc.Model["nodes"][i]["rotation"];
+    }
+    for (size_t i = 0; i < std::min(doc.Model["meshes"].size(), next.Model["meshes"].size()); ++i)
+        if (doc.Model["meshes"][i].contains("weights"))
+            next.Model["meshes"][i]["weights"] = doc.Model["meshes"][i]["weights"];
+    next.Model["animations"][0]["name"] = doc.Model["animations"][0]["name"];
+    if (!enabled)
+    {
+        auto fit = Tailoring::Read(next.Model);
+        std::erase_if(fit.Stitches, [](const auto& seam) { return seam.From == 4 || seam.To == 4; });
+        std::rotate(fit.Order.begin() + fit.Layer(4), fit.Order.begin() + fit.Layer(4) + 1, fit.Order.end());
+        fit.Store(next.Model);
+    }
+    doc = std::move(next);
+}
+
 CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSettings& settings)
 {
     auto result = BuildRig(settings, &source, HasBeltMaterial(source.Model));

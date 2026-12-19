@@ -28,6 +28,8 @@ glm::quat SampleMotion(Motion action, std::string_view joint, float phase);
 /// Create a skinned character with independently editable parts.
 CharacterDocument MakeStarterRig(const StarterSettings& motion = {});
 
+void SetSkirt(CharacterDocument& doc, StarterSettings& settings, bool enabled);
+
 /// Export the authored shape as the rest mesh and keep relative targets for scene edits.
 CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSettings& settings);
 

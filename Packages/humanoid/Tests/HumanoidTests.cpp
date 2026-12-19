@@ -815,3 +815,35 @@ TEST(Humanoid, CorrectiveFadesAwayFromExamplePoseAndReopens)
     EXPECT_NEAR(Strokes(saved).front().Delta.x, .01f, .0001f);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, WardrobeChangePreservesEditsAcrossUndoAndStitchesSurviveSave)
+{
+    StarterSettings settings;
+    auto doc = MakeStarterRig(settings);
+    doc.Model["meshes"][0]["weights"][0] = .42f;
+    doc.Model["materials"].back()["pbrMetallicRoughness"]["roughnessFactor"] = .9f;
+    const auto original = doc.Encode();
+    Editor::UndoRedoService undo;
+    AuthoringHistory history;
+    history.Attach(doc, settings, {});
+    history.Begin(&undo, "Add skirt");
+    SetSkirt(doc, settings, true);
+    history.Commit();
+    EXPECT_EQ(doc.Model["meshes"].back()["name"], "Skirt");
+    EXPECT_EQ(doc.Model["meshes"][0]["weights"][0], .42f);
+    EXPECT_EQ(doc.Model["materials"].back()["pbrMetallicRoughness"]["roughnessFactor"], .9f);
+    undo.Undo();
+    EXPECT_EQ(doc.Encode(), original);
+    undo.Redo();
+    ASSERT_TRUE(settings.Skirt);
+    Tailoring pattern;
+    pattern.Stitches.push_back({4,2,0.f,.5f,1.f});
+    EXPECT_NEAR(pattern.Fit(4, {0,.895f,.153f}).y, .9f, .0001f);
+    pattern.Store(doc.Model);
+    auto output = BakeStarter(doc, settings);
+    ASSERT_TRUE(ReadStarterSettings(output, settings));
+    EXPECT_EQ(Tailoring::Read(output.Model).Stitches, pattern.Stitches);
+}
+}

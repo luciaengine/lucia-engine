@@ -59,9 +59,21 @@ class AuthoringHistory
         if (!target)
             return false;
         auto state = nlohmann::json::from_cbor(bytes);
+        const bool changedMesh = target->Settings.Skirt != state[5].get<bool>();
         target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
                             state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};
         target->Document.Model = std::move(state[0]);
+        if (changedMesh)
+        {
+            const auto& saved = target->Document.Model["asset"]["extras"]["humanoid"];
+            auto original = target->Settings;
+            original.Duration = saved["duration"];
+            original.Lift = saved["lift"];
+            original.Sway = saved["sway"];
+            original.Damping = saved["damping"];
+            original.Action = static_cast<Motion>(saved["action"].get<int>());
+            target->Document.Binary = MakeStarterRig(original).Binary;
+        }
         return true;
     }
 
@@ -255,7 +267,8 @@ public:
     bool Starter = true;
     bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
     bool Guide = false, RightHand = false;
-    size_t InkPixels = 0;
+    size_t MeshCount() const { return m_MeshIds.size(); }
+    size_t InkPixels = 0, NailContacts = 0;
     bool Reference = false, Split = false;
     float Pitch = 0, Exposure = 1;
     glm::vec2 Pan{}, Gaze{};
@@ -653,6 +666,8 @@ public:
                 if (Starter && Skeleton && page == "Pose")
                     Joints.push_back({bones.back().second, rig.BoneNodes[bones.size() - 1]});
             }
+        NailContacts = 0;
+        std::vector<std::pair<glm::vec3,glm::vec3>> nails;
         LayerContact layers;
         std::vector<size_t> drawOrder;
         for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
@@ -820,6 +835,19 @@ public:
                 if (output)
                     output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
                 projected.push_back(project(p));
+            }
+            if (detail.Nail && ((page == "Hands" && !detail.Toe) || (page == "Feet" && detail.Toe)))
+            {
+                glm::vec3 low(1e20f), high(-1e20f);
+                for (auto p : points)
+                {
+                    low = glm::min(low,p);
+                    high = glm::max(high,p);
+                }
+                for (const auto& [a,b] : nails)
+                    if (glm::all(glm::lessThan(glm::max(low,a),glm::min(high,b))))
+                        ++NailContacts;
+                nails.emplace_back(low,high);
             }
             if (!contacts.empty())
                 for (size_t j = 2; j < mesh.Indices.size(); j += 3)

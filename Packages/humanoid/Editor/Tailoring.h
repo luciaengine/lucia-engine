@@ -17,6 +17,14 @@ struct Tailoring
         bool operator==(const Panel&) const = default;
         NLOHMANN_DEFINE_TYPE_INTRUSIVE(Panel, Top, Waist, Hem, Length)
     };
+    struct Stitch
+    {
+        int From = 0, To = 1;
+        float Source = 0.f, Target = 0.f, Strength = 1.f;
+        bool operator==(const Stitch&) const = default;
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(Stitch, From, To, Source, Target, Strength)
+    };
+    std::vector<Stitch> Stitches;
     struct Fabric
     {
         const char* Name;
@@ -37,7 +45,13 @@ struct Tailoring
     bool operator==(const Tailoring&) const = default;
     NLOHMANN_DEFINE_TYPE_INTRUSIVE(Tailoring, Panels, Order, Material, Linked, Seam, Spacing)
 
-    void Store(Json& model) const { model["asset"]["extras"]["tailoring"] = *this; }
+    void Store(Json& model) const
+    {
+        auto& data = model["asset"]["extras"]["tailoring"];
+        data = *this;
+        if (!Stitches.empty())
+            data["stitches"] = Stitches;
+    }
 
     static Tailoring Read(const Json& model)
     {
@@ -60,6 +74,16 @@ struct Tailoring
                         if (!(v >= -.45f && v <= .75f))
                             return {};
             }
+            const auto& data = model["asset"]["extras"]["tailoring"];
+            if (data.contains("stitches") && data["stitches"].is_array() && data["stitches"].size() <= 16)
+                for (const auto& raw : data["stitches"])
+                {
+                    const auto seam = raw.get<Stitch>();
+                    if (seam.From >= 0 && seam.From < 5 && seam.To >= 0 && seam.To < 5 && seam.From != seam.To &&
+                        seam.Source >= 0 && seam.Source <= 1 && seam.Target >= 0 && seam.Target <= 1 &&
+                        seam.Strength >= 0 && seam.Strength <= 1)
+                        result.Stitches.push_back(seam);
+                }
             return result;
         }
         catch (const Json::exception&)
@@ -86,6 +110,21 @@ struct Tailoring
         point.x += (point.x - center) * (factor + gap / Width[id]);
         point.z += point.z * (factor + gap / Depth[id]);
         point.y -= Height[id] * u * glm::mix(pair[1].Length, pair[0].Length, front);
+        for (const auto& seam : Stitches)
+        {
+            if (seam.From != id || std::abs(point.x) > .3f)
+                continue;
+            const auto& target = Panels[seam.To];
+            const float length = glm::mix(target[1].Length, target[0].Length, front);
+            const float y = TopY[seam.To] - Height[seam.To] * seam.Target * (1.f + length);
+            const float source = TopY[id] - Height[id] * seam.Source *
+                (1.f + glm::mix(pair[1].Length, pair[0].Length, front));
+            const float w = seam.Strength * (1.f - glm::smoothstep(0.f, .25f, std::abs(u - seam.Source)));
+            point.y += (y - source) * w;
+            const float width = .5f * (target[0].Waist + target[1].Waist);
+            point.x *= glm::mix(1.f, (1.f + width) * Width[seam.To] / Width[id], w);
+            point.z *= glm::mix(1.f, (1.f + width) * Depth[seam.To] / Depth[id], w);
+        }
         return point;
     }
 };
