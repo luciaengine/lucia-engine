@@ -514,7 +514,7 @@ bool WriteNearCommands(RGFrame& frame, ForestNearDraw& draw, std::span<const For
 ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> parts,
     std::span<const ForestNearMeshCandidate> demand, const ViewSseScales& scales,
     const MeshGPURegistry& registry, float modelRadius, uint32 force, DrawProducerId producer,
-    MaterialKeyword meshKeywords, float lodStart = 0.0f, float lodEnd = 0.0f)
+    MaterialKeyword meshKeywords, bool shadow, float lodStart = 0.0f, float lodEnd = 0.0f)
 {
     auto* draw = frame.AllocatePassData<ForestNearDraw>();
     std::vector<ForestMeshTransform> treeTransforms;
@@ -548,10 +548,20 @@ ForestNearDraw* BuildNearDraw(RGFrame& frame, std::span<const ForestSourcePart> 
     if (!draw->Upload.IsValid())
         return nullptr;
     draw->Buffer = {HashStringId("ForestMeshTransforms"), upload.Buffer, upload.Offset, bytes};
+    // Upload memory can be write-combined. Only shadow draws need a content key, and reading
+    // the ring back byte by byte can stall the CPU. Hash the exact packed order in cached memory.
+    std::vector<std::byte> shadowTransforms;
+    if (shadow)
+        shadowTransforms.resize(bytes);
+    auto* transforms = shadow ? shadowTransforms.data() : static_cast<std::byte*>(upload.Ptr);
     if (!WriteNearCommands(frame, *draw, parts, treeTransforms, coverages, scales, registry, modelRadius, force, producer,
-                           static_cast<std::byte*>(upload.Ptr), distances, lodStart, lodEnd, meshKeywords))
+                           transforms, distances, lodStart, lodEnd, meshKeywords))
         return nullptr;
-    draw->UploadContentHash = Hashing::Fnv1a64(upload.Ptr, bytes);
+    if (shadow)
+    {
+        draw->UploadContentHash = Hashing::Fnv1a64(transforms, bytes);
+        std::memcpy(upload.Ptr, transforms, bytes);
+    }
     return draw;
 }
 
@@ -599,7 +609,7 @@ ForestNearDraw* PrepareNearDraw(ForestPlacementSession& session, const ForwardEm
     static const auto producer = DrawProducerRegistry::Register("ForestNearMeshes");
     auto* nearDraw = BuildNearDraw(*context.Frame, near->Parts, session.NearDemand, scales, registry,
                                    session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords,
-                                   lodStart, lodEnd);
+                                   /*shadow=*/false, lodStart, lodEnd);
     if (nearDraw)
     {
         bool prepassReady = !nearDraw->Commands.empty();
@@ -851,7 +861,7 @@ const ForestNearDraw* PrepareNearShadowMeshes(
     scales.Tight *= budgetScale;
     static const auto producer = DrawProducerRegistry::Register("ForestNearShadowMeshes");
     return BuildNearDraw(frame, near->Parts, session.NearDemand, scales, registry,
-                         session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords);
+                         session.Card->Bounds.w, controls.MeshLods ? force : 0u, producer, meshKeywords, /*shadow=*/true);
 }
 } // namespace
 
