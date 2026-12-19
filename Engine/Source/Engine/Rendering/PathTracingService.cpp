@@ -105,7 +105,7 @@ static_assert(sizeof(TraceParamsUBO) == 464, "Must match PathTraceParams in path
 
 struct alignas(16) DenoiseParamsUBO
 {
-    uint32_t Dims[4]{};      // x = traceW, y = traceH, z = stepSize, w = 0
+    uint32_t Dims[4]{};      // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uint32_t Flags[4]{};     // x = isFirstPass, y = isFinalPass, z = passIndex, w = anyMoved
     float Params[4]{};       // x = denoiseStrength, yzw = 0
     uint32_t OutDims[4]{};   // x = fullW, y = fullH, z = traceW, w = traceH
@@ -3315,6 +3315,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Dims[0] = traceW;
             dp.Dims[1] = traceH;
             dp.Dims[2] = 1u << passIdx;
+            // Expand only the last diffuse pass of the three-scale FSR input.
+            const bool wideDiffuse = isFinal && passIdx == 2u && anyMoved && useSubRes && useDeviceTemporal &&
+                                     vb->DeviceUpscaler->RequiresPreparedDepth();
+            dp.Dims[3] = wideDiffuse ? 1u : 0u;
             dp.Flags[0] = isFirst ? 1u : 0u;
             dp.Flags[1] = isFinal ? 1u : 0u;
             dp.Flags[2] = passIdx;
