@@ -74,10 +74,10 @@ std::string SubjectClass(std::string_view subject)
     return "humanoid-symbol-" + key;
 }
 
-UIElement& Section(UIElement& parent, const std::string& title)
+UIElement& Section(UIElement& parent, const std::string& title, const char* icon = nullptr)
 {
     auto section = std::make_unique<InspectorSection>(title);
-    section->SetHeaderIconClass(SubjectClass(title));
+    section->SetHeaderIconClass(icon ? icon : SubjectClass(title));
     auto* body = section->GetContentRoot();
     parent.AddChild(std::move(section));
     return *body;
@@ -405,11 +405,18 @@ void HumanoidPanel::AddPose(UIElement& fields)
         for (size_t i = 0; i < skins.size(); ++i)
         {
             const std::string title = Name(skins[i], "Skin " + std::to_string(i + 1));
-            InspectorUI::AddActionButton(&fields, "humanoid-template", title, [this, i] {
+            auto* button = InspectorUI::AddActionButton(&fields, "humanoid-template", title, [this, i] {
                 m_Skin = i;
                 m_JointPage = 0;
                 Refresh();
             });
+            if (button)
+            {
+                button->AddClass("humanoid-scene-tool");
+                button->AddClass("humanoid-tool-rig");
+                if (i == m_Skin)
+                    button->AddClass("humanoid-on");
+            }
         }
     const auto& skin = skins[m_Skin];
     if (!skin.contains("joints"))
@@ -445,7 +452,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
         const Mathematics::Quaternion q(rotation[3].get<float>(), rotation[0].get<float>(),
                                         rotation[1].get<float>(), rotation[2].get<float>());
         auto angles = std::make_shared<Mathematics::Vector3>(glm::degrees(glm::eulerAngles(q.GetGLM())));
-        auto& section = Section(fields, title);
+        auto& section = Section(fields, title, "humanoid-tool-rig");
         constexpr const char* kAxes[] = {"Pitch", "Yaw", "Roll"};
         for (int axis = 0; axis < 3; ++axis)
         {
