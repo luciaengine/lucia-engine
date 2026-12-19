@@ -1497,6 +1497,7 @@ TEST(Humanoid, DynamicOutfitRunsWindAndSkinOnImportedGeometry)
     ModelAsset asset(GUID::Generate(),"Clothing.glb");
     ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}));
     std::array<bool,5> found{};
+    ClothContacts contacts;
     for (const auto& mesh : asset.GetMeshes())
     {
         if (mesh.MorphTargets.empty() || !mesh.MorphTargets.back().Name.starts_with("Humanoid.Cloth."))
@@ -1508,7 +1509,6 @@ TEST(Humanoid, DynamicOutfitRunsWindAndSkinOnImportedGeometry)
         found[id] = true;
         LiveCloth cloth;
         Vector<Vertex> out;
-        LayerContact contacts;
         std::vector<float> bones(1024*16);
         auto pose = glm::mat4(1);
         for (size_t j = 0; j < bones.size(); j+=16)

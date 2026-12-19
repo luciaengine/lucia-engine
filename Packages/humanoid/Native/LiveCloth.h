@@ -28,6 +28,48 @@ inline void SurfaceNormals(const Mesh& mesh,Vector<Vertex>& out)
         }
 }
 
+// Keep one local tangent plane per occupied cell. A dense fold or a
+// collapsed joint must not cause all pairs of triangles to be tested.
+class ClothContacts
+{
+    struct Plane
+    {
+        glm::vec3 Center, Normal;
+        int Layer;
+    };
+    std::unordered_map<int,Plane> m_Grid;
+
+    static int Key(glm::vec3 p)
+    {
+        const auto c = glm::ivec3(glm::clamp(glm::floor(p*50.f),-511.f,511.f));
+        return c.x+1024*(c.y+1024*c.z);
+    }
+
+public:
+    void Add(int layer,glm::vec3 p,glm::vec3 normal)
+    {
+        m_Grid.insert_or_assign(Key(p),Plane{p,normal,layer});
+    }
+
+    glm::vec3 Sweep(int layer,glm::vec3 old,glm::vec3 p,float gap) const
+    {
+        if (m_Grid.empty())
+            return p;
+        const int steps = int(std::clamp(std::ceil(glm::distance(old,p)*100.f),1.f,12.f));
+        for (int i = 0; i <= steps; ++i)
+        {
+            auto it = m_Grid.find(Key(glm::mix(old,p,float(i)/steps)));
+            if (it == m_Grid.end() || it->second.Layer == layer)
+                continue;
+            const auto& plane = it->second;
+            const float distance = glm::dot(p-plane.Center,plane.Normal);
+            if (distance < gap && glm::dot(old-plane.Center,plane.Normal) >= -.012f)
+                return p+plane.Normal*std::min(gap-distance,.024f);
+        }
+        return p;
+    }
+};
+
 // Triangle garments have arbitrary connectivity. Simulate in posed model
 // space and return the displacement through the inverse blended skin so
 // the normal render pass can skin the character once.
@@ -95,7 +137,7 @@ class LiveCloth
 
 public:
     void Step(const Mesh& mesh,std::span<const float> palette,float dt,Point wind,float stiffness,
-              float damping,int id,LayerContact& contacts,Vector<Vertex>& out)
+              float damping,int id,ClothContacts& contacts,Vector<Vertex>& out)
     {
         if (m_Bind.size() != mesh.Vertices.size())
         {
@@ -159,14 +201,24 @@ public:
             if (glm::length(offset) > limit)
                 p = m_Target[i]+glm::normalize(offset)*limit;
             p = folds.Resolve(m_Bind[i],p,gap);
-            p = initial ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
+            p = contacts.Sweep(id,m_Start[i],p,gap);
         }
-        if (!initial)
-            for (const auto& edge : m_Edges)
-                contacts.SweepEdge(id,m_Start[edge.A],m_Start[edge.B],m_Current[edge.A],m_Current[edge.B],gap);
+        for (auto [a,b,length] : m_Edges)
+        {
+            if (length < .018f)
+                continue;
+            const auto p = (m_Current[a]+m_Current[b])*.5f;
+            const auto correction = contacts.Sweep(id,(m_Start[a]+m_Start[b])*.5f,p,gap)-p;
+            m_Current[a] += correction;
+            m_Current[b] += correction;
+        }
         for (size_t i = 0; i < n; ++i)
         {
             auto& p = m_Current[i];
+            const auto offset = p-m_Target[i];
+            const float reach = .024f+.075f*m_Free[i];
+            if (glm::length(offset) > reach)
+                p = m_Target[i]+glm::normalize(offset)*reach;
             const auto local = m_Bind[i]+m_Inverse[i]*(p-m_Target[i]);
             const auto projected = Project(local,m_Bind[i],id);
             if (projected != local)
@@ -176,7 +228,16 @@ public:
         for (size_t i = 2; i < mesh.Indices.size(); i+=3)
         {
             const auto a = mesh.Indices[i-2], b = mesh.Indices[i-1], c = mesh.Indices[i];
-            contacts.AddMoving(id,m_Current[a],m_Current[b],m_Current[c],m_Start[a],m_Start[b],m_Start[c]);
+            const auto center = (m_Current[a]+m_Current[b]+m_Current[c])/3.f;
+            auto normal = glm::cross(m_Current[b]-m_Current[a],m_Current[c]-m_Current[a]);
+            if (glm::dot(normal,normal) < 1.e-14f)
+                continue;
+            normal = glm::normalize(normal);
+            if (glm::dot(normal,glm::vec3(center.x,0,center.z)) < 0)
+                normal = -normal;
+            contacts.Add(id,center,normal);
+            contacts.Add(id,m_Current[a],normal);
+            contacts.Add(id,(m_Current[b]+m_Current[c])*.5f,normal);
         }
         SurfaceNormals(mesh,out);
     }

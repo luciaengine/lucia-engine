@@ -106,7 +106,7 @@ class HairSystem : public ECS::ISystem
         std::stable_sort(surfaces.begin(),surfaces.end(),[](const Surface& a,const Surface& b) {
             return std::tie(a.Runtime,a.Layer) < std::tie(b.Runtime,b.Layer);
         });
-        LayerContact contacts;
+        ClothContacts contacts;
         uint32 previous = 0;
         for (const auto& surface : surfaces)
         {
