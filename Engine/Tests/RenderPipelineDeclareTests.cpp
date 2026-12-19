@@ -49226,6 +49226,28 @@ TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
     EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 0u; }));
 }
 
+TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
+{
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
+                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+                             "path_trace_wf_diffuse_opaque", "path_trace_wf_glossy_opaque", "path_trace_wf_delta",
+                             "path_trace_wf_resolve"})
+    {
+        SCOPED_TRACE(name);
+        Rendering::ShaderPackage package{};
+        std::string error;
+        const auto path = std::string("Shaders/") + name + ".shaderpkg";
+        ASSERT_TRUE(Rendering::LoadShaderPkg(path, Rendering::ShaderSourceKind::SpirV, package, &error)) << error;
+        uint32_t stride = 0;
+        for (const auto& set : package.meta.Sets)
+            for (const auto& binding : set.Bindings)
+                if (set.Set == 0 && binding.Name == "PTWfStateBuffer" && binding.Block &&
+                    binding.Block->Members.size() == 1)
+                    stride = binding.Block->Members.front().ArrayStride.value_or(0u);
+        EXPECT_EQ(stride, 16u);
+    }
+}
+
 // Every wavefront hit stage must accept the same material specialization.
 TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
 {
@@ -51738,6 +51760,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                 ptService.Schedule(frame, 100u, &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
+                // The previous hit and path flags occupy the fifth vec4 plane.
+                constexpr size_t kPlanePixels = 64u * 64u;
+                constexpr size_t kPlaneBytes = kPlanePixels * 4u * sizeof(uint32_t);
                 std::shared_ptr<Rendering::RGBufferReadbackTicket> stateTicket;
                 if (ptService.CanDeclarePass())
                 {
@@ -51801,8 +51826,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                         FormatViewName(name, "PathTracing.WF.State.View", activeView, "");
                         const auto state = frame.FindBuffer(name);
                         if (state.IsValid())
-                            stateTicket = RequestBufferReadbackRG(device.get(), frame, state, 0u,
-                                                                  64u * 64u * 13u * 16u, "PTG.Surface");
+                            stateTicket = RequestBufferReadbackRG(device.get(), frame, state, 4u * kPlaneBytes,
+                                                                  kPlaneBytes, "PTG.Surface");
                     }
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTG.Readback");
@@ -51817,18 +51842,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceHemisphereGuidingAndMsmeRadCa
                     {
                         if (checkSurface && executed + 1 == targetFrames)
                         {
-                            // GE_PTWfState.PrevHitAndFlags.w records paths terminated by surface reuse.
-                            std::vector<uint32_t> state(64u * 64u * 52u);
+                            // The fourth word of each previous hit holds the flags.
+                            std::vector<uint32_t> state(kPlanePixels * 4u);
                             reusedPixels = -1;
                             if (CopyResolvedReadback(stateTicket, state.data(), state.size() * sizeof(uint32_t)))
                             {
                                 reusedPixels = 0;
                                 deferredPixels = 0;
-                                for (size_t i = 19; i < state.size(); i += 52)
+                                for (size_t word = 3; word < state.size(); word += 4)
                                 {
-                                    if (state[i] & (1u << 11))
+                                    if (state[word] & (1u << 11))
                                         ++reusedPixels;
-                                    if ((state[i] & 1u) == 0u)
+                                    if ((state[word] & 1u) == 0u)
                                         ++deferredPixels;
                                 }
                             }
@@ -52156,8 +52181,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
             std::shared_ptr<RGReadbackTicket> ticket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
-            constexpr uint32_t kStateWords = 13u * 4u;
-            constexpr uint32_t kRowWords = 256u * kStateWords;
+            // The four-vector bounce records follow the sample and previous-hit regions.
+            constexpr uint32_t kBounceOffsetWords = 256u * 256u * 5u * 4u;
+            constexpr uint32_t kBounceWords = 4u * 4u;
+            constexpr uint32_t kRowWords = 256u * kBounceWords;
             constexpr uint32_t kGuideRows = 64u;
             if (ptService.CanDeclarePass())
             {
@@ -52218,8 +52245,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
                     const auto state = frame.FindBuffer(name);
                     if (state.IsValid())
-                        receiverTicket = RequestBufferReadbackRG(device.get(), frame, state, 137u * kRowWords * 4u,
-                                                                  kGuideRows * kRowWords * 4u, "PTSC.Receivers");
+                        receiverTicket = RequestBufferReadbackRG(
+                            device.get(), frame, state, (kBounceOffsetWords + 137u * kRowWords) * sizeof(uint32_t),
+                            kGuideRows * kRowWords * sizeof(uint32_t), "PTSC.Receivers");
                 }
                 frame.MarkOutput(outHdr);
                 ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSC.Readback");
@@ -52246,7 +52274,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         {
                             for (uint32_t x = 108; x < 148; ++x)
                             {
-                                const uint32_t guide = state[y * kRowWords + x * kStateWords + 31u];
+                                const uint32_t guide = state[y * kRowWords + x * kBounceWords + 11u];
                                 if (std::bit_cast<float>(guide) >= -2.0f)
                                     continue;
                                 const uint32_t normal = guide & 1023u;
