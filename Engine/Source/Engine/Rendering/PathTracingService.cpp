@@ -661,7 +661,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfAnalyticPipeline = {};
     m_WfPrepPipeline = {};
     m_WfDiffusePipeline = {};
+    m_WfOpaqueDiffusePipeline = {};
     m_WfGlossyPipeline = {};
+    m_WfOpaqueGlossyPipeline = {};
     m_WfDeltaPipeline = {};
     m_WfResolvePipeline = {};
     m_TraceMeta.reset();
@@ -674,7 +676,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfAnalyticMeta.reset();
     m_WfPrepMeta.reset();
     m_WfDiffuseMeta.reset();
+    m_WfOpaqueDiffuseMeta.reset();
     m_WfGlossyMeta.reset();
+    m_WfOpaqueGlossyMeta.reset();
     m_WfDeltaMeta.reset();
     m_WfResolveMeta.reset();
     m_CacheDecaySet0Layout = {};
@@ -684,7 +688,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfAnalyticSet0Layout = {};
     m_WfPrepSet0Layout = {};
     m_WfDiffuseSet0Layout = {};
+    m_WfOpaqueDiffuseSet0Layout = {};
     m_WfGlossySet0Layout = {};
+    m_WfOpaqueGlossySet0Layout = {};
     m_WfDeltaSet0Layout = {};
     m_WfResolveSet0Layout = {};
     m_DeformPipeline = {};
@@ -1061,14 +1067,19 @@ void PathTracingService::LoadShaders()
                 m_WfPrepSet0Layout);
     loadCompute("Shaders/path_trace_wf_diffuse.shaderpkg", "PathTracing.WF.Diffuse", m_WfDiffusePipeline,
                 m_WfDiffuseMeta, m_WfDiffuseSet0Layout);
+    loadCompute("Shaders/path_trace_wf_diffuse_opaque.shaderpkg", "PathTracing.WF.Diffuse.Opaque",
+                m_WfOpaqueDiffusePipeline, m_WfOpaqueDiffuseMeta, m_WfOpaqueDiffuseSet0Layout);
     loadCompute("Shaders/path_trace_wf_glossy.shaderpkg", "PathTracing.WF.Glossy", m_WfGlossyPipeline, m_WfGlossyMeta,
                 m_WfGlossySet0Layout);
+    loadCompute("Shaders/path_trace_wf_glossy_opaque.shaderpkg", "PathTracing.WF.Glossy.Opaque",
+                m_WfOpaqueGlossyPipeline, m_WfOpaqueGlossyMeta, m_WfOpaqueGlossySet0Layout);
     loadCompute("Shaders/path_trace_wf_delta.shaderpkg", "PathTracing.WF.Delta", m_WfDeltaPipeline, m_WfDeltaMeta,
                 m_WfDeltaSet0Layout);
     // Keep the full pipeline available for material edits. The specialization
     // shares its shader and layouts, including every texture binding.
     for (const auto full : {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline,
-                            m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline})
+                            m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
+                            m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline})
     {
         if (!full.IsValid())
             continue;
@@ -1918,7 +1929,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     {
         for (Rendering::ComputePipelineId pid :
              {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline, m_WfPrepPipeline,
-              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
+              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
+              m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
                 m_Device->RequestComputePipeline(MaterialPipeline(pid));
@@ -2966,8 +2978,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             rayGenName = "PathTracing.WF.RayGen.Direct.S";
         }
         rayGen = MaterialPipeline(rayGen);
-        const auto diffuse = MaterialPipeline(m_WfDiffusePipeline);
-        const auto glossy = MaterialPipeline(m_WfGlossyPipeline);
+        const bool opaqueDiffuse = opaque && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
+        const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline);
+        const bool opaqueGlossy = opaque && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
+        const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline);
         const auto delta = MaterialPipeline(m_WfDeltaPipeline);
         for (uint32_t s = 0u; s < spp; ++s)
         {
@@ -3035,8 +3049,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     uint32_t QueueId;
                 };
                 const BounceStageDesc stages[3] = {
-                    {"PathTracing.WF.Diff", diffuse, m_WfDiffuseMeta.get(), &m_WfDiffuseSet0Layout, 0u},
-                    {"PathTracing.WF.Gloss", glossy, m_WfGlossyMeta.get(), &m_WfGlossySet0Layout, 1u},
+                    {opaqueDiffuse ? "PathTracing.WF.Diff.Opaque" : "PathTracing.WF.Diff", diffuse,
+                     opaqueDiffuse ? m_WfOpaqueDiffuseMeta.get() : m_WfDiffuseMeta.get(),
+                     opaqueDiffuse ? &m_WfOpaqueDiffuseSet0Layout : &m_WfDiffuseSet0Layout, 0u},
+                    {opaqueGlossy ? "PathTracing.WF.Gloss.Opaque" : "PathTracing.WF.Gloss", glossy,
+                     opaqueGlossy ? m_WfOpaqueGlossyMeta.get() : m_WfGlossyMeta.get(),
+                     opaqueGlossy ? &m_WfOpaqueGlossySet0Layout : &m_WfGlossySet0Layout, 1u},
                     {"PathTracing.WF.Delta", delta, m_WfDeltaMeta.get(), &m_WfDeltaSet0Layout, 2u},
                 };
                 const WfPushConstants bPush{s, b, readBank, writeBank};
