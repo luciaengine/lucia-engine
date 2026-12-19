@@ -646,7 +646,7 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
 // colliding receivers more slots without changing the guiding table.
 const uint kSurfaceProbes = 6u;
 
-void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad, vec3 direct)
+void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
 {
     for (uint probe = 0u; probe < (base == kRadCacheEntries ? kSurfaceProbes : 2u); ++probe)
     {
@@ -660,15 +660,6 @@ void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad, vec3 dir
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
-                // Surface entries have no directional guide. Store their fresh
-                // demodulated direct term with the same sample count as indirect.
-                if (base == kRadCacheEntries)
-                {
-                    uvec3 d = uvec3(direct * 1024.0 + 0.5);
-                    atomicAdd(ge_ptRadCache[slot].GuideBins[0], d.x);
-                    atomicAdd(ge_ptRadCache[slot].GuideBins[1], d.y);
-                    atomicAdd(ge_ptRadCache[slot].GuideBins[2], d.z);
-                }
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
             }
             ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
@@ -681,7 +672,7 @@ void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
 {
     uint slot0, tag, nFace;
     PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
-    PtInsertLighting(0u, slot0, tag, clampedRad, vec3(0.0));
+    PtInsertLighting(0u, slot0, tag, clampedRad);
 }
 
 void PtRadCacheInsert(vec3 posWS, vec3 geomN, vec3 radLout)
@@ -2770,9 +2761,11 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
 
 // A fixed 10 cm footprint keeps the same address across camera distances.
 // Secondary hits reuse indirect lighting only. Direct visibility stays per ray.
+const float kSurfaceCellSize = 0.1;
+
 uint PtSurfaceKey(vec3 pos, vec3 normal)
 {
-    ivec3 cell = ivec3(floor(pos * 10.0 + normal * 0.04));
+    ivec3 cell = ivec3(floor(pos * (1.0 / kSurfaceCellSize) + normal * 0.04));
     return PtRadCacheHash(cell, packSnorm4x8(vec4(round(normal * 16.0) / 16.0, 0.0)), 0);
 }
 
@@ -2783,9 +2776,9 @@ bool PtSurfaceReceiver(GE_HitSurface hit)
            hit.Surf.SheenWeight <= 0.0 && hit.Surf.FuzzWeight <= 0.0;
 }
 
-bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
+bool PtReadSurfaceAt(GE_HitSurface hit, vec3 point, out vec3 indirect)
 {
-    uint key = PtSurfaceKey(hit.HitPos, hit.Surf.N);
+    uint key = PtSurfaceKey(point, hit.Surf.N);
     for (uint probe = 0u; probe < kSurfaceProbes; ++probe)
     {
         uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
@@ -2798,6 +2791,18 @@ bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
     return false;
 }
 
+// Decorrelate primary indirect estimates across a cache cell. Project the
+// offset onto the surface so a flat receiver stays in its own depth layer.
+// A missed lookup continues the original bounce with its original RNG state.
+bool PtReadPrimarySurface(GE_HitSurface hit, uint pixel, out vec3 indirect)
+{
+    vec3 n = hit.Surf.N;
+    uint h = PcgHash(pixel ^ (uTraceCfg.z * 0x9e3779b9u));
+    vec3 offset = vec3(uvec3(h, h >> 10u, h >> 20u) & 1023u) * (1.0 / 512.0) - 1.0;
+    vec3 tangent = offset - n * dot(offset, n);
+    return PtReadSurfaceAt(hit, hit.HitPos + kSurfaceCellSize * tangent, indirect);
+}
+
 // Keep the exact reflected intersection and its direct light.
 // Only replace the remaining diffuse path when this receiver has been seen.
 bool PtReuseSpecularReceiver(GE_HitSurface hit, vec3 throughput, inout vec3 specular)
@@ -2806,7 +2811,7 @@ bool PtReuseSpecularReceiver(GE_HitSurface hit, vec3 throughput, inout vec3 spec
         return false;
 
     vec3 indirect;
-    if (!PtReadSurface(hit, indirect))
+    if (!PtReadSurfaceAt(hit, hit.HitPos, indirect))
         return false;
 
     specular += throughput * indirect;
@@ -2874,6 +2879,14 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
     bool mature = roughness >= 0.85 && d.z >= 24.0 && s.z >= 12.0 && d.w == 0.0 && s.w == 0.0 &&
                   dot(surface.xyz, normal) > 0.995 && abs(surface.w - depth) < 0.01 * depth;
     float ageLimit = mature ? 95.0 : (roughness >= 0.8 ? 47.0 : 7.0);
+    // Check relative standard error before retaining a young, noisy estimate.
+    if (roughness >= 0.8 && d.z < 16.0)
+    {
+        float variance = max(0.0, d.y - d.x * d.x);
+        float tolerance = 0.1 * d.x + 0.02;
+        if (variance > tolerance * tolerance * d.z)
+            return false;
+    }
     return (mature || (phase & 63u) != 0u) &&
            min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
            ge_ptPrevReservoirs[q].Meta.z < ageLimit;

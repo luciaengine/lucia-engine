@@ -580,7 +580,7 @@ void main()
             if (!needNextBounce || sampleTookPrimarySpec)
                 stateFlags |= kWfStateMatteReceiver;
             else if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
-                PtReadSurface(primaryHs, indirect))
+                PtReadPrimarySurface(primaryHs, pxIdx, indirect))
             {
                 sampleDiff += indirect;
                 stateFlags |= kWfStateSurfaceReuse;

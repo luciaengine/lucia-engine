@@ -49358,6 +49358,22 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
+// A newly revealed receiver has no screen history. The live cache contains
+// indirect samples only. Only a settled snapshot can seed both lighting terms.
+TEST(RenderPipelineDeclareTests, MovingMatteHistoryRequiresASettledSurfaceSnapshot)
+{
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto start = resolve.find("outDiffCount == 1.0 && (uFlags.z & 20u)");
+    ASSERT_NE(start, std::string::npos);
+    const auto end = resolve.find("outDiffMean = mix(prior", start);
+    ASSERT_NE(end, std::string::npos);
+    const auto seed = resolve.substr(start, end - start);
+    EXPECT_EQ(seed.find("MeanAndShortR"), std::string::npos);
+    EXPECT_NE(seed.find("GuideBins[14]"), std::string::npos);
+    EXPECT_NE(seed.find("GuideBins[15]"), std::string::npos);
+    EXPECT_NE(seed.find("unpackHalf2x16"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
 {
     const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
