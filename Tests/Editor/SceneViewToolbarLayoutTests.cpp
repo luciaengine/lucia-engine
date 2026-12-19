@@ -7,6 +7,7 @@
 #include "Types/StringId.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/MaskField.h"
+#include "UI/Controls/Mount.h"
 #include "UI/Parsers/XMLParser.h"
 #include "UI/UIElement.h"
 
@@ -313,6 +314,22 @@ void ExpectNoToolbarOverlapOrOverflow(const UIElement& toolbar, uint32_t paneWid
 }
 
 } // namespace
+
+TEST(SceneViewToolbarLayoutTests, PackageToolHostsStartHiddenAndReadyToMount)
+{
+    const auto layout = InspectorLayoutTesting::ReadEditorFile("Assets/UI/panels/SceneViewPanel.uxml");
+    std::unique_ptr<UIElement> panel;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(layout, panel));
+    ASSERT_NE(panel, nullptr);
+    for (auto id : {"SceneExtensionOverlay"_sid, "SceneExtensionToolbar"_sid})
+    {
+        auto* slot = panel->FindById(id);
+        ASSERT_NE(slot, nullptr);
+        EXPECT_TRUE(slot->HasClass("hidden"));
+        ASSERT_EQ(slot->GetChildren().size(), 1u);
+        EXPECT_NE(dynamic_cast<GameEngine::Mount*>(slot->GetChildren().front().get()), nullptr);
+    }
+}
 
 TEST(SceneViewToolbarLayoutTests, NarrowPaneDoesNotOverlapAddButtonAndLayersFilter)
 {

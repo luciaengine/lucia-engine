@@ -5,6 +5,8 @@ description: Where every piece of package data lives (the package, the consuming
 
 Three storage worlds exist: **the package itself**, **the consuming project**, and **the global machine cache** (git packages only). The rule that makes everything work: *a package's asset identity and metadata live with the package; everything derived or project-specific lives outside it.* The code behind it is `PackageResolver`, `PackageMounts`, and `PackageGitSource`.
 
+For a native dock panel, follow [Build an external Editor panel](../development/external-package-panels.mdx).
+
 ## The three worlds on disk
 
 ### An embedded or local (`file:`) package: mutable, watched

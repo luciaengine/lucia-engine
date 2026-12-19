@@ -1,0 +1,75 @@
+---
+title: Build an external Editor panel
+description: Reuse Lucia’s Inspector, search, undo history, and Scene View controls in a native package and check the installed result.
+---
+
+Start with one editable property. Open the panel from the installed package, drag the property, undo once, then redo. Confirm that the field, preview, and saved data agree before adding the rest of the controls.
+
+## Register the panel
+
+Declare an Editor module and an assets root in `package.json`. Keep the runtime independent of the Editor. See the [package data model](../packages/package-data-model.mdx) for asset ownership and mount paths.
+
+Use `Editor::EditorPanelRegistry` to register an `Editor::EditorPanelDescriptor`. Give the panel a stable ID, a title, a tab icon class, and a factory. Set `AssetSourceAlias` to the package mount and use paths relative to its assets root for `LayoutAssetPath` and `StyleAssetPath`. Use `Editor::AssetBoundDockPanel` for the panel and keep static layout in UXML. Generate rows from the current document in C++.
+
+Register icon and overlay rules with `RegisterEditorStyleSheet` when they must reach outside the dock panel. Prefix package classes so the rules leave other panels alone. Compare the painted size of the launcher icon with adjacent toolbar icons. Inset the artwork if necessary and keep the hit area.
+
+## Reuse the Editor controls
+
+Start with the closest existing Inspector or Importer Inspector control. Reuse its helper and theme classes before adding package CSS. Compare both controls at the same panel width, including hover, selection and disabled states.
+
+| Need | Use | Check |
+| --- | --- | --- |
+| Property groups | `InspectorSection` under an `inspector-panel` ancestor | The theme supplies the row gap, label width, and indent. Avoid adding a second gap. |
+| Numeric value | `InspectorDrag::AddFloatSliderRow` and `SetupLabelDragSlider` | Drag the label, drag the slider, and enter a number. Keep room for the value at narrow widths. |
+| Color | `InspectorUI` color swatch row and `Editor::IPanelColorPicker` | Preview updates immediately. Cancel restores the original value and Apply records one edit. |
+| Palette | Square chips matching the Inspector color swatch | Keep width and height equal at every panel width. Use the accent outline for selection and preserve the color fill. |
+| Mode selector | Importer Inspector's `inspector-subtab-row`, `segmented-button` and `segmented-button-selected` | Keep one selected mode. Check that long labels fit. |
+| Search | `SearchFieldWithFilter` with `panel-search-bar` | Keep search on the right of the heading and outside the list being rebuilt. Check typing, clearing, and focus. |
+| History | `Editor::IPanelUndoRedo` and the supplied `UndoRedoService` | The Edit menu, shortcuts, and history panel operate on the same entry. Omit duplicate buttons. |
+
+The default panel search is positioned at the bottom. For a heading, give the title room to shrink and override the shared field’s position only inside the package.
+
+```css title="Place a shared search field on the right of a heading"
+.example-heading {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}
+.example-title {
+    flex-grow: 1;
+    min-width: 0;
+}
+.panel-search-bar.example-search {
+    position: relative;
+    left: unset;
+    right: unset;
+    bottom: unset;
+    width: 48%;
+    max-width: 220px;
+}
+```
+
+Start an interactive edit on the first change. Reuse it for each preview and commit once on release. Capture only editable state. Store a weak target for the current document and expire it when a new document opens. Refresh fields and preview on replay. Test that an old revision cannot change a newly opened file.
+
+## Add Scene View tools only when needed
+
+Implement `Editor::ISceneViewTools` from `Editor/SceneViewTools.h`. The active dock tab supplies detached elements owned by the panel. Keep them alive while mounted. Return `nullptr` from both methods when the preview is off so the host can reclaim the entire space.
+
+- Put camera and visibility controls at the top of `SceneViewportOverlay()`. Use `SceneBottomToolbar()` for display modes and context actions. Center each group, allow wrapping, and remove button borders only inside the package toolbar. Preserve hover, active, and keyboard focus feedback.
+- Show a command when it can act on the current document. For example, show comparison after a reference loads. Give icon buttons tooltips and reserve space between an icon and its label.
+- Place the shared pill inside the preview element. Its parent determines the bounds. The host positions it above the bottom edge without reserving a row.
+
+```xml title="Show guidance inside the preview"
+<SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill"
+                    text="Drag to orbit · Scroll to zoom" />
+```
+
+Size the preview from the available rectangle. After resizing a dock, check that picking still follows the pointer. Select another tab, close the panel, and reload the package. Check for empty strips and duplicate callbacks.
+
+## Check the archive
+
+1. Build the package against the target Editor SDK. When using native prebuilts, ship the matching platform binary and ABI stamp together. Check the launch log for the loaded module path and version.
+2. Install the archive in a clean test project. Check narrow and wide layouts, the disabled package, a missing optional asset, and a saved document reopened from disk. Capture the active and inactive views through the Editor’s render graph.
+3. Run focused tests with the same theme sheets as the Editor. Report any GPU checks that skipped. Keep licensed test assets, local paths, and generated evidence outside the package. Inspect the final archive contents.
+
+For a working example, see [Humanoid](../packages/humanoid.mdx), its module registration in `Packages/humanoid/Editor/HumanoidEditorModuleInit.cpp`, and the controls in `Packages/humanoid/Editor/HumanoidPanel.cpp`.
