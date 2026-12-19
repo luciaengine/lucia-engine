@@ -27,6 +27,8 @@ struct PlayerRunOptions
     std::filesystem::path ConfigPath;
     /// --asset-root: override for the asset root; empty uses the staged assets.
     std::filesystem::path AssetRoot;
+    /// --terrain-patch: local editable terrain description, optional on desktop.
+    std::filesystem::path TerrainPatch;
     /// --screenshot: the PNG of the first ready frame; empty when not asked for.
     std::filesystem::path ScreenshotPath;
     /// --write-movie: output video path; empty when not recording.

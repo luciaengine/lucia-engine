@@ -8,7 +8,10 @@
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Weather/TerrainRainCover.h"
 #include "Mathematics/Geometry.h"
+#include "Terrain/HybridTerrain.h"
+#include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 
 #include <algorithm>
@@ -169,7 +172,77 @@ Vector3 VertexPosition(const RainMesh& source, uint32 index)
     return source.Transform.TransformPoint({p[0], p[1], p[2]});
 }
 
-void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
+// A mesh can occur thousands of times. Keep triangle order, but skip whole index
+// ranges that cannot touch any of the nonuniform rain samples. The tree lives
+// for one rebuild so reimports and in-place vertex updates need no invalidation.
+struct RainRange
+{
+    Mathematics::AABB Bounds = Mathematics::AABB::Empty();
+    size_t End = 0;
+    size_t Next = 0;
+};
+
+void BuildRanges(std::vector<RainRange>& ranges, const Mesh& mesh, size_t first, size_t end)
+{
+    const size_t node = ranges.size();
+    ranges.emplace_back();
+    if (end - first > 3 * 24)
+    {
+        const size_t middle = first + ((end - first) / 6) * 3;
+        BuildRanges(ranges, mesh, first, middle);
+        const size_t right = ranges.size();
+        BuildRanges(ranges, mesh, middle, end);
+        ranges[node].Bounds = ranges[node + 1].Bounds;
+        ranges[node].Bounds.Expand(ranges[right].Bounds);
+    }
+    else
+    {
+        for (size_t i = first; i < end; ++i)
+        {
+            if (mesh.Indices[i] >= mesh.Vertices.size())
+                continue;
+            const auto& p = mesh.Vertices[mesh.Indices[i]].Position;
+            ranges[node].Bounds.Expand(Vector3{p[0], p[1], p[2]});
+        }
+    }
+    ranges[node].End = end;
+    ranges[node].Next = ranges.size();
+}
+
+bool HasSample(const HeightRaster& raster, const Matrix4x4& transform, const Mathematics::AABB& bounds)
+{
+    if (bounds.IsEmpty())
+        return false;
+    // Use the vertex transform itself at the two extrema of each axis. A
+    // center/extent conversion can round inward at a cell boundary.
+    const auto overlaps = [&](size_t axis, const RainAxis& samples)
+    {
+        Vector3 lo = bounds.min, hi = bounds.max;
+        for (size_t i = 0; i < 3; ++i)
+            if (transform.Data()[i * 4 + axis] < 0)
+                std::swap(lo[i], hi[i]);
+        const float minimum = transform.TransformPoint(lo)[axis];
+        const float maximum = transform.TransformPoint(hi)[axis];
+        const auto first = std::lower_bound(samples.begin(), samples.end(), minimum);
+        return first != samples.end() && *first <= maximum;
+    };
+    return overlaps(0, raster.X) && overlaps(2, raster.Z);
+}
+
+void PackHeights(RainShelterField& field, const HeightRaster& raster)
+{
+    for (uint32 i = 0; i < kRainMapCells; ++i)
+    {
+        if (!std::isfinite(raster.Top[i]))
+            continue;
+        const uint32 code = 1u + static_cast<uint32>(std::clamp((raster.Top[i] - field.Map.Elevation.x) / field.Map.Elevation.y, 0.f, 65534.f));
+        field.Map.Heights[i / 2] |= code << (16 * (i % 2));
+    }
+}
+
+using RangeTrees = FlatMap<const Mesh*, std::vector<RainRange>>;
+
+void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees)
 {
     field.Map = {};
     if (meshes.empty())
@@ -202,23 +275,72 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes)
     raster.Top.fill(-std::numeric_limits<float>::infinity());
     field.Below.fill(-std::numeric_limits<float>::infinity());
     field.Owners.fill(0);
+
     for (const auto& source : meshes)
     {
         const auto& indices = source.Geometry->Indices;
         const auto count = source.Geometry->Vertices.size();
-        for (size_t i = 0; i + 2 < indices.size(); i += 3)
-            if (indices[i] < count && indices[i + 1] < count && indices[i + 2] < count)
-                raster.Triangle(source.Owner, VertexPosition(source, indices[i]), VertexPosition(source, indices[i + 1]),
-                                VertexPosition(source, indices[i + 2]));
+        auto& ranges = trees.GetOrInsert(source.Geometry.get());
+        if (ranges.empty())
+            BuildRanges(ranges, *source.Geometry, 0, indices.size());
+
+        size_t first = 0;
+        for (size_t node = 0; node < ranges.size();)
+        {
+            const auto& range = ranges[node];
+            if (HasSample(raster, source.Transform, range.Bounds))
+            {
+                if (range.Next != node + 1)
+                {
+                    ++node;
+                    continue;
+                }
+                for (size_t i = first; i + 2 < range.End; i += 3)
+                    if (indices[i] < count && indices[i + 1] < count && indices[i + 2] < count)
+                        raster.Triangle(source.Owner, VertexPosition(source, indices[i]),
+                                        VertexPosition(source, indices[i + 1]), VertexPosition(source, indices[i + 2]));
+            }
+            first = range.End;
+            node = range.Next;
+        }
     }
-    for (uint32 i = 0; i < kRainMapCells; ++i)
-    {
-        if (!std::isfinite(raster.Top[i]))
-            continue;
-        const uint32 code = 1u + static_cast<uint32>(std::clamp((raster.Top[i] - bounds.min.y) / step, 0.f, 65534.f));
-        field.Map.Heights[i / 2] |= code << (16 * (i % 2));
-    }
+    PackHeights(field, raster);
 }
+}
+
+void BuildTerrainRainCover(RainShelterField& field, std::span<const Terrain::HybridTerrainBrick> bricks,
+                           const Mathematics::Vector3& origin)
+{
+    field.Map = {};
+    auto bounds = Mathematics::AABB::Empty();
+    for (const auto& brick : bricks)
+        for (const auto& vertex : brick.Vertices)
+            bounds.Expand(vertex.Position + origin);
+    if (bounds.IsEmpty() || bounds.min.x >= bounds.max.x || bounds.min.z >= bounds.max.z)
+        return;
+
+    field.Map.Footprint = {bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z};
+    field.Map.Elevation = {bounds.min.y, std::max((bounds.max.y - bounds.min.y) / 65534.0f, 0.00001f), 0, 0};
+    for (uint32 i = 0; i < kRainMapSize; ++i)
+    {
+        const float fraction = static_cast<float>(i) / kRainMapSize;
+        field.Map.Columns[i] = std::lerp(bounds.min.x, bounds.max.x, fraction);
+        field.Map.Rows[i] = std::lerp(bounds.min.z, bounds.max.z, fraction);
+    }
+    HeightRaster raster{field, {}, CellCenters(field.Map.Columns, bounds.max.x), CellCenters(field.Map.Rows, bounds.max.z)};
+    raster.Top.fill(-std::numeric_limits<float>::infinity());
+    field.Below.fill(-std::numeric_limits<float>::infinity());
+    field.Owners.fill(0);
+    for (const auto& brick : bricks)
+    {
+        const auto& indices = brick.Indices;
+        const auto& vertices = brick.Vertices;
+        for (size_t i = 0; i + 2 < indices.size(); i += 3)
+            if (indices[i] < vertices.size() && indices[i + 1] < vertices.size() && indices[i + 2] < vertices.size())
+                raster.Triangle(1, vertices[indices[i]].Position + origin, vertices[indices[i + 1]].Position + origin,
+                                vertices[indices[i + 2]].Position + origin);
+    }
+    PackHeights(field, raster);
 }
 
 bool RainShelterField::Covers(const Mathematics::Vector3& point, uint64 ignoreEntity) const
@@ -292,6 +414,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         FlatSet<GUID> PendingModels;
         std::vector<RainMesh> Sources, Previous;
         RainShelterField Field;
+        RangeTrees Trees;
     };
     static thread_local Cache cache;
     auto* services = EngineCore::GetInstance().GetRenderServices();
@@ -337,7 +460,22 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
     tableScope.reset();
     if (cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() || cache.MeshRevision != revision || sources != cache.Previous)
     {
-        BuildMap(cache.Field, sources);
+        // Reuse only over a known terrain-only publication. Previous keeps the
+        // old geometry alive until all new pointers have been checked.
+        const auto* patch = FindTerrainRainCover(world);
+        if (!patch || cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() ||
+            patch->BeforeRevision != cache.MeshRevision || patch->AfterRevision != revision)
+            cache.Trees.Clear();
+        else
+        {
+            FlatSet<const Mesh*> current;
+            for (const auto& source : sources)
+                current.Insert(source.Geometry.get());
+            cache.Trees.EraseIf([&](const Mesh* mesh, const auto&) { return !current.Contains(mesh); });
+        }
+        BuildMap(cache.Field, sources, cache.Trees);
+        if (!patch)
+            cache.Trees.Clear();
         cache.Previous.swap(sources);
         cache.World = world.GetWorldId();
         cache.Epoch = world.GetEntityHandleEpoch();
