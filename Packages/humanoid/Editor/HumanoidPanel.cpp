@@ -315,8 +315,15 @@ void HumanoidPanel::OpenDna()
         return Status("This provider could not load the face geometry.");
     preview.Iris = {image(".IrisL.png"), image(".IrisR.png")};
     preview.Sclera = {image(".ScleraL.png"), image(".ScleraR.png")};
-    const bool strandFailed = sidecar(".hair.strands") && !preview.Scalp.Load(bytes, preview.Head, false);
-    const bool browFailed = sidecar(".brows.strands") && !preview.Brows.Load(bytes, preview.Head, true);
+    bool strandFailed = false;
+    if (sidecar(".hair.strands"))
+    {
+        preview.ScalpSource = std::move(bytes);
+        strandFailed = !preview.FitScalp(true);
+        if (strandFailed)
+            preview.ScalpSource = {};
+    }
+    const bool browFailed = sidecar(".brows.strands") && !preview.Brows.Load(bytes, preview.Head, true, preview.Face->Eyes);
     const bool hairFailed = preview.Scalp.Empty() && sidecar(".hair.glb") && !preview.LoadHair(doc, bytes);
     auto create = provider.GetFunction<CreatePlayer>("LuciaCreatePlayerV1");
     auto destroy = provider.GetFunction<DestroyPlayer>("LuciaDestroyPlayerV1");
@@ -500,6 +507,7 @@ void HumanoidPanel::Refresh()
         if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
         {
             const bool available = std::string_view(page) == "Face" ||
+                (std::string_view(page) == "Hair" && !m_View.Scalp.Empty()) ||
                 (std::string_view(page) == "Animation" && !m_View.Playback.Clips.empty());
             if (m_View.Face && !available)
                 button->AddClass("humanoid-quiet");
@@ -533,6 +541,40 @@ void HumanoidPanel::Refresh()
             Refresh();
         });
         Caption(view, m_View.Face ? "Drag to orbit. Right-drag to pan. Scroll to zoom." : "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+    }
+    else if (m_View.Face && m_Page == "Hair" && !m_View.Scalp.Empty())
+    {
+        Status("Preview only. Fitting and motion leave the source files unchanged.");
+        auto& fit = Section(*fields, "Groom", "humanoid-symbol-hair");
+        InspectorUI::AddActionButton(&fit, "humanoid-template",
+            m_View.AutoFit ? "Use source placement" : "Auto fit to head", [this] {
+                if (!m_View.FitScalp(!m_View.AutoFit))
+                    return Status("The source roots are too far from the scalp.");
+                Refresh();
+            })->SetId("GroomFit");
+        auto& physics = Section(*fields, "Hair physics", "humanoid-symbol-dynamics");
+        auto& scalp = m_View.Scalp;
+        InspectorUI::AddActionButton(&physics, "humanoid-template",
+            scalp.Simulate ? "Pause simulation" : "Start simulation", [this] {
+                m_View.Scalp.Simulate = !m_View.Scalp.Simulate;
+                Refresh();
+            })->SetId("GroomPlay");
+        auto setting = [&](const char* name, float& value, float low) {
+            auto set = [this, &value, low](float v) {
+                value = std::clamp(v, low, 1.f);
+                m_Dirty = true;
+            };
+            auto row = InspectorDrag::AddFloatSliderRow(&physics, name, value, low, 1.f, set, set, name);
+            AddPropertyIcon(*row.Label, name);
+        };
+        setting("Wind", scalp.Wind, -1.f);
+        setting("Stiffness", scalp.Stiffness, 0.f);
+        setting("Damping", scalp.Damping, 0.f);
+        InspectorUI::AddActionButton(&physics, "humanoid-template", "Reset motion", [this] {
+            m_View.Scalp.Simulate = false;
+            m_View.Scalp.ResetMotion();
+            Refresh();
+        })->SetId("GroomReset");
     }
     else if (m_View.Face && m_Page == "Animation" && !m_View.Playback.Clips.empty())
     {
@@ -1368,7 +1410,8 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         return;
     if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
         m_Dirty = true;
-    if (m_Play || m_Turn)
+    const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
+    if (m_Play || m_Turn || simulate)
     {
         m_Elapsed += delta;
         if (m_Elapsed >= 1.f / 24)
@@ -1386,6 +1429,8 @@ void HumanoidPanel::UpdateSceneTools(float delta)
                 m_View.Phase = std::fmod(m_View.Phase + 6.283185f * m_Elapsed / m_Settings.Duration, 6.283185f);
             if (m_Turn)
                 m_View.Yaw = std::remainder(m_View.Yaw + 30.f * m_Elapsed, 360.f);
+            if (simulate)
+                m_View.Scalp.Advance(m_Elapsed, m_View.Yaw);
             m_Dirty = true;
             m_Elapsed = 0;
         }

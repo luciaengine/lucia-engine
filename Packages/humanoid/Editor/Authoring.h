@@ -258,6 +258,21 @@ public:
     std::array<Image::Image8, 2> Iris, Sclera;
     FacePlayback Playback;
     StrandGroom Scalp, Brows;
+    std::string ScalpSource;
+    bool AutoFit = true;
+
+    bool FitScalp(bool fit)
+    {
+        std::vector<glm::vec3> neutral;
+        for (const auto& vertex : m_Model->GetMeshes()[0].Vertices)
+            neutral.push_back(glm::make_vec3(vertex.Position));
+        const auto eyes = fit ? std::optional(Face->Eyes) : std::nullopt;
+        if (!Scalp.Load(ScalpSource, neutral, false, eyes))
+            return false;
+        AutoFit = fit;
+        return true;
+    }
+
     std::vector<glm::vec3> Head;
     glm::vec3 EyeRest[3]{};
 

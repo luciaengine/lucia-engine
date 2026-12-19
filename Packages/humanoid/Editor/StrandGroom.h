@@ -1,6 +1,7 @@
 #pragma once
 
-#include <glm/glm.hpp>
+#include "GroomMotion.h"
+#include <optional>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -12,7 +13,7 @@ namespace GameEngine::Humanoid
 {
 // Bind in character space once. A strand follows its root, with local surface
 // displacement near the cheeks and temples to keep hair outside the face.
-class StrandGroom
+class StrandGroom : public GroomMotion
 {
     struct Point
     {
@@ -25,10 +26,13 @@ class StrandGroom
     {
         size_t Begin, End;
         float Shade;
+        size_t Guide;
     };
     std::vector<Point> m_Points;
     std::vector<Strand> m_Strands;
     bool m_Brows = false;
+    glm::vec3 m_Eyes{};
+    float m_Radius = 0.f;
 
 public:
     bool Empty() const { return m_Strands.empty(); }
@@ -38,7 +42,13 @@ public:
         return p.Rest + (head[p.Vertex] - p.Anchor);
     }
 
-    bool Load(std::string_view bytes, const std::vector<glm::vec3>& head, bool brows)
+    glm::vec3 Motion(size_t strand, float t) const
+    {
+        return Offset(m_Strands[strand].Guide, t);
+    }
+
+    bool Load(std::string_view bytes, const std::vector<glm::vec3>& head, bool brows,
+              std::optional<glm::vec3> eyes = {})
     {
         if (head.empty() || bytes.empty() || bytes.size() > 128 * 1024 * 1024)
             return false;
@@ -81,6 +91,7 @@ public:
                         }
                     }
         }
+        glm::vec3 minimum(10000.f), maximum(-10000.f);
         size_t count = 0;
         for (size_t offset = 0; offset < bytes.size(); ++count)
         {
@@ -91,9 +102,46 @@ public:
             offset += sizeof(n) + size_t(n) * 12;
             if (n < 2 || offset > bytes.size())
                 return false;
+            float xyz[3];
+            std::memcpy(xyz, bytes.data() + offset - size_t(n) * 12, 12);
+            const glm::vec3 root(xyz[0], xyz[1], xyz[2]);
+            if (!(glm::length(root) < 10000.f))
+                return false;
+            minimum = glm::min(minimum, root);
+            maximum = glm::max(maximum, root);
         }
         StrandGroom next;
         next.m_Brows = brows;
+        // A full scalp groom spans both temples. Register its crown and width
+        // above the ears, excluding the neck and shoulders from the fit.
+        glm::vec3 origin{}, target{};
+        float scale = 1.f;
+        if (eyes)
+        {
+            next.m_Eyes = *eyes;
+            const float height = high.y - eyes->y;
+            float back = high.z, front = low.z;
+            for (auto v : head)
+                if (v.y >= eyes->y + height * .32f)
+                {
+                    next.m_Radius = std::max(next.m_Radius, std::abs(v.x - eyes->x));
+                    back = std::min(back, v.z);
+                    front = std::max(front, v.z);
+                }
+            const float width = maximum.x - minimum.x;
+            if (width > .01f && next.m_Radius > 0.f)
+            {
+                origin = .5f * (minimum + maximum);
+                scale = std::clamp(next.m_Radius * (brows ? 1.36f : 2.f) / width, .5f, 2.f);
+                if (brows)
+                    target = *eyes + glm::vec3(0, .185f * height, .16f * height);
+                else
+                {
+                    origin.y = maximum.y;
+                    target = {eyes->x, high.y + .12f, (back + front) * .5f};
+                }
+            }
+        }
         // Keep a deterministic preview subset for dense production grooms.
         const auto stride = std::max<size_t>(1, (count + 79999) / 80000);
         for (size_t i = 0; i < count; ++i)
@@ -114,6 +162,14 @@ public:
                 glm::vec3 p(xyz[0],xyz[1],xyz[2]);
                 if (!(glm::length(p) < 10000.f))
                     return false;
+                p = (p - origin) * scale + target;
+                if (eyes && !brows)
+                {
+                    // Clear the temples where locks drape forward of the ears.
+                    const float front = glm::smoothstep(-7.f, -1.f, p.z - eyes->z);
+                    p.x += (p.x - eyes->x) * .14f * front *
+                           (1.f - glm::smoothstep(-1.f, 6.f, p.y - eyes->y));
+                }
                 const auto v = grid(p);
                 int id = nearest[key(v.x,v.y,v.z)];
                 if (!j && brows && id >= 0)
@@ -145,7 +201,18 @@ public:
                 next.m_Points.push_back({p,anchor,index,weight});
             }
             if (start != next.m_Points.size())
-                next.m_Strands.push_back({start,next.m_Points.size(),.55f + float((i * 2654435761u) % 997) * .00078f});
+            {
+                auto sample = [&](float t) {
+                    const float s = t * (n - 1);
+                    const size_t k = std::min(size_t(s), size_t(n - 2));
+                    return glm::mix(next.m_Points[start + k].Rest, next.m_Points[start + k + 1].Rest, s - k);
+                };
+                const auto tip = next.m_Points.back().Rest;
+                const auto guide = brows ? 0 : next.Bind(tip - next.m_Eyes,
+                    glm::distance(tip, next.m_Points[start].Rest), sample);
+                next.m_Strands.push_back({start, next.m_Points.size(),
+                    .55f + float((i * 2654435761u) % 997) * .00078f, guide});
+            }
         }
         if (next.Empty())
             return false;
@@ -166,7 +233,20 @@ public:
             for (size_t j = strand.Begin + 1; j < strand.End; ++j)
             {
                 const auto& p = m_Points[j];
-                const auto pos = p.Rest + glm::mix(shift, head[p.Vertex] - p.Anchor, p.Contact);
+                auto pos = p.Rest + glm::mix(shift, head[p.Vertex] - p.Anchor, p.Contact);
+                if (!m_Brows && HasMotion())
+                {
+                    const float t = float(j - strand.Begin) / float(strand.End - strand.Begin - 1);
+                    auto motion = Motion(i, t) * (1.f - p.Contact);
+                    // Keep the hanging lengths on their own side of the head.
+                    const auto local = pos - m_Eyes;
+                    const float side = local.x < 0.f ? -1.f : 1.f;
+                    const float radius = m_Radius * glm::smoothstep(-14.f, -4.f, local.y) *
+                                         glm::smoothstep(-16.f, -7.f, local.z);
+                    if (std::abs(local.x) > .6f * m_Radius)
+                        motion.x = side * std::max(side * motion.x, std::min(0.f, radius - std::abs(local.x)));
+                    pos += motion;
+                }
                 const auto b = project(pos);
                 const auto d = b - a;
                 const int steps = int(std::clamp(std::ceil(std::max(std::abs(d.x),std::abs(d.y))),1.f,512.f));

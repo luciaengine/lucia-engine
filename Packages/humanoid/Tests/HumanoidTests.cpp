@@ -346,3 +346,29 @@ TEST(Humanoid, StrandRootTracksTheMovingHeadAndRejectsTruncation)
     const auto root = groom.Root(0, rest);
     EXPECT_NEAR(glm::distance(groom.Root(0, moved) - root, moved[0]), 0.f, .0001f);
 }
+
+TEST(Humanoid, FitsTranslatedGroomAndSimulatesPinnedWindResponse)
+{
+    using namespace GameEngine::Humanoid;
+    StrandGroom groom;
+    std::string bytes;
+    for (float x : {-7.f, 0.f, 7.f})
+    {
+        bytes.append("\x03\x00", 2);
+        const float y = x == 0 ? 50.f : 46.f;
+        const float points[]{x + 25, y, 0, x + 25, y - 10, 0, x + 25, y - 20, 0};
+        bytes.append(reinterpret_cast<const char*>(points), sizeof(points));
+    }
+    const std::vector<glm::vec3> head{{-7, 6, 0}, {0, 10, 0}, {7, 6, 0}};
+    ASSERT_TRUE(groom.Load(bytes, head, false, glm::vec3(0)));
+    const auto root = groom.Root(1, head);
+    EXPECT_LT(glm::distance(root, head[1]), .5f);
+    groom.Wind = 1.f;
+    for (int i = 0; i < 60; ++i)
+        groom.Advance(1.f / 60, 0.f);
+    EXPECT_EQ(groom.Root(1, head), root);
+    EXPECT_GT(groom.Motion(1, 1.f).x, .1f);
+    EXPECT_EQ(groom.Motion(1, 0.f), glm::vec3(0));
+    groom.ResetMotion();
+    EXPECT_EQ(groom.Motion(1, 1.f), glm::vec3(0));
+}

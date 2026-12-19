@@ -37,7 +37,9 @@ Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track conta
 [{"name":"Blink","fps":8,"tracks":{"CTRL_expressions.eyeBlinkL":[0,0,1,0,0],"CTRL_expressions.eyeBlinkR":[0,0,1,0,0]}}]
 ```
 
-For groom strands, supply `Alex.hair.strands` and optionally `Alex.brows.strands`. Each binary record starts with an unsigned little-endian 16-bit point count followed by that many XYZ triples of little-endian 32-bit floats. Use at least two points per strand, root first, in face space (Y up, centimeters). Align roots to the head before export. The preview binds the groom to the moving mesh and samples up to 80,000 strands per file. This is a fitted preview without hair physics. When scalp strands load successfully, they take priority over the GLB hair cards.
+For groom strands, supply `Alex.hair.strands` and optionally `Alex.brows.strands`. Each binary record starts with an unsigned little-endian 16-bit point count followed by that many XYZ triples of little-endian 32-bit floats. Use at least two points per strand, root first, in face space (Y up, centimeters). Use a full scalp groom facing the same direction as the head. Humanoid aligns the crown and temple width on import and places paired brows relative to the eyes. The preview binds the groom to the moving mesh and samples up to 80,000 strands per file. In **Hair**, choose **Use source placement** to compare a prealigned scalp or **Auto fit to head** to fit again. Switching placement restarts the motion settings. Partial hairstyles, hats and rotated or differently scaled grooms can require manual alignment.
+
+Choose **Start simulation** to preview gravity, turning and wind on pinned guides. Drag **Wind** left or right, change **Stiffness** to control bending and **Damping** to settle the motion. **Pause simulation** holds the pose. **Reset motion** restores the resting strands. The head collision approximation can allow clipping, especially at the shoulders. Fitting and physics affect the preview only and leave DNA and strand files unchanged. When scalp strands load successfully, they take priority over the GLB hair cards.
 
 ## Scene View tools
 
