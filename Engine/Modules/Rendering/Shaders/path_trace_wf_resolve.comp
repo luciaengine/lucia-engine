@@ -833,8 +833,9 @@ void main()
                 {
                     histSpecRgb /= totalSpecW;
                     histSpecCount /= totalSpecW;
-                    // Sparse support at a reflection boundary must not carry a long trail.
-                    if (gSpecRough < 0.22)
+                    // Limit sparse reflection taps here. Supported glass has its
+                    // own cap below, after receiver and camera angle validation.
+                    if (gSpecRough < 0.22 && !transmission)
                         histSpecCount = min(histSpecCount, mix(1.0, historyLimit, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }

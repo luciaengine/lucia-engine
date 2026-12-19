@@ -52295,7 +52295,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         const auto roomCamera = cam;
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 201 && executed < 185; ++iter)
+        for (int iter = 0; iter < 233 && executed < 217; ++iter)
         {
             if (executed == 104)
             {
@@ -52306,7 +52306,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             }
             // Exercise the first full-resolution frames on both sides of
             // camera motion. The ball moves less than one pixel in total.
-            if (executed >= 168 && executed < 184)
+            if (executed >= 168 && executed < 216)
             {
                 const float x = 0.00015f * static_cast<float>(executed - 167);
                 cam.view = Mathematics::MakeLookAtLH(
@@ -52417,7 +52417,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                           kEdgePixels * 12u * sizeof(float), "PTSC.EdgeGuide");
                 }
-                if (executed == 183)
+                if (executed == 215)
                 {
                     char name[kRenderViewNameCapacity];
                     // Both slots have been populated at this resolution. Compare
@@ -52464,7 +52464,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         EXPECT_GT(mixedPixels, 0u);
                         EXPECT_EQ(missingDepth, 0u);
                     }
-                    if (executed == 184)
+                    if (executed == 216)
                     {
                         std::vector<float> metadata(kHistoryPixels * 4u);
                         std::vector<float> colors(kHistoryPixels * 8u);
@@ -52479,6 +52479,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         // and the white back wall have the same tint through moving glass.
                         std::vector<uint32_t> state(kGuideRows * kRowWords);
                         ASSERT_TRUE(CopyResolvedReadback(receiverTicket, state.data(), state.size() * sizeof(uint32_t)));
+                        float longestTransmission = 0.0f;
                         uint32_t receivers = 0;
                         uint32_t firstNormal = 0;
                         uint32_t differentNormals = 0;
@@ -52493,12 +52494,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                 if (receivers == 0u)
                                     firstNormal = normal;
                                 ++receivers;
+                                const auto pixel = (137u + y) * 256u + x;
+                                longestTransmission = std::max(longestTransmission, metadata[4u * pixel + 2u]);
                                 if (normal != firstNormal)
                                     ++differentNormals;
                             }
                         }
                         ::testing::Test::RecordProperty("GlassReceivers", static_cast<int>(receivers));
                         ::testing::Test::RecordProperty("OtherReceiverNormals", static_cast<int>(differentNormals));
+                        // Supported transmission can retain 47 previous samples plus the current one.
+                        // A mirror's 32-sample cap must not truncate that history first.
+                        ::testing::Test::RecordProperty("LongestTransmission", static_cast<int>(longestTransmission));
+                        EXPECT_GT(longestTransmission, 33.0f);
+                        EXPECT_LE(longestTransmission, 48.0f);
                         EXPECT_GT(receivers, 1500u);
                         EXPECT_GT(differentNormals, 400u);
                     }
@@ -52520,9 +52528,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         settled = rb;
                     else if (executed == 169)
                         firstMove = rb;
-                    else if (executed == 184)
+                    else if (executed == 216)
                         lastMove = rb;
-                    else if (executed == 185)
+                    else if (executed == 217)
                         firstStop = rb;
                 }
             }
@@ -52533,7 +52541,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 185);
+        ASSERT_EQ(executed, 217);
         ASSERT_EQ(frame64.width, 64u);
         ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
