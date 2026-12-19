@@ -12,6 +12,8 @@
 #include "ECS/SystemScheduling.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "Types/FlatMap.h"
 #include "WindECS/Systems/SceneWindSystem.h"
@@ -33,8 +35,30 @@ class HairSystem : public ECS::ISystem
     using Key = std::pair<uint64, uint64>;
     FlatMap<Key, Instance> m_Instances;
     uint64 m_Frame = 0;
+    Engine::Renderer::RenderServices* m_Services;
+
+    // The morph uploader gives the animated mesh a private, single-submesh
+    // identity. Carry over the source slot without overriding user materials.
+    void FollowHairMaterial(const Components::MorphTargetWeights& weights)
+    {
+        if (!m_Services || !weights.runtimeMeshGpuHandleId)
+            return;
+        auto& registry = m_Services->GetMeshGPURegistry();
+        Rendering::MeshGPURegistry::TableScope scope(registry);
+        const auto* source = registry.Find(Rendering::MeshGPUHandle(weights.sourceMeshGpuHandleId));
+        const auto* runtime = registry.Find(Rendering::MeshGPUHandle(weights.runtimeMeshGpuHandleId));
+        if (!source || !runtime || !source->FollowMaterialKept ||
+            (runtime->FollowMaterial == source->FollowMaterial && runtime->VariantMaterials == source->VariantMaterials))
+            return;
+        auto slots = std::make_shared<Rendering::ModelMaterialState>();
+        slots->FollowMaterials.push_back(source->FollowMaterial);
+        slots->VariantMaterials.push_back(source->VariantMaterials);
+        registry.KeepModelMaterials(GUID::FromBytes(weights.runtimeModelGuid), std::move(slots));
+    }
 
 public:
+    explicit HairSystem(Engine::Renderer::RenderServices* services) : m_Services(services) {}
+
     void Update(ECS::World& world, float32 delta) override
     {
         using namespace Components;
@@ -52,6 +76,7 @@ public:
                 if (!model || renderer.meshId >= model->GetMeshCount() ||
                     !HairChannels::Matches(model->GetMesh(renderer.meshId).MorphTargets))
                     return;
+                FollowHairMaterial(weights);
                 auto& state = m_Instances.GetOrInsert({id, entity.Bits()});
                 const auto scale = glm::length(pose.Basis[0]);
                 if (!(scale > .00001f))
@@ -100,12 +125,13 @@ public:
         return descriptor;
     }
 
-    void AddSystemsToSchedule(ECS::SystemScheduleBuilder& builder, Plugins::EnginePluginContext&) override
+    void AddSystemsToSchedule(ECS::SystemScheduleBuilder& builder, Plugins::EnginePluginContext& context) override
     {
         // Sample the final head transform after extraction. The existing morph
         // uploader consumes the result next frame in both editor and player.
         builder.Add<HairSystem>("HumanoidHair", ECS::SystemPhase::Late, 0,
-                                {"SceneWind", "MorphTarget", "RenderExtraction", "TransformHierarchyLate"});
+                                {"SceneWind", "MorphTarget", "RenderExtraction", "TransformHierarchyLate"},
+                                context.RenderServices);
     }
 };
 
