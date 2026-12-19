@@ -16,6 +16,18 @@ layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 
 layout(set = 0, binding = 36) uniform sampler2D uPrimaryAlbedo;
 
+// Test the jittered ray so a subpixel glass silhouette always gets fresh visibility.
+bool PtMayHitTransmission(vec3 ro, vec3 rd)
+{
+    if ((uFlags.z & 128u) == 0u)
+        return false;
+    if (uWaterPlane.w > 0.5 || uTransmissionBounds.w < 0.0)
+        return true;
+    vec3 offset = uTransmissionBounds.xyz - ro;
+    vec3 closest = offset - rd * max(dot(offset, rd), 0.0);
+    return uTransmissionBounds.w > 0.0 && dot(closest, closest) <= uTransmissionBounds.w * uTransmissionBounds.w;
+}
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -120,7 +132,8 @@ void main()
             float dD = textureLod(uSceneDepth, clamp(centerUv - vec2(0.0, pxStep.y), vec2(0.0), vec2(1.0)), 0.0).r;
             float maxD = max(dC, max(max(dR, dL), max(dU, dD)));
             float minD = min(dC, min(min(dR, dL), min(dU, dD)));
-            if (maxD <= 1e-6 && ((uFlags.z & 128u) == 0u))
+            bool mayHitTransmission = PtMayHitTransmission(ro, rd);
+            if (maxD <= 1e-6 && !mayHitTransmission)
             {
                 skipPrimaryRayForSky = true;
             }
@@ -138,7 +151,7 @@ void main()
             // A stable rough dielectric can reuse lighting without first tracing
             // the same surface. Keep fresh visibility at depth edges and on the
             // rotating refresh phase. Reconstruct the raster sample at its center.
-            if (traceThisPixel && uFlags.w == 1u && hasNormalRoughness && !useCheckerboard &&
+            if (traceThisPixel && uFlags.w == 1u && hasNormalRoughness && !useCheckerboard && !mayHitTransmission &&
                 all(equal(uDims.xy, uPrevDims.zw)) && dC > 1e-6 && maxD - minD < 0.01 * dC &&
                 (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && !PtSubmerged())
             {
@@ -173,7 +186,7 @@ void main()
             if (!traceThisPixel && !skipPrimaryViaGBuffer && !skipPrimaryRayForSky && hasNormalRoughness && dC > 1e-6)
             {
                 vec4 nr = textureLod(uNormalRoughness, centerUv, 0.0);
-                if ((uFlags.z & 128u) == 0u || nr.b > 0.25)
+                if (!mayHitTransmission)
                 {
                     vec4 vHitGb = uInvProj * vec4(ndc, dC, 1.0);
                     if (abs(vHitGb.w) > 1e-6)

@@ -15,6 +15,7 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -373,6 +374,7 @@ class PathTracingService
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_ReportedGltfBindlessMissing = false;
     bool m_HasTransmissiveMaterials = false;
+    Mathematics::Vector4 m_TransmissionBounds{};
 };
 
 } // namespace GameEngine::Engine::Renderer

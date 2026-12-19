@@ -84,8 +84,9 @@ struct alignas(16) TraceParamsUBO
     Mathematics::Vector4 WaterWaveParams{};    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
     Mathematics::Vector3 Ambient{};
     uint32_t NonAmbientCount{};
+    Mathematics::Vector4 TransmissionBounds{};
 };
-static_assert(sizeof(TraceParamsUBO) == 448, "Must match PathTraceParams in path_trace_core.glsl");
+static_assert(sizeof(TraceParamsUBO) == 464, "Must match PathTraceParams in path_trace_core.glsl");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -1582,6 +1583,9 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
     {
         m_InstanceScratch.clear();
         m_InstanceScratch.reserve(instances.size() + m_ExtraInstances.size());
+        RebuildMaterialFlags(materials);
+        Mathematics::Vector3 transmissionCenter{};
+        float transmissionRadius = 0.0f;
 
         auto pushInstance = [&](uint32_t instanceIdx, const Rendering::GPUInstance& inst, uint64_t blasAddress) {
             const Mathematics::Matrix4x4 worldMatrix =
@@ -1603,6 +1607,23 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             dst.SbtOffsetAndFlags = (flags & 0xFFu) << 24;
             dst.BlasAddress = blasAddress;
             m_InstanceScratch.push_back(dst);
+
+            // The opaque depth buffer can see through glass. Bound all transmissive
+            // instances once per TLAS refresh, including those outside the current view.
+            if (transmissionRadius < 0.0f || inst.materialIndex >= m_MaterialFlags.size() ||
+                (m_MaterialFlags[inst.materialIndex] & 1u) == 0u)
+                return;
+            const auto center = Rendering::SectorLocalPointRelativeTo(
+                inst.boundingCenter, inst.sectorPacked[0], inst.sectorPacked[1], Mathematics::Vector3Int{});
+            if (inst.boundingRadius <= 0.0f || !std::isfinite(center.Length()) || dynamicGeometryActive ||
+                skinnedActive || deformActive)
+            {
+                transmissionRadius = -1.0f;
+                return;
+            }
+            if (transmissionRadius == 0.0f)
+                transmissionCenter = center;
+            transmissionRadius = std::max(transmissionRadius, (center - transmissionCenter).Length() + inst.boundingRadius);
         };
 
         for (uint32_t i = 0; i < instances.size(); ++i)
@@ -1648,8 +1669,8 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             pushInstance(extraBase + ei, inst, blasAddress);
         }
 
+        m_TransmissionBounds = Mathematics::Vector4(transmissionCenter, transmissionRadius);
         RebuildEmissiveTriangles(instances, materials);
-        RebuildMaterialFlags(materials);
 
         count = static_cast<uint32_t>(m_InstanceScratch.size());
         m_LastInstanceCount = count;
@@ -2488,6 +2509,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.Dims[3] = lightCount;
     ubo.Ambient = ambient;
     ubo.NonAmbientCount = nonAmbientCount;
+    ubo.TransmissionBounds = m_TransmissionBounds;
     ubo.TraceCfg[0] = maxBounces;
     ubo.TraceCfg[1] = spp;
     ubo.TraceCfg[2] = ++vb->FrameIndex;

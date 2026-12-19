@@ -76,6 +76,7 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec4 uWaterWaveParams;    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
     vec3 uAmbient;
     uint uNonAmbientCount;
+    vec4 uTransmissionBounds; // world center and radius, zero when empty, negative when unbounded
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
