@@ -2284,6 +2284,8 @@ TEST(ForwardAdapterNormalReadback, AGraphWithItsNormalUnwiredShadesWithTheInterp
     ASSERT_TRUE(compiled.Success) << (compiled.Errors.empty() ? "" : compiled.Errors.front().Message);
     ASSERT_EQ(compiled.Body.find("normalWS ="), std::string::npos) << compiled.Body;
 
+    const std::string specialization = ReadStagedShader("Includes/forward_shader_specialization.glsl");
+    ASSERT_FALSE(specialization.empty());
     const std::string surfaceIo = ReadStagedShader("Includes/surface_io.glsl");
     const std::string adapter = ReadStagedShader("Adapters/adapter_forward.glsl");
     ASSERT_FALSE(surfaceIo.empty());
@@ -2307,7 +2309,7 @@ TEST(ForwardAdapterNormalReadback, AGraphWithItsNormalUnwiredShadesWithTheInterp
         device->Shutdown();
         GTEST_SKIP() << "Vulkan validation layer unavailable";
     }
-    const std::string probe = "#version 450\n" + surfaceIo + compiled.Body + R"(
+    const std::string probe = "#version 450\n" + specialization + "\n" + surfaceIo + compiled.Body + R"(
 layout(location = 0) out vec4 color;
 void main()
 {
