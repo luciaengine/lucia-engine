@@ -623,7 +623,7 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
     return false;
 }
 
-void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
+void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad, vec3 direct)
 {
     for (uint probe = 0u; probe < 2u; ++probe)
     {
@@ -637,6 +637,15 @@ void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
                 atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
+                // Surface entries have no directional guide. Store their fresh
+                // demodulated direct term with the same sample count as indirect.
+                if (base == kRadCacheEntries)
+                {
+                    uvec3 d = uvec3(direct * 1024.0 + 0.5);
+                    atomicAdd(ge_ptRadCache[slot].GuideBins[0], d.x);
+                    atomicAdd(ge_ptRadCache[slot].GuideBins[1], d.y);
+                    atomicAdd(ge_ptRadCache[slot].GuideBins[2], d.z);
+                }
                 atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
             }
             ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
@@ -649,7 +658,7 @@ void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
 {
     uint slot0, tag, nFace;
     PtRadCacheLocateLevel(posWS, geomN, level, slot0, tag, nFace);
-    PtInsertLighting(0u, slot0, tag, clampedRad);
+    PtInsertLighting(0u, slot0, tag, clampedRad, vec3(0.0));
 }
 
 void PtRadCacheInsert(vec3 posWS, vec3 geomN, vec3 radLout)

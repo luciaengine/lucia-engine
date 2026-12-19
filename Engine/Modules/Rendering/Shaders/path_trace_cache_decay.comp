@@ -116,6 +116,25 @@ void main()
         ge_ptRadCache[idx].FrameCountMeta.z = min(km.z + km.x, 1024u);
     }
 
+    // Surface entries use bins 0..2 for this frame's direct sum, 3..5 for
+    // the published mean and 6 for its tag. Resolve only reads published data.
+    if (idx >= uParams.x / 2u)
+    {
+        if (km.x > 0u)
+        {
+            float alpha = float(km.x) / float(min(km.z, 256u) + km.x);
+            for (int c = 0; c < 3; ++c)
+            {
+                float sampleMean = float(ge_ptRadCache[idx].GuideBins[c]) / (1024.0 * float(km.x));
+                float old = uintBitsToFloat(ge_ptRadCache[idx].GuideBins[c + 3]);
+                ge_ptRadCache[idx].GuideBins[c + 3] = floatBitsToUint(mix(old, sampleMean, alpha));
+                ge_ptRadCache[idx].GuideBins[c] = 0u;
+            }
+            ge_ptRadCache[idx].GuideBins[6] = key;
+        }
+        return;
+    }
+
     if (km.w > 64u || vbbr > 0.45 || uParams.w != 0u)
     {
         uint num = (vbbr > 0.45 || uParams.w != 0u) ? 12u : 15u;
