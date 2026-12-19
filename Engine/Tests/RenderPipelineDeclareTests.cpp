@@ -49527,6 +49527,34 @@ TEST(RenderPipelineDeclareTests, WavefrontSkyMissKeepsCoverageWithoutBounceState
     EXPECT_NE(resolve.find("sameResStatic && traceThisPixel && spp == 1u"), std::string::npos);
 }
 
+// Merging changes the reservoir weight even when the fresh path wins.
+// Only a reused path needs to reconnect to a different surface point.
+TEST(RenderPipelineDeclareTests, MergedIndirectLightingWeightsTheOriginalWinner)
+{
+    for (const char* file : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto weight = shader.find("float finalW =");
+        ASSERT_NE(weight, std::string::npos);
+        const auto replace = shader.find("vec3 giRepl =", weight);
+        ASSERT_NE(replace, std::string::npos);
+        const auto merge = shader.substr(weight, replace - weight);
+        EXPECT_NE(merge.find("if (mSum > 1.0 && finalW > 0.0)"), std::string::npos);
+        EXPECT_NE(merge.find("bool occ = s0GiUsedReuse &&"), std::string::npos);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, SurfaceRefreshTracesTheFirstDiffuseBounce)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    const auto gate = shader.find("bool reuseDiffuse =");
+    ASSERT_NE(gate, std::string::npos);
+    const auto reuse = shader.find("PtReuseDiffuseBounce(", gate);
+    ASSERT_NE(reuse, std::string::npos);
+    EXPECT_LT(shader.find("(stateFlags & kWfStateSurfaceUpdate) == 0u", gate), reuse);
+}
+
 // The guide depth starts at the eye, while a primary ray starts on the
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)

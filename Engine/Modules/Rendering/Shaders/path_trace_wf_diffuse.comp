@@ -119,7 +119,9 @@ void main()
 
     bool terminateViaCache = false;
     bool isCacheUpdateRay = (((PtRefreshPhase(pxIdx) + uTraceCfg.z + bounce + s) & 3u) == 0u);
-    bool reuseDiffuse = useRadianceCache && PtReuseDiffuseBounce(hs, bounce, sampleTookPrimarySpec, pxIdx);
+    // Do not train a surface lighting entry with a cached first bounce.
+    bool reuseDiffuse = useRadianceCache && (stateFlags & kWfStateSurfaceUpdate) == 0u &&
+                        PtReuseDiffuseBounce(hs, bounce, sampleTookPrimarySpec, pxIdx);
     if (useRadianceCache && (bounce >= 2u || reuseDiffuse) && hs.TransWeight <= 0.01 &&
         hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)
     {
