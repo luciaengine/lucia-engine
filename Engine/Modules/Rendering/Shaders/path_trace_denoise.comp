@@ -77,13 +77,7 @@ shared vec4 tileDepth[96];
 shared vec4 tileAlbedo[192];
 shared vec4 tileColor[192];
 
-// Unit-stride first-pass taps all fit inside the reflection border.
-int FirstPassTap(int dx, int dy)
-{
-    return (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
-}
-
-float EstimateSpatialVariance(bool tiled, ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint lobe)
+float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint lobe, bool tiled)
 {
     float sumL = 0.0;
     float sumL2 = 0.0;
@@ -96,12 +90,12 @@ float EstimateSpatialVariance(bool tiled, ivec2 p, ivec2 dims, vec3 cN, vec3 cAl
             if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
-            int tap = FirstPassTap(dx, dy);
+            int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
             vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u + 0u];
             vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qgAl.xyz) < 0.35)
             {
-                float lum = Luminance((tiled ? tileColor[2 * tap + int(lobe)] : ge_dnIn[qIdx * 2u + lobe]).rgb);
+                float lum = Luminance(tiled ? tileColor[2 * tap + int(lobe)].rgb : ge_dnIn[qIdx * 2u + lobe].rgb);
                 sumL += lum;
                 sumL2 += lum * lum;
                 cnt += 1.0;
@@ -134,7 +128,6 @@ float FilteredVariance3x3(ivec2 p, ivec2 dims, uint lobe)
 }
 
 vec3 SuppressIsolatedFireflies(
-    bool tiled,
     ivec2 p,
     ivec2 dims,
     vec3 cColor,
@@ -144,7 +137,7 @@ vec3 SuppressIsolatedFireflies(
     uint lobe,
     float cRough,
     bool isSpecular,
-    float glassStartup)
+    float glassStartup, bool tiled)
 {
     float cLum = Luminance(cColor);
     bool smoothSpec = isSpecular && (cRough < 0.08);
@@ -169,15 +162,15 @@ vec3 SuppressIsolatedFireflies(
             if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
-            int tap = FirstPassTap(dx, dy);
-            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u + 0u];
+            int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+            vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
             if (qg0.w <= 0.0 || dot(cN, qg0.xyz) <= 0.85)
                 continue;
             float depthTol = smoothSpec ? max(0.10 * cDepth, 0.06) : max(0.08 * cDepth, 0.05);
             if (abs(cDepth - qg0.w) > depthTol)
                 continue;
             // The neighboring background is not a sample of the transmitted light.
-            if (glassStartup > 0.0 && ge_dnGuide[qIdx * 3u + 1u].w >= 0.0)
+            if (glassStartup > 0.0 && (tiled ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w) >= 0.0)
                 continue;
             if (!smoothSpec)
             {
@@ -185,7 +178,7 @@ vec3 SuppressIsolatedFireflies(
                 if (length(cAlbedo - qgAl.xyz) >= 0.35)
                     continue;
             }
-            vec3 qColor = (tiled ? tileColor[2 * tap + int(lobe)] : ge_dnIn[qIdx * 2u + lobe]).rgb;
+            vec3 qColor = tiled ? tileColor[2 * tap + int(lobe)].rgb : ge_dnIn[qIdx * 2u + lobe].rgb;
             float qLum = Luminance(qColor);
             if (glassStartup > 0.0)
             {
@@ -287,11 +280,10 @@ uint DenoiseBorder()
     return uFlags.x == 0u && uFlags.w != 0u ? 1u : 2u;
 }
 
-vec4 FilterLobe(int radius, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
-                vec3 cAlbedo, float cRough, bool isSpecular)
+vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
+                vec3 cAlbedo, float cRough, bool isSpecular, vec3 cColor)
 {
     uint bufIdx = pxIdx * 2u + lobe;
-    vec3 cColor = ge_dnIn[bufIdx].rgb;
     vec4 mom = ge_dnMoments[bufIdx];
     // Mixed coverage already contains both surfaces in radiance space.
     // The current normal and depth only describe one of them.
@@ -309,7 +301,7 @@ vec4 FilterLobe(int radius, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lo
         float temporalVar = max(0.0, mom.y - mom.x * mom.x);
         if (histLen < 4.0)
         {
-            float spatialVar = EstimateSpatialVariance(tiled, p, dims, cN, cAlbedo, lobe);
+            float spatialVar = EstimateSpatialVariance(p, dims, cN, cAlbedo, lobe, tiled && uDims.z == 1u);
             cVar = mix(spatialVar, temporalVar, clamp((histLen - 1.0) / 3.0, 0.0, 1.0));
         }
         else
@@ -335,7 +327,7 @@ vec4 FilterLobe(int radius, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lo
     if (uFlags.x != 0u)
     {
         float glassStartup = isSpecular && specHitMeta < 0.0 ? 1.0 - smoothstep(3.0, 9.0, histLen) : 0.0;
-        cColor = SuppressIsolatedFireflies(tiled, p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular, glassStartup);
+        cColor = SuppressIsolatedFireflies(p, dims, cColor, cN, cDepth, cAlbedo, lobe, cRough, isSpecular, glassStartup, tiled && uDims.z == 1u);
     }
 
     float cLum = Luminance(cColor);
@@ -404,7 +396,7 @@ vec4 FilterLobe(int radius, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lo
                     if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
-                    int tap = FirstPassTap(dx, dy);
+                    int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
                     vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
                     vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
                     float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
@@ -440,7 +432,22 @@ vec4 FilterLobe(int radius, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lo
                     }
                     vec3 delta = (cColor - qIn.rgb) / range;
                     float wL = exp(-dot(delta, delta) / 6.0);
-                    float w = wN * wZ * wL * exp(-falloff * float(dx * dx + dy * dy));
+                    // On the same transmitted plane, use the measured noise to weight
+                    // independent paths without crossing a depth or material boundary.
+                    float spatial = falloff;
+                    if (compactGlass && qHit < -2.0 && specHitMeta < -2.0)
+                    {
+                        uint qBits = floatBitsToUint(qHit);
+                        uint c = floatBitsToUint(specHitMeta);
+                        if ((qBits & 1023u) == (c & 1023u) && abs(int(qBits >> 10u) - int(c >> 10u)) <= 2)
+                        {
+                            // A long history can still have considerable path
+                            // variance. Keep the same depth and normal gates.
+                            float relativeError = error / (cLum + 0.1);
+                            spatial = mix(0.10, falloff, confidence * (1.0 - smoothstep(0.025, 0.12, relativeError)));
+                        }
+                    }
+                    float w = wN * wZ * wL * exp(-spatial * float(dx * dx + dy * dy));
                     sumColor += qIn.rgb * w;
                     sumV += qIn.a * w * w;
                     sumW += w;
@@ -516,6 +523,9 @@ vec4 FilterLobe(int radius, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lo
     float sumVar = cVar * wCenter * wCenter;
 
     // Keep each wavelet scale during motion with a smaller spatial footprint.
+    bool mature = uFlags.x != 0u && histLen >= 80.0 && mom.w == 0.0 &&
+                  ge_dnGuide[pxIdx * 3u + 2u].w >= 0.8;
+    int radius = (moving || mature) ? 1 : 2;
     for (int dy = -radius; dy <= radius; ++dy)
     {
         for (int dx = -radius; dx <= radius; ++dx)
@@ -658,6 +668,10 @@ void main()
     uvec2 stride = uvec2(max(1u, uDims.z));
     uvec2 block = gl_WorkGroupID.xy / stride * stride;
     bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
+    // In two-pass mode the coarse pass only handles unsettled
+    // pixels. Leave all scales enabled for the higher quality settings.
+    bool adaptiveFinal = uFlags.y != 0u && uFlags.z == 1u;
+    tiled = tiled && !adaptiveFinal;
     if (tiled)
     {
         ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + gl_WorkGroupID.xy % stride);
@@ -681,9 +695,10 @@ void main()
         return;
 
     uint pxIdx = uint(p.y * dims.x + p.x);
-    vec4 cg0 = ge_dnGuide[pxIdx * 3u];
-    vec4 cg1 = ge_dnGuide[pxIdx * 3u + 1u];
-    vec4 cg2 = ge_dnGuide[pxIdx * 3u + 2u];
+    uint center = (gl_LocalInvocationID.y + 2u) * 12u + gl_LocalInvocationID.x + 2u;
+    vec4 cg0 = tiled ? tileDepth[center] : ge_dnGuide[pxIdx * 3u];
+    vec4 cg1 = tiled ? tileAlbedo[center * 2u + 0u] : ge_dnGuide[pxIdx * 3u + 1u];
+    vec4 cg2 = tiled ? tileAlbedo[center * 2u + 1u] : ge_dnGuide[pxIdx * 3u + 2u];
     vec3 cN = cg0.xyz;
     float cDepth = cg0.w;
     vec3 cDiffAlbedo = cg1.xyz;
@@ -691,15 +706,20 @@ void main()
     vec3 cSpecAlbedo = cg2.xyz;
     float cSpecRough = cg2.w;
 
-    vec4 diffRes = ge_dnIn[pxIdx * 2u + 0u];
-    vec4 specRes = ge_dnIn[pxIdx * 2u + 1u];
+    vec4 diffRes = tiled ? tileColor[center * 2u + 0u] : ge_dnIn[pxIdx * 2u + 0u];
+    vec4 specRes = tiled ? tileColor[center * 2u + 1u] : ge_dnIn[pxIdx * 2u + 1u];
 
-    if (cDepth > 0.0)
+    bool converged = adaptiveFinal && cSpecRough >= 0.8 &&
+                     ge_dnMoments[pxIdx * 2u].z >= (uFlags.w != 0u ? 32.0 : 64.0) &&
+                     ge_dnMoments[pxIdx * 2u + 1u].z >= (uFlags.w != 0u ? 8.0 : 64.0);
+    if (cDepth > 0.0 && !converged)
     {
-        float zL = ReadDepthClamped(p - ivec2(1, 0), dims);
-        float zR = ReadDepthClamped(p + ivec2(1, 0), dims);
-        float zD = ReadDepthClamped(p - ivec2(0, 1), dims);
-        float zU = ReadDepthClamped(p + ivec2(0, 1), dims);
+        // The first wavelet scale already loaded these four unit offsets.
+        bool unitTile = tiled && uDims.z == 1u;
+        float zL = unitTile ? tileDepth[center - 1u].w : ReadDepthClamped(p - ivec2(1, 0), dims);
+        float zR = unitTile ? tileDepth[center + 1u].w : ReadDepthClamped(p + ivec2(1, 0), dims);
+        float zD = unitTile ? tileDepth[center - 12u].w : ReadDepthClamped(p - ivec2(0, 1), dims);
+        float zU = unitTile ? tileDepth[center + 12u].w : ReadDepthClamped(p + ivec2(0, 1), dims);
 
         float dZx = (zL > 0.0 && zR > 0.0) ? (0.5 * abs(zR - zL))
                   : (zL > 0.0)             ? abs(cDepth - zL)
@@ -710,18 +730,20 @@ void main()
                   : (zU > 0.0)             ? abs(zU - cDepth)
                                            : (0.02 * cDepth);
 
-        // Use constant loop bounds for each wavelet footprint.
+        // A constant motion flag keeps the moving kernel at 3x3 while
+        // stationary views can still adapt to the amount of history.
+        bool filterSpecular = uFlags.x != 0u || uFlags.y == 0u || cSpecRough >= 0.12;
         if (uFlags.w != 0u)
         {
-            diffRes = FilterLobe(1, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false);
-            if (uFlags.x != 0u || uFlags.y == 0u || cSpecRough >= 0.12)
-                specRes = FilterLobe(1, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true);
+            diffRes = FilterLobe(true, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb);
+            if (filterSpecular)
+                specRes = FilterLobe(true, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true, specRes.rgb);
         }
         else
         {
-            diffRes = FilterLobe(2, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false);
-            if (uFlags.x != 0u || uFlags.y == 0u || cSpecRough >= 0.12)
-                specRes = FilterLobe(2, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true);
+            diffRes = FilterLobe(false, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb);
+            if (filterSpecular)
+                specRes = FilterLobe(false, tiled, p, dims, pxIdx, 1u, cN, cDepth, dZx, dZy, cSpecAlbedo, cSpecRough, true, specRes.rgb);
         }
     }
 
