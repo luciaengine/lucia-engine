@@ -878,6 +878,9 @@ void HumanoidPanel::UpdateButtons()
                 button->AddClass("humanoid-quiet");
         }
     };
+    if (auto* pill = m_Stage->FindById<Label>("SceneExtensionPill"_sid).Get())
+        pill->SetText(m_View.Face ? "Drag to orbit · Scroll to zoom · Right-drag to pan" :
+                                   "Drag to orbit · Scroll to zoom · Markers sculpt");
     show("HPlay"_sid, m_Starter);
     show("HRig"_sid, !m_View.Face);
     show("HFind"_sid, !m_View.Face);
