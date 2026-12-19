@@ -1,0 +1,377 @@
+#pragma once
+
+#include "CharacterDocument.h"
+#include "StarterRig.h"
+#include "Sculpt.h"
+#include "PreviewRig.h"
+#include "Image/PixelImage.h"
+#include "Assets/ModelAsset.h"
+
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <deque>
+#include <optional>
+
+namespace GameEngine::Humanoid
+{
+class AuthoringHistory
+{
+    struct State
+    {
+        nlohmann::json Model;
+        StarterSettings Settings;
+    };
+    std::deque<State> m_Undo, m_Redo;
+    std::optional<State> m_Before;
+
+public:
+    void Begin(const CharacterDocument& doc, const StarterSettings& settings)
+    {
+        if (!m_Before)
+            m_Before.emplace(State{doc.Model, settings});
+    }
+
+    void Commit(const CharacterDocument& doc, const StarterSettings& settings)
+    {
+        if (m_Before && (m_Before->Model != doc.Model || m_Before->Settings != settings))
+        {
+            if (m_Undo.size() == 40)
+                m_Undo.pop_front();
+            m_Undo.push_back(std::move(*m_Before));
+            m_Redo.clear();
+        }
+        m_Before.reset();
+    }
+
+    bool Step(CharacterDocument& doc, StarterSettings& settings, bool redo)
+    {
+        Commit(doc, settings);
+        auto& from = redo ? m_Redo : m_Undo;
+        if (from.empty())
+            return false;
+        (redo ? m_Undo : m_Redo).push_back({std::move(doc.Model), settings});
+        doc.Model = std::move(from.back().Model);
+        settings = from.back().Settings;
+        from.pop_back();
+        return true;
+    }
+};
+
+class CharacterPreview
+{
+    using Json = nlohmann::json;
+    std::unique_ptr<ModelAsset> m_Model;
+    std::vector<size_t> m_MeshIds;
+    std::vector<float> m_Depth;
+    std::vector<size_t> m_Parts;
+    size_t m_Current = 0;
+    std::vector<glm::vec3> m_Points;
+    std::vector<uint8> m_Pixels;
+    glm::vec3 m_Center{};
+    float m_Span = 2.f;
+
+    void Triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color,
+                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light)
+    {
+        const auto normal = glm::cross(b - a, c - a);
+        if (!std::isfinite(normal.z) || std::abs(normal.z) < .001f)
+            return;
+        const int x0 = static_cast<int>(std::clamp(std::min({a.x, b.x, c.x}), 0.f, float(Width)));
+        const int x1 = static_cast<int>(std::clamp(std::max({a.x, b.x, c.x}), -1.f, float(Width - 1)));
+        const int y0 = static_cast<int>(std::clamp(std::min({a.y, b.y, c.y}), 0.f, float(Height)));
+        const int y1 = static_cast<int>(std::clamp(std::max({a.y, b.y, c.y}), -1.f, float(Height - 1)));
+        color = 255.f * glm::sqrt(glm::clamp(color, 0.f, 1.f));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+            {
+                const float v = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / normal.z;
+                const float w = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / normal.z;
+                const float u = 1.f - v - w;
+                const int k = y * Width + x;
+                const float z = u * a.z + v * b.z + w * c.z;
+                if (std::min({u, v, w}) < 0 || z <= m_Depth[k])
+                    continue;
+                m_Depth[k] = z;
+                m_Parts[k] = m_Current;
+                m_Points[k] = u * p + v * q + w * r;
+                const bool edge = Wire && std::min({u, v, w}) < .085f;
+                float brightness = u * light.x + v * light.y + w * light.z;
+                if (Illustrated)
+                    brightness = brightness < .75f ? .62f : brightness < .92f ? .87f : 1.f;
+                for (int channel = 0; channel < 3; ++channel)
+                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(color[channel] * brightness);
+                m_Pixels[k * 4 + 3] = 255;
+            }
+    }
+
+public:
+    int Width = 600, Height = 320;
+
+    bool Resize(float width, float height)
+    {
+        if (width < 1 || height < 1)
+            return false;
+        const float factor = std::min(1.f, 1600.f / std::max(width, height));
+        const int w = std::max(1, int(std::round(width * factor)));
+        const int h = std::max(1, int(std::round(height * factor)));
+        if (w == Width && h == Height)
+            return false;
+        Pan *= float(h) / Height;
+        Width = w;
+        Height = h;
+        m_Depth.clear();
+        return true;
+    }
+
+    bool Wire = false, Illustrated = false, Markers = false;
+    float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
+    bool Starter = true;
+    bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
+    bool Reference = false, Split = false;
+    float Pitch = 0, Exposure = 1;
+    glm::vec2 Pan{};
+    Image::Image8 Photo;
+    std::string Frame;
+    std::vector<std::pair<glm::vec2, std::string>> Landmarks;
+
+    const std::vector<uint8>& Pixels() const { return m_Pixels; }
+
+    glm::quat Rotation() const
+    {
+        return glm::angleAxis(glm::radians(Pitch), glm::vec3(1, 0, 0)) *
+            glm::angleAxis(glm::radians(Yaw), glm::vec3(0, 1, 0));
+    }
+
+    bool Load(const CharacterDocument& doc)
+    {
+        auto model = std::make_unique<ModelAsset>(GUID::Generate(), "Preview.glb");
+        const auto data = doc.Encode();
+        if (!model->LoadFromData({reinterpret_cast<const uint8*>(data.data()), data.size()}))
+            return false;
+        m_Model = std::move(model);
+        m_MeshIds.clear();
+        for (size_t i = 0; i < doc.Model["meshes"].size(); ++i)
+            for (size_t j = 0; j < doc.Model["meshes"][i]["primitives"].size(); ++j)
+                m_MeshIds.push_back(i);
+        glm::vec3 low(1e20f), high(-1e20f);
+        for (const auto& mesh : m_Model->GetMeshes())
+            for (const auto& vertex : mesh.Vertices)
+            {
+                low = glm::min(low, glm::make_vec3(vertex.Position));
+                high = glm::max(high, glm::make_vec3(vertex.Position));
+            }
+        m_Center = (low + high) * .5f;
+        m_Span = std::max({high.y - low.y, .54f * (high.x - low.x), .001f}) * 1.12f;
+        return true;
+    }
+
+    std::optional<glm::vec3> Pick(int x, int y) const
+    {
+        if (x < 0 || x >= Width || y < 0 || y >= Height || m_Depth.empty() || m_Depth[y * Width + x] <= -1e20f)
+            return {};
+        return m_Points[y * Width + x];
+    }
+
+    std::optional<size_t> Part(int x, int y) const
+    {
+        if (!Pick(x, y))
+            return {};
+        return m_Parts[y * Width + x];
+    }
+
+    const std::vector<uint8>& Render(const CharacterDocument& doc, const StarterSettings& settings, std::string_view page)
+    {
+        m_Pixels.assign(Width * Height * 4, 0);
+        for (int y = 0; y < Height; ++y)
+            for (int x = 0; x < Width; ++x)
+            {
+                const int k = (y * Width + x) * 4;
+                const float u = (x - Width * .5f) / Width, v = (y - Height * .5f) / Height;
+                const auto tone = static_cast<uint8>(55 - 66 * (u * u + v * v));
+                m_Pixels[k] = tone;
+                m_Pixels[k + 1] = tone + 6;
+                m_Pixels[k + 2] = tone + 16;
+                m_Pixels[k + 3] = 255;
+            }
+        m_Points.resize(Width * Height);
+        m_Depth.assign(Width * Height, -1e20f);
+        m_Parts.resize(Width * Height);
+        if (!m_Model)
+            return m_Pixels;
+        if (!Frame.empty())
+            page = Frame;
+        glm::vec3 center = m_Center;
+        float span = m_Span;
+        if (!Starter && (page == "Face" || page == "Eyes" || page == "Hair") && span > .7f)
+        {
+            center.y += span * .38f;
+            span *= .29f;
+        }
+        if (Starter)
+        {
+            if (page == "Face" || page == "Hair" || page == "Eyes")
+            {
+                center = {0, 1.56f, 0};
+                span = page == "Eyes" ? .22f : .54f;
+            }
+            if (page == "Hands" || page == "Feet")
+            {
+                center = page == "Hands" ? glm::vec3(-.79f, 1.27f, 0) : glm::vec3(0, .14f, 0);
+                span = page == "Hands" ? .21f : .34f;
+            }
+        }
+        Scale = Zoom * std::min(Height, Width) / span;
+        const auto turn = Rotation();
+        const auto project = [&](glm::vec3 pos) {
+            glm::vec3 p = turn * (pos - center);
+            if (Starter && (page == "Hands" || page == "Feet"))
+                p = {p.x, p.z, p.y};
+            const float scale = Scale / (Perspective ? std::max(.25f, 1.f - p.z / (span * 4)) : 1.f);
+            return p * glm::vec3(scale, -scale, Scale) + glm::vec3(Width / 2 + Pan.x, Height / 2 + Pan.y, 0);
+        };
+        std::vector<std::pair<glm::vec2, glm::vec2>> bones;
+        Landmarks.clear();
+        const auto strokes = Strokes(doc);
+        const auto& model = doc.Model;
+        PreviewRig rig;
+        rig.Evaluate(doc, Starter ? &settings : nullptr, Phase);
+        if (Rig)
+            for (const auto& [a, b] : rig.Bones)
+                bones.emplace_back(project(a), project(b));
+        for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
+        {
+            const auto& mesh = m_Model->GetMeshes()[i];
+            m_Current = m_MeshIds[i];
+            const auto& def = model["meshes"][m_Current];
+            const auto name = def.value("name", std::string{});
+            if (!Hair && (name == "Crown" || name == "Fringe" || name.find("hair") != std::string::npos ||
+                          name.find("Hair") != std::string::npos))
+                continue;
+            if (!Clothing && (name == "Skirt" || name == "Scarf" || name == "Belt" ||
+                name.find("sleeve") != std::string::npos || name.find("boot") != std::string::npos ||
+                name.find("Shirt") != std::string::npos || name.find("Clothing") != std::string::npos))
+                continue;
+            const auto weights = def.value("weights", std::vector<float>{});
+            Vector<Vertex> vertices;
+            ApplyMorphTargets(mesh, weights.data(), weights.size(), vertices);
+            glm::vec3 tint(.62f);
+            if (model.contains("materials") && mesh.MaterialIndex < model["materials"].size())
+            {
+                const auto& mat = model["materials"][mesh.MaterialIndex];
+                if (mat.contains("pbrMetallicRoughness"))
+                {
+                    const auto& pbr = mat["pbrMetallicRoughness"];
+                    if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].size() == 4)
+                        tint = glm::make_vec3(pbr["baseColorFactor"].get<std::vector<float>>().data());
+                    tint *= 1.08f - .16f * pbr.value("roughnessFactor", 1.f);
+                }
+            }
+            if (Clay || Rig || (!Clothing && Starter && (name == "Jacket" || name == "Pants" || name == "Waist")))
+                tint = glm::vec3(.62f);
+            tint *= Rig ? .3f : Exposure;
+            std::vector<glm::vec3> points, projected;
+            std::vector<float> lighting;
+            points.reserve(vertices.size());
+            projected.reserve(vertices.size());
+            lighting.reserve(vertices.size());
+            for (size_t v = 0; v < vertices.size(); ++v)
+            {
+                auto p = glm::make_vec3(vertices[v].Position);
+                points.push_back(p);
+                auto normal = glm::make_vec3(vertices[v].Normal);
+                for (const auto& stroke : strokes)
+                    p += stroke.Move(points.back());
+                if (mesh.IsSkinned() && m_MeshIds[i] < rig.MeshSkins.size() &&
+                    rig.MeshSkins[m_MeshIds[i]] < rig.Palettes.size())
+                {
+                    const auto& palette = rig.Palettes[rig.MeshSkins[m_MeshIds[i]]];
+                    glm::vec4 posed(0);
+                    glm::vec3 posedNormal(0);
+                    auto add = [&](const auto& joints, const auto& factors) {
+                        for (size_t j = v * 4; j < v * 4 + 4; ++j)
+                            if (factors[j] > 0 && joints[j] < palette.size())
+                            {
+                                posed += factors[j] * (palette[joints[j]] * glm::vec4(p, 1));
+                                posedNormal += factors[j] * (glm::mat3(palette[joints[j]]) * normal);
+                            }
+                    };
+                    add(mesh.Joints0, mesh.Weights0);
+                    if (mesh.HasSkinning1())
+                        add(mesh.Joints1, mesh.Weights1);
+                    if (posed.w > .00001f)
+                    {
+                        p = glm::vec3(posed) / posed.w;
+                        normal = posedNormal;
+                    }
+                }
+                normal = turn * normal;
+                if (Starter && (page == "Hands" || page == "Feet"))
+                    normal = {normal.x, normal.z, normal.y};
+                const float diffuse = glm::dot(normal, glm::vec3(-.34f, .55f, .76f));
+                lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
+                projected.push_back(project(p));
+            }
+            if (Markers && !projected.empty())
+            {
+                const auto tip = std::max_element(projected.begin(), projected.end(),
+                    [](const auto& a, const auto& b) { return a.z < b.z; });
+                Landmarks.emplace_back(*tip, name == "Nose" ? "Nose tip" : name);
+            }
+            for (size_t j = 2; j < mesh.Indices.size(); j += 3)
+            {
+                const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
+                if (std::max({a, b, c}) < points.size())
+                    Triangle(projected[a], projected[b], projected[c], tint, points[a], points[b], points[c],
+                             {lighting[a], lighting[b], lighting[c]});
+            }
+        }
+        if (Reference && Photo.Valid)
+        {
+            const float scale = std::min(float(Width) / Photo.Width, float(Height) / Photo.Height);
+            for (int y = 0; y < Height; ++y)
+                for (int x = 0; x < (Split ? Width / 2 : Width); ++x)
+                {
+                    const int u = static_cast<int>((x - Width / 2) / scale + Photo.Width * .5f);
+                    const int v = static_cast<int>((y - Height / 2) / scale + Photo.Height * .5f);
+                    if (u < 0 || v < 0 || u >= int(Photo.Width) || v >= int(Photo.Height))
+                        continue;
+                    const size_t k = (y * Width + x) * 4;
+                    for (int c = 0; c < 4; ++c)
+                    {
+                        const auto pixel = Photo.Pixels[(v * Photo.Width + u) * 4 + c];
+                        m_Pixels[k + c] = Split ? pixel : (m_Pixels[k + c] + pixel) / 2;
+                    }
+                }
+        }
+        auto dot = [&](glm::vec2 pos, int radius) {
+            if (!(pos.x >= 0 && pos.y >= 0 && pos.x < Width && pos.y < Height))
+                return;
+            for (int dy = -radius; dy <= radius; ++dy)
+                for (int dx = -radius; dx <= radius; ++dx)
+                {
+                    const int x = int(pos.x) + dx, y = int(pos.y) + dy;
+                    const int d = dx * dx + dy * dy;
+                    if (x < 0 || y < 0 || x >= Width || y >= Height || d > radius * radius)
+                        continue;
+                    const int k = (y * Width + x) * 4;
+                    const bool border = d > (radius - 1) * (radius - 1);
+                    m_Pixels[k] = border ? 255 : 36;
+                    m_Pixels[k + 1] = border ? 255 : 130;
+                    m_Pixels[k + 2] = 255;
+                    m_Pixels[k + 3] = 255;
+                }
+        };
+        for (auto [start, end] : bones)
+        {
+            const float length = std::clamp(glm::distance(start, end), 1.f, 2048.f);
+            for (int i = 0; i < length; ++i)
+                dot(glm::mix(start, end, i / length), 1);
+            dot(end, 4);
+        }
+        for (const auto& landmark : Landmarks)
+            dot(landmark.first, 4);
+        return m_Pixels;
+    }
+};
+}

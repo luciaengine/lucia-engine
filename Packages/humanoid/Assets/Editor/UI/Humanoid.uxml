@@ -1,12 +1,54 @@
 <UIElement class="humanoid-root">
   <UIElement class="humanoid-actions">
-    <Button id="NewCharacter" class="secondary" text="New starter" />
-    <Button id="OpenCharacter" class="secondary" text="Open GLB…" />
-    <Button id="CreateCharacter" text="Add to Assets" />
-    <Button id="SaveCharacter" text="Save as…" />
+    <Button id="NewCharacter" class="secondary humanoid-scene-tool humanoid-tool-newcharacter" text="New starter" tooltip="Start a new character" />
+    <Button id="OpenCharacter" class="secondary humanoid-scene-tool humanoid-tool-opencharacter" text="Open GLB…" tooltip="Open an embedded GLB" />
+    <Button id="CreateCharacter" text="Add to Assets" class="humanoid-scene-tool humanoid-tool-createcharacter" tooltip="Create a new GLB in Assets" />
+    <Button id="SaveCharacter" text="Save as…" class="humanoid-scene-tool humanoid-tool-savecharacter" tooltip="Save to a chosen GLB file" />
+  </UIElement>
+  <UIElement class="humanoid-bar">
+    <Button class="small secondary humanoid-scene-tool humanoid-tool-preview" id="HPreview" tooltip="Toggle character preview" text="Preview" />
+    <Button class="small secondary humanoid-scene-tool humanoid-tool-undo" id="HUndo" tooltip="Undo character edit" text="Undo" />
+    <Button class="small secondary humanoid-scene-tool humanoid-tool-redo" id="HRedo" tooltip="Redo character edit" text="Redo" />
+    <Button class="small secondary humanoid-scene-tool humanoid-tool-turn" id="HTurn" tooltip="Rotate the character continuously" text="Turntable" />
+    <Button class="small secondary humanoid-scene-tool humanoid-tool-settings" id="HSettings" tooltip="View settings" text="View settings" />
   </UIElement>
   <Label id="CharacterName" class="humanoid-heading" text="Starter" />
   <Label id="CharacterStatus" class="humanoid-info" text="Save to Assets, then drag the model into a scene." />
+  <UIElement class="humanoid-detached">
+    <UIElement id="HumanoidStage" class="humanoid-stage">
+      <UIElement class="humanoid-bar">
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-frame" id="HFrame" tooltip="Cycle Auto, Head, Hands, Feet and Body" text="Auto" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-front humanoid-icon-only" id="HFront" tooltip="Front" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-side humanoid-icon-only" id="HSide" tooltip="Side" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-back humanoid-icon-only" id="HBack" tooltip="Back" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-top humanoid-icon-only" id="HTop" tooltip="Top" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-projection" id="HProjection" tooltip="Toggle perspective and orthographic view" text="Persp" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-hair" id="HHair" tooltip="Hair" text="Hair" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-clothes" id="HClothes" tooltip="Clothing" text="Clothing" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-markers" id="HMarkers" tooltip="Show surface landmarks and sculpt by dragging" text="Markers" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-mirror humanoid-icon-only" id="HMirror" tooltip="Mirror strokes across the center plane" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-capture humanoid-icon-only" id="HCapture" tooltip="Save a PNG to Assets" />
+        <Button class="small secondary humanoid-scene-tool humanoid-tool-expand humanoid-icon-only" id="HExpand" tooltip="Toggle compact view" />
+      </UIElement>
+      <UIElement id="HImage" class="humanoid-image" />
+      <Label id="HTip" class="humanoid-tip" text="Drag to orbit. Scroll to zoom. Enable Markers to sculpt." />
+    </UIElement>
+    <UIElement id="HumanoidBottom" class="humanoid-bar">
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-minus humanoid-icon-only" id="HMinus" tooltip="Zoom out" />
+      <Button class="small secondary" id="HZoom" text="100%" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-plus humanoid-icon-only" id="HPlus" tooltip="Zoom in" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-find" id="HFind" tooltip="Pick a character part to open its controls" text="Find controls" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-studio" id="HStudio" tooltip="Studio" text="Studio" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-clay" id="HClay" tooltip="Clay" text="Clay" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-wire" id="HWire" tooltip="Wire" text="Wire" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-rig" id="HRig" tooltip="Rig" text="Rig" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-refs" id="HRefs" tooltip="Open or hide a PNG reference" text="References" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-split humanoid-icon-only" id="HSplit" tooltip="Compare with the loaded reference" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-orbit humanoid-icon-only" id="HOrbit" tooltip="Reset the view and orbit with the mouse" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-play" id="HPlay" tooltip="Play" text="Play" />
+      <Button class="small secondary humanoid-scene-tool humanoid-tool-hide" id="HHide" tooltip="Switch between the scene and the character" text="Scene" />
+    </UIElement>
+  </UIElement>
   <UIElement class="humanoid-workspace">
     <UIElement class="humanoid-sidebar">
       <ScrollView>

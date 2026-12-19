@@ -1,10 +1,15 @@
 #pragma once
 
+#include <glm/gtc/quaternion.hpp>
+#include <string_view>
+
 namespace GameEngine::Humanoid
 {
 class CharacterDocument;
 
 /// Geometry and looping clip settings for the starter.
+enum class Motion { Idle, Nod, Wave, Walk };
+
 struct StarterSettings
 {
     float Duration = 3.f;
@@ -12,7 +17,12 @@ struct StarterSettings
     float Sway = 4.f;
     float Damping = .5f;
     bool Skirt = false;
+    Motion Action = Motion::Idle;
+    bool operator==(const StarterSettings&) const = default;
 };
+
+/// Shared by the preview, the pose sampler and the GLB animation writer.
+glm::quat SampleMotion(Motion action, std::string_view joint, float phase);
 
 /// Create a skinned character with independently editable parts.
 CharacterDocument MakeStarterRig(const StarterSettings& motion = {});

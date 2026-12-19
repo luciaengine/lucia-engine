@@ -2,11 +2,19 @@
 #include "StarterRig.h"
 
 #include "Assets/AssetManager.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
+#include "Image/Decode.h"
+#include "Image/Encode.h"
+#include "Input/InputSystem.h"
+#include "UI/Layout/ElementOverrideHelpers.h"
+#include "UI/UIManager.h"
 #include "Components/Rendering/MorphTargetWeights.h"
 #include "Core/Engine.h"
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "Mathematics/Quaternion.h"
 #include "Platform/Shell.h"
 #include "Types/PathUtils.h"
@@ -31,19 +39,20 @@ constexpr const char* kPages[] = {"Presets", "Body", "Face", "Eyes", "Hair", "Ha
 std::string_view PageFor(std::string_view subject)
 {
     const auto key = ToLowerAscii(subject);
-    if (key.find("eye") != std::string::npos || key.find("blink") != std::string::npos)
+    if (key.find("iris") != std::string::npos || key.find("pupil") != std::string::npos ||
+        key.find("glint") != std::string::npos || key.find("eye") != std::string::npos || key.find("blink") != std::string::npos)
         return "Eyes";
     if (key.find("hair") != std::string::npos || key == "crown" || key == "fringe")
         return "Hair";
     if (key.find("finger") != std::string::npos || key.find("hand") != std::string::npos ||
         key.find("thumb") != std::string::npos)
         return "Hands";
-    if (key.find("foot") != std::string::npos || key.find("boot") != std::string::npos)
+    if (key.find("toe") != std::string::npos || key.find("foot") != std::string::npos || key.find("boot") != std::string::npos)
         return "Feet";
     if (key.find("sleeve") != std::string::npos || key == "scarf" || key == "denim" ||
         key.find("shirt") != std::string::npos || key.find("skirt") != std::string::npos)
         return "Clothing";
-    if (key.find("face") != std::string::npos || key.find("head") != std::string::npos ||
+    if (key == "lips" || key.find("brow") != std::string::npos || key.find("face") != std::string::npos || key.find("head") != std::string::npos ||
         key.find("mouth") != std::string::npos || key.find("nose") != std::string::npos ||
         key.find("jaw") != std::string::npos || key.find("smile") != std::string::npos)
         return "Face";
@@ -81,14 +90,24 @@ void Caption(UIElement& fields, const std::string& text)
     fields.AddChild(std::move(label));
 }
 
-void Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
-             float low = 0.f, float high = 1.f, std::string_view icon = {})
+}
+
+void HumanoidPanel::Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
+             float low, float high, std::string_view icon)
 {
+    auto apply = [this, change](float value) {
+        m_History.Begin(m_Document, m_Settings);
+        change(value);
+        m_Dirty = true;
+    };
+    auto commit = [this, apply](float value) {
+        apply(value);
+        m_History.Commit(m_Document, m_Settings);
+    };
     auto row = InspectorDrag::AddFloatSliderRow(&fields, name, current, std::min(low, current),
-                                               std::max(high, current), change, change, name.c_str());
+                                               std::max(high, current), apply, commit, name.c_str());
     AddPropertyIcon(*row.Label, icon.empty() ? std::string_view(name).substr(0, name.find(" / ")) : icon);
     InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, current);
-}
 }
 
 void AddPropertyIcon(Label& label, std::string_view subject)
@@ -110,10 +129,15 @@ HumanoidPanel::HumanoidPanel()
 
 void HumanoidPanel::OnLayoutBound()
 {
+    BindTools();
     for (const auto* page : kPages)
     {
         if (auto* button = FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get())
             button->SetOnClick([this, page](UIEvent&) {
+                m_ViewSettings = false;
+                m_View.Frame.clear();
+                m_View.Pan = {};
+                m_View.Zoom = 1;
                 m_Page = page;
                 Refresh();
             });
@@ -125,6 +149,7 @@ void HumanoidPanel::OnLayoutBound()
             m_Document = MakeStarterRig();
             m_Page = "Presets";
             m_Name = "Starter";
+            ResetPreview();
             Refresh();
         });
     if (auto* button = FindById<Button>("OpenCharacter"_sid).Get())
@@ -160,6 +185,7 @@ void HumanoidPanel::Open()
     m_Starter = ReadStarterSettings(m_Document, m_Settings);
     m_Page = "Body";
     m_Name = PathToUtf8(path.stem());
+    ResetPreview();
     Refresh();
 }
 
@@ -187,7 +213,14 @@ void HumanoidPanel::Save(bool create)
     }
     if (LowerCaseExtension(path) != ".glb" || RelativePathUnderRoot(path, root).empty())
         return Status("Choose a .glb file inside the project's Assets folder.");
-    const auto bytes = m_Starter ? BakeStarter(m_Document, m_Settings).Encode() : m_Document.Encode();
+    auto output = m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+    if (!m_Starter && !Strokes(output).empty())
+    {
+        if (!ApplySculpt(output))
+            return Status("Sculpt needs uncompressed float positions. Export a plain GLB first.");
+        output.Model["asset"]["extras"].erase("luciaSculpt");
+    }
+    const auto bytes = output.Encode();
     if (bytes.empty() || !FileSystem::ReplaceFileContents(path, bytes))
         return Status("Could not save the character. Check disk space and folder permissions.");
     m_Name = PathToUtf8(path.stem());
@@ -200,6 +233,8 @@ void HumanoidPanel::Save(bool create)
 
 void HumanoidPanel::Refresh()
 {
+    m_Dirty = true;
+    UpdateButtons();
     if (auto* label = FindById<Label>("CharacterName"_sid).Get())
         label->SetText(m_Name);
     auto* fields = FindById<UIElement>("CharacterFields"_sid).Get();
@@ -219,7 +254,16 @@ void HumanoidPanel::Refresh()
     if (auto* scroll = FindById<ScrollView>("HumanoidScroll"_sid).Get())
         scroll->SetScrollY(0);
     Status("Save to Assets, then drag the model into a scene.");
-    if (m_Page == "Presets")
+    if (m_ViewSettings)
+    {
+        auto& view = Section(*fields, "View settings");
+        Control(view, "Exposure", m_View.Exposure, [this](float v) { m_View.Exposure = v; }, .2f, 2.f);
+        Control(view, "Brush radius", m_Brush, [this](float v) { m_Brush = v; }, .005f, .25f);
+        Control(view, "Yaw", m_View.Yaw, [this](float v) { m_View.Yaw = v; }, -180, 180);
+        Control(view, "Pitch", m_View.Pitch, [this](float v) { m_View.Pitch = v; }, -90, 90);
+        Caption(view, "Drag to orbit. Right-drag to pan. Scroll to zoom. Enable Markers and drag the surface to sculpt. Hold Shift to change depth.");
+    }
+    else if (m_Page == "Presets")
         AddPresets(*fields);
     else if (m_Page == "Pose")
         AddPose(*fields);
@@ -229,6 +273,9 @@ void HumanoidPanel::Refresh()
         AddDynamics(*fields);
     else
     {
+        if (m_Page == "Style")
+            InspectorUI::AddActionButton(fields, "humanoid-template", m_View.Illustrated ? "Smooth shading" : "Illustrated shading",
+                [this] { m_View.Illustrated = !m_View.Illustrated; Refresh(); });
         if (m_Page != "Style")
             AddMorphs(Section(*fields, m_Page));
         AddMaterials(*fields);
@@ -239,12 +286,12 @@ void HumanoidPanel::AddPresets(UIElement& fields)
 {
     auto& templates = Section(fields, "Presets");
     Caption(templates, "Start a new character. Save any edits first.");
-    for (const std::string name : {"Starter", "Alpine", "Sunset"})
+    for (const std::string name : {"Starter", "Alpine", "Sunset", "Anime"})
     {
         InspectorUI::AddActionButton(&templates, "humanoid-template", name, [this, name] {
             m_Starter = true;
             m_Settings = {};
-            m_Settings.Skirt = name == "Sunset";
+            m_Settings.Skirt = name == "Sunset" || name == "Anime";
             m_Document = MakeStarterRig(m_Settings);
             m_Name = name;
             const bool alpine = name == "Alpine";
@@ -256,6 +303,10 @@ void HumanoidPanel::AddPresets(UIElement& fields)
                         mesh["weights"][0] = alpine ? .25f : .95f;
                     if (mesh["name"] == "Jacket" || mesh["name"] == "Face")
                         mesh["weights"][0] = alpine ? .75f : .25f;
+                    if (name == "Anime" && (mesh["name"] == "Right iris" || mesh["name"] == "Left iris"))
+                        mesh["weights"][0] = 1.f;
+                    if (name == "Anime" && mesh["name"] == "Mouth")
+                        mesh["weights"][1] = .65f;
                 }
                 for (auto& material : m_Document.Model["materials"])
                     if (material["name"] == "Jacket")
@@ -263,6 +314,8 @@ void HumanoidPanel::AddPresets(UIElement& fields)
                             alpine ? Json::array({.08, .17, .56, 1}) : Json::array({.75, .12, .08, 1});
             }
             m_Page = "Body";
+            ResetPreview();
+            m_View.Illustrated = name == "Anime";
             Refresh();
         });
     }
@@ -273,9 +326,72 @@ void HumanoidPanel::AddPose(UIElement& fields)
     auto& model = m_Document.Model;
     if (!model.contains("skins") || model["skins"].empty() || !model.contains("nodes"))
         return Caption(fields, "Open a skinned model to pose joints.");
-    const auto& skin = model["skins"].front();
+    if (m_Starter)
+    {
+        auto& presets = Section(fields, "Pose");
+        for (const std::string pose : {"Rest", "Relaxed", "Reach", "Hands up", "Mirror pose"})
+            InspectorUI::AddActionButton(&presets, "humanoid-template", pose, [this, pose] {
+                m_History.Begin(m_Document, m_Settings);
+                auto& nodes = m_Document.Model["nodes"];
+                const auto before = nodes;
+                for (const auto& id : m_Document.Model["skins"][0]["joints"])
+                {
+                    auto& node = nodes[id.get<size_t>()];
+                    const std::string name = Name(node, "");
+                    node.erase("rotation");
+                    if (pose == "Mirror pose")
+                    {
+                        const auto opposite = name.starts_with("Left") ? "Right" + name.substr(4) :
+                            name.starts_with("Right") ? "Left" + name.substr(5) : name;
+                        for (const auto& source : before)
+                            if (Name(source, "") == opposite && source.contains("rotation"))
+                            {
+                                const auto& q = source["rotation"];
+                                node["rotation"] = {q[0], -q[1].get<float>(), -q[2].get<float>(), q[3]};
+                                break;
+                            }
+                    }
+                    else if (name.ends_with("UpperArm"))
+                    {
+                        const float side = name.starts_with("Right") ? 1.f : -1.f;
+                        const float angle = pose == "Relaxed" ? 74.f : pose == "Hands up" ? -64.f : 0.f;
+                        const auto q = glm::angleAxis(glm::radians(side * (pose == "Reach" ? 85.f : angle)),
+                            pose == "Reach" ? glm::vec3(0, 1, 0) : glm::vec3(0, 0, 1));
+                        node["rotation"] = {q.x, q.y, q.z, q.w};
+                    }
+                }
+                m_Play = false;
+                m_History.Commit(m_Document, m_Settings);
+                Refresh();
+            });
+    }
+    const auto& skins = model["skins"];
+    if (skins.size() > 1)
+        for (size_t i = 0; i < skins.size(); ++i)
+        {
+            const std::string title = Name(skins[i], "Skin " + std::to_string(i + 1));
+            InspectorUI::AddActionButton(&fields, "humanoid-template", title, [this, i] {
+                m_Skin = i;
+                m_JointPage = 0;
+                Refresh();
+            });
+        }
+    const auto& skin = skins[m_Skin];
     if (!skin.contains("joints"))
         return;
+    auto* filter = InspectorUI::AddTextRow(&fields, "Find joint", m_JointFilter);
+    filter->SetOnValueChanged([this](const std::string& value) {
+        if (m_JointFilter != value)
+        {
+            m_JointFilter = value;
+            m_JointPage = 0;
+            PostAction([this] { Refresh(); });
+        }
+    });
+    constexpr size_t kPageSize = 24;
+    size_t matched = 0;
+    if (m_JointPage)
+        InspectorUI::AddActionButton(&fields, "humanoid-template", "Previous joints", [this] { --m_JointPage; Refresh(); });
     for (const auto& joint : skin["joints"])
     {
         if (!joint.is_number_unsigned() && !joint.is_number_integer())
@@ -286,6 +402,16 @@ void HumanoidPanel::AddPose(UIElement& fields)
         auto& node = model["nodes"][index];
         if (!node.is_object() || node.contains("matrix"))
             continue;
+        const auto title = Name(node, "Joint " + std::to_string(index));
+        if (ToLowerAscii(title).find(ToLowerAscii(m_JointFilter)) == std::string::npos)
+            continue;
+        if (matched++ < m_JointPage * kPageSize)
+            continue;
+        if (matched > (m_JointPage + 1) * kPageSize)
+        {
+            InspectorUI::AddActionButton(&fields, "humanoid-template", "Next joints", [this] { ++m_JointPage; Refresh(); });
+            break;
+        }
         const auto rotation = node.value("rotation", Json::array({0, 0, 0, 1}));
         if (!rotation.is_array() || rotation.size() != 4 ||
             !std::ranges::all_of(rotation, [](const Json& value) { return value.is_number(); }))
@@ -293,7 +419,7 @@ void HumanoidPanel::AddPose(UIElement& fields)
         const Mathematics::Quaternion q(rotation[3].get<float>(), rotation[0].get<float>(),
                                         rotation[1].get<float>(), rotation[2].get<float>());
         auto angles = std::make_shared<Mathematics::Vector3>(glm::degrees(glm::eulerAngles(q.GetGLM())));
-        auto& section = Section(fields, Name(node, "Joint " + std::to_string(index)));
+        auto& section = Section(fields, title);
         constexpr const char* kAxes[] = {"Pitch", "Yaw", "Roll"};
         for (int axis = 0; axis < 3; ++axis)
         {
@@ -333,11 +459,53 @@ void HumanoidPanel::AddAnimation(UIElement& fields)
                                              Name(animations[i], "Unnamed clip"));
         field->SetOnValueChanged([this, i](const std::string& name) {
             if (!name.empty())
+            {
+                m_History.Begin(m_Document, m_Settings);
                 m_Document.Model["animations"][i]["name"] = name;
+                m_History.Commit(m_Document, m_Settings);
+            }
         });
     }
     if (m_Starter)
+    {
         Control(clips, "Duration", m_Settings.Duration, [this](float v) { m_Settings.Duration = v; }, .5f, 10.f);
+        Control(clips, "Time", m_View.Phase * m_Settings.Duration / 6.283185f, [this](float v) {
+            m_Play = false;
+            m_View.Phase = v * 6.283185f / m_Settings.Duration;
+            UpdateButtons();
+        }, 0.f, m_Settings.Duration);
+        auto& library = Section(fields, "Library");
+        for (const auto& [title, action] : std::initializer_list<std::pair<std::string, Motion>>{
+                 {"Idle", Motion::Idle}, {"Nod", Motion::Nod}, {"Wave", Motion::Wave}, {"Walk", Motion::Walk}})
+            InspectorUI::AddActionButton(&library, "humanoid-template", title, [this, title, action] {
+                m_History.Begin(m_Document, m_Settings);
+                m_Settings.Action = action;
+                m_Document.Model["animations"][0]["name"] = title;
+                m_View.Phase = 0;
+                m_Play = m_Show = true;
+                m_History.Commit(m_Document, m_Settings);
+                Refresh();
+            });
+        InspectorUI::AddActionButton(&library, "humanoid-template", "Keep this frame", [this] {
+            m_History.Begin(m_Document, m_Settings);
+            m_Play = false;
+            for (auto& node : m_Document.Model["nodes"])
+            {
+                const auto motion = SampleMotion(m_Settings.Action, Name(node, ""), m_View.Phase);
+                if (motion == glm::quat(1, 0, 0, 0))
+                    continue;
+                const auto r = node.value("rotation", Json::array({0, 0, 0, 1}));
+                const auto q = glm::quat(r[3].get<float>(), r[0].get<float>(), r[1].get<float>(), r[2].get<float>()) * motion;
+                node["rotation"] = {q.x, q.y, q.z, q.w};
+            }
+            m_Settings.Action = Motion::Idle;
+            m_Document.Model["animations"][0]["name"] = "Idle";
+            m_View.Phase = 0;
+            m_History.Commit(m_Document, m_Settings);
+            m_Page = "Pose";
+            Refresh();
+        });
+    }
     Caption(clips, "Select the saved model in the scene. Enable Animator Preview to play its embedded clip.");
 }
 
@@ -362,6 +530,8 @@ void HumanoidPanel::AddMorphs(UIElement& fields)
             const auto target = names && names->is_array() && i < names->size() && (*names)[i].is_string()
                 ? (*names)[i].get<std::string>() : "Target " + std::to_string(i + 1);
             const auto part = Name(mesh, "Mesh " + std::to_string(index + 1));
+            if (m_Starter && i == 1 && target == "Blink")
+                continue;
             const auto targetPage = PageFor(target);
             const auto page = targetPage == "Body" ? PageFor(part) : targetPage;
             if (m_Page != page)
@@ -401,11 +571,19 @@ void HumanoidPanel::AddMorphs(UIElement& fields)
                 }
             }
             Control(fields, label, value,
-                    [this, index, i, count, update](float weight) {
+                    [this, index, i, count, update, part, target](float weight) {
                         auto& weights = m_Document.Model["meshes"][index]["weights"];
                         if (!weights.is_array())
                             weights = std::vector<float>(count, 0.f);
                         weights[i] = weight;
+                        if (m_Starter && target == "Blink" && part.ends_with("eye"))
+                        {
+                            const auto side = part.substr(0, part.find(' ') + 1);
+                            for (auto& sibling : m_Document.Model["meshes"])
+                                if (sibling["name"] == side + "iris" || sibling["name"] == side + "pupil" ||
+                                    sibling["name"] == side + "glint")
+                                    sibling["weights"][1] = weight;
+                        }
                         if (update)
                             update(weight);
                     }, 0, 1, page == "Hands" ? "hands" : part);
@@ -445,18 +623,388 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         const auto color = pbr.value("baseColorFactor", Json::array({1, 1, 1, 1}));
         if (!color.is_array() || color.size() != 4)
             continue;
-        constexpr const char* kChannels[] = {"Red", "Green", "Blue"};
-        for (size_t i = 0; i < 3; ++i)
+        if (!std::ranges::all_of(color, [](const Json& value) { return value.is_number(); }))
+            continue;
+        const ColorLinear linear(color[0].get<float>(), color[1].get<float>(), color[2].get<float>(), 1.f);
+        auto row = InspectorUI::AddColorSwatchRow(&section, "Color", "Pick a material color",
+            InspectorUI::HdrColorToPickerState(linear, 1.f).Argb, InspectorUI::FormatColorRgb(linear.r, linear.g, linear.b));
+        AddPropertyIcon(*row.Name, "drop");
+        row.Swatch->SetId("HumanoidColor" + std::to_string(index));
+        auto open = [this, index, swatch = UIElement::MakeWeakRef(row.Swatch),
+                     label = UIElement::MakeWeakRef(row.Value)](UIEvent& e) {
+            e.Stop();
+            if (!m_OpenPicker)
+                return Status("The color picker requires an Editor with package picker support.");
+            auto& pbr = m_Document.Model["materials"][index]["pbrMetallicRoughness"];
+            const Json original = pbr.value("baseColorFactor", Json::array({1, 1, 1, 1}));
+            const bool hadColor = pbr.contains("baseColorFactor");
+            const ColorLinear start(original[0], original[1], original[2], 1.f);
+            const auto argb = InspectorUI::HdrColorToPickerState(start, 1.f).Argb;
+            auto apply = [panel = UIElement::MakeWeakRef(this), swatch, label, index, original, hadColor, argb]
+                (uint32 value, bool commit) {
+                auto* owner = panel.Get();
+                if (!owner || !swatch.Get() || !label.Get())
+                    return;
+                owner->m_History.Begin(owner->m_Document, owner->m_Settings);
+                auto& material = owner->m_Document.Model["materials"][index]["pbrMetallicRoughness"];
+                const auto rgb = InspectorUI::PickerStateToHdrColor(value, 1.f, 1.f);
+                if (value == argb && !hadColor)
+                    material.erase("baseColorFactor");
+                else
+                    material["baseColorFactor"] = value == argb ? original : Json::array({rgb.r, rgb.g, rgb.b, original[3]});
+                InspectorUI::StyleColorSwatch(swatch.Get(), value);
+                label.Get()->SetText(InspectorUI::FormatColorRgb(rgb.r, rgb.g, rgb.b));
+                owner->m_Dirty = true;
+                if (commit)
+                    owner->m_History.Commit(owner->m_Document, owner->m_Settings);
+            };
+            ColorPickerCallbacks callbacks;
+            callbacks.onValueChanging = [apply](uint32 color, float) { apply(color, false); };
+            callbacks.onApply = [apply](uint32 color, float) { apply(color, true); };
+            callbacks.onCancel = [apply, argb] { apply(argb, true); };
+            m_OpenPicker(argb, 1.f, std::move(callbacks));
+        };
+        row.Swatch->RegisterEventHandler(kEventMouseDown, open);
+        row.Value->RegisterEventHandler(kEventMouseDown, open);
+    }
+}
+}
+
+namespace GameEngine::Humanoid
+{
+HumanoidPanel::~HumanoidPanel()
+{
+    if (auto* ui = GetOwnerManager(); ui && !m_TextureName.empty())
+        ui->RemoveExternalTexture(m_TextureName);
+    if (auto* services = EngineCore::GetInstance().GetRenderServices(); services && m_Texture.IsValid())
+        services->Textures().DiscardTextureDeferred(m_Texture);
+}
+
+void HumanoidPanel::ResetPreview()
+{
+    m_History = {};
+    m_Skin = m_JointPage = 0;
+    m_JointFilter.clear();
+    m_View = {};
+    m_View.Starter = m_Starter;
+    m_Dirty = m_Show = true;
+    m_Play = m_Turn = m_ViewSettings = m_Find = false;
+    if (!m_View.Load(m_Document))
+        Status("Could not load preview geometry.");
+}
+
+void HumanoidPanel::UpdateButtons()
+{
+    if (!m_Bottom || !m_Stage)
+        return;
+    auto toggle = [](UIElement& root, StringId id, bool active) {
+        if (auto* button = root.FindById(id))
         {
-            if (!color[i].is_number())
-                continue;
-            Control(section, kChannels[i], color[i].get<float>(), [this, index, i](float value) {
-                auto& tint = m_Document.Model["materials"][index]["pbrMetallicRoughness"]["baseColorFactor"];
-                if (tint.is_null())
-                    tint = {1, 1, 1, 1};
-                tint[i] = value;
-            });
+            if (active)
+                button->AddClass("humanoid-on");
+            else
+                button->RemoveClass("humanoid-on");
+        }
+    };
+    toggle(*m_Stage, "HHair"_sid, m_View.Hair);
+    toggle(*m_Stage, "HClothes"_sid, m_View.Clothing);
+    toggle(*m_Stage, "HMarkers"_sid, m_View.Markers);
+    toggle(*m_Stage, "HMirror"_sid, m_Mirror);
+    toggle(*m_Bottom, "HFind"_sid, m_Find);
+    toggle(*m_Stage, "HExpand"_sid, m_Expanded);
+    toggle(*m_Bottom, "HClay"_sid, m_View.Clay);
+    toggle(*m_Bottom, "HWire"_sid, m_View.Wire);
+    toggle(*m_Bottom, "HRig"_sid, m_View.Rig);
+    toggle(*m_Bottom, "HStudio"_sid, !m_View.Rig && !m_View.Wire && !m_View.Clay);
+    toggle(*m_Bottom, "HRefs"_sid, m_View.Reference);
+    toggle(*m_Bottom, "HSplit"_sid, m_View.Split);
+    toggle(*this, "HPreview"_sid, m_Show);
+    toggle(*this, "HTurn"_sid, m_Turn);
+    toggle(*this, "HSettings"_sid, m_ViewSettings);
+    auto text = [](UIElement& root, StringId id, const std::string& value) {
+        if (auto* button = root.FindById<Button>(id).Get())
+            button->SetText(value);
+    };
+    text(*m_Stage, "HProjection"_sid, m_View.Perspective ? "Persp" : "Ortho");
+    text(*m_Stage, "HFrame"_sid, m_View.Frame.empty() ? "Auto" : m_View.Frame == "Face" ? "Head" : m_View.Frame);
+    text(*m_Bottom, "HZoom"_sid, std::to_string(int(m_View.Zoom * 100)) + "%");
+    text(*m_Bottom, "HPlay"_sid, m_Play ? "Pause" : "Play");
+    text(*m_Bottom, "HHide"_sid, m_Show ? "Scene" : "Preview");
+}
+
+void HumanoidPanel::BindTools()
+{
+    if (m_TextureName.empty())
+    {
+        m_TextureName = "humanoid-" + GUID::Generate().ToString();
+        ResetPreview();
+    }
+    auto take = [this](StringId id, std::unique_ptr<UIElement>& target) {
+        if (auto* source = FindById(id))
+            target = source->GetParent()->TakeChild(source);
+    };
+    take("HumanoidBottom"_sid, m_Bottom);
+    take("HumanoidStage"_sid, m_Stage);
+    if (!m_Bottom || !m_Stage)
+        return;
+    auto bind = [this](StringId id, std::function<void()> action) {
+        for (UIElement* root : std::array<UIElement*, 3>{this, m_Stage.get(), m_Bottom.get()})
+            if (auto* button = root->FindById<Button>(id).Get())
+            {
+                button->SetOnClick([this, action](UIEvent&) {
+                    action();
+                    m_Dirty = true;
+                    UpdateButtons();
+                });
+                break;
+            }
+    };
+    bind("HUndo"_sid, [this] { if (m_History.Step(m_Document, m_Settings, false)) Refresh(); });
+    bind("HRedo"_sid, [this] { if (m_History.Step(m_Document, m_Settings, true)) Refresh(); });
+    bind("HSettings"_sid, [this] { m_ViewSettings = !m_ViewSettings; Refresh(); });
+    bind("HPreview"_sid, [this] { m_Show = !m_Show; });
+    bind("HHide"_sid, [this] { m_Show = !m_Show; });
+    bind("HFrame"_sid, [this] {
+        auto& frame = m_View.Frame;
+        frame = frame.empty() ? "Face" : frame == "Face" ? "Hands" : frame == "Hands" ? "Feet" :
+            frame == "Feet" ? "Body" : "";
+        m_View.Pan = {};
+        m_View.Zoom = 1;
+    });
+    bind("HFront"_sid, [this] { m_View.Yaw = m_View.Pitch = 0; });
+    bind("HSide"_sid, [this] { m_View.Yaw = 90; m_View.Pitch = 0; });
+    bind("HBack"_sid, [this] { m_View.Yaw = 180; m_View.Pitch = 0; });
+    bind("HTop"_sid, [this] { m_View.Yaw = 0; m_View.Pitch = 90; });
+    bind("HProjection"_sid, [this] { m_View.Perspective = !m_View.Perspective; });
+    bind("HHair"_sid, [this] { m_View.Hair = !m_View.Hair; });
+    bind("HClothes"_sid, [this] { m_View.Clothing = !m_View.Clothing; });
+    bind("HMarkers"_sid, [this] { m_View.Markers = !m_View.Markers; });
+    bind("HMirror"_sid, [this] { m_Mirror = !m_Mirror; });
+    bind("HMinus"_sid, [this] { m_View.Zoom = std::max(.25f, m_View.Zoom / 1.25f); });
+    bind("HPlus"_sid, [this] { m_View.Zoom = std::min(12.f, m_View.Zoom * 1.25f); });
+    bind("HZoom"_sid, [this] { m_View.Zoom = 1; m_View.Pan = {}; });
+    bind("HTurn"_sid, [this] { m_Turn = !m_Turn; });
+    bind("HPlay"_sid, [this] {
+        if (m_Starter)
+            m_Play = !m_Play;
+        else
+            Status("Use Animator Preview on a placed GLB for imported clips.");
+    });
+    bind("HFind"_sid, [this] {
+        m_Show = true;
+        m_Find = !m_Find;
+        if (m_Find)
+            Status("Click a part of the preview to open its controls.");
+        else
+            Refresh();
+    });
+    bind("HOrbit"_sid, [this] { m_View.Markers = m_Turn = false; m_View.Pan = {}; m_View.Yaw = m_View.Pitch = 0; });
+    bind("HStudio"_sid, [this] { m_View.Clay = m_View.Wire = m_View.Rig = false; });
+    bind("HClay"_sid, [this] { m_View.Clay = true; m_View.Wire = m_View.Rig = false; });
+    bind("HWire"_sid, [this] { m_View.Wire = true; m_View.Clay = m_View.Rig = false; });
+    bind("HRig"_sid, [this] { m_View.Rig = true; m_View.Clay = m_View.Wire = false; });
+    bind("HExpand"_sid, [this] {
+        m_Expanded = !m_Expanded;
+        if (auto* tip = m_Stage->FindById("HTip"_sid))
+        {
+            if (m_Expanded)
+                tip->AddClass("humanoid-quiet");
+            else
+                tip->RemoveClass("humanoid-quiet");
+        }
+        m_View.Zoom = m_Expanded ? m_View.Zoom * 1.25f : m_View.Zoom / 1.25f;
+    });
+    bind("HRefs"_sid, [this] {
+        if (m_View.Reference)
+        {
+            m_View.Reference = false;
+            return;
+        }
+        auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Reference", "*.png");
+        std::string bytes;
+        if (path.empty())
+            return;
+        if (ReadFileTextShared(path, bytes))
+            m_View.Photo = Image::Decode8({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()},
+                                         "Character reference", Image::DecodeChannels::Rgba);
+        m_View.Reference = m_View.Photo.Valid;
+        if (!m_View.Reference)
+            Status("Choose a readable PNG reference.");
+    });
+    bind("HSplit"_sid, [this] {
+        if (m_View.Photo.Valid)
+        {
+            m_View.Reference = true;
+            m_View.Split = !m_View.Split;
+        }
+        else
+            Status("Load a reference image first.");
+    });
+    bind("HCapture"_sid, [this] {
+        const auto name = "Portrait-" + GUID::Generate().ToString().substr(0, 8) + ".png";
+        const auto file = EngineCore::GetInstance().GetResolvedAssetRoot() / name;
+        if (Image::WritePngFile(file, m_View.Pixels(), m_View.Width, m_View.Height))
+            Status("Saved " + name + " in Assets.");
+        else
+            Status("Could not save preview.");
+    });
+
+    auto* image = m_Stage->FindById("HImage"_sid);
+    if (!image || image->HasClass("humanoid-bound"))
+        return;
+    image->AddClass("humanoid-bound");
+    auto point = [this, image](UIEvent& e) {
+        const auto bounds = image->GetWindowRect();
+        const float scale = std::max(.001f, std::min(bounds.Width / m_View.Width,
+                                                      bounds.Height / m_View.Height));
+        return glm::vec2((e.WindowX - bounds.X - bounds.Width / 2) / scale + m_View.Width / 2,
+                         (e.WindowY - bounds.Y - bounds.Height / 2) / scale + m_View.Height / 2);
+    };
+    image->RegisterEventHandler(kEventScroll, [this](UIEvent& e) {
+        m_View.Zoom = std::clamp(m_View.Zoom * (e.ScrollY > 0 ? 1.1f : .91f), .25f, 12.f);
+        m_Dirty = true;
+        UpdateButtons();
+        e.Stop();
+    });
+    image->RegisterEventHandler(kEventMouseDown, [this, image, point](UIEvent& e) {
+        m_Start = m_Last = point(e);
+        if (m_Find)
+        {
+            if (auto part = m_View.Part(int(m_Start.x), int(m_Start.y)))
+            {
+                const auto name = Name(m_Document.Model["meshes"][*part], "Mesh");
+                m_Page = PageFor(name);
+                m_View.Frame.clear();
+                m_ViewSettings = m_Find = false;
+                Refresh();
+                Status("Selected " + name);
+            }
+            e.Stop();
+            return;
+        }
+        m_Dragging = true;
+        m_Panning = e.Button != 0;
+        m_Hit.reset();
+        if (m_View.Markers && !m_Panning)
+        {
+            m_Hit = m_View.Pick(int(m_Start.x), int(m_Start.y));
+            if (m_Hit && Strokes(m_Document).size() >= 128)
+            {
+                Status("Stroke limit reached. Undo a stroke or start a new character.");
+                m_Hit.reset();
+            }
+            if (m_Hit)
+            {
+                m_History.Begin(m_Document, m_Settings);
+                m_Document.Model["asset"]["extras"]["luciaSculpt"].push_back(
+                    {m_Hit->x, m_Hit->y, m_Hit->z, 0, 0, 0, m_Brush, m_Mirror ? 1 : 0});
+            }
+            else
+                m_Hit.reset();
+        }
+        e.Capture(image);
+        e.Stop();
+    });
+    image->RegisterEventHandler(kEventMouseMove, [this, point](UIEvent& e) {
+        const glm::vec2 p = point(e);
+        if (!m_Dragging)
+        {
+            if (m_View.Markers)
+            {
+                std::string hint = "Drag to sculpt. Hold Shift to change depth.";
+                for (const auto& [pos, name] : m_View.Landmarks)
+                    if (glm::distance(pos, p) < 9)
+                        hint = name;
+                if (auto* tip = m_Stage->FindById<Label>("HTip"_sid).Get())
+                    tip->SetText(hint);
+            }
+            return;
+        }
+        if (m_Hit)
+        {
+            const auto displacement = (p - m_Start) / m_View.Scale;
+            glm::vec3 delta(displacement.x, -displacement.y, 0);
+            if ((e.Mods & Input::kModShift) != 0)
+                delta = {0, 0, -displacement.y};
+            else if (m_Page == "Hands" || m_Page == "Feet")
+                delta = {delta.x, 0, delta.y};
+            delta = glm::inverse(m_View.Rotation()) * delta;
+            auto& stroke = m_Document.Model["asset"]["extras"]["luciaSculpt"].back();
+            stroke[3] = delta.x;
+            stroke[4] = delta.y;
+            stroke[5] = delta.z;
+        }
+        else if (m_Panning)
+            m_View.Pan += p - m_Last;
+        else
+        {
+            m_View.Yaw = std::remainder(m_View.Yaw + (p.x - m_Last.x) * .55f, 360.f);
+            m_View.Pitch = std::clamp(m_View.Pitch + (p.y - m_Last.y) * .55f, -90.f, 90.f);
+        }
+        m_Last = p;
+        m_Dirty = true;
+        e.Stop();
+    });
+    auto finish = [this](UIEvent&) {
+        if (m_Hit)
+        {
+            if (m_Start == m_Last)
+            {
+                auto& extras = m_Document.Model["asset"]["extras"];
+                auto& strokes = extras["luciaSculpt"];
+                strokes.erase(strokes.end() - 1);
+                if (strokes.empty())
+                    extras.erase("luciaSculpt");
+            }
+            m_History.Commit(m_Document, m_Settings);
+        }
+        m_Hit.reset();
+        m_Dragging = false;
+    };
+    image->RegisterEventHandler(kEventMouseUp, finish);
+    image->RegisterEventHandler(kEventMouseCancel, finish);
+}
+
+void HumanoidPanel::UpdateSceneTools(float delta)
+{
+    if (!m_Show || !m_Stage || !GetOwnerManager())
+        return;
+    auto* image = m_Stage->FindById("HImage"_sid);
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    if (!image || !services)
+        return;
+    if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
+        m_Dirty = true;
+    if (m_Play || m_Turn)
+    {
+        m_Elapsed += delta;
+        if (m_Elapsed >= 1.f / 24)
+        {
+            if (m_Play)
+                m_View.Phase = std::fmod(m_View.Phase + 6.283185f * m_Elapsed / m_Settings.Duration, 6.283185f);
+            if (m_Turn)
+                m_View.Yaw = std::remainder(m_View.Yaw + 30.f * m_Elapsed, 360.f);
+            m_Dirty = true;
+            m_Elapsed = 0;
         }
     }
+    if (!m_Dirty)
+        return;
+    const auto& pixels = m_View.Render(m_Document, m_Settings, m_Page);
+    const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(m_View.Width),
+                                                static_cast<uint32>(m_View.Height)};
+    std::string reason;
+    auto& textures = services->Textures();
+    const auto texture = textures.CreateTextureFromMips(Rendering::TextureFormat::RGBA8_SRGB,
+        std::span(&mip, 1), "Humanoid", reason);
+    m_Dirty = false;
+    if (!texture.IsValid())
+        return Status(reason);
+    GetOwnerManager()->SetExternalTexture(m_TextureName, texture, m_View.Width, m_View.Height,
+                                          UI::UITextureSpace::SrgbAuthored());
+    UI::Layout::SetBackgroundResourceName(*image, m_TextureName);
+    if (m_Texture.IsValid())
+        textures.DiscardTextureDeferred(m_Texture);
+    m_Texture = texture;
 }
 }

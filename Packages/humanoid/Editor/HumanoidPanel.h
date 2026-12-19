@@ -1,6 +1,9 @@
 #pragma once
 
-#include "CharacterDocument.h"
+#include "Authoring.h"
+#include "Editor/SceneViewTools.h"
+#include "Editor/PanelColorPicker.h"
+#include "Rendering/Utils/TextureUploadHelpers.h"
 #include "StarterRig.h"
 #include "UI/AssetBoundDockPanel.h"
 
@@ -14,15 +17,26 @@ namespace GameEngine::Humanoid
 /// Add a themed glyph to the shared Inspector label cell.
 void AddPropertyIcon(Label& label, std::string_view subject);
 
-class HumanoidPanel final : public Editor::AssetBoundDockPanel
+class HumanoidPanel final : public Editor::AssetBoundDockPanel, public Editor::ISceneViewTools,
+                            public Editor::IPanelColorPicker
 {
 public:
     static constexpr auto kLayout = "Editor/UI/Humanoid.uxml";
     static constexpr auto kStyle = "Editor/UI/Humanoid.css";
 
     HumanoidPanel();
+    ~HumanoidPanel() override;
+    UIElement* SceneBottomToolbar() override { return m_Bottom.get(); }
+    UIElement* SceneViewportOverlay() override { return m_Show ? m_Stage.get() : nullptr; }
+    void UpdateSceneTools(float delta) override;
+    void SetOpenColorPickerWindow(OpenColorPickerWindowFn open) override { m_OpenPicker = std::move(open); }
 
 private:
+    void BindTools();
+    void ResetPreview();
+    void UpdateButtons();
+    void Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
+                 float low = 0.f, float high = 1.f, std::string_view icon = {});
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void Refresh();
@@ -36,6 +50,19 @@ private:
     void AddMorphs(UIElement& fields);
     void AddMaterials(UIElement& fields);
 
+    OpenColorPickerWindowFn m_OpenPicker;
+    size_t m_Skin = 0, m_JointPage = 0;
+    std::string m_JointFilter;
+    CharacterPreview m_View;
+    AuthoringHistory m_History;
+    std::unique_ptr<UIElement> m_Bottom, m_Stage;
+    Rendering::TextureHandle m_Texture{};
+    std::string m_TextureName;
+    bool m_Show = true, m_Dirty = true, m_Play = false, m_Turn = false, m_Mirror = false, m_ViewSettings = false;
+    bool m_Dragging = false, m_Panning = false, m_Find = false, m_Expanded = false;
+    float m_Brush = .055f, m_Elapsed = 0;
+    glm::vec2 m_Start{}, m_Last{};
+    std::optional<glm::vec3> m_Hit;
     StarterSettings m_Settings;
     CharacterDocument m_Document;
     bool m_Starter = true;

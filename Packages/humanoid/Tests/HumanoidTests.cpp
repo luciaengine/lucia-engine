@@ -1,3 +1,4 @@
+#include "Authoring.h"
 #include "CharacterDocument.h"
 #include "StarterRig.h"
 
@@ -37,7 +38,7 @@ TEST(Humanoid, StarterBakesTheAuthoredShapeAndRestoresControls)
     settings.Skirt = true;
     auto source = MakeStarterRig(settings);
     auto& meshes = source.Model["meshes"];
-    meshes[0]["weights"] = {.6f};
+    meshes[0]["weights"] = {.6f, .24f};
     meshes.back()["weights"] = {.75f, .5f};
     const auto bytes = BakeStarter(source, settings).Encode();
     ModelAsset asset(GUID::Generate(), "Sunset.glb");
@@ -123,5 +124,111 @@ TEST(Humanoid, RefusesIncompleteOrExternalAssetsAndKeepsCurrentCharacter)
     other.Model["images"] = {{{"uri", "../skin.png"}}};
     EXPECT_FALSE(document.Open(other.Encode(), error));
     EXPECT_EQ(document.Encode(), original);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, AuthoringHistoryAndPreviewFollowEdits)
+{
+    auto doc = MakeStarterRig();
+    StarterSettings settings;
+    AuthoringHistory history;
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    const auto rest = preview.Render(doc, settings, "Face");
+    history.Begin(doc, settings);
+    doc.Model["meshes"][0]["weights"][0] = .8f;
+    history.Begin(doc, settings);
+    doc.Model["meshes"][0]["weights"][0] = 1.f;
+    history.Commit(doc, settings);
+    EXPECT_NE(preview.Render(doc, settings, "Face"), rest);
+    ASSERT_TRUE(history.Step(doc, settings, false));
+    EXPECT_EQ(preview.Render(doc, settings, "Face"), rest);
+    ASSERT_TRUE(history.Step(doc, settings, true));
+    EXPECT_EQ(doc.Model["meshes"][0]["weights"][0], 1.f);
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, SculptSurvivesReopeningWithoutDoubling)
+{
+    auto doc = MakeStarterRig();
+    doc.Model["asset"]["extras"]["luciaSculpt"].push_back({0.f, 1.54f, .153f, 0.f, 0.f, .025f, .05f, 0});
+    auto baked = BakeStarter(doc, {});
+    EXPECT_NE(baked.Binary, doc.Binary);
+    const auto bytes = baked.Encode();
+    CharacterDocument copy;
+    std::string error;
+    ASSERT_TRUE(copy.Open(bytes, error));
+    StarterSettings settings;
+    ASSERT_TRUE(ReadStarterSettings(copy, settings));
+    EXPECT_EQ(BakeStarter(copy, settings).Encode(), bytes);
+}
+
+TEST(Humanoid, SceneToolsChangeTheRenderedCharacter)
+{
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    const auto studio = preview.Render(doc, {}, "Body");
+    for (bool* option : {&preview.Clay, &preview.Wire, &preview.Rig, &preview.Markers,
+                         &preview.Hair, &preview.Clothing, &preview.Perspective})
+    {
+        *option = !*option;
+        EXPECT_NE(preview.Render(doc, {}, "Body"), studio);
+        *option = !*option;
+    }
+    EXPECT_NE(preview.Render(doc, {}, "Face"), studio);
+    EXPECT_TRUE(preview.Pick(300, 160));
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, MotionLibraryExportsReopenAndMoveThePreview)
+{
+    StarterSettings settings;
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    for (const auto action : {Motion::Nod, Motion::Wave, Motion::Walk})
+    {
+        settings.Action = action;
+        auto baked = BakeStarter(doc, settings);
+        EXPECT_GT(baked.Model["animations"][0]["channels"].size(), 2u);
+        CharacterDocument reopened;
+        std::string error;
+        ASSERT_TRUE(reopened.Open(baked.Encode(), error)) << error;
+        StarterSettings restored;
+        ASSERT_TRUE(ReadStarterSettings(reopened, restored));
+        EXPECT_EQ(action, restored.Action);
+        preview.Phase = 0;
+        settings.Lift = settings.Sway = 0;
+        const auto start = preview.Render(doc, settings, "Body");
+        preview.Phase = 1.5f;
+        EXPECT_NE(preview.Render(doc, settings, "Body"), start);
+    }
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ViewportFitsTheAvailableRectangleAndKeepsPickingCentered)
+{
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    for (const auto& [width, height] : {std::pair{1099, 652}, std::pair{420, 688}})
+    {
+        ASSERT_TRUE(preview.Resize(width, height));
+        EXPECT_FALSE(preview.Resize(width, height));
+        const auto& pixels = preview.Render(doc, {}, "Face");
+        EXPECT_EQ(pixels.size(), size_t(width * height * 4));
+        EXPECT_TRUE(preview.Pick(width / 2, height / 2));
+        EXPECT_EQ(pixels[3], 255);
+        EXPECT_EQ(pixels.back(), 255);
+    }
 }
 }

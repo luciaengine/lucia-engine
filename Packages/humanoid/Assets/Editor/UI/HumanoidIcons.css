@@ -158,18 +158,6 @@
 .humanoid-symbol-right-fingers {
     background-image: url("humanoid:Editor/Icons/hands.svg");
 }
-.humanoid-symbol-red {
-    background-image: url("humanoid:Editor/Icons/drop.svg");
-    background-image-tint: var(--ui_color_axis_x);
-}
-.humanoid-symbol-green {
-    background-image: url("humanoid:Editor/Icons/drop.svg");
-    background-image-tint: var(--ui_color_axis_y);
-}
-.humanoid-symbol-blue {
-    background-image: url("humanoid:Editor/Icons/drop.svg");
-    background-image-tint: var(--ui_color_axis_z);
-}
 .humanoid-symbol-skirt {
     background-image: url("humanoid:Editor/Icons/clothing.svg");
 }
@@ -187,4 +175,158 @@
 }
 .humanoid-symbol-damping {
     background-image: url("humanoid:Editor/Icons/dynamics.svg");
+}
+
+.humanoid-detached {
+    display: none;
+}
+.humanoid-stage {
+    flex-direction: column;
+    flex-grow: 1;
+    min-height: 0;
+    background-color: var(--ui_color_bg_panel);
+}
+.humanoid-bar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    background-color: var(--ui_color_bg_toolbar);
+    padding: 3px;
+}
+.humanoid-image {
+    flex-grow: 1;
+    flex-basis: 0px;
+    min-height: 0;
+    background-color: var(--ui_color_bg_panel);
+}
+.humanoid-tip {
+    padding: 6px;
+    font-size: 13px;
+    color: var(--ui_color_text_secondary);
+    background-color: var(--ui_color_bg_toolbar);
+}
+.humanoid-on {
+    background-color: var(--ui_color_accent_translucent);
+    color: var(--ui_color_text_bright);
+}
+
+.button.humanoid-scene-tool {
+    background-repeat: no-repeat;
+    background-size: 15px 15px;
+    background-position: 7px 50%;
+    padding: 2px 6px 2px 27px;
+    background-image-tint: var(--ui_color_icon);
+}
+.button.humanoid-icon-only {
+    width: 28px;
+    height: 26px;
+    padding: 0;
+    background-position: center;
+}
+.humanoid-scene-tool.humanoid-on {
+    background-image-tint: var(--ui_color_accent);
+}
+.humanoid-quiet {
+    display: none;
+}
+.humanoid-tool-preview {
+    background-image: url("editor:Icons/eye.svg");
+}
+.humanoid-tool-undo {
+    background-image: url("editor:Icons/undo.svg");
+}
+.humanoid-tool-redo {
+    background-image: url("humanoid:Editor/Icons/redo.svg");
+}
+.humanoid-tool-turn {
+    background-image: url("editor:Icons/GizmoRotate.svg");
+}
+.humanoid-tool-settings {
+    background-image: url("editor:Icons/settings.svg");
+}
+.humanoid-tool-frame {
+    background-image: url("editor:Icons/frame_all.svg");
+}
+.humanoid-tool-front {
+    background-image: url("humanoid:Editor/Icons/front.svg");
+}
+.humanoid-tool-side {
+    background-image: url("humanoid:Editor/Icons/side.svg");
+}
+.humanoid-tool-back {
+    background-image: url("humanoid:Editor/Icons/back.svg");
+}
+.humanoid-tool-top {
+    background-image: url("humanoid:Editor/Icons/top.svg");
+}
+.humanoid-tool-projection {
+    background-image: url("editor:Icons/Cube.svg");
+}
+.humanoid-tool-hair {
+    background-image: url("humanoid:Editor/Icons/hair.svg");
+}
+.humanoid-tool-clothes {
+    background-image: url("humanoid:Editor/Icons/clothing.svg");
+}
+.humanoid-tool-markers {
+    background-image: url("editor:Icons/marker.svg");
+}
+.humanoid-tool-mirror {
+    background-image: url("humanoid:Editor/Icons/mirror.svg");
+}
+.humanoid-tool-capture {
+    background-image: url("editor:Icons/camera.svg");
+}
+.humanoid-tool-expand {
+    background-image: url("editor:Icons/expand.svg");
+}
+.humanoid-tool-minus {
+    background-image: url("humanoid:Editor/Icons/minus.svg");
+}
+.humanoid-tool-plus {
+    background-image: url("editor:Icons/plus.svg");
+}
+.humanoid-tool-find {
+    background-image: url("editor:Icons/search.svg");
+}
+.humanoid-tool-studio {
+    background-image: url("editor:Icons/SettingsAppearance.svg");
+}
+.humanoid-tool-clay {
+    background-image: url("editor:Icons/Sphere.svg");
+}
+.humanoid-tool-wire {
+    background-image: url("editor:Icons/grid.svg");
+}
+.humanoid-tool-rig {
+    background-image: url("editor:Icons/bone_icon.svg");
+}
+.humanoid-tool-refs {
+    background-image: url("editor:Icons/image.svg");
+}
+.humanoid-tool-split {
+    background-image: url("editor:Icons/layout3split.svg");
+}
+.humanoid-tool-orbit {
+    background-image: url("editor:Icons/navgizmo.svg");
+}
+.humanoid-tool-play {
+    background-image: url("editor:Icons/play-symbol.svg");
+}
+.humanoid-tool-hide {
+    background-image: url("editor:Icons/3d.svg");
+}
+.humanoid-tool-newcharacter {
+    background-image: url("humanoid:Editor/Icons/body.svg");
+}
+.humanoid-tool-opencharacter {
+    background-image: url("editor:Icons/folder_open.svg");
+}
+.humanoid-tool-createcharacter {
+    background-image: url("editor:Icons/plus.svg");
+}
+.humanoid-tool-savecharacter {
+    background-image: url("editor:Icons/save.svg");
 }

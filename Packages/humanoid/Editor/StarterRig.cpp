@@ -1,3 +1,4 @@
+#include "Sculpt.h"
 #include "StarterRig.h"
 #include "CharacterDocument.h"
 
@@ -16,6 +17,35 @@
 
 namespace GameEngine::Humanoid
 {
+glm::quat SampleMotion(Motion action, std::string_view joint, float phase)
+{
+    const float stride = std::sin(phase);
+    const auto bend = [](float angle) { return glm::angleAxis(glm::radians(angle), glm::vec3(1, 0, 0)); };
+    const auto roll = [](float angle) { return glm::angleAxis(glm::radians(angle), glm::vec3(0, 0, 1)); };
+    if (action == Motion::Nod && joint == "Head")
+        return bend(14.f * stride);
+    if (action == Motion::Wave)
+    {
+        if (joint == "RightUpperArm")
+            return roll(-26);
+        if (joint == "RightLowerArm")
+            return roll(-72.f - 18.f * stride);
+        if (joint == "RightHand")
+            return roll(-15.f * stride);
+    }
+    if (action == Motion::Walk)
+    {
+        const float side = joint.starts_with("Right") ? 1.f : -1.f;
+        if (joint.ends_with("UpperArm"))
+            return bend(-side * stride * 20.f) * roll(side * 76.f);
+        if (joint.ends_with("UpperLeg"))
+            return bend(side * stride * 24.f);
+        if (joint.ends_with("LowerLeg"))
+            return bend(38.f * std::max(0.f, side * std::cos(phase)));
+    }
+    return glm::quat(1, 0, 0, 0);
+}
+
 namespace
 {
 using namespace Mathematics;
@@ -96,7 +126,46 @@ public:
                     indices.insert(indices.end(), {b, d, c});
             }
         }
+        std::vector<Vector3> secondary;
+        const char* extra = nullptr;
+        if (name == "Mouth")
+        {
+            extra = "Smile";
+            for (const auto& point : positions)
+            {
+                const float corner = (point.x - center.x) / radius.x;
+                secondary.emplace_back(0, .018f * corner * corner, .005f * corner * corner);
+            }
+        }
+        else if (name == "Face")
+        {
+            extra = "Jaw";
+            for (const auto& point : positions)
+            {
+                const float bottom = std::clamp((center.y - point.y) / radius.y, 0.f, 1.f);
+                secondary.emplace_back(point.x * bottom * .28f, -.024f * bottom * bottom, .01f * bottom);
+            }
+        }
+        else if (name == "Jacket" || name == "Waist")
+        {
+            extra = name == "Jacket" ? "Muscle" : "Mass";
+            for (const auto& point : positions)
+            {
+                const float h = (point.y - center.y) / radius.y;
+                secondary.emplace_back((point.x - center.x) * .18f * (1.f + h), 0, (point.z - center.z) * .24f);
+            }
+        }
+        else if (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint"))
+        {
+            extra = "Blink";
+            for (const auto& point : positions)
+                secondary.emplace_back(0, (1.577f - point.y) * .95f, -.033f);
+        }
+        if (extra)
+            ApplyShape(positions, secondary, 1);
         AddMesh(name, material, positions, normals, joints, weights, indices, target, deltas);
+        if (extra)
+            AddTarget(extra, secondary);
     }
 
     // Sweep tapered locks from the crown. The length target leaves each root fixed.
@@ -191,15 +260,20 @@ public:
         }
         ApplyShape(positions, flare, 1);
         AddMesh("Skirt", material, positions, normals, joints, weights, indices, "Length", length);
-        const int delta = Buffer(flare, "VEC3", kFloat);
-        Bounds(delta, flare);
-        auto& mesh = m_Model["meshes"].back();
-        mesh["primitives"][0]["targets"].push_back({{"POSITION", delta}});
-        mesh["extras"]["targetNames"].push_back("Flare");
-        mesh["weights"].push_back(0.f);
+        AddTarget("Flare", flare);
     }
 
 private:
+    void AddTarget(const char* name, const std::vector<Vector3>& deltas)
+    {
+        const int delta = Buffer(deltas, "VEC3", kFloat);
+        Bounds(delta, deltas);
+        auto& mesh = m_Model["meshes"].back();
+        mesh["primitives"][0]["targets"].push_back({{"POSITION", delta}});
+        mesh["extras"]["targetNames"].push_back(name);
+        mesh["weights"].push_back(0.f);
+    }
+
     void ApplyShape(std::vector<Vector3>& positions, const std::vector<Vector3>& deltas, size_t target)
     {
         if (!m_Source)
@@ -244,7 +318,7 @@ public:
     {
         m_Model["asset"]["extras"]["humanoid"] = {
             {"duration", motion.Duration}, {"lift", motion.Lift}, {"sway", motion.Sway},
-            {"damping", motion.Damping}, {"skirt", motion.Skirt}};
+            {"damping", motion.Damping}, {"skirt", motion.Skirt}, {"action", static_cast<int>(motion.Action)}};
         m_Model["skins"][0]["inverseBindMatrices"] = Buffer(m_Bind, "MAT4", kFloat);
         constexpr int kFrames = 60;
         const Vector3 rest = m_Centers[spine] - m_Centers[0];
@@ -271,6 +345,26 @@ public:
         idle["samplers"].push_back({{"input", time}, {"output", Buffer(rotations, "VEC4", kFloat)}});
         idle["channels"].push_back({{"sampler", 0}, {"target", {{"node", spine}, {"path", "translation"}}}});
         idle["channels"].push_back({{"sampler", 1}, {"target", {{"node", hair}, {"path", "rotation"}}}});
+        for (size_t j = 0; j < m_Bind.size(); ++j)
+        {
+            const auto name = m_Model["nodes"][j]["name"].get<std::string>();
+            const glm::quat identity(1, 0, 0, 0);
+            if (SampleMotion(motion.Action, name, 0) == identity && SampleMotion(motion.Action, name, 1) == identity &&
+                SampleMotion(motion.Action, name, 3) == identity)
+                continue;
+            const auto base = m_Source ? m_Source->Model["nodes"][j].value("rotation", Json::array({0, 0, 0, 1}))
+                                       : Json::array({0, 0, 0, 1});
+            const glm::quat pose(base[3].get<float>(), base[0].get<float>(), base[1].get<float>(), base[2].get<float>());
+            std::vector<Vector4> samples;
+            for (float seconds : times)
+            {
+                const auto q = pose * SampleMotion(motion.Action, name, seconds / motion.Duration * 2 * std::numbers::pi_v<float>);
+                samples.emplace_back(q.x, q.y, q.z, q.w);
+            }
+            const auto sampler = idle["samplers"].size();
+            idle["samplers"].push_back({{"input", time}, {"output", Buffer(samples, "VEC4", kFloat)}});
+            idle["channels"].push_back({{"sampler", sampler}, {"target", {{"node", j}, {"path", "rotation"}}}});
+        }
         const auto length = static_cast<uint32>(m_Data.size());
         m_Model["buffers"][0]["byteLength"] = length;
         std::string binary(reinterpret_cast<const char*>(&length), sizeof(length));
@@ -346,18 +440,22 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
         limb.Foot = rig.Joint(prefix + "Foot", limb.Knee, {side * .11f, .12f, 0});
     }
 
-    enum Material { Skin, Hair, Jacket, Denim, Leather, Eyes, Trim, SkirtFabric };
+    enum Material { Skin, Hair, Jacket, Denim, Leather, Eyes, Trim, Iris, Pupil, Lips, SkirtFabric };
     rig.Material("Skin", {.66f, .32f, .18f}, .6f);
     rig.Material("Hair", {.065f, .022f, .018f}, .48f);
     rig.Material("Jacket", {.025f, .35f, .32f}, .75f);
     rig.Material("Denim", {.045f, .07f, .13f}, .8f);
     rig.Material("Boots", {.055f, .028f, .026f}, .4f);
-    rig.Material("Eyes", {.012f, .009f, .016f}, .18f);
+    rig.Material("Eyes", {.95f, .94f, .91f}, .18f);
     rig.Material("Scarf", {.95f, .24f, .055f}, .7f);
+
+    rig.Material("Iris", {.04f, .21f, .15f}, .25f);
+    rig.Material("Pupil", {.009f, .006f, .012f}, .18f);
+    rig.Material("Lips", {.34f, .048f, .043f}, .45f);
 
     rig.Part("Face", head, Skin, {0, 1.565f, 0}, {.161f, .182f, .158f}, "Width", {.025f, 0, 0});
     rig.Part("Nose", head, Skin, {0, 1.54f, .153f}, {.024f, .019f, .018f}, "Length", {0, 0, .016f});
-    rig.Part("Mouth", head, Hair, {0, 1.49f, .144f}, {.037f, .006f, .005f}, "Width", {.016f, 0, 0});
+    rig.Part("Mouth", head, Lips, {0, 1.49f, .144f}, {.037f, .006f, .005f}, "Width", {.016f, 0, 0});
     rig.Part("Crown", head, Hair, {0, 1.67f, -.024f}, {.183f, .127f, .173f}, "Volume", {.016f, .05f, .015f});
     rig.Part("Back hair", hair, Hair, {0, 1.56f, -.108f}, {.173f, .161f, .094f},
              "Length", {0, .13f, 0}, {0, -.13f, 0});
@@ -372,8 +470,16 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
         const float side = i == 0 ? -1.f : 1.f;
         const std::string prefix = i == 0 ? "Right " : "Left ";
         const auto& limb = limbs[i];
-        rig.Part(prefix + "eye", head, Eyes, {side * .063f, 1.577f, .145f}, {.017f, .029f, .013f},
-                 "Blink", {0, -.026f, 0});
+        rig.Part(prefix + "eye", head, Eyes, {side * .063f, 1.577f, .144f}, {.029f, .024f, .014f},
+                 "Blink", {0, -.022f, 0});
+        rig.Part(prefix + "iris", head, Iris, {side * .063f, 1.577f, .154f}, {.017f, .019f, .007f},
+                 "Size", {.006f, .004f, .001f});
+        rig.Part(prefix + "pupil", head, Pupil, {side * .063f, 1.577f, .159f}, {.009f, .012f, .004f},
+                 "Size", {.004f, .004f, .001f});
+        rig.Part(prefix + "glint", head, Eyes, {side * .063f - .005f, 1.582f, .163f}, {.003f, .003f, .002f},
+                 "Shine", {.001f, .001f, 0});
+        rig.Part(prefix + "brow", head, Hair, {side * .065f, 1.615f, .14f}, {.03f, .005f, .004f},
+                 "Lift", {}, {0, .017f, -.004f});
         rig.Part(prefix + "ear", head, Skin, {side * .155f, 1.55f, 0}, {.034f, .045f, .031f});
         rig.Part(prefix + "sleeve", limb.Arm, Jacket, {side * .346f, 1.268f, 0}, {.189f, .099f, .099f},
                  "Puff", {0, .04f, .04f});
@@ -397,6 +503,13 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
         rig.Part(prefix + "boot", limb.Knee, Leather, {side * .11f, .184f, 0}, {.096f, .134f, .098f});
         rig.Part(prefix + "foot", limb.Foot, Leather, {side * .11f, .077f, .047f}, {.101f, .077f, .154f},
                  "Length", {0, 0, .04f}, {0, 0, .04f});
+        for (int toe = 0; toe < 5; ++toe)
+        {
+            const float size = .021f - toe * .002f;
+            rig.Part(prefix + "toe " + std::to_string(toe + 1), limb.Foot, Leather,
+                     {side * (.05f + .031f * toe), .057f, .186f - toe * .006f},
+                     {size, size, size * 1.4f}, "Curl", {}, {0, .02f, -.015f});
+        }
     }
     if (motion.Skirt)
     {
@@ -416,12 +529,19 @@ CharacterDocument MakeStarterRig(const StarterSettings& motion)
 CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSettings& settings)
 {
     auto result = BuildRig(settings, &source);
-    for (const char* key : {"nodes", "materials", "animations"})
+    for (const char* key : {"nodes", "materials"})
         result.Model[key] = source.Model.at(key);
+    result.Model["animations"][0]["name"] = source.Model["animations"][0]["name"];
     auto& meshes = result.Model["meshes"];
     for (size_t i = 0; i < meshes.size(); ++i)
         if (meshes[i].contains("weights"))
             meshes[i]["extras"]["authoredWeights"] = source.Model["meshes"][i]["weights"];
+    if (source.Model["asset"]["extras"].contains("luciaSculpt"))
+    {
+        result.Model["asset"]["extras"]["luciaSculpt"] = source.Model["asset"]["extras"]["luciaSculpt"];
+        if (!ApplySculpt(result))
+            return {};
+    }
     return result;
 }
 
@@ -437,9 +557,13 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
     for (const char* key : {"duration", "lift", "sway", "damping"})
         if (!saved.contains(key) || !saved[key].is_number())
             return false;
+    if (!saved.contains("action") || !saved["action"].is_number_integer() || saved["action"] < 0 ||
+        saved["action"] > 3 || !model.contains("animations") || !model["animations"].is_array() ||
+        model["animations"].empty() || !model["animations"][0].contains("name"))
+        return false;
     const StarterSettings settings{saved["duration"].get<float>(), saved["lift"].get<float>(),
                                  saved["sway"].get<float>(), saved["damping"].get<float>(),
-                                 saved["skirt"].get<bool>()};
+                                 saved["skirt"].get<bool>(), static_cast<Motion>(saved["action"].get<int>())};
     if (settings.Duration < .5f || settings.Duration > 10.f || settings.Lift < 0.f || settings.Lift > .03f ||
         settings.Sway < 0.f || settings.Sway > 25.f || settings.Damping < 0.f || settings.Damping > 1.f)
         return false;
@@ -464,8 +588,28 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
     {
         if (!model.contains(key) || !model[key].is_array())
             return false;
+        if (std::string_view(key) == "nodes")
+        {
+            if (model[key].size() != editable.Model[key].size())
+                return false;
+            for (size_t i = 0; i < model[key].size(); ++i)
+            {
+                auto node = model[key][i];
+                if (node.contains("rotation"))
+                {
+                    if (!node["rotation"].is_array() || node["rotation"].size() != 4 ||
+                        !std::ranges::all_of(node["rotation"], [](const Json& v) { return v.is_number(); }))
+                        return false;
+                    node.erase("rotation");
+                }
+                if (node != editable.Model[key][i])
+                    return false;
+            }
+        }
         editable.Model[key] = model[key];
     }
+    if (model["asset"]["extras"].contains("luciaSculpt"))
+        editable.Model["asset"]["extras"]["luciaSculpt"] = model["asset"]["extras"]["luciaSculpt"];
     const auto rebuilt = BakeStarter(editable, settings);
     auto expected = rebuilt.Model;
     for (auto& mesh : expected["meshes"])
