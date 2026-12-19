@@ -557,6 +557,19 @@ add_test(NAME AiAssistantPanelTests COMMAND AiAssistantPanelTests)
 # The Tripo Studio package's connection, compiled from the package tree: OAuth sign-in with a
 # browser stand-in, the MCP session, token renewal, the tool requests and the import's checks,
 # against a fake Tripo on PlatformTestSupport's loopback server. No network or editor process.
+add_executable(HumanoidTests
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UndoRedo/History/HistoryGraph.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/UndoRedo/UndoRedoService.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/humanoid/Tests/HumanoidTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/CharacterDocument.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor/StarterRig.cpp)
+target_include_directories(HumanoidTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Include ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor)
+target_link_libraries(HumanoidTests PRIVATE Engine PlatformTestSupport nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_features(HumanoidTests PRIVATE cxx_std_20)
+ge_set_output_tests(HumanoidTests)
+ge_stage_runtime_dependencies(HumanoidTests)
+add_test(NAME HumanoidTests COMMAND HumanoidTests)
+
 add_executable(TripoStudioTests
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Tests/TripoStudioTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/tripo-studio/Editor/Connection/McpHttpSession.cpp

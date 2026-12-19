@@ -77,6 +77,8 @@ if(BUILD_TESTING)
         PlayerHdrOptionsTests.cpp
         PlayerLogTests.cpp
         PlayerRunOptionsTests.cpp
+        PlayerTerrainPatchTests.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerTerrainPatch.cpp
         PlayerStartupReadinessTests.cpp
         PlayerBenchmarkPlanTests.cpp
         PlayerBenchmarkReplayTests.cpp

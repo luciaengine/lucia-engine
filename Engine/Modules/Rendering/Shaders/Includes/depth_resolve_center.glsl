@@ -26,6 +26,29 @@ vec2 GE_DepthResolveSampleOffset(int sampleIndex, int sampleCount)
     return sampleCount == 8 ? kDepthResolveOffsets8[sampleIndex] : kDepthResolveOffsets4[min(sampleIndex, 3)];
 }
 
+// The four standard offsets have equal second moments and zero cross moment.
+// Keep the sample order and determinant form of the general fit at the tolerance boundary.
+float GE_DepthAtPixelCenter4(vec4 depth)
+{
+    float nearest = max(max(depth.x, depth.y), max(depth.z, depth.w));
+    float farthest = min(min(depth.x, depth.y), min(depth.z, depth.w));
+    float spread = nearest - farthest;
+    if (spread > kDepthResolveMaxRelativeSpread * nearest || spread == 0.0)
+        return depth.x;
+
+    float mean = (depth.x + depth.y + depth.z + depth.w) * 0.25;
+    vec4 delta = depth - mean;
+    vec2 moment = kDepthResolveOffsets4[0] * delta.x + kDepthResolveOffsets4[1] * delta.y
+                + kDepthResolveOffsets4[2] * delta.z + kDepthResolveOffsets4[3] * delta.w;
+    const float kSecondMoment = 0.3125;
+    vec2 slope = moment * kSecondMoment / (kSecondMoment * kSecondMoment);
+    float residual = 0.0;
+    for (int i = 0; i < 4; ++i)
+        residual = max(residual, abs(delta[i] - slope.x * kDepthResolveOffsets4[i].x
+                                             - slope.y * kDepthResolveOffsets4[i].y));
+    return residual <= kDepthResolvePlaneTolerance * spread ? mean : depth.x;
+}
+
 // The depth at the pixel center when the samples lie on one surface, else sample 0. One surface: the
 // spread is within the bound and, for 4 and 8 samples, a least-squares plane fits within the tolerance.
 // The loops run to the constant bound, so every array index is a constant (no scratch spill).

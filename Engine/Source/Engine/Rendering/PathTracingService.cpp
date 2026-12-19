@@ -10,6 +10,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
 #include "Core/Engine.h"
+#include "Core/Time.h"
 #include "Engine/Rendering/DDGISkinnedGeometry.h"
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
@@ -47,6 +48,19 @@ namespace GameEngine::Engine::Renderer
 
 namespace
 {
+
+// Coarse wavelets on Radeon Vulkan benefit from keeping neighboring taps
+// in cache. Keep ordinary scheduling on devices without a measured profile.
+constexpr bool UseDenoiseStrips(Rendering::GraphicsAPI api, Rendering::GpuVendor vendor)
+{
+    return api == Rendering::GraphicsAPI::Vulkan && vendor == Rendering::GpuVendor::Amd;
+}
+
+static_assert(UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Amd));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Nvidia));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Intel));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVendor::Unknown));
+static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Metal, Rendering::GpuVendor::Unknown));
 
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
 constexpr uint32_t kTransmissionFlag = 1u << 0;
@@ -91,7 +105,7 @@ static_assert(sizeof(TraceParamsUBO) == 464, "Must match PathTraceParams in path
 
 struct alignas(16) DenoiseParamsUBO
 {
-    uint32_t Dims[4]{};      // x = traceW, y = traceH, z = stepSize, w = 0
+    uint32_t Dims[4]{};      // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uint32_t Flags[4]{};     // x = isFirstPass, y = isFinalPass, z = passIndex, w = anyMoved
     float Params[4]{};       // x = denoiseStrength, yzw = 0
     uint32_t OutDims[4]{};   // x = fullW, y = fullH, z = traceW, w = traceH
@@ -139,7 +153,7 @@ static_assert(sizeof(DeformParamsUBO) == 80, "Must match PTDeformParams in pt_de
 
 struct alignas(16) PtGuidePackParamsUBO
 {
-    uint32_t Dims[4]{}; // x = traceW, y = traceH, z = hasMotionTex, w = 0
+    uint32_t Dims[4]{}; // x = traceW, y = traceH, z = hasMotionTex, w = auto exposure
     Mathematics::Matrix4x4 InvProj{};
     Mathematics::Matrix4x4 InvView{};
     Mathematics::Matrix4x4 ViewProj{};
@@ -1006,7 +1020,7 @@ void PathTracingService::LoadShaders()
 
     auto loadCompute = [this](const char* pkgPath, const char* debugName, Rendering::ComputePipelineId& outPipe,
                               std::unique_ptr<Rendering::ShaderMeta>& outMeta,
-                              Rendering::DescriptorSetLayoutDesc& outLayout) {
+                              Rendering::DescriptorSetLayoutDesc& outLayout, bool denoiseStrips = false) {
         Rendering::ShaderPackage pkg{};
         std::string err;
         if (!Rendering::LoadShaderPkg(pkgPath, m_Device->PreferredShaderSource(), pkg, &err))
@@ -1043,23 +1057,34 @@ void PathTracingService::LoadShaders()
             outMeta.reset();
             return;
         }
+        if (denoiseStrips)
+            cd.Specialization.emplace().AddConstant(1u, 1u);
         outPipe = m_Device->InternComputePipeline(std::move(cd));
     };
 
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
+    const auto vendor = m_Device->GetCapabilities().vendor;
+    const bool denoiseStrips = UseDenoiseStrips(m_Device->GetAPI(), vendor);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
-                m_DenoiseSet0Layout);
-    // Specialize the three native motion scales so coarse passes can drop
+                m_DenoiseSet0Layout, denoiseStrips);
+    // Specialize the three motion scales so coarse passes can drop
     // reflection reconstruction and the first pass can drop variance reads.
     if (m_DenoisePipeline.IsValid())
     {
+        const auto hardware = m_Device->GetHardwareDescription();
+        Logger::Log::Info("PathTracing: wavelet denoiser on {} uses {}",
+                          hardware.empty() ? Rendering::GpuVendorName(vendor) : hardware.c_str(),
+                          denoiseStrips ? "16-column strips" : "native workgroup order");
         for (uint32_t passIndex = 0; passIndex < m_MotionDenoisePipelines.size(); ++passIndex)
         {
             const auto* desc = m_Device->LookupComputePipeline(m_DenoisePipeline);
             if (!desc)
                 break;
             auto motion = *desc;
-            motion.Specialization.emplace().AddConstant(0u, passIndex + 1u);
+            // Preserve the device schedule when specializing the motion scale.
+            if (!motion.Specialization)
+                motion.Specialization.emplace();
+            motion.Specialization->AddConstant(0u, passIndex + 1u);
             motion.DebugName += ".Motion";
             m_MotionDenoisePipelines[passIndex] = m_Device->InternComputePipeline(motion);
         }
@@ -2480,7 +2505,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool hadPrediction = vb->PredictedCameraFrame;
     vb->PredictedCameraFrame = false;
     vb->MotionBlend = 0u;
-    const bool canUseDevice = runDenoise && (useSubRes || nativeMotion || blend != 0u) && settings.TemporalUpscale &&
+    static const bool fsrNativeAA = Platform::EnvironmentSwitchEnabled("GE_PT_FSR_NATIVE_AA", false);
+    const bool nativeAA = fsrNativeAA && !useSubRes && width >= 64u && height >= 64u &&
+                          m_Device->GetAPI() == Rendering::GraphicsAPI::Vulkan &&
+                          m_Device->GetCapabilities().vendor == Rendering::GpuVendor::Amd;
+    const bool canUseDevice = runDenoise && (useSubRes || nativeMotion || blend != 0u || nativeAA) &&
+                              settings.TemporalUpscale &&
                               m_GuidePackPipeline.IsValid() && m_GuidePackMeta && (outHasRt || outCanCopy) &&
                               m_RestorePipeline.IsValid() && m_RestoreMeta && m_LinearSampler.IsValid();
     if (canUseDevice)
@@ -2507,9 +2537,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dDesc.SpecularHitDistanceFormat = Rendering::TextureFormat::R16_FLOAT;
             if (auto denoised = m_Device->CreateTemporalDenoisedUpscaler(dDesc))
             {
+                Logger::Log::Info("PathTracing: device denoised reconstruction available on {} for {}x{}",
+                                  m_Device->GetHardwareDescription(), width, height);
                 vb->MetalFXDenoised = std::shared_ptr<Rendering::ITemporalDenoisedUpscaler>(std::move(denoised));
             }
-            else if (useSubRes)
+            else if (useSubRes || nativeAA)
             {
                 Rendering::TemporalUpscalerDesc uDesc{};
                 uDesc.InputWidth = traceW;
@@ -2524,7 +2556,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
     }
     const bool useMetalFXDenoised = canUseDevice && vb->MetalFXDenoised != nullptr;
-    const bool useDeviceTemporal = useSubRes && canUseDevice && !useMetalFXDenoised && vb->DeviceUpscaler != nullptr;
+    const bool useDeviceTemporal = (useSubRes || nativeAA) && canUseDevice && !useMetalFXDenoised &&
+                                   vb->DeviceUpscaler != nullptr;
     if (!useMetalFXDenoised && !useDeviceTemporal && vb->UpscalerHasHistory)
         vb->UpscalerHasHistory->store(false);
     const bool useTsrUpscale =
@@ -3255,6 +3288,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         if (!dummyReactiveRG.IsValid() || !reactiveOutRG.IsValid())
             return outputHdr;
 
+        const bool fsrMotion = anyMoved && useSubRes && useDeviceTemporal &&
+                               vb->DeviceUpscaler->RequiresPreparedDepth();
+        const bool specializeMotion = (nativeMotion || fsrMotion) && passCount == m_MotionDenoisePipelines.size();
         for (uint32_t passIdx = 0; passIdx < passCount; ++passIdx)
         {
             const bool isFirst = !fullNetwork && (passIdx == 0u);
@@ -3271,9 +3307,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const size_t outBytes = evenPass ? vb->DenoisePingBytes : vb->DenoisePongBytes;
             const RG::RGTexture passOutTexRG = isFinal ? (useTsrUpscale ? tsrColorInputRG : outputHdr) : dummyOutRG;
             const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
-            const uint32_t dnGx = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            // Complete every wavelet phase block so the motion shader can use
+            // shared memory even at the right and bottom edges.
+            const bool motionTile = specializeMotion && m_MotionDenoisePipelines[passIdx].IsValid();
+            const uint32_t stride = motionTile ? (1u << passIdx) : 1u;
+            const uint32_t groupsX = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            const uint32_t dnGx = (groupsX + stride - 1u) & ~(stride - 1u);
             const uint32_t dnHeight = (isFinal && !useTsrUpscale) ? height : traceH;
-            const uint32_t dnGy = (dnHeight + 7u) / 8u;
+            const uint32_t groupsY = (dnHeight + 7u) / 8u;
+            const uint32_t dnGy = (groupsY + stride - 1u) & ~(stride - 1u);
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
@@ -3282,6 +3324,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Dims[0] = traceW;
             dp.Dims[1] = traceH;
             dp.Dims[2] = 1u << passIdx;
+            // Expand only the last diffuse pass of the three-scale FSR input.
+            const bool wideDiffuse = isFinal && passIdx == 2u && fsrMotion;
+            dp.Dims[3] = wideDiffuse ? 1u : 0u;
             dp.Flags[0] = isFirst ? 1u : 0u;
             dp.Flags[1] = isFinal ? 1u : 0u;
             dp.Flags[2] = passIdx;
@@ -3300,8 +3345,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             *dpUb.Ptr = dp;
 
             auto denoisePipeline = m_DenoisePipeline;
-            if (nativeMotion && passCount == m_MotionDenoisePipelines.size() &&
-                m_MotionDenoisePipelines[passIdx].IsValid())
+            if (motionTile)
                 denoisePipeline = m_MotionDenoisePipelines[passIdx];
 
             char dnPassName[kRenderViewNameCapacity];
@@ -3404,6 +3448,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     return frame.CreateTexture(texName, td);
                 };
 
+                const RG::RGTexture ptExposureRG =
+                    makeGuideTex("PathTracing.GuideExposure.View", Rendering::TextureFormat::R16_FLOAT, 1u, 1u);
                 const RG::RGTexture ptDepthRG =
                     makeGuideTex("PathTracing.GuideDepth.View", Rendering::TextureFormat::R32_FLOAT, traceW, traceH);
                 const RG::RGTexture ptMotionRG =
@@ -3422,7 +3468,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 const RG::RGTexture ptSpecHitDistRG =
                     makeGuideTex("PathTracing.GuideSpecDist.View", Rendering::TextureFormat::R16_FLOAT, traceW, traceH);
 
-                if (ptDepthRG.IsValid() && ptMotionRG.IsValid() && ptDiffAlbedoRG.IsValid() &&
+                if (ptExposureRG.IsValid() && ptDepthRG.IsValid() && ptMotionRG.IsValid() && ptDiffAlbedoRG.IsValid() &&
                     ptSpecAlbedoRG.IsValid() && ptNormalRG.IsValid() && ptRoughnessRG.IsValid() &&
                     ptSpecHitDistRG.IsValid())
                 {
@@ -3433,11 +3479,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     gp.Dims[0] = traceW;
                     gp.Dims[1] = traceH;
                     gp.Dims[2] = hasMotionVectors ? 1u : 0u;
+                    const auto& post = services.GetEffectivePostProcessSettings(viewId, worldId);
+                    gp.Dims[3] = post.IsAutoExposureActive() ? 1u : 0u;
                     gp.InvProj = invProjM;
                     gp.InvView = invViewM;
                     gp.ViewProj = curViewProjM;
                     gp.PrevViewProj = prevVp;
-                    gp.CameraPos = Mathematics::Vector4(eye.x, eye.y, eye.z, 1.0f);
+                    gp.CameraPos = Mathematics::Vector4(eye.x, eye.y, eye.z, post.Exposure);
                     *gpUb.Ptr = gp;
 
                     const uint32_t gpGx = (traceW + 7u) / 8u;
@@ -3453,6 +3501,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             p.Read(guideRG, RG::RGBufferRead::Storage);
                             if (hasMotionVectors)
                                 p.Read(motionVectors, RG::RGTextureRead::Sampled);
+                            if (exposure.Graph.IsValid())
+                                p.Read(exposure.Graph, RG::RGBufferRead::Storage);
+                            p.Write(ptExposureRG, RG::RGTextureWrite::Storage);
                             p.Write(ptDepthRG, RG::RGTextureWrite::Storage);
                             p.Write(ptMotionRG, RG::RGTextureWrite::Storage);
                             p.Write(ptDiffAlbedoRG, RG::RGTextureWrite::Storage);
@@ -3461,7 +3512,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             p.Write(ptRoughnessRG, RG::RGTextureWrite::Storage);
                             p.Write(ptSpecHitDistRG, RG::RGTextureWrite::Storage);
                         },
-                        [this, guidesReady, gpUb, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
+                        [this, guidesReady, gpUb, exposure, ptExposureRG, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
                          hasMotionVectors, motionVectors, fallbackBlack, ptDepthRG, ptMotionRG, ptDiffAlbedoRG,
                          ptSpecAlbedoRG, ptNormalRG, ptRoughnessRG, ptSpecHitDistRG, gpGx, gpGy](RG::RGContext& ctx) {
                             auto* dev = ctx.GetDevice();
@@ -3469,6 +3520,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             if (!dev || !cl || !m_GuidePackMeta)
                                 return;
                             const auto mvTex = hasMotionVectors ? ctx.GetTexture(motionVectors) : fallbackBlack;
+                            const auto exposureTex = ctx.GetTexture(ptExposureRG);
                             const auto depthTex = ctx.GetTexture(ptDepthRG);
                             const auto motTex = ctx.GetTexture(ptMotionRG);
                             const auto diffTex = ctx.GetTexture(ptDiffAlbedoRG);
@@ -3476,7 +3528,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             const auto normTex = ctx.GetTexture(ptNormalRG);
                             const auto roughTex = ctx.GetTexture(ptRoughnessRG);
                             const auto distTex = ctx.GetTexture(ptSpecHitDistRG);
-                            if (!mvTex.IsValid() || !depthTex.IsValid() || !motTex.IsValid() || !diffTex.IsValid() ||
+                            if (!exposureTex.IsValid() || !mvTex.IsValid() || !depthTex.IsValid() || !motTex.IsValid() || !diffTex.IsValid() ||
                                 !specTex.IsValid() || !normTex.IsValid() || !roughTex.IsValid() || !distTex.IsValid())
                             {
                                 return;
@@ -3503,6 +3555,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *m_GuidePackMeta, "oSpecHitDist",
                                                                             distTex);
                             Rendering::NamedDescriptorWriter wd(dev, ds, *m_GuidePackMeta, 0);
+                            Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *m_GuidePackMeta, "oExposure",
+                                                                            exposureTex);
+                            wd.AddStorageBuffer("uExposure", exposure.Buffer, exposure.Offset, exposure.Size);
                             wd.AddUniformBuffer("PtGuidePackParams", gpUb.Buffer, gpUb.Offset,
                                                 sizeof(PtGuidePackParamsUBO));
                             wd.AddStorageBuffer("PTGuideBuffer", guideBuf, 0, guideBytes);
@@ -3558,6 +3613,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                    viewId, "");
                     const auto denoisedUpscaler = vb->MetalFXDenoised;
                     const auto temporalUpscaler = vb->DeviceUpscaler;
+                    const auto ranges = services.Views().ResolveCameraRanges(viewId);
+                    const float frameMs = Time::GetDeltaTime() * 1000.0f;
                     const Mathematics::Matrix4x4 viewMat = cam.view;
                     const Mathematics::Matrix4x4 projMat = cam.proj;
 
@@ -3568,6 +3625,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             if (exposure.Graph.IsValid())
                                 p.Read(exposure.Graph, RG::RGBufferRead::Storage);
                             p.Read(tsrColorInputRG, RG::RGTextureRead::Sampled);
+                            if (useDeviceTemporal)
+                                p.Read(ptExposureRG, RG::RGTextureRead::Sampled);
                             p.Read(ptDepthRG, RG::RGTextureRead::Sampled);
                             p.Read(ptMotionRG, RG::RGTextureRead::Sampled);
                             p.Read(reactiveOutRG, RG::RGTextureRead::Sampled);
@@ -3583,7 +3642,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                         },
                         [this, history, guidesReady, exposure, width, height, useMetalFXDenoised, denoisedUpscaler, temporalUpscaler, tsrColorInputRG, ptDepthRG, ptMotionRG,
                          reactiveOutRG, ptDiffAlbedoRG, ptSpecAlbedoRG, ptNormalRG, ptRoughnessRG, ptSpecHitDistRG,
-                         upscaleTargetRG, viewMat, projMat, resetHistory](RG::RGContext& ctx) {
+                         upscaleTargetRG, viewMat, projMat, resetHistory, ptExposureRG, ranges, frameMs](RG::RGContext& ctx) {
                             const bool hadHistory = history->exchange(false);
                             if (!ctx.Cmd)
                                 return;
@@ -3613,6 +3672,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             else if (*guidesReady && temporalUpscaler)
                             {
                                 Rendering::TemporalUpscalerFrame uf{};
+                                // The path tracer jitters individual rays, not the camera projection.
+                                uf.Exposure = ctx.GetTexture(ptExposureRG);
+                                uf.FrameTimeMilliseconds = frameMs;
+                                uf.CameraNearMeters = ranges.Near;
+                                uf.CameraFarMeters = ranges.CullingRange;
+                                uf.VerticalFovRadians = 2.0f * std::atan2(1.0f, std::abs(projMat[1][1]));
                                 uf.Color = ctx.GetTexture(tsrColorInputRG);
                                 uf.Depth = ctx.GetTexture(ptDepthRG);
                                 uf.Motion = ctx.GetTexture(ptMotionRG);
@@ -3630,6 +3695,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                 return;
                             }
 
+                            if (temporalUpscaler && temporalUpscaler->RequiresPreparedDepth())
+                                Logger::Log::Warning("PathTracing: temporal dispatch unavailable, using spatial fallback");
                             // Reuse the temporal restore shader's spatial branch at the display extent.
                             auto* device = ctx.GetDevice();
                             const auto pipeline = ctx.GetOrCreatePipelineVariant(m_RestorePipeline);

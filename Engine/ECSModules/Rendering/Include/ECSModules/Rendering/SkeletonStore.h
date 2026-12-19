@@ -66,6 +66,17 @@ struct SkeletonRuntimeState {
     // animation graph, or a web page that writes CompactSkinMatrices itself.
     bool ExternalPoseActive = false;
 
+    // A simulation that runs after animation requests the next evaluated
+    // pose here. GPU dispatch still owns the atlas. Requests expire on use.
+    bool CpuPoseRequested = false;
+
+    bool ConsumeCpuPoseRequest()
+    {
+        const bool requested = CpuPoseRequested;
+        CpuPoseRequested = false;
+        return requested;
+    }
+
     // The one way to publish a palette offset. Stamping and assignment are
     // fused so a new producer cannot silently opt out of motion vectors.
     void SetAtlasPaletteOffset(uint32 offsetInBones)

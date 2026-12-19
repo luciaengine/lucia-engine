@@ -14,7 +14,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(std140, set = 0, binding = 0) uniform PtDenoiseParams
 {
-    uvec4 uDims;         // x = traceW, y = traceH, z = stepSize, w = 0
+    uvec4 uDims;         // x = traceW, y = traceH, z = stepSize, w = wide diffuse filter
     uvec4 uFlags;        // x = isFirstPass, y = isFinalPass, z = passIndex, w = motionActive
     vec4  uParams;       // x = denoiseStrength, y = neural weights, z = reflection guides, w = 0
     uvec4 uOutDims;      // x = fullW, y = fullH, z = traceW, w = traceH
@@ -73,9 +73,10 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
     return ge_dnGuide[idx * 3u].w;
 }
 
-// Zero selects the general pipeline. Native motion with three passes
+// Zero selects the general pipeline. Motion with three passes
 // uses one-based scale IDs, with the same flags and stride as the UBO.
 layout(constant_id = 0) const uint kMotionPass = 0u;
+layout(constant_id = 1) const uint kUseFilterStrips = 0u;
 
 uvec4 DenoiseFlags()
 {
@@ -104,9 +105,11 @@ shared vec4 tileAlbedo[2u * kTileSize];
 shared vec4 tileColor[2u * kTileSize];
 
 // Sharp reflections use a two-tap border on the first pass even in motion.
-// Later motion passes load just the 10x10 footprint of the 3x3 filter.
+// The wider diffuse kernel also needs the full 12x12 tile on its last pass.
 uint DenoiseBorder()
 {
+    if (DenoiseFlags().y != 0u && uDims.w != 0u)
+        return 2u;
     return DenoiseFlags().x == 0u && DenoiseFlags().w != 0u ? 1u : 2u;
 }
 
@@ -569,7 +572,9 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     // Keep each wavelet scale during motion with a smaller spatial footprint.
     bool mature = DenoiseFlags().x != 0u && histLen >= 80.0 && mom.w == 0.0 &&
                   ge_dnGuide[pxIdx * 3u + 2u].w >= 0.8;
-    int radius = (moving || mature) ? 1 : 2;
+    // Remove low-frequency blotches without widening the glossy lobe.
+    bool wideDiffuse = DenoiseFlags().y != 0u && uDims.w != 0u && !isSpecular;
+    int radius = wideDiffuse ? 2 : (moving || mature) ? 1 : 2;
     for (int dy = -radius; dy <= radius; ++dy)
     {
         for (int dx = -radius; dx <= radius; ++dx)
@@ -596,19 +601,27 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             vec4 qIn = tiled ? tileColor[uint(tap) + lobe * kTileSize] : DenoiseInput(qIdx, lobe);
             float qLum = Luminance(qIn.rgb);
 
-            float wN = exp(-max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05));
+            float normalError = max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05);
             float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
-            float wZ = exp(-abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5));
-            float wA = exp(-length(cAlbedo - qgAl.xyz) / 0.60);
-            float wL = exp(-abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL));
-
+            float depthError = abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5);
+            float albedoDelta = length(cAlbedo - qgAl.xyz);
+            // The bilateral weights share the same exponential. Keep the learned
+            // luminance confidence separate on the first neural pass.
+            float error = normalError + depthError + albedoDelta / 0.60;
             if (uParams.y > 0.5 && DenoiseFlags().x != 0u)
             {
                 float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
                 float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
-                wL = PtNeighborConfidence(delta, length(cAlbedo - qgAl.xyz));
+                kW *= PtNeighborConfidence(delta, albedoDelta);
             }
-            float w = kW * wN * wZ * wA * wL * qSpec;
+            else
+                error += abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL);
+            if (wideDiffuse)
+            {
+                kW = wCenter;
+                error += 0.15 * float(dx * dx + dy * dy);
+            }
+            float w = kW * exp(-error) * qSpec;
             sumColor += qIn.rgb * w;
             sumVar += qIn.a * w * w;
             sumWeight += w;
@@ -637,7 +650,7 @@ void main()
 {
     ivec2 traceDims = ivec2(uDims.xy);
     ivec2 fullDims = ivec2(max(uvec2(1u), uOutDims.xy));
-    bool adaptiveUpscale = (DenoiseFlags().y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
+    bool adaptiveUpscale = kMotionPass == 0u && (DenoiseFlags().y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
 
     if (adaptiveUpscale)
     {
@@ -717,13 +730,16 @@ void main()
     }
 
     ivec2 dims = traceDims;
-    uvec2 group = DenoiseFlags().z == 0u ? gl_WorkGroupID.xy : FilterGroup();
+    uvec2 group = gl_WorkGroupID.xy;
+    if (kUseFilterStrips != 0u && DenoiseFlags().z != 0u)
+        group = FilterGroup();
     ivec2 p = ivec2(group * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy);
-    // Group pixels by their phase modulo the stride. Incomplete blocks keep
-    // ordinary addressing, so dispatch sizes need no extra padding.
+    // Motion dispatches are padded to whole phase blocks. Edge lanes
+    // participate in the shared loads before the bounds check below.
     uvec2 stride = uvec2(DenoiseStride());
     uvec2 block = group / stride * stride;
-    bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
+    bool tiled = kMotionPass != 0u ||
+                 (uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy)));
     // In two-pass mode the coarse pass only handles unsettled
     // pixels. Leave all scales enabled for the higher quality settings.
     bool adaptiveFinal = DenoiseFlags().y != 0u && DenoiseFlags().z == 1u;

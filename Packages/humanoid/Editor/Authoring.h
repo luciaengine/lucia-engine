@@ -1,0 +1,1373 @@
+#pragma once
+
+#include "CharacterDocument.h"
+#include "CharacterOutput.h"
+#include "../Native/DnaProvider.h"
+#include "FaceShape.h"
+#include "FabricInspection.h"
+#include "Tailoring.h"
+#include "../Native/LayerContact.h"
+#include "DrawingFit.h"
+#include "../Native/FacePlayback.h"
+#include "SceneHead.h"
+#include "StarterRig.h"
+#include "Sculpt.h"
+#include "DigitDetail.h"
+#include "PreviewRig.h"
+#include "Image/PixelImage.h"
+#include "Image/Decode.h"
+#include "Image/Encode.h"
+#include "Types/StringUtils.h"
+#include "Types/ParseNumber.h"
+#include "Types/Fnv1a.h"
+#include "Assets/ModelAsset.h"
+#include "UndoRedo/UndoRedoService.h"
+
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace GameEngine::Humanoid
+{
+// A revision owns the editable GLB metadata, never its mesh and texture buffers.
+// Replacing the document expires the target even when the same panel stays open.
+class AuthoringHistory
+{
+    using History = Editor::UndoRedoService;
+    using Snapshot = History::SnapshotTarget::Snapshot;
+    struct Target
+    {
+        CharacterDocument& Document;
+        StarterSettings& Settings;
+        std::function<void()> Refresh;
+    };
+    using Handle = std::weak_ptr<Target>;
+
+    static bool Capture(const Handle& handle, Snapshot& bytes)
+    {
+        auto target = handle.lock();
+        if (!target)
+            return false;
+        const auto& s = target->Settings;
+        bytes = nlohmann::json::to_cbor({target->Document.Model, s.Duration, s.Lift, s.Sway,
+                                         s.Damping, s.Skirt, s.Action, s.Detailed});
+        return true;
+    }
+
+    static bool Restore(const Handle& handle, const Snapshot& bytes)
+    {
+        auto target = handle.lock();
+        if (!target)
+            return false;
+        auto state = nlohmann::json::from_cbor(bytes);
+        const auto current = Tailoring::Read(target->Document.Model);
+        const auto restored = Tailoring::Read(state[0]);
+        auto geometry = [](const nlohmann::json& model) -> const nlohmann::json& {
+            static const nlohmann::json empty;
+            const auto& extras = model.at("asset").at("extras");
+            return extras.contains("garmentGeometry") ? extras["garmentGeometry"] : empty;
+        };
+        const bool changedMesh = target->Settings.Skirt != state[5].get<bool>() ||
+            (state[0].contains("asset") && state[0]["asset"].contains("extras") &&
+             state[0]["asset"]["extras"].contains("humanoid") &&
+             (current.Cuts != restored.Cuts || current.Join != restored.Join || current.Pieces != restored.Pieces ||
+              current.Seams != restored.Seams ||
+              geometry(target->Document.Model) != geometry(state[0])));
+        target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
+                            state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};
+        target->Document.Model = std::move(state[0]);
+        if (changedMesh)
+        {
+            const auto& saved = target->Document.Model["asset"]["extras"]["humanoid"];
+            auto original = target->Settings;
+            original.Duration = saved["duration"];
+            original.Lift = saved["lift"];
+            original.Sway = saved["sway"];
+            original.Damping = saved["damping"];
+            original.Action = static_cast<Motion>(saved["action"].get<int>());
+            RebuildPanels(target->Document,original);
+        }
+        return true;
+    }
+
+    static void Notify(const Handle& handle, Editor::EditChangeKind kind)
+    {
+        if (auto target = handle.lock(); target && target->Refresh && kind == Editor::EditChangeKind::UndoRedo)
+            target->Refresh();
+    }
+
+    History::InteractiveEdit m_Edit;
+    std::shared_ptr<Target> m_Target;
+
+public:
+    void Attach(CharacterDocument& doc, StarterSettings& settings, std::function<void()> refresh)
+    {
+        m_Target.reset();
+        m_Edit.Cancel();
+        m_Target = std::make_shared<Target>(Target{doc, settings, std::move(refresh)});
+    }
+
+    void Begin(History* undo, const std::string& name)
+    {
+        if (undo && !m_Edit)
+            m_Edit = undo->BeginInteractiveEdit(name, History::SnapshotTarget(Handle(m_Target), Capture, Restore, Notify));
+    }
+
+    template <typename Apply>
+    void Preview(Apply apply)
+    {
+        if (m_Edit)
+            m_Edit.Preview(apply);
+        else
+            apply();
+    }
+
+    void Commit() { m_Edit.Commit(); }
+};
+
+class CharacterPreview
+{
+    using Json = nlohmann::json;
+    std::unique_ptr<ModelAsset> m_Model;
+    std::vector<size_t> m_MeshIds;
+    std::vector<Image::Image8> m_BaseColors;
+    std::vector<size_t> m_ColorIndices;
+
+    struct Surface
+    {
+        const Image::Image8* Image = nullptr;
+        float Cutoff = 0.f;
+        glm::vec2 UV[3]{};
+        glm::vec3 Tongue{};
+
+        // Repeat across UV seams and filter the mask with the color.
+        glm::vec4 Sample(glm::vec2 uv) const
+        {
+            const auto pos = glm::fract(uv) * glm::vec2(Image->Width, Image->Height) - .5f;
+            const auto base = glm::floor(pos);
+            const auto weight = pos - base;
+            const size_t x = base.x < 0 ? Image->Width - 1 : size_t(base.x);
+            const size_t y = base.y < 0 ? Image->Height - 1 : size_t(base.y);
+            const size_t nextX = (x + 1) % Image->Width;
+            const size_t nextY = (y + 1) % Image->Height;
+            auto texel = [&](size_t col, size_t row) {
+                return glm::vec4(glm::make_vec4(Image->Pixels.data() + (row * Image->Width + col) * 4));
+            };
+            return glm::mix(glm::mix(texel(x, y), texel(nextX, y), weight.x),
+                            glm::mix(texel(x, nextY), texel(nextX, nextY), weight.x), weight.y);
+        }
+    };
+    std::vector<float> m_Depth;
+    std::vector<size_t> m_Parts;
+    size_t m_Current = 0;
+    std::vector<glm::vec3> m_Points;
+    std::vector<uint8> m_Pixels;
+    glm::vec3 m_Center{};
+    float m_Span = 2.f;
+
+    void Triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color,
+                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light, const Surface& surface)
+    {
+        const auto normal = glm::cross(b - a, c - a);
+        if (!std::isfinite(normal.z) || std::abs(normal.z) < .001f)
+            return;
+        const int x0 = static_cast<int>(std::clamp(std::min({a.x, b.x, c.x}), 0.f, float(Width)));
+        const int x1 = static_cast<int>(std::clamp(std::max({a.x, b.x, c.x}), -1.f, float(Width - 1)));
+        const int y0 = static_cast<int>(std::clamp(std::min({a.y, b.y, c.y}), 0.f, float(Height)));
+        const int y1 = static_cast<int>(std::clamp(std::max({a.y, b.y, c.y}), -1.f, float(Height - 1)));
+        color = 255.f * glm::sqrt(glm::clamp(color, 0.f, 1.f));
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x)
+            {
+                const float v = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / normal.z;
+                const float w = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / normal.z;
+                const float u = 1.f - v - w;
+                const int k = y * Width + x;
+                const float z = u * a.z + v * b.z + w * c.z;
+                if (std::min({u, v, w}) < 0 || z <= m_Depth[k])
+                    continue;
+                auto pixel = color;
+                if (surface.Image)
+                {
+                    const auto uv = u * surface.UV[0] + v * surface.UV[1] + w * surface.UV[2];
+                    if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
+                        continue;
+                    const auto sample = surface.Sample(uv);
+                    if (sample.a < surface.Cutoff)
+                        continue;
+                    if (!Clay)
+                        pixel *= glm::vec3(sample) / 255.f;
+                }
+                m_Depth[k] = z;
+                m_Parts[k] = m_Current;
+                m_Points[k] = u * p + v * q + w * r;
+                if (Face && m_Current == 1 && !Clay)
+                {
+                    const float forward = 100.f * m_Points[k].z - Face->Eyes.z;
+                    pixel = glm::vec3(203, 191, 173) * Exposure *
+                            (.25f + .75f * glm::clamp((forward + 2.15f) * .49f, 0.f, 1.f));
+                    if (forward < -1.65f)
+                        pixel *= glm::vec3(1.f, .51f, .5f);
+                    if (glm::dot(surface.Tongue, glm::vec3(u, v, w)) > .01f)
+                        pixel *= glm::vec3(.85f, .33f, .41f);
+                }
+                if (Face && m_Current >= 2 && m_Current < 4 && !Clay)
+                {
+                    const auto rest = u * EyeRest[0] + v * EyeRest[1] + w * EyeRest[2];
+                    const auto offset = (rest - EyeCenters[m_Current - 2]) / Face->Scale -
+                                        glm::vec3(.46f * Gaze.x, -.32f * Gaze.y, 0);
+                    const float radius = glm::length(glm::vec2(offset));
+                    const auto eye = m_Current - 2;
+                    const auto uv = glm::vec2(offset.x, -offset.y);
+                    if (Sclera[eye].Valid)
+                        pixel = glm::vec3(Surface{&Sclera[eye]}.Sample(.5f + uv / 3.6f)) * Exposure;
+                    if (offset.z > 0 && radius < .59f)
+                    {
+                        if (Iris[eye].Valid)
+                        {
+                            const auto texel = Surface{&Iris[eye]}.Sample(.5f + uv / 1.22f);
+                            pixel = glm::vec3(texel) * glm::vec3(1.13f, .85f, .65f) * Exposure;
+                            pixel *= 1.f - .72f * glm::smoothstep(.48f, .59f, radius);
+                        }
+                        else
+                            pixel = radius < .25f || radius > .54f ? glm::vec3(22, 18, 16) : glm::vec3(89, 61, 43);
+                        if (glm::length(glm::vec2(offset) - glm::vec2(-.15f, .22f)) < .07f)
+                            pixel = glm::vec3(241);
+                    }
+                }
+                const bool edge = Wire && std::min({u, v, w}) < .085f;
+                float brightness = u * light.x + v * light.y + w * light.z;
+                if (Illustrated)
+                    brightness = brightness < .75f ? .62f : brightness < .92f ? .87f : 1.f;
+                for (int channel = 0; channel < 3; ++channel)
+                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(std::clamp(pixel[channel] * brightness, 0.f, 255.f));
+                m_Pixels[k * 4 + 3] = 255;
+            }
+    }
+
+public:
+    int Width = 600, Height = 320;
+
+    bool Resize(float width, float height)
+    {
+        if (width < 1 || height < 1)
+            return false;
+        const float factor = std::min(1.f, 1600.f / std::max(width, height));
+        const int w = std::max(1, int(std::round(width * factor)));
+        const int h = std::max(1, int(std::round(height * factor)));
+        if (w == Width && h == Height)
+            return false;
+        Pan *= float(h) / Height;
+        Width = w;
+        Height = h;
+        m_Depth.clear();
+        return true;
+    }
+
+    struct JointHandle
+    {
+        glm::vec2 Center;
+        size_t Node;
+    };
+    std::vector<JointHandle> Joints;
+    std::optional<size_t> SelectedJoint;
+    FabricInspection Fabric;
+    std::array<DrapedCloth,5> Cloth;
+    std::vector<std::vector<glm::vec3>> PreviousCloth;
+    std::vector<glm::mat4> ClothToBind;
+    bool SimulateCloth = false, RuntimeCloth = false;
+    float ClothPhase = 0, ClothWind = .65f;
+    bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
+    float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
+    bool Starter = true;
+    bool Hair = true, Clothing = true, Clay = false, Rig = false, Perspective = true;
+    bool Guide = false, RightHand = false;
+    size_t MeshCount() const { return m_MeshIds.size(); }
+    size_t InkPixels = 0, NailContacts = 0;
+    bool Reference = false, Split = false;
+    float Pitch = 0, Exposure = 1;
+    glm::vec2 Pan{}, Gaze{};
+    struct ReferenceView
+    {
+        Image::Image8 Photo;
+        float Scale = 1.f, Alpha = .5f, Crown = 0.f, Floor = 1.f;
+        DrawingFit::Pins Pins{};
+        glm::vec2 Offset{};
+    };
+    std::array<ReferenceView, 4> Drawings;
+    bool CalibrateDrawings = true, ProfileArms = false;
+    int DrawingIndex = 0, PinIndex = -1;
+    bool PinDrawing(glm::vec2 pixel)
+    {
+        auto& d = Drawing();
+        if (!d.Photo.Valid || !Reference || PinIndex < 0 || PinIndex >= int(d.Pins.size()))
+            return false;
+        const glm::vec2 size(Width,Height), photo(d.Photo.Width,d.Photo.Height);
+        const float scale = d.Scale*std::min(size.x/photo.x,size.y/photo.y);
+        const auto uv = (pixel-size*(.5f+d.Offset))/(scale*photo)+.5f;
+        if (!(uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1) || (Split && pixel.x >= Width*.5f))
+            return false;
+        d.Pins[PinIndex] = {uv.x,uv.y};
+        PinIndex = -1;
+        return true;
+    }
+    ReferenceView& Drawing() { return Drawings[DrawingIndex]; }
+    void SelectDrawing(int i)
+    {
+        PinIndex = -1;
+        DrawingIndex = std::clamp(i, 0, 3);
+        Yaw = DrawingIndex == 3 ? 180.f : 45.f * DrawingIndex;
+        Pitch = 0;
+        Reference = Drawing().Photo.Valid;
+    }
+    Json SaveDrawings() const
+    {
+        Json views = Json::array();
+        for (const auto& d : Drawings)
+        {
+            if (!d.Photo.Valid)
+            {
+                views.push_back(nullptr);
+                continue;
+            }
+            const auto png = Image::EncodePng(d.Photo.Pixels,d.Photo.Width,d.Photo.Height);
+            if (png.empty())
+                return {};
+            views.push_back({{"png", Base64Encode(std::span<const uint8_t>(png))},
+                             {"pins",d.Pins},{"crown",d.Crown},{"floor",d.Floor},{"scale",d.Scale},{"alpha",d.Alpha},{"x",d.Offset.x},{"y",d.Offset.y}});
+        }
+        return {{"calibrate",CalibrateDrawings},{"profileArms",ProfileArms},{"views",views},{"index",DrawingIndex},{"show",Reference},{"split",Split}};
+    }
+
+    bool LoadDrawings(const Json& data)
+    {
+        try
+        {
+            const auto& views = data.at("views");
+            const int index = data.at("index").get<int>();
+            const bool show = data.at("show").get<bool>(), split = data.at("split").get<bool>();
+            if (!views.is_array() || views.size() != Drawings.size() || index < 0 || index >= int(views.size()))
+                return false;
+            decltype(Drawings) decoded{};
+            for (size_t i = 0; i < views.size(); ++i)
+            {
+                const auto& view = views[i];
+                if (view.is_null())
+                    continue;
+                auto bytes = Base64Decode(view.at("png").get_ref<const std::string&>());
+                if (!bytes || bytes->empty())
+                    return false;
+                auto& d = decoded[i];
+                d.Photo = Image::Decode8(*bytes,"Drawing reference",Image::DecodeChannels::Rgba);
+                if (!d.Photo.Valid)
+                    return false;
+                if (view.contains("pins"))
+                {
+                    view.at("pins").get_to(d.Pins);
+                    for (auto pin : d.Pins)
+                        for (float v : pin)
+                            if (!(v >= 0 && v <= 1))
+                                return false;
+                }
+                d.Crown = view.value("crown",0.f);
+                d.Floor = view.value("floor",1.f);
+                if (!(d.Crown >= 0 && d.Floor <= 1 && d.Floor-d.Crown >= .05f))
+                    return false;
+                d.Scale = std::clamp(view.at("scale").get<float>(),.1f,6.f);
+                d.Alpha = std::clamp(view.at("alpha").get<float>(),0.f,1.f);
+                d.Offset = glm::clamp(glm::vec2(view.at("x").get<float>(),view.at("y").get<float>()),-6.f,6.f);
+            }
+            const bool calibrate = data.value("calibrate",true), arms = data.value("profileArms",false);
+            CalibrateDrawings = calibrate;
+            ProfileArms = arms;
+            Drawings = std::move(decoded);
+            SelectDrawing(index);
+            Reference = show && Drawing().Photo.Valid;
+            Split = split;
+            return true;
+        }
+        catch (const Json::exception&)
+        {
+            return false;
+        }
+    }
+
+    bool Reconstruct(CharacterDocument& doc, bool pose) const
+    {
+        if (!Starter || Face)
+            return false;
+        DrawingFit fit;
+        for (int i = 0; i < int(Drawings.size()); ++i)
+            fit.Measure(Drawings[i].Photo,i,Drawings[i].Crown,Drawings[i].Floor,Drawings[i].Pins);
+        return fit.Apply(doc,pose);
+    }
+
+    void FitDrawing()
+    {
+        auto& view = Drawing();
+        const auto& photo = view.Photo;
+        if (!photo.Valid || m_Depth.empty())
+            return;
+        glm::vec2 low(Width, Height), high(0), a(photo.Width, photo.Height), b(0);
+        for (int y = 0; y < Height; ++y)
+            for (int x = 0; x < Width; ++x)
+                if (m_Depth[y * Width + x] > -1e20f)
+                {
+                    low = glm::min(low, glm::vec2(x,y));
+                    high = glm::max(high, glm::vec2(x,y));
+                }
+        const auto first = uint32(view.Crown*(photo.Height-1)), last = uint32(view.Floor*(photo.Height-1));
+        for (uint32 y = first; y <= last; ++y)
+            for (uint32 x = 0; x < photo.Width; ++x)
+            {
+                if (DrawingFit::Foreground(photo,size_t(y)*photo.Width+x))
+                {
+                    a = glm::min(a, glm::vec2(x,y));
+                    b = glm::max(b, glm::vec2(x,y));
+                }
+            }
+        if (view.Crown > 0)
+            a.y = float(first);
+        if (view.Floor < 1)
+            b.y = float(last);
+        if (b.x < a.x || high.y <= low.y || b.y <= a.y)
+            return;
+        const float fit = std::min(float(Width) / photo.Width, float(Height) / photo.Height);
+        view.Scale = glm::clamp((high.y - low.y) / ((b.y - a.y) * fit), .1f, 6.f);
+        const glm::vec2 size(Width, Height);
+        view.Offset = .5f * (low + high - size - fit * view.Scale *
+                      (a + b - glm::vec2(photo.Width,photo.Height))) / size;
+    }
+    std::string Frame;
+    std::vector<std::pair<glm::vec2, std::string>> Landmarks;
+
+    const std::vector<uint8>& Pixels() const { return m_Pixels; }
+
+    glm::quat Rotation() const
+    {
+        return glm::angleAxis(glm::radians(Pitch), glm::vec3(1, 0, 0)) *
+            glm::angleAxis(glm::radians(Yaw), glm::vec3(0, 1, 0));
+    }
+
+    std::optional<FaceShape> Face;
+    std::array<glm::vec3, 2> EyeCenters{};
+
+    std::array<Image::Image8, 2> Iris, Sclera;
+    FacePlayback Playback;
+    StrandGroom Scalp, Brows;
+    std::string ScalpSource;
+    bool AutoFit = true;
+
+    CharacterDocument SceneModel(const CharacterDocument& doc, const CharacterDocument* body = nullptr,
+                                 glm::vec3 offset = {}, void* player = nullptr, PosePlayer sample = nullptr, bool live = false) const
+    {
+        if (!Face || !m_Model)
+            return {};
+        auto shape = *Face;
+        doc.Model.at("face").get_to(shape.Weights);
+        SceneHead output;
+        if (body && !output.BindHead(*body,shape,offset))
+            return {};
+        output.Surface(m_Model->GetMesh(0), 0, shape, &m_BaseColors.front());
+        output.Surface(m_Model->GetMesh(1), 1, shape, nullptr);
+        for (size_t eye = 0; eye < 2; ++eye)
+        {
+            constexpr int size = 512;
+            Image::Image8 image;
+            image.Width = image.Height = size;
+            image.Channels = 4;
+            image.Pixels.resize(size * size * 4, 255);
+            image.Valid = true;
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                {
+                    const auto uv = (glm::vec2(x, y) + .5f) / float(size);
+                    const auto offset = (uv - .5f) * 3.6f - glm::vec2(.46f, .32f) * Gaze;
+                    const float radius = glm::length(offset);
+                    auto color = Sclera[eye].Valid ? glm::vec3(Surface{&Sclera[eye]}.Sample(uv)) : glm::vec3(218);
+                    if (radius < .59f)
+                        color = Iris[eye].Valid ? glm::vec3(Surface{&Iris[eye]}.Sample(.5f + offset / 1.22f)) :
+                                radius < .25f ? glm::vec3(20) : glm::vec3(89, 61, 43);
+                    for (int c = 0; c < 3; ++c)
+                        image.Pixels[(y * size + x) * 4 + c] = uint8_t(glm::clamp(color[c], 0.f, 255.f));
+                }
+            output.Surface(m_Model->GetMesh(2 + eye), 2 + eye, shape, &image, EyeCenters[eye]);
+        }
+        output.Hair(Brows, shape, true);
+        output.Hair(Scalp, shape, false);
+        if (live && (Playback.Selected >= Playback.Clips.size() || !output.Live(Playback.Clips[Playback.Selected])))
+            return {};
+        if (!live && sample && (Playback.Selected >= Playback.Clips.size() ||
+                       !output.Animate(Playback.Clips[Playback.Selected],player,sample,shape)))
+            return {};
+        return output.Finish();
+    }
+
+    // A face project contains edits only. Verify the open local sources before applying strand indices.
+    std::string FaceProject(const CharacterDocument& doc) const
+    {
+        if (!Face)
+            return {};
+        return Json{{"type","lucia-face-1"}, {"dna",Hashing::Fnv1a64(doc.Binary.data(),doc.Binary.size())},
+                    {"hair",Hashing::Fnv1a64(ScalpSource.data(),ScalpSource.size())}, {"fit",AutoFit},
+                    {"shape",doc.Model.at("face")}, {"edits",Scalp.Edits()}, {"strands",Scalp.Count()},
+                    {"exposure",Exposure}, {"gaze",{Gaze.x,Gaze.y}}, {"illustrated",Illustrated},
+                    {"camera",{Yaw,Pitch,Zoom}}, {"wind",Scalp.Wind}, {"stiffness",Scalp.Stiffness},
+                    {"damping",Scalp.Damping}}.dump();
+    }
+
+    bool RestoreFaceProject(CharacterDocument& doc, std::string_view bytes)
+    {
+        if (!Face || bytes.size() > 16000000)
+            return false;
+        const auto data = Json::parse(bytes,nullptr,false);
+        try
+        {
+            if (!data.is_object() || data.at("type") != "lucia-face-1" ||
+                data.at("dna") != Hashing::Fnv1a64(doc.Binary.data(),doc.Binary.size()) ||
+                data.at("hair") != Hashing::Fnv1a64(ScalpSource.data(),ScalpSource.size()) ||
+                data.at("strands") != Scalp.Count())
+                return false;
+            const auto& edits = data.at("edits");
+            const auto& shape = data.at("shape");
+            if (!shape.is_array() || shape.size() != FaceShape::Labels.size() ||
+                !std::ranges::all_of(shape, [](const Json& n) { return n.is_number() && n >= -1 && n <= 1; }) ||
+                !edits.is_array() || edits.size() > Scalp.Count())
+                return false;
+            for (const auto& entry : edits)
+                if (!entry.is_array() || entry.size() != 6 || !entry[0].is_number_unsigned() ||
+                    entry[0] >= Scalp.Count() || !entry[5].is_number_unsigned() || entry[5] > 0xffffffffu ||
+                    !std::ranges::all_of(entry, [](const Json& n) { return n.is_number(); }) ||
+                    entry[4] < .05f || entry[4] > 1)
+                    return false;
+            const auto& camera = data.at("camera");
+            const auto& gaze = data.at("gaze");
+            const auto aim = glm::vec2(gaze.at(0).get<float>(),gaze.at(1).get<float>());
+            const auto yaw = camera.at(0).get<float>(), pitch = camera.at(1).get<float>();
+            const auto zoom = camera.at(2).get<float>(), exposure = data.at("exposure").get<float>();
+            const auto wind = data.at("wind").get<float>(), stiffness = data.at("stiffness").get<float>();
+            const auto damping = data.at("damping").get<float>();
+            const bool fit = data.at("fit").get<bool>(), ink = data.at("illustrated").get<bool>();
+            if (fit != AutoFit && (!m_Model || !FitScalp(fit)))
+                return false;
+            Scalp.SetEdits(edits);
+            doc.Model["groom"] = Scalp.Edits();
+            doc.Model["face"] = shape;
+            Gaze = glm::clamp(aim,-1.f,1.f);
+            Yaw = std::clamp(yaw,-180.f,180.f);
+            Pitch = std::clamp(pitch,-90.f,90.f);
+            Zoom = std::clamp(zoom,.25f,12.f);
+            Exposure = std::clamp(exposure,.2f,2.f);
+            Illustrated = ink;
+            Scalp.Wind = std::clamp(wind,-1.f,1.f);
+            Scalp.Stiffness = std::clamp(stiffness,0.f,1.f);
+            Scalp.Damping = std::clamp(damping,0.f,1.f);
+            Scalp.ResetMotion();
+            return true;
+        }
+        catch (const Json::exception&)
+        {
+            return false;
+        }
+    }
+
+    bool FitScalp(bool fit)
+    {
+        std::vector<glm::vec3> neutral;
+        for (const auto& vertex : m_Model->GetMeshes()[0].Vertices)
+            neutral.push_back(glm::make_vec3(vertex.Position));
+        const auto eyes = fit ? std::optional(Face->Eyes) : std::nullopt;
+        if (!Scalp.Load(ScalpSource, neutral, false, eyes))
+            return false;
+        AutoFit = fit;
+        return true;
+    }
+
+    std::vector<glm::vec3> Head;
+    glm::vec3 EyeRest[3]{};
+
+    bool HasHair() const { return HasHairCards() || !Scalp.Empty() || !Brows.Empty(); }
+
+    bool HasHairCards() const { return Face && m_MeshIds.size() > 4; }
+
+    bool LoadHair(CharacterDocument& doc, std::string_view bytes)
+    {
+        CharacterDocument sidecar;
+        CharacterPreview cards;
+        std::string error;
+        if (!Face || HasHairCards() || !sidecar.Open(bytes, error) || !cards.Load(sidecar))
+            return false;
+        const auto firstImage = m_BaseColors.size();
+        for (auto& image : cards.m_BaseColors)
+            m_BaseColors.push_back(std::move(image));
+        for (auto& mesh : cards.m_Model->GetMeshesMutable())
+        {
+            // Sidecar coordinates are baked in meters. Face edits operate in centimeters.
+            for (auto& v : mesh.Vertices)
+                for (int axis = 0; axis < 3; ++axis)
+                    v.Position[axis] *= 100.f;
+            const size_t material = mesh.MaterialIndex;
+            m_ColorIndices.push_back(material < cards.m_ColorIndices.size()
+                ? firstImage + cards.m_ColorIndices[material] : m_BaseColors.size());
+            m_MeshIds.push_back(doc.Model["meshes"].size());
+            doc.Model["meshes"].push_back({{"name", "Hair"}});
+            m_Model->GetMeshesMutable().push_back(std::move(mesh));
+        }
+        return HasHairCards();
+    }
+
+    bool LoadFace(CharacterDocument& doc, ReadDna read, Image::Image8 color)
+    {
+        m_Model = std::make_unique<ModelAsset>(GUID::Generate(), "Face.dna");
+        auto receive = [](void* context, const DnaVertex* data, size_t count, const uint32_t* indices, size_t size) {
+            auto& view = *static_cast<CharacterPreview*>(context);
+            const size_t id = view.m_MeshIds.size();
+            if (id >= 4 || !count || !size || size % 3 || *std::max_element(indices, indices + size) >= count)
+                return false;
+            Mesh mesh;
+            mesh.Vertices.resize(count);
+            glm::vec3 low(1e9f), high(-1e9f);
+            for (size_t i = 0; i < count; ++i)
+            {
+                const auto& v = data[i];
+                auto& target = mesh.Vertices[i];
+                const glm::vec3 p(v.X, v.Y, v.Z);
+                if (!std::isfinite(glm::dot(p, p)) || !std::isfinite(v.Nx + v.Ny + v.Nz))
+                    return false;
+                low = glm::min(low, p);
+                high = glm::max(high, p);
+                target.Position[0] = v.X;
+                target.Position[1] = v.Y;
+                target.Position[2] = v.Z;
+                target.Normal[0] = v.Nx;
+                target.Normal[1] = v.Ny;
+                target.Normal[2] = v.Nz;
+                target.TexCoords[0] = v.U;
+                target.TexCoords[1] = v.V;
+            }
+            if (id >= 2)
+                view.EyeCenters[id - 2] = (low + high) * .5f;
+            mesh.Indices.assign(indices, indices + size);
+            view.m_Model->GetMeshesMutable().push_back(std::move(mesh));
+            view.m_MeshIds.push_back(id);
+            return true;
+        };
+        if (!read(doc.Binary.data(), doc.Binary.size(), this, receive) || m_MeshIds.size() != 4)
+            return false;
+        const float distance = EyeCenters[0].x - EyeCenters[1].x;
+        if (distance < 3.f || distance > 10.f)
+            return false;
+        for (const auto& vertex : m_Model->GetMeshes()[0].Vertices)
+            Head.push_back(glm::make_vec3(vertex.Position));
+        Face.emplace();
+        Face->Scale = distance / 6.4f;
+        Face->Eyes = (EyeCenters[0] + EyeCenters[1]) * .5f;
+        m_Center = .01f * (Face->Eyes - glm::vec3(0, 1, 5) * Face->Scale);
+        m_Span = .33f * Face->Scale;
+        m_BaseColors.push_back(std::move(color));
+        doc.Model["face"] = Face->Weights;
+        for (auto name : {"Face", "Teeth", "Left eye", "Right eye"})
+            doc.Model["meshes"].push_back({{"name", name}});
+        return true;
+    }
+
+    bool Load(const CharacterDocument& doc)
+    {
+        auto model = std::make_unique<ModelAsset>(GUID::Generate(), "Preview.glb");
+        const auto data = doc.Encode();
+        if (!model->LoadFromData({reinterpret_cast<const uint8*>(data.data()), data.size()}))
+            return false;
+        PreviousCloth.clear();
+        m_Model = std::move(model);
+        const auto& images = m_Model->GetEmbeddedImages();
+        m_BaseColors.clear();
+        m_BaseColors.resize(images.size());
+        m_ColorIndices.assign(m_Model->GetMaterialCount(), images.size());
+        for (uint32 i = 0; i < m_Model->GetMaterialCount(); ++i)
+        {
+            const auto& material = m_Model->GetMaterial(i);
+            const std::string_view ref = material.DiffuseTexture;
+            if (!IsEmbeddedTextureRef(ref))
+                continue;
+            const auto index = ParseUnsigned(ref.substr(kEmbeddedTexturePrefixLen));
+            if (!index || *index >= images.size())
+                continue;
+            m_ColorIndices[i] = *index;
+            if (!m_BaseColors[*index].Valid)
+                m_BaseColors[*index] = Image::Decode8(images[*index].Data, "Humanoid base color", Image::DecodeChannels::Rgba);
+        }
+        m_MeshIds.clear();
+        for (size_t i = 0; i < doc.Model["meshes"].size(); ++i)
+            for (size_t j = 0; j < doc.Model["meshes"][i]["primitives"].size(); ++j)
+                m_MeshIds.push_back(i);
+        glm::vec3 low(1e20f), high(-1e20f);
+        for (const auto& mesh : m_Model->GetMeshes())
+            for (const auto& vertex : mesh.Vertices)
+            {
+                low = glm::min(low, glm::make_vec3(vertex.Position));
+                high = glm::max(high, glm::make_vec3(vertex.Position));
+            }
+        m_Center = (low + high) * .5f;
+        m_Span = std::max({high.y - low.y, .54f * (high.x - low.x), .001f}) * 1.12f;
+        return true;
+    }
+
+    std::optional<glm::vec3> Pick(int x, int y) const
+    {
+        if (x < 0 || x >= Width || y < 0 || y >= Height || m_Depth.empty() || m_Depth[y * Width + x] <= -1e20f)
+            return {};
+        return m_Points[y * Width + x];
+    }
+
+    std::optional<size_t> Part(int x, int y) const
+    {
+        if (!Pick(x, y))
+            return {};
+        return m_Parts[y * Width + x];
+    }
+
+    // Starter panels have one rigid influence per vertex. Store the last
+    // resolved drape in bind space, so playing the clip applies the pose once.
+    void BakeDrape(CharacterDocument& doc) const
+    {
+        if (!SimulateCloth || !Clothing || !m_Model || ClothToBind.empty() || doc.Binary.size() < 8)
+            return;
+        for (size_t i = 0; i < PreviousCloth.size(); ++i)
+        {
+            const auto& points = PreviousCloth[i];
+            if (points.empty())
+                continue;
+            const auto& mesh = m_Model->GetMesh(i);
+            if (!mesh.IsSkinned() || mesh.Vertices.size() != points.size())
+                continue;
+            auto& primitive = doc.Model["meshes"].at(m_MeshIds.at(i))["primitives"][0];
+            const auto id = primitive["attributes"]["POSITION"].get<size_t>();
+            auto& accessor = doc.Model["accessors"].at(id);
+            const auto& view = doc.Model["bufferViews"].at(accessor["bufferView"].get<size_t>());
+            const size_t offset = view.value("byteOffset",size_t{});
+            if (accessor.value("count",size_t{}) != points.size() || offset > doc.Binary.size()-8 ||
+                points.size() > (doc.Binary.size()-8-offset)/12)
+                continue;
+            glm::vec3 low(1.e20f), high(-1.e20f);
+            for (size_t k = 0; k < points.size(); ++k)
+            {
+                const auto& matrix = ClothToBind.at(mesh.Joints0[k*4]);
+                const auto point = glm::vec3(matrix*glm::vec4(points[k],1))*glm::vec3(-1,1,1);
+                low = glm::min(low,point);
+                high = glm::max(high,point);
+                std::memcpy(doc.Binary.data()+8+offset+12*k,glm::value_ptr(point),12);
+            }
+            accessor["min"] = {low.x,low.y,low.z};
+            accessor["max"] = {high.x,high.y,high.z};
+        }
+    }
+
+    // Export a standalone rig. Projects retain every layer, including hidden ones.
+    CharacterDocument VisibleRig(CharacterDocument doc) const
+    {
+        if (!Starter || doc.Binary.empty())
+            return doc;
+        BakeDrape(doc);
+        const auto pattern = Tailoring::Read(doc.Model);
+        auto& model = doc.Model;
+        auto& meshes = model["meshes"];
+        Json retained = Json::array();
+        for (auto& node : model["nodes"])
+        {
+            if (!node.contains("mesh"))
+                continue;
+            auto& mesh = meshes.at(node["mesh"].get<size_t>());
+            const auto name = mesh["name"].get<std::string>();
+            const auto garment = FabricInspection::Garment(name);
+            const bool toe = name.find("toe ") != std::string::npos;
+            if ((garment >= 0 && !Fabric.Visible[garment]) ||
+                (!Hair && (name == "Back hair" || name == "Fringe" || name == "Crown")) ||
+                (Clothing && toe && name.ends_with(" nail")) ||
+                (!Clothing && (name.ends_with("boot") || name == "Belt" || name == "Skirt" || name == "Scarf")))
+            {
+                node.erase("mesh");
+                node.erase("skin");
+                continue;
+            }
+            if (!Clothing && (toe || name.ends_with("foot") || garment >= 0))
+                mesh["primitives"][0]["material"] = 0;
+            if (Clothing && RuntimeCloth && garment >= 0)
+            {
+                auto& primitive = mesh["primitives"][0];
+                const size_t count = model["accessors"].at(primitive["attributes"]["POSITION"].get<size_t>())["count"];
+                const size_t size = count*12;
+                const auto view = model["bufferViews"].size();
+                const auto zero = model["accessors"].size();
+                model["bufferViews"].push_back({{"buffer",0},{"byteOffset",doc.Binary.size()-8},{"byteLength",size}});
+                model["accessors"].push_back({{"bufferView",view},{"componentType",5126},{"count",count},
+                    {"type","VEC3"},{"min",{0,0,0}},{"max",{0,0,0}}});
+                doc.Binary.append(size,'\0');
+                const auto length = uint32_t(doc.Binary.size()-8);
+                std::memcpy(doc.Binary.data(),&length,4);
+                model["buffers"][0]["byteLength"] = length;
+                auto add = [&](std::string name,float value) {
+                    primitive["targets"].push_back({{"POSITION",zero}});
+                    mesh["extras"]["targetNames"].push_back(name);
+                    mesh["weights"].push_back(value);
+                };
+                const auto& fabric = Tailoring::Fabrics[pattern.Material[garment]];
+                add("Cloth stiffness",fabric.Stiffness);
+                add("Cloth retention",fabric.Damping);
+                add("Cloth wind",ClothWind);
+                add("Humanoid.Cloth."+std::to_string(pattern.Layer(garment))+std::to_string(garment),1);
+            }
+            node["mesh"] = retained.size();
+            retained.push_back(std::move(mesh));
+        }
+        meshes = std::move(retained);
+        model["asset"].erase("extras");
+        return doc;
+    }
+
+    std::string SurfaceObj(const CharacterDocument& doc, const StarterSettings& settings)
+    {
+        CharacterOutput output(false);
+        Render(doc, settings, "Body", &output);
+        return std::move(output.Text);
+    }
+
+    std::string MeasurementCsv(const CharacterDocument& doc, const StarterSettings& settings)
+    {
+        CharacterOutput output(true);
+        Render(doc, settings, "Body", &output);
+        return std::move(output.Text);
+    }
+
+    template<typename Write>
+    bool WriteMaps(const CharacterDocument& doc, Write write) const
+    {
+        bool any = false;
+        for (size_t i = 0; i < m_BaseColors.size(); ++i)
+            if (m_BaseColors[i].Valid)
+            {
+                if (!write("Texture-" + std::to_string(i), m_BaseColors[i]))
+                    return false;
+                any = true;
+            }
+        if (Face)
+            for (size_t side = 0; side < 2; ++side)
+            {
+                if (Iris[side].Valid && !write("Iris-" + std::to_string(side), Iris[side]))
+                    return false;
+                if (Sclera[side].Valid && !write("Sclera-" + std::to_string(side), Sclera[side]))
+                    return false;
+                any |= Iris[side].Valid || Sclera[side].Valid;
+            }
+        if (doc.Model.contains("materials"))
+        {
+            size_t id = 0;
+            for (const auto& material : doc.Model["materials"])
+            {
+                ++id;
+                if (!material.contains("pbrMetallicRoughness"))
+                    continue;
+                const auto& pbr = material["pbrMetallicRoughness"];
+                if (!pbr.is_object())
+                    continue;
+                const auto color = pbr.value("baseColorFactor", Json::array({1,1,1,1}));
+                if (!color.is_array() || color.size() != 4 ||
+                    !std::ranges::all_of(color, [](const Json& v) { return v.is_number(); }))
+                    continue;
+                Image::Image8 pixel;
+                pixel.Valid = true;
+                pixel.Channels = 4;
+                pixel.Height = pixel.Width = 1;
+                for (int c = 0; c < 4; ++c)
+                {
+                    const float linear = std::clamp(color[c].get<float>(), 0.f, 1.f);
+                    const float srgb = linear <= .0031308f ? 12.92f * linear : 1.055f * std::pow(linear, 1.f / 2.4f) - .055f;
+                    pixel.Pixels.push_back(static_cast<uint8>(std::lround(255 * (c == 3 ? linear : srgb))));
+                }
+                if (!write("BaseColorFactor-" + std::to_string(id), pixel))
+                    return false;
+                any = true;
+            }
+        }
+        return any;
+    }
+
+    const std::vector<uint8>& Render(const CharacterDocument& doc, const StarterSettings& settings, std::string_view page, CharacterOutput* output = nullptr)
+    {
+        m_Pixels.assign(Width * Height * 4, 0);
+        for (int y = 0; y < Height; ++y)
+            for (int x = 0; x < Width; ++x)
+            {
+                const int k = (y * Width + x) * 4;
+                const float u = (x - Width * .5f) / Width, v = (y - Height * .5f) / Height;
+                const auto tone = static_cast<uint8>(55 - 66 * (u * u + v * v));
+                m_Pixels[k] = tone;
+                m_Pixels[k + 1] = tone + 6;
+                m_Pixels[k + 2] = tone + 16;
+                m_Pixels[k + 3] = 255;
+            }
+        m_Points.resize(Width * Height);
+        m_Depth.assign(Width * Height, -1e20f);
+        m_Parts.resize(Width * Height);
+        if (!m_Model)
+            return m_Pixels;
+        if (!output && !Frame.empty())
+            page = Frame;
+        PreviewRig rig;
+        rig.Evaluate(doc, Starter ? &settings : nullptr, Phase,
+                     Starter && !output && Reference && DrawingIndex == 2 && ProfileArms);
+        glm::vec3 center = m_Center;
+        float span = m_Span;
+        if (!Starter && (page == "Face" || page == "Eyes" || page == "Hair") && span > .7f)
+        {
+            center.y += span * .38f;
+            span *= .29f;
+        }
+        if (Starter)
+        {
+            if (page == "Face" || page == "Hair" || page == "Eyes")
+            {
+                center = {0, 1.56f, 0};
+                if (!rig.Palettes.empty() && rig.Palettes.front().size() > 4)
+                    center = glm::vec3(rig.Palettes.front()[4] * glm::vec4(center, 1));
+                span = page == "Eyes" ? .22f : .54f;
+            }
+            if (page == "Hands" || page == "Feet")
+            {
+                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .08f, .06f);
+                span = page == "Hands" ? .21f : .48f;
+            }
+        }
+        Scale = Zoom * std::min(Height, Width) / span;
+        const auto turn = Rotation();
+        const auto project = [&](glm::vec3 pos) {
+            glm::vec3 p = turn * (pos - center);
+            if (Starter && (page == "Hands" || page == "Feet"))
+                p = {p.x, p.z, p.y};
+            const float scale = Scale / (Perspective ? std::max(.25f, 1.f - p.z / (span * 4)) : 1.f);
+            return p * glm::vec3(scale, -scale, Scale) + glm::vec3(Width / 2 + Pan.x, Height / 2 + Pan.y, 0);
+        };
+        std::vector<std::pair<glm::vec2, glm::vec2>> bones;
+        Landmarks.clear();
+        Joints.clear();
+        Fabric.Faces = Fabric.Contacts = 0;
+        Fabric.Peak = 0;
+        const auto strokes = Strokes(doc);
+        const auto pattern = Tailoring::Read(doc.Model);
+        const auto& model = doc.Model;
+        if (Face)
+            model.at("face").get_to(Face->Weights);
+        if (Rig || (Skeleton && page == "Pose"))
+            for (const auto& [a, b] : rig.Bones)
+            {
+                bones.emplace_back(project(a), project(b));
+                if (Starter && Skeleton && page == "Pose")
+                    Joints.push_back({bones.back().second, rig.BoneNodes[bones.size() - 1]});
+            }
+        NailContacts = 0;
+        std::vector<std::pair<glm::vec3,glm::vec3>> nails;
+        LayerContact layers;
+        std::array<ClothFoldContact,5> folds;
+        std::vector<std::vector<glm::vec3>> nextCloth;
+        if (Starter && SimulateCloth)
+            nextCloth.resize(m_Model->GetMeshCount());
+        std::vector<size_t> drawOrder;
+        for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
+            drawOrder.push_back(i);
+        if (Starter && SimulateCloth)
+        {
+            auto layer = [&](size_t i) {
+                const auto& mesh = model["meshes"][m_MeshIds[i]];
+                const int id = FabricInspection::Garment(mesh.value("name", std::string{}));
+                return id < 0 ? -1 : pattern.Layer(id);
+            };
+            std::stable_sort(drawOrder.begin(), drawOrder.end(), [&](size_t a, size_t b) {
+                return layer(a) < layer(b);
+            });
+        }
+        for (size_t i : drawOrder)
+        {
+            const auto& mesh = m_Model->GetMeshes()[i];
+            m_Current = m_MeshIds[i];
+            const auto& def = model["meshes"][m_Current];
+            const auto name = def.value("name", std::string{});
+            const bool foot = name.ends_with("foot") || name.find("toe ") != std::string::npos;
+            const bool inspectFeet = Starter && !output && page == "Feet";
+            if (inspectFeet && !foot)
+                continue;
+            if (Starter && !inspectFeet && Clothing && foot && name.ends_with(" nail"))
+                continue;
+            const auto detail = Starter ? DigitDetail(model, name) : DigitDetail{};
+            const int garment = Starter ? FabricInspection::Garment(name) : -1;
+            if (garment >= 0 && SimulateCloth)
+                Cloth[garment].Solve(pattern, garment, ClothWind);
+            if (garment >= 0 && !Fabric.Visible[garment])
+                continue;
+            if (!Hair && (name == "Crown" || name == "Fringe" || name.find("hair") != std::string::npos ||
+                          name.find("Hair") != std::string::npos))
+                continue;
+            if (!Clothing && (name == "Skirt" || name == "Scarf" || name == "Belt" ||
+                name.find("sleeve") != std::string::npos || name.find("boot") != std::string::npos ||
+                name.find("Shirt") != std::string::npos || name.find("Clothing") != std::string::npos))
+                continue;
+            const auto weights = def.value("weights", std::vector<float>{});
+            Vector<Vertex> vertices;
+            ApplyMorphTargets(mesh, weights.data(), weights.size(), vertices);
+            const bool animated = Face && Playback.Active && i < Playback.Pose.size() &&
+                                  Playback.Pose[i].size() == vertices.size();
+            if (animated)
+            {
+                for (size_t j = 0; j < vertices.size(); ++j)
+                {
+                    const auto& p = Playback.Pose[i][j];
+                    auto& vertex = vertices[j];
+                    vertex.Position[0] = p.X;
+                    vertex.Position[1] = p.Y;
+                    vertex.Position[2] = p.Z;
+                    vertex.Normal[0] = vertex.Normal[1] = vertex.Normal[2] = 0;
+                }
+                for (size_t j = 2; j < mesh.Indices.size(); j += 3)
+                {
+                    const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
+                    const auto origin = glm::make_vec3(vertices[a].Position);
+                    const auto n = glm::cross(glm::make_vec3(vertices[b].Position) - origin,
+                                              glm::make_vec3(vertices[c].Position) - origin);
+                    for (auto index : {a, b, c})
+                        for (int axis = 0; axis < 3; ++axis)
+                            vertices[index].Normal[axis] += n[axis];
+                }
+            }
+            Surface surface;
+            if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount())
+            {
+                const auto& material = m_Model->GetMaterial(mesh.MaterialIndex);
+                const auto index = m_ColorIndices[mesh.MaterialIndex];
+                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
+                    surface.Image = &m_BaseColors[index];
+                if (material.AlphaMode == AlphaMode::Mask)
+                    surface.Cutoff = material.AlphaCutoff * 255.f;
+            }
+            if (Face && i == 0 && !Clay && m_BaseColors.front().Valid)
+                surface.Image = &m_BaseColors.front();
+            if (Face && i >= 4)
+            {
+                const auto index = m_ColorIndices[i - 4];
+                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
+                {
+                    surface.Image = &m_BaseColors[index];
+                    surface.Cutoff = 80.f;
+                }
+            }
+            glm::vec3 tint(surface.Image ? 1.f : .62f);
+            const auto slot = Starter && (inspectFeet || !Clothing) && foot && !detail.Nail ? 0u : mesh.MaterialIndex;
+            if (model.contains("materials") && slot < model["materials"].size())
+            {
+                const auto& mat = model["materials"][slot];
+                if (mat.contains("pbrMetallicRoughness"))
+                {
+                    const auto& pbr = mat["pbrMetallicRoughness"];
+                    if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].size() == 4)
+                        tint = glm::make_vec3(pbr["baseColorFactor"].get<std::vector<float>>().data());
+                    tint *= 1.08f - .16f * pbr.value("roughnessFactor", 1.f);
+                }
+            }
+            if (Clay || Rig || (!Clothing && Starter && (name == "Jacket" || name == "Pants" || name == "Waist")))
+                tint = glm::vec3(.62f);
+            if (detail.Palm && !Clay && !Rig)
+                tint *= glm::mix(glm::vec3(1), glm::vec3(1.16f,.86f,.79f),detail.Values[2]);
+            tint *= Rig ? .3f : Exposure;
+            std::vector<glm::vec3> points, projected;
+            std::vector<float> lighting;
+            if (output)
+                output->Begin(name);
+            std::vector<glm::vec3> contacts;
+            const auto* previous = i < PreviousCloth.size() && PreviousCloth[i].size() == vertices.size()
+                ? &PreviousCloth[i] : nullptr;
+            points.reserve(vertices.size());
+            projected.reserve(vertices.size());
+            lighting.reserve(vertices.size());
+            for (size_t v = 0; v < vertices.size(); ++v)
+            {
+                auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
+                if (Starter && (inspectFeet || !Clothing) && name.ends_with("foot"))
+                    p = detail.BareFoot(p);
+                if (Face && i == 0)
+                    Head[v] = p;
+                if (Face)
+                    p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
+                if (Starter && (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint")))
+                    p += glm::vec3(.011f * Gaze.x, -.006f * Gaze.y, -.002f * glm::dot(Gaze, Gaze));
+                if (garment >= 0)
+                {
+                    p = pattern.Fit(garment, p);
+                    if (SimulateCloth)
+                        p = Cloth[garment].Sample(p, ClothPhase);
+                }
+                points.push_back(p);
+                auto normal = glm::make_vec3(vertices[v].Normal);
+                if (animated)
+                {
+                    const auto original = glm::make_vec3(mesh.Vertices[v].Normal);
+                    const float length = glm::length(normal);
+                    normal = length > 1e-8f ? normal / length : original;
+                    if (glm::dot(normal, original) < 0.f)
+                        normal = -normal;
+                }
+                p = SculptPoint(p, strokes);
+                if (mesh.IsSkinned() && m_MeshIds[i] < rig.MeshSkins.size() &&
+                    rig.MeshSkins[m_MeshIds[i]] < rig.Palettes.size())
+                {
+                    const auto& palette = rig.Palettes[rig.MeshSkins[m_MeshIds[i]]];
+                    glm::vec4 posed(0);
+                    glm::vec3 posedNormal(0);
+                    auto add = [&](const auto& joints, const auto& factors) {
+                        for (size_t j = v * 4; j < v * 4 + 4; ++j)
+                            if (factors[j] > 0 && joints[j] < palette.size())
+                            {
+                                posed += factors[j] * (palette[joints[j]] * glm::vec4(p, 1));
+                                posedNormal += factors[j] * (glm::mat3(palette[joints[j]]) * normal);
+                            }
+                    };
+                    add(mesh.Joints0, mesh.Weights0);
+                    if (mesh.HasSkinning1())
+                        add(mesh.Joints1, mesh.Weights1);
+                    if (posed.w > .00001f)
+                    {
+                        p = glm::vec3(posed) / posed.w;
+                        normal = posedNormal;
+                    }
+                }
+                if (SimulateCloth && garment >= 0)
+                {
+                    const float gap = std::max(.002f, pattern.Spacing);
+                    p = previous ? layers.Sweep(garment, (*previous)[v], p, gap) : layers.Resolve(garment,p,gap);
+                    p = folds[garment].Resolve(glm::make_vec3(vertices[v].Position),p,.003f);
+                    contacts.push_back(p);
+                }
+                normal = turn * normal;
+                if (Starter && (page == "Hands" || page == "Feet"))
+                    normal = {normal.x, normal.z, normal.y};
+                const float diffuse = glm::dot(normal, glm::vec3(-.34f, .55f, .76f));
+                lighting.push_back(std::sqrt(.32f + .68f * std::clamp(diffuse, 0.f, 1.f)));
+                if (output && contacts.empty())
+                    output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
+                projected.push_back(project(p));
+            }
+            if (detail.Nail && ((page == "Hands" && !detail.Toe) || (page == "Feet" && detail.Toe)))
+            {
+                glm::vec3 low(1e20f), high(-1e20f);
+                for (auto p : points)
+                {
+                    low = glm::min(low,p);
+                    high = glm::max(high,p);
+                }
+                for (const auto& [a,b] : nails)
+                    if (glm::all(glm::lessThan(glm::max(low,a),glm::min(high,b))))
+                        ++NailContacts;
+                nails.emplace_back(low,high);
+            }
+            if (!contacts.empty())
+            {
+                if (previous)
+                    for (size_t j = 2; j < mesh.Indices.size(); j+=3)
+                        for (size_t k = 0; k < 3; ++k)
+                        {
+                            const auto a = mesh.Indices[j-2+k], b = mesh.Indices[j-2+(k+1)%3];
+                            if (std::max(a,b) < contacts.size())
+                                layers.SweepEdge(garment,(*previous)[a],(*previous)[b],contacts[a],contacts[b],
+                                                 std::max(.002f,pattern.Spacing));
+                        }
+                for (size_t v = 0; v < contacts.size(); ++v)
+                {
+                    projected[v] = project(contacts[v]);
+                    if (output)
+                        output->Vertex(contacts[v],glm::make_vec2(vertices[v].TexCoords));
+                }
+            }
+            if (!contacts.empty())
+                for (size_t j = 2; j < mesh.Indices.size(); j += 3)
+                {
+                    const auto a = mesh.Indices[j-2], b = mesh.Indices[j-1], c = mesh.Indices[j];
+                    if (std::max({a,b,c}) < contacts.size())
+                    {
+                        if (previous)
+                            layers.AddMoving(garment,contacts[a],contacts[b],contacts[c],
+                                             (*previous)[a],(*previous)[b],(*previous)[c]);
+                        else
+                            layers.Add(garment,contacts[a],contacts[b],contacts[c]);
+                    }
+                }
+            if (!contacts.empty())
+                nextCloth[i] = std::move(contacts);
+            if (output)
+            {
+                for (size_t k = 2; k < mesh.Indices.size(); k += 3)
+                    output->Triangle(mesh.Indices[k-2], mesh.Indices[k-1], mesh.Indices[k]);
+                output->End();
+                continue;
+            }
+            if (Markers && !projected.empty())
+            {
+                const auto tip = std::max_element(projected.begin(), projected.end(),
+                    [](const auto& a, const auto& b) { return a.z < b.z; });
+                Landmarks.emplace_back(*tip, name == "Nose" ? "Nose tip" : name);
+            }
+            for (size_t j = 2; j < mesh.Indices.size(); j += 3)
+            {
+                const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
+                if (std::max({a, b, c}) >= points.size())
+                    continue;
+                if (surface.Image)
+                {
+                    surface.UV[0] = glm::make_vec2(vertices[a].TexCoords);
+                    surface.UV[1] = glm::make_vec2(vertices[b].TexCoords);
+                    surface.UV[2] = glm::make_vec2(vertices[c].TexCoords);
+                }
+                if (Face && (i == 2 || i == 3))
+                {
+                    EyeRest[0] = glm::make_vec3(mesh.Vertices[a].Position);
+                    EyeRest[1] = glm::make_vec3(mesh.Vertices[b].Position);
+                    EyeRest[2] = glm::make_vec3(mesh.Vertices[c].Position);
+                }
+                if (animated && i == 1)
+                    surface.Tongue = {Playback.Pose[i][a].Tongue, Playback.Pose[i][b].Tongue,
+                                      Playback.Pose[i][c].Tongue};
+                auto shade = tint;
+                if (page == "Clothing" && garment == Fabric.Selected)
+                {
+                    auto rest = [&](size_t k) { return glm::make_vec3(mesh.Vertices[k].Position); };
+                    shade = Fabric.Inspect({rest(a), rest(b), rest(c)}, {points[a], points[b], points[c]}, tint);
+                }
+                Triangle(projected[a], projected[b], projected[c], shade, points[a], points[b], points[c],
+                         {lighting[a], lighting[b], lighting[c]}, surface);
+            }
+        }
+        if (!output)
+        {
+            PreviousCloth = std::move(nextCloth);
+            ClothToBind.clear();
+            if (!PreviousCloth.empty() && !rig.Palettes.empty())
+                for (const auto& joint : rig.Palettes.front())
+                    ClothToBind.push_back(glm::inverse(joint));
+        }
+        if (output)
+            return m_Pixels;
+        if (Face && Hair)
+        {
+            // Bind to the rig first, then apply the same continuous shape field
+            // as the skin, including loose locks outside the contact radius.
+            const auto projectHair = [&](glm::vec3 p) { return project(.01f * Face->Apply(p)); };
+            Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure, page == "Hair");
+            Brows.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
+        }
+        InkPixels = 0;
+        if (Illustrated)
+            for (int y = 1; y < Height - 1; ++y)
+                for (int x = 1; x < Width - 1; ++x)
+                {
+                    const int k = y * Width + x;
+                    if (m_Depth[k] <= -1e20f)
+                        continue;
+                    for (int step : {1, -1, Width, -Width})
+                        if (m_Depth[k] - m_Depth[k + step] > 4.f ||
+                            m_Parts[k] != m_Parts[k + step])
+                        {
+                            for (int c = 0; c < 3; ++c)
+                                m_Pixels[k * 4 + c] = 12 + m_Pixels[k * 4 + c] / 5;
+                            ++InkPixels;
+                            break;
+                        }
+                }
+        const auto& drawing = Drawing();
+        const auto& photo = drawing.Photo;
+        if (Reference && photo.Valid)
+        {
+            const float scale = drawing.Scale * std::min(float(Width) / photo.Width, float(Height) / photo.Height);
+            for (int y = 0; y < Height; ++y)
+                for (int x = 0; x < (Split ? Width / 2 : Width); ++x)
+                {
+                    const int u = static_cast<int>((x - Width * (.5f + drawing.Offset.x)) / scale + photo.Width * .5f);
+                    const int v = static_cast<int>((y - Height * (.5f + drawing.Offset.y)) / scale + photo.Height * .5f);
+                    if (u < 0 || v < 0 || u >= int(photo.Width) || v >= int(photo.Height))
+                        continue;
+                    const size_t k = (y * Width + x) * 4;
+                    const float alpha = (Split ? 1.f : drawing.Alpha) * photo.Pixels[(v * photo.Width + u) * 4 + 3] / 255.f;
+                    for (int c = 0; c < 3; ++c)
+                    {
+                        const auto pixel = photo.Pixels[(v * photo.Width + u) * 4 + c];
+                        m_Pixels[k + c] = uint8_t(glm::mix(float(m_Pixels[k+c]), float(pixel), alpha));
+                    }
+                }
+        }
+        auto dot = [&](glm::vec2 pos, int radius) {
+            if (!(pos.x >= 0 && pos.y >= 0 && pos.x < Width && pos.y < Height))
+                return;
+            for (int dy = -radius; dy <= radius; ++dy)
+                for (int dx = -radius; dx <= radius; ++dx)
+                {
+                    const int x = int(pos.x) + dx, y = int(pos.y) + dy;
+                    const int d = dx * dx + dy * dy;
+                    if (x < 0 || y < 0 || x >= Width || y >= Height || d > radius * radius)
+                        continue;
+                    const int k = (y * Width + x) * 4;
+                    const bool border = d > (radius - 1) * (radius - 1);
+                    m_Pixels[k] = border ? 255 : 36;
+                    m_Pixels[k + 1] = border ? 255 : 130;
+                    m_Pixels[k + 2] = 255;
+                    m_Pixels[k + 3] = 255;
+                }
+        };
+        if (Reference && photo.Valid && !output)
+        {
+            const glm::vec2 size(Width,Height), image(photo.Width,photo.Height);
+            const float scale = drawing.Scale*std::min(size.x/image.x,size.y/image.y);
+            for (auto pin : drawing.Pins)
+                if (pin[0] != 0 || pin[1] != 0)
+                {
+                    const auto pos = size*(.5f+drawing.Offset)+scale*image*(glm::vec2(pin[0],pin[1])-.5f);
+                    if (!Split || pos.x < Width*.5f)
+                        dot(pos,5);
+                }
+        }
+        if (Guide && Starter && page == "Hands")
+            for (const auto& mesh : model["meshes"])
+            {
+                const auto name = mesh["name"].get<std::string>();
+                if (!name.starts_with(RightHand ? "Right finger " : "Left finger ") ||
+                    !mesh.contains("extras") || !mesh["extras"].contains("wristToTip"))
+                    continue;
+                const auto& tip = mesh["extras"]["wristToTip"];
+                const float side = RightHand ? 1.f : -1.f;
+                const float offset = tip[1].get<float>();
+                const glm::vec3 wrist(side * .72f, 1.27f, 0);
+                const glm::vec3 base(side * .789f, 1.27f, offset);
+                const glm::vec3 end(side * (.72f + tip[0].get<float>()), 1.27f,
+                                    offset * (1.f + .42f * mesh["weights"][0].get<float>()));
+                bones.emplace_back(project(wrist), project(base));
+                const DigitDetail digit(model,name);
+                const auto joint = glm::mix(base,end,.45f);
+                bones.emplace_back(project(base),project(digit.Apply(joint)));
+                bones.emplace_back(project(digit.Apply(joint)),project(digit.Apply(end)));
+            }
+        for (auto [start, end] : bones)
+        {
+            const float length = std::clamp(glm::distance(start, end), 1.f, 2048.f);
+            for (int i = 0; i < length; ++i)
+                dot(glm::mix(start, end, i / length), 1);
+            dot(end, 4);
+        }
+        for (const auto& joint : Joints)
+            if (joint.Node == SelectedJoint)
+                for (int j = 0; j < 72; ++j)
+                {
+                    const float t = j * 6.283185f / 72;
+                    dot(joint.Center + 17.f * glm::vec2(std::cos(t), std::sin(t)), 1);
+                }
+        for (const auto& landmark : Landmarks)
+            dot(landmark.first, 4);
+        return m_Pixels;
+    }
+};
+}

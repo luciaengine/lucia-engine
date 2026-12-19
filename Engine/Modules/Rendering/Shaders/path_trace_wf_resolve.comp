@@ -486,7 +486,8 @@ void main()
                 : 0.0;
             // When rough reflections use surface motion, their four taps are a subset
             // of the valid diffuse taps before checking each lobe for mixed coverage.
-            bool sharedFootprint = !gIsGlass && gSpecRough >= 0.22 && parallaxW <= 0.05;
+            bool glossy = gSpecRough < 0.22;
+            bool sharedFootprint = !gIsGlass && !glossy && parallaxW <= 0.05;
             vec2 prevUv;
             bool hasPrevUv = ComputePrevUv(curFullUv, gPrevHitPos, prevUv);
             if (hasPrevUv)
@@ -520,41 +521,34 @@ void main()
                     for (int ti = 0; ti < 4; ++ti)
                     {
                         ivec2 q = basePx + bOffsets[ti];
-                        if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
-                            continue;
-                        uint qIdx = uint(q.y) * prevW + uint(q.x);
+                        // Bound the load address only. Outside taps still contribute zero weight.
+                        ivec2 bounded = clamp(q, ivec2(0), ivec2(prevW, prevH) - 1);
+                        uint qIdx = uint(bounded.y) * prevW + uint(bounded.x);
+                        // Issue both history reads alongside the guides. Select each
+                        // contribution separately so a rejected lobe cannot leak NaNs.
+                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                        vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                        vec4 pmD = PtPreviousMoments(qIdx, 0u);
+                        vec4 pmS = PtPreviousMoments(qIdx, 1u);
                         vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                         vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                         vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                        if (pg0.w <= 0.0 ||
-                            dot(gNormal, pg0.xyz) <= 0.88 ||
+                        bool reject = any(notEqual(q, bounded)) || pg0.w <= 0.0 || dot(gNormal, pg0.xyz) <= 0.88 ||
                             abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
                             (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                            abs(gSpecRough - pg2.w) >= 0.25)
-                            continue;
-
+                            abs(gSpecRough - pg2.w) >= 0.25;
                         float w = bWeights[ti];
-                        if (sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
-                            abs(gSpecRough - pg2.w) < 0.18)
-                        {
-                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                            vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                            if (pmS.w >= 0.0)
-                            {
-                                histSpecRgb += paS.rgb * w;
-                                histSpecCount += paS.a * w;
-                                histSpecMom += pmS.xy * w;
-                                totalSpecW += w;
-                            }
-                        }
-                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                        vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                        if (pmD.w < 0.0)
-                            continue;
-                        histDiffRgb += paD.rgb * w;
-                        histDiffCount += paD.a * w;
-                        histDiffMom += pmD.xy * w;
-                        totalDiffW += w;
+                        bool useSpecular = !reject && sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
+                                           abs(gSpecRough - pg2.w) < 0.18 && pmS.w >= 0.0;
+                        bool useDiffuse = !reject && !(pmD.w < 0.0);
+                        histSpecRgb += useSpecular ? paS.rgb * w : vec3(0.0);
+                        histSpecCount += useSpecular ? paS.a * w : 0.0;
+                        histSpecMom += useSpecular ? pmS.xy * w : vec2(0.0);
+                        totalSpecW += useSpecular ? w : 0.0;
+                        histDiffRgb += useDiffuse ? paD.rgb * w : vec3(0.0);
+                        histDiffCount += useDiffuse ? paD.a * w : 0.0;
+                        histDiffMom += useDiffuse ? pmD.xy * w : vec2(0.0);
+                        totalDiffW += useDiffuse ? w : 0.0;
                     }
 
                     if (totalDiffW <= 1e-4)
@@ -569,23 +563,20 @@ void main()
                                 if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                     continue;
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
+                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                                vec4 pmD = PtPreviousMoments(qIdx, 0u);
                                 vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                                 vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                                 vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                                if (pg0.w <= 0.0 ||
+                                bool reject = pg0.w <= 0.0 ||
                                     dot(gNormal, pg0.xyz) <= 0.88 ||
                                     abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
                                     (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                                    abs(gSpecRough - pg2.w) >= 0.25)
-                                    continue;
-                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                                vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                                if (pmD.w < 0.0)
-                                    continue;
-                                histDiffRgb += paD.rgb;
-                                histDiffCount += paD.a;
-                                histDiffMom += pmD.xy;
-                                totalDiffW += 1.0;
+                                    abs(gSpecRough - pg2.w) >= 0.25 || pmD.w < 0.0;
+                                histDiffRgb += reject ? vec3(0.0) : paD.rgb;
+                                histDiffCount += reject ? 0.0 : paD.a;
+                                histDiffMom += reject ? vec2(0.0) : pmD.xy;
+                                totalDiffW += reject ? 0.0 : 1.0;
                             }
                         }
                         if (totalDiffW > 1e-4)
@@ -603,6 +594,7 @@ void main()
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
+            bool convexReflection = false;
             // The first glass hit is jittered too. Reproject that surface at
             // pixel centers instead of repeatedly resampling subpixel offsets.
             bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
@@ -610,7 +602,7 @@ void main()
             if (parallaxW > 0.05 || glassHistory)
             {
                 float imageDistance = gBounce1Dist;
-                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.14 && gBounce1Dist > 0.0 &&
+                if (!gIsGlass && !surfaceMovedSelf && glossy && gBounce1Dist > 0.0 &&
                     uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
                 {
@@ -623,6 +615,7 @@ void main()
                         // translation onto the two axes of the reflected image.
                         vec3 ray = normalize(gHitPos - uCameraPos.xyz);
                         float cosine = clamp(-dot(ray, gNormal), 0.15, 1.0);
+                        convexReflection = true;
                         float power = kx + ky;
                         float tangential = 1.0 / (1.0 / gBounce1Dist + power / cosine);
                         imageDistance = 1.0 / (1.0 / gBounce1Dist + power * cosine);
@@ -669,6 +662,8 @@ void main()
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                         continue;
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
+                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                    vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                     vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                     vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
@@ -698,8 +693,6 @@ void main()
                                                                 gSpecRough, gBounce1Dist, gIsGlass);
                     if (w <= 1e-5)
                         continue;
-                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                    vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     if (pmS.w < 0.0)
                         continue;
                     if (enteringMotion)
@@ -713,7 +706,7 @@ void main()
                     totalSpecW += w;
                 }
 
-                if (totalSpecW <= 1e-4 && gSpecRough >= 0.22)
+                if (totalSpecW <= 1e-4 && !glossy)
                 {
                     ivec2 sCenter = clamp(ivec2(round(sPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                     float sWideTol = max(0.12 * expectedPrevSurfDepth, 0.10);
@@ -725,21 +718,18 @@ void main()
                             if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                 continue;
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
-                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                            if (pg0.w <= 0.0 ||
-                                dot(gNormal, pg0.xyz) <= 0.88 ||
-                                abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
-                                abs(gSpecRough - pg2.w) >= 0.22)
-                                continue;
                             vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
                             vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                            if (pmS.w < 0.0)
-                                continue;
-                            histSpecRgb += paS.rgb;
-                            histSpecCount += paS.a;
-                            histSpecMom += pmS.xy;
-                            totalSpecW += 1.0;
+                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
+                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                            bool reject = pg0.w <= 0.0 ||
+                                dot(gNormal, pg0.xyz) <= 0.88 ||
+                                abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
+                                abs(gSpecRough - pg2.w) >= 0.22 || pmS.w < 0.0;
+                            histSpecRgb += reject ? vec3(0.0) : paS.rgb;
+                            histSpecCount += reject ? 0.0 : paS.a;
+                            histSpecMom += reject ? vec2(0.0) : pmS.xy;
+                            totalSpecW += reject ? 0.0 : 1.0;
                         }
                     }
                     if (totalSpecW > 1e-4)
@@ -760,7 +750,9 @@ void main()
                 bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
                 bool transmission = gIsGlass && uFlags.w == 1u && spp == 1u &&
                                     !surfaceMovedSelf && totalSpecW >= 0.9;
-                bool stableSpecular = (mirror && totalSpecW >= 0.85) || transmission;
+                // Only damp single-path fluctuations after the curved image
+                // has passed both curvature checks and the history gather.
+                bool stableSpecular = ((mirror || convexReflection) && totalSpecW >= 0.85) || transmission;
                 // Reprojected matte lighting stays valid on turns. Require a
                 // full footprint so newly revealed pixels and edges react quickly.
                 bool stableMatte = uFlags.w == 1u && !surfaceMovedSelf && gSpecRough >= 0.8 &&
@@ -778,7 +770,7 @@ void main()
                     histSpecRgb /= totalSpecW;
                     histSpecCount /= totalSpecW;
                     // Sparse support at a reflection boundary must not carry a long trail.
-                    if (gSpecRough < 0.22)
+                    if (glossy)
                         histSpecCount = min(histSpecCount, mix(1.0, historyLimit, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }

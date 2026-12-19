@@ -2072,6 +2072,12 @@ ge_add_engine_package_module(GePkgModule_AiAssistantEditor
 	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor
 	KIND editor
 	PREBUILT_SUBDIR Binaries/Editor)
+ge_add_engine_package_module(GePkgModule_HumanoidEditor
+	PACKAGE humanoid
+	MODULE_NAME Humanoid.Editor
+	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor
+	KIND editor
+	PREBUILT_SUBDIR Binaries/Editor)
 ge_add_engine_package_module(GePkgModule_TripoStudioEditor
 	PACKAGE tripo-studio
 	MODULE_NAME TripoStudio.Editor

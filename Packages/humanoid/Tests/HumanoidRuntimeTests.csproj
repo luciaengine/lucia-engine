@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Managed/Scripting.ABI/GameEngine.Scripting.ABI.csproj" />
+    <Compile Include="../Runtime/*.cs" />
+  </ItemGroup>
+</Project>

@@ -1372,6 +1372,28 @@ ListView {
 	max-width: none;
 }
 
+/* Shared by Scene View panes and package overlays mounted outside those panes. */
+.scene-view-hover-pill {
+    position: absolute;
+    left: 0;
+    max-width: min(320px, 70vw);
+    padding: 5px 14px;
+    background-color: rgba(0, 0, 0, 0.59);
+    color: #f0f0f0;
+    font-size: 14px;
+    font-family: var(--ui_font_family);
+    font-weight: 500;
+    line-height: normal;
+    border-radius: 999px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 80;
+}
+
 /* Scene View: .scene-viewport itself lives in theme/scene-view.css. */
 
 .scene-asset-preview {
