@@ -122,6 +122,7 @@ RenderLayer: game data, a full mirror
 RenderSorting: game data, a full mirror
 RotorDownwash: game data, a full mirror
 RuntimeOnlyEntity: engine-internal, no mirror (@ge-engine-internal)
+RuntimeVirtualTextureVolume: game data, a full mirror
 SceneBlueprintInstance: game data, a full mirror
 SceneEntityTag: engine-internal, no mirror (@ge-engine-internal)
 SceneSubsceneInstance: engine-internal, no mirror (@ge-engine-internal)
