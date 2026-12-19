@@ -223,6 +223,10 @@ bool HybridTerrainMesh::Synchronize(ECS::World& world, Rendering::MeshGPURegistr
         rain = std::move(prepared->Rain);
     else
         rain.Stack = {};
+    rain.Owners.clear();
+    rain.Owners.reserve(m_Bricks.Size());
+    for (const auto& entry : m_Bricks)
+        rain.Owners.push_back(entry.second.Entity.Bits());
     rain.BeforeRevision = beforeRevision;
     rain.AfterRevision = meshes.GetContentRevision();
     return true;

@@ -8,6 +8,8 @@
 #include "Core/Engine.h"
 #include "ECS/Entity.h"
 #include "ECS/ECSTemplates.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Weather/TerrainRainCover.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
@@ -264,7 +266,18 @@ bool PlayerTerrainPatch::Advance(ECS::World& world, Rendering::MeshGPURegistry& 
         return false;
     const uint64 frame = m_Frame++;
     const auto due = m_Changes[m_Next].Frame;
-    if (frame < due || (m_Task.IsValid() && !m_Task.IsDone()))
+    if (frame < due)
+    {
+        constexpr uint64 kPreviewFrames = 24;
+        if (due - frame <= kPreviewFrames && m_Task.IsCompleted() && m_Pending->Prepared)
+        {
+            const auto* cover = Engine::FindTerrainRainCover(world);
+            if (cover && cover->AfterRevision == meshes.GetContentRevision())
+                Engine::PreviewTerrainRainCover(world, m_Pending->Surface.GetBricks(), m_Origin);
+        }
+        return true;
+    }
+    if (m_Task.IsValid() && !m_Task.IsDone())
         return true;
     if ((m_Task.IsValid() && !m_Task.IsCompleted()) || !m_Pending->Prepared)
         return false;
