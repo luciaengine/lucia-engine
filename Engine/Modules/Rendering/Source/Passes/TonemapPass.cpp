@@ -72,9 +72,8 @@ struct TonemapDeviceResources
 	// bindings whether or not it samples them).
 	CubeLutGpuTextures identityLut{};
 	bool identityLutCreated = false; // created once per device; a failed creation is logged, not retried
-	// Default exposure-history buffer. tonemap.frag statically reads uExposure even when
-	// useAutoExposure==0, so the binding must point at a live buffer; the contents are never
-	// consumed on this path (the ternary selects the static push-constant exposure).
+	// Tonemap divides by pre-exposure even with auto-exposure off. A preview
+	// has no exposure snapshot, so the history must start at zero (unit scale).
 	BufferHandle exposureBuffer{INVALID_BUFFER_HANDLE};
 	// ACES 2 tier tables (generated TonemapAces2Tables.h payload), uploaded once.
 	// Lives in a device buffer, never in shader constants: glslang materializes
@@ -124,7 +123,7 @@ using DeviceKey = IDevice*;
 // FlatMap moves its records at an insert: hold no reference to a record across an insert.
 static FlatMap<DeviceKey, TonemapDeviceResources> g_TonemapPerDevice;
 
-// Matches AutoExposureNode's exposure-state buffer ({float scale; uint valid; float pad0,pad1}).
+// Matches exposure_history.glsl: scale, valid, pre-exposure and previous pre-exposure.
 static constexpr uint32_t kTonemapExposureStateBytes = 16u;
 
 static TonemapShaderBytes& GetTonemapShaderBytes(const IDevice& device)
@@ -202,10 +201,12 @@ static TonemapDeviceResources* GetOrCreateTonemapResources(IDevice* device)
 	{
 		BufferDesc expDesc{};
 		expDesc.size = kTonemapExposureStateBytes;
-		expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage);
+		expDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
 		expDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
 		expDesc.debugName = "Tonemap.DefaultExposure";
-		res.exposureBuffer = device->CreateBuffer(expDesc);
+		constexpr std::array<uint32_t, 4> history{};
+		static_assert(sizeof(history) == kTonemapExposureStateBytes);
+		res.exposureBuffer = CreateBufferInitialized(device, expDesc, history.data(), sizeof(history));
 	}
 	if (!res.identityLutCreated)
 	{
@@ -297,7 +298,7 @@ static bool PrepareTonemapDescriptors(RenderGraph::RGPrepareContext& context,
     descriptors = device->CreateDescriptorSet(descriptorDesc);
     if (!descriptors.IsValid())
         return false;
-    // uExposure points at the never-metered default buffer: tonemap.frag reads it even when
+    // uExposure points at the initialized default buffer: tonemap.frag reads it even when
     // useAutoExposure is 0.
     const std::array<DescriptorWrite, kTonemapSet0SlotCount> slotWrites = {{
         {.Type = DescriptorType::CombinedImageSampler, .Texture = texture, .Sampler = resources->sampler},
@@ -433,7 +434,7 @@ DescriptorSetHandle GetOrCreateTonemapDescriptorSet(IDevice& device, TextureHand
 	const TonemapDeviceResources* res = GetOrCreateTonemapResources(&device);
 	if (!res || !res->pipelineId.IsValid() || !res->sampler.IsValid() || !res->exposureBuffer.IsValid())
 		return {};
-	// uExposure points at the never-metered default buffer: tonemap.frag reads it even when
+	// uExposure points at the initialized default buffer: tonemap.frag reads it even when
 	// useAutoExposure is 0.
 	const std::array<DescriptorWrite, kTonemapSet0SlotCount> slotWrites = {{
 		{.Type = DescriptorType::CombinedImageSampler, .Texture = source, .Sampler = res->sampler},
