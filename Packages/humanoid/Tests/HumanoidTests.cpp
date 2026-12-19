@@ -1,3 +1,4 @@
+#include "ImportedPanels.h"
 #include "../Native/LiveCloth.h"
 #include "Engine/Rendering/AnimationSampling.h"
 #include "ECSModules/Rendering/ClipStore.h"
@@ -1588,4 +1589,126 @@ TEST(Humanoid, RuntimeSeamSharesPositionAcrossUvSplitsAndLayers)
     ClothContacts nextFrame;
     EXPECT_EQ(nextFrame.Weld(bind,bind),bind);
 }
+
+TEST(Humanoid, RuntimeSurfaceStopsFastCrossingsBetweenSparseVertices)
+{
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    const glm::vec3 corners[] = {{-.5f,.2f,.2f},{.5f,.2f,.2f},{0,1.2f,.2f}};
+    for (size_t i = 0; i < 3; ++i)
+        std::copy_n(glm::value_ptr(corners[i]),3,mesh.Vertices[i].Position);
+    mesh.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts frame;
+    Vector<Vertex> out;
+    cloth.Step(mesh,{},0,{},1,0,0,frame,out);
+    const glm::vec3 start(.09f,.48f,.65f), end(.09f,.48f,-.21f);
+    EXPECT_NEAR(frame.Sweep(1,start,end,.003f).z,.203f,.0001f);
+    EXPECT_EQ(frame.Sweep(0,start,end,.003f),end);
+    EXPECT_EQ(frame.Sweep(1,start+glm::vec3(1,0,0),end+glm::vec3(1,0,0),.003f),end+glm::vec3(1,0,0));
+}
+
+TEST(Humanoid, FastMovingInnerLayerSurvivesFinalTetherProjection)
+{
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    const glm::vec3 corners[] = {{-.03f,.42f,.18f},{.03f,.42f,.18f},{0,.6f,.18f}};
+    for (size_t i = 0; i < 3; ++i)
+        std::copy_n(glm::value_ptr(corners[i]),3,mesh.Vertices[i].Position);
+    mesh.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts first, next;
+    Vector<Vertex> out;
+    cloth.Step(mesh,{},0,{},1,0,4,first,out);
+    next.Add(3,{-.3f,.3f,.34f},{.3f,.3f,.34f},{0,.8f,.34f},{0,0,.2f});
+    cloth.Step(mesh,{},0,{},1,0,4,next,out);
+    for (const auto& vertex : out)
+        EXPECT_GE(vertex.Position[2],.343f);
+}
+
+TEST(Humanoid, ImportedStitchesChangeGeometryAndUndoWithoutChangingSource)
+{
+    SceneHead source;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[0].Position[1] = 100;
+    mesh.Vertices[1].Position[0] = 15;
+    mesh.Vertices[1].Position[1] = 100;
+    mesh.Vertices[2].Position[1] = 120;
+    mesh.Indices = {0,1,2};
+    source.Surface(mesh,0,{},nullptr);
+    for (auto& vertex : mesh.Vertices)
+        vertex.Position[2] += 5;
+    source.Surface(mesh,1,{},nullptr);
+    auto doc = MakeStarterRig();
+    ASSERT_TRUE(ImportGarment(doc,{},1,source.Finish().Encode()));
+    const auto rest = doc.Binary;
+    Editor::UndoRedoService undo;
+    AuthoringHistory history;
+    StarterSettings settings;
+    history.Attach(doc,settings,{});
+    history.Begin(&undo,"Sew imported edges");
+    auto& garment = doc.Model["asset"]["extras"]["garmentGeometry"]["Jacket"];
+    garment["stitches"] = {{0,3,false,1}};
+    RebuildPanels(doc,{});
+    EXPECT_FALSE(rest == doc.Binary);
+    history.Commit();
+    const auto stitched = doc.Binary;
+    undo.Undo();
+    EXPECT_TRUE(rest == doc.Binary);
+    undo.Redo();
+    EXPECT_TRUE(stitched == doc.Binary);
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(doc.Encode(),error));
+    RebuildPanels(loaded,{});
+    EXPECT_TRUE(loaded.Binary == stitched);
+    auto& restored = doc.Model["asset"]["extras"]["garmentGeometry"]["Jacket"];
+    restored["stitches"] = {{0,99999999,true,1}};
+    RebuildPanels(doc,{});
+    EXPECT_TRUE(rest == doc.Binary);
+    restored.erase("stitches");
+    RebuildPanels(doc,{});
+    EXPECT_TRUE(rest == doc.Binary);
+}
+TEST(Humanoid, ImportedReversedCrossLayerJunctionUsesSharedSkinAndRejectsCollapse)
+{
+    SceneHead source;
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    mesh.Vertices[0].Position[1] = 100;
+    mesh.Vertices[1].Position[0] = 15;
+    mesh.Vertices[1].Position[1] = 100;
+    mesh.Vertices[2].Position[1] = 120;
+    mesh.Indices = {0,1,2};
+    source.Surface(mesh,0,{},nullptr);
+    const auto glb = source.Finish().Encode();
+    auto doc = MakeStarterRig();
+    for (int id : {0,1,3})
+        ASSERT_TRUE(ImportGarment(doc,{},id,glb));
+    auto& library = doc.Model["asset"]["extras"]["garmentGeometry"];
+    library["Jacket"]["stitches"] = {{0,1,true,3},{0,2,false,0}};
+    ImportedPanels panels(library);
+    ASSERT_TRUE(panels.Valid);
+    for (bool end : {false,true})
+    {
+        const auto& a = panels.Layers[1].Points[panels.Layers[1].End(0,end)];
+        const auto& b = panels.Layers[3].Points[panels.Layers[3].End(1,!end)];
+        const auto& c = panels.Layers[0].Points[panels.Layers[0].End(2,end)];
+        EXPECT_EQ(a.Anchor,0);
+        EXPECT_EQ(b.Anchor,0);
+        EXPECT_EQ(c.Anchor,0);
+        for (int k = 0; k < 3; ++k)
+        {
+            EXPECT_EQ(a.Data[k],b.Data[k]);
+            EXPECT_EQ(a.Data[k],c.Data[k]);
+        }
+    }
+    library["Jacket"]["stitches"].push_back({0,1,false,1});
+    EXPECT_FALSE(ImportedPanels(library).Valid);
+    library["Jacket"]["stitches"].erase(2);
+    ASSERT_TRUE(ImportGarment(doc,{},3,{}));
+    EXPECT_EQ(library["Jacket"]["stitches"].size(),1u);
+}
+
 }

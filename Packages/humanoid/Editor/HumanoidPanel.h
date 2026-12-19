@@ -67,6 +67,9 @@ private:
     void AddDigits(UIElement& fields);
     void AddFaces(UIElement& fields);
     void AddPattern(UIElement& fields);
+    void AddImportedPattern(UIElement& fields);
+    int m_SeamTarget = -1;
+    Tailoring::EdgePair m_MeshEdge{1,4};
     void UpdatePattern();
     void AddClothControls(UIElement& fields);
     Tailoring::Outline m_CutPoints;
