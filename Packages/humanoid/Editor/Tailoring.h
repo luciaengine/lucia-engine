@@ -1,0 +1,184 @@
+#pragma once
+
+#include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace GameEngine::Humanoid
+{
+struct Tailoring
+{
+    using Json = nlohmann::json;
+    struct Panel
+    {
+        float Top = 0, Waist = 0, Hem = 0, Length = 0;
+        bool operator==(const Panel&) const = default;
+        NLOHMANN_DEFINE_TYPE_INTRUSIVE(Panel, Top, Waist, Hem, Length)
+    };
+    struct Fabric
+    {
+        const char* Name;
+        float Stiffness, Damping, Roughness;
+    };
+    static constexpr std::array<Fabric, 4> Fabrics{{
+        {"Cotton", .72f, .92f, .78f}, {"Silk", .35f, .96f, .32f},
+        {"Wool", .82f, .83f, .92f}, {"Denim", .96f, .8f, .8f}}};
+    static constexpr std::array TopY{1.448f,1.42f,.965f,.963f,.895f};
+    static constexpr std::array Height{.146f,.62f,.13f,.982f,.28f};
+    static constexpr std::array Width{.153f,.24f,.219f,.218f,.22f};
+    static constexpr std::array Depth{.138f,.15f,.155f,.143f,.153f};
+    std::array<std::array<Panel,2>,5> Panels{};
+    std::array<int,5> Order{0,1,2,3,4}, Material{2,0,3,3,0};
+    std::array<bool,5> Linked{true,true,true,true,true};
+    std::array<float,5> Seam{1,1,1,1,1};
+    float Spacing = 0;
+    bool operator==(const Tailoring&) const = default;
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE(Tailoring, Panels, Order, Material, Linked, Seam, Spacing)
+
+    void Store(Json& model) const { model["asset"]["extras"]["tailoring"] = *this; }
+
+    static Tailoring Read(const Json& model)
+    {
+        if (!model.contains("asset") || !model["asset"].contains("extras") ||
+            !model["asset"]["extras"].contains("tailoring"))
+            return {};
+        try
+        {
+            auto result = model["asset"]["extras"]["tailoring"].get<Tailoring>();
+            if (!std::is_permutation(result.Order.begin(), result.Order.end(), Tailoring{}.Order.begin()) ||
+                !(result.Spacing >= 0 && result.Spacing <= .02f))
+                return {};
+            for (size_t i = 0; i < result.Panels.size(); ++i)
+            {
+                if (result.Material[i] < 0 || result.Material[i] >= int(Fabrics.size()) ||
+                    !(result.Seam[i] >= 0 && result.Seam[i] <= 1))
+                    return {};
+                for (auto panel : result.Panels[i])
+                    for (float v : {panel.Top, panel.Waist, panel.Hem, panel.Length})
+                        if (!(v >= -.45f && v <= .75f))
+                            return {};
+            }
+            return result;
+        }
+        catch (const Json::exception&)
+        {
+            return {};
+        }
+    }
+
+    int Layer(int id) const { return int(std::find(Order.begin(), Order.end(), id) - Order.begin()); }
+
+    glm::vec3 Fit(int id, glm::vec3 point) const
+    {
+        const auto& pair = Panels[id];
+        const float u = glm::clamp((TopY[id] - point.y) / Height[id], 0.f, 1.f);
+        // Both half panels meet at the side seam. Blend panel dimensions
+        // there to keep corresponding vertices coincident.
+        const float front = glm::smoothstep(-.008f - .06f * Seam[id], .008f + .06f * Seam[id], point.z);
+        auto width = [u](Panel panel) {
+            return u < .5f ? glm::mix(panel.Top,panel.Waist,2.f*u) : glm::mix(panel.Waist,panel.Hem,2.f*u-1.f);
+        };
+        const float factor = glm::mix(width(pair[1]), width(pair[0]), front);
+        const float gap = Spacing * Layer(id);
+        const float center = id == 3 && point.y < .74f ? std::copysign(.11f,point.x) : 0.f;
+        point.x += (point.x - center) * (factor + gap / Width[id]);
+        point.z += point.z * (factor + gap / Depth[id]);
+        point.y -= Height[id] * u * glm::mix(pair[1].Length, pair[0].Length, front);
+        return point;
+    }
+};
+
+/// A periodic grid wraps each garment. Adjacent columns share the seam.
+/// Project stretch constraints, then keep the moving layer outside inner layers.
+class DrapedCloth
+{
+    static constexpr int Columns = 24, Rows = 9, Frames = 48;
+    using Grid = std::array<glm::vec3, Columns * Rows>;
+    std::vector<Grid> m_Cache;
+    Tailoring m_Pattern;
+    float m_Wind = 0;
+    int m_Id = -1;
+
+public:
+    void Solve(const Tailoring& pattern, int id, float wind)
+    {
+        if (m_Id == id && m_Wind == wind && m_Pattern == pattern)
+            return;
+        m_Id = id;
+        m_Wind = wind;
+        m_Pattern = pattern;
+        m_Cache.resize(Frames);
+        const auto& fabric = Tailoring::Fabrics[pattern.Material[id]];
+        Grid rest{};
+        for (int j = 0; j < Rows; ++j)
+            for (int i = 0; i < Columns; ++i)
+            {
+                const float u = float(j) / (Rows-1), angle = i * 6.283185f / Columns;
+                rest[j*Columns+i] = pattern.Fit(id, {
+                    (Tailoring::Width[id] + (id == 4 ? .084f*u : 0)) * std::cos(angle),
+                    Tailoring::TopY[id] - u * Tailoring::Height[id],
+                    (Tailoring::Depth[id] + (id == 4 ? .09f*u : 0)) * std::sin(angle)});
+            }
+        Grid p = rest, previous = rest;
+        for (int frame = -Frames; frame < Frames; ++frame)
+        {
+            const float time = frame * 6.283185f / Frames;
+            for (int k = Columns; k < int(p.size()); ++k)
+            {
+                const float u = float(k/Columns) / (Rows-1);
+                const auto velocity = (p[k] - previous[k]) * fabric.Damping;
+                previous[k] = p[k];
+                const glm::vec3 force(.004f * wind * std::sin(time), -.002f, .0015f * std::cos(2.f*time));
+                p[k] += velocity + u * force + (.06f + .12f * fabric.Stiffness) * (rest[k]-p[k]);
+            }
+            auto link = [&](int a, int b, float stiffness) {
+                const auto d = p[b]-p[a];
+                const float length = glm::length(d);
+                if (length <= 1.e-6f)
+                    return;
+                const auto correction = stiffness * d * (1.f - glm::distance(rest[a],rest[b])/length);
+                if (a >= Columns)
+                    p[a] += .5f * correction;
+                p[b] -= (a < Columns ? 1.f : .5f) * correction;
+            };
+            for (int pass = 0; pass < 4; ++pass)
+                for (int k = Columns; k < int(p.size()); ++k)
+                {
+                    link(k-Columns,k,fabric.Stiffness);
+                    const bool seam = k % (Columns/2) == 0;
+                    link(k%Columns ? k-1 : k+Columns-1,k,seam ? pattern.Seam[id] : fabric.Stiffness);
+                    const float gap = pattern.Layer(id) * pattern.Spacing;
+                    const float x = Tailoring::Width[id] * .88f + gap;
+                    const float z = Tailoring::Depth[id] * .88f + gap;
+                    const float r = glm::length(glm::vec2(p[k].x/x,p[k].z/z));
+                    if (r > .0001f && r < 1.f)
+                    {
+                        p[k].x /= r;
+                        p[k].z /= r;
+                    }
+                }
+            if (frame >= 0)
+                for (size_t k = 0; k < p.size(); ++k)
+                    m_Cache[frame][k] = p[k] - rest[k];
+        }
+    }
+
+    glm::vec3 Sample(glm::vec3 point, float phase) const
+    {
+        if (m_Cache.empty())
+            return point;
+        const float t = glm::fract(phase / 6.283185f) * Frames;
+        const float y = glm::clamp((Tailoring::TopY[m_Id] - point.y) / Tailoring::Height[m_Id], 0.f, 1.f) * (Rows - 1);
+        const float x = glm::fract(std::atan2(point.z,point.x)/6.283185f + 1.f) * Columns;
+        auto sample = [&](const Grid& grid) {
+            auto row = [&](int j) {
+                return glm::mix(grid[j*Columns+int(x)%Columns], grid[j*Columns+(int(x)+1)%Columns], glm::fract(x));
+            };
+            return glm::mix(row(int(y)),row(std::min(Rows-1,int(y)+1)),glm::fract(y));
+        };
+        return point + glm::mix(sample(m_Cache[int(t)%Frames]),sample(m_Cache[(int(t)+1)%Frames]),glm::fract(t));
+    }
+};
+}

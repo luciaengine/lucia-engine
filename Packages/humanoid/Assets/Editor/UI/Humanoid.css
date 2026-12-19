@@ -152,3 +152,15 @@
     padding-right: 1px;
     padding-bottom: 0;
 }
+.humanoid-draft {
+    height: 172px;
+    flex-shrink: 0;
+    background-color: var(--ui_color_segmented_plate);
+    border-radius: 6px;
+}
+.humanoid-draft-line, .humanoid-draft-edge {
+    position: absolute;
+    pointer-events: none;
+    background-color: #30455d;
+}
+.humanoid-draft-edge { background-color: #85c7ff; }

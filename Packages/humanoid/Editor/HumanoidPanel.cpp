@@ -76,6 +76,14 @@ std::string Name(const Json& item, const std::string& fallback)
     return item.contains("name") && item["name"].is_string() ? item["name"].get<std::string>() : fallback;
 }
 
+const char* GarmentMaterial(const Json& materials, int id)
+{
+    constexpr const char* names[] = {"Scarf", "Jacket", "Belt", "Denim", "Skirt"};
+    if (id == 2 && (materials.empty() || Name(materials.back(), "") != "Belt"))
+        return "Boots";
+    return names[id];
+}
+
 std::string SubjectClass(std::string_view subject)
 {
     std::string key = ToLowerAscii(subject.substr(0, 40));
@@ -750,6 +758,171 @@ void HumanoidPanel::AddFaces(UIElement& fields)
     }
 }
 
+void HumanoidPanel::AddPattern(UIElement& fields)
+{
+    const int id = m_View.Fabric.Selected;
+    const auto fit = Tailoring::Read(m_Document.Model);
+    auto& section = Section(fields, "Pattern", "humanoid-symbol-clothing");
+    auto& tabs = ToolRow(section, "inspector-subtab-row");
+    for (int panel = 0; panel < 2; ++panel)
+    {
+        auto* button = ToolButton(tabs, "segmented-button", panel ? "Back" : "Front", [this, panel] {
+            m_PanelSide = panel;
+            Refresh();
+        });
+        if (m_PanelSide == panel)
+            button->AddClass("segmented-button-selected");
+    }
+    auto* row = InspectorUI::AddRow(&section);
+    InspectorUI::AddLabel(row, "Link panels");
+    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), fit.Linked[id])->SetOnValueChanged([this,id](bool value) {
+        auto pattern = Tailoring::Read(m_Document.Model);
+        m_History.Begin(m_Undo, "Link garment panels");
+        pattern.Linked[id] = value;
+        if (value)
+            pattern.Panels[id][1 - m_PanelSide] = pattern.Panels[id][m_PanelSide];
+        pattern.Store(m_Document.Model);
+        m_History.Commit();
+        m_Dirty = true;
+    });
+    auto area = std::make_unique<UIElement>();
+    auto* pad = area.get();
+    pad->SetId("PatternPad");
+    pad->AddClass("humanoid-draft");
+    pad->SetTooltip("Drag either edge at the top, waist or hem. Drag the hem vertically to change length.");
+    for (int line = 0; line < 41; ++line)
+    {
+        auto span = std::make_unique<UIElement>();
+        span->AddClass(line % 20 == 0 ? "humanoid-draft-edge" : "humanoid-draft-line");
+        pad->AddChild(std::move(span));
+    }
+    auto move = [this, id, pad](UIEvent& e) {
+        if (m_DraftRow < 0)
+            return;
+        const auto bounds = pad->GetWindowRect();
+        auto pattern = Tailoring::Read(m_Document.Model);
+        auto& panel = pattern.Panels[id][m_PanelSide];
+        const float u = (e.WindowX - bounds.X) / std::max(1.f,bounds.Width);
+        const float width = std::clamp(std::abs(u - .5f) * 4.f - 1.f, -.4f, .7f);
+        if (m_DraftRow == 0)
+            panel.Top = width;
+        else if (m_DraftRow == 1)
+            panel.Waist = width;
+        else
+        {
+            panel.Hem = width;
+            panel.Length = std::clamp((e.WindowY - bounds.Y - 10.f) / 88.f - 1.f, -.4f, .7f);
+        }
+        if (pattern.Linked[id])
+            pattern.Panels[id][1 - m_PanelSide] = panel;
+        pattern.Store(m_Document.Model);
+        m_Dirty = true;
+        e.Stop();
+    };
+    pad->RegisterEventHandler(kEventMouseDown, [this, id, pad](UIEvent& e) {
+        const auto panel = Tailoring::Read(m_Document.Model).Panels[id][m_PanelSide];
+        const auto bounds = pad->GetWindowRect();
+        m_DraftRow = std::clamp(int(std::round((e.WindowY - bounds.Y - 10.f) / (44.f * (1.f + panel.Length)))),0,2);
+        m_History.Begin(m_Undo, "Draft garment");
+        e.Capture(pad);
+        e.Stop();
+    });
+    pad->RegisterEventHandler(kEventMouseMove, move);
+    for (auto event : {kEventMouseUp,kEventMouseCancel})
+        pad->RegisterEventHandler(event, [this](UIEvent&) {
+            if (m_DraftRow >= 0)
+            {
+                m_DraftRow = -1;
+                m_History.Commit();
+                Refresh();
+            }
+        });
+    section.AddChild(std::move(area));
+    auto measure = [&](const char* title, float Tailoring::Panel::* key) {
+        Control(section, title, 100.f * (1.f + fit.Panels[id][m_PanelSide].*key),
+            [this,id,key](float value) {
+                auto pattern = Tailoring::Read(m_Document.Model);
+                pattern.Panels[id][m_PanelSide].*key = value / 100.f - 1.f;
+                if (pattern.Linked[id])
+                    pattern.Panels[id][1-m_PanelSide] = pattern.Panels[id][m_PanelSide];
+                pattern.Store(m_Document.Model);
+            }, 60, 170, "Clothing");
+    };
+    measure("Top %", &Tailoring::Panel::Top);
+    measure("Waist %", &Tailoring::Panel::Waist);
+    measure("Hem %", &Tailoring::Panel::Hem);
+    measure("Length %", &Tailoring::Panel::Length);
+    Control(section, "Seam tension", fit.Seam[id], [this,id](float value) {
+        auto pattern = Tailoring::Read(m_Document.Model);
+        pattern.Seam[id] = value;
+        pattern.Store(m_Document.Model);
+    }, 0, 1, "Clothing");
+}
+
+void HumanoidPanel::UpdatePattern()
+{
+    auto* pad = FindById<UIElement>("PatternPad"_sid).Get();
+    if (!pad || pad->GetLayoutWidth() < 1)
+        return;
+    const auto panel = Tailoring::Read(m_Document.Model).Panels[m_View.Fabric.Selected][m_PanelSide];
+    const auto width = pad->GetLayoutWidth();
+    int line = 0;
+    for (const auto& stripe : pad->GetChildren())
+    {
+        const float t = line * .05f;
+        const float span = .5f * width * (1.f + (t < 1 ? glm::mix(panel.Top,panel.Waist,t) :
+                                                           glm::mix(panel.Waist,panel.Hem,t-1.f)));
+        UI::Layout::SetAbsolutePosition(*stripe, {.5f*(width-span), 10.f + 44.f*t*(1.f+panel.Length), span, 4.f});
+        ++line;
+    }
+}
+
+void HumanoidPanel::AddClothControls(UIElement& fields)
+{
+    auto& section = Section(fields, "Simulation", "humanoid-symbol-dynamics");
+    const auto fit = Tailoring::Read(m_Document.Model);
+    const int id = m_View.Fabric.Selected;
+    auto& choices = ToolRow(section, "inspector-subtab-row");
+    for (size_t i = 0; i < Tailoring::Fabrics.size(); ++i)
+    {
+        auto* button = ToolButton(choices, "segmented-button", Tailoring::Fabrics[i].Name, [this,i,id] {
+            m_History.Begin(m_Undo, "Change fabric");
+            auto pattern = Tailoring::Read(m_Document.Model);
+            pattern.Material[id] = static_cast<int>(i);
+            pattern.Store(m_Document.Model);
+            const auto* dye = GarmentMaterial(m_Document.Model["materials"], id);
+            for (auto& material : m_Document.Model["materials"])
+                if (Name(material, "") == dye)
+                    material["pbrMetallicRoughness"]["roughnessFactor"] = Tailoring::Fabrics[i].Roughness;
+            m_History.Commit();
+            Refresh();
+        });
+        if (int(i) == fit.Material[id])
+            button->AddClass("segmented-button-selected");
+    }
+    auto& play = ToolRow(section, "inspector-subtab-row");
+    for (int mode = 0; mode < 3; ++mode)
+    {
+        constexpr const char* names[] = {"Rest","Settle","Dynamic"};
+        auto* button = ToolButton(play, "segmented-button", names[mode], [this,mode] {
+            m_View.SimulateCloth = mode != 0;
+            m_Flow = mode == 2;
+            m_View.ClothPhase = 0;
+            Refresh();
+        });
+        if (mode == (m_Flow ? 2 : m_View.SimulateCloth ? 1 : 0))
+            button->AddClass("segmented-button-selected");
+    }
+    auto wind = [this](float v) { m_View.ClothWind = v; m_Dirty = true; };
+    InspectorDrag::AddFloatSliderRow(&section, "Wind", m_View.ClothWind, -1, 1, wind, wind, "Wind");
+    Control(section, "Layer gap mm", 1000.f * fit.Spacing, [this](float value) {
+        auto pattern = Tailoring::Read(m_Document.Model);
+        pattern.Spacing = .001f * value;
+        pattern.Store(m_Document.Model);
+    }, 0, 15, "Clothing");
+    Caption(section, "Preview loop. Use OBJ to keep the current drape.");
+}
+
 void HumanoidPanel::AddOutfit(UIElement& fields)
 {
     auto& outfit = Section(fields, "Outfit", "humanoid-symbol-clothing");
@@ -757,14 +930,17 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
     const int count = m_Settings.Skirt ? 5 : 4;
     if (fabric.Selected >= count)
         fabric.Selected = 0;
-    for (int i = 0; i < count; ++i)
+    const auto fit = Tailoring::Read(m_Document.Model);
+    for (int i : fit.Order)
     {
+        if (i >= count)
+            continue;
         auto& row = ToolRow(outfit);
         const auto title = FabricInspection::Names[i];
         for (const auto& material : m_Document.Model["materials"])
         {
             const auto name = Name(material, "");
-            if (name != (i == 2 ? "Boots" : i == 3 ? "Denim" : title))
+            if (name != GarmentMaterial(m_Document.Model["materials"], i))
                 continue;
             if (!material.contains("pbrMetallicRoughness") || !material["pbrMetallicRoughness"].contains("baseColorFactor"))
                 continue;
@@ -792,6 +968,38 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         if (fabric.Visible[i])
             eye->AddClass("humanoid-visible");
     }
+    auto& layers = ToolRow(outfit);
+    for (int direction : {-1,1})
+    {
+        auto* button = ToolButton(layers, "humanoid-option", direction < 0 ? "Move up" : "Move down", [this,direction] {
+            auto pattern = Tailoring::Read(m_Document.Model);
+            const int pos = pattern.Layer(m_View.Fabric.Selected);
+            const int next = pos + direction;
+            if (next < 0 || next >= (m_Settings.Skirt ? 5 : 4))
+                return;
+            m_History.Begin(m_Undo, "Reorder outfit");
+            std::swap(pattern.Order[pos],pattern.Order[next]);
+            if (pattern.Spacing == 0)
+                pattern.Spacing = .002f;
+            pattern.Store(m_Document.Model);
+            m_History.Commit();
+            Refresh();
+        });
+        const int next = fit.Layer(fabric.Selected) + direction;
+        button->SetEnabled(next >= 0 && next < count);
+    }
+    auto& tools = ToolRow(fields, "inspector-subtab-row");
+    for (int i = 0; i < 3; ++i)
+    {
+        constexpr const char* pages[] = {"Fit", "Pattern", "Simulation"};
+        auto* button = ToolButton(tools, "segmented-button", pages[i], [this,i] { m_OutfitTab = i; Refresh(); });
+        if (m_OutfitTab == i)
+            button->AddClass("segmented-button-selected");
+    }
+    if (m_OutfitTab == 1)
+        return AddPattern(fields);
+    if (m_OutfitTab == 2)
+        return AddClothControls(fields);
     auto& inspection = Section(fields, "Fabric properties");
     auto& tabs = ToolRow(inspection, "inspector-subtab-row");
     constexpr const char* modes[] = {"Shaded", "Strain", "Contact"};
@@ -817,6 +1025,10 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         Caption(inspection, "Red marks estimated body contact.");
     InspectorUI::AddActionButton(&inspection, "humanoid-template", "Reset garment fit", [this] {
         m_History.Begin(m_Undo, "Reset garment fit");
+        auto pattern = Tailoring::Read(m_Document.Model);
+        pattern.Panels[m_View.Fabric.Selected] = {};
+        pattern.Seam[m_View.Fabric.Selected] = 1;
+        pattern.Store(m_Document.Model);
         for (auto& mesh : m_Document.Model["meshes"])
             if (FabricInspection::Garment(Name(mesh, "")) == m_View.Fabric.Selected && mesh.contains("weights"))
                 for (auto& value : mesh["weights"])
@@ -1119,6 +1331,8 @@ void HumanoidPanel::Refresh()
         {
             Status("Visibility and fabric inspection apply to the preview.");
             AddOutfit(*fields);
+            if (m_OutfitTab)
+                return;
         }
         if (m_Page == "Style")
             InspectorUI::AddActionButton(fields, "humanoid-template", m_View.Illustrated ? "Smooth shading" : "Illustrated shading",
@@ -1595,8 +1809,7 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         const auto title = Name(material, "Material " + std::to_string(index + 1));
         if (m_Starter && m_Page == "Clothing")
         {
-            constexpr const char* materialsByGarment[] = {"Scarf", "Jacket", "Boots", "Denim", "Skirt"};
-            if (title != materialsByGarment[m_View.Fabric.Selected])
+            if (title != GarmentMaterial(materials, m_View.Fabric.Selected))
                 continue;
         }
         else if (m_Page != "Style" && m_Page != PageFor(title) &&
@@ -1721,6 +1934,9 @@ void HumanoidPanel::ResetPreview(bool keepFace)
         Refresh();
     });
     m_JointDrag.reset();
+    m_Flow = false;
+    m_DraftRow = -1;
+    m_OutfitTab = 0;
     m_Painting = false;
     m_BrushMode = StrandGroom::Brush::Orbit;
     m_Output = false;
@@ -2128,6 +2344,8 @@ void HumanoidPanel::UpdateSceneTools(float delta)
         Status(ready ? "DNA editing is ready." : "Setup failed. See ~/Library/Application Support/Lucia/Humanoid/setup.log.");
     }
 #endif
+    if (m_Page == "Clothing" && m_OutfitTab == 1)
+        UpdatePattern();
     if (m_Page == "Eyes" && !m_ViewSettings)
         UpdateGaze();
     if (!m_Show || !m_Stage || !GetOwnerManager())
@@ -2139,7 +2357,7 @@ void HumanoidPanel::UpdateSceneTools(float delta)
     if (m_View.Resize(image->GetLayoutWidth(), image->GetLayoutHeight()))
         m_Dirty = true;
     const bool simulate = m_View.Face && m_View.Hair && m_View.Scalp.Simulate;
-    if (m_Play || m_Turn || simulate || m_EyeMode == 1)
+    if (m_Play || m_Turn || simulate || m_EyeMode == 1 || m_Flow)
     {
         m_Elapsed += delta;
         if (m_Elapsed >= 1.f / 24)
@@ -2157,6 +2375,8 @@ void HumanoidPanel::UpdateSceneTools(float delta)
                 m_View.Phase = std::fmod(m_View.Phase + 6.283185f * m_Elapsed / m_Settings.Duration, 6.283185f);
             if (m_Turn)
                 m_View.Yaw = std::remainder(m_View.Yaw + 30.f * m_Elapsed, 360.f);
+            if (m_Flow)
+                m_View.ClothPhase = std::fmod(m_View.ClothPhase + m_Elapsed * 1.256637f, 6.283185f);
             if (m_EyeMode == 1)
             {
                 m_EyeTime = std::fmod(m_EyeTime + m_Elapsed, 62.83185f);

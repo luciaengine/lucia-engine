@@ -54,6 +54,11 @@ private:
     void AddPresets(UIElement& fields);
     void ApplyFace(const std::filesystem::path& path);
     void AddFaces(UIElement& fields);
+    void AddPattern(UIElement& fields);
+    void UpdatePattern();
+    void AddClothControls(UIElement& fields);
+    int m_DraftRow = -1, m_PanelSide = 0, m_OutfitTab = 0;
+    bool m_Flow = false;
     void AddOutfit(UIElement& fields);
     void AddGroomBrushes(UIElement& fields);
     StrandGroom::Brush m_BrushMode = StrandGroom::Brush::Orbit;

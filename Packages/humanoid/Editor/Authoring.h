@@ -5,6 +5,7 @@
 #include "DnaProvider.h"
 #include "FaceShape.h"
 #include "FabricInspection.h"
+#include "Tailoring.h"
 #include "FacePlayback.h"
 #include "SceneHead.h"
 #include "StarterRig.h"
@@ -244,6 +245,9 @@ public:
     std::vector<JointHandle> Joints;
     std::optional<size_t> SelectedJoint;
     FabricInspection Fabric;
+    std::array<DrapedCloth,5> Cloth;
+    bool SimulateCloth = false;
+    float ClothPhase = 0, ClothWind = .65f;
     bool Skeleton = false, Wire = false, Illustrated = false, Markers = false;
     float Yaw = 0, Zoom = 1, Scale = 1, Phase = 0;
     bool Starter = true;
@@ -590,6 +594,7 @@ public:
         Fabric.Faces = Fabric.Contacts = 0;
         Fabric.Peak = 0;
         const auto strokes = Strokes(doc);
+        const auto pattern = Tailoring::Read(doc.Model);
         const auto& model = doc.Model;
         if (Face)
             model.at("face").get_to(Face->Weights);
@@ -607,6 +612,8 @@ public:
             const auto& def = model["meshes"][m_Current];
             const auto name = def.value("name", std::string{});
             const int garment = Starter ? FabricInspection::Garment(name) : -1;
+            if (garment >= 0 && SimulateCloth)
+                Cloth[garment].Solve(pattern, garment, ClothWind);
             if (garment >= 0 && !Fabric.Visible[garment])
                 continue;
             if (!Hair && (name == "Crown" || name == "Fringe" || name.find("hair") != std::string::npos ||
@@ -695,6 +702,12 @@ public:
                     p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
                 if (Starter && (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint")))
                     p += glm::vec3(.011f * Gaze.x, -.006f * Gaze.y, -.002f * glm::dot(Gaze, Gaze));
+                if (garment >= 0)
+                {
+                    p = pattern.Fit(garment, p);
+                    if (SimulateCloth)
+                        p = Cloth[garment].Sample(p, ClothPhase);
+                }
                 points.push_back(p);
                 auto normal = glm::make_vec3(vertices[v].Normal);
                 if (animated)

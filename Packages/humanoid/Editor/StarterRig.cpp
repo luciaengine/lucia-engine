@@ -1,4 +1,6 @@
 #include "Sculpt.h"
+#include "Tailoring.h"
+#include "FabricInspection.h"
 #include "StarterRig.h"
 #include "CharacterDocument.h"
 #include "GlbBuilder.h"
@@ -292,6 +294,16 @@ private:
     {
         if (target)
             ApplyShape(positions, deltas, 0);
+        const int garment = FabricInspection::Garment(name);
+        if (m_Source && garment >= 0)
+        {
+            const auto pattern = Tailoring::Read(m_Source->Model);
+            for (auto& position : positions)
+            {
+                const auto p = pattern.Fit(garment, {position.x, position.y, position.z});
+                position = Vector3(p.x, p.y, p.z);
+            }
+        }
         const int position = Buffer(positions, "VEC3", kFloat);
         Bounds(position, positions);
         Json attributes = {{"POSITION", position}, {"NORMAL", Buffer(normals, "VEC3", kFloat)},
@@ -387,7 +399,14 @@ private:
     std::vector<Matrix4x4> m_Bind;
 };
 
-CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocument* source)
+bool HasBeltMaterial(const Json& model)
+{
+    return model.contains("materials") && model["materials"].is_array() &&
+           !model["materials"].empty() && model["materials"].back().contains("name") &&
+           model["materials"].back()["name"] == "Belt";
+}
+
+CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocument* source, bool separateBelt = true)
 {
     RigBuilder rig(source);
     const int hips = rig.Joint("Hips", -1, {0, .84f, 0});
@@ -443,7 +462,7 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
     rig.Part("Scarf", neck, Trim, {0, 1.375f, 0}, {.153f, .073f, .138f}, "Fold", {.03f, .016f, .02f});
     rig.Part("Jacket", chest, Jacket, {0, 1.14f, 0}, {.24f, .28f, .15f}, "Chest", {.046f, 0, .04f});
     rig.Part("Waist", spine, Jacket, {0, .98f, 0}, {.205f, .181f, .146f}, "Fit", {.04f, 0, .02f});
-    rig.Part("Belt", hips, Leather, {0, .9f, 0}, {.219f, .065f, .155f});
+    rig.Part("Belt", hips, separateBelt ? int(SkirtFabric) + int(motion.Skirt) : int(Leather), {0, .9f, 0}, {.219f, .065f, .155f});
     rig.Part("Pants", hips, Denim, {0, .821f, 0}, {.211f, .142f, .143f}, "Hips", {.035f, 0, .024f});
     for (size_t i = 0; i < limbs.size(); ++i)
     {
@@ -496,6 +515,8 @@ CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocumen
         rig.Material("Skirt", {.18f, .34f, .19f}, .82f);
         rig.Skirt(hips, SkirtFabric);
     }
+    if (separateBelt)
+        rig.Material("Belt", {.055f, .028f, .026f}, .4f);
     return rig.Finish(spine, hair, motion);
 }
 
@@ -508,7 +529,7 @@ CharacterDocument MakeStarterRig(const StarterSettings& motion)
 
 CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSettings& settings)
 {
-    auto result = BuildRig(settings, &source);
+    auto result = BuildRig(settings, &source, HasBeltMaterial(source.Model));
     for (const char* key : {"nodes", "materials"})
         result.Model[key] = source.Model.at(key);
     result.Model["animations"][0]["name"] = source.Model["animations"][0]["name"];
@@ -516,6 +537,8 @@ CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSett
     for (size_t i = 0; i < meshes.size(); ++i)
         if (meshes[i].contains("weights"))
             meshes[i]["extras"]["authoredWeights"] = source.Model["meshes"][i]["weights"];
+    if (source.Model["asset"]["extras"].contains("tailoring"))
+        Tailoring::Read(source.Model).Store(result.Model);
     if (source.Model["asset"]["extras"].contains("luciaSculpt"))
     {
         result.Model["asset"]["extras"]["luciaSculpt"] = source.Model["asset"]["extras"]["luciaSculpt"];
@@ -547,7 +570,7 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
     if (settings.Duration < .5f || settings.Duration > 10.f || settings.Lift < 0.f || settings.Lift > .03f ||
         settings.Sway < 0.f || settings.Sway > 25.f || settings.Damping < 0.f || settings.Damping > 1.f)
         return false;
-    auto editable = MakeStarterRig(settings);
+    auto editable = BuildRig(settings, nullptr, HasBeltMaterial(model));
     auto& meshes = editable.Model["meshes"];
     if (!model.contains("meshes") || model["meshes"].size() != meshes.size())
         return false;
@@ -588,6 +611,8 @@ bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
         }
         editable.Model[key] = model[key];
     }
+    if (model["asset"]["extras"].contains("tailoring"))
+        Tailoring::Read(model).Store(editable.Model);
     if (model["asset"]["extras"].contains("luciaSculpt"))
         editable.Model["asset"]["extras"]["luciaSculpt"] = model["asset"]["extras"]["luciaSculpt"];
     const auto rebuilt = BakeStarter(editable, settings);

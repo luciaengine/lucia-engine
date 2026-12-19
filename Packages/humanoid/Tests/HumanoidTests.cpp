@@ -655,3 +655,54 @@ TEST(Humanoid, BrushedGroomExportsTintCombAndTrimWithFixedRoots)
     EXPECT_TRUE(loaded.Open(doc.Encode(), error)) << error;
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, BeltDyeIsIndependentAndLegacyStartersStillOpen)
+{
+    StarterSettings settings;
+    auto doc = MakeStarterRig(settings);
+    auto& materials = doc.Model["materials"];
+    ASSERT_EQ(materials.back()["name"], "Belt");
+    for (auto& mesh : doc.Model["meshes"])
+        if (mesh["name"] == "Belt")
+        {
+            auto& slot = mesh["primitives"][0]["material"];
+            ASSERT_EQ(slot, materials.size() - 1);
+            slot = 4;
+        }
+    materials.erase(materials.end() - 1);
+    ASSERT_TRUE(ReadStarterSettings(doc, settings));
+    EXPECT_EQ(doc.Model["materials"].size(), 10u);
+}
+
+TEST(Humanoid, PatternFrontBackAndLayerClearanceSurviveStarterBake)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    Tailoring pattern;
+    pattern.Panels[4][0].Hem = .22f;
+    pattern.Panels[4][1].Hem = -.1f;
+    const auto front = pattern.Fit(4, {0,.615f,.24f});
+    const auto back = pattern.Fit(4, {0,.615f,-.24f});
+    EXPECT_GT(front.z, .27f);
+    EXPECT_LT(std::abs(back.z), .23f);
+    pattern.Store(doc.Model);
+    auto output = BakeStarter(doc, settings);
+    EXPECT_NE(output.Binary, MakeStarterRig(settings).Binary);
+    ASSERT_TRUE(ReadStarterSettings(output, settings));
+    EXPECT_FLOAT_EQ(Tailoring::Read(output.Model).Panels[4][0].Hem, .22f);
+}
+
+TEST(Humanoid, ClothLoopPinsTheWaistAndRespondsToFabric)
+{
+    Tailoring fit;
+    DrapedCloth cloth;
+    cloth.Solve(fit, 4, .7f);
+    const glm::vec3 waist(.22f,.895f,0), hem(.304f,.615f,0);
+    EXPECT_LT(glm::distance(cloth.Sample(waist, 0), waist), .00001f);
+    EXPECT_GT(glm::distance(cloth.Sample(hem, 0), cloth.Sample(hem, 1.5f)), .001f);
+    EXPECT_LT(glm::distance(cloth.Sample(hem, 0), cloth.Sample(hem, 6.283185f)), .0001f);
+}
+}
