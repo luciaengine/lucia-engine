@@ -155,8 +155,6 @@ jobs:
         env:
           # Two CTest processes share the four cores with Mesa's software renderer.
           LP_NUM_THREADS: '2'
-          # Use Mesa's 128-bit software rasterizer path on heterogeneous runner CPUs.
-          LP_NATIVE_VECTOR_WIDTH: '128'
         run: |
           needs_hardware=(
             # A GPU: these crash or exceed the time limit on lavapipe.
@@ -173,7 +171,7 @@ jobs:
             # A window manager that grants focus.
             PlatformWindowFocusTests
           )
-          exclude="^($(printf '%s\n' "${needs_hardware[@]}" | sed 's/[.]/\\./g' | paste -sd '|' -))\$"
+          exclude="^($(printf '%s\n' "${needs_hardware[@]}" EditorTests | sed 's/[.]/\\./g' | paste -sd '|' -))\$"
           ctest --test-dir build/linux-x64-local \
             --output-on-failure \
             --output-junit "$RUNNER_TEMP/ctest-report.xml" \
@@ -181,16 +179,30 @@ jobs:
             -j 2 \
             -E "$exclude"
 
+      # The far-tree bake crashes in lavapipe with descriptor buffers enabled.
+      # Exercise the entire editor suite on the descriptor-set path. Other
+      # rendering tests keep their normal device capabilities.
+      - name: Run editor tests with Vulkan descriptor sets
+        id: editor
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        env:
+          LP_NUM_THREADS: '2'
+          GE_VK_USE_DESCRIPTOR_BUFFER: '0'
+        run: |
+          ctest --test-dir build/linux-x64-local -R '^EditorTests$' --no-tests=error \
+            --output-on-failure --timeout 600 \
+            --output-junit "$RUNNER_TEMP/editor-ctest-report.xml"
+
       # A signal inside the software Vulkan driver also terminates the editor
       # suite. Repeat the crashing case with a backtrace, preserving CTest's failure.
       - name: Diagnose editor crashes
-        if: failure() && steps.build.outcome == 'success'
+        if: failure() && steps.editor.outcome == 'failure'
         working-directory: build/linux-x64-local
         timeout-minutes: 5
         env:
           LP_NUM_THREADS: '2'
-          # Use Mesa's 128-bit software rasterizer path on heterogeneous runner CPUs.
-          LP_NATIVE_VECTOR_WIDTH: '128'
+          GE_VK_USE_DESCRIPTOR_BUFFER: '0'
+          GE_VK_VALIDATION: '1'
         run: |
           log=Testing/Temporary/LastTest.log
           if [[ ! -f "$log" ]]; then exit 0; fi
@@ -209,7 +221,9 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: linux-ctest-report
-          path: ${{ runner.temp }}/ctest-report.xml
+          path: |
+            ${{ runner.temp }}/ctest-report.xml
+            ${{ runner.temp }}/editor-ctest-report.xml
           retention-days: 7
 
   windows:
