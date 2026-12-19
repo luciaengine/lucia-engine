@@ -21,11 +21,16 @@ vec3 GE_EvaluateSurfaceLight(SurfaceOutput so, vec3 V, vec3 L)
     return so.baseColor * GE_SixWayResponse(so.particlePositive, so.particleNegative,
                                            transpose(so.particleBasis) * L) / GE_PI;
 #elif defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
-    // A thin surface answers from both faces: the near face's reflection, and the light through it
-    // from a light behind it.
-    return GE_EvaluateStandardPBR(so, V, L)
-         + GE_DiffuseTransmissionFarFace(so.diffuseTransmissionAlbedo * (1.0 - so.metallic),
-                                         so.diffuseTransmission, dot(so.normalWS, L));
+    float signedNdotL = dot(so.normalWS, L);
+    vec3 transmitted = GE_DiffuseTransmissionFarFace(so.diffuseTransmissionAlbedo * (1.0 - so.metallic),
+                                                     so.diffuseTransmission, signedNdotL);
+#if defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS) && !defined(GE_SURFACE_NORMAL_DISTRIBUTION)
+    // The reflected lobes all carry max(N.L, 0). A backlit blade only transmits light.
+    // Distributed normals can still reflect around the mean normal's horizon.
+    if (signedNdotL <= 0.0)
+        return transmitted;
+#endif
+    return GE_EvaluateStandardPBR(so, V, L) + transmitted;
 #else
     return GE_EvaluateStandardPBR(so, V, L);
 #endif
