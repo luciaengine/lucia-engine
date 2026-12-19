@@ -37779,6 +37779,49 @@ TEST(RenderPipelineDeclareTests, SceneAsAMeshAtAReleasedDerivedRowsIndexGetsItsO
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, RemovingOneTerrainBrickPreservesUnrelatedStaticBlas)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device)
+        GTEST_SKIP() << "No device with ray query and an acceleration-structure backend";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        {
+            auto& registry = rs.GetMeshGPURegistry();
+            SceneAccelerationStructureService scene(device.get(), &registry, rs.GetGPUScene());
+            const auto channel = scene.AcquireTlasChannel("Test.Terrain");
+            const auto kept = RegisterTestTriangle(rs, true);
+            const auto removed = RegisterTestTriangle(rs, true);
+            ASSERT_NE(registry.Find(kept), nullptr);
+            ASSERT_NE(registry.Find(removed), nullptr);
+            const auto keptRow = registry.Find(kept)->gpuMeshIndex;
+            const auto removedRow = registry.Find(removed)->gpuMeshIndex;
+            MeshGPUKey removedKey{};
+            registry.ForEachKeyedEntry([&](const MeshGPUKey& key, const MeshGPUEntry& entry)
+            {
+                if (entry.gpuMeshIndex == removedRow)
+                    removedKey = key;
+            });
+            scene.BeginFrame();
+            ConfirmSceneAsBuilds(scene);
+            ASSERT_TRUE(scene.IsBlasReady(keptRow));
+            ASSERT_TRUE(scene.IsBlasReady(removedRow));
+            const auto address = scene.GetBlasAddress(keptRow);
+            ASSERT_TRUE(registry.UnregisterSubmesh(removedKey));
+            scene.BeginFrame();
+            EXPECT_FALSE(scene.IsBlasReady(removedRow));
+            EXPECT_TRUE(scene.IsBlasReady(keptRow));
+            EXPECT_EQ(scene.GetBlasAddress(keptRow), address);
+            std::shared_ptr<SceneAccelerationStructureService::BuildConfirmToken> token;
+            EXPECT_TRUE(scene.CollectPendingBuilds(token).empty());
+            scene.ReleaseTlasChannel(channel);
+        }
+        rs.Shutdown();
+    }
+    device->Shutdown();
+}
+
 // Both consumers used to sweep, and each sweep bumped the claim frame, so the
 // second consumer claimed and recorded the first one's pending builds again.
 TEST(RenderPipelineDeclareTests, SceneAsPendingBuildIsClaimedOncePerFrame)
@@ -49294,6 +49337,32 @@ TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.MotionAdaptive"));
     }
     device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("void PtRadCacheLocateLevel(");
+    ASSERT_NE(start, std::string::npos);
+    const auto locate = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(locate.find("float(uPrevDims.z) / float(uDims.x)"), std::string::npos);
+    EXPECT_NE(locate.find("float(footprint) / 16.0"), std::string::npos);
+    EXPECT_NE(locate.find("outTag = h ^ ((footprint - 16u) << 16u)"), std::string::npos)
+        << "A cache entry from another tracing scale must not alias the same integer cell";
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingGuidesSupplyTemporalUpscalerExposure)
+{
+    Rendering::ShaderPackage package{};
+    std::string error;
+    ASSERT_TRUE(Rendering::LoadShaderPkg("Shaders/pt_guide_pack.shaderpkg", Rendering::ShaderSourceKind::SpirV,
+                                         package, &error)) << error;
+    for (const char* name : {"oDepth", "oMotion", "oExposure"})
+    {
+        EXPECT_TRUE(std::ranges::any_of(package.meta.Sets, [name](const auto& set) {
+            return set.Set == 0 && std::ranges::any_of(set.Bindings, [name](const auto& b) { return b.Name == name; });
+        })) << name;
+    }
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)

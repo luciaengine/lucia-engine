@@ -4,6 +4,7 @@ project(Terrain LANGUAGES CXX)
 
 add_library(Terrain OBJECT
     Source/Heightfield.cpp
+    Source/HybridTerrain.cpp
     Source/CDLODQuadtree.cpp
     Source/CDLODSelection.cpp
     Source/GrassLawnAtlas.cpp
@@ -42,6 +43,7 @@ endif()
 if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     add_executable(TerrainTests
         Tests/HeightfieldTests.cpp
+        Tests/HybridTerrainTests.cpp
         Tests/CDLODSelectionTests.cpp
         Tests/GrassLawnAtlasTests.cpp
     )

@@ -534,7 +534,10 @@ void PtRadCacheLocateLevel(
     out uint outTag,
     out uint outNFace)
 {
-    float cellSize = 0.25 * float(1 << clamp(level, 0, 6));
+    // Keep approximately the same number of traced samples per surface cell.
+    // Quantize the footprint so minor changes to the render extent preserve history.
+    uint footprint = uint(round(16.0 * float(uPrevDims.z) / float(uDims.x)));
+    float cellSize = 0.25 * float(1 << clamp(level, 0, 6)) * (float(footprint) / 16.0);
     float nLenSq = dot(geomN, geomN);
     vec3 safeN = (nLenSq > 1e-6) ? (geomN * inversesqrt(nLenSq)) : vec3(0.0, 1.0, 0.0);
     vec3 biasedPos = posWS + safeN * (0.04 * cellSize);
@@ -549,7 +552,8 @@ void PtRadCacheLocateLevel(
     ivec3 cell = ivec3(floor((biasedPos * squish) / cellSize));
     uint h = PtRadCacheHash(cell, nFace, level);
     outSlotStart = h & kRadCacheMask;
-    outTag = h;
+    // Separate grids sharing a slot without changing the odd radiance tag.
+    outTag = h ^ ((footprint - 16u) << 16u);
     outNFace = nFace;
 }
 

@@ -542,6 +542,10 @@ static int PlayerMainImpl(int argc, char** argv)
 #endif
         runOptions->QuitAfterFrames, allowRuntimeHdrToggle, runOptions->ScreenshotPath,
         runOptions->TextureListPath, runOptions->StartUnfocused);
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (!runOptions->TerrainPatch.empty())
+        app.SetTerrainPatch(runOptions->TerrainPatch);
+#endif
     if (benchmark)
         app.SetBenchmark(std::move(benchmark));
     if (runOptions->Headless)
