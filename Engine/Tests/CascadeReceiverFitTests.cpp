@@ -442,6 +442,7 @@ void ExpectReceiversInside(const CascadeFrameData& fd, const std::vector<Receive
         float hi = 0.0f;
         CascadeDepthWindow(fd, c, lo, hi);
         const float limit = 1.0f - 2.0f * reachTexels / static_cast<float>(resolution);
+        const auto scissor = ShadowMapRenderFeature::CascadeReceiverScissor(fd, c, resolution);
         uint32_t checked = 0;
         uint32_t outside = 0;
         for (const Receiver& r : receivers)
@@ -451,6 +452,14 @@ void ExpectReceiversInside(const CascadeFrameData& fd, const std::vector<Receive
             ++checked;
             const Vector4 clip = fd.LightVPRel[c].Transform(
                 Vector4{r.Position.x, r.Position.y, r.Position.z, 1.0f});
+            if (scissor)
+            {
+                const float x = (0.5f + 0.5f * clip.x / clip.w) * static_cast<float>(resolution);
+                const float y = (0.5f - 0.5f * clip.y / clip.w) * static_cast<float>(resolution);
+                if (x - reachTexels < scissor->X || x + reachTexels > scissor->Right() ||
+                    y - reachTexels < scissor->Y || y + reachTexels > scissor->Bottom())
+                    ++outside;
+            }
             const float z = clip.z / clip.w;
             if (MaxLightNdc(fd, c, r.Position) > limit || z < 0.0f || z > 1.0f)
                 ++outside;
@@ -780,6 +789,59 @@ TEST(CascadeReceiverFit, TheCasterFootprintHoldsTheFiltersTexelReachAroundItsRec
     // The cascades where the texel reach exceeds the half-metre motion
     // allowance are the ones that show it.
     EXPECT_GT(marginDominated, 0u);
+}
+
+TEST(CascadeReceiverFit, ReceiverScissorRoundsOutwardAndKeepsTheFrozenDriftBand)
+{
+    CascadeFrameData fit{};
+    fit.NumCascades = 2;
+    fit.OrthoHalfExtent[1] = 50.0f;
+    fit.CasterFootprint[1] = {-0.41f, 0.11f, 0.21f, 0.62f};
+    const auto scissor = [&fit] { return ShadowMapRenderFeature::CascadeReceiverScissor(fit, 1, 100); };
+    EXPECT_FALSE(scissor());
+    fit.CasterFootprintApplies[1] = true;
+    const auto rect = scissor();
+    ASSERT_TRUE(rect);
+    // Shadow UV flips Y. Inflate by the frozen fit's 0.1 NDC drift and round out.
+    EXPECT_EQ(*rect, (RectInt{24, 13, 42, 37}));
+    fit.CasterFootprint[1] = {-1.3f, -0.5f, 0.4f, 1.1f};
+    ASSERT_TRUE(scissor());
+    EXPECT_EQ(scissor()->X, 0);
+    EXPECT_EQ(scissor()->Y, 0);
+    fit.CasterFootprint[1] = {-1.0f, -1.0f, 1.0f, 1.0f};
+    EXPECT_FALSE(scissor());
+    fit.CasterFootprint[1] = {};
+    EXPECT_FALSE(scissor());
+    fit.CasterFootprint[1] = {0.5f, -0.5f, 0.1f, 0.5f};
+    EXPECT_FALSE(scissor());
+    fit.CasterFootprint[1] = {-0.5f, -0.5f, std::numeric_limits<float>::quiet_NaN(), 0.5f};
+    EXPECT_FALSE(scissor());
+}
+
+TEST(CascadeReceiverFit, RetainedScissorCannotExposeClearedTexelsDuringMotionDeferral)
+{
+    CascadeFrameData fit{};
+    fit.NumCascades = 2;
+    fit.OrthoHalfExtent[1] = 50.0f;
+    fit.CasterFootprintApplies[1] = true;
+    fit.CasterFootprint[1] = {-0.4f, -0.5f, 0.4f, 0.5f};
+    fit.LightVPRel[1] = Matrix4x4(glm::mat4(1.0f));
+    ShadowMapRenderFeature::CascadeContentFit retained{};
+    retained.LightVPRel = fit.LightVPRel[1];
+    retained.ReceiverScissor = ShadowMapRenderFeature::CascadeReceiverScissor(fit, 1, 1024);
+    ASSERT_TRUE(retained.ReceiverScissor);
+    EXPECT_TRUE(retained.CoversReceivers(fit, 1, 1024));
+    fit.CasterFootprint[1].x = -0.6f;
+    EXPECT_FALSE(retained.CoversReceivers(fit, 1, 1024));
+    fit.CasterFootprint[1].x = -0.2f;
+    EXPECT_TRUE(retained.CoversReceivers(fit, 1, 1024));
+    fit.RenderOriginSector.X = 1;
+    EXPECT_FALSE(retained.CoversReceivers(fit, 1, 1024));
+    fit.RenderOriginSector.X = 0;
+    fit.LightVPRel[1] = Matrix4x4(glm::mat4(2.0f));
+    EXPECT_FALSE(retained.CoversReceivers(fit, 1, 1024));
+    retained.ReceiverScissor.reset();
+    EXPECT_TRUE(retained.CoversReceivers(fit, 1, 1024));
 }
 
 TEST(CascadeReceiverFit, CastersAreCulledToTheReceiversEachCascadeServes)
