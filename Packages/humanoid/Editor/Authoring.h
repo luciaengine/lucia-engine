@@ -5,6 +5,8 @@
 #include "Sculpt.h"
 #include "PreviewRig.h"
 #include "Image/PixelImage.h"
+#include "Image/Decode.h"
+#include "Types/ParseNumber.h"
 #include "Assets/ModelAsset.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -94,6 +96,32 @@ class CharacterPreview
     using Json = nlohmann::json;
     std::unique_ptr<ModelAsset> m_Model;
     std::vector<size_t> m_MeshIds;
+    std::vector<Image::Image8> m_BaseColors;
+    std::vector<size_t> m_ColorIndices;
+
+    struct Surface
+    {
+        const Image::Image8* Image = nullptr;
+        float Cutoff = 0.f;
+        glm::vec2 UV[3]{};
+
+        // Repeat across UV seams and filter the mask with the color.
+        glm::vec4 Sample(glm::vec2 uv) const
+        {
+            const auto pos = glm::fract(uv) * glm::vec2(Image->Width, Image->Height) - .5f;
+            const auto base = glm::floor(pos);
+            const auto weight = pos - base;
+            const size_t x = base.x < 0 ? Image->Width - 1 : size_t(base.x);
+            const size_t y = base.y < 0 ? Image->Height - 1 : size_t(base.y);
+            const size_t nextX = (x + 1) % Image->Width;
+            const size_t nextY = (y + 1) % Image->Height;
+            auto texel = [&](size_t col, size_t row) {
+                return glm::vec4(glm::make_vec4(Image->Pixels.data() + (row * Image->Width + col) * 4));
+            };
+            return glm::mix(glm::mix(texel(x, y), texel(nextX, y), weight.x),
+                            glm::mix(texel(x, nextY), texel(nextX, nextY), weight.x), weight.y);
+        }
+    };
     std::vector<float> m_Depth;
     std::vector<size_t> m_Parts;
     size_t m_Current = 0;
@@ -103,7 +131,7 @@ class CharacterPreview
     float m_Span = 2.f;
 
     void Triangle(glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 color,
-                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light)
+                  glm::vec3 p, glm::vec3 q, glm::vec3 r, glm::vec3 light, const Surface& surface)
     {
         const auto normal = glm::cross(b - a, c - a);
         if (!std::isfinite(normal.z) || std::abs(normal.z) < .001f)
@@ -123,6 +151,17 @@ class CharacterPreview
                 const float z = u * a.z + v * b.z + w * c.z;
                 if (std::min({u, v, w}) < 0 || z <= m_Depth[k])
                     continue;
+                auto pixel = color;
+                if (surface.Image)
+                {
+                    const auto uv = u * surface.UV[0] + v * surface.UV[1] + w * surface.UV[2];
+                    if (!std::isfinite(uv.x) || !std::isfinite(uv.y))
+                        continue;
+                    const auto sample = surface.Sample(uv);
+                    if (sample.a < surface.Cutoff)
+                        continue;
+                    pixel *= glm::vec3(sample) / 255.f;
+                }
                 m_Depth[k] = z;
                 m_Parts[k] = m_Current;
                 m_Points[k] = u * p + v * q + w * r;
@@ -131,7 +170,7 @@ class CharacterPreview
                 if (Illustrated)
                     brightness = brightness < .75f ? .62f : brightness < .92f ? .87f : 1.f;
                 for (int channel = 0; channel < 3; ++channel)
-                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(color[channel] * brightness);
+                    m_Pixels[k * 4 + channel] = edge ? 30 : static_cast<uint8>(pixel[channel] * brightness);
                 m_Pixels[k * 4 + 3] = 255;
             }
     }
@@ -181,6 +220,23 @@ public:
         if (!model->LoadFromData({reinterpret_cast<const uint8*>(data.data()), data.size()}))
             return false;
         m_Model = std::move(model);
+        const auto& images = m_Model->GetEmbeddedImages();
+        m_BaseColors.clear();
+        m_BaseColors.resize(images.size());
+        m_ColorIndices.assign(m_Model->GetMaterialCount(), images.size());
+        for (uint32 i = 0; i < m_Model->GetMaterialCount(); ++i)
+        {
+            const auto& material = m_Model->GetMaterial(i);
+            const std::string_view ref = material.DiffuseTexture;
+            if (!IsEmbeddedTextureRef(ref))
+                continue;
+            const auto index = ParseUnsigned(ref.substr(kEmbeddedTexturePrefixLen));
+            if (!index || *index >= images.size())
+                continue;
+            m_ColorIndices[i] = *index;
+            if (!m_BaseColors[*index].Valid)
+                m_BaseColors[*index] = Image::Decode8(images[*index].Data, "Humanoid base color", Image::DecodeChannels::Rgba);
+        }
         m_MeshIds.clear();
         for (size_t i = 0; i < doc.Model["meshes"].size(); ++i)
             for (size_t j = 0; j < doc.Model["meshes"][i]["primitives"].size(); ++j)
@@ -286,7 +342,17 @@ public:
             const auto weights = def.value("weights", std::vector<float>{});
             Vector<Vertex> vertices;
             ApplyMorphTargets(mesh, weights.data(), weights.size(), vertices);
-            glm::vec3 tint(.62f);
+            Surface surface;
+            if (!Clay && !Rig && mesh.MaterialIndex < m_Model->GetMaterialCount())
+            {
+                const auto& material = m_Model->GetMaterial(mesh.MaterialIndex);
+                const auto index = m_ColorIndices[mesh.MaterialIndex];
+                if (index < m_BaseColors.size() && m_BaseColors[index].Valid)
+                    surface.Image = &m_BaseColors[index];
+                if (material.AlphaMode == AlphaMode::Mask)
+                    surface.Cutoff = material.AlphaCutoff * 255.f;
+            }
+            glm::vec3 tint(surface.Image ? 1.f : .62f);
             if (model.contains("materials") && mesh.MaterialIndex < model["materials"].size())
             {
                 const auto& mat = model["materials"][mesh.MaterialIndex];
@@ -352,9 +418,16 @@ public:
             for (size_t j = 2; j < mesh.Indices.size(); j += 3)
             {
                 const auto a = mesh.Indices[j - 2], b = mesh.Indices[j - 1], c = mesh.Indices[j];
-                if (std::max({a, b, c}) < points.size())
-                    Triangle(projected[a], projected[b], projected[c], tint, points[a], points[b], points[c],
-                             {lighting[a], lighting[b], lighting[c]});
+                if (std::max({a, b, c}) >= points.size())
+                    continue;
+                if (surface.Image)
+                {
+                    surface.UV[0] = glm::make_vec2(vertices[a].TexCoords);
+                    surface.UV[1] = glm::make_vec2(vertices[b].TexCoords);
+                    surface.UV[2] = glm::make_vec2(vertices[c].TexCoords);
+                }
+                Triangle(projected[a], projected[b], projected[c], tint, points[a], points[b], points[c],
+                         {lighting[a], lighting[b], lighting[c]}, surface);
             }
         }
         if (Reference && Photo.Valid)

@@ -3,6 +3,7 @@
 #include "StarterRig.h"
 
 #include "Assets/ModelAsset.h"
+#include "Image/Encode.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <gtest/gtest.h>
@@ -244,5 +245,38 @@ TEST(Humanoid, ViewportFitsTheAvailableRectangleAndKeepsPickingCentered)
         EXPECT_EQ(pixels[3], 255);
         EXPECT_EQ(pixels.back(), 255);
     }
+}
+}
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, EmbeddedColorAndMaskedPixelsAffectStudioPreview)
+{
+    auto doc = MakeStarterRig();
+    CharacterPreview preview;
+    ASSERT_TRUE(preview.Load(doc));
+    const auto plain = preview.Render(doc, {}, "Face");
+    const std::array<uint8, 4> red{255, 0, 0, 0};
+    const auto png = Image::EncodePng(red, 1, 1);
+    auto& model = doc.Model;
+    auto& views = model["bufferViews"];
+    views.push_back({{"buffer", 0}, {"byteOffset", doc.Binary.size() - 8}, {"byteLength", png.size()}});
+    doc.Binary.append(reinterpret_cast<const char*>(png.data()), png.size());
+    while (doc.Binary.size() % 4)
+        doc.Binary.push_back(0);
+    const auto length = static_cast<uint32>(doc.Binary.size() - 8);
+    std::memcpy(doc.Binary.data(), &length, sizeof(length));
+    model["buffers"][0]["byteLength"] = length;
+    model["images"].push_back({{"bufferView", views.size() - 1}, {"mimeType", "image/png"}});
+    model["textures"].push_back({{"source", 0}});
+    for (auto& material : model["materials"])
+        material["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", 0}};
+    ASSERT_TRUE(preview.Load(doc));
+    const auto colored = preview.Render(doc, {}, "Face");
+    EXPECT_TRUE(colored != plain);
+    for (auto& material : model["materials"])
+        material["alphaMode"] = "MASK";
+    ASSERT_TRUE(preview.Load(doc));
+    EXPECT_TRUE(preview.Render(doc, {}, "Face") != colored);
 }
 }
