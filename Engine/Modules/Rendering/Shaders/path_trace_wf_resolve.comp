@@ -523,38 +523,31 @@ void main()
                         if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                             continue;
                         uint qIdx = uint(q.y) * prevW + uint(q.x);
+                        // Issue both history reads alongside the guides. Select each
+                        // contribution separately so a rejected lobe cannot leak NaNs.
+                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                        vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                        vec4 pmD = PtPreviousMoments(qIdx, 0u);
+                        vec4 pmS = PtPreviousMoments(qIdx, 1u);
                         vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                         vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                         vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                        if (pg0.w <= 0.0 ||
-                            dot(gNormal, pg0.xyz) <= 0.88 ||
+                        bool reject = pg0.w <= 0.0 || dot(gNormal, pg0.xyz) <= 0.88 ||
                             abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
                             (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                            abs(gSpecRough - pg2.w) >= 0.25)
-                            continue;
-
+                            abs(gSpecRough - pg2.w) >= 0.25;
                         float w = bWeights[ti];
-                        if (sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
-                            abs(gSpecRough - pg2.w) < 0.18)
-                        {
-                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                            vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                            if (pmS.w >= 0.0)
-                            {
-                                histSpecRgb += paS.rgb * w;
-                                histSpecCount += paS.a * w;
-                                histSpecMom += pmS.xy * w;
-                                totalSpecW += w;
-                            }
-                        }
-                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                        vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                        if (pmD.w < 0.0)
-                            continue;
-                        histDiffRgb += paD.rgb * w;
-                        histDiffCount += paD.a * w;
-                        histDiffMom += pmD.xy * w;
-                        totalDiffW += w;
+                        bool useSpecular = !reject && sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
+                                           abs(gSpecRough - pg2.w) < 0.18 && pmS.w >= 0.0;
+                        bool useDiffuse = !reject && !(pmD.w < 0.0);
+                        histSpecRgb += useSpecular ? paS.rgb * w : vec3(0.0);
+                        histSpecCount += useSpecular ? paS.a * w : 0.0;
+                        histSpecMom += useSpecular ? pmS.xy * w : vec2(0.0);
+                        totalSpecW += useSpecular ? w : 0.0;
+                        histDiffRgb += useDiffuse ? paD.rgb * w : vec3(0.0);
+                        histDiffCount += useDiffuse ? paD.a * w : 0.0;
+                        histDiffMom += useDiffuse ? pmD.xy * w : vec2(0.0);
+                        totalDiffW += useDiffuse ? w : 0.0;
                     }
 
                     if (totalDiffW <= 1e-4)
@@ -569,6 +562,8 @@ void main()
                                 if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                     continue;
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
+                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                                vec4 pmD = PtPreviousMoments(qIdx, 0u);
                                 vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                                 vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                                 vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
@@ -578,8 +573,6 @@ void main()
                                     (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
                                     abs(gSpecRough - pg2.w) >= 0.25)
                                     continue;
-                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                                vec4 pmD = PtPreviousMoments(qIdx, 0u);
                                 if (pmD.w < 0.0)
                                     continue;
                                 histDiffRgb += paD.rgb;
@@ -669,6 +662,8 @@ void main()
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                         continue;
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
+                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                    vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                     vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
                     vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
@@ -698,8 +693,6 @@ void main()
                                                                 gSpecRough, gBounce1Dist, gIsGlass);
                     if (w <= 1e-5)
                         continue;
-                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                    vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     if (pmS.w < 0.0)
                         continue;
                     if (enteringMotion)
@@ -725,6 +718,8 @@ void main()
                             if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                 continue;
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
+                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 pmS = PtPreviousMoments(qIdx, 1u);
                             vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
                             vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
                             if (pg0.w <= 0.0 ||
@@ -732,8 +727,6 @@ void main()
                                 abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
                                 abs(gSpecRough - pg2.w) >= 0.22)
                                 continue;
-                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
-                            vec4 pmS = PtPreviousMoments(qIdx, 1u);
                             if (pmS.w < 0.0)
                                 continue;
                             histSpecRgb += paS.rgb;
