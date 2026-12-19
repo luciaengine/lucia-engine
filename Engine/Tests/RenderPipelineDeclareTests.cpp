@@ -49235,6 +49235,26 @@ TEST(RenderPipelineDeclareTests, RejectedBounceKeepsMatteReceiverHistory)
     EXPECT_LT(mark, raygen.find("else if", receiver));
 }
 
+// Glass does not publish the mirror hit distance. Its image must be
+// reprojected from the transmitted receiver even when that distance is -1.
+TEST(RenderPipelineDeclareTests, GlassHistoryUsesTransmittedReceiverDistance)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto write = raygen.find("ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)] =");
+    ASSERT_NE(write, std::string::npos);
+    EXPECT_LT(raygen.find("primaryHs.Ior", write), raygen.find(';', write));
+    const auto glass = resolve.find("if (glassHistory && receiver < kGlassMotionHit");
+    ASSERT_NE(glass, std::string::npos);
+    const auto mirror = resolve.find("if (!gIsGlass", glass);
+    ASSERT_NE(mirror, std::string::npos);
+    const std::string_view lens(resolve.data() + glass, mirror - glass);
+    EXPECT_EQ(lens.find("gBounce1Dist"), std::string_view::npos);
+    EXPECT_NE(lens.find("WfReceiverDistance(receiver)"), std::string_view::npos);
+    EXPECT_NE(lens.find("kWfB0AfterTp)].w"), std::string_view::npos);
+    EXPECT_NE(lens.find("specReprojPos ="), std::string_view::npos);
+}
+
 TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
 {
     auto device = CreateRayQueryDevice();

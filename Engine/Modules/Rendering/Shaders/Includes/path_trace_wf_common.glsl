@@ -62,7 +62,7 @@ const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y
 const uint kWfFrameSpec = 3u; // rgb = frameSpec, w = first primary hit z
 const uint kWfPrevHitAndFlags = 4u; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
 const uint kWfB0StartDiff = 5u; // xyz = b0StartDiff, w = diffuse PDF
-const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = 0
+const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = glass IOR or zero
 const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
 const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero
 const uint kWfCachePos = 9u; // xyz = b1CachePos, w = 0

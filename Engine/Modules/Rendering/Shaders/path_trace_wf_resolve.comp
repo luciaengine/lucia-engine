@@ -42,6 +42,57 @@ float WfConvexCurvature(uint pixel, uint stride, vec3 hit, vec3 normal, float de
     return projected / lengthSq;
 }
 
+// A smooth sphere bends a ray through twice the difference between the
+// incident and refracted angles. Its apparent depth varies with the axis
+// of eye motion. Fall back to the interface for a missing exit or near a focus.
+vec3 WfGlassImage(vec3 hit, vec3 normal, float depth, float radius, float ior,
+                  vec3 exitHit, float receiverDistance, inout vec3 expectedNormal)
+{
+    vec3 center = hit - radius * normal;
+    vec3 incident = normalize(hit - uCameraPos.xyz);
+    float cosine = clamp(-dot(incident, normal), 0.0, 1.0);
+    if (cosine < 0.1 || distance(hit, exitHit) < 0.1 * radius ||
+        abs(distance(exitHit, center) - radius) >= 0.15 * radius)
+        return hit;
+
+    // In the plane of incidence, the focal length is the reciprocal
+    // of the derivative of deflection with respect to the ray's impact parameter.
+    float inside = sqrt(ior * ior - 1.0 + cosine * cosine);
+    float focal = radius * cosine / (2.0 * (1.0 - cosine / inside));
+    float objectDist = receiverDistance + radius * cosine;
+    if (objectDist <= 1.05 * focal)
+        return hit;
+    float tangential = radius * cosine - focal * objectDist / (objectDist - focal);
+
+    // Perpendicular motion rotates the plane itself. Express sin(deflection)
+    // divided by the impact parameter analytically so the center ray stays finite.
+    float sine2 = 1.0 - cosine * cosine;
+    float halfCos = (cosine * inside + sine2) / ior;
+    float sinOverImpact = 2.0 * halfCos * (inside - cosine) / (radius * ior);
+    float cosDeflection = 2.0 * halfCos * halfCos - 1.0;
+    float denom = objectDist * sinOverImpact - cosDeflection;
+    if (denom <= 0.05)
+        return hit;
+    float axial = objectDist * cosDeflection + radius * radius * sine2 * sinOverImpact;
+    float sagittal = radius * cosine - axial / denom;
+    if (min(tangential, sagittal) <= -0.5 * depth)
+        return hit;
+
+    vec3 sideways = cross(normal, incident);
+    vec3 travel = uCameraPos.xyz - uPrevCameraPos.xyz;
+    float shift = (tangential - sagittal) / (depth + sagittal);
+    vec3 extra = sideways * (dot(sideways, travel) * shift / max(sine2, 1e-5));
+    vec3 image = hit + incident * tangential + extra;
+
+    // Intersect the previous ray with the tangent plane to predict the
+    // normal at its entry point. Keep the original silhouette rejection.
+    vec3 previousRay = normalize(image - uPrevCameraPos.xyz);
+    float ndv = dot(normal, previousRay);
+    if (ndv < -0.2)
+        expectedNormal = normalize(normal + (extra + tangential * (incident + previousRay * (cosine / ndv))) / radius);
+    return image;
+}
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -597,13 +648,27 @@ void main()
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
-            // The first glass hit is jittered too. Reproject that surface at
-            // pixel centers instead of repeatedly resampling subpixel offsets.
+            // Use the surface as the fallback when the transmitted image is unknown.
+            vec3 expectedNormal = gNormal;
             bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
                                 uFlags.y != 0u && uFlags.w == 1u;
             if (parallaxW > 0.05 || glassHistory)
             {
                 float imageDistance = gBounce1Dist;
+                if (glassHistory && receiver < kGlassMotionHit &&
+                    p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
+                {
+                    float kx = WfConvexCurvature(pxIdx, 2u, gHitPos, gNormal, gDepth);
+                    float ky = WfConvexCurvature(pxIdx, 2u * uDims.x, gHitPos, gNormal, gDepth);
+                    float ior = ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)].w;
+                    if (min(kx, ky) > 0.7 * max(kx, ky) && ior > 1.01)
+                    {
+                        float radius = 2.0 / (kx + ky);
+                        vec3 exitHit = ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz;
+                        specReprojPos = WfGlassImage(gHitPos, gNormal, gDepth, radius, ior,
+                                                     exitHit, WfReceiverDistance(receiver), expectedNormal);
+                    }
+                }
                 if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.14 && gBounce1Dist > 0.0 &&
                     uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
@@ -688,7 +753,7 @@ void main()
                     bool enteringMotion = movingTransmission && glassHistory && pg1.w == kGlassHit &&
                                           distance(sPx, vec2(p)) < 2.0;
                     vec3 testTint = enteringMotion ? pg2.rgb : gSpecAlbedo;
-                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, gNormal, testTint,
+                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, expectedNormal, testTint,
                                                                 gSpecRough, gBounce1Dist, gIsGlass);
                     if (w <= 1e-5)
                         continue;

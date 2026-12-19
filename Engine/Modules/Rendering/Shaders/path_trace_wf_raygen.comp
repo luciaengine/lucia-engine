@@ -608,7 +608,7 @@ void main()
     ge_wfState[WfIndex(pxIdx, kWfFrameDiff)] = vec4(frameDiffAcc, gHitPos.y);
     ge_wfState[WfIndex(pxIdx, kWfFrameSpec)] = vec4(frameSpecAcc, gHitPos.z);
     ge_wfState[WfIndex(pxIdx, kWfB0StartDiff)] = vec4(b0StartDiff, (needNextBounce && !sampleTookPrimarySpec) ? b0PureDiffPdf : 0.0);
-    ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)] = vec4(throughput, 0.0);
+    ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)] = vec4(throughput, (stateFlags & kWfStateIsGlass) != 0u ? primaryHs.Ior : 0.0);
     ge_wfState[WfIndex(pxIdx, kWfB1Pos)] = vec4(needNextBounce ? rd : vec3(0.0), 0.0);
     ge_wfState[WfIndex(pxIdx, kWfB1Norm)] = vec4(0.0, 1.0, 0.0, 0.0);
     // The diffuse bounce initializes cache fields when it sets kWfStateHasB1Cache.
