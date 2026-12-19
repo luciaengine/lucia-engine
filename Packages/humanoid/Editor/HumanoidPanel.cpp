@@ -187,14 +187,7 @@ void HumanoidPanel::Save(bool create)
     }
     if (LowerCaseExtension(path) != ".glb" || RelativePathUnderRoot(path, root).empty())
         return Status("Choose a .glb file inside the project's Assets folder.");
-    if (m_Starter)
-    {
-        auto updated = MakeStarterRig(m_Settings);
-        m_Document.Model["asset"]["extras"]["humanoid"] = updated.Model["asset"]["extras"]["humanoid"];
-        m_Document.Binary = std::move(updated.Binary);
-        m_Document.Model["accessors"] = std::move(updated.Model["accessors"]);
-    }
-    const auto bytes = m_Document.Encode();
+    const auto bytes = m_Starter ? BakeStarter(m_Document, m_Settings).Encode() : m_Document.Encode();
     if (bytes.empty() || !FileSystem::ReplaceFileContents(path, bytes))
         return Status("Could not save the character. Check disk space and folder permissions.");
     m_Name = PathToUtf8(path.stem());

@@ -33,7 +33,7 @@ Json Coordinates(Vector3 point)
 class RigBuilder
 {
 public:
-    RigBuilder()
+    explicit RigBuilder(const CharacterDocument* source) : m_Source(source)
     {
         m_Model["asset"] = {{"version", "2.0"}, {"generator", "Lucia Humanoid"}};
         m_Model["scene"] = 0;
@@ -189,6 +189,7 @@ public:
                 indices.insert(indices.end(), {a, b, c, b, d, c});
             }
         }
+        ApplyShape(positions, flare, 1);
         AddMesh("Skirt", material, positions, normals, joints, weights, indices, "Length", length);
         const int delta = Buffer(flare, "VEC3", kFloat);
         Bounds(delta, flare);
@@ -199,11 +200,23 @@ public:
     }
 
 private:
-    void AddMesh(const std::string& name, int material, const std::vector<Vector3>& positions,
+    void ApplyShape(std::vector<Vector3>& positions, const std::vector<Vector3>& deltas, size_t target)
+    {
+        if (!m_Source)
+            return;
+        const auto& weights = m_Source->Model["meshes"][m_Model["meshes"].size()]["weights"];
+        const float amount = weights[target].get<float>();
+        for (size_t i = 0; i < positions.size(); ++i)
+            positions[i] = positions[i] + deltas[i] * amount;
+    }
+
+    void AddMesh(const std::string& name, int material, std::vector<Vector3>& positions,
                  const std::vector<Vector3>& normals, const std::vector<uint8>& joints,
                  const std::vector<Vector4>& weights, const std::vector<uint16>& indices,
                  const char* target, const std::vector<Vector3>& deltas)
     {
+        if (target)
+            ApplyShape(positions, deltas, 0);
         const int position = Buffer(positions, "VEC3", kFloat);
         Bounds(position, positions);
         Json attributes = {{"POSITION", position}, {"NORMAL", Buffer(normals, "VEC3", kFloat)},
@@ -293,16 +306,16 @@ private:
         m_Model["accessors"][index]["max"] = Coordinates(high);
     }
 
+    const CharacterDocument* m_Source;
     Json m_Model;
     std::string m_Data;
     std::vector<Vector3> m_Centers;
     std::vector<Matrix4x4> m_Bind;
 };
-}
 
-CharacterDocument MakeStarterRig(const StarterSettings& motion)
+CharacterDocument BuildRig(const StarterSettings& motion, const CharacterDocument* source)
 {
-    RigBuilder rig;
+    RigBuilder rig(source);
     const int hips = rig.Joint("Hips", -1, {0, .84f, 0});
     const int spine = rig.Joint("Spine", hips, {0, .98f, 0});
     const int chest = rig.Joint("Chest", spine, {0, 1.18f, 0});
@@ -393,7 +406,26 @@ CharacterDocument MakeStarterRig(const StarterSettings& motion)
     return rig.Finish(spine, hair, motion);
 }
 
-bool ReadStarterSettings(const CharacterDocument& document, StarterSettings& motion)
+}
+
+CharacterDocument MakeStarterRig(const StarterSettings& motion)
+{
+    return BuildRig(motion, nullptr);
+}
+
+CharacterDocument BakeStarter(const CharacterDocument& source, const StarterSettings& settings)
+{
+    auto result = BuildRig(settings, &source);
+    for (const char* key : {"nodes", "materials", "animations"})
+        result.Model[key] = source.Model.at(key);
+    auto& meshes = result.Model["meshes"];
+    for (size_t i = 0; i < meshes.size(); ++i)
+        if (meshes[i].contains("weights"))
+            meshes[i]["extras"]["authoredWeights"] = source.Model["meshes"][i]["weights"];
+    return result;
+}
+
+bool ReadStarterSettings(CharacterDocument& document, StarterSettings& motion)
 {
     const auto& model = document.Model;
     if (!model.contains("asset") || !model["asset"].contains("extras") ||
@@ -411,11 +443,37 @@ bool ReadStarterSettings(const CharacterDocument& document, StarterSettings& mot
     if (settings.Duration < .5f || settings.Duration > 10.f || settings.Lift < 0.f || settings.Lift > .03f ||
         settings.Sway < 0.f || settings.Sway > 25.f || settings.Damping < 0.f || settings.Damping > 1.f)
         return false;
-    const auto rebuilt = MakeStarterRig(settings);
-    if (!model.contains("accessors") || !model.contains("bufferViews") ||
-        model["accessors"] != rebuilt.Model["accessors"] || model["bufferViews"] != rebuilt.Model["bufferViews"] ||
-        document.Binary != rebuilt.Binary)
+    auto editable = MakeStarterRig(settings);
+    auto& meshes = editable.Model["meshes"];
+    if (!model.contains("meshes") || model["meshes"].size() != meshes.size())
         return false;
+    for (size_t i = 0; i < meshes.size(); ++i)
+    {
+        const auto& mesh = model["meshes"][i];
+        if (!meshes[i].contains("weights"))
+            continue;
+        if (!mesh.contains("extras") || !mesh["extras"].contains("authoredWeights"))
+            continue;
+        const auto& values = mesh["extras"]["authoredWeights"];
+        if (!values.is_array() || values.size() != meshes[i]["weights"].size() ||
+            !std::ranges::all_of(values, [](const Json& v) { return v.is_number() && v >= 0 && v <= 1; }))
+            return false;
+        meshes[i]["weights"] = values;
+    }
+    for (const char* key : {"nodes", "materials", "animations"})
+    {
+        if (!model.contains(key) || !model[key].is_array())
+            return false;
+        editable.Model[key] = model[key];
+    }
+    const auto rebuilt = BakeStarter(editable, settings);
+    auto expected = rebuilt.Model;
+    for (auto& mesh : expected["meshes"])
+        if (mesh.contains("extras"))
+            mesh["extras"].erase("authoredWeights");
+    if ((model != rebuilt.Model && model != expected) || document.Binary != rebuilt.Binary)
+        return false;
+    document = std::move(editable);
     motion = settings;
     return true;
 }

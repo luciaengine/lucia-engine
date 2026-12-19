@@ -31,6 +31,43 @@ TEST(Humanoid, StarterImportsWithSkinClipAndEditableWeights)
     EXPECT_EQ(asset.GetAnimationNames()[0], "Idle");
 }
 
+TEST(Humanoid, StarterBakesTheAuthoredShapeAndRestoresControls)
+{
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto source = MakeStarterRig(settings);
+    auto& meshes = source.Model["meshes"];
+    meshes[0]["weights"] = {.6f};
+    meshes.back()["weights"] = {.75f, .5f};
+    const auto bytes = BakeStarter(source, settings).Encode();
+    ModelAsset asset(GUID::Generate(), "Sunset.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()}));
+    for (const auto& mesh : asset.GetMeshes())
+        for (float weight : mesh.MorphTargetDefaultWeights)
+            EXPECT_EQ(weight, 0.f);
+
+    ModelAsset original(GUID::Generate(), "Starter.glb");
+    const auto raw = source.Encode();
+    ASSERT_TRUE(original.LoadFromData({reinterpret_cast<const uint8*>(raw.data()), raw.size()}));
+    for (size_t i : {size_t{0}, meshes.size() - 1})
+    {
+        const auto& base = original.GetMeshes()[i];
+        const auto& weights = base.MorphTargetDefaultWeights;
+        const Mesh expected = CreateMorphedMesh(base, weights.data(), static_cast<uint32>(weights.size()));
+        const auto& baked = asset.GetMeshes()[i];
+        ASSERT_EQ(expected.Vertices.size(), baked.Vertices.size());
+        for (size_t j = 0; j < baked.Vertices.size(); ++j)
+            for (int axis = 0; axis < 3; ++axis)
+                EXPECT_NEAR(baked.Vertices[j].Position[axis], expected.Vertices[j].Position[axis], .00001f);
+    }
+    CharacterDocument reopened;
+    std::string error;
+    ASSERT_TRUE(reopened.Open(bytes, error));
+    ASSERT_TRUE(ReadStarterSettings(reopened, settings));
+    EXPECT_EQ(reopened.Model["meshes"], meshes);
+    EXPECT_EQ(BakeStarter(reopened, settings).Encode(), bytes);
+}
+
 TEST(Humanoid, FringeLengthKeepsRootsFixedAndMovesTips)
 {
     const auto bytes = MakeStarterRig().Encode();
