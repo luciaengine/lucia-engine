@@ -9,13 +9,16 @@
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Weather/TerrainRainCover.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/Geometry.h"
 #include "Terrain/HybridTerrain.h"
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -242,20 +245,24 @@ void PackHeights(RainShelterField& field, const HeightRaster& raster)
 
 using RangeTrees = FlatMap<const Mesh*, std::vector<RainRange>>;
 
-void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees)
+Mathematics::AABB RainBounds(const RainMesh& source)
 {
-    field.Map = {};
-    if (meshes.empty())
-        return;
+    const auto& lo = source.Geometry->MinBounds;
+    const auto& hi = source.Geometry->MaxBounds;
+    return Mathematics::BoundingBox::FromMinMax({lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]})
+        .TransformToAABB(source.Transform.Data());
+}
+
+template <typename Sources, typename Bounds>
+void Layout(RainShelterField& field, const Sources& boxes, Bounds boundsOf)
+{
     auto bounds = Mathematics::AABB::Empty();
     std::vector<float> columns, rows;
-    for (const auto& source : meshes)
+    columns.reserve(boxes.size() * 9);
+    rows.reserve(boxes.size() * 9);
+    for (const auto& source : boxes)
     {
-        const auto& mesh = *source.Geometry;
-        const auto& lo = mesh.MinBounds;
-        const auto& hi = mesh.MaxBounds;
-        const auto local = Mathematics::BoundingBox::FromMinMax({lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]})
-                               .TransformToAABB(source.Transform.Data());
+        const auto local = boundsOf(source);
         bounds.Expand(local);
         for (int sample = 0; sample <= 8; ++sample)
         {
@@ -271,22 +278,41 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, Rang
     field.Map.Elevation = {bounds.min.y, step, 0, 0};
     BuildAxis(columns, field.Map.Columns);
     BuildAxis(rows, field.Map.Rows);
-    HeightRaster raster{field, {}, CellCenters(field.Map.Columns, bounds.max.x), CellCenters(field.Map.Rows, bounds.max.z)};
-    raster.Top.fill(-std::numeric_limits<float>::infinity());
-    field.Below.fill(-std::numeric_limits<float>::infinity());
-    field.Owners.fill(0);
+}
 
-    for (const auto& source : meshes)
+struct RainCursor
+{
+    size_t MeshIndex = 0;
+    size_t Node = 0;
+    size_t First = 0;
+};
+
+template <bool Budgeted = false>
+void DrawRainMeshes(HeightRaster& raster, std::span<const RainMesh> meshes, RangeTrees& trees,
+                    RainCursor& cursor, std::chrono::steady_clock::time_point deadline = {})
+{
+    [[maybe_unused]] size_t visited = 0;
+    for (; cursor.MeshIndex < meshes.size(); ++cursor.MeshIndex)
     {
+        const auto& source = meshes[cursor.MeshIndex];
         const auto& indices = source.Geometry->Indices;
         const auto count = source.Geometry->Vertices.size();
         auto& ranges = trees.GetOrInsert(source.Geometry.get());
         if (ranges.empty())
             BuildRanges(ranges, *source.Geometry, 0, indices.size());
 
-        size_t first = 0;
-        for (size_t node = 0; node < ranges.size();)
+        size_t first = cursor.First;
+        for (size_t node = cursor.Node; node < ranges.size();)
         {
+            if constexpr (Budgeted)
+            {
+                if (++visited % 64 == 0 && std::chrono::steady_clock::now() >= deadline)
+                {
+                    cursor.Node = node;
+                    cursor.First = first;
+                    return;
+                }
+            }
             const auto& range = ranges[node];
             if (HasSample(raster, source.Transform, range.Bounds))
             {
@@ -303,9 +329,149 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, Rang
             first = range.End;
             node = range.Next;
         }
+        cursor.Node = cursor.First = 0;
     }
+}
+
+// Terrain can shift every sample position. Prepare the new grid without
+// touching the published field, then rasterize the unchanged leading meshes
+// in their original order so equal-height owner selection stays identical.
+struct Preview
+{
+    std::vector<Mathematics::AABB> Boxes;
+    size_t Prefix = 0;
+    RainCursor Cursor;
+    RainShelterField Field;
+    std::array<float, kRainMapCells> Top;
+
+    bool Matches(std::span<const RainMesh> previous, std::span<const RainMesh> sources) const
+    {
+        if ((!Cursor.MeshIndex && !Cursor.Node) || Prefix > previous.size() || Prefix > sources.size() || sources.size() != Boxes.size() ||
+            !std::equal(previous.begin(), previous.begin() + Prefix, sources.begin()))
+            return false;
+        // The layout depends on the set of boxes, independent of their order.
+        // Bound the quadratic permutation check for large or interleaved patches.
+        if (sources.size() - Prefix > 128)
+            return false;
+        std::vector<Mathematics::AABB> tail;
+        tail.reserve(sources.size() - Prefix);
+        for (const auto& source : sources.subspan(Prefix))
+            tail.push_back(RainBounds(source));
+        return std::is_permutation(tail.begin(), tail.end(), Boxes.begin() + Prefix, Boxes.end());
+    }
+};
+
+struct Cache
+{
+    uint64 World = 0, Epoch = 0, MeshRevision = 0;
+    size_t Structure = 0;
+    ECS::ChangeGate Gate;
+    FlatSet<GUID> PendingModels;
+    std::vector<RainMesh> Sources, Previous;
+    RainShelterField Field;
+    RangeTrees Trees;
+    SharedPtr<Preview> Next;
+    JobSystem::TaskHandle Task;
+};
+Cache& LocalCache()
+{
+    static thread_local Cache cache;
+    return cache;
+}
+
+void BuildMap(RainShelterField& field, std::span<const RainMesh> meshes, RangeTrees& trees, const Preview* next)
+{
+    field.Map = {};
+    if (meshes.empty())
+        return;
+    if (next)
+    {
+        const auto scans = field.ScanCount;
+        field = next->Field;
+        field.ScanCount = scans;
+    }
+    else
+        Layout(field, meshes, RainBounds);
+    if (field.Map.Elevation.y == 0)
+        return;
+    HeightRaster raster{field, {}, CellCenters(field.Map.Columns, field.Map.Footprint.z),
+                       CellCenters(field.Map.Rows, field.Map.Footprint.w)};
+    if (next)
+        raster.Top = next->Top;
+    else
+    {
+        raster.Top.fill(-std::numeric_limits<float>::infinity());
+        field.Below.fill(-std::numeric_limits<float>::infinity());
+        field.Owners.fill(0);
+    }
+    auto cursor = next ? next->Cursor : RainCursor{};
+    DrawRainMeshes(raster, meshes, trees, cursor);
     PackHeights(field, raster);
 }
+}
+
+void PreviewTerrainRainCover(ECS::World& world, std::span<const Terrain::HybridTerrainBrick> bricks,
+                             const Mathematics::Vector3& origin)
+{
+    auto& cache = LocalCache();
+    const auto* patch = FindTerrainRainCover(world);
+    auto* jobs = EngineCore::GetInstance().FindJobSystem();
+    if (!jobs || !patch || patch->Owners.empty() || cache.World != world.GetWorldId() ||
+        cache.Epoch != world.GetEntityHandleEpoch() || cache.MeshRevision != patch->AfterRevision)
+        return;
+    if (!cache.Next)
+    {
+        FlatSet<uint64> owners;
+        for (uint64 owner : patch->Owners)
+            owners.Insert(owner);
+        auto next = MakeShared<Preview>();
+        next->Prefix = cache.Previous.size();
+        next->Boxes.reserve(cache.Previous.size() + bricks.size());
+        for (const auto& source : cache.Previous)
+        {
+            if (owners.Contains(source.Owner))
+            {
+                next->Prefix = std::min(next->Prefix, next->Boxes.size());
+                continue;
+            }
+            next->Boxes.push_back(RainBounds(source));
+        }
+        const auto transform = Matrix4x4::Translation(origin);
+        for (const auto& brick : bricks)
+        {
+            if (brick.Indices.empty())
+                continue;
+            auto box = Mathematics::AABB::Empty();
+            for (auto index : brick.Indices)
+            {
+                if (index >= brick.Vertices.size())
+                    return;
+                box.Expand(brick.Vertices[index].Position);
+            }
+            next->Boxes.push_back(Mathematics::BoundingBox::FromMinMax(box.min, box.max).TransformToAABB(transform.Data()));
+        }
+        cache.Next = next;
+        cache.Task = jobs->Submit([next]
+        {
+            Layout(next->Field, next->Boxes, std::identity{});
+            next->Top.fill(-std::numeric_limits<float>::infinity());
+            next->Field.Below.fill(-std::numeric_limits<float>::infinity());
+        });
+        return;
+    }
+    if (!cache.Task.IsValid() || !cache.Task.IsCompleted())
+        return;
+    auto& next = *cache.Next;
+    if (next.Cursor.MeshIndex >= next.Prefix || next.Field.Map.Elevation.y == 0)
+        return;
+    const auto& map = next.Field.Map;
+    HeightRaster raster{next.Field, next.Top, CellCenters(map.Columns, map.Footprint.z),
+                        CellCenters(map.Rows, map.Footprint.w)};
+    // A single mesh can span thousands of nodes. Pause between ranges and
+    // finish any remaining triangles in the same order at publication.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(750);
+    DrawRainMeshes<true>(raster, std::span(cache.Previous).first(next.Prefix), cache.Trees, next.Cursor, deadline);
+    next.Top = raster.Top;
 }
 
 void BuildTerrainRainCover(RainShelterField& field, std::span<const Terrain::HybridTerrainBrick> bricks,
@@ -404,19 +570,9 @@ bool RainShelterField::IntersectDrop(const Vector3& from, const Vector3& to, flo
 
 const RainShelterField& CollectRainShelters(ECS::World& world)
 {
+    auto& cache = LocalCache();
     // Physics-free hosts can always resolve primitives. Imported models enter the
     // map when their resident mesh arrives, including reimports and generated meshes.
-    struct Cache
-    {
-        uint64 World = 0, Epoch = 0, MeshRevision = 0;
-        size_t Structure = 0;
-        ECS::ChangeGate Gate;
-        FlatSet<GUID> PendingModels;
-        std::vector<RainMesh> Sources, Previous;
-        RainShelterField Field;
-        RangeTrees Trees;
-    };
-    static thread_local Cache cache;
     auto* services = EngineCore::GetInstance().GetRenderServices();
     auto* assets = EngineCore::GetInstance().TryGetAssetManager();
     const uint64 revision = services ? services->GetMeshGPURegistry().GetContentRevision() : 0;
@@ -463,17 +619,23 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         // Reuse only over a known terrain-only publication. Previous keeps the
         // old geometry alive until all new pointers have been checked.
         const auto* patch = FindTerrainRainCover(world);
+        const Preview* next = nullptr;
         if (!patch || cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() ||
             patch->BeforeRevision != cache.MeshRevision || patch->AfterRevision != revision)
             cache.Trees.Clear();
         else
         {
+            if (cache.Next && cache.Task.IsValid() && cache.Task.IsCompleted() &&
+                cache.Next->Matches(cache.Previous, sources))
+                next = cache.Next.get();
             FlatSet<const Mesh*> current;
             for (const auto& source : sources)
                 current.Insert(source.Geometry.get());
             cache.Trees.EraseIf([&](const Mesh* mesh, const auto&) { return !current.Contains(mesh); });
         }
-        BuildMap(cache.Field, sources, cache.Trees);
+        BuildMap(cache.Field, sources, cache.Trees, next);
+        cache.Next.reset();
+        cache.Task = {};
         if (!patch)
             cache.Trees.Clear();
         cache.Previous.swap(sources);
