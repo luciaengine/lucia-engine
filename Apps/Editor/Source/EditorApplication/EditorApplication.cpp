@@ -198,7 +198,6 @@
 #include "SceneView/SceneViewPanel.h"
 #include "Editor/SceneViewTools.h"
 #include "Editor/PanelColorPicker.h"
-#include "UI/Controls/Mount.h"
 #include "Panels/Script/ScriptEditorPanel.h"
 #include "Panels/GraphPanel.h"
 #include "Graph/GraphKindChrome.h"
@@ -333,23 +332,12 @@ void MountSceneTools(UIElement* slot, UIElement* target)
     if (!slot)
         return;
     auto* mount = slot->GetChildren().empty() ? nullptr : dynamic_cast<Mount*>(slot->GetChildren().front().get());
-    if (!target)
-    {
-        if (mount)
-            mount->SetTarget(nullptr);
-        if (!slot->HasClass("hidden"))
-            slot->AddClass("hidden");
-        return;
-    }
     if (!mount)
-    {
-        auto host = std::make_unique<Mount>();
-        host->AddClass("scene-extension-mount");
-        mount = host.get();
-        slot->AddChild(std::move(host));
-    }
+        return;
     mount->SetTarget(target);
-    if (slot->HasClass("hidden"))
+    if (!target && !slot->HasClass("hidden"))
+        slot->AddClass("hidden");
+    else if (target && slot->HasClass("hidden"))
         slot->RemoveClass("hidden");
 }
 

@@ -55,9 +55,13 @@
     <UIElement id="SceneViewQuadSplitHorizontal" class="scene-quad-split-handle scene-quad-split-horizontal hidden">
       <UIElement id="SceneViewQuadSplitHorizontalLine" class="scene-quad-split-line scene-quad-split-line-horizontal" />
     </UIElement>
-    <UIElement id="SceneExtensionOverlay" class="scene-extension-overlay hidden" />
+    <UIElement id="SceneExtensionOverlay" class="scene-extension-overlay hidden">
+      <Mount class="scene-extension-mount" />
+    </UIElement>
   </UIElement>
-  <UIElement id="SceneExtensionToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden" />
+  <UIElement id="SceneExtensionToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden">
+    <Mount class="scene-extension-mount" />
+  </UIElement>
   <UIElement id="ScenePerformanceBudgetToolbar" class="sceneview-toolbar sceneview-bottom-toolbar hidden">
     <ScenePerformanceBudgetWidget id="ScenePerformanceBudget" />
   </UIElement>
