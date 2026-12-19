@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync,
   readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +22,7 @@ const mediaChunk = 512 * 1024;
 const mediaLimit = 128 * 1024 * 1024;
 const videoPreviewLimit = 8 * 1024 * 1024;
 const referenceLimit = 32 * 1024 * 1024;
+const referenceVersionPattern = /^[a-f0-9]{64}$/u;
 const originalPrefix = 'original-';
 const mediaQuota = 2 * 1024 * 1024 * 1024;
 const mediaNamePattern = /^(?:image-[a-f0-9]{32}\.(?:png|jpg)|video-[a-f0-9]{32}\.mp4|reference-[a-f0-9]{64}\.(?:png|jpe?g|webp))$/u;
@@ -160,11 +161,30 @@ function openBoardMedia(room, directory, roomName, create = false) {
   if (!create && !statSync(folder, { throwIfNoEntry: false })) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const files = readdirSync(folder);
-  room.media = { folder, transient: !directory,
+  room.media = { folder, transient: !directory, references: new Map(), referenceUploads: new Map(),
     originals: new Set(files.filter(name => name.startsWith(originalPrefix) &&
       mediaNamePattern.test(name.slice(originalPrefix.length))).map(name => name.slice(originalPrefix.length))),
     bytes: files.reduce((total, name) => total + fileSize(resolve(folder, name)), 0) };
   return room.media;
+}
+
+function referenceVersion(media, file, size) {
+  if (size === 0) return '';
+  if (!media.references.has(file)) {
+    media.references.set(file, createHash('sha256').update(readFileSync(file)).digest('hex'));
+  }
+  return media.references.get(file);
+}
+
+function prepareReferenceUpload(media, data, file, partial) {
+  const started = media.referenceUploads.get(file);
+  if (started?.version === data.version && started.size === data.size) return true;
+  if (data.offset !== 0) return false;
+  const previous = fileSize(partial);
+  rmSync(partial, { force: true });
+  media.bytes -= previous;
+  media.referenceUploads.set(file, { version: data.version, size: data.size });
+  return true;
 }
 
 function exchangeBoardAsset(room, data, directory, roomName) {
@@ -177,9 +197,18 @@ function exchangeBoardAsset(room, data, directory, roomName) {
   const limit = reference ? referenceLimit : video && !original ? videoPreviewLimit : mediaLimit;
   const upload = data.bytes !== undefined;
   const media = openBoardMedia(room, directory, roomName, upload);
+  if (!media && reference && data.probe === true && !upload) return { version: '' };
   if (!media) throw new RequestError(404, 'Take media is not available');
   const file = resolve(media.folder, original ? originalPrefix + data.name : data.name);
   const completed = fileSize(file);
+  if (completed > limit) throw new RequestError(413, 'AI Board asset exceeds its size limit');
+  const current = reference ? referenceVersion(media, file, completed) : '';
+  if (reference) {
+    if (data.probe === true && !upload) return { version: current };
+    requireValid(typeof data.version === 'string' && referenceVersionPattern.test(data.version),
+      'Invalid reference version');
+    if (!upload && data.version !== current) throw new RequestError(409, 'Reference image changed');
+  }
   if (!upload) {
     if (completed === 0 || completed > limit) throw new RequestError(404, 'Take media is not available');
     requireValid(data.offset < completed, 'Invalid read offset');
@@ -195,7 +224,10 @@ function exchangeBoardAsset(room, data, directory, roomName) {
   if (data.size > limit) throw new RequestError(413, 'AI Board asset exceeds its size limit');
   requireValid(Number.isSafeInteger(data.size) && data.size > 0 && data.size <= limit &&
     typeof data.bytes === 'string' && data.bytes.length <= 4 * Math.ceil(mediaChunk / 3), 'Invalid take size');
-  if (completed) {
+  if (reference && current !== data.version && current !== data.expected) {
+    throw new RequestError(409, 'Reference image changed');
+  }
+  if (completed && (!reference || current === data.version)) {
     if (completed !== data.size) throw new RequestError(409, 'Take filename already exists');
     return { received: completed };
   }
@@ -203,6 +235,7 @@ function exchangeBoardAsset(room, data, directory, roomName) {
   requireValid(bytes.length > 0 && bytes.length <= mediaChunk && data.offset + bytes.length <= data.size &&
     bytes.toString('base64') === data.bytes, 'Invalid take chunk');
   const partial = file + '.part';
+  if (reference && !prepareReferenceUpload(media, data, file, partial)) return { received: 0 };
   const received = fileSize(partial);
   if (data.offset !== received) return { received };
   if (received === 0 && video) {
@@ -215,7 +248,18 @@ function exchangeBoardAsset(room, data, directory, roomName) {
   media.bytes += bytes.length;
   const total = received + bytes.length;
   if (total === data.size) {
+    if (reference && createHash('sha256').update(readFileSync(partial)).digest('hex') !== data.version) {
+      rmSync(partial, { force: true });
+      media.bytes -= total;
+      media.referenceUploads.delete(file);
+      throw new RequestError(400, 'Reference data does not match its version');
+    }
     renameSync(partial, file);
+    media.bytes -= completed;
+    if (reference) {
+      media.references.set(file, data.version);
+      media.referenceUploads.delete(file);
+    }
     if (original) media.originals.add(data.name);
   }
   return { received: total };

@@ -201,6 +201,8 @@ TEST(LucAiCanvasTests, OpensAndPlansWithAnImageReceivedFromTheRoom)
 
     const auto localFile = project.Path() / source;
     ASSERT_TRUE(FileSystem::ReplaceFileContents(localFile, "local asset"));
+    EXPECT_EQ(ResolveCanvasReference(project.Path(), source), cachedFile);
+    ASSERT_TRUE(std::filesystem::remove(cachedFile));
     EXPECT_EQ(ResolveCanvasReference(project.Path(), source), localFile);
 }
 

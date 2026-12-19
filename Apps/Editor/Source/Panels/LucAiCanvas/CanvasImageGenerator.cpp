@@ -114,8 +114,8 @@ std::filesystem::path ResolveCanvasReference(const std::filesystem::path& projec
 {
     const auto original = ResolveCanvasAsset(projectRoot, relative);
     std::error_code error;
-    if (original.empty() || std::filesystem::is_regular_file(original, error))
-        return original;
+    if (original.empty())
+        return {};
     const auto shared = ResolveCanvasAsset(projectRoot, SharedReferencePath(relative));
     return std::filesystem::is_regular_file(shared, error) && !error ? shared : original;
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Collaboration/SceneCollaborationSession.h"
+#include "FileSystem/FileFacts.h"
 #include "Graph/GraphModel.h"
 #include "JobSystem/JobChannel.h"
 #include "Types/FlatMap.h"
@@ -41,15 +42,36 @@ private:
         std::filesystem::path Path;
         OriginalAction Action;
     };
+    using Clock = std::chrono::steady_clock;
+
+    struct ReferenceState
+    {
+        std::optional<FileSystem::FileFacts> SourceFacts;
+        std::string SourceVersion;
+        std::string CachedVersion;
+        Clock::time_point CheckAfter{};
+    };
+    struct ReferenceResult
+    {
+        ReferenceState State;
+        bool Ready = false;
+        bool Refreshed = false;
+        const char* Error = nullptr;
+    };
+    static ReferenceResult SyncReference(const SceneCollaborationSession::BoardConnection& connection,
+                                         const std::filesystem::path& source, const std::filesystem::path& cache,
+                                         ReferenceState state, const std::atomic<bool>& cancel);
+    void UpdateReferences(const std::filesystem::path& project,
+                          const SceneCollaborationSession::BoardConnection& connection,
+                          const Graph::Model& current, const MediaReady& mediaReady, Clock::time_point now);
     void StartMediaTransfer(const SceneCollaborationSession::BoardConnection& connection,
                             const std::filesystem::path& localFile, const std::filesystem::path& relative,
-                            bool upload, bool original, bool reference = false);
-
-    using Clock = std::chrono::steady_clock;
+                            bool upload, bool original);
 
     JobSystem::JobChannel m_Channel;
     JobSystem::TaskHandle m_BoardJob;
     JobSystem::TaskHandle m_MediaJob;
+    JobSystem::TaskHandle m_ReferenceJob;
     std::shared_ptr<std::atomic<bool>> m_Cancel;
     std::string m_Endpoint;
     std::string m_Key;
@@ -67,9 +89,12 @@ private:
     FlatMap<std::filesystem::path, Clock::time_point> m_MediaRetry;
     FlatSet<std::filesystem::path> m_LocalTakes;
     FlatSet<std::filesystem::path> m_LocalReferences;
+    FlatMap<std::filesystem::path, ReferenceState> m_References;
+    std::filesystem::path m_ReferenceTransfer;
     uint64_t m_Revision = 0;
     Clock::time_point m_NextBoard{};
     Clock::time_point m_NextMedia{};
+    Clock::time_point m_NextReferenceCheck{};
     bool m_Ready = false;
 };
 }

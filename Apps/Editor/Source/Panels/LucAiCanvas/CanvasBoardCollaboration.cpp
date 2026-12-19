@@ -5,13 +5,17 @@
 #include "CanvasWorkflow.h"
 #include "AssetCore/GUID.h"
 #include "Engine/Build/CancellableShellProcess.h"
+#include "FileSystem/FileIdentity.h"
 #include "FileSystem/FileSystem.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Image/ImageHeader.h"
 #include "Platform/HttpClient.h"
 #include "Platform/Process.h"
 #include "Types/Base64.h"
 #include "Types/FlatSet.h"
+#include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
+#include "Types/Sha256.h"
 
 #include <array>
 #include <chrono>
@@ -84,11 +88,36 @@ FlatSet<std::filesystem::path> ReferenceImages(const Graph::Model& graph)
         if (node.TypeId == kReference)
         {
             const auto path = PathFromUtf8(Parameter(node, kFile));
-            if (!SharedReferencePath(path).empty())
+            if (!ImageMime(path).empty())
                 files.Insert(path.lexically_normal());
         }
     }
     return files;
+}
+
+template<class ReadChunk>
+bool UploadChunks(const Connection& connection, Json request, size_t size, ReadChunk read,
+                  const std::atomic<bool>& cancel)
+{
+    request["size"] = size;
+    for (size_t offset = 0; offset < size && !cancel.load();)
+    {
+        const auto count = std::min(kMediaChunk, size - offset);
+        const auto data = read(offset, count);
+        if (data.size() != count)
+            return false;
+        request["offset"] = offset;
+        request["bytes"] = Base64Encode(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+        const auto response = Post(connection, "boardAsset", request, cancel);
+        const auto result = Json::parse(response.body, nullptr, false);
+        if (!response.success || !result.is_object())
+            return false;
+        const auto next = result.value("received", size_t{0});
+        if (next <= offset || next > size)
+            return false;
+        offset = next;
+    }
+    return !cancel.load();
 }
 
 TransferResult Upload(const Connection& connection, const std::filesystem::path& file, const std::string& name,
@@ -102,33 +131,53 @@ TransferResult Upload(const Connection& connection, const std::filesystem::path&
     if (!input)
         return {};
     std::string bytes(kMediaChunk, '\0');
-    for (size_t offset = 0; offset < size && !cancel.load();)
-    {
-        const auto count = std::min(kMediaChunk, static_cast<size_t>(size) - offset);
+    const auto read = [&input, &bytes](size_t offset, size_t count) -> std::string_view {
         input.seekg(static_cast<std::streamoff>(offset));
         if (!input.read(bytes.data(), static_cast<std::streamsize>(count)))
             return {};
-        const auto response = Post(connection, "boardAsset", {{"name", name}, {"offset", offset}, {"size", size}, {"original", original},
-            {"bytes", Base64Encode(reinterpret_cast<const uint8_t*>(bytes.data()), count)}}, cancel);
-        const auto result = Json::parse(response.body, nullptr, false);
-        if (!response.success || !result.is_object())
-            return {};
-        const auto next = result.value("received", size_t{0});
-        if (next <= offset || next > size)
-            return {};
-        offset = next;
-    }
-    return {!cancel.load(), false};
+        return {bytes.data(), count};
+    };
+    return {UploadChunks(connection, {{"name", name}, {"original", original}}, static_cast<size_t>(size), read, cancel)};
+}
+
+std::string MediaVersion(std::string_view bytes)
+{
+    std::string version;
+    AppendHexBytes(version, Hashing::Sha256(bytes));
+    return version;
+}
+
+bool ValidReferenceImage(const std::filesystem::path& file, std::span<const uint8_t> data)
+{
+    const auto mime = ImageMime(file);
+    const auto format = Image::ReadImageFileFormat(data);
+    if ((mime != "image/png" || format != Image::ImageFileFormat::Png) &&
+        (mime != "image/jpeg" || format != Image::ImageFileFormat::Jpeg) &&
+        (mime != "image/webp" || format != Image::ImageFileFormat::Webp))
+        return false;
+    const auto info = Image::ReadImageHeader(data);
+    return info.Valid && info.WithinDecoderLimits && info.Width <= 8192 && info.Height <= 8192;
+}
+
+bool SaveMedia(const std::filesystem::path& file, std::string_view bytes, const std::atomic<bool>& cancel)
+{
+    std::error_code error;
+    std::filesystem::create_directories(file.parent_path(), error);
+    return !error && !cancel.load() && FileSystem::ReplaceFileContents(file, bytes);
 }
 
 TransferResult Download(const Connection& connection, const std::filesystem::path& file, const std::string& name,
-                        size_t limit, bool original, const std::atomic<bool>& cancel)
+                        size_t limit, bool original, const std::atomic<bool>& cancel, std::string_view version = {})
 {
+    Json request = {{"name", name}, {"original", original}};
+    if (!version.empty())
+        request["version"] = version;
     std::string bytes;
     size_t size = 0;
     do
     {
-        const auto response = Post(connection, "boardAsset", {{"name", name}, {"offset", bytes.size()}, {"original", original}}, cancel);
+        request["offset"] = bytes.size();
+        const auto response = Post(connection, "boardAsset", request, cancel);
         const auto result = Json::parse(response.body, nullptr, false);
         if (!response.success || !result.is_object())
             return {};
@@ -151,25 +200,22 @@ TransferResult Download(const Connection& connection, const std::filesystem::pat
     else
     {
         const auto data = std::span(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
-        if (name.starts_with("reference-"))
+        if (!version.empty())
         {
-            const auto mime = ImageMime(file);
-            const auto format = Image::ReadImageFileFormat(data);
-            if ((mime != "image/png" || format != Image::ImageFileFormat::Png) &&
-                (mime != "image/jpeg" || format != Image::ImageFileFormat::Jpeg) &&
-                (mime != "image/webp" || format != Image::ImageFileFormat::Webp))
+            if (!ValidReferenceImage(file, data) || MediaVersion(bytes) != version)
                 return {};
         }
-        const auto info = Image::ReadImageHeader(data);
-        if (!info.Valid || !info.WithinDecoderLimits || info.Width > 8192 || info.Height > 8192)
-            return {};
+        else
+        {
+            const auto info = Image::ReadImageHeader(data);
+            if (!info.Valid || !info.WithinDecoderLimits || info.Width > 8192 || info.Height > 8192)
+                return {};
+        }
     }
     std::error_code error;
-    if (std::filesystem::is_regular_file(file, error))
+    if (version.empty() && std::filesystem::is_regular_file(file, error))
         return {true, false};
-    error.clear();
-    std::filesystem::create_directories(file.parent_path(), error);
-    const bool saved = !error && !cancel.load() && FileSystem::ReplaceFileContents(file, bytes);
+    const bool saved = SaveMedia(file, bytes, cancel);
     return {saved, saved};
 }
 
@@ -286,29 +332,145 @@ std::string CanvasBoardCollaboration::TakeMediaNotice()
     return std::exchange(m_MediaNotice, {});
 }
 
+CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReference(
+    const Connection& connection, const std::filesystem::path& source, const std::filesystem::path& cache,
+    ReferenceState state, const std::atomic<bool>& cancel)
+{
+    const auto name = PathToUtf8(cache.filename());
+    const auto probe = Post(connection, "boardAsset", {{"name", name}, {"offset", 0}, {"probe", true}}, cancel);
+    const auto response = Json::parse(probe.body, nullptr, false);
+    if (!probe.success || !response.is_object() || !response.contains("version"))
+        return {};
+    auto roomVersion = response.at("version").get<std::string>();
+    const auto facts = source.empty() ? std::nullopt : FileSystem::ReadFileFacts(source);
+    const bool sourceChanged = facts && facts != state.SourceFacts;
+    const bool needSource = facts && (sourceChanged || roomVersion.empty());
+    ByteBuffer sourceBytes;
+    std::string sourceVersion;
+    if (needSource)
+    {
+        if (facts->Size > static_cast<int64_t>(kReferenceLimit))
+            return {.Error = "Shared reference images must be 32 MiB or smaller."};
+        if (!ReadFileBytesShared(source, sourceBytes, kReferenceLimit) ||
+            FileSystem::ReadFileFacts(source) != facts)
+            return {};
+        const auto data = std::span(sourceBytes.Data(), sourceBytes.Size());
+        if (!ValidReferenceImage(cache, data))
+            return {.Error = "A reference image could not be shared. Check its format and dimensions."};
+        sourceVersion = MediaVersion({reinterpret_cast<const char*>(sourceBytes.Data()), sourceBytes.Size()});
+    }
+
+    // Joining with a different project copy does not publish an edit to the room.
+    const bool edited = sourceChanged && state.SourceFacts && sourceVersion != state.SourceVersion;
+    if (!sourceVersion.empty() && sourceVersion != roomVersion && (edited || roomVersion.empty()))
+    {
+        const std::string_view bytes(reinterpret_cast<const char*>(sourceBytes.Data()), sourceBytes.Size());
+        const auto read = [bytes](size_t offset, size_t count) { return bytes.substr(offset, count); };
+        if (!UploadChunks(connection, {{"name", name}, {"version", sourceVersion}, {"expected", roomVersion}},
+                          bytes.size(), read, cancel))
+            return {};
+        roomVersion = sourceVersion;
+    }
+    if (needSource)
+    {
+        state.SourceFacts = facts;
+        state.SourceVersion = sourceVersion;
+    }
+
+    bool refreshed = false;
+    std::error_code error;
+    if (!roomVersion.empty() &&
+        (roomVersion != state.CachedVersion || !std::filesystem::is_regular_file(cache, error)))
+    {
+        if (roomVersion == sourceVersion)
+        {
+            const std::string_view bytes(reinterpret_cast<const char*>(sourceBytes.Data()), sourceBytes.Size());
+            refreshed = SaveMedia(cache, bytes, cancel);
+        }
+        else
+            refreshed = Download(connection, cache, name, kReferenceLimit, false, cancel, roomVersion).Downloaded;
+        if (!refreshed)
+            return {};
+        state.CachedVersion = std::move(roomVersion);
+    }
+    return {std::move(state), true, refreshed};
+}
+
+void CanvasBoardCollaboration::UpdateReferences(const std::filesystem::path& project, const Connection& connection,
+                                                const Graph::Model& current, const MediaReady& mediaReady,
+                                                Clock::time_point now)
+{
+    if (m_ReferenceJob.IsValid())
+    {
+        if (!m_ReferenceJob.IsDone())
+            return;
+        ReferenceResult result;
+        m_ReferenceJob.TryGetResult(result);
+        m_ReferenceJob = {};
+        auto& state = m_References.GetOrInsert(m_ReferenceTransfer);
+        if (result.Ready)
+            state = std::move(result.State);
+        state.CheckAfter = now + (result.Ready ? 2s : 5s);
+        if (result.Error && m_PreviousMediaError != result.Error)
+            m_MediaNotice = m_PreviousMediaError = result.Error;
+        if (result.Refreshed)
+            mediaReady();
+    }
+
+    if (now < m_NextReferenceCheck)
+        return;
+    m_NextReferenceCheck = now + 200ms;
+
+    std::filesystem::path next;
+    auto earliest = now;
+    for (const auto& reference : ReferenceImages(current))
+    {
+        const auto& state = m_References.GetOrInsert(reference);
+        if (state.CheckAfter < earliest)
+        {
+            earliest = state.CheckAfter;
+            next = reference;
+        }
+    }
+    if (next.empty())
+        return;
+
+    const auto cache = ResolveCanvasAsset(project, SharedReferencePath(next));
+    auto& state = m_References.GetOrInsert(next);
+    if (cache.empty())
+    {
+        state.CheckAfter = now + 5s;
+        return;
+    }
+    const auto source = m_LocalReferences.Contains(next) ? ResolveCanvasAsset(project, next) : std::filesystem::path{};
+    m_ReferenceTransfer = std::move(next);
+    m_ReferenceJob = m_Channel.Submit([connection, source, cache, state, cancel = m_Cancel] {
+        try
+        {
+            return SyncReference(connection, source, cache, state, *cancel);
+        }
+        catch (const Json::exception&)
+        {
+            return ReferenceResult{};
+        }
+    });
+    if (!m_ReferenceJob.IsValid())
+        state.CheckAfter = now + 5s;
+}
+
 void CanvasBoardCollaboration::StartMediaTransfer(const Connection& connection, const std::filesystem::path& localFile,
-                                                 const std::filesystem::path& relative, bool upload, bool original, bool reference)
+                                                 const std::filesystem::path& relative, bool upload, bool original)
 {
     const auto name = PathToUtf8(relative.filename());
     const bool video = !SharedVideoPreviewPath(relative).empty();
     m_Transfer = relative;
     m_TransferringOriginal = original;
-    m_MediaJob = m_Channel.Submit([connection, localFile, name, upload, video, original, reference, cancel = m_Cancel] {
+    m_MediaJob = m_Channel.Submit([connection, localFile, name, upload, video, original, cancel = m_Cancel] {
         try
         {
             if (upload && video && !original)
                 return ShareVideoPreview(connection, localFile, name, *cancel);
-            const auto limit = reference ? kReferenceLimit : video && !original ? kVideoPreviewLimit : kMediaLimit;
-            if (reference && upload)
-            {
-                std::error_code error;
-                const auto size = std::filesystem::file_size(localFile, error);
-                if (error || size > limit)
-                    return TransferResult{false, false, "Shared reference images must be 32 MiB or smaller."};
-                const auto image = Image::ReadImageHeader(localFile);
-                if (!image.Valid || !image.WithinDecoderLimits || image.Width > 8192 || image.Height > 8192)
-                    return TransferResult{false, false, "A reference image could not be shared. Check its format and dimensions."};
-            }
+            const auto limit = video && !original ? kVideoPreviewLimit : kMediaLimit;
             return upload ? Upload(connection, localFile, name, limit, original, *cancel) :
                             Download(connection, localFile, name, limit, original, *cancel);
         }
@@ -337,11 +499,12 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         m_Cancel = std::make_shared<std::atomic<bool>>(false);
         m_BoardJob = {};
         m_MediaJob = {};
+        m_ReferenceJob = {};
         m_Transfer.clear();
         m_TransferringOriginal = false;
         m_OriginalRequest.reset();
         m_MediaRetry.Clear();
-        m_NextBoard = m_NextMedia = {};
+        m_NextBoard = m_NextMedia = m_NextReferenceCheck = {};
         m_Status = "Connecting AI Board…";
         if (m_Endpoint != connection.Endpoint || m_Key != connection.Key)
         {
@@ -352,6 +515,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
             m_OriginalsSupported = false;
             m_LocalTakes = GeneratedMedia(current);
             m_LocalReferences = ReferenceImages(current);
+            m_References.Clear();
         }
         m_Endpoint = connection.Endpoint;
         m_Key = connection.Key;
@@ -465,6 +629,9 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         });
     }
 
+    if (m_Ready)
+        UpdateReferences(project, connection, current, mediaReady, now);
+
     if (!m_Ready || m_MediaJob.IsValid() || now < m_NextMedia)
         return;
     m_NextMedia = now + 1s;
@@ -484,33 +651,15 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         std::filesystem::path RoomPath;
         Clock::time_point RetryAt;
         bool Upload;
-        bool Reference;
     };
     std::optional<MediaTransfer> next;
     const auto consider = [this, now, &next](std::filesystem::path file, const std::filesystem::path& roomPath,
-                                            bool upload, bool reference) {
+                                            bool upload) {
         const auto* retry = m_MediaRetry.Find(roomPath);
         const auto retryAt = retry ? *retry : Clock::time_point::min();
         if (!file.empty() && retryAt <= now && (!next || retryAt < next->RetryAt))
-            next = MediaTransfer{std::move(file), roomPath, retryAt, upload, reference};
+            next = MediaTransfer{std::move(file), roomPath, retryAt, upload};
     };
-    for (const auto& relative : ReferenceImages(current))
-    {
-        const auto original = ResolveCanvasAsset(project, relative);
-        if (original.empty())
-            continue;
-        const auto cache = SharedReferencePath(relative);
-        std::error_code error;
-        if (std::filesystem::is_regular_file(original, error))
-        {
-            if (m_LocalReferences.Contains(relative))
-                consider(original, cache, true, true);
-            continue;
-        }
-        const auto destination = ResolveCanvasAsset(project, cache);
-        if (!std::filesystem::is_regular_file(destination, error))
-            consider(destination, cache, false, true);
-    }
     for (const auto& relative : GeneratedMedia(current))
     {
         const auto file = ResolveCanvasAsset(project, relative);
@@ -524,9 +673,9 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         const auto destination = !present && !proxy.empty() ? ResolveCanvasAsset(project, proxy) : file;
         if (!present && std::filesystem::is_regular_file(destination, error))
             continue;
-        consider(destination, relative, present, false);
+        consider(destination, relative, present);
     }
     if (next)
-        StartMediaTransfer(connection, next->File, next->RoomPath, next->Upload, false, next->Reference);
+        StartMediaTransfer(connection, next->File, next->RoomPath, next->Upload, false);
 }
 } // namespace GameEngine::Editor::LucAi

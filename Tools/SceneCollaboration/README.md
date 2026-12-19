@@ -63,11 +63,12 @@ to play its full-resolution copy. Receiving editors do not need the generator
 or its plugins.
 
 PNG, JPEG, and WebP files on **Reference Image** nodes sync automatically.
-A receiving editor uses its project copy when available. It saves missing
-images under `Assets/LucAI/SharedReferences` and uses them for previews and
-generation. The room keeps one shared image per project path, up to 32 MiB
-and 8192 pixels on either side. Use a new project path when sharing a revised
-reference image. Other project assets are managed by the project checkout.
+The author can replace an image at the same project path during a session.
+The room serves the current image until the replacement finishes uploading.
+Editors cache the shared version under `Assets/LucAI/SharedReferences` and
+use it for previews and generation. This leaves their project originals intact.
+Each reference can be up to 32 MiB and 8192 pixels on either side.
+Other project assets are managed by the project checkout.
 Provider credentials and clip generation stay on the editor that runs a task.
 
 Independent edits merge, including takes generated on the same node. When

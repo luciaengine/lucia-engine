@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createCollaborationRelay } from './relay.mjs';
@@ -209,20 +210,55 @@ test('reference images use the chunked room transfer independently of video orig
     const peer = (await send('scene/join', { name: 'Peer' })).body.session;
     const name = 'reference-' + 'a'.repeat(64) + '.webp';
     const bytes = Buffer.from('RIFF\x04\0\0\0WEBP', 'ascii');
+    const version = createHash('sha256').update(bytes).digest('hex');
     const asset = (session, attributes = {}) =>
-      send('scene/boardAsset', { session, name, offset: 0, ...attributes });
+      send('scene/boardAsset', { session, name, offset: 0, version, ...attributes });
 
     assert.equal((await asset(peer)).code, 404);
-    assert.equal((await asset(author, { size: bytes.length, bytes: bytes.subarray(0, 6).toString('base64') })).code, 200);
-    assert.equal((await asset(peer)).code, 404);
+    assert.equal((await asset(author, { expected: '', size: bytes.length, bytes: bytes.subarray(0, 6).toString('base64') })).code, 200);
+    assert.deepEqual((await asset(peer, { probe: true })).body, { version: '' });
     assert.equal((await asset(author, {
-      offset: 6, size: bytes.length, bytes: bytes.subarray(6).toString('base64'),
+      expected: '', offset: 6, size: bytes.length, bytes: bytes.subarray(6).toString('base64'),
     })).code, 200);
     assert.deepEqual((await asset(peer)).body, { size: bytes.length, bytes: bytes.toString('base64') });
     assert.equal((await asset(peer, { original: true })).code, 400);
     assert.equal((await asset(author, { name: 'reference-' + 'a'.repeat(64) + '.mp4' })).code, 400);
     assert.deepEqual((await send('scene/board', { session: peer, revision: 0 })).body.originals, []);
   });
+});
+
+test('reference replacement keeps the old version readable until the last new chunk', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucia-ref-replace-'));
+  const name = 'reference-' + 'b'.repeat(64) + '.png';
+  const first = Buffer.from('initial file');
+  const second = Buffer.from('revised file');
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const previous = digest(first);
+  const updated = digest(second);
+  const asset = (send, session, fields = {}) => send('scene/boardAsset', { session, name, offset: 0, ...fields });
+  try {
+    await useRelay({ directory }, async send => {
+      const owner = (await send('scene/join', { name: 'Author' })).body.session;
+      const peer = (await send('scene/join', { name: 'Peer' })).body.session;
+      const write = (version, offset, part, expected) =>
+        asset(send, owner, { version, expected, offset, size: second.length, bytes: part.toString('base64') });
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: '' });
+      assert.equal((await write(previous, 0, first, '')).body.received, first.length);
+      assert.equal((await write(updated, 0, second.subarray(0, 5), previous)).body.received, 5);
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: previous });
+      assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
+      assert.equal((await write(updated, 5, second.subarray(5), previous)).body.received, second.length);
+      assert.equal((await asset(send, peer, { version: previous })).code, 409);
+      assert.equal((await asset(send, peer, { version: updated })).body.bytes, second.toString('base64'));
+      assert.equal((await write(previous, 0, first, '')).code, 409);
+    });
+    await useRelay({ directory }, async send => {
+      const peer = (await send('scene/join', { name: 'Peer' })).body.session;
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: updated });
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('video previews have a small limit and full-resolution downloads require an explicit variant', async () => {
