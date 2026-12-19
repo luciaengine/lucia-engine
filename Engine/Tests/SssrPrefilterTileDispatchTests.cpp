@@ -255,9 +255,9 @@ TEST(SssrPrefilterTileDispatch, EligibilityPredicateIsSharedNotCopied)
 
     // The composite's fade must reach zero at the same threshold, which is what
     // makes skipping those pixels invisible rather than merely cheap.
-    EXPECT_NE(composite.find("smoothstep(0.65, kSssrMaxRoughness, roughness)"),
+    EXPECT_NE(composite.find("smoothstep(fadeStart, GE_SssrRoughnessLimit(), roughness)"),
               std::string::npos)
-        << "the composite's roughness fade must reach zero at kSssrMaxRoughness, or the "
+        << "the composite's roughness fade must reach zero at the trace limit, or the "
            "prefilter would be skipping pixels the frame still shows";
 
     // No pass may re-hardcode the thresholds the predicate owns.
@@ -265,4 +265,19 @@ TEST(SssrPrefilterTileDispatch, EligibilityPredicateIsSharedNotCopied)
         << "classify must not keep a private copy of the roughness reject";
     EXPECT_EQ(composite.find("smoothstep(0.65, 0.92,"), std::string::npos)
         << "the composite must not keep a private copy of the roughness threshold";
+}
+
+TEST(SssrPrefilterTileDispatch, PolishedOnlyUsesTheSameFadeAndTraceLimit)
+{
+    const std::string node = ReadSssrNodeSource();
+    const std::string common = ReadSssrShaderSource("ScreenSpaceReflections/sssr_common.glsl");
+    const std::string composite = ReadSssrShaderSource("ScreenSpaceReflections/sssr_composite.comp");
+    EXPECT_NE(node.find(R"(j.value("polishedOnly", false))"), std::string::npos);
+    EXPECT_NE(node.find(R"(writer.Add("polishedOnly", m_PolishedOnly ? 1u : 0u))"), std::string::npos);
+    EXPECT_NE(common.find("uint polishedOnly;"), std::string::npos);
+    EXPECT_NE(common.find("sssr.polishedOnly != 0u ? 0.45 : kSssrMaxRoughness"), std::string::npos);
+    EXPECT_NE(common.find("roughness < GE_SssrRoughnessLimit()"), std::string::npos);
+    EXPECT_NE(composite.find("sssr.polishedOnly != 0u ? 0.35 : 0.65"), std::string::npos);
+    EXPECT_NE(composite.find("smoothstep(fadeStart, GE_SssrRoughnessLimit(), roughness)"),
+              std::string::npos);
 }

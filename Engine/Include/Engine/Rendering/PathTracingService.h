@@ -15,6 +15,7 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/Vector4.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -130,7 +131,8 @@ class PathTracingService
         Rendering::RenderGraph::RGTexture* outReactiveMask = nullptr,
         Pipeline::PipelineBufferBindingRG heightFogParams = {},
         Rendering::RenderGraph::RGTexture skyBackdrop = {},
-        const PathTracingOutdoorDesc* outdoorDesc = nullptr);
+        const PathTracingOutdoorDesc* outdoorDesc = nullptr,
+        Rendering::RenderGraph::RGTexture primaryAlbedo = {});
 
   private:
     struct RetiredInstanceBuffer
@@ -244,6 +246,7 @@ class PathTracingService
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
     bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
     bool AllWavefrontPipelinesReady() const;
+    Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full) const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
     Rendering::GPUScene* m_GpuScene = nullptr;
@@ -261,6 +264,8 @@ class PathTracingService
     bool m_HaveSceneEpoch = false;
     uint64_t m_BuiltInstanceHash = 0;
     uint64_t m_PendingTlasHash = 0;
+    bool m_BuiltTlasOpaque = false;
+    bool m_PendingTlasOpaque = false;
     bool m_TlasContentValid = false;
     std::shared_ptr<std::atomic<bool>> m_TlasBuildExecuted;
     std::atomic<uint64_t> m_ResetGeneration{0};
@@ -292,6 +297,12 @@ class PathTracingService
     Rendering::ComputePipelineId m_WfDirectPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfDirectMeta;
     Rendering::DescriptorSetLayoutDesc m_WfDirectSet0Layout{};
+    Rendering::ComputePipelineId m_WfOpaquePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfOpaqueMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfOpaqueSet0Layout{};
+    Rendering::ComputePipelineId m_WfAnalyticPipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfAnalyticMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfAnalyticSet0Layout{};
     Rendering::ComputePipelineId m_WfPrepPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfPrepMeta;
     Rendering::DescriptorSetLayoutDesc m_WfPrepSet0Layout{};
@@ -361,9 +372,12 @@ class PathTracingService
     float m_EmissiveTotalWeight = 0.0f;
     uint64_t m_EmissiveHash = 0;
     std::vector<uint32_t> m_MaterialFlags;
+    FlatMap<uint32_t, Rendering::ComputePipelineId> m_StandardPipelines;
+    bool m_NeedsExtendedMaterials = false;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_ReportedGltfBindlessMissing = false;
     bool m_HasTransmissiveMaterials = false;
+    Mathematics::Vector4 m_TransmissionBounds{};
 };
 
 } // namespace GameEngine::Engine::Renderer

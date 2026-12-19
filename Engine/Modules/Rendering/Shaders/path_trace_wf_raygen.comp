@@ -14,6 +14,20 @@ layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 #include "Includes/path_trace_caustics.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
+layout(set = 0, binding = 36) uniform sampler2D uPrimaryAlbedo;
+
+// Test the jittered ray so a subpixel glass silhouette always gets fresh visibility.
+bool PtMayHitTransmission(vec3 ro, vec3 rd)
+{
+    if ((uFlags.z & 128u) == 0u)
+        return false;
+    if (uWaterPlane.w > 0.5 || uTransmissionBounds.w < 0.0)
+        return true;
+    vec3 offset = uTransmissionBounds.xyz - ro;
+    vec3 closest = offset - rd * max(dot(offset, rd), 0.0);
+    return uTransmissionBounds.w > 0.0 && dot(closest, closest) <= uTransmissionBounds.w * uTransmissionBounds.w;
+}
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -22,7 +36,7 @@ void main()
     uint pxIdx = inBounds ? (uint(p.y) * uDims.x + uint(p.x)) : 0u;
     uint totalPx = max(1u, uDims.x * uDims.y);
 
-    uint s = uWfPush.SampleIndex;
+    uint s = WfSampleIndex();
     uint spp = max(1u, uTraceCfg.y);
     uint maxBounces = max(1u, uTraceCfg.x);
     bool useRadianceCache = ((uFlags.z & 4u) != 0u);
@@ -32,7 +46,7 @@ void main()
     bool traceThisPixel = inBounds && (!useCheckerboard || (((p.x + p.y + int(uTraceCfg.z)) & 1) == 0));
     uint effectiveMaxBounces = (useRadianceCache && maxBounces == 2u) ? 3u : maxBounces;
 
-    if (inBounds && s == 0u)
+    if (inBounds && uWfPush.SampleIndex == 0u)
         PtEmitPhoton(pxIdx);
 
     uint seed = pxIdx * 1973u + (uTraceCfg.z * 9277u + s * 6271u) + 26699u;
@@ -54,26 +68,12 @@ void main()
     vec3 gDiffAlbedo = vec3(0.0);
     vec3 gSpecAlbedo = vec3(1.0);
     float gSpecRough = 1.0;
-    float gBounce1Dist = -1.0;
     uint stateFlags = traceThisPixel ? kWfStateTracePixel : 0u;
 
-    if (s > 0u && inBounds)
+    if (uWfPush.SampleIndex > 0u && inBounds)
     {
         frameDiffAcc = ge_wfState[pxIdx].FrameDiff.rgb;
         frameSpecAcc = ge_wfState[pxIdx].FrameSpec.rgb;
-        gHitPos = WfPrimaryHit(pxIdx);
-        gPrevHitPos = ge_wfState[pxIdx].PrevHitAndFlags.xyz;
-        gBounce1Dist = ge_wfState[pxIdx].SampleDiff.w;
-        vec4 pg0 = ge_ptGuide[pxIdx * 3u + 0u];
-        vec4 pg1 = ge_ptGuide[pxIdx * 3u + 1u];
-        vec4 pg2 = ge_ptGuide[pxIdx * 3u + 2u];
-        gNormal = pg0.xyz;
-        gDepth = pg0.w;
-        gDiffAlbedo = pg1.xyz;
-        gSpecAlbedo = pg2.xyz;
-        gSpecRough = pg2.w;
-        uint pf = floatBitsToUint(ge_wfState[pxIdx].PrevHitAndFlags.w);
-        stateFlags |= (pf & (kWfStateIsGlass | kWfStateGbufferProxy));
     }
 
     vec3 ro = vec3(0.0);
@@ -91,6 +91,7 @@ void main()
     bool inWaterMedium = false;
     GE_HitSurface primaryHs;
 
+#ifndef GE_PT_DIRECT_LIGHTS
     uint rSelKey = kInvalidLightKey;
     vec2 rSelUv = vec2(0.0);
     float rSelTargetPdf = 0.0;
@@ -99,9 +100,9 @@ void main()
     float rWSum = 0.0;
     float rM = 0.0;
     bool primaryUseRestir = false;
-
     uint prevW = max(1u, uPrevDims.x);
     uint prevH = max(1u, uPrevDims.y);
+#endif
 
     if (inBounds)
     {
@@ -131,7 +132,8 @@ void main()
             float dD = textureLod(uSceneDepth, clamp(centerUv - vec2(0.0, pxStep.y), vec2(0.0), vec2(1.0)), 0.0).r;
             float maxD = max(dC, max(max(dR, dL), max(dU, dD)));
             float minD = min(dC, min(min(dR, dL), min(dU, dD)));
-            if (maxD <= 1e-6 && ((uFlags.z & 128u) == 0u))
+            bool mayHitTransmission = PtMayHitTransmission(ro, rd);
+            if (maxD <= 1e-6 && !mayHitTransmission)
             {
                 skipPrimaryRayForSky = true;
             }
@@ -146,10 +148,45 @@ void main()
                 }
             }
 
-            if (!traceThisPixel && !skipPrimaryRayForSky && hasNormalRoughness && dC > 1e-6)
+            // A stable rough dielectric can reuse lighting without first tracing
+            // the same surface. Keep fresh visibility at depth edges and on the
+            // rotating refresh phase. Reconstruct the raster sample at its center.
+            if (traceThisPixel && uFlags.w == 1u && hasNormalRoughness && !useCheckerboard && !mayHitTransmission &&
+                all(equal(uDims.xy, uPrevDims.zw)) && dC > 1e-6 && maxD - minD < 0.01 * dC &&
+                (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && !PtSubmerged())
+            {
+                vec4 base = textureLod(uPrimaryAlbedo, centerUv, 0.0);
+                vec4 nr = textureLod(uNormalRoughness, centerUv, 0.0);
+                if (base.a < -0.5 && nr.b >= 0.58)
+                {
+                    vec4 viewHit = uInvProj * vec4(centerUv.x * 2.0 - 1.0, 1.0 - centerUv.y * 2.0, dC, 1.0);
+                    if (abs(viewHit.w) > 1e-6)
+                    {
+                        vec3 world = (uInvView * vec4(viewHit.xyz / viewHit.w, 1.0)).xyz;
+                        vec3 normal = normalize(mat3(uInvView) * PtOctDecode(nr.rg));
+                        vec3 diffuse = max(base.rgb, vec3(0.04));
+                        vec3 specular = mix(vec3(0.04), vec3(1.0), 0.35);
+                        if (PtReuseMatteHistory(p, world, normal, diffuse, specular, nr.b))
+                        {
+                            gHitPos = world;
+                            gPrevHitPos = world;
+                            gNormal = normal;
+                            gDepth = length(world - uCameraPos.xyz);
+                            gSpecRough = nr.b;
+                            gDiffAlbedo = diffuse;
+                            gSpecAlbedo = specular;
+                            stateFlags &= ~kWfStateTracePixel;
+                            traceThisPixel = false;
+                            skipPrimaryViaGBuffer = true;
+                        }
+                    }
+                }
+            }
+
+            if (!traceThisPixel && !skipPrimaryViaGBuffer && !skipPrimaryRayForSky && hasNormalRoughness && dC > 1e-6)
             {
                 vec4 nr = textureLod(uNormalRoughness, centerUv, 0.0);
-                if ((uFlags.z & 128u) == 0u || nr.b > 0.25)
+                if (!mayHitTransmission)
                 {
                     vec4 vHitGb = uInvProj * vec4(ndc, dC, 1.0);
                     if (abs(vHitGb.w) > 1e-6)
@@ -183,13 +220,10 @@ void main()
             if (!primaryHit && PtSubmerged())
             {
                 PtIntegrateSegment(ro, rd, 10000.0, pxIdx, true, false, throughput, sampleDiff, sampleSpec);
-                if (s == 0u)
-                {
-                    gDepth = 10000.0;
-                    gHitPos = ro + rd * gDepth;
-                    gPrevHitPos = gHitPos;
-                    gNormal = -rd;
-                }
+                gDepth = 10000.0;
+                gHitPos = ro + rd * gDepth;
+                gPrevHitPos = gHitPos;
+                gNormal = -rd;
             }
             if (primaryHit)
             {
@@ -197,27 +231,24 @@ void main()
                     inWaterMedium = (rd.y < 0.0);
                 PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
                                    throughput, sampleDiff, sampleSpec);
-                if (s == 0u)
-                {
-                    gHitPos = primaryHs.HitPos;
-                    gPrevHitPos = primaryHs.PrevHitPos;
-                    gNormal = (primaryHs.Surf.ClearCoat > 0.25) ? primaryHs.Surf.CoatN : primaryHs.Surf.N;
-                    gDepth = length(primaryHs.HitPos - uCameraPos.xyz);
-                    if (primaryHs.TransWeight > 0.05)
-                        stateFlags |= kWfStateIsGlass;
-                    bool isGlassPx = (primaryHs.TransWeight > 0.05);
-                    bool noDemod = (primaryHs.EmissivePeak > 0.05 || isGlassPx);
-                    bool hasFiber = (primaryHs.Surf.SheenWeight > 0.0 || primaryHs.Surf.FuzzWeight > 0.0);
-                    gDiffAlbedo = noDemod
-                        ? vec3(0.0)
-                        : max(primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness), hasFiber ? vec3(0.35) : vec3(0.04));
-                    vec3 baseSpecTint = (primaryHs.Surf.Metalness > 0.5)
-                        ? max(primaryHs.Surf.Albedo, vec3(0.04))
-                        : max(mix(primaryHs.Surf.F0, vec3(1.0), 0.35), vec3(0.04));
-                    // Water in-scattering travels in the specular lobe independently of the hit material.
-                    gSpecAlbedo = (noDemod || PtSubmerged()) ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
-                    gSpecRough = isGlassPx ? 0.0 : ((primaryHs.EmissivePeak > 0.05) ? 0.0 : mix(primaryHs.Surf.Roughness, primaryHs.Surf.CoatRough, clamp(primaryHs.Surf.ClearCoat, 0.0, 1.0)));
-                }
+                gHitPos = primaryHs.HitPos;
+                gPrevHitPos = primaryHs.PrevHitPos;
+                gNormal = (primaryHs.Surf.ClearCoat > 0.25) ? primaryHs.Surf.CoatN : primaryHs.Surf.N;
+                gDepth = length(primaryHs.HitPos - uCameraPos.xyz);
+                if (primaryHs.TransWeight > 0.05)
+                    stateFlags |= kWfStateIsGlass;
+                bool isGlassPx = (primaryHs.TransWeight > 0.05);
+                bool noDemod = (primaryHs.EmissivePeak > 0.05 || isGlassPx);
+                bool hasFiber = (primaryHs.Surf.SheenWeight > 0.0 || primaryHs.Surf.FuzzWeight > 0.0);
+                gDiffAlbedo = noDemod
+                    ? vec3(0.0)
+                    : max(primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness), hasFiber ? vec3(0.35) : vec3(0.04));
+                vec3 baseSpecTint = (primaryHs.Surf.Metalness > 0.5)
+                    ? max(primaryHs.Surf.Albedo, vec3(0.04))
+                    : max(mix(primaryHs.Surf.F0, vec3(1.0), 0.35), vec3(0.04));
+                // Water in-scattering travels in the specular lobe independently of the hit material.
+                gSpecAlbedo = (noDemod || PtSubmerged()) ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
+                gSpecRough = isGlassPx ? 0.0 : ((primaryHs.EmissivePeak > 0.05) ? 0.0 : mix(primaryHs.Surf.Roughness, primaryHs.Surf.CoatRough, clamp(primaryHs.Surf.ClearCoat, 0.0, 1.0)));
 
                 if (PtReuseMatteLighting(p, primaryHs, gNormal, gDiffAlbedo, gSpecAlbedo, gSpecRough))
                 {
@@ -231,7 +262,6 @@ void main()
                 if (traceThisPixel && primaryHs.TransWeight > 0.01)
                 {
                     hasPrimaryOpaque = true;
-                    primaryUseRestir = false;
                 }
                 else if (traceThisPixel)
                 {
@@ -243,6 +273,7 @@ void main()
                         sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
                     EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+#ifndef GE_PT_DIRECT_LIGHTS
                     primaryUseRestir = PtUseLightReservoirs();
                     if (primaryUseRestir)
                     {
@@ -370,8 +401,40 @@ void main()
                         s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
                     }
                     else
+#endif
                     {
+#ifdef GE_PT_ANALYTIC_RIS
+                        // Visit every analytic source once. Select with probability
+                        // weight / sum and apply its reciprocal after visibility.
+                        // No emissive triangles or lights with random positions.
+                        float sum = 0.0;
+                        vec3 diffuse = vec3(0.0), specular = vec3(0.0);
+                        vec4 ray = vec4(0.0);
+                        for (uint li = 0u; li < lCount; ++li)
+                        {
+                            vec3 dir, df, sp;
+                            float dist;
+                            float weight = EvaluateLightSample(li, vec2(0.5), primaryHs.HitPos, primaryHs.Surf,
+                                                               primaryHs.V, dir, dist, df, sp);
+                            if (weight <= 0.0)
+                                continue;
+                            sum += weight;
+                            if (Rand01(seed) * sum < weight)
+                            {
+                                diffuse = df / weight;
+                                specular = sp / weight;
+                                ray = vec4(dir, dist);
+                            }
+                        }
+                        if (sum > 0.0 && (ray.w <= 0.004 ||
+                            !TraceShadowRay(primaryHs.HitPos + primaryHs.GeomN * 0.003, ray.xyz, ray.w)))
+                        {
+                            sampleDiff += throughput * diffuse * sum;
+                            sampleSpec += throughput * specular * sum;
+                        }
+#else
                         EvalExactNee(primaryHs, throughput, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
+#endif
                     }
                 }
             }
@@ -395,6 +458,7 @@ void main()
 
     if (traceThisPixel && hasPrimaryOpaque)
     {
+#ifndef GE_PT_DIRECT_LIGHTS
         if (primaryUseRestir)
         {
             ivec2 localP = ivec2(gl_LocalInvocationID.xy);
@@ -458,19 +522,19 @@ void main()
                 }
             }
             stateFlags |= kWfStatePrimaryRestir;
-            if (s + 1u == spp)
+            if (s == 0u)
             {
                 outRes.Info = vec4(uintBitsToFloat(rSelKey), rWSum, storedM, curW);
                 outRes.Meta = vec4(rSelUv, 0.0, 0.0);
             }
         }
-
+#endif
         stateFlags |= kWfStatePrimaryOpaque;
         b0StartDiff = sampleDiff;
 
         uint tmpQ = 0u;
         needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceCoordWithDiffPdf(
-            primaryHs, 0u, p, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
+            primaryHs, 0u, p, s, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
             sampleTookPrimarySpec, sampleDiff, sampleSpec, tmpQ, b0PureDiffPdf);
 
         if (sampleTookPrimarySpec)
@@ -482,7 +546,7 @@ void main()
             uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
         {
             vec3 indirect;
-            if ((uFlags.w == 1u || uFlags.x != 0u) && ((pxIdx + uTraceCfg.z) & 3u) != 0u &&
+            if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtReadSurface(primaryHs, indirect))
             {
                 sampleDiff += indirect;
@@ -509,20 +573,19 @@ void main()
     if (s == 0u)
     {
         bool isGlassPx = ((stateFlags & kWfStateIsGlass) != 0u);
-        float packedHitMeta = isGlassPx ? -1.0 : max(0.0, gBounce1Dist);
+        float packedHitMeta = isGlassPx ? -1.0 : 0.0;
         ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
         ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
         ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
-    }
-    if (s + 1u == spp)
         ge_ptReservoirs[pxIdx] = outRes;
+    }
 
     // Deferred matte pixels only need the reprojected position and flags.
     ge_wfState[pxIdx].PrevHitAndFlags = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
     if (!traceThisPixel && !useCheckerboard)
         return;
 
-    ge_wfState[pxIdx].SampleDiff = vec4(sampleDiff, gBounce1Dist);
+    ge_wfState[pxIdx].SampleDiff = vec4(sampleDiff, -1.0);
     ge_wfState[pxIdx].SampleSpec = vec4(sampleSpec, gHitPos.x);
     ge_wfState[pxIdx].FrameDiff = vec4(frameDiffAcc, gHitPos.y);
     ge_wfState[pxIdx].FrameSpec = vec4(frameSpecAcc, gHitPos.z);

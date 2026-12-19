@@ -86,6 +86,13 @@ layout(push_constant) uniform PTWfPush
     uint WriteBank;
 } uWfPush;
 
+// Resolve consumes the final dispatch's bounce data. Trace sample zero last
+// so its guide, GI candidate and reflection distance describe the same path.
+uint WfSampleIndex()
+{
+    return max(1u, uTraceCfg.y) - 1u - uWfPush.SampleIndex;
+}
+
 layout(std430, set = 0, binding = 32) buffer PTWfCountersBuffer
 {
     uvec4 ge_wfCounters[]; // [bank * 4u + queueId] = (groupCountX, 1, 1, rayCount)

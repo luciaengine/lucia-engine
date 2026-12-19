@@ -454,9 +454,10 @@ void main()
             vec3 b0StartDiff = sampleDiff;
 
             float b0PureDiffPdf = 0.0;
-            needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceWithDiffPdf(
-                primaryHs, 0u, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
-                sampleDiff, sampleSpec, b0PureDiffPdf);
+            uint unusedQueue = 0u;
+            needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceCoordWithDiffPdf(
+                primaryHs, 0u, p, s, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
+                sampleDiff, sampleSpec, unusedQueue, b0PureDiffPdf);
             vec3 b0Dir = rd;
 
             vec3 b0AfterTp = throughput;
@@ -529,7 +530,7 @@ void main()
                 }
 
                 bool terminateViaCache = false;
-                bool isCacheUpdateRay = (((pxIdx + uTraceCfg.z + bounce + s) & 3u) == 0u);
+                bool isCacheUpdateRay = (((PtRefreshPhase(pxIdx) + uTraceCfg.z + bounce + s) & 3u) == 0u);
                 bool reuseDiffuse = useRadianceCache && PtReuseDiffuseBounce(hs, bounce, sampleTookPrimarySpec, pxIdx);
                 if (useRadianceCache && (bounce >= 2u || reuseDiffuse) && hs.TransWeight <= 0.01 &&
                     hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)
@@ -860,13 +861,10 @@ void main()
         }
     }
 
-    s_WgDiffOut[lid] = vec4(frameDiff, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgSpecOut[lid] = vec4(frameSpec, (traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
-    s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);
-    s_WgNormR[lid] = vec4(gNormal, gSpecRough);
-    s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
-    memoryBarrierShared();
-    barrier();
+    // Uniform across the group, including out-of-bounds lanes.
+    if ((uFlags.w & 3u) != 0u)
+        PtPublishMotionTile(lid, useRestirGi, traceThisPixel, gHitPos, gDepth,
+                            gNormal, gSpecRough, frameDiff, frameSpec);
 
     float curDiffLum = Luminance(frameDiff);
     float curSpecLum = Luminance(frameSpec);
@@ -1234,6 +1232,8 @@ void main()
 
     if (useCheckerboard)
     {
+        // Finish GI and motion reads before repurposing the tile for fill.
+        barrier();
         s_WgDiffOut[lid] = vec4(outDiffMean, (inBounds && traceThisPixel && gDepth > 0.0) ? 1.0 : -1.0);
         s_WgSpecOut[lid] = vec4(outSpecMean, (inBounds && traceThisPixel && gDepth > 0.0) ? outDiffM1 : -1.0);
         s_WgPosD[lid] = vec4(gHitPos, inBounds ? gDepth : -1.0);

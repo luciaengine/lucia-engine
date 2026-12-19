@@ -691,9 +691,7 @@ class HeadlessViewFixture
 /// trusting the fixture's.
 float LinearToSrgbRef(float c);
 
-/// The shader's TriangularDither(gl_FragCoord.xy) at pixel (x, y). Fragment
-/// coordinates are texel CENTRES: (x + 0.5, y + 0.5). Integer coordinates give
-/// a different IGN value and silently inflate every residual.
+/// The shader's unphased triangular dither at integer pixel coordinates.
 float TriangularDitherRef(std::uint32_t x, std::uint32_t y);
 
 /// Full-scale code count for a destination format: 1023 for RGB10A2_UNORM, 255

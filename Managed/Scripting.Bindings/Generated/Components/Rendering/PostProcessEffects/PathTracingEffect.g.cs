@@ -76,5 +76,8 @@ namespace GameEngine.Scripting
 
         [FieldOffset(49)]
         public bool WavefrontSorting;
+
+        [FieldOffset(50)]
+        public bool RasterAlbedoReuse;
     }
 }

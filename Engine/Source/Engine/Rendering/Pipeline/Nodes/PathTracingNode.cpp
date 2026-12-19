@@ -148,7 +148,7 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
         d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
         sceneDepth, motionVectors, normalRoughness, &reactiveMask,
-        heightFogParams, skyBackdrop, &outdoorDesc);
+        heightFogParams, skyBackdrop, &outdoorDesc, d.ResolveTexture(Names::View::PathTracingAlbedoWritten));
     if (produced.Id == output.Id)
         d.MarkPreExposed(output);
     d.PublishTexture(m_OutputKey, produced);

@@ -166,6 +166,7 @@ void main()
                                      GE_SssrStartOffsetFrame(roughness, sssr.frameIndex)).x;
     float t = baseStep * (0.5 + startJitter);
     float previousT = 0.0;
+    bool wasBehind = false;
     vec2 sizeF = vec2(extent);
     int hzbTop = max(textureQueryLevels(uHZB) - 1, 0);
     float mip = clamp(floor(log2(1.0 + roughness * 6.0)), 0.0, float(hzbTop));
@@ -190,7 +191,7 @@ void main()
             t = max(previousT, t - baseStep * exp2(mip));
             continue;
         }
-        if (behindSurface)
+        if (GE_SssrRefineCrossing(roughness, behindSurface, wasBehind))
         {
             float lo = previousT;
             float hi = t;
@@ -208,8 +209,7 @@ void main()
                 else
                     lo = mid;
             }
-            t = hi;
-            rayPos = origin + rayDir * t;
+            rayPos = origin + rayDir * hi;
             vec2 huv = GE_ProjectView(rayPos, rayDepth);
             float hitRaw = textureLod(uDepth, huv, 0.0).r;
             vec3 hitPos = GE_ViewPosition(huv, hitRaw);
@@ -225,7 +225,7 @@ void main()
             if (hitRaw > 1e-7 && facing && separation <= thickness &&
                 distance(huv, uv0) > length(ge_screenSize.zw) * 1.5)
             {
-                float tWorld = t;
+                float tWorld = hi;
                 float confidence = GE_EdgeConfidence(huv) *
                     (1.0 - clamp(tWorld / maxDistance, 0.0, 1.0)) *
                     (1.0 - clamp(separation / thickness, 0.0, 1.0));
@@ -290,11 +290,14 @@ void main()
                 imageStore(uHitData, pixel, vec4(huv, tWorld, confidence));
                 return;
             }
+            // Bisection can land within a fraction of a pixel of previousT.
+            t = GE_SssrResumeDistance(roughness, t, hi);
         }
-        else if ((step & 3) == 3)
+        else if (!behindSurface && (step & 3) == 3)
         {
             mip = min(mip + 1.0, float(hzbTop));
         }
+        wasBehind = behindSurface;
         previousT = t;
         t += baseStep * exp2(mip);
     }

@@ -76,6 +76,7 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec4 uWaterWaveParams;    // x = timeSec, y = waveAmp, z = waveFreq, w = foamStrength
     vec3 uAmbient;
     uint uNonAmbientCount;
+    vec4 uTransmissionBounds; // world center and radius, zero when empty, negative when unbounded
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
@@ -297,6 +298,8 @@ layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer GE_
 
 const float kPi = 3.14159265359;
 const uint kNoAttrOffset = 0xFFFFFFFFu;
+// Full material support unless the uploaded flag table permits a smaller mask.
+layout(constant_id = 0) const uint kPtMaterialMask = 0xFFFFFFFFu;
 const uint kMatFlagTransmission = 1u << 0;
 const uint kMatFlagClearCoat    = 1u << 1;
 const uint kMatFlagCoatNormal   = 1u << 2;
@@ -361,6 +364,16 @@ uint PcgHash(uint v)
     return (word >> 22u) ^ word;
 }
 
+// One refresh per 2x2 quad per frame. Rotate each quad independently so
+// aligned row strides cannot concentrate all updates in the same columns.
+uint PtRefreshPhase(uint pixel)
+{
+    uvec2 xy = uvec2(pixel % uDims.x, pixel / uDims.x);
+    uint quad = (xy.x >> 1u) + (xy.y >> 1u) * ((uDims.x + 1u) >> 1u);
+    uint lane = (xy.x & 1u) | ((xy.y & 1u) << 1u);
+    return lane ^ (PcgHash(quad) & 3u);
+}
+
 float Rand01(inout uint rng)
 {
     rng = PcgHash(rng);
@@ -377,10 +390,11 @@ vec2 PtBlueNoise2D(ivec2 p, uint frameIdx, uint sampleDim)
 {
     uint seqIdx = (frameIdx * 17u + sampleDim * 5u) & 4095u;
     vec2 r2 = fract(vec2(0.7548776662, 0.5698402909) * float(seqIdx + 1u));
-    vec2 shift = vec2(
-        PtIgNoise(vec2(p) + float(sampleDim) * vec2(11.0, 17.0)),
-        PtIgNoise(vec2(p) + float(sampleDim) * vec2(29.0, 7.0) + vec2(37.0, 13.0)));
-    return fract(r2 + shift);
+    // Translating the same scalar gradient on both axes concentrates
+    // hemisphere samples along diagonals. Rotate each dimension separately.
+    uint pixel = uint(p.x) + uint(p.y) * uDims.x;
+    uint bits = PcgHash(pixel ^ (sampleDim * 0x9e3779b9u));
+    return fract(r2 + vec2(bits & 65535u, bits >> 16u) * (1.0 / 65536.0));
 }
 
 float PtBlueNoise1D(ivec2 p, uint frameIdx, uint sampleDim)
@@ -760,17 +774,25 @@ vec3 SampleCosineHemisphere(vec3 n, float u1, float u2)
     return normalize(t * local.x + b * local.y + n * local.z);
 }
 
+// Match the material minimum of 0.04 in perceptual roughness. GGX uses
+// its square as alpha for both sampling and the distribution used by MIS.
+float PtGgxAlpha(float roughness)
+{
+    return max(0.0016, roughness * roughness);
+}
+
 vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 {
     // Match the delta classification used for emissive hits and MIS. A
     // stochastic half vector here broadens polished reflections during motion.
     if (roughness <= 0.045)
         return n;
-    float a = max(0.02, roughness * roughness);
+    float a = PtGgxAlpha(roughness);
     float a2 = a * a;
     float phi = 2.0 * kPi * u2;
-    float cosTheta = sqrt((1.0 - u1) / max(1e-5, 1.0 + (a2 - 1.0) * u1));
-    float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+    float invDenom = 1.0 / ((1.0 - u1) + a2 * u1);
+    float cosTheta = sqrt((1.0 - u1) * invDenom);
+    float sinTheta = sqrt(a2 * u1 * invDenom);
     vec3 local = vec3(sinTheta * cos(phi), sinTheta * sin(phi), cosTheta);
     vec3 t, b;
     BuildOrthonormalBasis(n, t, b);
@@ -779,10 +801,13 @@ vec3 SampleGgxHalf(vec3 n, float roughness, float u1, float u2)
 
 float DistributionGgx(float nDotH, float roughness)
 {
-    float a = max(0.02, roughness * roughness);
+    float a = PtGgxAlpha(roughness);
     float a2 = a * a;
-    float d = nDotH * nDotH * (a2 - 1.0) + 1.0;
-    return a2 / max(1e-5, kPi * d * d);
+    // Keep the alpha term near normal incidence. Clamping the squared
+    // denominator flattens the highlight and breaks PDF normalization.
+    float cos2 = min(nDotH * nDotH, 1.0);
+    float d = (1.0 - cos2) + a2 * cos2;
+    return a2 / (kPi * d * d);
 }
 
 float PtBaseDistribution(GE_SurfacePbr s, vec3 H, float nDotH)
@@ -1006,6 +1031,11 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     if (uDims.z > 0u)
     {
         rayQueryEXT srq;
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                              0xFFu, origin, 0.002, dir, maxDist);
+        rayQueryProceedEXT(srq);
+#else
         rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
                               0xFFu, origin, 0.002, dir, maxDist);
         while (rayQueryProceedEXT(srq))
@@ -1016,6 +1046,7 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
                     rayQueryConfirmIntersectionEXT(srq);
             }
         }
+#endif
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
     }
@@ -1534,6 +1565,7 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     uint materialIndex = ge_ptInstances[instIdx].materialIndex;
     uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
     uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
+    matFlags &= kPtMaterialMask;
 
     bool gltfPhysical = (matFlags & kMatFlagGltfPhysical) != 0u;
     bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
@@ -2165,6 +2197,7 @@ bool SampleNextBounceCoordWithDiffPdf(
     GE_HitSurface hs,
     uint bounce,
     ivec2 bnCoord,
+    uint sampleIndex,
     inout uint seed,
     inout vec3 ro,
     inout vec3 rd,
@@ -2179,7 +2212,9 @@ bool SampleNextBounceCoordWithDiffPdf(
     out float outPureDiffPdf)
 {
     outPureDiffPdf = 0.0;
-    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 4u) : Rand01(seed);
+    // Each camera sample reserves six dimensions, starting with pixel jitter.
+    uint dimension = sampleIndex * 6u;
+    float uTrans = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 4u) : Rand01(seed);
     // At one sample per pixel, distribute rare glass exit events across neighbors.
     // Rotate the pixel grid and advance by sqrt(2)-1 to decorrelate from the
     // entry sample. Keep the RNG draws so later bounces use the same stream.
@@ -2189,9 +2224,10 @@ bool SampleNextBounceCoordWithDiffPdf(
     if (hs.TransWeight > 0.01 && uTrans < hs.TransWeight)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
-        float u1g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
-        float u2g = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 3u) : Rand01(seed);
-        vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, u1g, u2g);
+        vec2 microfacet = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)
+                                         : vec2(Rand01(seed), Rand01(seed));
+        vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N
+                                            : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, microfacet.x, microfacet.y);
         if (dot(hs.V, H) < 0.0)
             H = -H;
         float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
@@ -2232,8 +2268,8 @@ bool SampleNextBounceCoordWithDiffPdf(
 
     float nDotV = max(1e-4, dot(hs.Surf.N, hs.V));
     float cnDotV = max(1e-4, dot(hs.Surf.CoatN, hs.V));
-    float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, 2u) : Rand01(seed);
-    vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, 3u) : vec2(Rand01(seed), Rand01(seed));
+    float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 2u) : Rand01(seed);
+    vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u) : vec2(Rand01(seed), Rand01(seed));
     float u1 = bnDir.x;
     float u2 = bnDir.y;
 
@@ -2375,20 +2411,9 @@ bool SampleNextBounceCoord(GE_HitSurface hs, uint bounce, ivec2 bnCoord, inout u
                            inout vec3 sampleDiff, inout vec3 sampleSpec, inout uint nextQueueKind)
 {
     float unusedPureDiffPdf = 0.0;
-    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, seed, ro, rd, throughput, prevBsdfPdf,
+    return SampleNextBounceCoordWithDiffPdf(hs, bounce, bnCoord, 0u, seed, ro, rd, throughput, prevBsdfPdf,
                                             prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                             sampleDiff, sampleSpec, nextQueueKind, unusedPureDiffPdf);
-}
-
-bool SampleNextBounceWithDiffPdf(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
-                                 inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
-                                 inout float prevLobeRoughness, inout bool sampleTookPrimarySpec,
-                                 inout vec3 sampleDiff, inout vec3 sampleSpec, out float outPureDiffPdf)
-{
-    uint unusedQueue = 0u;
-    return SampleNextBounceCoordWithDiffPdf(hs, bounce, ivec2(gl_GlobalInvocationID.xy), seed, ro, rd,
-                                            throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
-                                            sampleTookPrimarySpec, sampleDiff, sampleSpec, unusedQueue, outPureDiffPdf);
 }
 
 bool SampleNextBounce(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3 ro, inout vec3 rd,
@@ -2469,6 +2494,10 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
     rayQueryEXT rq;
     if (uDims.z > 0u)
     {
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, ro, tMin, rd, tMax);
+        rayQueryProceedEXT(rq);
+#else
         rayQueryInitializeEXT(rq, uTlas, 0u, 0xFFu, ro, tMin, rd, tMax);
         while (rayQueryProceedEXT(rq))
         {
@@ -2478,6 +2507,7 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
                     rayQueryConfirmIntersectionEXT(rq);
             }
         }
+#endif
         if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
         {
             bestT = rayQueryGetIntersectionTEXT(rq, true);
@@ -2704,8 +2734,7 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
         hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0 || PtSubmerged())
         return false;
 
-    uint lane = (pixel % uDims.x & 1u) | ((pixel / uDims.x & 1u) << 1u);
-    return lane != ((uTraceCfg.z >> 2u) & 3u);
+    return PtRefreshPhase(pixel) != ((uTraceCfg.z >> 2u) & 3u);
 }
 
 // A fixed 10 cm footprint keeps the same address across camera distances.
@@ -2747,42 +2776,69 @@ bool PtUseLightReservoirs()
 #endif
 }
 
+// The history stores lighting divided by the surface tint. Allow small texture
+// differences on rough dielectrics and apply the current primary tint at resolve.
 // Keep primary visibility current. Only defer secondary work on mature matte
 // surfaces. Rotate 8x4 workgroups across eight phases for coherent tracing.
 // The nearest tap must pass both lobes' stricter-than-resolve checks so the
 // normal bilinear history gather always has a contributor on deferred pixels.
-bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
 {
     if (uFlags.w != 1u || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)) ||
-        (((uint(p.x) >> 3u) & 3u) | (uint(p.y) & 4u)) == ((uTraceCfg.z * 5u) & 7u))
+        (PcgHash((uint(p.x) >> 3u) + (uint(p.y) >> 2u) * ((uDims.x + 7u) >> 3u)) & 7u) == ((uTraceCfg.z * 5u) & 7u))
         return false;
-    if (roughness < 0.8 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
-        hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
-        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0)
-        return false;
-
     vec2 uv = (vec2(p) + 0.5) / vec2(uDims.xy);
     vec2 prevUv;
-    if (!ComputePrevUv(uv, hit.PrevHitPos, prevUv))
+    if (!ComputePrevUv(uv, previousHit, prevUv))
         return false;
     vec2 prevPixel = prevUv * vec2(uDims.xy);
     if (any(greaterThanEqual(prevPixel, vec2(uDims.xy))) ||
-        distance(prevPixel, vec2(p) + 0.5) > 24.0)
+        distance(prevPixel, vec2(p) + 0.5) > 48.0)
         return false;
     uint q = uint(prevPixel.y) * uDims.x + uint(prevPixel.x);
     vec4 surface = ge_ptPrevGuide[q * 3u];
-    float depth = length(hit.PrevHitPos - uPrevCameraPos.xyz);
-    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.995 ||
-        abs(surface.w - depth) > 0.01 * depth ||
-        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.03 ||
-        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.03)
+    float depth = length(previousHit - uPrevCameraPos.xyz);
+    // Stay inside both resolve lobes' acceptance bounds. The nearest tap
+    // must contribute to both histories when we defer direct shading.
+    if (surface.w <= 0.0 || dot(surface.xyz, normal) < 0.93 ||
+        abs(surface.w - depth) > 0.018 * depth ||
+        distance(ge_ptPrevGuide[q * 3u + 1u].rgb, diffuse) > 0.25 ||
+        distance(ge_ptPrevGuide[q * 3u + 2u], vec4(specular, roughness)) > 0.14)
         return false;
     vec4 d = ge_ptPrevMoments[q * 2u];
     vec4 s = ge_ptPrevMoments[q * 2u + 1u];
     // Force a refresh within eight frames, even if motion tracks the rotating pattern.
-    return min(d.z, s.z) >= 4.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
+    return min(d.z, s.z) >= 2.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
            ge_ptPrevReservoirs[q].Meta.z < 7.0;
+}
+
+bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)
+{
+    if (roughness < 0.58 || hit.Surf.Metalness > 0.05 || hit.Surf.ClearCoat > 0.0 ||
+        hit.TransWeight > 0.0 || hit.EmissivePeak > 0.0 || hit.HasSss || PtSubmerged() ||
+        hit.Surf.SheenWeight > 0.0 || hit.Surf.FuzzWeight > 0.0)
+        return false;
+
+    return PtReuseMatteHistory(p, hit.PrevHitPos, normal, diffuse, specular, roughness);
+}
+
+// The motion clamp reads only traced neighbors. Reuse the GI surface tile
+// while other lanes may still be sampling it. Its negative depth for inactive
+// lanes agrees with the validity flag on the lighting samples.
+void PtPublishMotionTile(uint lid, bool useRestirGi, bool traceThisPixel, vec3 hit, float depth,
+                         vec3 normal, float roughness, vec3 diffuse, vec3 specular)
+{
+    if (!useRestirGi)
+    {
+        s_WgPosD[lid] = vec4(hit, traceThisPixel ? depth : -1.0);
+        s_WgNormR[lid] = vec4(normal, roughness);
+    }
+    float valid = (traceThisPixel && depth > 0.0) ? 1.0 : -1.0;
+    s_WgDiffOut[lid] = vec4(diffuse, valid);
+    s_WgSpecOut[lid] = vec4(specular, valid);
+    memoryBarrierShared();
+    barrier();
 }
 
 void PtBoxClampMotionHistory(

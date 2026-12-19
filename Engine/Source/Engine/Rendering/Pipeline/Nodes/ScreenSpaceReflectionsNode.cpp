@@ -135,6 +135,7 @@ bool ScreenSpaceReflectionsNode::Initialize(std::string nodeId, std::string node
         auto j = nlohmann::json::parse(nodeJson);
         if (j.is_object())
         {
+            m_PolishedOnly = j.value("polishedOnly", false);
             if (j.contains("input") && j["input"].is_string())
                 m_InputKey = j["input"].get<std::string>();
             if (j.contains("output") && j["output"].is_string())
@@ -204,6 +205,7 @@ PipelineHandle ScreenSpaceReflectionsNode::BeginProgram(RenderGraph::RGContext& 
             writer.Add("sampleQuality", settings.SSSRSampleQuality);
             writer.Add("multiBounce", settings.SSSRMultiBounce);
             writer.Add("hasPlanarMask", hasPlanarMask ? 1u : 0u);
+            writer.Add("polishedOnly", m_PolishedOnly ? 1u : 0u);
             // Rect is four consecutive floats in the shader's member order.
             static_assert(sizeof(Mathematics::Rect) == 4 * sizeof(float));
             writer.Add("viewportRect", viewportRect);

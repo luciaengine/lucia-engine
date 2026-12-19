@@ -135,6 +135,8 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     std::string m_Id;
     std::string m_InputKey = "SceneColor";
     std::string m_OutputKey = "HDRSSSR";
+    // Let rough surfaces keep the forward pass's environment lighting.
+    bool m_PolishedOnly = false;
     bool m_LoadAttempted = false;
     bool m_ShadersLoaded = false;
     // One-time diagnostic: SSSR active but the world pass published no

@@ -39,10 +39,9 @@ void main()
     // Use the actual forward response, including authored F0, thin film,
     // multiscatter, AO, horizon, and attenuation through coat/fuzz layers.
     vec3 specBrdf = texelFetch(uSpecularWeight, pixel, 0).rgb;
-    // Upper edge is kSssrMaxRoughness: the same threshold classify rejects at and
-    // the prefilter's tile list is built from, so the set of pixels the denoiser
-    // works on is exactly the set that can still contribute here.
-    float roughnessVisibility = 1.0 - smoothstep(0.65, kSssrMaxRoughness, roughness);
+    // Fade back to the forward environment before classification stops tracing.
+    float fadeStart = sssr.polishedOnly != 0u ? 0.35 : 0.65;
+    float roughnessVisibility = 1.0 - smoothstep(fadeStart, GE_SssrRoughnessLimit(), roughness);
     // This is the same texel the intersect miss path writes. No independent
     // environment reconstruction can disagree with the forward material.
     vec3 env = texelFetch(uSpecularRadiance, pixel, 0).rgb;
