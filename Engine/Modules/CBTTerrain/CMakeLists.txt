@@ -62,9 +62,14 @@ if(GLSLC_EXECUTABLE)
         list(APPEND _CBT_SHADER_TOOLS ${SPIRV_VAL_EXECUTABLE})
     endif()
 
+    # Reusing planar height bounds reduces work on the handheld wide-heap kernel.
+    set(_cbt_wide_defines)
+    if(GE_STEAMDECK_BUILD)
+        set(_cbt_wide_defines -DGE_CBT_REUSE_PLANAR_BOUNDS=1)
+    endif()
     set(_CBT_COMPILE_COMMANDS
         COMMAND ${GLSLC_EXECUTABLE} --target-env=vulkan1.3 --target-spv=spv1.6
-                -I ${CBT_SHADER_DIR} -I ${CBT_RENDERING_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_KERNELS_SPV}
+                ${_cbt_wide_defines} -I ${CBT_SHADER_DIR} -I ${CBT_RENDERING_SHADER_DIR} ${CBT_KERNELS_SRC} -o ${CBT_KERNELS_SPV}
                 -MD -MF ${CBT_KERNELS_SPV}.d)
     if(SPIRV_VAL_EXECUTABLE)
         list(APPEND _CBT_COMPILE_COMMANDS
