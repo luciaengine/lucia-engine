@@ -55,6 +55,11 @@ private:
     void ApplyFace(const std::filesystem::path& path);
     void AddFaces(UIElement& fields);
     void AddOutfit(UIElement& fields);
+    void AddGroomBrushes(UIElement& fields);
+    StrandGroom::Brush m_BrushMode = StrandGroom::Brush::Orbit;
+    bool m_Painting = false;
+    float m_GroomRadius = 24;
+    uint32_t m_Accent = 0xffb358ca;
     void AddGaze(UIElement& fields);
     void UpdateGaze();
     int m_EyeMode = 0;

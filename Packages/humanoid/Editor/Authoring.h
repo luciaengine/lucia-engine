@@ -789,7 +789,7 @@ public:
             // Bind to the rig first, then apply the same continuous shape field
             // as the skin, including loose locks outside the contact radius.
             const auto projectHair = [&](glm::vec3 p) { return project(.01f * Face->Apply(p)); };
-            Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
+            Scalp.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure, page == "Hair");
             Brows.Draw(Head, projectHair, Width, Height, m_Depth, m_Pixels, Clay, Exposure);
         }
         if (Reference && Photo.Valid)

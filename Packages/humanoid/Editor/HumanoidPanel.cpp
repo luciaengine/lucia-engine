@@ -826,6 +826,84 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
     });
 }
 
+void HumanoidPanel::AddGroomBrushes(UIElement& fields)
+{
+    using Brush = StrandGroom::Brush;
+    auto& brushes = Section(fields, "Strands", "humanoid-symbol-hair");
+    auto& bar = ToolRow(brushes, "inspector-subtab-row");
+    constexpr const char* names[] = {"Orbit", "Comb", "Trim", "Tint", "Restore"};
+    for (int i = 0; i < 5; ++i)
+    {
+        const auto mode = static_cast<Brush>(i);
+        auto* button = ToolButton(bar, "segmented-button", names[i], [this, mode] {
+            m_BrushMode = mode;
+            m_View.Hair = true;
+            m_View.Frame.clear();
+            m_View.Clay = false;
+            Refresh();
+        });
+        if (mode == m_BrushMode)
+            button->AddClass("segmented-button-selected");
+    }
+    auto radius = [this](float v) { m_GroomRadius = std::clamp(v, 3.f, 96.f); };
+    auto row = InspectorDrag::AddFloatSliderRow(&brushes, "Radius", m_GroomRadius, 3, 96, radius, radius, "Preview pixels");
+    AddPropertyIcon(*row.Label, "Hair");
+    if (m_BrushMode == Brush::Tint)
+    {
+        auto color = InspectorUI::AddColorSwatchRow(&brushes, "Accent", "Choose tint", m_Accent,
+                                                    std::format("#{:06X}", m_Accent & 0xffffff));
+        auto open = [this](UIEvent& e) {
+            e.Stop();
+            if (!m_OpenPicker)
+                return;
+            ColorPickerCallbacks picker;
+            picker.onApply = [weak = UIElement::MakeWeakRef(this)](uint32 value, float) {
+                if (auto* panel = weak.Get())
+                {
+                    panel->m_Accent = value | 0xff000000;
+                    panel->Refresh();
+                }
+            };
+            m_OpenPicker(m_Accent, 1, std::move(picker));
+        };
+        color.Swatch->RegisterEventHandler(kEventMouseDown, open);
+        color.Value->RegisterEventHandler(kEventMouseDown, open);
+    }
+    auto& actions = ToolRow(brushes);
+    ToolButton(actions, "humanoid-option", "Load style…", [this] {
+        auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Groom edits", "*.json");
+        if (path.empty())
+            return;
+        std::string bytes;
+        if (!ReadFileTextShared(path, bytes) || bytes.size() > 16000000)
+            return Status("Choose a readable groom style.");
+        auto data = Json::parse(bytes, nullptr, false);
+        if (!data.is_object() || data.value("strands", Json{}) != m_View.Scalp.Count() ||
+            !data.contains("edits") || !data["edits"].is_array() || data["edits"].size() > m_View.Scalp.Count())
+            return Status("Style must match the source strand count.");
+        m_History.Begin(m_Undo, "Load groom edits");
+        m_View.Scalp.SetEdits(data["edits"]);
+        m_Document.Model["groom"] = m_View.Scalp.Edits();
+        m_History.Commit();
+        Refresh();
+    });
+    ToolButton(actions, "humanoid-option", "Save style…", [this] {
+        const auto path = Platform::SaveFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Groom edits", "*.json");
+        if (path.empty())
+            return;
+        const Json data{{"strands", m_View.Scalp.Count()}, {"edits", m_View.Scalp.Edits()}};
+        Status(LowerCaseExtension(path) == ".json" && FileSystem::ReplaceFileContents(path, data.dump()) ?
+               "Saved groom edits." : "Choose a writable .json file.");
+    });
+    ToolButton(actions, "humanoid-option", "Clear edits", [this] {
+        m_History.Begin(m_Undo, "Clear groom edits");
+        m_Document.Model.erase("groom");
+        m_View.Scalp.SetEdits({});
+        m_History.Commit();
+        Refresh();
+    });
+}
+
 void HumanoidPanel::AddGaze(UIElement& fields)
 {
     auto& section = Section(fields, "Eye motion", "humanoid-symbol-eyes");
@@ -981,11 +1059,14 @@ void HumanoidPanel::Refresh()
     else if (m_View.Face && m_Page == "Hair" && !m_View.Scalp.Empty())
     {
         Status("Add to Assets saves the neutral head with fitted hair and physics controls.");
+        AddGroomBrushes(*fields);
         auto& fit = Section(*fields, "Groom", "humanoid-symbol-hair");
         InspectorUI::AddActionButton(&fit, "humanoid-template",
             m_View.AutoFit ? "Use source placement" : "Auto fit to head", [this] {
+                const auto edits = m_View.Scalp.Edits();
                 if (!m_View.FitScalp(!m_View.AutoFit))
                     return Status("The source roots are too far from the scalp.");
+                m_View.Scalp.SetEdits(edits);
                 Refresh();
             })->SetId("GroomFit");
         auto& physics = Section(*fields, "Hair physics", "humanoid-symbol-dynamics");
@@ -1633,11 +1714,15 @@ HumanoidPanel::~HumanoidPanel()
 void HumanoidPanel::ResetPreview(bool keepFace)
 {
     m_History.Attach(m_Document, m_Settings, [this] {
-        m_Play = m_Dragging = false;
+        m_Play = m_Dragging = m_Painting = false;
+        if (m_View.Face)
+            m_View.Scalp.SetEdits(m_Document.Model.value("groom", Json::array()));
         m_Hit.reset();
         Refresh();
     });
     m_JointDrag.reset();
+    m_Painting = false;
+    m_BrushMode = StrandGroom::Brush::Orbit;
     m_Output = false;
     m_Clips = {true,false,false,false};
     m_EyeMode = 0;
@@ -1879,6 +1964,14 @@ void HumanoidPanel::BindTools()
         m_Dragging = true;
         m_Panning = e.Button != 0;
         m_Hit.reset();
+        if (!m_Panning && m_View.Face && m_Page == "Hair" && m_View.Hair && !m_Output && !m_ViewSettings &&
+            m_BrushMode != StrandGroom::Brush::Orbit)
+        {
+            m_Painting = true;
+            m_History.Begin(m_Undo, "Brush groom");
+            m_View.Scalp.Paint(m_Start, m_GroomRadius, m_BrushMode, {}, m_Accent);
+            m_Dirty = true;
+        }
         if (m_Starter && m_Page == "Pose" && m_View.Skeleton && !m_Panning)
         {
             for (const auto& joint : m_View.Joints)
@@ -1936,7 +2029,13 @@ void HumanoidPanel::BindTools()
             }
             return;
         }
-        if (m_JointDrag)
+        if (m_Painting)
+        {
+            const auto v = 100.f * (p - m_Last) / m_View.Scale;
+            m_View.Scalp.Paint(p, m_GroomRadius, m_BrushMode,
+                glm::inverse(m_View.Rotation()) * glm::vec3(v.x, -v.y, 0), m_Accent);
+        }
+        else if (m_JointDrag)
         {
             auto& nodes = m_Document.Model["nodes"];
             auto& node = nodes.at(m_JointDrag->Node);
@@ -1979,6 +2078,12 @@ void HumanoidPanel::BindTools()
         e.Stop();
     });
     auto finish = [this](UIEvent&) {
+        if (m_Painting)
+        {
+            m_Painting = false;
+            m_Document.Model["groom"] = m_View.Scalp.Edits();
+            m_History.Commit();
+        }
         if (m_JointDrag)
         {
             m_JointDrag.reset();

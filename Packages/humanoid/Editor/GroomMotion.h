@@ -100,6 +100,35 @@ public:
                             p[j - 1] += .5f * correction;
                     }
             }
+            // Keep moving guide bundles apart without changing root placement
+            // or expanding locks that were already close in the authored groom.
+            for (size_t i = 0; i < m_Guides.size(); ++i)
+            {
+                auto& a = m_Guides[i];
+                if (!a.Used)
+                    continue;
+                for (size_t k = 0; k < i; ++k)
+                {
+                    auto& b = m_Guides[k];
+                    if (!b.Used)
+                        continue;
+                    for (int j = 1; j <= Segments; ++j)
+                    {
+                        const auto d = a.Position[j] - b.Position[j];
+                        const float squared = glm::dot(d, d);
+                        if (squared >= .36f)
+                            continue;
+                        const float gap = std::min(.6f, glm::distance(a.Rest[j], b.Rest[j]));
+                        const float distance = std::sqrt(squared);
+                        if (distance >= gap)
+                            continue;
+                        const auto axis = distance > .0001f ? d / distance : glm::normalize(a.Rest[j] - b.Rest[j]);
+                        const auto correction = axis * (.5f * (gap - distance));
+                        a.Position[j] += correction;
+                        b.Position[j] -= correction;
+                    }
+                }
+            }
         }
     }
 

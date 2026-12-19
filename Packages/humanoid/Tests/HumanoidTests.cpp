@@ -627,3 +627,31 @@ TEST(Humanoid, FitsSkeletonOnlyToUnboundBakedGeometry)
     EXPECT_TRUE(loaded.Model.at("nodes")[0].contains("skin"));
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, BrushedGroomExportsTintCombAndTrimWithFixedRoots)
+{
+    StrandGroom groom;
+    std::string bytes("\x03\x00", 2);
+    const float points[]{0,0,0, 0,-10,0, 0,-20,0};
+    bytes.append(reinterpret_cast<const char*>(points), sizeof(points));
+    ASSERT_TRUE(groom.Load(bytes, {{0,0,0}}, false));
+    groom.SetEdits(nlohmann::json::array({{0, 2.f, 0.f, 0.f, .5f, 0xffc04020u}}));
+    std::vector<glm::vec3> edited;
+    groom.Ribbons([&](bool, float, glm::vec3 point, glm::vec3, glm::vec3, uint32_t tint) {
+        EXPECT_EQ(tint, 0xffc04020u);
+        edited.push_back(point);
+    });
+    ASSERT_GE(edited.size(), 2u);
+    EXPECT_EQ(edited.front(), glm::vec3(0));
+    EXPECT_EQ(edited.back(), glm::vec3(2,-10,0));
+    SceneHead scene;
+    scene.Hair(groom, {}, false);
+    auto doc = scene.Finish();
+    ASSERT_TRUE(doc.Model.contains("images"));
+    std::string error;
+    CharacterDocument loaded;
+    EXPECT_TRUE(loaded.Open(doc.Encode(), error)) << error;
+}
+}

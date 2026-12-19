@@ -119,13 +119,25 @@ public:
     {
         Geometry geometry;
         glm::vec3 previous{};
-        groom.Ribbons([&](bool root, float width, glm::vec3 rest, glm::vec3 left, glm::vec3 right) {
+        Image::Image8 atlas;
+        atlas.Width = static_cast<uint32_t>(std::min<size_t>(3200, groom.Count()));
+        atlas.Height = 1;
+        atlas.Channels = 4;
+        groom.Ribbons([&](bool root, float width, glm::vec3 rest, glm::vec3 left, glm::vec3 right, uint32_t tint) {
+            if (root)
+            {
+                atlas.Valid |= tint != 0;
+                const auto color = tint ? tint : 0xff41281du;
+                for (int shift : {16,8,0,24})
+                    atlas.Pixels.push_back(static_cast<uint8_t>(color >> shift));
+            }
             const auto first = static_cast<uint32_t>(geometry.Positions.size());
             const auto tangent = root ? glm::vec3(0, -1, 0) : rest - previous;
             const auto across = glm::vec3(-tangent.y, tangent.x, 0);
             const auto edge = (glm::length(across) > .0001f ? glm::normalize(across) : glm::vec3(1, 0, 0)) * width;
             for (auto offset : {-edge, edge})
             {
+                geometry.UV.emplace_back((float(atlas.Pixels.size() / 4) - .5f) / atlas.Width, .5f);
                 const auto point = face.Apply(rest + offset);
                 geometry.Positions.push_back(.01f * point);
                 const auto outward = rest - face.Eyes + glm::vec3(0, 0, 7.f);
@@ -141,7 +153,8 @@ public:
                 geometry.Indices.insert(geometry.Indices.end(), {first - 2, first, first - 1, first, first + 1, first - 1});
             previous = rest;
         });
-        Part(brows ? "Brows" : "Hair", geometry, {.053f, .021f, .012f}, nullptr, brows ? nullptr : &groom);
+        Part(brows ? "Brows" : "Hair", geometry, atlas.Valid ? glm::vec3(1) : glm::vec3(.053f, .021f, .012f),
+             atlas.Valid ? &atlas : nullptr, brows ? nullptr : &groom);
     }
 
     CharacterDocument Finish() { return FinishGlb(); }

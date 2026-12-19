@@ -3,6 +3,7 @@
 #include "GroomMotion.h"
 #include "GroomContact.h"
 #include <optional>
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -36,7 +37,95 @@ class StrandGroom : public GroomMotion
     float m_Radius = 0.f;
     GroomContact m_Contact;
 
+    struct Edit
+    {
+        glm::vec3 Comb{};
+        float Length = 1.f;
+        uint32_t Tint = 0;
+    };
+    std::vector<Edit> m_Edits;
+    std::vector<uint32_t> m_Picks;
+    int m_PickWidth = 0;
+
+    Point Sample(const Strand& strand, const Edit& edit, float t) const
+    {
+        const auto last = strand.End - 1;
+        const float u = t * edit.Length * float(last - strand.Begin);
+        const size_t j = std::min(last, strand.Begin + size_t(u));
+        auto p = m_Points[j];
+        if (j < last)
+            p.Rest = glm::mix(p.Rest, m_Points[j + 1].Rest, u - std::floor(u));
+        p.Rest += edit.Comb * (t * t);
+        return p;
+    }
+
 public:
+    size_t Count() const { return m_Strands.size(); }
+
+    void SetEdits(const nlohmann::json& changes)
+    {
+        m_Edits.assign(Count(), {});
+        for (const auto& entry : changes)
+        {
+            if (!entry.is_array() || entry.size() != 6 || !entry[0].is_number_integer() ||
+                !std::ranges::all_of(entry, [](const auto& x) { return x.is_number(); }))
+                continue;
+            const size_t index = entry[0].get<size_t>();
+            if (index >= Count() || entry[4] < .05f || entry[4] > 1 || !entry[5].is_number_integer())
+                continue;
+            auto& e = m_Edits[index];
+            e.Comb = glm::clamp(glm::vec3(entry[1],entry[2],entry[3]), -12.f, 12.f);
+            e.Length = entry[4];
+            e.Tint = entry[5].get<uint32_t>();
+        }
+    }
+
+    nlohmann::json Edits() const
+    {
+        auto result = nlohmann::json::array();
+        for (size_t i = 0; i < m_Edits.size(); ++i)
+        {
+            const auto& edit = m_Edits[i];
+            if (edit.Length != 1.f || edit.Tint || edit.Comb != glm::vec3(0))
+                result.push_back({i, edit.Comb.x, edit.Comb.y, edit.Comb.z, edit.Length, edit.Tint});
+        }
+        return result;
+    }
+
+    enum class Brush { Orbit, Comb, Trim, Tint, Restore };
+
+    void Paint(glm::vec2 point, float radius, Brush brush, glm::vec3 delta, uint32_t tint)
+    {
+        if (m_Picks.empty() || !m_PickWidth || radius <= 0.f)
+            return;
+        m_Edits.resize(Count());
+        std::vector<float> coverage(Count(), 0.f);
+        const int height = int(m_Picks.size() / m_PickWidth);
+        for (int y = std::max(0, int(point.y - radius)); y <= std::min(height - 1, int(point.y + radius)); ++y)
+            for (int x = std::max(0, int(point.x - radius)); x <= std::min(m_PickWidth - 1, int(point.x + radius)); ++x)
+            {
+                const auto hit = m_Picks[y * m_PickWidth + x];
+                if (!hit || hit > Count())
+                    continue;
+                auto& w = coverage[hit - 1];
+                w = std::max(w, 1.f - glm::distance(point, glm::vec2(x,y)) / radius);
+            }
+        for (size_t i = 0; i < coverage.size(); ++i)
+        {
+            if (coverage[i] <= 0)
+                continue;
+            auto& edit = m_Edits[i];
+            if (brush == Brush::Comb)
+                edit.Comb = glm::clamp(edit.Comb + coverage[i] * delta, -12.f, 12.f);
+            if (brush == Brush::Trim)
+                edit.Length = std::max(.05f, edit.Length - .08f * coverage[i]);
+            if (brush == Brush::Tint)
+                edit.Tint = tint;
+            if (brush == Brush::Restore)
+                edit = {};
+        }
+    }
+
     bool Empty() const { return m_Strands.empty(); }
     glm::vec3 Root(size_t index, const std::vector<glm::vec3>& head) const
     {
@@ -233,41 +322,50 @@ public:
         const size_t count = std::min(budget, m_Strands.size());
         for (size_t i = 0; i < count; ++i)
         {
-            const auto& strand = m_Strands[i * m_Strands.size() / count];
+            const auto index = i * m_Strands.size() / count;
+            const auto& strand = m_Strands[index];
+            const Edit edit = index < m_Edits.size() ? m_Edits[index] : Edit{};
             const size_t samples = std::min<size_t>(strand.End - strand.Begin, 24);
             for (size_t j = 0; j < samples; ++j)
             {
                 const float t = float(j) / (samples - 1);
-                const size_t k = strand.Begin + j * (strand.End - strand.Begin - 1) / (samples - 1);
-                const auto& p = m_Points[k];
+                const auto p = Sample(strand, edit, t);
                 const float width = (m_Brows ? .018f : .092f) * (1.f - .92f * t * t * t);
                 const float freedom = m_Brows ? 0.f : t * t * strand.Flexibility * (1.f - p.Contact);
                 auto pose = [&](float side) {
                     const auto shift = glm::vec3(side * 7.f, 1.1f * std::abs(side), side) * freedom;
                     return j ? m_Contact.Resolve(p.Rest, p.Rest + shift, width + .08f) : p.Rest;
                 };
-                emit(j == 0, width, pose(0), pose(-1), pose(1));
+                emit(j == 0, width, pose(0), pose(-1), pose(1), edit.Tint);
             }
         }
     }
 
     template<class Project>
     void Draw(const std::vector<glm::vec3>& head, Project project, int width, int height,
-              std::vector<float>& depth, std::vector<uint8_t>& pixels, bool clay, float exposure) const
+              std::vector<float>& depth, std::vector<uint8_t>& pixels, bool clay, float exposure, bool picking = false)
     {
-        const auto base = clay ? glm::vec3(155) : m_Brows ? glm::vec3(48,26,21) : glm::vec3(60,34,25);
+        if (picking)
+        {
+            m_Picks.assign(width * height, 0);
+            m_PickWidth = width;
+        }
+        const auto natural = clay ? glm::vec3(155) : m_Brows ? glm::vec3(48,26,21) : glm::vec3(60,34,25);
         for (size_t i = 0; i < m_Strands.size(); ++i)
         {
             const auto& strand = m_Strands[i];
+            const Edit edit = i < m_Edits.size() ? m_Edits[i] : Edit{};
+            const auto base = clay || !edit.Tint ? natural :
+                glm::vec3((edit.Tint >> 16) & 255, (edit.Tint >> 8) & 255, edit.Tint & 255);
             const auto shift = Root(i, head) - m_Points[strand.Begin].Rest;
             auto a = project(m_Points[strand.Begin].Rest + shift);
             for (size_t j = strand.Begin + 1; j < strand.End; ++j)
             {
-                const auto& p = m_Points[j];
+                const float t = float(j - strand.Begin) / float(strand.End - strand.Begin - 1);
+                const auto p = Sample(strand, edit, t);
                 auto pos = p.Rest + glm::mix(shift, head[p.Vertex] - p.Anchor, p.Contact);
                 if (!m_Brows)
                 {
-                    const float t = float(j - strand.Begin) / float(strand.End - strand.Begin - 1);
                     const float freedom = glm::smoothstep(0.f, .75f, t) * strand.Flexibility;
                     const auto motion = HasMotion() ? Motion(i, t) * (freedom * (1.f - p.Contact)) : glm::vec3(0);
                     pos = m_Contact.Resolve(p.Rest, pos + motion);
@@ -295,6 +393,8 @@ public:
                                                          (1 - std::abs(q.y - y - dy)));
                             if (alpha < .025f)
                                 continue;
+                            if (picking && alpha >= .28f)
+                                m_Picks[index] = static_cast<uint32_t>(i + 1);
                             // Faint edge samples must leave room for deeper strands.
                             if (alpha >= .28f)
                                 depth[index] = std::max(depth[index], q.z);
