@@ -469,7 +469,36 @@ void HumanoidPanel::AddOutput(UIElement& fields)
         });
     }
     else
-        Caption(project, "Save DNA separately. Keep the texture and groom files with it.");
+    {
+        Caption(project, "Reopen the original DNA and groom before loading these edits.");
+        InspectorUI::AddActionButton(&project, "humanoid-template", "Save face project…", [this,root] {
+            auto path = Platform::SaveFile(root,"Face project","*.json");
+            if (path.empty())
+                return;
+            if (LowerCaseExtension(path) != ".json")
+                return Status("Choose a .json filename.");
+            const auto data = m_View.FaceProject(m_Document);
+            Status(!data.empty() && FileSystem::ReplaceFileContents(path,data) ?
+                "Saved face and groom edits without the source assets." : "Could not save face project.");
+        });
+        InspectorUI::AddActionButton(&project, "humanoid-template", "Load face project…", [this,root] {
+            const auto path = Platform::SelectFile(root,"Face project","*.json");
+            if (path.empty())
+                return;
+            std::string bytes;
+            if (!ReadFileTextShared(path,bytes))
+                return Status("Could not read the file.");
+            m_History.Begin(m_Undo,"Load face project");
+            const bool loaded = m_View.RestoreFaceProject(m_Document,bytes);
+            m_History.Commit();
+            if (!loaded)
+                return Status("Choose edits saved for this DNA and groom.");
+            m_EyeMode = 0;
+            m_Play = m_Turn = false;
+            Refresh();
+            Status("Restored face, hair and view settings.");
+        });
+    }
     auto& exports = Section(fields, "Export");
     auto save = [this, root](const std::string& suffix, const std::string& data) {
         if (data.empty())

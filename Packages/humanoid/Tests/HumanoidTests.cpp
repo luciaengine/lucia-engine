@@ -880,3 +880,32 @@ TEST(Humanoid, FootCameraShowsBothFeetAndVisibleExportOmitsHiddenMeshes)
     EXPECT_TRUE(preview.Load(output));
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, FaceProjectRestoresControlsWithoutSourceAssets)
+{
+    CharacterDocument doc;
+    doc.Binary = "Private DNA source";
+    CharacterPreview view;
+    view.Face.emplace();
+    view.ScalpSource = "Private hair source";
+    doc.Model["face"] = view.Face->Weights;
+    doc.Model["face"][0] = .55f;
+    view.Gaze = {.2f,.4f};
+    view.Scalp.Wind = -.4f;
+    const auto data = view.FaceProject(doc);
+    EXPECT_EQ(data.find("Private"), std::string::npos);
+    doc.Model["face"][0] = 0.f;
+    view.Gaze = {};
+    view.Scalp.Wind = 0;
+    doc.Binary += "x";
+    EXPECT_FALSE(view.RestoreFaceProject(doc, data));
+    EXPECT_EQ(doc.Model["face"][0], 0);
+    doc.Binary.pop_back();
+    ASSERT_TRUE(view.RestoreFaceProject(doc, data));
+    EXPECT_FLOAT_EQ(doc.Model["face"][0].get<float>(), .55f);
+    EXPECT_FLOAT_EQ(view.Gaze.y, .4f);
+    EXPECT_FLOAT_EQ(view.Scalp.Wind, -.4f);
+}
+}

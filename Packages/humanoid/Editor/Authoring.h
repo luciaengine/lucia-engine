@@ -16,6 +16,7 @@
 #include "Image/PixelImage.h"
 #include "Image/Decode.h"
 #include "Types/ParseNumber.h"
+#include "Types/Fnv1a.h"
 #include "Assets/ModelAsset.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -372,6 +373,74 @@ public:
         output.Hair(Brows, shape, true);
         output.Hair(Scalp, shape, false);
         return output.Finish();
+    }
+
+    // A face project contains edits only. Verify the open local sources before applying strand indices.
+    std::string FaceProject(const CharacterDocument& doc) const
+    {
+        if (!Face)
+            return {};
+        return Json{{"type","lucia-face-1"}, {"dna",Hashing::Fnv1a64(doc.Binary.data(),doc.Binary.size())},
+                    {"hair",Hashing::Fnv1a64(ScalpSource.data(),ScalpSource.size())}, {"fit",AutoFit},
+                    {"shape",doc.Model.at("face")}, {"edits",Scalp.Edits()}, {"strands",Scalp.Count()},
+                    {"exposure",Exposure}, {"gaze",{Gaze.x,Gaze.y}}, {"illustrated",Illustrated},
+                    {"camera",{Yaw,Pitch,Zoom}}, {"wind",Scalp.Wind}, {"stiffness",Scalp.Stiffness},
+                    {"damping",Scalp.Damping}}.dump();
+    }
+
+    bool RestoreFaceProject(CharacterDocument& doc, std::string_view bytes)
+    {
+        if (!Face || bytes.size() > 16000000)
+            return false;
+        const auto data = Json::parse(bytes,nullptr,false);
+        try
+        {
+            if (!data.is_object() || data.at("type") != "lucia-face-1" ||
+                data.at("dna") != Hashing::Fnv1a64(doc.Binary.data(),doc.Binary.size()) ||
+                data.at("hair") != Hashing::Fnv1a64(ScalpSource.data(),ScalpSource.size()) ||
+                data.at("strands") != Scalp.Count())
+                return false;
+            const auto& edits = data.at("edits");
+            const auto& shape = data.at("shape");
+            if (!shape.is_array() || shape.size() != FaceShape::Labels.size() ||
+                !std::ranges::all_of(shape, [](const Json& n) { return n.is_number() && n >= -1 && n <= 1; }) ||
+                !edits.is_array() || edits.size() > Scalp.Count())
+                return false;
+            for (const auto& entry : edits)
+                if (!entry.is_array() || entry.size() != 6 || !entry[0].is_number_unsigned() ||
+                    entry[0] >= Scalp.Count() || !entry[5].is_number_unsigned() || entry[5] > 0xffffffffu ||
+                    !std::ranges::all_of(entry, [](const Json& n) { return n.is_number(); }) ||
+                    entry[4] < .05f || entry[4] > 1)
+                    return false;
+            const auto& camera = data.at("camera");
+            const auto& gaze = data.at("gaze");
+            const auto aim = glm::vec2(gaze.at(0).get<float>(),gaze.at(1).get<float>());
+            const auto yaw = camera.at(0).get<float>(), pitch = camera.at(1).get<float>();
+            const auto zoom = camera.at(2).get<float>(), exposure = data.at("exposure").get<float>();
+            const auto wind = data.at("wind").get<float>(), stiffness = data.at("stiffness").get<float>();
+            const auto damping = data.at("damping").get<float>();
+            const bool fit = data.at("fit").get<bool>(), ink = data.at("illustrated").get<bool>();
+            if (fit != AutoFit && (!m_Model || !FitScalp(fit)))
+                return false;
+            Scalp.SetEdits(edits);
+            doc.Model["groom"] = Scalp.Edits();
+            doc.Model["face"] = shape;
+            Gaze = glm::clamp(aim,-1.f,1.f);
+            Yaw = std::clamp(yaw,-180.f,180.f);
+            Pitch = std::clamp(pitch,-90.f,90.f);
+            Zoom = std::clamp(zoom,.25f,12.f);
+            Exposure = std::clamp(exposure,.2f,2.f);
+            Illustrated = ink;
+            Scalp.Wind = std::clamp(wind,-1.f,1.f);
+            Scalp.Stiffness = std::clamp(stiffness,0.f,1.f);
+            Scalp.Damping = std::clamp(damping,0.f,1.f);
+            Scalp.ResetMotion();
+            return true;
+        }
+        catch (const Json::exception&)
+        {
+            return false;
+        }
     }
 
     bool FitScalp(bool fit)
@@ -818,6 +887,12 @@ public:
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
+                if (Starter && !output && page == "Feet" && name.ends_with("foot"))
+                {
+                    const float taper = glm::smoothstep(.06f,.19f,p.z);
+                    p.z -= .04f * taper;
+                    p.y *= 1.f - .56f * taper;
+                }
                 if (Face && i == 0)
                     Head[v] = p;
                 if (Face)
