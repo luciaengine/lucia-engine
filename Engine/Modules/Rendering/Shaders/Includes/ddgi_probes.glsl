@@ -264,7 +264,7 @@ vec3 GE_DDGISampleC0(vec3 posWS, vec3 N)
         if (state.w <= 0.0)
             continue;  // classified inactive (buried) at full classify strength
 
-        vec3 probePosWS = GE_DDGIProbePosition(grid, probeIdx) + state.xyz;
+        vec3 probePosWS = GE_DDGIProbePositionAtCoord(grid, coord) + state.xyz;
         vec3 toPoint = biasedPos - probePosWS;
         float distToPoint = length(toPoint);
         vec3 towardPoint = distToPoint > 1.0e-5 ? (toPoint / distToPoint) : N;
@@ -332,7 +332,7 @@ vec3 GE_DDGISampleC1(vec3 posWS, vec3 N)
         if (state.w <= 0.0)
             continue;
 
-        vec3 probePosWS = GE_DDGIProbePosition(grid, probeIdx) + state.xyz;
+        vec3 probePosWS = GE_DDGIProbePositionAtCoord(grid, coord) + state.xyz;
         vec3 toPoint = biasedPos - probePosWS;
         float distToPoint = length(toPoint);
         vec3 towardPoint = distToPoint > 1.0e-5 ? (toPoint / distToPoint) : N;
@@ -433,7 +433,7 @@ void GE_DDGIGatherReflectionC0(vec3 posWS, vec3 reflectDir, bool wantRough, bool
         if (state.w <= 0.0)
             continue;
 
-        vec3 probePosWS = GE_DDGIProbePosition(grid, probeIdx) + state.xyz;
+        vec3 probePosWS = GE_DDGIProbePositionAtCoord(grid, coord) + state.xyz;
         vec3 toPoint = biasedPos - probePosWS;
         float distToPoint = length(toPoint);
         vec3 towardPoint = distToPoint > 1.0e-5 ? (toPoint / distToPoint) : reflectDir;
@@ -520,7 +520,7 @@ void GE_DDGIGatherReflectionC1(vec3 posWS, vec3 reflectDir, bool wantRough, bool
         if (state.w <= 0.0)
             continue;
 
-        vec3 probePosWS = GE_DDGIProbePosition(grid, probeIdx) + state.xyz;
+        vec3 probePosWS = GE_DDGIProbePositionAtCoord(grid, coord) + state.xyz;
         vec3 toPoint = biasedPos - probePosWS;
         float distToPoint = length(toPoint);
         vec3 towardPoint = distToPoint > 1.0e-5 ? (toPoint / distToPoint) : reflectDir;
