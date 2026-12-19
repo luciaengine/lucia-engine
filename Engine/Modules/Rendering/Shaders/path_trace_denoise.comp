@@ -108,7 +108,7 @@ shared vec4 tileColor[2u * kTileSize];
 // The wider diffuse kernel also needs the full 12x12 tile on its last pass.
 uint DenoiseBorder()
 {
-    if (uDims.w != 0u)
+    if (DenoiseFlags().y != 0u && uDims.w != 0u)
         return 2u;
     return DenoiseFlags().x == 0u && DenoiseFlags().w != 0u ? 1u : 2u;
 }
@@ -573,7 +573,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     bool mature = DenoiseFlags().x != 0u && histLen >= 80.0 && mom.w == 0.0 &&
                   ge_dnGuide[pxIdx * 3u + 2u].w >= 0.8;
     // Remove low-frequency blotches without widening the glossy lobe.
-    bool wideDiffuse = uDims.w != 0u && !isSpecular;
+    bool wideDiffuse = DenoiseFlags().y != 0u && uDims.w != 0u && !isSpecular;
     int radius = wideDiffuse ? 2 : (moving || mature) ? 1 : 2;
     for (int dy = -radius; dy <= radius; ++dy)
     {
@@ -650,7 +650,7 @@ void main()
 {
     ivec2 traceDims = ivec2(uDims.xy);
     ivec2 fullDims = ivec2(max(uvec2(1u), uOutDims.xy));
-    bool adaptiveUpscale = (DenoiseFlags().y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
+    bool adaptiveUpscale = kMotionPass == 0u && (DenoiseFlags().y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
 
     if (adaptiveUpscale)
     {
@@ -734,11 +734,12 @@ void main()
     if (kUseFilterStrips != 0u && DenoiseFlags().z != 0u)
         group = FilterGroup();
     ivec2 p = ivec2(group * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy);
-    // Group pixels by their phase modulo the stride. Incomplete blocks keep
-    // ordinary addressing, so dispatch sizes need no extra padding.
+    // Motion dispatches are padded to whole phase blocks. Edge lanes
+    // participate in the shared loads before the bounds check below.
     uvec2 stride = uvec2(DenoiseStride());
     uvec2 block = group / stride * stride;
-    bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
+    bool tiled = kMotionPass != 0u ||
+                 (uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy)));
     // In two-pass mode the coarse pass only handles unsettled
     // pixels. Leave all scales enabled for the higher quality settings.
     bool adaptiveFinal = DenoiseFlags().y != 0u && DenoiseFlags().z == 1u;
