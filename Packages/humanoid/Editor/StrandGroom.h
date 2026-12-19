@@ -25,7 +25,7 @@ class StrandGroom : public GroomMotion
     struct Strand
     {
         size_t Begin, End;
-        float Shade;
+        float Shade, Flexibility;
         size_t Guide;
     };
     std::vector<Point> m_Points;
@@ -208,10 +208,10 @@ public:
                     return glm::mix(next.m_Points[start + k].Rest, next.m_Points[start + k + 1].Rest, s - k);
                 };
                 const auto tip = next.m_Points.back().Rest;
-                const auto guide = brows ? 0 : next.Bind(tip - next.m_Eyes,
-                    glm::distance(tip, next.m_Points[start].Rest), sample);
+                const float length = glm::distance(tip, next.m_Points[start].Rest);
+                const auto guide = brows ? 0 : next.Bind(tip - next.m_Eyes, length, sample);
                 next.m_Strands.push_back({start, next.m_Points.size(),
-                    .55f + float((i * 2654435761u) % 997) * .00078f, guide});
+                    .55f + float((i * 2654435761u) % 997) * .00078f, glm::smoothstep(3.f, 24.f, length), guide});
             }
         }
         if (next.Empty())
@@ -237,7 +237,8 @@ public:
                 if (!m_Brows && HasMotion())
                 {
                     const float t = float(j - strand.Begin) / float(strand.End - strand.Begin - 1);
-                    auto motion = Motion(i, t) * (1.f - p.Contact);
+                    const float free = glm::smoothstep(0.f, .75f, t) * strand.Flexibility;
+                    auto motion = Motion(i, t) * (free * (1.f - p.Contact));
                     // Keep the hanging lengths on their own side of the head.
                     const auto local = pos - m_Eyes;
                     const float side = local.x < 0.f ? -1.f : 1.f;
