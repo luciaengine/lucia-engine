@@ -52181,8 +52181,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
             std::shared_ptr<RGReadbackTicket> ticket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
-            constexpr uint32_t kStateWords = 13u * 4u;
-            constexpr uint32_t kRowWords = 256u * kStateWords;
+            // The four-vector bounce records follow the sample and previous-hit regions.
+            constexpr uint32_t kBounceOffsetWords = 256u * 256u * 5u * 4u;
+            constexpr uint32_t kBounceWords = 4u * 4u;
+            constexpr uint32_t kRowWords = 256u * kBounceWords;
             constexpr uint32_t kGuideRows = 64u;
             if (ptService.CanDeclarePass())
             {
@@ -52243,8 +52245,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
                     const auto state = frame.FindBuffer(name);
                     if (state.IsValid())
-                        receiverTicket = RequestBufferReadbackRG(device.get(), frame, state, 137u * kRowWords * 4u,
-                                                                  kGuideRows * kRowWords * 4u, "PTSC.Receivers");
+                        receiverTicket = RequestBufferReadbackRG(
+                            device.get(), frame, state, (kBounceOffsetWords + 137u * kRowWords) * sizeof(uint32_t),
+                            kGuideRows * kRowWords * sizeof(uint32_t), "PTSC.Receivers");
                 }
                 frame.MarkOutput(outHdr);
                 ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTSC.Readback");
@@ -52271,7 +52274,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         {
                             for (uint32_t x = 108; x < 148; ++x)
                             {
-                                const uint32_t guide = state[y * kRowWords + x * kStateWords + 31u];
+                                const uint32_t guide = state[y * kRowWords + x * kBounceWords + 11u];
                                 if (std::bit_cast<float>(guide) >= -2.0f)
                                     continue;
                                 const uint32_t normal = guide & 1023u;
