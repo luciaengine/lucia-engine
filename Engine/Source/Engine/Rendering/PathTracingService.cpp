@@ -1070,8 +1070,9 @@ void PathTracingService::LoadShaders()
     // reflection reconstruction and the first pass can drop variance reads.
     if (m_DenoisePipeline.IsValid())
     {
-        Logger::Log::Info("PathTracing: wavelet denoiser on {} ({}) uses {}",
-                          m_Device->GetHardwareDescription(), Rendering::GpuVendorName(vendor),
+        const auto hardware = m_Device->GetHardwareDescription();
+        Logger::Log::Info("PathTracing: wavelet denoiser on {} uses {}",
+                          hardware.empty() ? Rendering::GpuVendorName(vendor) : hardware.c_str(),
                           denoiseStrips ? "16-column strips" : "native workgroup order");
         for (uint32_t passIndex = 0; passIndex < m_MotionDenoisePipelines.size(); ++passIndex)
         {
