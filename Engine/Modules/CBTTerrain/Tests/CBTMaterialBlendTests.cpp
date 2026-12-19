@@ -27,8 +27,9 @@ namespace
 {
 using GameEngine::GlslShim::uint;
 using GameEngine::GlslShim::vec4;
-// The block calls max() on two floats, which ADL cannot resolve into the shim's namespace.
+// The block calls min() and max() on two floats, which ADL cannot resolve into the shim's namespace.
 using GameEngine::GlslShim::max;
+using GameEngine::GlslShim::min;
 
 // One instantiation of the shipped block per blend width. The block is a set of free functions, so
 // each namespace gets its own copy compiled against its own CBT_MAX_BLEND_MATERIALS.
@@ -296,4 +297,21 @@ TEST(CBTMaterialBlend, WeightFloorCutsBeforeTheFoldCanRestore)
     EXPECT_EQ(out[0], 0.0f) << "a sub-floor channel must not be revived by folding";
     EXPECT_EQ(out[1], 0.0f);
     EXPECT_NEAR(out[2], 0.998f, kSumTolerance);
+}
+
+// In the three-layer path a tied minimum vanishes from every channel. Only
+// a four-way tie falls back to the first three channels in source order.
+TEST(CBTMaterialBlend, ThreeLayerSelectionHandlesTiedMinimaAndEmptyChannels)
+{
+    auto roles = DistinctRoles();
+    const auto select = [&](vec4 weights) { return K3::CBT_ResolveBlendWeights(weights, roles.data()); };
+    const vec4 tied = select(vec4(0.25f, 0.25f, 0.25f, 0.25f));
+    const vec4 empty = select(vec4(0.0f));
+    const vec4 pair = select(vec4(0.125f, 0.375f, 0.125f, 0.375f));
+    for (int i = 0; i < 4; ++i)
+    {
+        EXPECT_EQ(tied[i], i == 3 ? 0.0f : 1.0f / 3.0f);
+        EXPECT_EQ(empty[i], 0.0f);
+        EXPECT_EQ(pair[i], i % 2 == 0 ? 0.0f : 0.5f);
+    }
 }

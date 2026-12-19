@@ -16,6 +16,18 @@ uvec4 GE_ImpostorStripBytes(uint textureIndex, ivec2 pixel)
     return uvec4(round(packed * 255.0));
 }
 
+// Each texel contains four bands. Outside the requested interval use the
+// empty encoding (left 15, right 0), neutral for both reductions.
+uvec2 GE_ImpostorBandRange(uvec4 packed, int first, int last)
+{
+    const ivec4 bands = ivec4(0, 1, 2, 3);
+    const uvec4 selected = mix(packed, uvec4(15u), notEqual(clamp(bands, first, last), bands));
+    const uvec4 left = selected & 15u;
+    const uvec4 right = selected >> 4u;
+    return uvec2(min(min(left.x, left.y), min(left.z, left.w)),
+                 max(max(right.x, right.y), max(right.z, right.w)));
+}
+
 // Bounds of one output strip, from all views with nonzero blend weight. Coverage
 // is read on the card plane, before depth reprojection of the material.
 vec2 GE_ImpostorStripBounds(int strip, vec3 right, vec3 up, vec2 viewCode, vec4 atlas,
@@ -51,14 +63,10 @@ vec2 GE_ImpostorStripBounds(int strip, vec3 right, vec3 up, vec2 viewCode, vec4 
         const int last = min(int(sourceRows.y * float(kGE_ImpostorStripCount)), kGE_ImpostorStripCount - 1);
         const uvec4 low = GE_ImpostorStripBytes(textureIndex, ivec2(0, frameIndex));
         const uvec4 high = GE_ImpostorStripBytes(textureIndex, ivec2(1, frameIndex));
-        uint left = 15u;
-        uint rightEdge = 0u;
-        for (int band = first; band <= last; ++band)
-        {
-            const uint bounds = band < 4 ? low[band] : high[band - 4];
-            left = min(left, bounds & 15u);
-            rightEdge = max(rightEdge, bounds >> 4u);
-        }
+        const uvec2 lower = GE_ImpostorBandRange(low, first, last);
+        const uvec2 upper = GE_ImpostorBandRange(high, first - 4, last - 4);
+        const uint left = min(lower.x, upper.x);
+        const uint rightEdge = max(lower.y, upper.y);
         if (left > rightEdge)
             continue;
 

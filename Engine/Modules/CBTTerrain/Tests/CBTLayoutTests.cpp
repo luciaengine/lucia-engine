@@ -562,6 +562,9 @@ TEST(CBTLayout, BothTerrainSurfacesIncludeTheSharedBlendResolve)
 {
 #if defined(CBT_SHADER_SOURCE_DIR) && defined(TERRAIN_GRASS_SHADER_SOURCE_DIR) && \
     defined(RENDERING_SHADER_INCLUDES_DIR)
+    const auto selection = StripLineComments(
+        SlurpFile(std::string(RENDERING_SHADER_INCLUDES_DIR) + "/terrain_blend_resolve.glsl"));
+    EXPECT_NE(selection.find("#if CBT_MAX_BLEND_MATERIALS == 3"), std::string::npos);
     const std::vector<MirrorSource> surfaces = TerrainMaterialSurfaces();
     ASSERT_EQ(surfaces.size(), 2u) << "the set of material-reading surfaces changed";
 

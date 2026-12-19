@@ -260,6 +260,15 @@ TEST(ImpostorSurfaceCompose, PackedCardRejoinsCrownSamplingAfterDemoteOnlyOnSupp
 }
 
 // Implicit depth samples require the whole quad. Only explicit mip reads may follow the cutout.
+TEST(ImpostorSurfaceCompose, StripCullingReducesBothRowsWithoutDynamicBandIndexing)
+{
+    std::string source;
+    ASSERT_TRUE(GameEngine::Rendering::Tests::ReadTextFromShaders("Includes/impostor_silhouette.glsl", source));
+    EXPECT_EQ(source.find("low[band]"), std::string::npos);
+    EXPECT_NE(source.find("GE_ImpostorBandRange(low, first, last)"), std::string::npos);
+    EXPECT_NE(source.find("GE_ImpostorBandRange(high, first - 4, last - 4)"), std::string::npos);
+}
+
 TEST(ImpostorSurfaceCompose, DepthCardsReadBaseDepthBeforeTheAlphaCutout)
 {
     std::string source;
