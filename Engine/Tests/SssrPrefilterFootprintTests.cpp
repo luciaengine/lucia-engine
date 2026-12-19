@@ -24,7 +24,8 @@
 //     upstream FidelityFX uses — would pin the filter at its bias floor exactly
 //     where it is needed. The spatial term is what makes it act.
 
-#include <gtest/gtest.h>
+#include "SssrShaderSource.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <bit>
@@ -34,10 +35,11 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-#include "SssrShaderSource.h"
+#include <gtest/gtest.h>
 
 using GE::Tests::ReadSssrNodeSource;
 using GE::Tests::ReadSssrShaderSource;
@@ -125,10 +127,7 @@ TEST(SssrPrefilterFootprint, WidestTapLandsInsideTheGroupsharedApron)
            "binding nothing reads is dead weight in the descriptor set";
 }
 
-// The tile is four uint arrays over (8 + 2*apron)^2 texels and a mask per row. Groupshared memory is
-// what caps how many of these groups a CU can hold, and Vulkan only guarantees
-// 16 KB, so the budget is pinned rather than left to whoever next widens the
-// apron.
+// Count the 32-bit tile planes and the row masks against Vulkan's shared memory floor.
 TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
 {
     const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
@@ -141,23 +140,76 @@ TEST(SssrPrefilterFootprint, GroupsharedTileFitsTheGuaranteedComputeLimit)
         << "the tile span must be the workgroup plus two aprons, or taps read the wrong texels";
 
     const long long span = 8 + 2 * static_cast<long long>(*apron);
-    // Four packed uint arrays: radiance.rg, radiance.ba, the octahedral normal,
-    // and (roughness, rawDepth).
-    constexpr long long kArrays = 4;
     EXPECT_NE(prefilter.find("shared uint sConfidentTaps[kTileSpan];"), std::string::npos);
-    const long long bytes = (kArrays * span * span + span) * 4;
-    // VkPhysicalDeviceLimits::maxComputeSharedMemorySize floor.
-    constexpr long long kGuaranteedSharedMemory = 16384;
-    EXPECT_LE(bytes, kGuaranteedSharedMemory)
-        << "groupshared tile is " << bytes << " B for span " << span;
 
-    std::size_t arrayCount = 0;
-    for (std::size_t at = prefilter.find("shared uint sTile"); at != std::string::npos;
-         at = prefilter.find("shared uint sTile", at + 1))
-        ++arrayCount;
-    EXPECT_EQ(arrayCount, static_cast<std::size_t>(kArrays))
-        << "the byte budget above counts " << kArrays << " arrays; the shader declares "
-        << arrayCount;
+    constexpr std::string_view kDeckGuard = "#if defined(GE_STEAMDECK_BUILD)";
+    const auto normalStart = prefilter.find(kDeckGuard);
+    ASSERT_NE(normalStart, std::string::npos);
+    const auto genericStart = prefilter.find("#else", normalStart);
+    ASSERT_NE(genericStart, std::string::npos);
+    const auto normalEnd = prefilter.find("#endif", genericStart);
+    ASSERT_NE(normalEnd, std::string::npos);
+
+    const std::string_view shader = prefilter;
+    const auto deckPlanes = shader.substr(normalStart, genericStart - normalStart);
+    const auto genericPlanes = shader.substr(genericStart, normalEnd - genericStart);
+    EXPECT_NE(deckPlanes.find("shared float sTileNormalX[kTileTexels];"), std::string::npos);
+    EXPECT_NE(deckPlanes.find("shared float sTileNormalY[kTileTexels];"), std::string::npos);
+    EXPECT_NE(deckPlanes.find("shared float sTileNormalZ[kTileTexels];"), std::string::npos);
+    EXPECT_NE(genericPlanes.find("shared uint sTileNormalOct[kTileTexels];"), std::string::npos);
+
+    constexpr std::string_view kCommonPlanes[] = {
+        "shared uint sTileRadianceRG[kTileTexels];",
+        "shared uint sTileRadianceBA[kTileTexels];",
+        "shared uint sTileRoughDepth[kTileTexels];",
+    };
+    for (const std::string_view plane : kCommonPlanes)
+    {
+        const auto declaration = shader.find(plane);
+        EXPECT_TRUE(declaration < normalStart ||
+                    (declaration > normalEnd && declaration != std::string::npos)) << plane;
+    }
+
+    EXPECT_EQ(GameEngine::CountOccurrences(prefilter, "[kTileTexels]"), 7u);
+    // Only one normal layout is compiled. Deck has three normal planes, generic has one.
+    constexpr long long kGuaranteedSharedMemory = 16384;
+    for (const long long planes : {6LL, 4LL})
+    {
+        const long long bytes = (planes * span * span + span) * 4;
+        EXPECT_LE(bytes, kGuaranteedSharedMemory)
+            << "groupshared tile is " << bytes << " B for span " << span;
+    }
+}
+
+TEST(SssrPrefilterFootprint, NeighborNormalsDecodeDuringTileLoad)
+{
+    const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
+    ASSERT_FALSE(prefilter.empty());
+
+    const auto load = prefilter.find("for (uint i = gl_LocalInvocationIndex;");
+    ASSERT_NE(load, std::string::npos);
+    const auto deckLoad = prefilter.find("#if defined(GE_STEAMDECK_BUILD)", load);
+    ASSERT_NE(deckLoad, std::string::npos);
+    const auto genericLoad = prefilter.find("#else", deckLoad);
+    ASSERT_NE(genericLoad, std::string::npos);
+
+    const auto deckDecode = prefilter.find(
+        "GE_OctDecode(unpackHalf2x16(packHalf2x16(normalRoughness.rg)))", deckLoad);
+    EXPECT_LT(deckDecode, genericLoad);
+    EXPECT_LT(genericLoad, prefilter.find("barrier();", load));
+    EXPECT_LT(prefilter.find("sTileNormalOct[i] = packHalf2x16(normalRoughness.rg);", genericLoad),
+              prefilter.find("#endif", genericLoad));
+
+    const auto normalRead = prefilter.find(
+        "s.NormalVS = vec3(sTileNormalX[index], sTileNormalY[index], sTileNormalZ[index]);");
+    ASSERT_NE(normalRead, std::string::npos);
+    const auto genericRead = prefilter.find("#else", normalRead);
+    ASSERT_NE(genericRead, std::string::npos);
+    const auto readEnd = prefilter.find("#endif", genericRead);
+    ASSERT_LT(readEnd, load);
+    EXPECT_LT(prefilter.find("s.NormalVS = GE_OctDecode(oct);", genericRead), readEnd);
+    EXPECT_EQ(prefilter.find("GE_OctDecode(", normalRead), prefilter.find("GE_OctDecode(oct);", genericRead));
+    EXPECT_EQ(prefilter.find("GE_OctDecode(", deckDecode + 1), std::string::npos);
 }
 
 TEST(SssrPrefilterFootprint, RowMasksVisitEveryContributingNeighborInOrder)
@@ -277,10 +329,8 @@ TEST(SssrPrefilterFootprint, BlockReferenceIsPremultipliedAndDividedAfterInterpo
            "the filter falls back to its narrow footprint instead of indexing LDS with garbage";
 }
 
-// The reduction added to reproject put barriers in a shader that used to return
-// early on its bounds test. A `return` ahead of a barrier is non-uniform control
-// flow: undefined behaviour, and in practice a hang or a corrupted block average
-// on the partial groups at the right and bottom edges.
+// All threads must reach the reproject barriers. An early return at the image
+// edge can hang a partial group or corrupt its block average.
 TEST(SssrPrefilterFootprint, ReprojectReachesItsBarriersInUniformControlFlow)
 {
     const std::string reproject = ReadSssrShaderSource("ScreenSpaceReflections/sssr_reproject.comp");
