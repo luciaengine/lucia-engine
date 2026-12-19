@@ -2757,7 +2757,7 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
 }
 
 // A fixed 10 cm footprint keeps the same address across camera distances.
-// Only the indirect diffuse term is shared. Direct visibility stays per ray.
+// Secondary hits reuse indirect lighting only. Direct visibility stays per ray.
 uint PtSurfaceKey(vec3 pos, vec3 normal)
 {
     ivec3 cell = ivec3(floor(pos * 10.0 + normal * 0.04));
@@ -2784,6 +2784,21 @@ bool PtReadSurface(GE_HitSurface hit, out vec3 indirect)
         }
     }
     return false;
+}
+
+// Keep the exact reflected intersection and its direct light.
+// Only replace the remaining diffuse path when this receiver has been seen.
+bool PtReuseSpecularReceiver(GE_HitSurface hit, vec3 throughput, inout vec3 specular)
+{
+    if (uFlags.w != 1u || uFlags.y == 0u || uTraceCfg.y != 1u || !PtSurfaceReceiver(hit))
+        return false;
+
+    vec3 indirect;
+    if (!PtReadSurface(hit, indirect))
+        return false;
+
+    specular += throughput * indirect;
+    return true;
 }
 
 bool PtUseLightReservoirs()
