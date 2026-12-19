@@ -49217,6 +49217,20 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingGuidesSupplyTemporalUpscalerExposure)
+{
+    Rendering::ShaderPackage package{};
+    std::string error;
+    ASSERT_TRUE(Rendering::LoadShaderPkg("Shaders/pt_guide_pack.shaderpkg", Rendering::ShaderSourceKind::SpirV,
+                                         package, &error)) << error;
+    for (const char* name : {"oDepth", "oMotion", "oExposure"})
+    {
+        EXPECT_TRUE(std::ranges::any_of(package.meta.Sets, [name](const auto& set) {
+            return set.Set == 0 && std::ranges::any_of(set.Bindings, [name](const auto& b) { return b.Name == name; });
+        })) << name;
+    }
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
 {
     Rendering::ShaderPackage package{};
