@@ -539,7 +539,8 @@ void main()
                 : 0.0;
             // When rough reflections use surface motion, their four taps are a subset
             // of the valid diffuse taps before checking each lobe for mixed coverage.
-            bool sharedFootprint = !gIsGlass && gSpecRough >= 0.22 && parallaxW <= 0.05;
+            bool glossy = gSpecRough < 0.22;
+            bool sharedFootprint = !gIsGlass && !glossy && parallaxW <= 0.05;
             vec2 prevUv;
             bool hasPrevUv = ComputePrevUv(curFullUv, gPrevHitPos, prevUv);
             if (hasPrevUv)
@@ -648,6 +649,7 @@ void main()
             vec3 specReprojPos = mix(gPrevHitPos, virtualPos, parallaxW);
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
+            bool convexReflection = false;
             // Use the surface as the fallback when the transmitted image is unknown.
             vec3 expectedNormal = gNormal;
             bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
@@ -669,7 +671,7 @@ void main()
                                                      exitHit, WfReceiverDistance(receiver), expectedNormal);
                     }
                 }
-                if (!gIsGlass && !surfaceMovedSelf && gSpecRough < 0.14 && gBounce1Dist > 0.0 &&
+                if (!gIsGlass && !surfaceMovedSelf && glossy && gBounce1Dist > 0.0 &&
                     uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
                 {
@@ -682,6 +684,7 @@ void main()
                         // translation onto the two axes of the reflected image.
                         vec3 ray = normalize(gHitPos - uCameraPos.xyz);
                         float cosine = clamp(-dot(ray, gNormal), 0.15, 1.0);
+                        convexReflection = true;
                         float power = kx + ky;
                         float tangential = 1.0 / (1.0 / gBounce1Dist + power / cosine);
                         imageDistance = 1.0 / (1.0 / gBounce1Dist + power * cosine);
@@ -772,7 +775,7 @@ void main()
                     totalSpecW += w;
                 }
 
-                if (totalSpecW <= 1e-4 && gSpecRough >= 0.22)
+                if (totalSpecW <= 1e-4 && !glossy)
                 {
                     ivec2 sCenter = clamp(ivec2(round(sPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                     float sWideTol = max(0.12 * expectedPrevSurfDepth, 0.10);
@@ -816,7 +819,9 @@ void main()
                 bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
                 bool transmission = gIsGlass && uFlags.w == 1u && spp == 1u &&
                                     !surfaceMovedSelf && totalSpecW >= 0.9;
-                bool stableSpecular = (mirror && totalSpecW >= 0.85) || transmission;
+                // Only damp single-path fluctuations after the curved image
+                // has passed both curvature checks and the history gather.
+                bool stableSpecular = ((mirror || convexReflection) && totalSpecW >= 0.85) || transmission;
                 // Reprojected matte lighting stays valid on turns. Require a
                 // full footprint so newly revealed pixels and edges react quickly.
                 bool stableMatte = uFlags.w == 1u && !surfaceMovedSelf && gSpecRough >= 0.8 &&
@@ -835,7 +840,7 @@ void main()
                     histSpecCount /= totalSpecW;
                     // Limit sparse reflection taps here. Supported glass has its
                     // own cap below, after receiver and camera angle validation.
-                    if (gSpecRough < 0.22 && !transmission)
+                    if (glossy && !transmission)
                         histSpecCount = min(histSpecCount, mix(1.0, historyLimit, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }

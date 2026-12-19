@@ -49339,6 +49339,25 @@ TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, GlossyReflectionsUseTheSameCurvatureAndHistoryCutoff)
+{
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    ASSERT_NE(resolve.find("bool glossy = gSpecRough < 0.22;"), std::string::npos);
+    EXPECT_NE(resolve.find("!surfaceMovedSelf && glossy && gBounce1Dist > 0.0"), std::string::npos);
+    EXPECT_NE(resolve.find("bool sharedFootprint = !gIsGlass && !glossy"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto start = shader.find("uint DenoiseBorder()");
+    ASSERT_NE(start, std::string::npos);
+    const auto border = shader.substr(start, shader.find("\n}", start) - start);
+    EXPECT_NE(border.find("uDims.w != 0u"), std::string::npos);
+    EXPECT_NE(shader.find("bool wideDiffuse = uDims.w != 0u && !isSpecular;"), std::string::npos);
+    EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
 {
     const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
