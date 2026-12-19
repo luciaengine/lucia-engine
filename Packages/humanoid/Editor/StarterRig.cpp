@@ -121,14 +121,15 @@ public:
                 std::reverse(polygon.begin(),polygon.end());
             EarClip(points,std::move(polygon),triangles);
             auto emit = [&](Vector2 uv) {
-                const float angle = uv.x * std::numbers::pi_v<float>;
-                const float x = -std::cos(angle), z = (side ? -1.f : 1.f)*std::sin(angle);
-                const float flare = id == 4 ? .085f*uv.y : 0.f;
+                const auto p = m_Cut.JoinedPoint(id,side,{uv.x,uv.y});
+                positions.emplace_back(p.x,p.y,p.z);
+                const float t = (Tailoring::TopY[id]-p.y)/Tailoring::Height[id];
+                const float flare = id == 4 ? .085f*t : 0.f;
                 const float width = Tailoring::Width[id]+flare, depth = Tailoring::Depth[id]+flare;
-                positions.emplace_back(x*width,Tailoring::TopY[id]-uv.y*Tailoring::Height[id],z*depth);
+                const float x = p.x/width, z = p.z/depth;
                 normals.push_back(Vector3(x/width,0,z/depth).NormalizeOrZero());
-                primary.push_back(id == 4 ? Vector3(0,-.18f*uv.y,0) : Vector3(.04f*x,0,.03f*z));
-                secondary.emplace_back(.1f*x*uv.y,0,.1f*z*uv.y);
+                primary.push_back(id == 4 ? Vector3(0,-.18f*t,0) : Vector3(.04f*x,0,.03f*z));
+                secondary.emplace_back(.1f*x*t,0,.1f*z*t);
                 joints.insert(joints.end(),{uint8(joint),0,0,0});
                 weights.emplace_back(1,0,0,0);
             };

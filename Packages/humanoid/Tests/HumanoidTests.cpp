@@ -1177,3 +1177,27 @@ TEST(Humanoid, RiggedExportKeepsDrapeWithSkinAndClips)
     EXPECT_EQ(loaded.Model.at("animations"),rest.Model.at("animations"));
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, PairedCutEdgesMeetAtCorrespondingPoints)
+{
+    Tailoring pattern;
+    pattern.Cuts[4][0] = {{.1f,0},{.9f,0},{1,1},{0,1}};
+    pattern.Cuts[4][1] = {{.95f,.2f},{.1f,0},{0,1},{.8f,.9f}};
+    pattern.Join[4].push_back({1,3});
+    const auto front = pattern.JoinedPoint(4,0,{.925f,.25f});
+    const auto back = pattern.JoinedPoint(4,1,{.9125f,.375f});
+    EXPECT_LT(glm::distance(front,back),.00001f);
+    EXPECT_GT(front.x,.2f);
+    EXPECT_EQ(pattern.JoinedPoint(4,0,{.5f,.5f}),Tailoring{}.JoinedPoint(4,0,{.5f,.5f}));
+    StarterSettings settings;
+    settings.Skirt = true;
+    auto doc = MakeStarterRig(settings);
+    pattern.Store(doc.Model);
+    RebuildPanels(doc,settings);
+    auto baked = BakeStarter(doc,settings);
+    ASSERT_TRUE(ReadStarterSettings(baked,settings));
+    EXPECT_EQ(Tailoring::Read(baked.Model).Join,pattern.Join);
+}
+}

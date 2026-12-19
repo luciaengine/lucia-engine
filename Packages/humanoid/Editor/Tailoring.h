@@ -29,6 +29,46 @@ struct Tailoring
     using Outline = std::vector<std::array<float,2>>;
     std::array<std::array<Outline,2>,5> Cuts{};
 
+    using EdgePair = std::array<int,2>;
+    std::array<std::vector<EdgePair>,5> Join{};
+
+    // Both sides use the same subdivision count, so matching edge samples
+    // can share their bind position even when the outlines have different lengths.
+    glm::vec3 JoinedPoint(int id, int side, glm::vec2 uv) const
+    {
+        auto wrap = [id](int panel, glm::vec2 p) {
+            const float angle = p.x * 3.14159265f;
+            const float flare = id == 4 ? .085f*p.y : 0.f;
+            return glm::vec3(-std::cos(angle)*(Width[id]+flare),TopY[id]-p.y*Height[id],
+                             (panel ? -1.f : 1.f)*std::sin(angle)*(Depth[id]+flare));
+        };
+        const auto point = wrap(side,uv);
+        float closest = .16f;
+        auto result = point;
+        for (auto pair : Join[id])
+        {
+            auto corner = [&](int panel,int offset) {
+                const auto& cut = Cuts[id][panel];
+                const auto& p = cut[(pair[panel]+offset)%cut.size()];
+                return glm::vec2(p[0],p[1]);
+            };
+            const auto a = corner(side,0), b = corner(side,1);
+            auto c = corner(1-side,0), d = corner(1-side,1);
+            if (glm::distance(a,c)+glm::distance(b,d) > glm::distance(a,d)+glm::distance(b,c))
+                std::swap(c,d);
+            const float t = glm::clamp(glm::dot(uv-a,b-a)/glm::dot(b-a,b-a),0.f,1.f);
+            const auto local = glm::mix(a,b,t);
+            const float distance = glm::distance(uv,local);
+            if (distance >= closest)
+                continue;
+            closest = distance;
+            const auto partner = wrap(1-side,glm::mix(c,d,t));
+            const float w = .5f*(1.f-glm::smoothstep(0.f,.16f,distance));
+            result = point+w*(partner-wrap(side,local));
+        }
+        return result;
+    }
+
     bool ValidCut(int id, int side) const
     {
         const auto& cut = Cuts[id][side];
@@ -78,6 +118,8 @@ struct Tailoring
         data = *this;
         if (Cuts != decltype(Cuts){})
             data["cuts"] = Cuts;
+        if (Join != decltype(Join){})
+            data["join"] = Join;
         if (!Stitches.empty())
             data["stitches"] = Stitches;
     }
@@ -111,6 +153,19 @@ struct Tailoring
                     for (int side = 0; side < 2; ++side)
                         if (!result.Cuts[id][side].empty() && !result.ValidCut(id,side))
                             return {};
+            }
+            if (data.contains("join"))
+            {
+                data.at("join").get_to(result.Join);
+                for (int id = 0; id < 5; ++id)
+                {
+                    if (result.Join[id].size() > 48)
+                        return {};
+                    for (auto pair : result.Join[id])
+                        for (int side = 0; side < 2; ++side)
+                            if (pair[side] < 0 || pair[side] >= int(result.Cuts[id][side].size()))
+                                return {};
+                }
             }
             if (data.contains("stitches") && data["stitches"].is_array() && data["stitches"].size() <= 16)
                 for (const auto& raw : data["stitches"])

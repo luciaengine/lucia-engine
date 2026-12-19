@@ -68,6 +68,7 @@ private:
     void UpdatePattern();
     void AddClothControls(UIElement& fields);
     Tailoring::Outline m_CutPoints;
+    Tailoring::EdgePair m_CutEdge{2,2};
     int m_CutLayer = -1;
     int m_DraftRow = -1, m_PanelSide = 0, m_OutfitTab = 0;
     bool m_Flow = false;

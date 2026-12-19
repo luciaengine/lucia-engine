@@ -63,10 +63,12 @@ class AuthoringHistory
         if (!target)
             return false;
         auto state = nlohmann::json::from_cbor(bytes);
+        const auto current = Tailoring::Read(target->Document.Model);
+        const auto restored = Tailoring::Read(state[0]);
         const bool changedMesh = target->Settings.Skirt != state[5].get<bool>() ||
             (state[0].contains("asset") && state[0]["asset"].contains("extras") &&
              state[0]["asset"]["extras"].contains("humanoid") &&
-             Tailoring::Read(target->Document.Model).Cuts != Tailoring::Read(state[0]).Cuts);
+             (current.Cuts != restored.Cuts || current.Join != restored.Join));
         target->Settings = {state[1].get<float>(), state[2].get<float>(), state[3].get<float>(),
                             state[4].get<float>(), state[5].get<bool>(), state[6].get<Motion>(), state[7].get<bool>()};
         target->Document.Model = std::move(state[0]);

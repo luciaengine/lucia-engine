@@ -1091,6 +1091,7 @@ void HumanoidPanel::AddPattern(UIElement& fields)
     auto& cut = ToolRow(section);
     auto apply = [this,id](const Tailoring::Outline& points) {
         auto draft = Tailoring::Read(m_Document.Model);
+        draft.Join[id].clear();
         draft.Cuts[id][m_PanelSide] = points;
         if (!points.empty() && !draft.ValidCut(id,m_PanelSide))
             return Status("Use at least three corners without crossing edges.");
@@ -1223,6 +1224,47 @@ void HumanoidPanel::AddPattern(UIElement& fields)
         pattern.Seam[id] = value;
         pattern.Store(m_Document.Model);
     }, 0, 1, "Clothing");
+    if (!fit.Cuts[id][0].empty() && !fit.Cuts[id][1].empty())
+    {
+        auto& edges = Section(fields,"Sew cut edges","humanoid-symbol-clothing");
+        Caption(edges,"Edge 1 starts at the first corner. Pair each edge once.");
+        for (int side = 0; side < 2; ++side)
+        {
+            const int count = int(fit.Cuts[id][side].size());
+            m_CutEdge[side] = std::clamp(m_CutEdge[side],1,count);
+            auto select = [this,side,count](float value) {
+                m_CutEdge[side] = std::clamp(int(std::round(value)),1,count);
+            };
+            InspectorDrag::AddFloatSliderRow(&edges,side ? "Back edge" : "Front edge",
+                float(m_CutEdge[side]),1.f,float(count),select,select,"Edge");
+        }
+        auto sew = [this,id](bool remove) {
+            auto draft = Tailoring::Read(m_Document.Model);
+            const Tailoring::EdgePair pair{m_CutEdge[0]-1,m_CutEdge[1]-1};
+            auto& seams = draft.Join[id];
+            if (remove)
+                seams.clear();
+            else
+            {
+                std::erase_if(seams,[&](auto old) { return old[0] == pair[0] || old[1] == pair[1]; });
+                seams.push_back(pair);
+            }
+            m_History.Begin(m_Undo,remove ? "Unsew panels" : "Sew panels");
+            draft.Store(m_Document.Model);
+            RebuildPanels(m_Document,m_Settings);
+            m_History.Commit();
+            m_View.Load(m_Document);
+            Refresh();
+        };
+        auto& buttons = ToolRow(edges);
+        ToolButton(buttons,"humanoid-option","Sew edges",[sew] { sew(false); });
+        if (!fit.Join[id].empty())
+        {
+            ToolButton(buttons,"humanoid-option","Unsew all",[sew] { sew(true); });
+            for (auto pair : fit.Join[id])
+                Caption(edges,std::format("Front {}  ↔  Back {}",pair[0]+1,pair[1]+1));
+        }
+    }
     auto& stitches = Section(fields, "Stitch to garment");
     Caption(stitches, "Choose a target. Each row runs from the top (0) to the hem (100).");
     auto& targets = ToolRow(stitches);
@@ -1492,6 +1534,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             auto current = Tailoring::Read(m_Document.Model);
             current.Panels[id] = saved.Panels[id];
             current.Cuts[id] = saved.Cuts[id];
+            current.Join[id] = saved.Join[id];
             current.Material[id] = saved.Material[id];
             current.Linked[id] = saved.Linked[id];
             current.Seam[id] = saved.Seam[id];
