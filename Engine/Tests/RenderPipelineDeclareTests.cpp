@@ -49217,6 +49217,15 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
+{
+    Rendering::ShaderPackage package{};
+    std::string error;
+    ASSERT_TRUE(Rendering::LoadShaderPkg("Shaders/path_trace_denoise.shaderpkg", Rendering::ShaderSourceKind::SpirV,
+                                         package, &error)) << error;
+    EXPECT_TRUE(std::ranges::any_of(package.meta.SpecConstants, [](const auto& spec) { return spec.Id == 0u; }));
+}
+
 // Every wavefront hit stage must accept the same material specialization.
 TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
 {
