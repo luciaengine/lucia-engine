@@ -47,7 +47,13 @@ Choose **Start simulation** to preview gravity, turning and wind on pinned guide
 2. Choose **Add to Assets**. This creates a separate GLB of the neutral head with the current face edits, textures, brows and up to 3,200 tapered hair ribbons. The GLB contains character geometry and textures. Keep it with the licensed project. **Save DNA as** still saves only the edited rig.
 3. Drag the GLB into Scene View. Use the matching Editor and Player builds with the built-in Humanoid package enabled for desktop playback. An external Editor module alone cannot update the Player’s mesh loader. Select the **Hair** mesh and use the Inspector to adjust motion. Re-export older preview-only grooms once.
 
-The native module uses a spring per placed groom. Scene wind, the local Wind setting, head turns and sideways acceleration move the tips between two constrained poses. Roots stay fixed. The preview uses individual guides. The scene version uses a reduced range of motion and a neutral head without facial playback. Contact is fitted to the head proportions, so raised shoulders, bulky clothing and external objects may intersect the hair. A viewer without the package shows the resting mesh.
+The native module uses a spring per placed groom. Scene wind, the local Wind setting, head turns and sideways acceleration move the tips between two constrained poses. Roots stay fixed. The preview uses individual guides. Scene hair uses a reduced range of motion. Contact is fitted to the head proportions, so raised shoulders, bulky clothing and external objects may intersect the hair. A viewer without the package shows the resting mesh.
+
+### Export a facial clip
+
+Select a clip in **Animation**, then enable **Include facial clip** in **Export**. Choose **Export head GLB** for a standalone rigged head, **Add to Assets** for the project, or assemble a body below. Hair is optional. Play the exported animation on the imported rig. The local provider evaluates the edited face during export. Playback uses mesh morphs and requires no DNA provider.
+
+The export includes one clip. It retains up to 64 samples, prioritizing changes in control values on longer clips. Check fast expressions after export. Linear interpolation between samples can differ from evaluating the facial rig directly.
 
 ### Assemble a DNA head and body
 
@@ -55,7 +61,7 @@ The native module uses a spring per placed groom. Scene wind, the local Wind set
 2. In **Export → Full body**, choose **Assemble with body**. Pick a headless, rigged GLB with embedded resources, a Y-up skeleton in meters, a Head joint and inverse bind matrices. Use the same character and rest pose where possible.
 3. Save a new GLB. Open it in Humanoid to inspect the shoulders and turn the Head joint in Pose. If needed, adjust the three head offsets in centimeters before exporting again.
 
-The assembled file retains the body materials, skeleton and clips. The head follows the head and neck bones. Compatible open shoulder loops on a single skin inherit body positions, normals and skin weights. Different loop counts must be equal or an integer multiple on the head. Other topologies may need manual seam work. Supply an already textured body for matching skin. Keep the editable face project for DNA expressions and recalibration. The assembled GLB contains the neutral edited head without the DNA solver.
+The assembled file retains the body materials, skeleton and clips. The head follows the head and neck bones. Compatible open shoulder loops on a single skin inherit body positions, normals and skin weights. Different loop counts must be equal or an integer multiple on the head. Other topologies may need manual seam work. Supply an already textured body for matching skin. Keep the editable face project for DNA expressions and recalibration. The assembled GLB includes the edited head and optional baked clip. It omits the DNA solver.
 
 ## Scene View tools
 
@@ -102,13 +108,19 @@ The starter uses separate rigid parts bound to bones. Its pattern and drawing to
 
 In **View settings → Drawing references**, load upright full figures on a transparent or solid background. Keep the upper-left corner clear. Use the same pose and proportions across views. Choose **Fit body** to preserve the joint pose, or **Fit body + pose** to estimate arm and leg angles from the front and back and torso lean from the profile. Both update the editable starter controls. Set **Crown %** and **Floor %** as distances down from the top of each canvas to exclude marks outside the figure. The defaults detect the visible bounds. Turn off **Calibrate views** to preserve the current image placement. Enable **Lower side arms** on the profile for a clearer side view without changing the saved pose. Undo reverses the character edit.
 
+Closed line drawings work best with an unbroken outer contour. For hidden or overlapping limbs, select an elbow, wrist, knee or ankle in the front or back view and click the joint in the image. Run **Fit body + pose** again. The project saves the joint positions.
+
 The fit measures silhouettes at the starter’s anatomical heights. Hair, loose clothing, cropped limbs and foreshortening can bias the estimates. Check the joint rotations and shape sliders afterward. **Align all views** alone changes only the images.
 
 ### Cut a custom panel
 
 In **Clothing → Pattern**, choose **Front** or **Back**. Turn off **Link panels** for an asymmetric garment. Choose **Draw cut** and click 3 to 48 corners in order. **Back** removes the last point. **Apply cut** closes and triangulates the outline, wraps it around the selected garment and binds it to the starter. Concave shapes are supported. Crossing edges are rejected. **Edit cut** reopens the outline and **Reset cut** restores the original surface. The garment design and editable GLB retain the cut.
 
-Only the central shell of each layer is replaced. Sleeves and trouser legs retain their separate meshes. The drawing area spans one half of the garment. Match endpoints at the left and right edges to join panels. For offsets or different lengths, use **Sew cut edges**. Edge 1 starts at the first corner. Select one front and one back edge and choose **Sew edges**. The two edges meet halfway. Sewing an edge again replaces its previous pairing. Redrawing a cut clears its pairs. Simulation follows vertex travel relative to moving inner triangles and projects contacts outward. Rapid rotation, folds and initial overlaps can still cause intersections.
+After applying the main cut, use **Add piece** for another outline or **Cut opening** for a hole. Keep openings fully inside the main outline and clear of each other. Choose **Apply cut** after each outline. Each side supports up to 320 corners including the connections used to triangulate holes.
+
+For a custom mesh, choose a layer in **Clothing → Library** and select **Import garment GLB**. Use triangle geometry fitted to the starter in its rest pose in meters. The importer binds the mesh to the starter and uses the layer’s fabric and dye. Save an editable project or GLB to retain imported geometry. A pattern design alone omits the mesh. Choose **Restore draft** to return to the original pattern.
+
+A drawn panel replaces the central shell of each layer. Sleeves and trouser legs retain their separate meshes. The drawing area spans one half of the garment. Match endpoints at the left and right edges to join panels. For offsets or different lengths, use **Sew cut edges**. Edge 1 starts at the first corner. Select one front and one back edge and choose **Sew edges**. The two edges meet halfway. Sewing an edge again replaces its previous pairing. Redrawing a cut clears its pairs. Simulation follows vertex travel relative to moving inner triangles and projects contacts outward. The solver also separates folds and checks for initial overlap within 15 cm. Inspect fast motion and narrow edges for remaining intersections.
 
 Choose **Simulation → Dynamic → Keep this frame** to pause the loop. **Rebake drape** recalculates the preview with the current fabric and wind. **Export → Rigged visible outfit** stores the last displayed drape on the rig. The editable project keeps the pattern for further adjustments.
 
