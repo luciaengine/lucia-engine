@@ -5,6 +5,8 @@
 #include <cstdlib>
 #ifdef __APPLE__
 #include <dlfcn.h>
+#include <cerrno>
+#include <sys/wait.h>
 #endif
 
 #include "Assets/AssetManager.h"
@@ -1226,7 +1228,8 @@ void HumanoidPanel::BindTools()
 void HumanoidPanel::UpdateSceneTools(float delta)
 {
 #ifdef __APPLE__
-    if (m_DnaSetup && !Platform::IsProcessRunning(m_DnaSetup))
+    const auto child = m_DnaSetup ? waitpid(m_DnaSetup, nullptr, WNOHANG) : 0;
+    if (child > 0 || (child < 0 && errno == ECHILD))
     {
         m_DnaSetup = 0;
         const bool ready = !ProviderPath().empty();
