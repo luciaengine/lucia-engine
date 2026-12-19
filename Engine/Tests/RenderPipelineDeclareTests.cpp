@@ -49353,8 +49353,11 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     const auto start = shader.find("uint DenoiseBorder()");
     ASSERT_NE(start, std::string::npos);
     const auto border = shader.substr(start, shader.find("\n}", start) - start);
-    EXPECT_NE(border.find("uDims.w != 0u"), std::string::npos);
-    EXPECT_NE(shader.find("bool wideDiffuse = uDims.w != 0u && !isSpecular;"), std::string::npos);
+    // Only the generic subresolution path can request a wide diffuse pass.
+    EXPECT_NE(border.find("kMotionPass == 0u && uDims.w != 0u"), std::string::npos);
+    EXPECT_NE(shader.find("bool wideDiffuse = kMotionPass == 0u && uDims.w != 0u && !isSpecular;"), std::string::npos);
+    EXPECT_NE(shader.find("kCompactInput == 0u && uParams.y > 0.5"), std::string::npos);
+    EXPECT_NE(shader.find("kMotionPass == kAdaptiveMotionPass || uParams.w > 0.5"), std::string::npos);
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 

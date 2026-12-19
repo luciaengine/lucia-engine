@@ -115,7 +115,8 @@ shared vec4 tileColor[2u * kTileSize];
 // The wider diffuse kernel also needs the full 12x12 tile on its last pass.
 uint DenoiseBorder()
 {
-    if (uDims.w != 0u)
+    // Native motion pipelines never request the wide subresolution kernel.
+    if (kMotionPass == 0u && uDims.w != 0u)
         return 2u;
     return DenoiseFlags().x == 0u && DenoiseFlags().w != 0u ? 1u : 2u;
 }
@@ -151,7 +152,9 @@ vec2 UnpackDenoisePair(uint bits)
 
 bool CompactDenoise()
 {
-    return uParams.w > 0.5;
+    // The compact first pass and the adaptive final pass always use packed
+    // scratch. The general pipeline also handles higher quality settings.
+    return kCompactInput != 0u || kMotionPass == kAdaptiveMotionPass || uParams.w > 0.5;
 }
 
 vec2 DenoiseVariance(uint pixel)
@@ -619,7 +622,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     bool mature = DenoiseFlags().x != 0u && histLen >= 80.0 && history.y == 0.0 &&
                   ge_dnGuide[pxIdx].Material.HitAndRoughness.y >= 0.8;
     // Remove low-frequency blotches without widening the glossy lobe.
-    bool wideDiffuse = uDims.w != 0u && !isSpecular;
+    bool wideDiffuse = kMotionPass == 0u && uDims.w != 0u && !isSpecular;
     int radius = wideDiffuse ? 2 : (moving || mature) ? 1 : 2;
     for (int dy = -radius; dy <= radius; ++dy)
     {
@@ -657,7 +660,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             // neural mode supplies its own luminance weight.
             float distanceSum = normalDelta + depthDelta + material / 0.60;
             float w = kW * qSpec;
-            if (uParams.y > 0.5 && DenoiseFlags().x != 0u)
+            if (kCompactInput == 0u && uParams.y > 0.5 && DenoiseFlags().x != 0u)
             {
                 float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
                 float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
