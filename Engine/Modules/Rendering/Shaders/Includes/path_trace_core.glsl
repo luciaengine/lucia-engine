@@ -12,6 +12,7 @@
 #include "Includes/exposure_history.glsl"
 
 #include "Includes/path_trace_guide.glsl"
+#include "Includes/octahedral_normal.glsl"
 #include "Includes/ray_mesh_geometry.glsl"
 
 struct GE_PTInstance
@@ -210,6 +211,31 @@ struct GE_PTGiReservoir
     vec4 RadAndCnt; // rgb = bounce-1 outgoing radiance L_in, w = validFlag (>0.5)
 };
 
+// Only the persistent copy uses this layout. A temporal merge contributes
+// integer sample counts up to 24. Zero marks an empty record. Two 13-bit
+// octahedral axes use an even scale so axis-aligned normals remain exact.
+struct GE_PTStoredGi
+{
+    vec4 PosWeight;
+    uvec4 RadianceMeta;
+};
+
+GE_PTStoredGi PtPackGi(vec3 pos, float count, vec3 normal, float weight, vec3 radiance)
+{
+    uvec2 oct = uvec2(round(GE_OctEncode(normal) * 8190.0));
+    uint meta = (uint(count) << 26u) | (oct.x << 13u) | oct.y;
+    return GE_PTStoredGi(vec4(pos, weight), uvec4(floatBitsToUint(radiance), meta));
+}
+
+GE_PTGiReservoir PtUnpackGi(GE_PTStoredGi record)
+{
+    uint meta = record.RadianceMeta.w;
+    vec3 normal = GE_OctDecode(vec2((meta >> 13u) & 8191u, meta & 8191u) * (1.0 / 8190.0));
+    return GE_PTGiReservoir(vec4(record.PosWeight.xyz, float(meta >> 26u)),
+                            vec4(normal, record.PosWeight.w),
+                            vec4(uintBitsToFloat(record.RadianceMeta.xyz), meta != 0u ? 1.0 : 0.0));
+}
+
 struct GE_PTRadCacheEntry
 {
     uvec4 KeyAndFrameRgb;  // x = tag (0 = empty), yzw = per-frame atomic RGB * 1024
@@ -221,12 +247,12 @@ struct GE_PTRadCacheEntry
 
 layout(std430, set = 0, binding = 23) readonly buffer PTPrevGiReservoirBuffer
 {
-    GE_PTGiReservoir ge_ptPrevGiReservoirs[];
+    GE_PTStoredGi ge_ptPrevGiReservoirs[];
 };
 
 layout(std430, set = 0, binding = 24) buffer PTGiReservoirBuffer
 {
-    GE_PTGiReservoir ge_ptGiReservoirs[];
+    GE_PTStoredGi ge_ptGiReservoirs[];
 };
 
 layout(std430, set = 0, binding = 25) buffer PTRadianceCacheBuffer

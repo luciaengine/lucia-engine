@@ -182,10 +182,7 @@ void main()
     vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
-    GE_PTGiReservoir outGiReservoir;
-    outGiReservoir.PosAndM = vec4(0.0);
-    outGiReservoir.NormAndW = vec4(0.0);
-    outGiReservoir.RadAndCnt = vec4(0.0);
+    GE_PTStoredGi outGiReservoir = GE_PTStoredGi(vec4(0.0), uvec4(0u));
 
     bool s0HasGiCandidate = false;
     vec3 s0AfterTp = vec3(0.0);
@@ -284,7 +281,7 @@ void main()
                     if (prevIdx >= 0)
                     {
                         vec4 pg0 = ge_ptPrevGuide[uint(prevIdx)].Surface;
-                        GE_PTGiReservoir prevGi = ge_ptPrevGiReservoirs[uint(prevIdx)];
+                        GE_PTGiReservoir prevGi = PtUnpackGi(ge_ptPrevGiReservoirs[uint(prevIdx)]);
                         float expD = length(gPrevHitPos - uPrevCameraPos.xyz);
                         if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
                             abs(expD - pg0.w) <= max(0.08 * expD, 0.08) &&
@@ -413,9 +410,7 @@ void main()
                     finalM = min(finalM, 4.0);
                 }
             }
-            outGiReservoir.PosAndM = vec4(s0GiPos, finalM);
-            outGiReservoir.NormAndW = vec4(s0GiNorm, finalW);
-            outGiReservoir.RadAndCnt = vec4(s0GiRad, 1.0);
+            outGiReservoir = PtPackGi(s0GiPos, finalM, s0GiNorm, finalW, s0GiRad);
         }
     }
 
@@ -1109,7 +1104,7 @@ void main()
         // Ray generation skipped the miss. A positive guide now makes both
         // slots readable, so invalidate the lighting left by an older frame.
         ge_ptReservoirs[pxIdx] = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
-        ge_ptGiReservoirs[pxIdx] = GE_PTGiReservoir(vec4(0.0), vec4(0.0), vec4(0.0));
+        ge_ptGiReservoirs[pxIdx] = GE_PTStoredGi(vec4(0.0), uvec4(0u));
     }
     // A deferred matte hit already has its final guide from ray generation.
     if (hasPrimary || traceThisPixel)

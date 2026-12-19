@@ -2012,7 +2012,7 @@ PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t 
     const size_t splitBytes = pixelBytes * 2u;    // diffuse + specular vec4 pairs per pixel
     const size_t guideBytes = static_cast<size_t>(width) * height * kGuideStride;
     const size_t reservoirBytes = static_cast<size_t>(width) * height * 5u * sizeof(uint32_t); // GE_PTReservoir
-    const size_t giReservoirBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 48u; // GE_PTGiReservoir (3 vec4s)
+    const size_t giReservoirBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 32u; // GE_PTStoredGi (vec4 + uvec4)
 
     auto ensureStorage = [this](Rendering::BufferHandle& buf, size_t& cap, size_t needed, const char* dbgName,
                                 bool& changed) {

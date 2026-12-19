@@ -52494,6 +52494,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             std::shared_ptr<Rendering::RGBufferReadbackTicket> guideTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> colorTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> lightTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> giTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> denoiseTicket;
             constexpr size_t kHistoryPixels = 256u * 256u;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
@@ -52585,6 +52586,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     char name[kRenderViewNameCapacity];
                     // Both slots have been populated at this resolution. Compare
                     // the metadata plane to the sample counts in the same slot.
+                    FormatViewName(name, "PathTracing.GiRes0.View", viewId, "");
+                    giTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                       kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.IndirectHistory");
                     FormatViewName(name, "PathTracing.Res0.View", viewId, "");
                     lightTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                           kHistoryPixels * 5u * sizeof(uint32_t), "PTSC.LightHistory");
@@ -52647,6 +52651,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     if (executed == 216)
                     {
                         std::vector<uint32_t> lights(kHistoryPixels * 5u);
+                        std::vector<uint32_t> indirect(kHistoryPixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(giTicket, indirect.data(), indirect.size() * sizeof(uint32_t)));
                         std::vector<uint32_t> denoised(kHistoryPixels * 4u);
                         ASSERT_TRUE(CopyResolvedReadback(lightTicket, lights.data(), lights.size() * sizeof(uint32_t)));
                         ASSERT_TRUE(CopyResolvedReadback(denoiseTicket, denoised.data(), denoised.size() * sizeof(uint32_t)));
@@ -52670,11 +52676,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         std::vector<uint32_t> guides(kHistoryPixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(uint32_t)));
                         size_t covered = 0;
+                        size_t validIndirect = 0;
                         for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
                         {
                             const float depth = std::bit_cast<float>(guides[pixel * 8u + 3u]);
                             if (depth > 0.0f)
                             {
+                                const uint32_t meta = indirect[pixel * 8u + 7u];
+                                ASSERT_LE(meta >> 26u, 24u);
+                                ASSERT_LE(meta & 8191u, 8190u);
+                                ASSERT_LE((meta >> 13u) & 8191u, 8190u);
+                                if (meta != 0u)
+                                {
+                                    ASSERT_GT(meta >> 26u, 0u);
+                                    ++validIndirect;
+                                    for (size_t field = 0; field < 7; ++field)
+                                        ASSERT_TRUE(std::isfinite(std::bit_cast<float>(indirect[pixel * 8u + field])));
+                                }
                                 const uint32_t counts = lights[pixel * 5u + 4u];
                                 ASSERT_LE(counts & 65535u, 20u);
                                 ASSERT_LE(counts >> 16u, 95u);
@@ -52693,6 +52711,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                             ASSERT_GT(std::abs(other - depth), 0.08f * depth);
                             ++covered;
                         }
+                        EXPECT_GT(validIndirect, 0u);
                         EXPECT_GT(covered, 0u);
                         std::vector<float> metadata(kHistoryPixels * 4u);
                         std::vector<float> colors(kHistoryPixels * 8u);

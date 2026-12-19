@@ -49,10 +49,7 @@ void main()
     bool gHasGbufferProxy = false;
     GE_PTReservoir outReservoir;
     outReservoir = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
-    GE_PTGiReservoir outGiReservoir;
-    outGiReservoir.PosAndM = vec4(0.0);
-    outGiReservoir.NormAndW = vec4(0.0);
-    outGiReservoir.RadAndCnt = vec4(0.0);
+    GE_PTStoredGi outGiReservoir = GE_PTStoredGi(vec4(0.0), uvec4(0u));
 
     bool s0HasGiCandidate = false;
     bool s0HasPrimaryHs = false;
@@ -694,7 +691,7 @@ void main()
                         }
                         if (prevIdx >= 0)
                         {
-                            GE_PTGiReservoir prevGi = ge_ptPrevGiReservoirs[uint(prevIdx)];
+                            GE_PTGiReservoir prevGi = PtUnpackGi(ge_ptPrevGiReservoirs[uint(prevIdx)]);
                             if (prevGi.RadAndCnt.w > 0.5 && prevGi.PosAndM.w > 0.0 && prevGi.NormAndW.w > 0.0)
                             {
                                 vec3 pVec = prevGi.PosAndM.xyz - primaryHs.HitPos;
@@ -834,9 +831,7 @@ void main()
                     finalM = min(finalM, 4.0);
                 }
             }
-            outGiReservoir.PosAndM = vec4(s0GiPos, finalM);
-            outGiReservoir.NormAndW = vec4(s0GiNorm, finalW);
-            outGiReservoir.RadAndCnt = vec4(s0GiRad, 1.0);
+            outGiReservoir = PtPackGi(s0GiPos, finalM, s0GiNorm, finalW, s0GiRad);
         }
     }
 
