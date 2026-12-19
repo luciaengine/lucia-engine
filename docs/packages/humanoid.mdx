@@ -69,11 +69,11 @@ Choose a category on the left edge of Scene View. Hover over an icon for its nam
 | Body | Adjust torso shapes and body materials. |
 | Face | Change face width, jaw, smile, brows, mouth and nose. **Save current** stores facial sliders and a local preview thumbnail. Click a thumbnail to reapply it. **Import face** reads a matching Humanoid preset JSON file. Starter and DNA presets are separate. |
 | Eyes | Drag the gaze dot to aim both eyes. **Idle** animates the dot and **Follow cursor** tracks movement over the preview. **Center gaze** resets both eyes. These preview controls work on starters and DNA heads. Starters also expose blink, iris and pupil size and material tints. |
-| Hair | Adjust the crown, fringe and back hair and change the hair color. |
+| Hair | Adjust the crown, fringe and back hair and change the hair color. For a DNA head with scalp strands, choose **Comb**, **Trim**, **Tint** or **Restore** and drag over the hair. Choose **Orbit** to rotate again. Save the edits separately with **Save style** and reload them on the same groom. |
 | Hands | Adjust hand width, thumb spread and individual finger fan. Starter fingers display the straight wrist-to-tip distance in millimeters in the bind pose. |
 | Feet | Adjust each foot’s length and individual toe curl. |
-| Style | Choose a swatch, open the color picker from the hex value or set material roughness. |
-| Clothing | Select a starter garment, toggle preview visibility and adjust fit and color. Sunset includes a skirt. **Strain** shows fitted edge length changes from the original mesh. **Contact** estimates the percentage of triangles touching simplified body volumes in the rest pose. These diagnostics do not simulate moving cloth. |
+| Style | Choose a square swatch or open the Inspector color picker from the hex value. The blue outline marks the selected color. |
+| Clothing | Select a starter garment, toggle preview visibility and adjust fit and color. Sunset includes a skirt. **Strain** shows fitted edge length changes from the original mesh. **Contact** estimates the percentage of triangles touching simplified body volumes in the rest pose. Use **Pattern** to change the top, waist, hem and length. Disable **Link panels** to edit the front and back separately. **Simulation** offers four fabrics and a wind preview. Use **Move up** or **Move down** with a layer gap to adjust spacing. The preview uses simplified body volumes, so garments can intersect. Older starters share the belt dye with the boots. |
 | Pose | Select a skin, search or page through joints and rotate them in degrees. For starters, choose a pose tile and adjust strength. **Pose correctives** compensates head and foot rotation. Enable **Skeleton** to drag a joint or its twist ring. With **Mirror edits** enabled, hold Shift while dragging to edit one side. Joints stored as matrices are skipped. Animation tracks can override these rotations. |
 | Dynamics | Set breathing lift in centimeters, hair sway in degrees and damping for the starter’s baked motion. |
 | Animation | Rename embedded clips. Select Idle, Nod, Wave or Walk to play a starter motion. Adjust its duration in seconds, scrub with Time or keep the sampled joint rotations as a pose. Use Animator Preview on a placed character for playback. |
@@ -107,3 +107,13 @@ For interchangeable parts, prepare fitted mesh entities on the same rig. Supply 
 ```csharp title="Select the second hairstyle"
 Lucia.Humanoid.Character.Equip(commands, [shortHair, longHair], 1);
 ```
+
+
+## Save a working copy or export a pose
+
+Choose **Export → Save project** for an editable starter or GLB with its view and visibility settings. Use **Open project** to resume from the `.humanoid` file. For a DNA head, save the DNA and the strand style separately.
+
+- **Surface OBJ** captures the current mesh pose and cloth drape. Strand hair is excluded. The cloth preview loop stays in the editor.
+- **Measurements CSV** reports the bounds of visible mesh parts. **Texture maps to Assets** writes available images and material color maps.
+- For an unskinned, upright T-pose with baked transforms, try **Pose → Build rig**. Check the shoulders and hips after binding. The tool estimates joint placement and weights.
+- For compatible joint names, select motions under **Animation rig** and choose **Export selected clips**. The exported GLB replaces the animation list with your selection. Keep the original file if you need its clips.

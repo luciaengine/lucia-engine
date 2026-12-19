@@ -15,11 +15,15 @@ Register icon and overlay rules with `RegisterEditorStyleSheet` when they must r
 
 ## Reuse the Editor controls
 
+Start with the closest existing Inspector or Importer Inspector control. Reuse its helper and theme classes before adding package CSS. Compare both controls at the same panel width, including hover, selection and disabled states.
+
 | Need | Use | Check |
 | --- | --- | --- |
 | Property groups | `InspectorSection` under an `inspector-panel` ancestor | The theme supplies the row gap, label width, and indent. Avoid adding a second gap. |
 | Numeric value | `InspectorDrag::AddFloatSliderRow` and `SetupLabelDragSlider` | Drag the label, drag the slider, and enter a number. Keep room for the value at narrow widths. |
 | Color | `InspectorUI` color swatch row and `Editor::IPanelColorPicker` | Preview updates immediately. Cancel restores the original value and Apply records one edit. |
+| Palette | Square chips matching the Inspector color swatch | Keep width and height equal at every panel width. Use the accent outline for selection and preserve the color fill. |
+| Mode selector | Importer Inspector's `inspector-subtab-row`, `segmented-button` and `segmented-button-selected` | Keep one selected mode. Check that long labels fit. |
 | Search | `SearchFieldWithFilter` with `panel-search-bar` | Keep search on the right of the heading and outside the list being rebuilt. Check typing, clearing, and focus. |
 | History | `Editor::IPanelUndoRedo` and the supplied `UndoRedoService` | The Edit menu, shortcuts, and history panel operate on the same entry. Omit duplicate buttons. |
 
