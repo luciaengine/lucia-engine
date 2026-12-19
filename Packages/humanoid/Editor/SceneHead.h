@@ -2,7 +2,7 @@
 
 #include "GlbBuilder.h"
 #include "FaceShape.h"
-#include "FacePlayback.h"
+#include "../Native/FacePlayback.h"
 #include "Components/Rendering/MorphTargetWeights.h"
 #include "StrandGroom.h"
 #include "ShoulderSeam.h"

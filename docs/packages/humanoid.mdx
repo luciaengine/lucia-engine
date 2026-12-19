@@ -25,7 +25,7 @@ On macOS, **Set up DNA** builds a provider on your Mac from a separately license
 
 For `Alex.dna`, place optional preview files beside it. Use `Alex.face.png` for skin, `Alex.IrisL.png`, `Alex.IrisR.png`, `Alex.ScleraL.png` and `Alex.ScleraR.png` for eye color maps, and `Alex.hair.glb` for static hair and brow cards with embedded base color and opacity. Bake transforms into Y-up vertices in meters aligned to the neutral head. The Hair button toggles the cards. These files stay separate. To preview a saved copy with the same materials, supply the matching files under its new name.
 
-The default provider is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dylib`. For a custom trusted library, set `LUCIA_HUMANOID_DNA_PROVIDER` to its absolute path. It must export `LuciaReadDnaV1` and `LuciaWriteDnaV1` using `Editor/DnaProvider.h`. Providers without the optional `LuciaRefitDnaV1` writer save neutral geometry only.
+The default provider is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dylib`. For a custom trusted library, set `LUCIA_HUMANOID_DNA_PROVIDER` to its absolute path. It must export `LuciaReadDnaV1` and `LuciaWriteDnaV1` using `Native/DnaProvider.h`. Providers without the optional `LuciaRefitDnaV1` writer save neutral geometry only.
 
 ### Preview facial motion and strands
 
@@ -54,6 +54,14 @@ The native module uses a spring per placed groom. Scene wind, the local Wind set
 Select a clip in **Animation**, then enable **Include facial clip** in **Export**. Choose **Export head GLB** for a standalone rigged head, **Add to Assets** for the project, or assemble a body below. Hair is optional. Play the exported animation on the imported rig. The local provider evaluates the edited face during export. Playback uses mesh morphs and requires no DNA provider.
 
 The export includes one clip. It retains up to 64 samples, prioritizing changes in control values on longer clips. Check fast expressions after export. Linear interpolation between samples can differ from evaluating the facial rig directly.
+
+### Play a live DNA rig
+
+1. Set up the provider locally. Save the edited DNA with **Save DNA as**. Use **Animation** to select a clip, then enable **Export → Live DNA**. This switches off **Include facial clip**. Choose **Export head GLB**, **Add to Assets** or **Assemble with body**.
+2. Before starting the editor or Player, set the environment variable `LUCIA_HUMANOID_DNA` to the absolute path of the matching local DNA file. The provider uses the same location as the editor. Set `LUCIA_HUMANOID_DNA_PROVIDER` to override it with an absolute library path. Restart after changing either file.
+3. Enable Humanoid in the project and play the GLB’s animation. The runtime evaluates the raw controls on the local rig. It applies the difference from the neutral pose to the edited face, eyes, teeth and attached brows. The character falls back to its exported rest shape when the provider is unavailable.
+
+Each running application uses one configured DNA file. Match the rig topology to every live instance. Up to 63 controls are stored directly as named animation channels. For larger sets, keep the matching clip in a file named like `Alex.faceanim.json` beside `Alex.dna`. The GLB animates the sample time and the local provider reads the complete tracks by clip name. Use baked playback on machines without these files. The package does not supply or redistribute DNA data or the provider binary.
 
 ### Assemble a DNA head and body
 
@@ -120,9 +128,11 @@ After applying the main cut, use **Add piece** for another outline or **Cut open
 
 For a custom mesh, choose a layer in **Clothing → Library** and select **Import garment GLB**. Use triangle geometry fitted to the starter in its rest pose in meters. The importer binds the mesh to the starter and uses the layer’s fabric and dye. Save an editable project or GLB to retain imported geometry. A pattern design alone omits the mesh. Choose **Restore draft** to return to the original pattern.
 
-A drawn panel replaces the central shell of each layer. Sleeves and trouser legs retain their separate meshes. The drawing area spans one half of the garment. Match endpoints at the left and right edges to join panels. For offsets or different lengths, use **Sew cut edges**. Edge 1 starts at the first corner. Select one front and one back edge and choose **Sew edges**. The two edges meet halfway. Sewing an edge again replaces its previous pairing. Redrawing a cut clears its pairs. Simulation follows vertex travel relative to moving inner triangles and projects contacts outward. The solver also separates folds and checks for initial overlap within 15 cm. Inspect fast motion and narrow edges for remaining intersections.
+A drawn panel replaces the central shell of each layer. Sleeves and trouser legs retain their separate meshes. The drawing area spans one half of the garment. Match endpoints at the left and right edges to join panels. For offsets or different lengths, use **Sew cut edges**. Edge 1 starts at the first corner. Click the source and target names to cycle through drawn panels, openings and extra pieces. The source belongs to the selected layer. The target can belong to any drafted layer, including the same panel for a dart. Select edge numbers, enable **Reverse direction** to connect opposite endpoints, then choose **Sew edges**. The edges meet halfway. A shared corner connects every incident panel. Sewing an edge again replaces its previous pairing. Choose **Unsew** for one join or **Unsew all** for the selected garment. Redrawing a main cut clears that layer’s joins. Imported triangle meshes keep their own connectivity. Choose **Restore draft** before editing seams. Simulation follows vertex travel relative to moving inner triangles and projects contacts outward. The solver also separates folds and checks for initial overlap within 15 cm. Inspect fast motion and narrow edges for remaining intersections.
 
-Choose **Simulation → Dynamic → Keep this frame** to pause the loop. **Rebake drape** recalculates the preview with the current fabric and wind. **Export → Rigged visible outfit** stores the last displayed drape on the rig. The editable project keeps the pattern for further adjustments.
+In **Clothing → Simulation**, choose **Dynamic** to enable **Runtime cloth**, or switch it on separately. Export with **Rigged visible outfit** or **Add to Assets**. With the native module enabled, each character simulates its visible garment meshes using the imported joint weights, local wind and scene wind, gravity, stretch constraints and contacts. The upper portion of each mesh follows the rig. The collision volumes match the starter. Large changes of shape, loose tailoring, rapid motion and GPU-only poses can still cause intersections. Use the same engine build for the editor and Player.
+
+Choose **Simulation → Dynamic → Keep this frame** to pause the loop and turn off runtime motion. **Rebake drape** recalculates the preview with the current fabric and wind. **Export → Rigged visible outfit** stores the last displayed drape on the rig. The editable project keeps the pattern for further adjustments.
 
 ## Change appearance in a game
 

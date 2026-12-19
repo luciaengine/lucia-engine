@@ -1497,7 +1497,7 @@ TEST(Humanoid, DynamicOutfitRunsWindAndSkinOnImportedGeometry)
     ModelAsset asset(GUID::Generate(),"Clothing.glb");
     ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()),bytes.size()}));
     std::array<bool,5> found{};
-    ClothContacts contacts;
+    ClothContacts contacts, nextContacts;
     for (const auto& mesh : asset.GetMeshes())
     {
         if (mesh.MorphTargets.empty() || !mesh.MorphTargets.back().Name.starts_with("Humanoid.Cloth."))
@@ -1516,7 +1516,7 @@ TEST(Humanoid, DynamicOutfitRunsWindAndSkinOnImportedGeometry)
         cloth.Step(mesh,bones,1.f/60,{},.6f,.94f,id,contacts,out);
         for (size_t j = 0; j < bones.size(); j+=16)
             bones[j+12] = .025f;
-        cloth.Step(mesh,bones,1.f/60,{8,0,1},.6f,.94f,id,contacts,out);
+        cloth.Step(mesh,bones,1.f/60,{8,0,1},.6f,.94f,id,nextContacts,out);
         ASSERT_EQ(out.size(),mesh.Vertices.size());
         float distance = 0;
         for (size_t i = 0; i < out.size(); ++i)
@@ -1572,5 +1572,16 @@ TEST(Humanoid, ThreeWaySeamSharesOneCornerAndUndoRestoresGeometry)
     const auto corner = fit.JoinedPoint(1,0,{.15f,0});
     EXPECT_LT(glm::distance(corner,fit.JoinedPoint(1,1,{.15f,0})),.00001f);
     EXPECT_LT(glm::distance(corner,fit.JoinedPoint(1,2,{.3f,.2f})),.00001f);
+}
+
+TEST(Humanoid, RuntimeSeamSharesPositionAcrossUvSplitsAndLayers)
+{
+    ClothContacts frame;
+    const glm::vec3 bind{-.1f,.84f,.15f}, target = bind+glm::vec3(.02f,0,0);
+    EXPECT_EQ(frame.Weld(bind,target),target);
+    EXPECT_EQ(frame.Weld(bind+glm::vec3(1.e-7f),bind),target);
+    EXPECT_EQ(frame.Weld(bind+glm::vec3(.001f),bind),bind);
+    ClothContacts nextFrame;
+    EXPECT_EQ(nextFrame.Weld(bind,bind),bind);
 }
 }

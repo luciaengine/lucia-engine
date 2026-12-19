@@ -2,7 +2,7 @@
 
 #include "Mathematics/Geometry.h"
 #include <glm/glm.hpp>
-#include <unordered_map>
+#include "Types/Types.h"
 #include <vector>
 
 namespace GameEngine::Humanoid
@@ -12,7 +12,7 @@ namespace GameEngine::Humanoid
 class ClothFoldContact
 {
     struct Particle { glm::vec3 Rest, Point; };
-    std::unordered_map<int,std::vector<Particle>> m_Cells;
+    FastHashMap<int,std::vector<Particle>> m_Cells;
     static int Key(glm::ivec3 cell) { return cell.x + 1024*(cell.y+1024*cell.z); }
 
 public:
@@ -55,7 +55,7 @@ class LayerContact
         glm::vec3 A, B, C, Normal, OldA, OldB, OldC, OldNormal;
     };
     std::vector<Triangle> m_Triangles;
-    std::unordered_map<int,std::vector<size_t>> m_Cells;
+    FastHashMap<int,std::vector<size_t>> m_Cells;
 
     static glm::ivec3 Cell(glm::vec3 p)
     {

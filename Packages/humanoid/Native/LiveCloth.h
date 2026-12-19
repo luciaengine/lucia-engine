@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Editor/LayerContact.h"
+#include "LayerContact.h"
 #include "Assets/ModelAsset.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
@@ -37,7 +37,8 @@ class ClothContacts
         glm::vec3 Center, Normal;
         int Layer;
     };
-    std::unordered_map<int,Plane> m_Grid;
+    FastHashMap<int,Plane> m_Grid;
+    FastHashMap<uint64,glm::vec3> m_Junctions;
 
     static int Key(glm::vec3 p)
     {
@@ -46,6 +47,17 @@ class ClothContacts
     }
 
 public:
+    // A cut has duplicate vertices at triangle, UV and panel boundaries.
+    // Share their posed location across the whole outfit for this step.
+    glm::vec3 Weld(glm::vec3 bind,glm::vec3 posed)
+    {
+        if (!glm::all(glm::lessThan(glm::abs(bind),glm::vec3(10.f))))
+            return posed;
+        const auto key = glm::ivec3(glm::round(bind*100000.f))+1048576;
+        const uint64 packed = uint64(key.x) | (uint64(key.y)<<21) | (uint64(key.z)<<42);
+        return m_Junctions.try_emplace(packed,posed).first->second;
+    }
+
     void Add(int layer,glm::vec3 p,glm::vec3 normal)
     {
         m_Grid.insert_or_assign(Key(p),Plane{p,normal,layer});
@@ -223,7 +235,9 @@ public:
             const auto projected = Project(local,m_Bind[i],id);
             if (projected != local)
                 p += glm::inverse(m_Inverse[i])*(projected-local);
-            std::copy_n(glm::value_ptr(projected),3,out[i].Position);
+            p = contacts.Weld(m_Bind[i],p);
+            const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Target[i]);
+            std::copy_n(glm::value_ptr(joined),3,out[i].Position);
         }
         for (size_t i = 2; i < mesh.Indices.size(); i+=3)
         {

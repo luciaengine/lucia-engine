@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Editor/FacePlayback.h"
+#include "FacePlayback.h"
 #include "Assets/ModelAsset.h"
 #include "FileSystem/SharedFileRead.h"
 #include "NativeScripting/UserModuleHandle.h"
