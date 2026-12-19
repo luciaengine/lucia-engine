@@ -16,7 +16,9 @@
 #include "TestDeviceHelper.h"
 #include "TestTempDir.h"
 
+#include <chrono>
 #include <fstream>
+#include <thread>
 #include <gtest/gtest.h>
 
 namespace GameEngine
@@ -95,6 +97,31 @@ protected:
     Rendering::MeshGPURegistry Meshes;
     PlayerTerrainPatch Patch;
 };
+
+TEST_F(PlayerTerrainPatchTest, ScheduledCutKeepsTheOldRoofUntilTheBatchIsDueAndReady)
+{
+    const auto path = Root.Path() / "scheduled.json";
+    std::ofstream(path) << R"({"origin":[-16,0,-16],"excavate":true,"rainStack":"4354d824-e775-4a2d-bcce-8a8aa8c665ca",
+        "cells":[32,16,32],"cellSize":1,"edits":[
+        {"op":"subtract","start":[16,1,10],"end":[16,-4,16],"radius":2},
+        {"frame":3,"op":"subtract","start":[16,1,16],"end":[16,-4,16],"radius":2}]})";
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        ASSERT_TRUE(Patch.Advance(World, Meshes, path));
+        ASSERT_FALSE(Patch.Finished());
+        const auto* cover = Engine::FindTerrainRainCover(World);
+        ASSERT_NE(cover, nullptr);
+        EXPECT_TRUE(cover->Field.Covers({0, -2, 0}));
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!Patch.Finished() && std::chrono::steady_clock::now() < deadline)
+    {
+        ASSERT_TRUE(Patch.Advance(World, Meshes, path));
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(Patch.Finished());
+    EXPECT_FALSE(Engine::FindTerrainRainCover(World)->Field.Covers({0, -2, 0}));
+}
 
 TEST_F(PlayerTerrainPatchTest, ExcavationReplacesTheNativeFloorOnlyInsideThePatchAndRestoresItOnClear)
 {
