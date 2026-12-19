@@ -120,13 +120,17 @@ void main()
     float gBounce1Dist = -1.0;
     uint stateFlags = 0u;
     float receiver = 0.0;
+    bool traceThisPixel = false;
+    bool hasPrimary = false;
     bool movingTransmission = uFlags.w == 1u && spp == 1u && (uFlags.z & 16u) == 0u;
     if (inBounds)
     {
         vec4 prevHitAndFlags = ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)];
         gPrevHitPos = prevHitAndFlags.xyz;
         stateFlags = floatBitsToUint(prevHitAndFlags.w);
-        if ((stateFlags & kWfStateTracePixel) != 0u || (uFlags.z & 16u) != 0u)
+        traceThisPixel = (stateFlags & kWfStateTracePixel) != 0u;
+        hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u);
+        if (hasPrimary)
         {
             frameDiff = ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb;
             frameSpec = ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb;
@@ -161,22 +165,20 @@ void main()
             if (packedTint != 0.0)
                 gSpecAlbedo = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
         }
-        else if (gSpecRough <= 0.045 && ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w != 0.0)
+        else if (hasPrimary && gSpecRough <= 0.045 && ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w != 0.0)
         {
             vec3 tint = unpackUnorm4x8(floatBitsToUint(ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w)).rgb;
             gSpecAlbedo = max(vec3(0.04), gSpecAlbedo * max(tint, vec3(0.12)));
         }
     }
 
-    bool traceThisPixel = inBounds && ((stateFlags & kWfStateTracePixel) != 0u);
     bool gIsGlass = ((stateFlags & kWfStateIsGlass) != 0u);
     bool gHasGbufferProxy = ((stateFlags & kWfStateGbufferProxy) != 0u);
 
     vec2 curFullUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
     // Ray generation stores distance from the camera, not from the near plane.
     // Reuse its exact jittered hit for GI connections and cache deposits.
-    // Deferred matte pixels only store the validated previous position.
-    bool hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u);
+    // Deferred hits and single sky misses only store the previous position.
     vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
@@ -1086,7 +1088,8 @@ void main()
     float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
     // Ray generation owns the normal and depth. Adjacent pixels read them during reprojection.
     // A deferred matte hit already has its final guide from ray generation.
-    if (hasPrimary)
+    // A sky miss may acquire mixed coverage from the previous silhouette.
+    if (hasPrimary || traceThisPixel)
     {
         if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)))
             ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);

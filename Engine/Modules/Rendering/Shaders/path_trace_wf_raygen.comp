@@ -592,9 +592,9 @@ void main()
         }
     }
 
-    // Deferred matte pixels only need the reprojected position and flags.
+    // Deferred matte hits and single sky misses only need the previous hit and flags.
     ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)] = vec4(gPrevHitPos, uintBitsToFloat(stateFlags));
-    if (!traceThisPixel && !useCheckerboard)
+    if (!WfNeedsPathState(traceThisPixel, gDepth, spp, useCheckerboard))
         return;
 
     if (!needNextBounce && traceThisPixel && gDepth > 0.0)

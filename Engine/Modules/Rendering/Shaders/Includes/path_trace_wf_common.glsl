@@ -54,6 +54,14 @@ const uint kWfRayPrevWasDelta     = 1u << 1;
 const uint kWfRayInWater          = 1u << 2;
 const uint kWfRayThroughGlass     = 1u << 3;
 
+// A single sky miss contributes no path radiance. Keep the trace bit and
+// guide for coverage. Checkerboard reconstruction needs its proxy record,
+// and multiple samples can straddle the silhouette.
+bool WfNeedsPathState(bool traced, float depth, uint spp, bool checkerboard)
+{
+    return checkerboard || (traced && (depth > 0.0 || spp > 1u));
+}
+
 // A pixel uses thirteen vec4 values across four regions. Keep frequently
 // accessed fields together without loading bounce data for deferred hits.
 const uint kWfSampleDiff = 0u; // rgb = sampleDiff, w = gBounce1Dist

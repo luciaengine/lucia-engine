@@ -49326,6 +49326,24 @@ TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
     }
 }
 
+// A single sky miss has no bounce record. The trace bit is still required
+// for silhouette coverage, and a later sample can hit a different surface.
+TEST(RenderPipelineDeclareTests, WavefrontSkyMissKeepsCoverageWithoutBounceState)
+{
+    const std::string common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    EXPECT_NE(common.find("checkerboard || (traced && (depth > 0.0 || spp > 1u))"), std::string::npos);
+    const auto skip = raygen.find("if (!WfNeedsPathState(traceThisPixel, gDepth, spp, useCheckerboard))");
+    ASSERT_NE(skip, std::string::npos);
+    EXPECT_LT(raygen.find("kWfPrevHitAndFlags)] ="), skip);
+    EXPECT_LT(skip, raygen.find("kWfFrameDiff)] ="));
+    const auto gate = resolve.find("if (hasPrimary)");
+    EXPECT_LT(gate, resolve.find("kWfFrameDiff)]"));
+    EXPECT_LT(gate, resolve.find("kWfSampleDiff)]"));
+    EXPECT_NE(resolve.find("sameResStatic && traceThisPixel && spp == 1u"), std::string::npos);
+}
+
 // The guide depth starts at the eye, while a primary ray starts on the
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
@@ -49335,7 +49353,7 @@ TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
     ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
     ASSERT_FALSE(resolve.empty());
     EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
-    EXPECT_NE(resolve.find("hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u)"),
+    EXPECT_NE(resolve.find("hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u)"),
               std::string::npos) << "deferred matte pixels have no current hit lanes";
     EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
               std::string::npos);
