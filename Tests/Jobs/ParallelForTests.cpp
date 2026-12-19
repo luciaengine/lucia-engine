@@ -21,6 +21,7 @@
 #include "JobSystem/TaskSlabPool.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Memory/AllocationCountScope.h"
+#include "Memory/Testing/ScopedAllocationRecord.h"
 
 #include <gtest/gtest.h>
 
@@ -1199,15 +1200,30 @@ TEST(ParallelFor, TheChunkedDefaultPathAllocatesNothing)
         callEveryPath();
     const auto slabsBefore = JobSystem::Detail::GetTaskSlabStatsForTests();
 
+    // The recorder observes process windows. Only the caller's requests count against the contract.
+    const Memory::Testing::ScopedAllocationRecord record;
     uint64_t allocations = 0;
     {
+        const Memory::AllocationCountScope process(Memory::CountWindow::Process);
         const Memory::AllocationCountScope scope(Memory::CountWindow::ThisThread);
         for (size_t call = 0; call < kCalls; ++call)
             callEveryPath();
         allocations = scope.Count();
     }
     EXPECT_EQ(covered.load(), (kWarmupCalls + kCalls) * (2 * kParallelCount + kMinBatchSize));
+    std::string callerRequests;
+    if (allocations != 0)
+    {
+        const auto count = record.RecordedCount();
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const auto request = record.At(i);
+            if (request.Thread == std::this_thread::get_id())
+                callerRequests += std::to_string(request.Bytes) + " bytes ";
+        }
+    }
     EXPECT_EQ(allocations, 0u)
+        << "recorded caller requests: " << callerRequests << "\n"
         << "task slab heap allocations across all threads: "
         << JobSystem::Detail::GetTaskSlabStatsForTests().HeapAllocs - slabsBefore.HeapAllocs;
 }
