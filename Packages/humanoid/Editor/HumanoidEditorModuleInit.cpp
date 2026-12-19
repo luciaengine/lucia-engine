@@ -1,4 +1,5 @@
 #include "HumanoidPanel.h"
+#include "../Native/HairDynamics.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
@@ -77,7 +78,7 @@ struct MorphEdit
 };
 
 void AddMorph(const InspectorContext& context, uint32 index, const std::string& name, float current, float initial,
-              std::string_view subject)
+              std::string_view subject, float low = 0.f)
 {
     const MorphEdit target{context.World, context.Entity, context.ChangeNotifications, index};
     auto edit = std::make_shared<History::InteractiveEdit>();
@@ -101,7 +102,7 @@ void AddMorph(const InspectorContext& context, uint32 index, const std::string& 
         else
             edit->Preview([target, value] { target.Write(value); });
     };
-    auto row = InspectorDrag::AddFloatSliderRow(context.Parent, name, current, std::min({0.f, current, initial}),
+    auto row = InspectorDrag::AddFloatSliderRow(context.Parent, name, current, std::min({low, current, initial}),
         std::max({1.f, current, initial}), [apply](float v) { apply(v, false); }, [apply](float v) { apply(v, true); });
     AddPropertyIcon(*row.Label, subject);
     InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, initial);
@@ -125,13 +126,16 @@ void InspectMorphs(const InspectorContext& context)
     auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(renderer->modelAssetGuid.ToGuid());
     auto* model = dynamic_cast<ModelAsset*>(asset.get());
     const Mesh* mesh = model && renderer->meshId < model->GetMeshCount() ? &model->GetMesh(renderer->meshId) : nullptr;
-    for (uint32 i = 0; i < std::min(weights->weightCount, Weights::kMaxWeights); ++i)
+    const bool hair = mesh && HairChannels::Matches(mesh->MorphTargets);
+    const auto count = hair ? uint32(HairChannels::Left) : Weights::kMaxWeights;
+    for (uint32 i = 0; i < std::min(weights->weightCount, count); ++i)
     {
         std::string name = mesh && i < mesh->MorphTargets.size() ? mesh->MorphTargets[i].Name : "";
         if (name.empty())
             name = "Target " + std::to_string(i + 1);
         const float initial = mesh && i < mesh->MorphTargetDefaultWeights.size() ? mesh->MorphTargetDefaultWeights[i] : 0.f;
-        AddMorph(context, i, name, weights->weights[i], initial, mesh ? mesh->Name : name);
+        AddMorph(context, i, name, weights->weights[i], initial, mesh ? mesh->Name : name,
+                 hair && i == HairChannels::Wind ? -1.f : 0.f);
     }
 }
 

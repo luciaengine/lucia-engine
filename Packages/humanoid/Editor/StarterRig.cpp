@@ -1,6 +1,7 @@
 #include "Sculpt.h"
 #include "StarterRig.h"
 #include "CharacterDocument.h"
+#include "GlbBuilder.h"
 
 #include "Mathematics/Angle.h"
 #include "Mathematics/Matrix4x4.h"
@@ -60,7 +61,7 @@ Json Coordinates(Vector3 point)
     return {point.x, point.y, point.z};
 }
 
-class RigBuilder
+class RigBuilder : private GlbBuilder
 {
 public:
     explicit RigBuilder(const CharacterDocument* source) : m_Source(source)
@@ -365,29 +366,10 @@ public:
             idle["samplers"].push_back({{"input", time}, {"output", Buffer(samples, "VEC4", kFloat)}});
             idle["channels"].push_back({{"sampler", sampler}, {"target", {{"node", j}, {"path", "rotation"}}}});
         }
-        const auto length = static_cast<uint32>(m_Data.size());
-        m_Model["buffers"][0]["byteLength"] = length;
-        std::string binary(reinterpret_cast<const char*>(&length), sizeof(length));
-        binary.append("BIN\0", 4);
-        binary += m_Data;
-        return {std::move(m_Model), std::move(binary)};
+        return FinishGlb();
     }
 
 private:
-    template<typename T>
-    int Buffer(const std::vector<T>& values, const char* type, int component, size_t stride = 1)
-    {
-        while (m_Data.size() % 4)
-            m_Data.push_back('\0');
-        const size_t size = values.size() * sizeof(T);
-        const int index = static_cast<int>(m_Model["accessors"].size());
-        m_Model["bufferViews"].push_back({{"buffer", 0}, {"byteOffset", m_Data.size()}, {"byteLength", size}});
-        m_Model["accessors"].push_back({{"bufferView", index}, {"componentType", component},
-                                        {"count", values.size() / stride}, {"type", type}});
-        m_Data.append(reinterpret_cast<const char*>(values.data()), size);
-        return index;
-    }
-
     void Bounds(int index, const std::vector<Vector3>& points)
     {
         Vector3 low = points.front(), high = low;
@@ -401,8 +383,6 @@ private:
     }
 
     const CharacterDocument* m_Source;
-    Json m_Model;
-    std::string m_Data;
     std::vector<Vector3> m_Centers;
     std::vector<Matrix4x4> m_Bind;
 };

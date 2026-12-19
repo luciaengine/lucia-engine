@@ -39,7 +39,15 @@ Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track conta
 
 For groom strands, supply `Alex.hair.strands` and optionally `Alex.brows.strands`. Each binary record starts with an unsigned little-endian 16-bit point count followed by that many XYZ triples of little-endian 32-bit floats. Use at least two points per strand, root first, in face space (Y up, centimeters). Use a full scalp groom facing the same direction as the head. Humanoid aligns the crown and temple width on import and places paired brows relative to the eyes. The preview binds the groom to the moving mesh and samples up to 80,000 strands per file. In **Hair**, choose **Use source placement** to compare a prealigned scalp or **Auto fit to head** to fit again. Switching placement restarts the motion settings. Partial hairstyles, hats and rotated or differently scaled grooms can require manual alignment.
 
-Choose **Start simulation** to preview gravity, turning and wind on pinned guides. Drag **Wind** left or right, change **Stiffness** to control bending and **Damping** to settle the motion. **Pause simulation** holds the pose. **Reset motion** restores the resting strands. The head collision approximation can allow clipping, especially at the shoulders. Fitting and physics affect the preview only and leave DNA and strand files unchanged. When scalp strands load successfully, they take priority over the GLB hair cards.
+Choose **Start simulation** to preview gravity, turning and wind on pinned guides. Drag **Wind** left or right, change **Stiffness** to control bending and **Damping** to settle the motion. **Pause simulation** holds the pose. **Reset motion** restores the resting strands. Contact surfaces around the head, neck and shoulders keep loose hair outside the face. The fit leaves DNA and strand files unchanged. When scalp strands load successfully, they take priority over the GLB hair cards.
+
+### Use fitted hair in a scene
+
+1. Open a DNA head with scalp strands. Fit the groom in **Hair**, then set **Wind**, **Stiffness** and **Damping**.
+2. Choose **Add to Assets**. This creates a separate GLB of the neutral head with the current face edits, textures, brows and up to 3,200 tapered hair ribbons. The GLB contains character geometry and textures. Keep it with the licensed project. **Save DNA as** still saves only the edited rig.
+3. Drag the GLB into Scene View. Keep Humanoid enabled for desktop playback. Select the **Hair** mesh and use the Inspector to adjust motion. Re-export older preview-only grooms once.
+
+The native module uses a spring per placed groom. Scene wind, the local Wind setting, head turns and sideways acceleration move the tips between two constrained poses. Roots stay fixed. The preview uses individual guides. The scene version uses a reduced range of motion and a neutral head without facial playback. Contact is fitted to the head proportions, so raised shoulders, bulky clothing and external objects may intersect the hair. A viewer without the package shows the resting mesh.
 
 ## Scene View tools
 

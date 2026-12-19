@@ -441,8 +441,10 @@ void HumanoidPanel::Open()
 
 void HumanoidPanel::Save(bool create)
 {
-    if (m_View.Face)
+    if (m_View.Face && !create)
         return SaveDna();
+    if (m_View.Face && m_View.Scalp.Empty())
+        return Status("Load a fitted scalp groom before creating a scene head.");
     auto& engine = EngineCore::GetInstance();
     const auto& root = engine.GetResolvedAssetRoot();
     auto path = create ? root / "Humanoid.glb" : Platform::SaveFile(root, "Character", "*.glb");
@@ -465,8 +467,9 @@ void HumanoidPanel::Save(bool create)
     }
     if (LowerCaseExtension(path) != ".glb" || RelativePathUnderRoot(path, root).empty())
         return Status("Choose a .glb file inside the project's Assets folder.");
-    auto output = m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
-    if (!m_Starter && !Strokes(output).empty())
+    auto output = m_View.Face ? m_View.SceneModel(m_Document) :
+                  m_Starter ? BakeStarter(m_Document, m_Settings) : m_Document;
+    if (!m_View.Face && !m_Starter && !Strokes(output).empty())
     {
         if (!ApplySculpt(output))
             return Status("Sculpt needs uncompressed float positions. Export a plain GLB first.");
@@ -544,7 +547,7 @@ void HumanoidPanel::Refresh()
     }
     else if (m_View.Face && m_Page == "Hair" && !m_View.Scalp.Empty())
     {
-        Status("Preview only. Fitting and motion leave the source files unchanged.");
+        Status("Add to Assets saves the neutral head with fitted hair and physics controls.");
         auto& fit = Section(*fields, "Groom", "humanoid-symbol-hair");
         InspectorUI::AddActionButton(&fit, "humanoid-template",
             m_View.AutoFit ? "Use source placement" : "Auto fit to head", [this] {
@@ -1127,7 +1130,8 @@ void HumanoidPanel::UpdateButtons()
         auto* button = id == "CreateCharacter"_sid ? FindById(id) : m_Stage->FindById(id);
         if (!button)
             continue;
-        if (m_View.Face && !(id == "HHair"_sid && m_View.HasHair()))
+        if (m_View.Face && !(id == "HHair"_sid && m_View.HasHair()) &&
+            !(id == "CreateCharacter"_sid && !m_View.Scalp.Empty()))
             button->AddClass("humanoid-quiet");
         else
             button->RemoveClass("humanoid-quiet");

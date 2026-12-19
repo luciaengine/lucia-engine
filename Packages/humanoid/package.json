@@ -7,6 +7,7 @@
   "icon": "Preview/icon.svg",
   "assets": "Assets/",
   "modules": [
+    { "name": "HumanoidHair", "kind": "Runtime", "lang": "Cpp", "root": "Native/", "prebuilt": "Binaries/Runtime/" },
     { "name": "Humanoid.Editor", "kind": "Editor", "lang": "Cpp", "root": "Editor/", "prebuilt": "Binaries/Editor/" },
     { "name": "Humanoid", "kind": "Runtime", "lang": "CSharp", "root": "Runtime/" }
   ]

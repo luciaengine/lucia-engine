@@ -383,3 +383,66 @@ TEST(Humanoid, BoundsExpressionWeightsAfterSamplingButKeepsSignedChannels)
     EXPECT_FLOAT_EQ(sample[1], 1.f);
     EXPECT_FLOAT_EQ(sample[2], -.3f);
 }
+
+TEST(Humanoid, SceneHairRespondsToWindAndHeadInertia)
+{
+    using namespace GameEngine::Humanoid;
+    HairDynamics hair;
+    float weights[HairChannels::Count]{1.f, .35f, .4f};
+    for (int i = 0; i < 180; ++i)
+        hair.Step(weights, 1.f / 60, 0, 0);
+    EXPECT_GT(weights[HairChannels::Right], .2f);
+    EXPECT_EQ(weights[HairChannels::Left], 0);
+    weights[0] = -1;
+    for (int i = 0; i < 180; ++i)
+        hair.Step(weights, 1.f / 60, 0, 0);
+    EXPECT_GT(weights[HairChannels::Left], .2f);
+    EXPECT_EQ(weights[HairChannels::Right], 0);
+    HairDynamics still;
+    weights[0] = 0;
+    still.Step(weights, 1.f / 60, 0, 0);
+    still.Step(weights, 1.f / 60, .03f, 0);
+    EXPECT_GT(weights[HairChannels::Left], 0.f);
+}
+
+TEST(Humanoid, ContactKeepsHairOutsideTemplesNeckAndShoulders)
+{
+    using namespace GameEngine::Humanoid;
+    GroomContact contact{{0, 0, 0}, 1.f};
+    const auto atTemple = contact.Resolve({9, 1, -7.5f}, {1, 1, -7.5f});
+    EXPECT_GT(atTemple.x, 8.f);
+    EXPECT_GT(contact.Resolve({7, -14, -6.5f}, {0, -14, -6.5f}).x, 5.8f);
+    EXPECT_GT(contact.Resolve({8, -24, 2}, {8, -24, -10}).z, 4.f);
+    EXPECT_LT(contact.Resolve({8, -24, -14}, {8, -24, 2}).z, -16.f);
+}
+
+TEST(Humanoid, SceneHairRoundTripsThroughGlbWithPinnedRoots)
+{
+    using namespace GameEngine;
+    using namespace GameEngine::Humanoid;
+    StrandGroom groom;
+    std::string bytes("\x03\x00", 2);
+    const float points[]{0, 0, 0, 0, -12, 0, 0, -26, 0};
+    bytes.append(reinterpret_cast<const char*>(points), sizeof(points));
+    ASSERT_TRUE(groom.Load(bytes, {{0, 0, 0}}, false));
+    groom.Wind = -.6f;
+    SceneHead scene;
+    scene.Hair(groom, {}, false);
+    auto glb = scene.Finish().Encode();
+    ModelAsset asset(GUID::Generate(), "Hair.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(glb.data()), glb.size()}));
+    ASSERT_EQ(asset.GetMeshCount(), 1u);
+    const auto& mesh = asset.GetMesh(0);
+    ASSERT_TRUE(HairChannels::Matches(mesh.MorphTargets));
+    EXPECT_FLOAT_EQ(mesh.MorphTargetDefaultWeights[0], -.6f);
+    Vector<Vertex> moved;
+    float weights[HairChannels::Count]{0, 0, 0, 0, 1};
+    ApplyMorphTargets(mesh, weights, HairChannels::Count, moved);
+    ASSERT_EQ(moved.size(), 6u);
+    EXPECT_FLOAT_EQ(moved.front().Position[0], mesh.Vertices.front().Position[0]);
+    // Default glTF import mirrors X, including each morph displacement.
+    EXPECT_NEAR(moved.back().Position[0] - mesh.Vertices.back().Position[0], -.07f, .0001f);
+    auto targets = mesh.MorphTargets;
+    targets[0].Name = "Other";
+    EXPECT_FALSE(HairChannels::Matches(targets));
+}

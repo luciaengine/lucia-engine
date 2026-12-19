@@ -4,7 +4,7 @@
 #include "DnaProvider.h"
 #include "FaceShape.h"
 #include "FacePlayback.h"
-#include "StrandGroom.h"
+#include "SceneHead.h"
 #include "StarterRig.h"
 #include "Sculpt.h"
 #include "PreviewRig.h"
@@ -260,6 +260,43 @@ public:
     StrandGroom Scalp, Brows;
     std::string ScalpSource;
     bool AutoFit = true;
+
+    CharacterDocument SceneModel(const CharacterDocument& doc) const
+    {
+        if (!Face || Scalp.Empty() || !m_Model)
+            return {};
+        auto shape = *Face;
+        doc.Model.at("face").get_to(shape.Weights);
+        SceneHead output;
+        output.Surface(m_Model->GetMesh(0), 0, shape, &m_BaseColors.front());
+        output.Surface(m_Model->GetMesh(1), 1, shape, nullptr);
+        for (size_t eye = 0; eye < 2; ++eye)
+        {
+            constexpr int size = 512;
+            Image::Image8 image;
+            image.Width = image.Height = size;
+            image.Channels = 4;
+            image.Pixels.resize(size * size * 4, 255);
+            image.Valid = true;
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                {
+                    const auto uv = (glm::vec2(x, y) + .5f) / float(size);
+                    const auto offset = (uv - .5f) * 3.6f;
+                    const float radius = glm::length(offset);
+                    auto color = Sclera[eye].Valid ? glm::vec3(Surface{&Sclera[eye]}.Sample(uv)) : glm::vec3(218);
+                    if (radius < .59f)
+                        color = Iris[eye].Valid ? glm::vec3(Surface{&Iris[eye]}.Sample(.5f + offset / 1.22f)) :
+                                radius < .25f ? glm::vec3(20) : glm::vec3(89, 61, 43);
+                    for (int c = 0; c < 3; ++c)
+                        image.Pixels[(y * size + x) * 4 + c] = uint8_t(glm::clamp(color[c], 0.f, 255.f));
+                }
+            output.Surface(m_Model->GetMesh(2 + eye), 2 + eye, shape, &image, EyeCenters[eye]);
+        }
+        output.Hair(Brows, shape, true);
+        output.Hair(Scalp, shape, false);
+        return output.Finish();
+    }
 
     bool FitScalp(bool fit)
     {

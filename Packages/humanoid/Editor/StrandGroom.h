@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GroomMotion.h"
+#include "GroomContact.h"
 #include <optional>
 #include <algorithm>
 #include <cmath>
@@ -33,6 +34,7 @@ class StrandGroom : public GroomMotion
     bool m_Brows = false;
     glm::vec3 m_Eyes{};
     float m_Radius = 0.f;
+    GroomContact m_Contact;
 
 public:
     bool Empty() const { return m_Strands.empty(); }
@@ -142,6 +144,8 @@ public:
                 }
             }
         }
+        if (eyes && !brows)
+            next.m_Contact = {*eyes, next.m_Radius / 7.75f};
         // Keep a deterministic preview subset for dense production grooms.
         const auto stride = std::max<size_t>(1, (count + 79999) / 80000);
         for (size_t i = 0; i < count; ++i)
@@ -220,6 +224,33 @@ public:
         return true;
     }
 
+    // Export a deterministic subset as tapered, double-sided ribbons. The
+    // extreme poses share the rest contact planes and keep their roots pinned.
+    template<class Emit>
+    void Ribbons(Emit emit) const
+    {
+        const size_t budget = m_Brows ? 650 : 3200;
+        const size_t count = std::min(budget, m_Strands.size());
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto& strand = m_Strands[i * m_Strands.size() / count];
+            const size_t samples = std::min<size_t>(strand.End - strand.Begin, 24);
+            for (size_t j = 0; j < samples; ++j)
+            {
+                const float t = float(j) / (samples - 1);
+                const size_t k = strand.Begin + j * (strand.End - strand.Begin - 1) / (samples - 1);
+                const auto& p = m_Points[k];
+                const float width = (m_Brows ? .018f : .092f) * (1.f - .92f * t * t * t);
+                const float freedom = m_Brows ? 0.f : t * t * strand.Flexibility * (1.f - p.Contact);
+                auto pose = [&](float side) {
+                    const auto shift = glm::vec3(side * 7.f, 1.1f * std::abs(side), side) * freedom;
+                    return j ? m_Contact.Resolve(p.Rest, p.Rest + shift, width + .08f) : p.Rest;
+                };
+                emit(j == 0, width, pose(0), pose(-1), pose(1));
+            }
+        }
+    }
+
     template<class Project>
     void Draw(const std::vector<glm::vec3>& head, Project project, int width, int height,
               std::vector<float>& depth, std::vector<uint8_t>& pixels, bool clay, float exposure) const
@@ -234,19 +265,12 @@ public:
             {
                 const auto& p = m_Points[j];
                 auto pos = p.Rest + glm::mix(shift, head[p.Vertex] - p.Anchor, p.Contact);
-                if (!m_Brows && HasMotion())
+                if (!m_Brows)
                 {
                     const float t = float(j - strand.Begin) / float(strand.End - strand.Begin - 1);
-                    const float free = glm::smoothstep(0.f, .75f, t) * strand.Flexibility;
-                    auto motion = Motion(i, t) * (free * (1.f - p.Contact));
-                    // Keep the hanging lengths on their own side of the head.
-                    const auto local = pos - m_Eyes;
-                    const float side = local.x < 0.f ? -1.f : 1.f;
-                    const float radius = m_Radius * glm::smoothstep(-14.f, -4.f, local.y) *
-                                         glm::smoothstep(-16.f, -7.f, local.z);
-                    if (std::abs(local.x) > .6f * m_Radius)
-                        motion.x = side * std::max(side * motion.x, std::min(0.f, radius - std::abs(local.x)));
-                    pos += motion;
+                    const float freedom = glm::smoothstep(0.f, .75f, t) * strand.Flexibility;
+                    const auto motion = HasMotion() ? Motion(i, t) * (freedom * (1.f - p.Contact)) : glm::vec3(0);
+                    pos = m_Contact.Resolve(p.Rest, pos + motion);
                 }
                 const auto b = project(pos);
                 const auto d = b - a;
