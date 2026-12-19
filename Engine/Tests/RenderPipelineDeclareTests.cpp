@@ -52222,6 +52222,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             ptService.Schedule(frame, 100u, &rs.Materials());
 
             std::shared_ptr<RGReadbackTicket> ticket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> momentsTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> colorTicket;
+            constexpr size_t kHistoryPixels = 256u * 256u;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
             // The four-vector bounce records follow the sample and previous-hit regions.
             constexpr uint32_t kBounceOffsetWords = 256u * 256u * 5u * 4u;
@@ -52284,6 +52287,14 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (executed == 183)
                 {
                     char name[kRenderViewNameCapacity];
+                    // Both slots have been populated at this resolution. Compare
+                    // the metadata plane to the sample counts in the same slot.
+                    FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
+                    momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kHistoryPixels * 4u * sizeof(float), "PTSC.Moments");
+                    FormatViewName(name, "PathTracing.Accum0.View", viewId, "");
+                    colorTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kHistoryPixels * 8u * sizeof(float), "PTSC.Accum");
                     FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
                     const auto state = frame.FindBuffer(name);
                     if (state.IsValid())
@@ -52305,6 +52316,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     ++executed;
                     if (executed == 184)
                     {
+                        std::vector<float> metadata(kHistoryPixels * 4u);
+                        std::vector<float> colors(kHistoryPixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
+                        ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(float)));
+                        for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
+                        {
+                            ASSERT_EQ(metadata[4u * pixel], colors[8u * pixel + 3u]) << pixel;
+                            ASSERT_EQ(metadata[4u * pixel + 2u], colors[8u * pixel + 7u]) << pixel;
+                        }
                         // B1Pos.w identifies the opaque receiver, even where the white floor
                         // and the white back wall have the same tint through moving glass.
                         std::vector<uint32_t> state(kGuideRows * kRowWords);
