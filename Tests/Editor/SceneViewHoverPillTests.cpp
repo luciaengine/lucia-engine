@@ -237,7 +237,7 @@ TEST(SceneViewHoverPillLayoutTests, WithoutThePointerPlacementThePillSitsAtTheBo
     pane->AddChild(std::move(pillOwned));
 
     InspectorLayoutTesting::InspectorLayoutFixture fixture;
-    fixture.ExtraSheets = {"Assets/UI/controls/SceneViewport/SceneViewport.css"};
+    fixture.ExtraSheets = {"Assets/UI/theme/views.css", "Assets/UI/controls/SceneViewport/SceneViewport.css"};
     if (!fixture.Build(std::move(pane)))
         GTEST_SKIP() << fixture.Diagnostic;
     // The first Show sets the text; the next frames place the pill at its laid-out width.
