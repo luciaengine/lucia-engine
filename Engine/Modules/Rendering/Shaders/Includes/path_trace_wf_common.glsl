@@ -5,6 +5,14 @@
 
 #include "octahedral_normal.glsl"
 
+// Four fixed visibility samples resolve the silhouette during native camera
+// motion. Anchor the shading ray and its virtual image to the same center.
+bool WfCenteredCoverage()
+{
+    return (uFlags.z & 4096u) != 0u && uTraceCfg.y == 1u &&
+           (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && all(equal(uDims.xy, uPrevDims.zw));
+}
+
 // Glass uses negative hit metadata. A moving transmitted ray can store its
 // receiver in the mantissa of a finite value between -2 and -4. Keep five
 // bits per octahedral axis and the high 13 bits of a positive hit distance.

@@ -178,7 +178,7 @@ void main()
 
     vec2 curFullUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
     // Ray generation stores distance from the camera, not from the near plane.
-    // Reuse its exact jittered hit for GI connections and cache deposits.
+    // Reuse its exact primary hit for GI connections and cache deposits.
     // Deferred hits and single sky misses only store the previous position.
     vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
@@ -696,7 +696,7 @@ void main()
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
-                    specPrevUv = PtReflectionHistoryUv(vNdc, p);
+                    specPrevUv = WfCenteredCoverage() ? vNdc * vec2(0.5, -0.5) + 0.5 : PtReflectionHistoryUv(vNdc, p);
                     hasSpecUv = (specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0);
                 }
             }
@@ -1115,8 +1115,7 @@ void main()
 
     // Estimate visibility between the two depth layers only at silhouettes.
     // The top bits of the two RGB10 words store direction and quarter coverage.
-    if (movingTransmission && misses == 0u && gDepth > 0.0 && (uFlags.z & 4096u) != 0u &&
-        (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && all(equal(uDims.xy, uPrevDims.zw)))
+    if (movingTransmission && misses == 0u && gDepth > 0.0 && WfCenteredCoverage())
     {
         const ivec2 delta[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
         uint edgeDirection = 0u;

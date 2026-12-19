@@ -52685,6 +52685,17 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         // Motion coverage must point across an actual depth discontinuity.
                         std::vector<uint32_t> guides(kHistoryPixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(uint32_t)));
+                        // The camera is level in X. Opposite pixel centers on
+                        // the unobstructed floor must have the same ray length
+                        // when separate coverage samples resolve silhouettes.
+                        for (size_t x = 56u; x < 96u; ++x)
+                        {
+                            const size_t row = 240u * 256u;
+                            const float left = std::bit_cast<float>(guides[(row + x) * 8u + 3u]);
+                            const float right = std::bit_cast<float>(guides[(row + 255u - x) * 8u + 3u]);
+                            ASSERT_GT(left, 0.0f);
+                            ASSERT_NEAR(left, right, 1.0e-4f);
+                        }
                         size_t covered = 0;
                         size_t validIndirect = 0;
                         for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
