@@ -11,11 +11,32 @@
     flex-wrap: wrap;
     gap: 6px;
 }
-.humanoid-heading {
+.humanoid-title-row {
+    flex-direction: row;
+    align-items: center;
     flex-shrink: 0;
+    gap: 6px;
+    margin-top: 6px;
+}
+.panel-search-bar.humanoid-search {
+    position: relative;
+    left: unset;
+    right: unset;
+    bottom: unset;
+    width: 48%;
+    max-width: 220px;
+}
+.humanoid-search.hidden {
+    display: none;
+}
+.humanoid-heading {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--ui_color_text_bright);
     font-size: 14px;
-    margin-top: 6px;
 }
 .humanoid-info {
     flex-shrink: 0;

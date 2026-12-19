@@ -10,7 +10,10 @@
     <Button class="small secondary humanoid-scene-tool humanoid-tool-turn" id="HTurn" tooltip="Rotate the character continuously" text="Turntable" />
     <Button class="small secondary humanoid-scene-tool humanoid-tool-settings" id="HSettings" tooltip="View settings" text="View settings" />
   </UIElement>
-  <Label id="CharacterName" class="humanoid-heading" text="Starter" />
+  <UIElement class="humanoid-title-row">
+    <Label id="CharacterName" class="humanoid-heading" text="Starter" />
+    <SearchFieldWithFilter id="HumanoidSearch" class="panel-search-bar humanoid-search" fieldid="HumanoidJointSearch" placeholder="Search joints" />
+  </UIElement>
   <Label id="CharacterStatus" class="humanoid-info" text="Save to Assets, then drag the model into a scene." />
   <UIElement class="humanoid-detached">
     <UIElement id="HumanoidStage" class="humanoid-stage">

@@ -22,6 +22,7 @@
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
+#include "UI/Controls/SearchFieldWithFilter.h"
 #include "UI/InspectorSection.h"
 
 #include <algorithm>
@@ -135,6 +136,19 @@ HumanoidPanel::HumanoidPanel()
 void HumanoidPanel::OnLayoutBound()
 {
     BindTools();
+    if (auto* search = FindById<SearchFieldWithFilter>("HumanoidSearch"_sid).Get())
+    {
+        search->SetRefocusAfterClear(true);
+        auto filter = [this](const std::string& value) {
+            if (m_JointFilter == value)
+                return;
+            m_JointFilter = value;
+            m_JointPage = 0;
+            PostAction([this] { Refresh(); });
+        };
+        search->SetOnQueryChanging(filter);
+        search->SetOnQueryChanged(filter);
+    }
     for (const auto* page : kPages)
     {
         if (auto* button = m_Stage ? m_Stage->FindById<Button>(HashStringId(std::string("Humanoid") + page)).Get() : nullptr)
@@ -242,6 +256,15 @@ void HumanoidPanel::Refresh()
     UpdateButtons();
     if (auto* label = FindById<Label>("CharacterName"_sid).Get())
         label->SetText(m_Name + "  ·  " + (m_ViewSettings ? "View settings" : m_Page));
+    if (auto* search = FindById<SearchFieldWithFilter>("HumanoidSearch"_sid).Get())
+    {
+        if (m_Page == "Pose" && !m_ViewSettings)
+            search->RemoveClass("hidden");
+        else
+            search->AddClass("hidden");
+        if (search->GetValue() != m_JointFilter)
+            search->SetValue(m_JointFilter);
+    }
     auto* fields = FindById<UIElement>("CharacterFields"_sid).Get();
     if (!fields)
         return;
@@ -391,15 +414,6 @@ void HumanoidPanel::AddPose(UIElement& fields)
     const auto& skin = skins[m_Skin];
     if (!skin.contains("joints"))
         return;
-    auto* filter = InspectorUI::AddTextRow(&fields, "Find joint", m_JointFilter);
-    filter->SetOnValueChanged([this](const std::string& value) {
-        if (m_JointFilter != value)
-        {
-            m_JointFilter = value;
-            m_JointPage = 0;
-            PostAction([this] { Refresh(); });
-        }
-    });
     constexpr size_t kPageSize = 24;
     size_t matched = 0;
     if (m_JointPage)
