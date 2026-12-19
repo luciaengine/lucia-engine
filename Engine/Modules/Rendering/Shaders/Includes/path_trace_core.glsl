@@ -2600,6 +2600,16 @@ float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float
     return pdfNee / max(1e-6, pdfNee + pdfSpecCoat);
 }
 
+// A cleared raster depth can precede the first visible draw after a camera
+// change. A false sky sample would persist as mixed silhouette coverage for
+// the entire accumulation. Only skip the ray for a previously confirmed miss.
+bool PtConfirmedSky(uint pixel)
+{
+    if (uFlags.x != 0u || uFlags.w != 0u || any(notEqual(uDims.xy, uPrevDims.xy)))
+        return false;
+    return ge_ptPrevGuide[pixel * 3u].w <= 0.0;
+}
+
 // A jittered pixel can sample several surfaces. Once coverage is mixed,
 // average reflected radiance instead of applying the latest hit's albedo
 // to the whole history. Negative gradient marks this until reprojection.

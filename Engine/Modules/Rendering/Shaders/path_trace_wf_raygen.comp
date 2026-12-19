@@ -133,7 +133,7 @@ void main()
             float maxD = max(dC, max(max(dR, dL), max(dU, dD)));
             float minD = min(dC, min(min(dR, dL), min(dU, dD)));
             bool mayHitTransmission = PtMayHitTransmission(ro, rd);
-            if (maxD <= 1e-6 && !mayHitTransmission)
+            if (maxD <= 1e-6 && !mayHitTransmission && PtConfirmedSky(pxIdx))
             {
                 skipPrimaryRayForSky = true;
             }

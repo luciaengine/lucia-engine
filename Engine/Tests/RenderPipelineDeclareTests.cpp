@@ -48778,7 +48778,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSteamDeckStackCacheRestirGiCh
 
             const Mathematics::Vector4 wallClip =
                 cam.viewProj.Transform(Mathematics::Vector4(eyeX, 0.0f, 0.0f, 1.0f));
-            const float wallRevZ = wallClip.z / std::max(1e-4f, wallClip.w);
+            // Simulate missing raster coverage on startup and after a camera cut.
+            // The wall is already resident in the ray tracing scene.
+            const float wallRevZ = executedFrames < 2 ? 0.0f : wallClip.z / std::max(1e-4f, wallClip.w);
 
             rs.Materials().BeginFrame();
             rs.Materials().FinalizeFrameBuffers();

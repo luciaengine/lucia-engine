@@ -128,7 +128,7 @@ void main()
                 float dD = textureLod(uSceneDepth, clamp(centerUv - vec2(0.0, pxStep.y), vec2(0.0), vec2(1.0)), 0.0).r;
                 float maxD = max(dC, max(max(dR, dL), max(dU, dD)));
                 float minD = min(dC, min(min(dR, dL), min(dU, dD)));
-                if (maxD <= 1e-6 && ((uFlags.z & 128u) == 0u))
+                if (maxD <= 1e-6 && ((uFlags.z & 128u) == 0u) && PtConfirmedSky(pxIdx))
                 {
                     skipPrimaryRayForSky = true;
                 }
