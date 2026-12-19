@@ -915,8 +915,12 @@ void main()
     float glassMeta = movingTransmission ? min(receiver, kGlassMotionHit) : kGlassHit;
     float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
     // Ray generation owns the normal and depth. Adjacent pixels read them during reprojection.
-    ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-    ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+    // A single-sample matte hit usually keeps both original guides.
+    // Preserve the full writes for reconstruction and mixed coverage.
+    if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)))
+        ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
+    if (any(notEqual(gSpecAlbedo, cg2.xyz)))
+        ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
     ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 
     if ((uFlags.z & 1u) == 0u)
