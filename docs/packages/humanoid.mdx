@@ -49,6 +49,14 @@ Choose **Start simulation** to preview gravity, turning and wind on pinned guide
 
 The native module uses a spring per placed groom. Scene wind, the local Wind setting, head turns and sideways acceleration move the tips between two constrained poses. Roots stay fixed. The preview uses individual guides. The scene version uses a reduced range of motion and a neutral head without facial playback. Contact is fitted to the head proportions, so raised shoulders, bulky clothing and external objects may intersect the hair. A viewer without the package shows the resting mesh.
 
+### Assemble a DNA head and body
+
+1. Open a DNA head and edit the face. Load matching eye textures and a groom if available.
+2. In **Export → Full body**, choose **Assemble with body**. Pick a headless, rigged GLB with embedded resources, a Y-up skeleton in meters, a Head joint and inverse bind matrices. Use the same character and rest pose where possible.
+3. Save a new GLB. Open it in Humanoid to inspect the shoulders and turn the Head joint in Pose. If needed, adjust the three head offsets in centimeters before exporting again.
+
+The assembled file retains the body materials, skeleton and clips. The head follows the head and neck bones. Compatible open shoulder loops on a single skin inherit body positions, normals and skin weights. Different loop counts must be equal or an integer multiple on the head. Other topologies may need manual seam work. Supply an already textured body for matching skin. Keep the editable face project for DNA expressions and recalibration. The assembled GLB contains the neutral edited head without the DNA solver.
+
 ## Scene View tools
 
 Dock **Humanoid** beside **Scene View** in the same window. Selecting Humanoid mounts its preview and bottom toolbar. Select another tab in the same dock to hide them. Toggle **Preview** to hide or restore the character and its toolbar without closing the document. These features require the Editor with package Scene View and color picker support.
@@ -73,7 +81,7 @@ Choose a category on the left edge of Scene View. Hover over an icon for its nam
 | Hands | Select a side and turn on **Show guide** for the wrist, knuckle and tip. The measurements use the rest pose in millimeters. Choose a finger to set bend, taper, joint width and nail shape. The thumb has spread and nail controls. **Hand surface** adjusts tendons, veins and warmth. |
 | Feet | Select a side and toe. Adjust length, curl and nail shape. The foot camera isolates the bare feet. Hide clothing for bare feet in the visible outfit export. |
 | Style | Choose a square swatch or open the Inspector color picker from the hex value. The blue outline marks the selected color. **Save swatch** adds a color to a shared palette of up to 16 custom colors. Select one and choose **Remove swatch** to delete it. **Illustrated shading** adds outlines and stepped shading. |
-| Clothing | Select a starter garment, toggle preview visibility and adjust fit and color. **Library** adds or removes the pleated skirt and saves or loads a design for the selected garment. **Strain** shows fitted edge length changes from the original mesh. **Contact** estimates the percentage of triangles touching simplified body volumes in the rest pose. Use **Pattern** to change the top, waist, hem and length. Disable **Link panels** to edit the front and back separately. **Stitch to garment** connects a row on the selected piece to a row on another garment. Set both heights and the strength. **Simulation** offers four fabrics and a wind preview. Use **Move up** or **Move down** with a layer gap to adjust spacing. The preview tests the moving mesh against nearby triangles of inner layers and simplified body volumes. Fast motion and deep intersections can still clip. Older starters share the belt dye with the boots. |
+| Clothing | Select a starter garment, toggle preview visibility and adjust fit and color. **Library** adds or removes the pleated skirt and saves or loads a design for the selected garment. **Strain** shows fitted edge length changes from the original mesh. **Contact** estimates the percentage of triangles touching simplified body volumes in the rest pose. Use **Pattern** to change the top, waist, hem and length. Disable **Link panels** to edit the front and back separately. **Stitch to garment** connects a row on the selected piece to a row on another garment. Set both heights and the strength. **Simulation** offers four fabrics and a wind preview. Use **Move up** or **Move down** with a layer gap to adjust spacing. The preview checks for crossings between frames against inner layers and uses simplified body volumes. Older starters share the belt dye with the boots. |
 | Pose | Select a skin, search or page through joints and rotate them in degrees. For starters, choose a pose tile and adjust strength. **Pose correctives** compensates head and foot rotation. Enable **Skeleton** to drag a joint or its twist ring. With **Mirror edits** enabled, hold Shift while dragging to edit one side. Choose **Bind last sculpt to pose** to fade the most recent displacement as the joint rotations move away from the captured pose. Imported skins use **Retarget pose** with recognized joint names and the initial local rotations. Joints stored as matrices are skipped. Animation tracks can override these rotations. |
 | Dynamics | Set breathing lift in centimeters, hair sway in degrees and damping for the starter’s baked motion. |
 | Animation | Rename embedded clips. Select Idle, Nod, Wave or Walk to play a starter motion. Adjust its duration in seconds, scrub with Time or keep the sampled joint rotations as a pose. Use Animator Preview on a placed character for playback. |
@@ -88,7 +96,21 @@ Select a single mesh part in the hierarchy. In **Morph Target Weights**, drag a 
 
 Saving a starter bakes the current shape into the mesh. The panel restores your slider values when you reopen it. Scene morphs apply additional changes relative to the saved shape, with zero as the default.
 
-The starter uses separate rigid parts bound to bones. The panel edits mesh defaults and material factors. It does not import proprietary rig documents, edit individual strands, simulate garments or author new blend shapes.
+The starter uses separate rigid parts bound to bones. Its pattern and drawing tools depend on that structure. Imported GLBs expose their own materials, skeleton and available shape targets.
+
+### Fit drawings to the starter
+
+In **View settings → Drawing references**, load upright full figures on a transparent or solid background. Keep the upper-left corner clear. Use the same pose and proportions across views. Choose **Fit body** to preserve the joint pose, or **Fit body + pose** to estimate arm and leg angles from the front and back and torso lean from the profile. Both update the editable starter controls. Set **Crown %** and **Floor %** as distances down from the top of each canvas to exclude marks outside the figure. The defaults detect the visible bounds. Turn off **Calibrate views** to preserve the current image placement. Enable **Lower side arms** on the profile for a clearer side view without changing the saved pose. Undo reverses the character edit.
+
+The fit measures silhouettes at the starter’s anatomical heights. Hair, loose clothing, cropped limbs and foreshortening can bias the estimates. Check the joint rotations and shape sliders afterward. **Align all views** alone changes only the images.
+
+### Cut a custom panel
+
+In **Clothing → Pattern**, choose **Front** or **Back**. Turn off **Link panels** for an asymmetric garment. Choose **Draw cut** and click 3 to 48 corners in order. **Back** removes the last point. **Apply cut** closes and triangulates the outline, wraps it around the selected garment and binds it to the starter. Concave shapes are supported. Crossing edges are rejected. **Edit cut** reopens the outline and **Reset cut** restores the original surface. The garment design and editable GLB retain the cut.
+
+Only the central shell of each layer is replaced. Sleeves and trouser legs retain their separate meshes. The drawing area spans one half of the garment. Match endpoints at the left and right edges to join panels. For offsets or different lengths, use **Sew cut edges**. Edge 1 starts at the first corner. Select one front and one back edge and choose **Sew edges**. The two edges meet halfway. Sewing an edge again replaces its previous pairing. Redrawing a cut clears its pairs. Simulation follows vertex travel relative to moving inner triangles and projects contacts outward. Rapid rotation, folds and initial overlaps can still cause intersections.
+
+Choose **Simulation → Dynamic → Keep this frame** to pause the loop. **Rebake drape** recalculates the preview with the current fabric and wind. **Export → Rigged visible outfit** stores the last displayed drape on the rig. The editable project keeps the pattern for further adjustments.
 
 ## Change appearance in a game
 
