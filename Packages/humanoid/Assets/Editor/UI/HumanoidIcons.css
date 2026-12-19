@@ -198,6 +198,10 @@
 .humanoid-scene-bar {
     justify-content: center;
 }
+.humanoid-scene-bar .button.secondary {
+    border-width: 0px;
+    border-color: transparent;
+}
 .humanoid-image {
     flex-grow: 1;
     flex-basis: 0px;
