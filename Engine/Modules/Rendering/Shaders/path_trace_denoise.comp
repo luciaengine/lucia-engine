@@ -77,6 +77,20 @@ shared vec4 tileDepth[96];
 shared vec4 tileAlbedo[192];
 shared vec4 tileColor[192];
 
+// Sharp reflections use a two-tap border on the first pass even in motion.
+// Later motion passes load just the 10x6 footprint of the 3x3 filter.
+uint DenoiseBorder()
+{
+    return uFlags.x == 0u && uFlags.w != 0u ? 1u : 2u;
+}
+
+int DenoiseTap(int dx, int dy)
+{
+    int border = int(DenoiseBorder());
+    return (int(gl_LocalInvocationID.y) + dy + border) * (8 + 2 * border) +
+           int(gl_LocalInvocationID.x) + dx + border;
+}
+
 float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint lobe, bool tiled)
 {
     float sumL = 0.0;
@@ -90,7 +104,7 @@ float EstimateSpatialVariance(ivec2 p, ivec2 dims, vec3 cN, vec3 cAlbedo, uint l
             if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
-            int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+            int tap = DenoiseTap(dx, dy);
             vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u + 0u];
             vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             if (qg0.w > 0.0 && dot(cN, qg0.xyz) > 0.88 && length(cAlbedo - qgAl.xyz) < 0.35)
@@ -162,7 +176,7 @@ vec3 SuppressIsolatedFireflies(
             if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                 continue;
             uint qIdx = uint(q.y * dims.x + q.x);
-            int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+            int tap = DenoiseTap(dx, dy);
             vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
             if (qg0.w <= 0.0 || dot(cN, qg0.xyz) <= 0.85)
                 continue;
@@ -271,13 +285,6 @@ vec3 FilterMixedDiffuse(ivec2 p, ivec2 dims, vec3 center, float depth)
         }
     }
     return sum / weight;
-}
-
-// Sharp reflections use a two-tap border on the first pass even in motion.
-// Later motion passes load just the 10x6 footprint of the 3x3 filter.
-uint DenoiseBorder()
-{
-    return uFlags.x == 0u && uFlags.w != 0u ? 1u : 2u;
 }
 
 vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
@@ -396,7 +403,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                     if (q.x < 0 || q.y < 0 || q.x >= dims.x || q.y >= dims.y)
                         continue;
                     uint qIdx = uint(q.y * dims.x + q.x);
-                    int tap = (int(gl_LocalInvocationID.y) + dy + 2) * 12 + int(gl_LocalInvocationID.x) + dx + 2;
+                    int tap = DenoiseTap(dx, dy);
                     vec4 qg0 = localTap ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
                     vec4 qg2 = localTap ? tileAlbedo[2 * tap + 1] : ge_dnGuide[qIdx * 3u + 2u];
                     float qHit = localTap ? tileAlbedo[2 * tap].w : ge_dnGuide[qIdx * 3u + 1u].w;
@@ -538,9 +545,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                 continue;
 
             uint qIdx = uint(q.y * dims.x + q.x);
-            int border = int(DenoiseBorder());
-            int tap = (int(gl_LocalInvocationID.y) + dy + border) * (8 + 2 * border) +
-                      int(gl_LocalInvocationID.x) + dx + border;
+            int tap = DenoiseTap(dx, dy);
             vec4 qg0 = tiled ? tileDepth[tap] : ge_dnGuide[qIdx * 3u];
             vec4 qgAl = tiled ? tileAlbedo[2 * tap + int(lobe)] : ge_dnGuide[qIdx * 3u + 1u + lobe];
             float qDepth = qg0.w;
@@ -672,12 +677,12 @@ void main()
     // pixels. Leave all scales enabled for the higher quality settings.
     bool adaptiveFinal = uFlags.y != 0u && uFlags.z == 1u;
     tiled = tiled && !adaptiveFinal;
+    uint radius = DenoiseBorder();
+    uint pitch = 8u + radius * 2u;
     if (tiled)
     {
         ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + gl_WorkGroupID.xy % stride);
         p = origin + ivec2(gl_LocalInvocationID.xy * stride);
-        uint radius = DenoiseBorder();
-        uint pitch = 8u + radius * 2u;
         for (uint i = gl_LocalInvocationIndex; i < pitch * (4u + radius * 2u); i += 32u)
         {
             ivec2 offset = ivec2(i % pitch, i / pitch) - int(radius);
@@ -695,7 +700,7 @@ void main()
         return;
 
     uint pxIdx = uint(p.y * dims.x + p.x);
-    uint center = (gl_LocalInvocationID.y + 2u) * 12u + gl_LocalInvocationID.x + 2u;
+    uint center = uint(DenoiseTap(0, 0));
     vec4 cg0 = tiled ? tileDepth[center] : ge_dnGuide[pxIdx * 3u];
     vec4 cg1 = tiled ? tileAlbedo[center * 2u + 0u] : ge_dnGuide[pxIdx * 3u + 1u];
     vec4 cg2 = tiled ? tileAlbedo[center * 2u + 1u] : ge_dnGuide[pxIdx * 3u + 2u];
@@ -718,8 +723,8 @@ void main()
         bool unitTile = tiled && uDims.z == 1u;
         float zL = unitTile ? tileDepth[center - 1u].w : ReadDepthClamped(p - ivec2(1, 0), dims);
         float zR = unitTile ? tileDepth[center + 1u].w : ReadDepthClamped(p + ivec2(1, 0), dims);
-        float zD = unitTile ? tileDepth[center - 12u].w : ReadDepthClamped(p - ivec2(0, 1), dims);
-        float zU = unitTile ? tileDepth[center + 12u].w : ReadDepthClamped(p + ivec2(0, 1), dims);
+        float zD = unitTile ? tileDepth[center - pitch].w : ReadDepthClamped(p - ivec2(0, 1), dims);
+        float zU = unitTile ? tileDepth[center + pitch].w : ReadDepthClamped(p + ivec2(0, 1), dims);
 
         float dZx = (zL > 0.0 && zR > 0.0) ? (0.5 * abs(zR - zL))
                   : (zL > 0.0)             ? abs(cDepth - zL)
