@@ -9,6 +9,7 @@
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Weather/TerrainRainCover.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/Geometry.h"
 #include "Terrain/HybridTerrain.h"
 #include "Types/FlatMap.h"
@@ -242,7 +243,74 @@ void PackHeights(RainShelterField& field, const HeightRaster& raster)
 
 using RangeTrees = FlatMap<const Mesh*, std::vector<RainRange>>;
 
-void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees)
+void Rasterize(HeightRaster& raster, std::span<const RainMesh> meshes, const RangeTrees& trees)
+{
+    for (const auto& source : meshes)
+    {
+        const auto& indices = source.Geometry->Indices;
+        const auto count = source.Geometry->Vertices.size();
+        const auto& ranges = *trees.Find(source.Geometry.get());
+        size_t first = 0;
+        for (size_t node = 0; node < ranges.size();)
+        {
+            const auto& range = ranges[node];
+            if (HasSample(raster, source.Transform, range.Bounds))
+            {
+                if (range.Next != node + 1)
+                {
+                    ++node;
+                    continue;
+                }
+                for (size_t i = first; i + 2 < range.End; i += 3)
+                    if (indices[i] < count && indices[i + 1] < count && indices[i + 2] < count)
+                        raster.Triangle(source.Owner, VertexPosition(source, indices[i]),
+                                        VertexPosition(source, indices[i + 1]), VertexPosition(source, indices[i + 2]));
+            }
+            first = range.End;
+            node = range.Next;
+        }
+    }
+}
+
+// Each entity contributes one source. Reduce contiguous batches in source order
+// so equal heights choose the same owner as the serial rasterizer.
+void RasterizeBatches(HeightRaster& raster, std::span<const RainMesh> meshes, const RangeTrees& trees,
+                      JobSystem::WorkStealingThreadPool* jobs)
+{
+    struct Batch
+    {
+        RainShelterField Field;
+        std::array<float, kRainMapCells> Top;
+    };
+    constexpr size_t kBatchCount = 8;
+    std::vector<Batch> batches(kBatchCount);
+    const bool complete = JobSystem::ParallelFor(jobs, kBatchCount, [&](size_t index)
+    {
+        auto& batch = batches[index];
+        HeightRaster local{batch.Field, {}, raster.X, raster.Z};
+        local.Top.fill(-std::numeric_limits<float>::infinity());
+        batch.Field.Below.fill(-std::numeric_limits<float>::infinity());
+        const size_t first = meshes.size() * index / kBatchCount;
+        const size_t end = meshes.size() * (index + 1) / kBatchCount;
+        Rasterize(local, meshes.subspan(first, end - first), trees);
+        batch.Top = local.Top;
+    });
+    if (!complete)
+        return Rasterize(raster, meshes, trees);
+    for (const auto& batch : batches)
+    {
+        for (uint32 i = 0; i < kRainMapCells; ++i)
+        {
+            if (!std::isfinite(batch.Top[i]))
+                continue;
+            raster.Sample(i, batch.Field.Owners[i], batch.Top[i]);
+            raster.Field.Below[i] = std::max(raster.Field.Below[i], batch.Field.Below[i]);
+        }
+    }
+}
+
+void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, RangeTrees& trees,
+              JobSystem::WorkStealingThreadPool* jobs)
 {
     field.Map = {};
     if (meshes.empty())
@@ -278,32 +346,15 @@ void BuildMap(RainShelterField& field, const std::vector<RainMesh>& meshes, Rang
 
     for (const auto& source : meshes)
     {
-        const auto& indices = source.Geometry->Indices;
-        const auto count = source.Geometry->Vertices.size();
         auto& ranges = trees.GetOrInsert(source.Geometry.get());
         if (ranges.empty())
-            BuildRanges(ranges, *source.Geometry, 0, indices.size());
-
-        size_t first = 0;
-        for (size_t node = 0; node < ranges.size();)
-        {
-            const auto& range = ranges[node];
-            if (HasSample(raster, source.Transform, range.Bounds))
-            {
-                if (range.Next != node + 1)
-                {
-                    ++node;
-                    continue;
-                }
-                for (size_t i = first; i + 2 < range.End; i += 3)
-                    if (indices[i] < count && indices[i + 1] < count && indices[i + 2] < count)
-                        raster.Triangle(source.Owner, VertexPosition(source, indices[i]),
-                                        VertexPosition(source, indices[i + 1]), VertexPosition(source, indices[i + 2]));
-            }
-            first = range.End;
-            node = range.Next;
-        }
+            BuildRanges(ranges, *source.Geometry, 0, source.Geometry->Indices.size());
     }
+
+    if (jobs && jobs->GetWorkerCount() && meshes.size() >= 16)
+        RasterizeBatches(raster, meshes, trees, jobs);
+    else
+        Rasterize(raster, meshes, trees);
     PackHeights(field, raster);
 }
 }
@@ -473,7 +524,7 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
                 current.Insert(source.Geometry.get());
             cache.Trees.EraseIf([&](const Mesh* mesh, const auto&) { return !current.Contains(mesh); });
         }
-        BuildMap(cache.Field, sources, cache.Trees);
+        BuildMap(cache.Field, sources, cache.Trees, patch ? EngineCore::GetInstance().FindJobSystem() : nullptr);
         if (!patch)
             cache.Trees.Clear();
         cache.Previous.swap(sources);
