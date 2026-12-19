@@ -6,6 +6,7 @@
 #include "FaceShape.h"
 #include "FabricInspection.h"
 #include "Tailoring.h"
+#include "LayerContact.h"
 #include "FacePlayback.h"
 #include "SceneHead.h"
 #include "StarterRig.h"
@@ -652,7 +653,22 @@ public:
                 if (Starter && Skeleton && page == "Pose")
                     Joints.push_back({bones.back().second, rig.BoneNodes[bones.size() - 1]});
             }
+        LayerContact layers;
+        std::vector<size_t> drawOrder;
         for (size_t i = 0; i < m_Model->GetMeshCount() && i < m_MeshIds.size(); ++i)
+            drawOrder.push_back(i);
+        if (Starter && SimulateCloth)
+        {
+            auto layer = [&](size_t i) {
+                const auto& mesh = model["meshes"][m_MeshIds[i]];
+                const int id = FabricInspection::Garment(mesh.value("name", std::string{}));
+                return id < 0 ? -1 : pattern.Layer(id);
+            };
+            std::stable_sort(drawOrder.begin(), drawOrder.end(), [&](size_t a, size_t b) {
+                return layer(a) < layer(b);
+            });
+        }
+        for (size_t i : drawOrder)
         {
             const auto& mesh = m_Model->GetMeshes()[i];
             m_Current = m_MeshIds[i];
@@ -738,6 +754,7 @@ public:
             std::vector<float> lighting;
             if (output)
                 output->Begin(name);
+            std::vector<glm::vec3> contacts;
             points.reserve(vertices.size());
             projected.reserve(vertices.size());
             lighting.reserve(vertices.size());
@@ -790,6 +807,11 @@ public:
                         normal = posedNormal;
                     }
                 }
+                if (SimulateCloth && garment >= 0)
+                {
+                    p = layers.Resolve(garment, p, std::max(.002f, pattern.Spacing));
+                    contacts.push_back(p);
+                }
                 normal = turn * normal;
                 if (Starter && (page == "Hands" || page == "Feet"))
                     normal = {normal.x, normal.z, normal.y};
@@ -799,6 +821,13 @@ public:
                     output->Vertex(p, glm::make_vec2(vertices[v].TexCoords));
                 projected.push_back(project(p));
             }
+            if (!contacts.empty())
+                for (size_t j = 2; j < mesh.Indices.size(); j += 3)
+                {
+                    const auto a = mesh.Indices[j-2], b = mesh.Indices[j-1], c = mesh.Indices[j];
+                    if (std::max({a,b,c}) < contacts.size())
+                        layers.Add(garment,contacts[a],contacts[b],contacts[c]);
+                }
             if (output)
             {
                 for (size_t k = 2; k < mesh.Indices.size(); k += 3)

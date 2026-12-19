@@ -334,7 +334,7 @@ public:
                 const float freedom = m_Brows ? 0.f : t * t * strand.Flexibility * (1.f - p.Contact);
                 auto pose = [&](float side) {
                     const auto shift = glm::vec3(side * 7.f, 1.1f * std::abs(side), side) * freedom;
-                    return j ? m_Contact.Resolve(p.Rest, p.Rest + shift, width + .08f) : p.Rest;
+                    return j ? m_Contact.Resolve(p.Rest - edit.Comb * (t*t), p.Rest + shift, width + .08f) : p.Rest;
                 };
                 emit(j == 0, width, pose(0), pose(-1), pose(1), edit.Tint);
             }
@@ -350,6 +350,7 @@ public:
             m_Picks.assign(width * height, 0);
             m_PickWidth = width;
         }
+        StrandContact strands;
         const auto natural = clay ? glm::vec3(155) : m_Brows ? glm::vec3(48,26,21) : glm::vec3(60,34,25);
         for (size_t i = 0; i < m_Strands.size(); ++i)
         {
@@ -368,7 +369,10 @@ public:
                 {
                     const float freedom = glm::smoothstep(0.f, .75f, t) * strand.Flexibility;
                     const auto motion = HasMotion() ? Motion(i, t) * (freedom * (1.f - p.Contact)) : glm::vec3(0);
-                    pos = m_Contact.Resolve(p.Rest, pos + motion);
+                    pos += motion;
+                    if (Simulate && t > .05f)
+                        pos = strands.Resolve(i, pos);
+                    pos = m_Contact.Resolve(p.Rest - edit.Comb * (t*t), pos);
                 }
                 const auto b = project(pos);
                 const auto d = b - a;

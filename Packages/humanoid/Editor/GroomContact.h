@@ -1,9 +1,41 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <vector>
 
 namespace GameEngine::Humanoid
 {
+// A bounded spatial hash for moving hair samples in centimeters.
+// Hash collisions replace a sample. Only actual near neighbors exert a force.
+class StrandContact
+{
+    struct Sample
+    {
+        glm::vec3 Point{};
+        size_t Strand = SIZE_MAX;
+    };
+    std::vector<Sample> m_Grid;
+
+public:
+    glm::vec3 Resolve(size_t strand, glm::vec3 point)
+    {
+        if (m_Grid.empty())
+            m_Grid.resize(1u << 17);
+        const auto c = glm::ivec3(glm::clamp(glm::floor(point * 8.f), -1.e6f, 1.e6f));
+        const auto key = unsigned(c.x) * 73856093u ^ unsigned(c.y) * 19349663u ^ unsigned(c.z) * 83492791u;
+        auto& cell = m_Grid[key % m_Grid.size()];
+        if (cell.Strand != SIZE_MAX && cell.Strand != strand)
+        {
+            const auto delta = point - cell.Point;
+            const float distance = glm::length(delta);
+            if (distance < .045f)
+                point += (.045f - distance) * (distance > .0001f ? delta / distance : glm::vec3(1,0,0));
+        }
+        cell = {point,strand};
+        return point;
+    }
+};
+
 // Measurements in head space relative to the eye midpoint. Use a fixed
 // separating plane per contact, so interpolating two corrected ribbon poses
 // cannot take a shortcut through the collider.

@@ -779,3 +779,19 @@ TEST(Humanoid, BrushSmoothsLocalDisplacementAndViewsRetainRegistration)
     EXPECT_FLOAT_EQ(preview.Drawing().Scale, 1.7f);
 }
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ContactSeparatesDifferentGarmentsAndStrands)
+{
+    LayerContact layers;
+    layers.Add(0, {-.04f,.99f,.2f},{.04f,.99f,.2f},{0,1.04f,.2f});
+    const glm::vec3 p(0,1,.199f);
+    EXPECT_EQ(layers.Resolve(0,p,.005f), p);
+    EXPECT_NEAR(layers.Resolve(1,p,.005f).z, .205f, .0001f);
+    StrandContact hair;
+    const glm::vec3 point(0,-5,2);
+    EXPECT_EQ(hair.Resolve(0, point), point);
+    EXPECT_GT(glm::distance(point, hair.Resolve(1,point)), .001f);
+}
+}
