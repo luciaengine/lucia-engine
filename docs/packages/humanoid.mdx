@@ -9,9 +9,13 @@ Enable **Humanoid** in Package Manager and open **Humanoid** from the toolbar. A
 
 1. Choose **New starter** for a stylized character with a skeleton, a breathing animation and separate clothing, hair and face meshes. **Open GLB** loads your own binary glTF 2.0 model instead. Embed its buffers and textures when exporting.
 2. Adjust the available shape keys. Each slider uses the targets from one mesh. A model without morph targets has material controls only.
-3. Adjust the linear red, green and blue factors for a material. They multiply the base texture and affect every part that shares that material.
+3. Adjust the roughness and linear red, green and blue factors for a material. The color factors multiply the base texture. All parts that share the material change together.
 4. Choose **Save as** and enter a new name ending in `.glb` inside the project's **Assets** folder. Drag the model from Assets into a scene to inspect it. Save the configured hierarchy as a prefab to reuse it.
 5. Reopen the saved GLB to continue editing. Save before starting another character. An animation that keys a weight can override its default during playback.
+
+## Edit a placed character
+
+Select a single mesh part in the hierarchy. In **Morph Target Weights**, drag a label or slider, or enter a number. Double-click the label to reset the weight to its mesh default. Save the scene to keep instance edits. Reopen the GLB in Humanoid to change the defaults for new instances.
 
 The starter uses separate rigid parts bound to bones. The panel edits mesh defaults and material factors. It does not import proprietary rig documents, edit individual strands, simulate garments or author new blend shapes.
 

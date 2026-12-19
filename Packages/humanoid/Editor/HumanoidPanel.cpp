@@ -10,7 +10,8 @@
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
-#include "UI/Controls/Slider.h"
+#include "Inspectors/InspectorDragHelpers.h"
+#include "UI/InspectorSection.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -26,25 +27,27 @@ std::string Name(const Json& item, const std::string& fallback)
     return item.contains("name") && item["name"].is_string() ? item["name"].get<std::string>() : fallback;
 }
 
-void Caption(UIElement& fields, const std::string& text, bool heading = false)
+UIElement& Section(UIElement& parent, const std::string& title)
+{
+    auto section = std::make_unique<InspectorSection>(title);
+    auto* body = section->GetContentRoot();
+    parent.AddChild(std::move(section));
+    return *body;
+}
+
+void Caption(UIElement& fields, const std::string& text)
 {
     auto label = std::make_unique<Label>();
     label->SetText(text);
-    label->AddClass(heading ? "humanoid-heading" : "humanoid-info");
+    label->AddClass("humanoid-info");
     fields.AddChild(std::move(label));
 }
 
 void Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change)
 {
-    Caption(fields, name);
-    auto slider = std::make_unique<Slider>();
-    slider->AddClass("humanoid-slider");
-    slider->SetMin(std::min(0.f, current));
-    slider->SetMax(std::max(1.f, current));
-    slider->SetShowValueBubble(true);
-    slider->SetValueWithoutNotify(current);
-    slider->SetOnValueChanged(std::move(change));
-    fields.AddChild(std::move(slider));
+    auto row = InspectorDrag::AddFloatSliderRow(&fields, name, current, std::min(0.f, current),
+                                               std::max(1.f, current), change, change, name.c_str());
+    InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, current);
 }
 }
 
@@ -101,7 +104,12 @@ void HumanoidPanel::Save()
     if (path.empty())
         return;
     if (!path.has_extension())
+    {
         path += ".glb";
+        std::error_code error;
+        if (std::filesystem::exists(path, error) || error)
+            return Status("Choose the full .glb filename to confirm replacement.");
+    }
     if (LowerCaseExtension(path) != ".glb" || RelativePathUnderRoot(path, root).empty())
         return Status("Choose a .glb file inside the project's Assets folder.");
     const auto bytes = m_Document.Encode();
@@ -124,20 +132,19 @@ void HumanoidPanel::Refresh()
         return;
     fields->RemoveAllChildren();
     Status("Save to Assets, then drag the model into a scene.");
-    AddMorphs(*fields);
+    AddMorphs(Section(*fields, "Body and face"));
     AddMaterials(*fields);
     const auto& model = m_Document.Model;
     if (model.contains("animations"))
     {
-        Caption(*fields, "Animation clips", true);
+        auto& clips = Section(*fields, "Animation clips");
         for (const auto& clip : model["animations"])
-            Caption(*fields, Name(clip, "Unnamed clip"));
+            Caption(clips, Name(clip, "Unnamed clip"));
     }
 }
 
 void HumanoidPanel::AddMorphs(UIElement& fields)
 {
-    Caption(fields, "Body and face", true);
     auto& model = m_Document.Model;
     auto& meshes = model["meshes"];
     bool found = false;
@@ -183,10 +190,15 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         const auto& material = materials[index];
         if (!material.is_object())
             continue;
-        Caption(fields, Name(material, "Material " + std::to_string(index + 1)) + " · Linear tint", true);
+        auto& section = Section(fields, Name(material, "Material " + std::to_string(index + 1)));
         const auto pbr = material.value("pbrMetallicRoughness", Json::object());
         if (!pbr.is_object())
             continue;
+        const float roughness = pbr.contains("roughnessFactor") && pbr["roughnessFactor"].is_number()
+            ? pbr["roughnessFactor"].get<float>() : 1.f;
+        Control(section, "Roughness", roughness, [this, index](float value) {
+            m_Document.Model["materials"][index]["pbrMetallicRoughness"]["roughnessFactor"] = value;
+        });
         const auto color = pbr.value("baseColorFactor", Json::array({1, 1, 1, 1}));
         if (!color.is_array() || color.size() != 4)
             continue;
@@ -195,7 +207,7 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         {
             if (!color[i].is_number())
                 continue;
-            Control(fields, kChannels[i], color[i].get<float>(), [this, index, i](float value) {
+            Control(section, kChannels[i], color[i].get<float>(), [this, index, i](float value) {
                 auto& tint = m_Document.Model["materials"][index]["pbrMetallicRoughness"]["baseColorFactor"];
                 if (tint.is_null())
                     tint = {1, 1, 1, 1};

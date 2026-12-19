@@ -31,6 +31,27 @@ TEST(Humanoid, StarterImportsWithSkinClipAndEditableWeights)
     EXPECT_EQ(asset.GetAnimationNames()[0], "Idle");
 }
 
+TEST(Humanoid, FringeLengthKeepsRootsFixedAndMovesTips)
+{
+    const auto bytes = MakeStarterRig().Encode();
+    ModelAsset asset(GUID::Generate(), "Starter.glb");
+    ASSERT_TRUE(asset.LoadFromData({reinterpret_cast<const uint8*>(bytes.data()), bytes.size()}));
+    for (const auto& mesh : asset.GetMeshes())
+    {
+        if (mesh.Name != "Fringe")
+            continue;
+        ASSERT_EQ(mesh.MorphTargets.size(), 1u);
+        EXPECT_EQ(mesh.MorphTargets.front().Name, "Length");
+        const float full = 1.f;
+        const Mesh longer = CreateMorphedMesh(mesh, &full, 1);
+        ASSERT_FALSE(longer.Vertices.empty());
+        EXPECT_FLOAT_EQ(longer.Vertices.front().Position[1], mesh.Vertices.front().Position[1]);
+        EXPECT_NEAR(longer.Vertices.back().Position[1], mesh.Vertices.back().Position[1] - .055f, .00001f);
+        return;
+    }
+    FAIL() << "Starter has no fringe mesh";
+}
+
 TEST(Humanoid, RefusesIncompleteOrExternalAssetsAndKeepsCurrentCharacter)
 {
     auto document = MakeStarterRig();

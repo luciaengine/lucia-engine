@@ -7,6 +7,7 @@
 #include "Types/Types.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -93,6 +94,62 @@ public:
                     indices.insert(indices.end(), {b, d, c});
             }
         }
+        AddMesh(name, material, positions, normals, joints, weights, indices, target, deltas);
+    }
+
+    // Sweep tapered locks from the crown. The length target leaves each root fixed.
+    void Fringe(int head, int material)
+    {
+        constexpr int kLocks = 12;
+        constexpr int kSegments = 12;
+        constexpr int kSides = 8;
+        std::vector<Vector3> positions, normals, deltas;
+        std::vector<uint16> indices;
+        std::vector<uint8> joints;
+        std::vector<Vector4> weights;
+        for (int lock = 0; lock < kLocks; ++lock)
+        {
+            const float across = 2.f * lock / (kLocks - 1) - 1.f;
+            const float arc = across * 1.21f;
+            const Vector3 outward{std::sin(arc), 0, std::cos(arc)};
+            const Vector3 tangent{outward.z, 0, -outward.x};
+            const float length = .147f + .043f * std::abs(across) + .014f * std::sin(lock * 3.f);
+            for (int segment = 0; segment <= kSegments; ++segment)
+            {
+                const float t = static_cast<float>(segment) / kSegments;
+                const float sweep = .046f * std::sin(2.4f * t);
+                const float reach = .084f + .086f * std::sin(1.7f * t);
+                const auto center = Vector3{0, 1.783f - t * length, -.009f} + outward * reach + tangent * sweep;
+                const float radius = .034f * (1.f - .98f * t * t);
+                const uint16 base = static_cast<uint16>(positions.size());
+                for (int side = 0; side < kSides; ++side)
+                {
+                    const float angle = 2.f * std::numbers::pi_v<float> * side / kSides;
+                    const auto normal = tangent * std::cos(angle) + outward * std::sin(angle);
+                    positions.push_back(center + normal * radius);
+                    normals.push_back(normal);
+                    deltas.emplace_back(0, -.055f * t * t, 0);
+                    joints.insert(joints.end(), {static_cast<uint8>(head), 0, 0, 0});
+                    weights.emplace_back(1, 0, 0, 0);
+                    if (segment == kSegments)
+                        continue;
+                    const uint16 a = base + side;
+                    const uint16 b = base + (side + 1) % kSides;
+                    const uint16 c = a + kSides;
+                    const uint16 d = b + kSides;
+                    indices.insert(indices.end(), {a, b, c, b, d, c});
+                }
+            }
+        }
+        AddMesh("Fringe", material, positions, normals, joints, weights, indices, "Length", deltas);
+    }
+
+private:
+    void AddMesh(const std::string& name, int material, const std::vector<Vector3>& positions,
+                 const std::vector<Vector3>& normals, const std::vector<uint8>& joints,
+                 const std::vector<Vector4>& weights, const std::vector<uint16>& indices,
+                 const char* target, const std::vector<Vector3>& deltas)
+    {
         const int position = Buffer(positions, "VEC3", kFloat);
         Bounds(position, positions);
         Json attributes = {{"POSITION", position}, {"NORMAL", Buffer(normals, "VEC3", kFloat)},
@@ -115,6 +172,7 @@ public:
         m_Model["meshes"].push_back(std::move(mesh));
     }
 
+public:
     CharacterDocument Finish(int spine)
     {
         m_Model["skins"][0]["inverseBindMatrices"] = Buffer(m_Bind, "MAT4", kFloat);
@@ -177,16 +235,28 @@ CharacterDocument MakeStarterRig()
     const int chest = rig.Joint("Chest", spine, {0, 1.18f, 0});
     const int neck = rig.Joint("Neck", chest, {0, 1.36f, 0});
     const int head = rig.Joint("Head", neck, {0, 1.43f, 0});
-    for (float side : {-1.f, 1.f})
+    struct Limb
     {
-        const std::string prefix = side < 0 ? "Right" : "Left";
+        int Arm;
+        int Elbow;
+        int Hand;
+        int Thigh;
+        int Knee;
+        int Foot;
+    };
+    std::array<Limb, 2> limbs{};
+    for (size_t i = 0; i < limbs.size(); ++i)
+    {
+        const float side = i == 0 ? -1.f : 1.f;
+        const std::string prefix = i == 0 ? "Right" : "Left";
+        auto& limb = limbs[i];
         const int shoulder = rig.Joint(prefix + "Shoulder", chest, {side * .11f, 1.27f, 0});
-        const int arm = rig.Joint(prefix + "UpperArm", shoulder, {side * .23f, 1.27f, 0});
-        const int elbow = rig.Joint(prefix + "LowerArm", arm, {side * .49f, 1.27f, 0});
-        rig.Joint(prefix + "Hand", elbow, {side * .72f, 1.27f, 0});
-        const int thigh = rig.Joint(prefix + "UpperLeg", hips, {side * .11f, .84f, 0});
-        const int knee = rig.Joint(prefix + "LowerLeg", thigh, {side * .11f, .46f, 0});
-        rig.Joint(prefix + "Foot", knee, {side * .11f, .12f, 0});
+        limb.Arm = rig.Joint(prefix + "UpperArm", shoulder, {side * .23f, 1.27f, 0});
+        limb.Elbow = rig.Joint(prefix + "LowerArm", limb.Arm, {side * .49f, 1.27f, 0});
+        limb.Hand = rig.Joint(prefix + "Hand", limb.Elbow, {side * .72f, 1.27f, 0});
+        limb.Thigh = rig.Joint(prefix + "UpperLeg", hips, {side * .11f, .84f, 0});
+        limb.Knee = rig.Joint(prefix + "LowerLeg", limb.Thigh, {side * .11f, .46f, 0});
+        limb.Foot = rig.Joint(prefix + "Foot", limb.Knee, {side * .11f, .12f, 0});
     }
 
     enum Material { Skin, Hair, Jacket, Denim, Leather, Eyes, Trim };
@@ -204,26 +274,28 @@ CharacterDocument MakeStarterRig()
     rig.Part("Crown", head, Hair, {0, 1.67f, -.024f}, {.183f, .127f, .173f}, "Volume", {.016f, .05f, .015f});
     rig.Part("Back hair", head, Hair, {0, 1.56f, -.108f}, {.173f, .161f, .094f},
              "Length", {0, .13f, 0}, {0, -.13f, 0});
+    rig.Fringe(head, Hair);
     rig.Part("Scarf", neck, Trim, {0, 1.375f, 0}, {.153f, .073f, .138f});
     rig.Part("Jacket", chest, Jacket, {0, 1.14f, 0}, {.24f, .28f, .15f}, "Chest", {.046f, 0, .04f});
     rig.Part("Waist", spine, Jacket, {0, .98f, 0}, {.205f, .181f, .146f}, "Fit", {.04f, 0, .02f});
     rig.Part("Belt", hips, Leather, {0, .9f, 0}, {.219f, .065f, .155f});
     rig.Part("Pants", hips, Denim, {0, .821f, 0}, {.211f, .142f, .143f}, "Hips", {.035f, 0, .024f});
-    for (int i = 0; i < 2; ++i)
+    for (size_t i = 0; i < limbs.size(); ++i)
     {
         const float side = i == 0 ? -1.f : 1.f;
         const std::string prefix = i == 0 ? "Right " : "Left ";
-        const int arm = head + 2 + i * 7;
+        const auto& limb = limbs[i];
         rig.Part(prefix + "eye", head, Eyes, {side * .063f, 1.577f, .145f}, {.017f, .029f, .013f},
                  "Blink", {0, -.026f, 0});
         rig.Part(prefix + "ear", head, Skin, {side * .155f, 1.55f, 0}, {.034f, .045f, .031f});
-        rig.Part(prefix + "sleeve", arm, Jacket, {side * .346f, 1.268f, 0}, {.189f, .099f, .099f});
-        rig.Part(prefix + "forearm", arm + 1, Jacket, {side * .589f, 1.27f, 0}, {.152f, .078f, .078f});
-        rig.Part(prefix + "hand", arm + 2, Skin, {side * .76f, 1.27f, 0}, {.091f, .056f, .068f});
-        rig.Part(prefix + "thigh", arm + 3, Denim, {side * .11f, .645f, 0}, {.106f, .255f, .112f});
-        rig.Part(prefix + "shin", arm + 4, Denim, {side * .11f, .345f, 0}, {.087f, .203f, .09f});
-        rig.Part(prefix + "boot", arm + 4, Leather, {side * .11f, .184f, 0}, {.096f, .134f, .098f});
-        rig.Part(prefix + "foot", arm + 5, Leather, {side * .11f, .077f, .047f}, {.101f, .077f, .154f});
+        rig.Part(prefix + "sleeve", limb.Arm, Jacket, {side * .346f, 1.268f, 0}, {.189f, .099f, .099f},
+                 "Puff", {0, .04f, .04f});
+        rig.Part(prefix + "forearm", limb.Elbow, Jacket, {side * .589f, 1.27f, 0}, {.152f, .078f, .078f});
+        rig.Part(prefix + "hand", limb.Hand, Skin, {side * .76f, 1.27f, 0}, {.091f, .056f, .068f});
+        rig.Part(prefix + "thigh", limb.Thigh, Denim, {side * .11f, .645f, 0}, {.106f, .255f, .112f});
+        rig.Part(prefix + "shin", limb.Knee, Denim, {side * .11f, .345f, 0}, {.087f, .203f, .09f});
+        rig.Part(prefix + "boot", limb.Knee, Leather, {side * .11f, .184f, 0}, {.096f, .134f, .098f});
+        rig.Part(prefix + "foot", limb.Foot, Leather, {side * .11f, .077f, .047f}, {.101f, .077f, .154f});
     }
     return rig.Finish(spine);
 }
