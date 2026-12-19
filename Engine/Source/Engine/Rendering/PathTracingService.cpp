@@ -1053,15 +1053,15 @@ void PathTracingService::LoadShaders()
     // reflection reconstruction and the first pass can drop variance reads.
     if (m_DenoisePipeline.IsValid())
     {
-        for (uint32_t i = 0; i < m_MotionDenoisePipelines.size(); ++i)
+        for (uint32_t passIndex = 0; passIndex < m_MotionDenoisePipelines.size(); ++passIndex)
         {
             const auto* desc = m_Device->LookupComputePipeline(m_DenoisePipeline);
             if (!desc)
                 break;
             auto motion = *desc;
-            motion.Specialization.emplace().AddConstant(0u, i + 1u);
+            motion.Specialization.emplace().AddConstant(0u, passIndex + 1u);
             motion.DebugName += ".Motion";
-            m_MotionDenoisePipelines[i] = m_Device->InternComputePipeline(motion);
+            m_MotionDenoisePipelines[passIndex] = m_Device->InternComputePipeline(motion);
         }
     }
     if (const char* neural = std::getenv("GE_PT_NEURAL_DENOISE"); neural && std::strcmp(neural, "1") == 0)
