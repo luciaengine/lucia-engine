@@ -527,3 +527,27 @@
 .gn-icon--wind {
 	background-image: url("editor:Icons/GraphNodes/wind.svg");
 }
+
+.gn-icon--prompt {
+	background-image: url("editor:Icons/GraphNodes/prompt.svg");
+}
+
+.gn-icon--image {
+	background-image: url("editor:Icons/GraphNodes/image.svg");
+}
+
+.gn-icon--note {
+	background-image: url("editor:Icons/GraphNodes/note.svg");
+}
+
+.gn-icon--asset {
+	background-image: url("editor:Icons/GraphNodes/asset.svg");
+}
+
+.gn-icon--create-image {
+	background-image: url("editor:Icons/GraphNodes/create-image.svg");
+}
+
+.gn-icon--video {
+	background-image: url("editor:Icons/GraphNodes/video.svg");
+}

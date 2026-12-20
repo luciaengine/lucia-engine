@@ -117,7 +117,11 @@ private:
     std::filesystem::path TaskOutput(const Graph::Node& node) const;
     void SetStatus(const std::string& status);
 
-    void StartRun(bool selectedOnly, bool compareTake = true);
+    void StartUpscale(const std::string& id);
+    void QueueTasks(std::vector<GenerationTask> tasks, bool selectedOnly, bool compareTake);
+    bool m_PauseQueue = false;
+    void PlayPreview(bool fullscreen, bool restart);
+    void StartRun(bool selectedOnly, bool compareTake = true, const std::string& frame = {});
     void StopRun();
     void StartNextTask();
     void FinishTask();
@@ -135,6 +139,14 @@ private:
     std::unique_ptr<CanvasBoardCollaboration> m_Collaboration;
     UndoRedoService* m_Undo = nullptr;
     EventSubscription m_HistoryChanged;
+    struct FrameResize
+    {
+        std::string Id;
+        float Width;
+        float Height;
+        float Zoom;
+    };
+    std::optional<FrameResize> m_FrameResize;
     UndoRedoService::InteractiveEdit m_MoveEdit;
     std::optional<TextResize> m_TextResize;
     UndoRedoService::InteractiveEdit m_TextEdit;

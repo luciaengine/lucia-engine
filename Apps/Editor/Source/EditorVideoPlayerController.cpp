@@ -17,6 +17,7 @@ void EditorVideoPlayerController::Setup(UIElement* root, Rendering::IDevice* dev
     auto modal = std::make_unique<VideoPlayerModal>();
     modal->SetDevice(device);
     modal->SetUIManager(uiManager);
+    modal->SetId("EditorVideoPlayer");
     m_Modal = modal.get();
     root->AddChild(std::move(modal));
 }
@@ -71,7 +72,7 @@ void EditorVideoPlayerController::Update()
 
 void EditorVideoPlayerController::TickRenderRG(Rendering::RenderGraph::RGFrame& frame)
 {
-    if (m_Modal && m_Modal->IsOpen())
+    if (m_Modal && m_Modal->HasPlayback())
         m_Modal->TickRenderRG(frame);
 }
 

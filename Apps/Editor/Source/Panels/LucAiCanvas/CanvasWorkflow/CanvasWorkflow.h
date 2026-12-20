@@ -3,6 +3,8 @@
 #include "Graph/GraphModel.h"
 
 #include <array>
+#include <functional>
+#include <utility>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -59,6 +61,8 @@ struct GenerationTask
     bool LocalVideo = false;
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
+    bool Upscale = false;
+    int Steps = 30;
 };
 
 struct CanvasRun
@@ -75,8 +79,17 @@ struct LocalVideoFraming
     int ContentHeight;
     int Left;
     int Top;
-    bool KeepBlackBars;
+    int Frames;
 };
+
+inline constexpr char kVideoSteps[] = "steps";
+inline constexpr int kMaxLocalSteps = 100;
+inline constexpr char kBoardLayout[] = "boardLayout";
+using NodeMeasure = std::function<std::pair<float, float>(const Graph::Node&)>;
+void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure);
+
+int VideoSteps(const Graph::Node& node);
+int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 
 /// Choose a local model canvas and the undistorted region inside it.
 LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
@@ -90,5 +103,9 @@ std::string OutputParameter(const Graph::Node& node);
 std::vector<std::string> OutputTakes(const Graph::Node& node);
 void RecordOutputTake(Graph::Node& node, const std::string& file);
 /// A selected run uses its upstream node’s saved result as a reference.
+bool TakeChecked(const Graph::Node& node, const std::string& file);
+void ToggleTakeCheck(Graph::Node& node, const std::string& file);
+std::vector<std::string> CheckedGroupTakes(const Graph::Model& graph, const std::string& frame);
+CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame);
 CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput = {});
 } // namespace GameEngine::Editor::LucAi
