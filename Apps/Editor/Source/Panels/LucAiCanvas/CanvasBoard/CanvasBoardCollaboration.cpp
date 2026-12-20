@@ -1,8 +1,8 @@
 #include "CanvasBoardCollaboration.h"
 
 #include "CanvasBoardMerge.h"
-#include "CanvasImageGenerator.h"
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "AssetCore/GUID.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "FileSystem/FileIdentity.h"
@@ -16,6 +16,9 @@
 #include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/Sha256.h"
+#include "Types/StringUtils.h"
+
+#include <format>
 
 #include <array>
 #include <chrono>
@@ -48,7 +51,7 @@ HttpClient::HttpResponse Post(const Connection& connection, const char* operatio
                               const std::atomic<bool>& cancel)
 {
     payload["session"] = connection.Session;
-    return HttpClient::PostJson(connection.Endpoint + "/" + operation,
+    return HttpClient::PostJson(std::format("{}/{}", connection.Endpoint, operation),
         {{"Authorization", "Bearer " + connection.Key}}, payload.dump(),
         {.Timeout = 12s, .MaxResponseBytes = kBoardLimit + 4096, .Cancellation = &cancel});
 }
@@ -56,7 +59,9 @@ HttpClient::HttpResponse Post(const Connection& connection, const char* operatio
 bool IsGeneratedMedia(const std::filesystem::path& file)
 {
     const auto name = PathToUtf8(file.filename());
-    const auto stem = std::string_view(name).substr(0, name.find('.'));
+    if (name.empty())
+        return false;
+    const auto stem = Split(name, '.').front();
     const auto extension = LowerCaseExtension(file);
     const bool video = stem.starts_with("video-") && extension == ".mp4";
     const bool image = stem.starts_with("image-") && (extension == ".png" || extension == ".jpg");
@@ -186,6 +191,8 @@ TransferResult Download(const Connection& connection, const std::filesystem::pat
     size_t size = 0;
     do
     {
+        if (cancel.load())
+            return {};
         request["offset"] = bytes.size();
         const auto response = Post(connection, "boardAsset", request, cancel);
         const auto result = Json::parse(response.body, nullptr, false);
@@ -199,7 +206,7 @@ TransferResult Download(const Connection& connection, const std::filesystem::pat
         if (!decoded || decoded->empty() || decoded->size() > kMediaChunk || decoded->size() > size - bytes.size())
             return {};
         bytes.append(reinterpret_cast<const char*>(decoded->data()), decoded->size());
-    } while (bytes.size() < size && !cancel.load());
+    } while (bytes.size() < size);
     if (cancel.load())
         return {};
     if (LowerCaseExtension(file) == ".mp4")

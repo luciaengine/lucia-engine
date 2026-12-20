@@ -1609,10 +1609,11 @@ void GraphCanvas::SetSelectedNodeId(const std::string& id)
         SetSelectedNodeIds({id});
 }
 
-void GraphCanvas::SetSelectedNodeIds(std::unordered_set<std::string> ids)
+void GraphCanvas::SetSelectedNodeIds(const std::vector<std::string>& ids)
 {
     const bool clearedLink = !m_SelectedLinkId.empty();
-    m_SelectedNodeIds = std::move(ids);
+    m_SelectedNodeIds.clear();
+    m_SelectedNodeIds.insert(ids.begin(), ids.end());
     if (clearedLink)
         m_SelectedLinkId.clear();
     ApplyNodeVisualStates();

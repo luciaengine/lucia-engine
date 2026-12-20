@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BoardLayout.h"
 #include "Graph/GraphPortedNode.h"
 #include "Mathematics/Vector2.h"
 
@@ -19,7 +20,7 @@ public:
     using NodeEdit = std::function<void(const std::string& id, const std::string& value)>;
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using GenerateTake = std::function<void(const std::string& id)>;
-    LucAiGraphNode(std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
+    LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
                    GenerateTake generateTake, TextResize resizeText);
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
@@ -29,6 +30,7 @@ protected:
     void BindDetailSlot(const Graph::Node& node, GraphPortDropSlot& slot) override;
 
 private:
+    BoardLayout m_Layout;
     std::filesystem::path m_ProjectRoot;
     NodeEdit m_EditPrompt;
     NodeEdit m_SelectTake;
