@@ -164,7 +164,17 @@ void main()
                 }
             }
             if (packedTint != 0.0)
-                gSpecAlbedo = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
+            {
+                vec3 tint = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
+                // A receiver colors only the transmitted paths. Near grazing
+                // angles, reflections otherwise inherit its tint at random.
+                // Use Schlick transmission relative to normal incidence for
+                // each interface. Only the reconstruction guide changes.
+                float cosine = abs(dot(gNormal, normalize(gPrevHitPos - uCameraPos.xyz)));
+                float transmission = 1.0 - FresnelSchlick(cosine, vec3(0.0)).x;
+                float grazing = 1.0 - smoothstep(0.20, 0.35, cosine);
+                gSpecAlbedo = mix(tint, vec3(1.0), grazing * (1.0 - transmission * transmission));
+            }
         }
         else if (hasPrimary && gSpecRough <= 0.045 && ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w != 0.0)
         {

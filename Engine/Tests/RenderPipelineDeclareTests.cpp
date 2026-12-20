@@ -52838,6 +52838,31 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         // and the white back wall have the same tint through moving glass.
                         std::vector<uint32_t> state(kGuideRows * kRowWords);
                         ASSERT_TRUE(CopyResolvedReadback(receiverTicket, state.data(), state.size() * sizeof(uint32_t)));
+                        // Compare the actual receiver tint with the RGB10 reconstruction guide.
+                        // Grazing reflections should depend less on the receiver, while
+                        // center rays should retain its color to within packing precision.
+                        uint32_t neutralized = 0;
+                        uint32_t unchanged = 0;
+                        for (uint32_t y = 0; y < kGuideRows; ++y)
+                        {
+                            for (uint32_t x = 64; x < 192; ++x)
+                            {
+                                const auto base = y * kRowWords + x * kBounceWords;
+                                if (std::bit_cast<float>(state[base + 11u]) >= -2.0f)
+                                    continue;
+                                const auto pixel = (137u + y) * 256u + x;
+                                const auto tint = state[base + 15u];
+                                const auto guide = guides[pixel * 8u + 5u];
+                                const float red = std::max(0.20f, static_cast<float>(tint & 255u) / 255.0f);
+                                const float change = static_cast<float>(guide & 1023u) / 1023.0f - red;
+                                if ((x < 88u || x >= 168u) && change > 0.04f)
+                                    ++neutralized;
+                                if (x >= 116u && x < 140u && y >= 20u && y < 44u && std::abs(change) < 0.001f)
+                                    ++unchanged;
+                            }
+                        }
+                        EXPECT_GT(neutralized, 10u);
+                        EXPECT_GT(unchanged, 200u);
                         float longestTransmission = 0.0f;
                         uint32_t receivers = 0;
                         uint32_t firstNormal = 0;
