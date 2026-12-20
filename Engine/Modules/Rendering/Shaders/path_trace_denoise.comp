@@ -109,6 +109,8 @@ uint DenoiseStride()
 // Keep each lobe contiguous within shared memory. The backing buffers
 // remain interleaved so the cooperative loads fetch both lobes together.
 const uint kTileSize = 12u * 12u;
+const float kSharpSpecularRoughness = 0.22;
+shared uint tileNeedsOuterRing;
 shared vec4 tileDepth[kTileSize];
 shared vec4 tileAlbedo[2u * kTileSize];
 shared vec4 tileColor[2u * kTileSize];
@@ -513,7 +515,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper * gradBoost);
     float specSigmaL = max(0.04, sigmaL * contactTighten);
 
-    if (isSpecular && cRough < 0.22)
+    if (isSpecular && cRough < kSharpSpecularRoughness)
     {
         if (DenoiseFlags().x != 0u && (cRough < 0.12 || histLen < 12.0))
         {
@@ -769,6 +771,18 @@ uvec2 FilterGroup()
     return uvec2(start + offset % width, offset / width);
 }
 
+void LoadDenoiseTap(uint i, ivec2 origin, ivec2 dims, uvec2 stride, uint pitch, uint radius)
+{
+    ivec2 offset = ivec2(i % pitch, i / pitch) - int(radius);
+    ivec2 q = clamp(origin + offset * ivec2(stride), ivec2(0), dims - 1);
+    uint idx = uint(q.y * dims.x + q.x);
+    tileDepth[i] = ge_dnGuide[idx].Surface;
+    tileAlbedo[i] = PtMaterialLobe(ge_dnGuide[idx].Material, 0u);
+    tileAlbedo[i + kTileSize] = PtMaterialLobe(ge_dnGuide[idx].Material, 1u);
+    tileColor[i] = DenoiseInput(idx, 0u);
+    tileColor[i + kTileSize] = DenoiseInput(idx, 1u);
+}
+
 void main()
 {
     ivec2 traceDims = ivec2(uDims.xy);
@@ -873,16 +887,42 @@ void main()
     {
         ivec2 origin = ivec2(block * gl_WorkGroupSize.xy + group % stride);
         p = origin + ivec2(gl_LocalInvocationID.xy * stride);
-        for (uint i = gl_LocalInvocationIndex; i < pitch * pitch; i += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+        // Compact input is the unit-stride first motion pass. Its diffuse
+        // and rough specular filters need one texel around the 8x8 group.
+        // Sharp reflections alone need the second ring of the 12x12 tile.
+        if (kCompactInput != 0u)
         {
-            ivec2 offset = ivec2(i % pitch, i / pitch) - int(radius);
-            ivec2 q = clamp(origin + offset * ivec2(stride), ivec2(0), dims - 1);
-            uint idx = uint(q.y * dims.x + q.x);
-            tileDepth[i] = ge_dnGuide[idx].Surface;
-            tileAlbedo[i] = PtMaterialLobe(ge_dnGuide[idx].Material, 0u);
-            tileAlbedo[i + kTileSize] = PtMaterialLobe(ge_dnGuide[idx].Material, 1u);
-            tileColor[i] = DenoiseInput(idx, 0u);
-            tileColor[i + kTileSize] = DenoiseInput(idx, 1u);
+            const uint kInnerWidth = gl_WorkGroupSize.x + 2u;
+            const uint kRowWidth = kInnerWidth + 2u;
+            if (gl_LocalInvocationIndex == 0u)
+                tileNeedsOuterRing = 0u;
+            barrier();
+            for (uint j = gl_LocalInvocationIndex; j < kInnerWidth * kInnerWidth; j += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+            {
+                uvec2 inner = uvec2(j % kInnerWidth, j / kInnerWidth) + 1u;
+                uint i = inner.y * pitch + inner.x;
+                LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
+                if (tileAlbedo[i + kTileSize].w < kSharpSpecularRoughness)
+                    atomicOr(tileNeedsOuterRing, 1u);
+            }
+            barrier();
+            // The top and bottom rows include corners. The remaining
+            // twenty lanes alternate left and right for the inner rows.
+            uint lane = gl_LocalInvocationIndex;
+            if (tileNeedsOuterRing != 0u && lane < 2u * (kRowWidth + kInnerWidth))
+            {
+                uint i = lane;
+                if (lane >= 2u * kRowWidth)
+                    i = (1u + (lane - 2u * kRowWidth) / 2u) * pitch + (lane & 1u) * (pitch - 1u);
+                else if (lane >= kRowWidth)
+                    i = (pitch - 1u) * pitch + lane - kRowWidth;
+                LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
+            }
+        }
+        else
+        {
+            for (uint i = gl_LocalInvocationIndex; i < pitch * pitch; i += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+                LoadDenoiseTap(i, origin, dims, stride, pitch, radius);
         }
         barrier();
     }
