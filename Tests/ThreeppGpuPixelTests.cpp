@@ -179,7 +179,8 @@ static_assert(sizeof(WorldSpaceUIParamsUBO) == 144u,
 
 struct RtInstanceMaterialGPU
 {
-    Mathematics::Vector4 AlbedoRoughness;
+    Mathematics::Vector3 Albedo;
+    uint32_t TransmissionArgb;
     Mathematics::Vector4 EmissiveMetallic;
 };
 static_assert(sizeof(RtInstanceMaterialGPU) == 32u,
@@ -1276,7 +1277,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
     ASSERT_TRUE(blas.IsValid());
     ASSERT_TRUE(backend->ReserveBlasScratch(blas));
     const Rendering::TlasSlotHandle tlas = backend->AcquireTlasSlot("RtRefl.TestTlas");
-    ASSERT_TRUE(backend->PrepareTlas(tlas, 1u));
+    ASSERT_TRUE(backend->PrepareTlas(tlas, 2u));
 
     Rendering::TlasInstanceData inst{};
     inst.Transform[0] = inst.Transform[5] = inst.Transform[10] = 1.0f;
@@ -1285,20 +1286,26 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         (Rendering::kTlasInstanceFlagTriangleFacingCullDisable | Rendering::kTlasInstanceFlagForceOpaque) << 24;
     inst.BlasAddress = backend->GetBlasDeviceAddress(blas);
     Rendering::BufferDesc instDesc{};
-    instDesc.size = sizeof(inst);
+    // A tinted pane covers the left half, one unit below the emitter.
+    // The screen depth there contains neither surface.
+    Rendering::TlasInstanceData instances[2]{inst, inst};
+    instances[1].Transform[3] = -8.0f;
+    instances[1].Transform[7] = -1.0f;
+    instances[1].CustomIndexAndMask = (2u << 24) | 1u;
+    instDesc.size = sizeof(instances);
     instDesc.usage = buildInput;
     instDesc.memoryUsage = Rendering::BufferMemoryUsage::Upload;
     instDesc.debugName = "RtRefl.Inst";
     const Rendering::BufferHandle instBuf = device->CreateBuffer(instDesc);
     ASSERT_TRUE(instBuf.IsValid());
-    device->UpdateBuffer(instBuf, 0u, sizeof(inst), &inst);
+    device->UpdateBuffer(instBuf, 0u, sizeof(instances), instances);
 
     {
         auto buildCl = device->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
         buildCl->Begin();
         backend->RecordPreBuildBarrier(*buildCl);
         backend->RecordBlasBuild(*buildCl, blas, geom);
-        backend->RecordTlasBuild(*buildCl, tlas, instBuf, 0u, 1u);
+        backend->RecordTlasBuild(*buildCl, tlas, instBuf, 0u, 2u);
         buildCl->End();
         std::vector<Rendering::CommandList*> lists{buildCl.get()};
         device->ExecuteCommandLists(lists);
@@ -1385,13 +1392,18 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         cpd.DebugName = "RtReflTest.Trace";
         const Rendering::ComputePipelineId pipeId = device->InternComputePipeline(std::move(cpd));
 
-        const auto matUpload = frame.AllocUpload(sizeof(RtInstanceMaterialGPU), 16u);
+        constexpr size_t kMaterialBytes = 2 * sizeof(RtInstanceMaterialGPU);
+        const auto matUpload = frame.AllocUpload(kMaterialBytes, 16u);
         ASSERT_TRUE(matUpload.Valid());
         auto* matRow = static_cast<RtInstanceMaterialGPU*>(matUpload.Ptr);
-        matRow->AlbedoRoughness = Mathematics::Vector4{0.10f, 0.92f, 0.18f, 0.0f};
+        matRow->Albedo = Mathematics::Vector3{0.10f, 0.92f, 0.18f};
+        matRow->TransmissionArgb = 0u;
         matRow->EmissiveMetallic = Mathematics::Vector4{0.25f, 0.90f, 0.10f, 0.25f};
+        matRow[1] = {};
+        // Linear ARGB, full transmission, half red, quarter green, full blue.
+        matRow[1].TransmissionArgb = 0xFF8040FFu;
         Rendering::BufferDesc matBd{};
-        matBd.size = sizeof(RtInstanceMaterialGPU);
+        matBd.size = kMaterialBytes;
         matBd.stride = sizeof(RtInstanceMaterialGPU);
         matBd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage | Rendering::BufferUsage::TransferDst);
         matBd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
@@ -1403,7 +1415,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
             [&](RG::RGPassBuilder& p) { p.Write(matBuf, RG::RGBufferWrite::CopyDst); },
             [matUpload, matBuf](RG::RGContext& ctx)
             {
-                ctx.Cmd->CopyBuffer(matUpload.Buffer, ctx.GetBuffer(matBuf), sizeof(RtInstanceMaterialGPU),
+                ctx.Cmd->CopyBuffer(matUpload.Buffer, ctx.GetBuffer(matBuf), kMaterialBytes,
                                     matUpload.Offset, 0u);
             });
 
@@ -1485,7 +1497,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                                                  std::vector<Rendering::SamplerHandle>{linearClamp});
                 dev->UpdateStorageImageBinding(ds, 4u, ctx.GetTexture(rgRad));
                 dev->UpdateStorageImageBinding(ds, 5u, ctx.GetTexture(rgHit));
-                dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(matBuf), 0u, sizeof(RtInstanceMaterialGPU));
+                dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(matBuf), 0u, kMaterialBytes);
 
                 dev->UpdateBufferBinding(ds, 7u, vp.Buffer, vp.Offset, sizeof(Rendering::ViewParamsUBO));
                 dev->UpdateStorageBufferBinding(ds, 8u, exposure.Buffer, exposure.Offset, 16u);
@@ -1540,6 +1552,12 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         EXPECT_LT(hiddenHit.y, 0.0f);
         EXPECT_GT(hiddenHit.z, 1.0f);
         EXPECT_FLOAT_EQ(hiddenHit.w, 1.0f);
+
+        const auto throughGlass = UnpackHalf4At(radPacked, kSize, 4u, 10u);
+        EXPECT_NEAR(throughGlass.x, 0.25f * 128.0f / 255.0f, 0.002f);
+        EXPECT_NEAR(throughGlass.y, 0.90f * 64.0f / 255.0f, 0.002f);
+        EXPECT_NEAR(throughGlass.z, 0.10f, 0.002f);
+        EXPECT_GT(UnpackHalf4At(hitPacked, kSize, 4u, 10u).z, 1.4f);
 
         device->UnmapBuffer(radReadback);
         device->UnmapBuffer(hitReadback);
