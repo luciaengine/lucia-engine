@@ -1,3 +1,4 @@
+#include "ImportedOutfit.h"
 #include "ImportedPanels.h"
 #include "../Native/LiveFace.h"
 #include "HumanoidPanel.h"
@@ -720,6 +721,8 @@ void HumanoidPanel::Save(bool create)
             return Status("Sculpt needs uncompressed float positions. Export a plain GLB first.");
         output.Model["asset"]["extras"].erase("luciaSculpt");
     }
+    if (!m_View.Face && !m_Starter)
+        PrepareOutfit(output);
     const auto bytes = output.Encode();
     if (bytes.empty() || !FileSystem::ReplaceFileContents(path, bytes))
         return Status("Could not save the character. Check disk space and folder permissions.");

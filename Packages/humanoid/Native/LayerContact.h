@@ -156,13 +156,64 @@ class LayerContact
 public:
     explicit LayerContact(float proximity = .025f) : m_Proximity(proximity) {}
 
+    // A garment can include several overlapping pieces (lining, pockets,
+    // fasteners). Find the outermost contact in the skin normal direction.
+    glm::vec3 ClearLayer(glm::vec3 p, glm::vec3 n, float gap) const
+    {
+        using Mathematics::Vector3;
+        float lift = 0;
+        const auto end = p+n*.024f;
+        const auto radius = gap*2.f;
+        Visit(glm::min(p,end)-radius,glm::max(p,end)+radius,[&](const Triangle& t) {
+            if (glm::dot(t.Normal,n) < .35f)
+                return;
+            const float top = std::max({glm::dot(t.A-p,n),glm::dot(t.B-p,n),glm::dot(t.C-p,n)});
+            if (top+gap <= lift)
+                return;
+            const auto corner = [&](glm::vec3 v) { return v-n*glm::dot(v-p,n); };
+            const glm::vec3 q(Mathematics::ClosestPointOnTriangle(Vector3(p),Vector3(corner(t.A)),
+                                                                   Vector3(corner(t.B)),Vector3(corner(t.C))));
+            if (glm::distance(q,p) > radius)
+                return;
+            const float depth = glm::dot(t.A-q,t.Normal)/glm::dot(n,t.Normal);
+            if (depth < .024f)
+                lift = std::max(lift,depth+gap-.4f*glm::distance(q,p));
+        });
+        return p+lift*n;
+    }
+
+    int Nearest(glm::vec3 point, float radius, glm::vec3& closest, glm::vec3* normal = nullptr) const
+    {
+        using Mathematics::Vector3;
+        int id = -1;
+        float best = radius*radius;
+        Visit(point-radius,point+radius,[&](const Triangle& t) {
+            const auto d = point-glm::clamp(point,glm::min(t.A,glm::min(t.B,t.C)),
+                                                  glm::max(t.A,glm::max(t.B,t.C)));
+            if (glm::dot(d,d) >= best)
+                return;
+            const glm::vec3 q(Mathematics::ClosestPointOnTriangle(Vector3(point),Vector3(t.A),
+                                                                  Vector3(t.B),Vector3(t.C)));
+            const float distance = glm::dot(point-q,point-q);
+            if (distance < best)
+            {
+                best = distance;
+                closest = q;
+                if (normal)
+                    *normal = t.Normal;
+                id = t.Id;
+            }
+        });
+        return id;
+    }
+
     void Add(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 motion = {})
     {
         AddMoving(id,a,b,c,a-motion,b-motion,c-motion);
     }
 
     void AddMoving(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c,
-                   glm::vec3 oldA, glm::vec3 oldB, glm::vec3 oldC)
+                   glm::vec3 oldA, glm::vec3 oldB, glm::vec3 oldC, glm::vec3 outward = {})
     {
         auto n = glm::cross(b-a,c-a);
         if (glm::dot(n,n) < 1.e-15f)
@@ -170,7 +221,7 @@ public:
         n = glm::normalize(n);
         const auto center = (a+b+c) / 3.f;
         auto oldNormal = glm::cross(oldB-oldA,oldC-oldA);
-        if (glm::dot(n, glm::vec3(center.x,0,center.z)) < 0.f)
+        if (glm::dot(n, outward == glm::vec3(0) ? glm::vec3(center.x,0,center.z) : outward) < 0.f)
         {
             n = -n;
             oldNormal = -oldNormal;
