@@ -19,6 +19,293 @@
 
 namespace GameEngine::Humanoid
 {
+namespace
+{
+struct LoopFixture : GlbBuilder
+{
+    LoopFixture()
+    {
+        auto source = MakeStarterRig();
+        m_Data = source.Binary.substr(8);
+        m_Model = std::move(source.Model);
+        m_Model["asset"].erase("extras");
+        m_Model["animations"] = nlohmann::json::array();
+    }
+
+    void Clip(const char* name, bool duplicate = false)
+    {
+        using Json = nlohmann::json;
+        std::vector<float> times, angles, positions;
+        for (int i = 0; i <= 20; ++i)
+        {
+            times.push_back(i * .05f);
+            const float phase = duplicate && i >= 19 ? 0.f : float(i) * .06f;
+            angles.insert(angles.end(), {0.f, std::sin(phase), 0.f, std::cos(phase)});
+            positions.insert(positions.end(), {float(i), 0.f, 0.f});
+        }
+        const int time = Buffer(times, "SCALAR", 5126);
+        m_Model["accessors"][time]["min"] = {0.f};
+        m_Model["accessors"][time]["max"] = {1.f};
+        Json clip;
+        clip["name"] = name;
+        clip["samplers"].push_back({{"input", time}, {"output", Buffer(angles, "VEC4", 5126, 4)}});
+        clip["channels"].push_back({{"sampler", 0}, {"target", {{"node", 1}, {"path", "rotation"}}}});
+        if (!duplicate)
+        {
+            clip["samplers"].push_back({{"input", time}, {"output", Buffer(positions, "VEC3", 5126, 3)}});
+            clip["channels"].push_back({{"sampler", 1}, {"target", {{"node", 0}, {"path", "translation"}}}});
+        }
+        m_Model["animations"].push_back(std::move(clip));
+    }
+
+    using GlbBuilder::FinishGlb;
+};
+
+std::vector<float> Stream(const CharacterDocument& doc, size_t index)
+{
+    const auto& accessor = doc.Model.at("accessors").at(index);
+    const auto& view = doc.Model.at("bufferViews").at(accessor.at("bufferView").get<size_t>());
+    std::vector<float> values(view.at("byteLength").get<size_t>() / sizeof(float));
+    std::memcpy(values.data(), doc.Binary.data() + 8 + view.value("byteOffset", 0u), values.size() * sizeof(float));
+    return values;
+}
+}
+
+TEST(Humanoid, ImportedCyclesCloseWithoutChangingSharedOneShotsOrRootTravel)
+{
+    LoopFixture fixture;
+    fixture.Clip("WalkJog");
+    fixture.Clip("Sprint_Loop");
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    auto traveling = clips[0];
+    traveling["channels"][0]["target"]["node"] = 0;
+    auto shot = clips[0];
+    shot["name"] = "RunningAttack";
+    clips.push_back(shot);
+    auto optOut = clips[1];
+    optOut["extras"]["loop"] = false;
+    clips.push_back(optOut);
+    clips.push_back(traveling);
+    CharacterDocument imported;
+    std::string error;
+    ASSERT_TRUE(imported.Open(doc.Encode(), error)) << error;
+    const auto& result = imported.Model.at("animations");
+    EXPECT_EQ(result[2], shot);
+    EXPECT_EQ(result[3], optOut);
+    EXPECT_EQ(result[4], traveling);
+    EXPECT_EQ(imported.Binary.substr(8, doc.Binary.size() - 8), doc.Binary.substr(8));
+    for (int i : {0, 1})
+    {
+        const auto& samplers = result[i].at("samplers");
+        EXPECT_EQ(samplers[1], clips[i]["samplers"][1]);
+        const auto keys = Stream(imported, samplers[0].at("output"));
+        ASSERT_EQ(keys.size(), 84u);
+        EXPECT_NEAR(keys[1], keys[81], .00001f);
+        EXPECT_NEAR(keys[3], keys[83], .00001f);
+        EXPECT_FLOAT_EQ(keys[41], std::sin(.6f));
+        for (size_t j = 0; j < keys.size(); j += 4)
+            EXPECT_NEAR(std::hypot(keys[j + 1], keys[j + 3]), 1.f, .00001f);
+    }
+    CharacterDocument reopened;
+    ASSERT_TRUE(reopened.Open(imported.Encode(), error)) << error;
+    EXPECT_EQ(reopened.Encode(), imported.Encode());
+}
+
+TEST(Humanoid, ImportedTransitionsKeepSourceKeysUnlessExplicitlyLooped)
+{
+    LoopFixture fixture;
+    for (const char* name : {"FP_Walk_F_to_Jog_F_rf", "FP_Jog_F_to_Walk_F_lf", "IdleToRun",
+                             "SWIM-TO-IDLE", "Walk2Run", "Jog -> Walk", "Idle_to_Crouch",
+                             "IDLEToRun", "Jog_2_Walk", "Idle → Run", "Walk=>Run"})
+        fixture.Clip(name);
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    const size_t transitions = clips.size();
+    // A clip can share its streams with a transition and explicitly opt into looping.
+    auto loop = clips[0];
+    loop["extras"]["loop"] = true;
+    clips.push_back(loop);
+    loop.erase("extras");
+    for (const char* name : {"WalkJog", "Walk_02", "Run_Loop_2", "Walk_Together", "Walk_2_Loop"})
+    {
+        loop["name"] = name;
+        clips.push_back(loop);
+    }
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    ASSERT_EQ(imported.size(), clips.size());
+    for (size_t i = 0; i < clips.size(); ++i)
+    {
+        SCOPED_TRACE(clips[i].at("name").get<std::string>());
+        if (i < transitions)
+            EXPECT_EQ(imported[i], clips[i]);
+        else
+            EXPECT_NE(imported[i].at("samplers")[0].at("output"), clips[i].at("samplers")[0].at("output"));
+    }
+    EXPECT_EQ(result.Binary.substr(8, doc.Binary.size() - 8), doc.Binary.substr(8));
+}
+
+TEST(Humanoid, TransitionIntentOverridesARepeatingTrack)
+{
+    LoopFixture fixture;
+    fixture.Clip("Ready_to_Aim");
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    auto unnamed = clips[0];
+    unnamed.erase("name");
+    clips.push_back(unnamed);
+    unnamed["channels"].erase(size_t{0});
+    clips.push_back(unnamed);
+    unnamed["name"] = "Ready_to_Aim";
+    clips.push_back(unnamed);
+
+    // The translation repeats twice while the rotation changes throughout the clip.
+    const auto index = clips[0]["samplers"][1]["output"].get<size_t>();
+    const auto view = doc.Model["accessors"][index]["bufferView"].get<size_t>();
+    const auto offset = doc.Model["bufferViews"][view]["byteOffset"].get<size_t>();
+    auto keys = Stream(doc, index);
+    for (size_t i = 0; i < keys.size() / 3; ++i)
+        keys[i * 3] = static_cast<float>(i % 10);
+    keys[keys.size() - 3] = .01f;
+    std::memcpy(doc.Binary.data() + 8 + offset, keys.data(), keys.size() * sizeof(float));
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    EXPECT_EQ(imported[0], clips[0]);
+    EXPECT_EQ(imported[1], clips[1]);
+    EXPECT_NE(imported[2], clips[2]);
+    EXPECT_EQ(imported[3], clips[3]);
+}
+
+TEST(Humanoid, DuplicateLoopTailShortensOnlyTheClosedCycle)
+{
+    LoopFixture fixture;
+    fixture.Clip("Run", true);
+    auto doc = fixture.FinishGlb();
+    CharacterDocument imported;
+    std::string error;
+    ASSERT_TRUE(imported.Open(doc.Encode(), error)) << error;
+    const auto& sampler = imported.Model.at("animations")[0].at("samplers")[0];
+    const auto times = Stream(imported, sampler.at("input"));
+    ASSERT_EQ(times.size(), 20u);
+    EXPECT_FLOAT_EQ(times.back(), .95f);
+    EXPECT_EQ(Stream(imported, sampler.at("output")).size(), 80u);
+}
+
+TEST(Humanoid, ImportedCycleSoftensAnInternalFacingResetWithoutAffectingRootTravel)
+{
+    LoopFixture fixture;
+    fixture.Clip("Walk_Run");
+    auto doc = fixture.FinishGlb();
+    const auto& sampler = doc.Model.at("animations")[0].at("samplers")[0];
+    const auto index = sampler.at("output").get<size_t>();
+    const auto view = doc.Model.at("accessors")[index].at("bufferView").get<size_t>();
+    const auto offset = doc.Model.at("bufferViews")[view].at("byteOffset").get<size_t>();
+    auto keys = Stream(doc, index);
+    for (size_t i = 0; i <= 20; ++i)
+    {
+        const float angle = i < 10 ? -1.f : 1.f;
+        keys[i*4+1] = std::sin(angle);
+        keys[i*4+3] = std::cos(angle);
+    }
+    std::memcpy(doc.Binary.data() + 8 + offset, keys.data(), keys.size() * sizeof(float));
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& samplers = result.Model.at("animations")[0].at("samplers");
+    const auto fixed = Stream(result, samplers[0].at("output"));
+    for (size_t i = 4; i < fixed.size(); i += 4)
+        EXPECT_GT(std::abs(fixed[i+1]*fixed[i-3] + fixed[i+3]*fixed[i-1]), .95f);
+    EXPECT_EQ(samplers[1], doc.Model.at("animations")[0].at("samplers")[1]);
+}
+
+TEST(Humanoid, ImportedRepeatedPoseBetweenMovingFramesKeepsTheOriginalClock)
+{
+    LoopFixture fixture;
+    fixture.Clip("Jog");
+    auto doc = fixture.FinishGlb();
+    auto& clip = doc.Model["animations"][0];
+    clip["channels"].erase(1);
+    clip["samplers"].erase(1);
+    const auto index = clip["samplers"][0]["output"].get<size_t>();
+    const auto view = doc.Model["accessors"][index]["bufferView"].get<size_t>();
+    const auto offset = doc.Model["bufferViews"][view]["byteOffset"].get<size_t>();
+    auto keys = Stream(doc, index);
+    for (size_t i = 0; i <= 20; ++i)
+    {
+        const float angle = .4f * std::sin(float(i == 10 ? 9 : i) * .314159265f);
+        keys[i*4+1] = std::sin(angle);
+        keys[i*4+3] = std::cos(angle);
+    }
+    std::memcpy(doc.Binary.data() + 8 + offset, keys.data(), keys.size() * sizeof(float));
+    for (size_t node = 2; node <= 5; ++node)
+    {
+        auto sampler = clip["samplers"][0];
+        clip["samplers"].push_back(sampler);
+        clip["channels"].push_back({{"sampler", node - 1}, {"target", {{"node", node}, {"path", "rotation"}}}});
+    }
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& sampler = result.Model.at("animations")[0].at("samplers")[0];
+    EXPECT_EQ(sampler.at("input"), clip["samplers"][0]["input"]);
+    const auto fixed = Stream(result, sampler.at("output"));
+    EXPECT_GT(fixed[37], fixed[41]);
+    EXPECT_GT(fixed[41], fixed[45]);
+    EXPECT_FLOAT_EQ(fixed[33], keys[33]);
+}
+
+TEST(Humanoid, ImportedLoopPolicyRespectsClipIntentAndNonlinearKeys)
+{
+    LoopFixture fixture;
+    fixture.Clip("TrunkOpen");
+    fixture.Clip("Take 002");
+    fixture.Clip("Idle");
+    fixture.Clip("Walk");
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    clips[1]["extras"]["loop"] = true;
+    clips[2]["samplers"][0]["interpolation"] = "STEP";
+    clips[3]["samplers"][0]["interpolation"] = "CUBICSPLINE";
+    auto& output = clips[3]["samplers"][0]["output"];
+    auto keys = Stream(doc, output);
+    std::vector<float> cubic;
+    for (size_t i = 0; i < keys.size(); i += 4)
+    {
+        cubic.insert(cubic.end(), {0.f, .2f, 0.f, 0.f});
+        cubic.insert(cubic.end(), keys.begin() + i, keys.begin() + i + 4);
+        cubic.insert(cubic.end(), {0.f, .4f, 0.f, 0.f});
+    }
+    const size_t bytes = cubic.size() * sizeof(float);
+    auto& views = doc.Model["bufferViews"];
+    views.push_back({{"buffer", 0}, {"byteOffset", doc.Binary.size() - 8}, {"byteLength", bytes}});
+    doc.Binary.append(reinterpret_cast<const char*>(cubic.data()), bytes);
+    const auto length = static_cast<uint32>(doc.Binary.size() - 8);
+    std::memcpy(doc.Binary.data(), &length, sizeof(length));
+    doc.Model["buffers"][0]["byteLength"] = length;
+    auto& accessor = doc.Model["accessors"][output.get<size_t>()];
+    accessor["bufferView"] = views.size() - 1;
+    accessor["count"] = cubic.size() / 4;
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    EXPECT_EQ(imported[0], clips[0]);
+    EXPECT_NE(imported[1], clips[1]);
+    EXPECT_EQ(imported[2], clips[2]);
+    const auto fixed = Stream(result, imported[3].at("samplers")[0].at("output"));
+    ASSERT_EQ(fixed.size(), cubic.size());
+    EXPECT_NEAR(fixed[5], fixed[fixed.size() - 7], .00001f);
+    EXPECT_FLOAT_EQ(fixed[9], fixed[fixed.size() - 11]);
+}
+
 TEST(Humanoid, StarterImportsWithSkinClipAndEditableWeights)
 {
     auto source = MakeStarterRig();
@@ -1804,6 +2091,103 @@ TEST(Humanoid, ImportedOutfitPreservesBodyAnimationAndAuthoredMorphs)
     EXPECT_EQ(loaded.Encode(),bytes);
 }
 
+TEST(Humanoid, ImportedOutfitReservesPrivateSkinWithoutCuttingTriangles)
+{
+    auto doc = MakeStarterRig();
+    auto& meshes = doc.Model["meshes"];
+    meshes[0]["name"] = "Body";
+    meshes[1]["name"] = "Jeans";
+    for (size_t i : {0,1})
+    {
+        meshes[i].erase("weights");
+        meshes[i].erase("extras");
+        meshes[i]["primitives"][0].erase("targets");
+    }
+    const auto original = doc;
+    PrepareOutfit(doc);
+    EXPECT_EQ(meshes[0]["primitives"][0]["indices"],original.Model["meshes"][0]["primitives"][0]["indices"]);
+    EXPECT_EQ(meshes[0]["primitives"][0]["attributes"],original.Model["meshes"][0]["primitives"][0]["attributes"]);
+    EXPECT_EQ(doc.Model["animations"],original.Model["animations"]);
+    ASSERT_TRUE(meshes[0].contains("extras"));
+    EXPECT_EQ(meshes[0]["extras"]["targetNames"][0],"Humanoid.Contact");
+    const auto bytes = doc.Encode();
+    PrepareOutfit(doc);
+    EXPECT_EQ(bytes,doc.Encode());
+}
+
+TEST(Humanoid, FootAndOpposingShinShareClearanceOnlyWhenLoaded)
+{
+    ClothFolds pose;
+    pose.Left.Foot = {0,{}, {.04,.3,-.08}};
+    pose.Left.Toe = {1,{}, {.04,.3,.08}};
+    pose.Right.Knee = {2,{}, {-.04,.5,0}};
+    pose.Right.Foot = {3,{}, {-.04,.1,0}};
+    ContactRelief relief;
+    relief.Pose(pose,false,true,false);
+    EXPECT_FALSE(relief.Loaded());
+    relief.Pose(pose,false,true,true);
+    ASSERT_TRUE(relief.Loaded());
+    const glm::vec3 foot(-.005f,.3f,0), shin(.005f,.3f,0);
+    const auto shoe = relief.Separate(pose,0,foot,0);
+    const auto cuff = relief.Separate(pose,2,shin,3);
+    EXPECT_LT(cuff.x,shoe.x);
+    EXPECT_GT(relief.Separate(pose,0,foot,-1).x,shoe.x);
+    EXPECT_LT(relief.Separate(pose,2,shin,-1).x,cuff.x);
+    EXPECT_EQ(relief.Separate(pose,4,foot,0),foot);
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(1);
+    mesh.Vertices[0].Position[0] = .04f;
+    mesh.Vertices[0].Position[1] = .30f;
+    mesh.Vertices[0].Position[2] = .14f;
+    mesh.Joints0 = {1,0,0,0};
+    mesh.Weights0 = {1,0,0,0};
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(support[0].z,.14f);
+    EXPECT_LT(out[0].Position[2],support[0].z);
+    pose.Left.Foot.Posed.x = pose.Left.Toe.Posed.x = .18;
+    relief.Pose(pose,false,true,true);
+    EXPECT_FALSE(relief.Loaded());
+    EXPECT_EQ(relief.Separate(pose,0,foot,0),foot);
+}
+
+TEST(Humanoid, UnderarmPressureFadesAtAJointAndReleasesWithTheSleeve)
+{
+    ClothFolds pose;
+    pose.Scale = 1;
+    pose.Across = {1,0,0};
+    pose.Up = {0,1,0};
+    pose.Shoulders[0] = {0,{}, {.16,1.4,0}};
+    pose.Elbows[0] = {1,{}, {.16,1.1,0}};
+    Mesh mesh;
+    mesh.Skinned = true;
+    for (float weight : {1.f,.5f})
+    {
+        Vertex v{};
+        v.Position[0] = .11f;
+        v.Position[1] = 1.25f;
+        mesh.Vertices.push_back(v);
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,1,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{weight,1-weight,0,0});
+    }
+    ContactRelief relief;
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Pose(pose,true,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    ASSERT_EQ(out.size(),2u);
+    EXPECT_GT(out[0].Position[0],.11f);
+    EXPECT_LT(out[0].Position[0],.16f);
+    EXPECT_FLOAT_EQ(out[1].Position[0],.11f);
+    EXPECT_FLOAT_EQ(mesh.Vertices[0].Position[0],.11f);
+    EXPECT_FLOAT_EQ(support[0].x,.11f);
+    relief.Pose(pose,false,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(out[0].Position[0],.11f);
+}
+
 TEST(Humanoid, OnlyEmbeddedClosedGarmentEndsOpen)
 {
     Mesh body, garment;
@@ -1944,6 +2328,51 @@ TEST(Humanoid, AnonymousShellUsesBodyCoverageAndLeavesDistantObjectsAlone)
     EXPECT_TRUE(classify(.1f,1.6f,0).empty());
 }
 
+TEST(Humanoid, OuterPanelSlidesAlongSkinWhenAnOpposingFoldCrossesItsEdge)
+{
+    Mesh body, garment;
+    auto vertex = [](Mesh& mesh,float x,float y,float z) {
+        Vertex v{};
+        v.Position[0] = x;
+        v.Position[1] = y;
+        v.Position[2] = z;
+        v.Normal[2] = 1.f;
+        mesh.Vertices.push_back(v);
+        mesh.Skinned = true;
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    };
+    // A flat panel rests on the XY plane. An approaching vertical
+    // fold touches only its outer edge, between the corner samples.
+    vertex(body,-.2f,-.2f,0);
+    vertex(body,.2f,-.2f,0);
+    vertex(body,0,.3f,0);
+    vertex(body,.043f,-.02f,.01f);
+    vertex(body,.043f,0,.02f);
+    vertex(body,.043f,.02f,.01f);
+    for (size_t i = 3; i < 6; ++i)
+    {
+        body.Vertices[i].Normal[0] = -1;
+        body.Vertices[i].Normal[2] = 0;
+    }
+    body.Indices = {0,1,2,3,4,5};
+    vertex(garment,-.05f,0,0);
+    vertex(garment,.05f,-.05f,0);
+    vertex(garment,.05f,.05f,0);
+    garment.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts contacts;
+    contacts.Layer = 1;
+    contacts.Body.Add(body,{});
+    Vector<Vertex> out;
+    cloth.Step(garment,{},.016f,{},.95f,.4f,1,contacts,out);
+    for (const auto& v : out)
+    {
+        EXPECT_LT(v.Position[0],.043f);
+        EXPECT_GT(v.Position[2],.01f);
+    }
+}
+
 TEST(Humanoid, SkinRidgeBetweenClothCornersClearsTheWholeFace)
 {
     Mesh body, garment;
@@ -2000,7 +2429,7 @@ TEST(Humanoid, OutfitRecognizesClothingOnNamedMaterialAndAnonymousMesh)
     EXPECT_EQ(piece["extras"]["targetNames"][3],"Humanoid.Cloth.03");
 }
 
-TEST(Humanoid, ImportedFoldsFollowEachArmInPaletteOrder)
+TEST(Humanoid, ImportedHoodieLowersFoldsOnlyWithBothArmsDown)
 {
     Animation::SkeletonData rig;
     rig.BoneNames = {"upperarm_l","lowerarm_l","upperarm_r","lowerarm_r","neck_01","spine_03"};
@@ -2018,22 +2447,76 @@ TEST(Humanoid, ImportedFoldsFollowEachArmInPaletteOrder)
         std::copy_n(glm::value_ptr(glm::mat4(1)),16,palette.data()+i);
     ClothRig binding;
     binding.Bind(rig);
+    const glm::dvec3 left(.13f,.923f,-.016f), right(-.13f,.923f,-.016f), waist(.13f,.5f,0);
+    EXPECT_EQ(binding.Pose(palette).Lower(left),left);
+    palette[32+12] = .3f;
+    palette[32+13] = -.3f;
     const auto folds = binding.Pose(palette);
-    const glm::vec3 left(.13f,.865f,-.016f), right(-.13f,.865f,-.016f), waist(.13f,.5f,0);
     EXPECT_NEAR(folds.Lower(left).y,left.y-.019f,.00001f);
-    EXPECT_NEAR(folds.Lower(left).x,left.x+.014f,.00001f);
-    EXPECT_EQ(folds.Lower(right),right);
+    EXPECT_NEAR(folds.Lower(left).x,left.x,.000001);
+    EXPECT_NEAR(folds.Lower(right).y,right.y-.019f,.00001f);
     EXPECT_EQ(folds.Lower(waist),waist);
     EXPECT_EQ(binding.Pose({}).Lower(left),left);
     // Rotate the rig in model space. The channel follows the torso.
     const auto turn = glm::rotate(glm::mat4(1),glm::radians(90.f),glm::vec3(0,0,1));
     for (size_t i = 0; i < palette.size(); i+=16)
-        std::copy_n(glm::value_ptr(turn),16,palette.data()+i);
+    {
+        const auto rotatedBone = turn*glm::make_mat4(palette.data()+i);
+        std::copy_n(glm::value_ptr(rotatedBone),16,palette.data()+i);
+    }
     const auto rotated = glm::vec3(turn*glm::vec4(left,1));
     EXPECT_NEAR(binding.Pose(palette).Lower(rotated).x,rotated.x+.019f,.00001f);
     rig.BoneNames.clear();
     binding.Bind(rig);
     EXPECT_EQ(binding.Pose(palette).Lower(left),left);
+}
+
+TEST(Humanoid, ImportedJointRecoversRestPositionFromGltfInverseBind)
+{
+    Animation::SkeletonData rig;
+    rig.BoneNames = {"foot_l"};
+    rig.BoneCount = 1;
+    rig.BindPose.resize(16,0.f);
+    glm::mat4 inverse(1);
+    inverse[3][1] = -.12f;
+    rig.InverseBind.assign(glm::value_ptr(inverse),glm::value_ptr(inverse)+16);
+    const glm::mat4 identity(1);
+    ClothRig binding;
+    binding.Bind(rig);
+    const auto pose = binding.Pose({glm::value_ptr(identity),16});
+    EXPECT_NEAR(pose.Left.Foot.Posed.y,.12,.00001);
+}
+
+TEST(Humanoid, ImportedShoeAndCuffFollowTheirOwnJoints)
+{
+    Animation::SkeletonData rig;
+    rig.BoneNames = {"thigh_l","calf_l","foot_l","ball_l"};
+    rig.BoneCount = 4;
+    std::vector<float> palette;
+    for (float height : {.95f,.5f,.1f,.02f})
+    {
+        glm::mat4 m(1);
+        m[3][1] = height;
+        rig.BindPose.insert(rig.BindPose.end(),glm::value_ptr(m),glm::value_ptr(m)+16);
+        const glm::mat4 identity(1);
+        palette.insert(palette.end(),glm::value_ptr(identity),glm::value_ptr(identity)+16);
+    }
+    ClothRig rigMap;
+    rigMap.Bind(rig);
+    palette[16+12] = .03f;
+    palette[32+12] = .06f;
+    const auto folds = rigMap.Pose(palette);
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(1);
+    mesh.Joints0 = {3,0,0,0};
+    mesh.Weights0 = {1,0,0,0};
+    const glm::vec3 bound(-.15f,0,0);
+    EXPECT_NEAR(folds.Apply(mesh,0,0,{.1f,0,.1f},bound).x,.16f,.00001f);
+    EXPECT_NEAR(folds.Apply(mesh,0,3,{.1f,.5f,0},bound).x,.13f,.00001f);
+    EXPECT_EQ(folds.Apply(mesh,0,3,{.1f,.9f,0},bound),bound);
+    EXPECT_EQ(folds.Apply(mesh,0,4,{.1f,0,.1f},bound),bound);
+    EXPECT_EQ(rigMap.Pose({}).Apply(mesh,0,0,{.1f,0,.1f},bound),bound);
 }
 
 TEST(Humanoid, LiningYieldsOnlyToAnApproachingOppositeSurface)

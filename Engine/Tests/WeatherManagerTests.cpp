@@ -230,6 +230,30 @@ TEST(WeatherManager, OrdinaryRoofFollowsItsMeshAndLeavesTheOpeningExposed)
     EXPECT_TRUE(Engine::CollectRainShelters(world).Covers({2, 1, 0}));
 }
 
+TEST(WeatherManager, MovingRoofReusesMeshRangesUntilTheLastInstanceLeaves)
+{
+    ECS::World world;
+    Components::MeshRenderer roof{};
+    roof.modelAssetGuid.Set(Engine::Renderer::PrimitiveGenerator::CubeGuid());
+    Components::WorldTransform pose{};
+    pose.Position.Y = 3.0f;
+    auto entity = world.Create(roof, pose);
+    const auto& first = Engine::CollectRainShelters(world);
+    const auto builds = first.RangeBuildCount;
+    EXPECT_TRUE(first.Covers({0, 1, 0}));
+
+    entity.GetForWrite<Components::WorldTransform>()->Position.X = 8.0f;
+    const auto& moved = Engine::CollectRainShelters(world);
+    EXPECT_EQ(moved.RangeBuildCount, builds);
+    EXPECT_FALSE(moved.Covers({0, 1, 0}));
+    EXPECT_TRUE(moved.Covers({8, 1, 0}));
+
+    entity.SetEnabled<Components::MeshRenderer>(false);
+    EXPECT_FALSE(Engine::CollectRainShelters(world).Covers({8, 1, 0}));
+    entity.SetEnabled<Components::MeshRenderer>(true);
+    EXPECT_EQ(Engine::CollectRainShelters(world).RangeBuildCount, builds + 1);
+}
+
 TEST(WeatherManager, UnresolvedMeshGuidsDoNotForceFullRainShelterRescanEveryCall)
 {
     ECS::World world;

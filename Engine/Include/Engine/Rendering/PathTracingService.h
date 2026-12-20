@@ -112,7 +112,8 @@ class PathTracingService
     void ResetAccumulation();
 
     bool CanDeclarePass() const;
-    void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings);
+    void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,
+                               const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
     void SetOutdoorOverride(const PathTracingOutdoorDesc* outdoorDesc);
 
@@ -141,6 +142,9 @@ class PathTracingService
         Rendering::BufferHandle Buffer{};
         uint64_t FrameStamp = 0;
     };
+
+    // Match GE_PTGuide in path_trace_guide.glsl for every storage buffer binding.
+    static constexpr size_t kGuideStride = 32u;
 
     struct ViewBuffers
     {
@@ -172,6 +176,7 @@ class PathTracingService
         Mathematics::Matrix4x4 PrevViewProj{};
         Mathematics::Vector3 PrevCameraPos{};
         bool HasPrevCamera = false;
+        bool PrevCompactColor = false;
         uint64_t LastSceneHash = 0;
         uint64_t LastCameraHash = 0;
         uint64_t LastInstanceHash = 0;
@@ -247,7 +252,7 @@ class PathTracingService
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
     bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
     bool AllWavefrontPipelinesReady() const;
-    Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full) const;
+    Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;
     Rendering::GPUScene* m_GpuScene = nullptr;
@@ -284,7 +289,7 @@ class PathTracingService
     Rendering::DescriptorSetLayoutDesc m_NetworkSet0Layout{};
     Rendering::BufferHandle m_NetworkWeights{};
     Rendering::ComputePipelineId m_DenoisePipeline{};
-    std::array<Rendering::ComputePipelineId, 3> m_MotionDenoisePipelines{};
+    std::array<Rendering::ComputePipelineId, 4> m_MotionDenoisePipelines{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
     Rendering::DescriptorSetLayoutDesc m_DenoiseSet0Layout{};
     Rendering::ComputePipelineId m_EnvCdfPipeline{};
@@ -299,6 +304,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_WfDirectPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfDirectMeta;
     Rendering::DescriptorSetLayoutDesc m_WfDirectSet0Layout{};
+    Rendering::ComputePipelineId m_WfDirectOpaquePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfDirectOpaqueMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfDirectOpaqueSet0Layout{};
     Rendering::ComputePipelineId m_WfOpaquePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfOpaqueMeta;
     Rendering::DescriptorSetLayoutDesc m_WfOpaqueSet0Layout{};
@@ -324,6 +332,8 @@ class PathTracingService
     std::unique_ptr<Rendering::ShaderMeta> m_WfDeltaMeta;
     Rendering::DescriptorSetLayoutDesc m_WfDeltaSet0Layout{};
     Rendering::ComputePipelineId m_WfResolvePipeline{};
+    Rendering::ComputePipelineId m_MotionResolvePipeline{};
+    Rendering::ComputePipelineId m_CompactDenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfResolveMeta;
     Rendering::DescriptorSetLayoutDesc m_WfResolveSet0Layout{};
     Rendering::ComputePipelineId m_DeformPipeline{};
@@ -377,10 +387,16 @@ class PathTracingService
     const Rendering::MeshGPURegistry* m_CachedRegistry = nullptr;
     uint64_t m_CachedRegistryRevision = 0;
     std::vector<EmissiveTriGPU> m_EmissiveTris;
+    bool m_SingleBoxEmitter = false;
     float m_EmissiveTotalWeight = 0.0f;
     uint64_t m_EmissiveHash = 0;
     std::vector<uint32_t> m_MaterialFlags;
-    FlatMap<uint32_t, Rendering::ComputePipelineId> m_StandardPipelines;
+    struct StandardPipelines
+    {
+        Rendering::ComputePipelineId General{};
+        Rendering::ComputePipelineId MeshOnly{};
+    };
+    FlatMap<uint32_t, StandardPipelines> m_StandardPipelines;
     bool m_NeedsExtendedMaterials = false;
     MaterialRegistryStamp m_MaterialFlagsStamp{};
     bool m_ReportedGltfBindlessMissing = false;

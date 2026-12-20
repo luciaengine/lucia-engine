@@ -94,10 +94,13 @@ float TunedDepthReject()
 
 // History-weight attenuation per pixel of screen motion. Higher = fast movers
 // trust history less (fresher, less ghosting); lower = steadier under motion.
-float TunedVelocityFalloff()
+float TunedVelocityFalloff(bool traced)
 {
-    static const float kValue = EnvTunedFloat("GE_TAA_VELFALLOFF", kVelocityFalloffPerPx);
-    return kValue;
+    // Traced lighting has its own reprojection. Raster motion can track the wall
+    // behind glass, so reduce the second history to about 37% after five pixels.
+    static const float kTraced = EnvTunedFloat("GE_TAA_VELFALLOFF", 0.20f);
+    static const float kRaster = EnvTunedFloat("GE_TAA_VELFALLOFF", kVelocityFalloffPerPx);
+    return traced ? kTraced : kRaster;
 }
 
 // Disocclusion motion gate (px). Depth-based history rejection is meaningful
@@ -418,7 +421,10 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
         params.Params0[0] = TunedHistoryWeight();
         params.Params0[1] = historyValid ? 1.0f : 0.0f;
         params.Params0[2] = static_cast<float>(TaaDebugMode());
-        params.Params0[3] = TunedVelocityFalloff();
+        // The tracer uses the stored camera, independent of the raster jitter.
+        // Check the actual producer so a skipped trace keeps raster reconstruction.
+        const bool traced = !taau && d.FindPublishedViewTexture(d.View.id, Names::View::PathTracingColorWritten).IsValid();
+        params.Params0[3] = TunedVelocityFalloff(traced);
         params.Params1[0] = TunedClipGamma();
         params.Params1[1] = TunedDepthReject();
         params.Params1[2] = TunedSharpen();
@@ -427,8 +433,11 @@ bool TemporalAANode::DeclareResolve(ViewDeclare& d)
         // for the Y-up-NDC to Y-down-viewport convention). Normalized UV, so
         // the same value serves both extents under TAAU.
         static const float kDejitter = TunedDejitter();
-        params.Params2[0] = kDejitter * 0.5f * state->NdcJitterX;
-        params.Params2[1] = kDejitter * -0.5f * state->NdcJitterY;
+        if (!traced)
+        {
+            params.Params2[0] = kDejitter * 0.5f * state->NdcJitterX;
+            params.Params2[1] = kDejitter * -0.5f * state->NdcJitterY;
+        }
         // z = sub-pixel correction toggle (Editor > Experimental), read every
         // tick rather than cached: a checkbox flip should take effect on the
         // next frame, not the next TAA history reset.

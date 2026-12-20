@@ -81,7 +81,7 @@ void PtIntegrateSegment(vec3 ro, vec3 rd, float distanceM, uint pxIdx,
                         bool specular, bool reflected, inout vec3 throughput,
                         inout vec3 diffuseSum, inout vec3 specularSum)
 {
-    if (!PtSegmentLighting())
+    if (kPtMeshOnly != 0u || !PtSegmentLighting())
         return;
 
     vec3 scatter;

@@ -238,7 +238,7 @@ The [BSD-3-Clause license](ThirdParty/OpenColorIO/LICENSE.txt) and [transform de
 
 ## Humanoit
 
-Lucia Humanoid adapts animated garment binding, projection, underarm relief and cloth contact from
-[Humanoit](https://github.com/azakhary/humanoit/tree/29ef3b4d429ff6211194d36fe369158e784d0e1c/src/clothing).
+Lucia Humanoid adapts animated garment binding, projection, hoodie, trouser and footwear poses, cloth contact and pose-space skin relief from
+[Humanoit](https://github.com/azakhary/humanoit/tree/29ef3b4d429ff6211194d36fe369158e784d0e1c/src).
 Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors.
 [MIT license and copyright notice](Packages/humanoid/Licenses/Humanoit.txt). No upstream character assets are included.

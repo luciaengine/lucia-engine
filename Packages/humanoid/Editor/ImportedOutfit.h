@@ -194,6 +194,17 @@ inline void PrepareOutfit(CharacterDocument& doc)
     if (body.Empty())
         return;
 
+    const auto addTargets = [&](auto& prim, size_t count, int channels) {
+        const size_t size = count*12;
+        const auto view = model["bufferViews"].size(), zero = model["accessors"].size();
+        model["bufferViews"].push_back({{"buffer",0},{"byteOffset",doc.Binary.size()-8},{"byteLength",size}});
+        model["accessors"].push_back({{"bufferView",view},{"componentType",5126},{"count",count},
+            {"type","VEC3"},{"min",{0,0,0}},{"max",{0,0,0}}});
+        doc.Binary.append(size,'\0');
+        for (int channel = 0; channel < channels; ++channel)
+            prim["targets"].push_back({{"POSITION",zero}});
+    };
+    bool clothed = false;
     for (size_t i = 0; i < meshes.size(); ++i)
     {
         auto& m = meshes.at(i);
@@ -233,19 +244,13 @@ inline void PrepareOutfit(CharacterDocument& doc)
             if (role.empty() || m.contains("weights") ||
                 (m.contains("extras") && m.at("extras").contains("targetNames")))
                 continue;
-            const size_t size = count*12;
-            const auto view = model["bufferViews"].size(), zero = model["accessors"].size();
-            model["bufferViews"].push_back({{"buffer",0},{"byteOffset",doc.Binary.size()-8},{"byteLength",size}});
-            model["accessors"].push_back({{"bufferView",view},{"componentType",5126},{"count",count},
-                {"type","VEC3"},{"min",{0,0,0}},{"max",{0,0,0}}});
-            doc.Binary.append(size,'\0');
-            for (int channel = 0; channel < 4; ++channel)
-                prim["targets"].push_back({{"POSITION",zero}});
+            addTargets(prim,count,4);
             m["extras"]["targetNames"] = {"Cloth stiffness","Cloth retention","Cloth wind","Humanoid.Cloth."+role};
             m["weights"] = {.93f,.36f,0.f,1.f};
         }
         else if (mesh.MorphTargets.empty() || !mesh.MorphTargets.back().Name.starts_with("Humanoid.Cloth."))
             continue;
+        clothed = true;
         const auto retained = OpenGarmentCaps(mesh,body);
         if (!retained.empty())
         {
@@ -275,7 +280,27 @@ inline void PrepareOutfit(CharacterDocument& doc)
                 }
             }
         }
-        const auto length = static_cast<uint32>(doc.Binary.size()-8);
+        // A nonzero channel with zero authored deltas gives the morph
+    // uploader a private vertex buffer for each dressed instance.
+    if (clothed)
+        for (size_t i = 0; i < meshes.size(); ++i)
+        {
+            auto& m = meshes[i];
+            const auto& mesh = asset.GetMesh(i);
+            auto& prim = m["primitives"][0];
+            if (!IsBodySurface(mesh) || SurfaceToken(mesh.Name).starts_with("face") ||
+                prim.contains("targets") || prim.contains("extensions") || m.contains("weights") ||
+                (m.contains("extras") && (!m["extras"].is_object() || m["extras"].contains("targetNames"))))
+                continue;
+            const size_t position = prim.at("attributes").at("POSITION").get<size_t>();
+            const auto count = model["accessors"].at(position).at("count").get<size_t>();
+            if (count != mesh.Vertices.size())
+                continue;
+            addTargets(prim,count,1);
+            m["extras"]["targetNames"] = {"Humanoid.Contact"};
+            m["weights"] = {1.f};
+        }
+    const auto length = static_cast<uint32>(doc.Binary.size()-8);
         std::memcpy(doc.Binary.data(),&length,4);
         model["buffers"][0]["byteLength"] = length;
     }

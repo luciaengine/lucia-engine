@@ -5,6 +5,14 @@
 
 #include "octahedral_normal.glsl"
 
+// Four fixed visibility samples resolve the silhouette during native camera
+// motion. Anchor the shading ray and its virtual image to the same center.
+bool WfCenteredCoverage()
+{
+    return (uFlags.z & 4096u) != 0u && uTraceCfg.y == 1u &&
+           (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && all(equal(uDims.xy, uPrevDims.zw));
+}
+
 // Glass uses negative hit metadata. A moving transmitted ray can store its
 // receiver in the mantissa of a finite value between -2 and -4. Keep five
 // bits per octahedral axis and the high 13 bits of a positive hit distance.
@@ -48,21 +56,36 @@ const uint kWfStatePrimaryRestir  = 1u << 10;
 const uint kWfStateSurfaceReuse   = 1u << 11;
 const uint kWfStateSurfaceUpdate  = 1u << 12;
 const uint kWfStateMatteReceiver  = 1u << 13;
+// Bits 14..16 count sky misses for a partially covered 8-sample silhouette.
+const uint kWfSkyShift            = 14u;
+
+const uint kWfStatePairedDiffuse = 1u << 17;
+// Only diffuse continuations can submit a companion to the glossy queue.
+// Each queue still holds at most one entry per pixel.
+const uint kWfPairedRay = 0x80000000u;
 
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;
 const uint kWfRayInWater          = 1u << 2;
 const uint kWfRayThroughGlass     = 1u << 3;
 
-// A pixel uses thirteen vec4 values across four regions. Keep frequently
+// A single sky miss contributes no path radiance. Keep the trace bit and
+// guide for coverage. Checkerboard reconstruction needs its proxy record,
+// and multiple samples can straddle the silhouette.
+bool WfNeedsPathState(bool traced, float depth, uint spp, bool checkerboard)
+{
+    return checkerboard || (traced && (depth > 0.0 || spp > 1u));
+}
+
+// A pixel uses thirteen vec4 values across five regions. Keep frequently
 // accessed fields together without loading bounce data for deferred hits.
 const uint kWfSampleDiff = 0u; // rgb = sampleDiff, w = gBounce1Dist
 const uint kWfSampleSpec = 1u; // rgb = sampleSpec, w = first primary hit x
-const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y
+const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y or direct HDR depth
 const uint kWfFrameSpec = 3u; // rgb = frameSpec, w = first primary hit z
 const uint kWfPrevHitAndFlags = 4u; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
 const uint kWfB0StartDiff = 5u; // xyz = b0StartDiff, w = diffuse PDF
-const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = 0
+const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = glass IOR or zero
 const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
 const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero
 const uint kWfCachePos = 9u; // xyz = b1CachePos, w = 0
@@ -70,13 +93,22 @@ const uint kWfCacheNorm = 10u; // xyz = b1CacheNorm, w = 0
 const uint kWfCacheTp = 11u; // xyz = b1CacheTp, w = 0
 const uint kWfCacheStart = 12u; // xyz = b1CacheStartSum, w = 0
 
+// A direct HDR frame never stores history. Its companion ray can use
+// these slots without touching the ongoing path in ge_wfRays.
+const uint kWfPairDirection = kWfSampleDiff;
+const uint kWfPairWeight = kWfSampleSpec;
+const uint kWfPairOrigin = kWfPrevHitAndFlags;
+
 uint WfIndex(uint pixel, uint field)
 {
-    // Separate the previous hit and flags from the three 64-byte records.
+    // Keep the two frame lobes adjacent across pixels. Resolve can then read
+    // a contiguous span without pulling in the sample guides.
     // Use the exact trace dimensions so odd resolutions need no padding.
     uint pixels = uDims.x * uDims.y;
+    if (field < kWfFrameDiff)
+        return pixel * 2u + field;
     if (field < kWfPrevHitAndFlags)
-        return pixel * 4u + field;
+        return (pixels + pixel) * 2u + (field - kWfFrameDiff);
     if (field == kWfPrevHitAndFlags)
         return pixels * 4u + pixel;
     if (field < kWfCachePos)
@@ -86,10 +118,10 @@ uint WfIndex(uint pixel, uint field)
 
 struct GE_PTWfRay
 {
-    vec4 OrigAndTMin;      // xyz = ro, w = tMin
+    vec4 OrigAndRoughness; // xyz = origin, w = previous lobe roughness
     vec4 DirAndPrevPdf;    // xyz = rd, w = prevBsdfPdf
     vec4 ThroughputAndRng; // rgb = throughput, w = uintBitsToFloat(seed)
-    uvec4 Meta;            // x = pxIdx, y = bounceIdx, z = rayFlags, w = floatBitsToUint(prevLobeRoughness)
+    uvec4 RadianceAndFlags; // xyz = active lobe RGB bits, w = path and ray flags
 };
 
 layout(push_constant) uniform PTWfPush
@@ -136,11 +168,85 @@ layout(std430, set = 0, binding = 35) buffer PTWfIndexQueuesBuffer
     uint ge_wfQueues[]; // [bank * 3u * totalPx + queueId * totalPx + idx]
 };
 
+// The queue supplies the pixel index and the dispatch supplies the bounce.
+// Only the lobe chosen at the primary hit changes along this path. Carry it
+// at full precision in the ray and commit the other lobe in ray generation.
+const uint kWfRayFlagBits = 4u;
+const float kWfBounceTMin = 0.002;
+
+uvec4 WfPackRadiance(vec3 diffuse, vec3 specular, uint stateFlags, uint rayFlags)
+{
+    vec3 radiance = (rayFlags & kWfRayPrimarySpec) != 0u ? specular : diffuse;
+    return uvec4(floatBitsToUint(radiance), (stateFlags << kWfRayFlagBits) | rayFlags);
+}
+
+void WfUnpackRadiance(uvec4 packed, out uint stateFlags, out uint rayFlags, out vec3 diffuse, out vec3 specular)
+{
+    stateFlags = packed.w >> kWfRayFlagBits;
+    rayFlags = packed.w & ((1u << kWfRayFlagBits) - 1u);
+    bool isSpecular = (rayFlags & kWfRayPrimarySpec) != 0u;
+    vec3 radiance = uintBitsToFloat(packed.xyz);
+    diffuse = isSpecular ? vec3(0.0) : radiance;
+    specular = isSpecular ? radiance : vec3(0.0);
+}
+
+// A standalone HDR frame needs no
+// geometry for reprojection, lighting reuse or checkerboard filling.
+bool WfNeedsGeometryHistory()
+{
+    return uFlags.y != 0u || (uFlags.z & 29u) != 0u;
+}
+
+// A single path already carries lit radiance. Multiple paths can straddle
+// an edge and still need the first sample's guide for coverage.
+bool WfDirectHdr()
+{
+    return uTraceCfg.y == 1u && !WfNeedsGeometryHistory();
+}
+
+// GI and the radiance cache read the first hit. Moving glass also needs
+// the exit position and IOR, even with both lighting features disabled.
+bool WfNeedsBounceGuide()
+{
+    return (uFlags.z & 12u) != 0u || (uFlags.w != 0u && WfNeedsGeometryHistory());
+}
+
+void WfFinishSample(uint pixel, bool specular, vec3 sampleDiff, vec3 sampleSpec)
+{
+    float limit = max(1.0, uScalarParams.y);
+    uint field = specular ? kWfFrameSpec : kWfFrameDiff;
+    vec3 value = specular ? sampleSpec : sampleDiff;
+    vec3 result = clamp(value, vec3(0.0), vec3(limit));
+    if (WfDirectHdr())
+    {
+        ge_wfState[WfIndex(pixel, kWfFrameSpec)] = vec4(result, 0.0);
+        return;
+    }
+    if (uWfPush.SampleIndex != 0u)
+        result += ge_wfState[WfIndex(pixel, field)].rgb;
+    ge_wfState[WfIndex(pixel, field)].rgb = result;
+    if (!specular && (uFlags.z & 12u) != 0u)
+        ge_wfState[WfIndex(pixel, kWfSampleDiff)].rgb = sampleDiff;
+}
+
 void WfEnqueueRay(uint bank, uint queueId, uint pxIdx, uint totalPx)
 {
     uint slot = atomicAdd(ge_wfCounters[bank * 4u + queueId].w, 1u);
     if (slot < totalPx)
         ge_wfQueues[bank * 3u * totalPx + queueId * totalPx + slot] = pxIdx;
+}
+
+// From the second bounce on, standalone paths have no separate history
+// or cache updates. Both kernels read the same lobe flags from the ray.
+// Keep sparse glossy continuations with diffuse rays, leaving the glossy
+// queue available for independent paired-light samples.
+void WfEnqueueContinuation(uint queueId, uint pixel, uint totalPx)
+{
+    // The indirect dispatcher uses only X. Bound the combined queue to
+    // the portable limit of 65535 workgroups of 32 rays.
+    if (queueId == kWfQueueGlossy && totalPx <= 65535u * 32u && WfDirectHdr() && PtRedistributeLightSamples())
+        queueId = kWfQueueDiffuse;
+    WfEnqueueRay(uWfPush.WriteBank, queueId, pixel, totalPx);
 }
 
 uint WfClassifyHitQueue(GE_HitSurface hs, bool isWater)

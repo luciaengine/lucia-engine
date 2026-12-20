@@ -102,6 +102,12 @@ Choose a category on the left edge of Scene View. Hover over an icon for its nam
 
 Imported models expose their own targets. The panel groups them by target and mesh names. Unrecognized targets appear under Body. Starter motion settings are editable on reopen when the generated binary data is intact.
 
+### Imported animation loops
+
+**Open GLB** checks each embedded animation for cycle names such as Walk, Run and Idle or a repeated motion. Humanoid blends mismatched poses around the loop boundary and repairs isolated facing resets and repeated poses. A redundant final sample can shorten a synchronized clip by one frame. **Save as** or **Add to Assets** writes the corrected keys for both Editor and Player. Reopen the original GLB to apply this to an older import.
+
+Humanoid preserves directed travel and skips recognized one-shots such as jumps, attacks and transitions. Names such as `Walk_F_to_Jog_F`, `IdleToRun`, `Walk2Run` and `Walk → Run` keep their original keys even when part of the motion repeats. A number alone, as in `Walk_02`, still identifies a take. For unrecognized names, a repeating track only triggers correction if other joints show no large change in their final pose. For ambiguous clips, set the animation’s boolean `extras.loop` to `true` to request correction or `false` to keep the original keys. This controls import only. The Animator still controls playback. Correction supports dense, embedded float tracks with linear or cubic interpolation. Stepped and sparse tracks stay unchanged.
+
 New starters have raised nails. Global nail sliders affect hands and feet together. Individual plate controls are in **Finger shape** and **Toe shape**. **Nail overlaps** counts intersecting bounds between plates. It can flag close neighbors and does not check the skin. Use **Save preset** and **Load preset** to reuse controls. Disable **Include pose** when loading to preserve the current bends and spread.
 
 ## Edit a placed character
