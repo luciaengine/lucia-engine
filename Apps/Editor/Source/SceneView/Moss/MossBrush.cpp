@@ -19,6 +19,7 @@
 #include "SceneView/SceneViewToolStripRegistry.h"
 #include "SceneView/SceneViewTools.h"
 
+#include "Types/FlatSet.h"
 #include "Types/StringId.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Dropdown.h"
@@ -35,7 +36,6 @@
 #include <memory>
 #include <optional>
 #include <random>
-#include <set>
 #include <vector>
 
 namespace GameEngine::Editor
@@ -293,7 +293,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         if (m_StrokeSurface.IsValid())
             m_View.GetUndoRedoService()->EndCompound();
         m_StrokeSurface = {};
-        m_Edited.clear();
+        m_Edited.Clear();
         m_Last.reset();
     }
     void Paint(const Scene::PickHit& hit, float radius, float opacity)
@@ -394,7 +394,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         if (mode == BrushMode::Resize || mode == BrushMode::Replace || mode == BrushMode::Randomize)
         {
             for (auto entity : affected)
-                if (world.HasComponent<Components::Transform>(entity) && m_Edited.insert(entity).second)
+                if (world.HasComponent<Components::Transform>(entity) && m_Edited.Insert(entity))
                     CommitEntityComponentsEdit(world, entity, m_View.GetUndoRedoService(), m_View.GetChangeNotifications(),
                                                kActionNames[static_cast<size_t>(mode)], [&] { return ChangePatch(world, entity); });
             return;
@@ -458,7 +458,7 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::optional<Scene::PickHit> m_Hover;
     std::optional<WorldPosition> m_Last;
     ECS::EntityHandle m_StrokeSurface{};
-    std::set<ECS::EntityHandle> m_Edited;
+    FlatSet<ECS::EntityHandle> m_Edited;
     std::mt19937 m_Random{std::random_device{}()};
     std::array<GUID, kPresets.size()> m_Models{};
     std::array<GUID, kPresets.size()> m_BrushTextures{};
