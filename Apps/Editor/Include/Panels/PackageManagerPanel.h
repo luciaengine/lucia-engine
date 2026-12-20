@@ -59,11 +59,15 @@ struct PackageManagerSnapshot
     int StaleMountCount = 0;
 };
 
-// The panel's callbacks into EditorApplication. Every action edits the
-// project manifest / lock only and re-resolves for display — live mounts
-// never change mid-session (the P3 drift model); the panel surfaces the
-// reopen notice instead of pretending to hot-apply. All return false with
-// outError set on failure; the panel shows the error inline.
+enum class PackageImportMode
+{
+    Package,
+    NativeLucia,
+    KeepThreeJs
+};
+
+// Package changes take effect on project reopen. Synchronous actions return
+// an error to the panel. The Three.js import completes on the editor thread.
 struct PackageManagerActions
 {
     std::function<bool(const char* key)> GetOpenPencilOption;
@@ -73,6 +77,8 @@ struct PackageManagerActions
     // Add from free text: a filesystem path OR a git spec ("git+https://...#ref").
     // outName receives the package name learned from its package.json.
     std::function<bool(const std::string& input, std::string& outName, std::string& outError)> Add;
+    using ImportCompleted = std::function<void(std::string name, std::string error)>;
+    std::function<void(const std::string& url, PackageImportMode mode, ImportCompleted completed)> ImportThreeExample;
     // Add a local package via the native folder dialog (modal; blocks).
     // outCancelled distinguishes user-cancel from failure.
     std::function<bool(std::string& outName, std::string& outError, bool& outCancelled)> AddBrowse;
@@ -118,6 +124,7 @@ class PackageManagerPanel : public DockPanel
 
   private:
     void BuildLayout();
+    void BuildToolbar(UIElement& root);
     void RebuildRows(const std::vector<PackageManagerEntry>& entries);
     void SetSearchQuery(const std::string& query);
     void ApplyFilter();
@@ -133,8 +140,9 @@ class PackageManagerPanel : public DockPanel
     void RunAction(const std::function<bool(std::string& outError)>& action,
                    const std::string& successText);
     void SetActionStatus(const std::string& text, bool isError);
-    void OnAddClicked(const std::string& input);
+    void OnAddClicked(const std::string& input, PackageImportMode mode);
 
+    std::shared_ptr<bool> m_ImportPending = std::make_shared<bool>(false);
     SnapshotProvider m_Provider;
     PackageManagerActions m_Actions;
     std::vector<PackageManagerEntry> m_Entries;

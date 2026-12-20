@@ -49633,7 +49633,7 @@ TEST(RenderPipelineDeclareTests, BoxEmitterPairsOppositeTrianglesWithEqualArea)
         EXPECT_FLOAT_EQ(Vector3::Dot(sum, sum), 0.0f);
     }
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    EXPECT_NE(core.find("bool foldBox = standalonePair && (uFlags.z & 65536u) != 0u;"), std::string::npos);
+    EXPECT_NE(core.find("bool foldBox = balancedPair && (uFlags.z & 65536u) != 0u;"), std::string::npos);
     EXPECT_NE(core.find("uint opposite = triIdx ^ 2u;"), std::string::npos);
     EXPECT_NE(core.find("if (PtFacesReceiver(opposite, hs.HitPos))"), std::string::npos);
     EXPECT_NE(core.find("sampleWeight = 1.0;"), std::string::npos);
@@ -49648,8 +49648,8 @@ TEST(RenderPipelineDeclareTests, StandaloneEmitterPairKeepsSampleWeightAndRandom
     EXPECT_NE(core.find("bool PtStandaloneEmitterPair()\n{\n    return (uFlags.z & 32768u) != 0u;"), std::string::npos);
     // Standalone frames reset camera history. Specular paths must also get
     // both draws when the motion flag is clear, including the glass exit.
-    EXPECT_NE(nee.find("bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);"), std::string::npos);
-    EXPECT_NE(nee.find("bool pair = (standalonePair || motionPair) && !foldBox;"), std::string::npos);
+    EXPECT_NE(nee.find("bool balancedPair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);"), std::string::npos);
+    EXPECT_NE(nee.find("bool pair = (balancedPair || motionPair) && !foldBox;"), std::string::npos);
     const auto loop = nee.find("for (uint i = 0u; i < (pair ? 2u : 1u); ++i)");
     ASSERT_NE(loop, std::string::npos);
     EXPECT_EQ(nee.find("Rand01(", loop), std::string::npos);
@@ -49659,13 +49659,26 @@ TEST(RenderPipelineDeclareTests, StandaloneEmitterPairKeepsSampleWeightAndRandom
     EXPECT_NE(nee.find("sampleWeight * wMis", loop), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, MovingPrimaryEmitterPairsOnlySingleSampleDirectLighting)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool PtPairEmitterAt(");
+    ASSERT_NE(start, std::string::npos);
+    const auto rule = core.substr(start, core.find("\n}", start) - start);
+    // Keep the same draw count for the sampled light and a later BSDF hit.
+    // Stationary, multi-sample, reservoir and object-motion paths stay independent.
+    EXPECT_NE(rule.find("bounce == 0u && uFlags.w == 1u && uFlags.y != 0u && uTraceCfg.y == 1u"),
+              std::string::npos);
+    EXPECT_NE(rule.find("(uFlags.z & 2049u) == 2049u"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, StandaloneEmitterMisCountsBothDrawsAtTheSamplingVertex)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    EXPECT_NE(core.find("return PtStandaloneEmitterPair() && bounce <= pairLimit;"), std::string::npos);
-    const auto nee = core.find("bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);");
+    EXPECT_NE(core.find("PtStandaloneEmitterPair() && bounce <= pairLimit"), std::string::npos);
+    const auto nee = core.find("bool balancedPair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);");
     ASSERT_NE(nee, std::string::npos);
-    const auto scale = core.find("pdfNee *= standalonePair ? 2.0 : 1.0;", nee);
+    const auto scale = core.find("pdfNee *= balancedPair ? 2.0 : 1.0;", nee);
     ASSERT_NE(scale, std::string::npos);
     EXPECT_NE(core.find("PtLightMisWeight(bounce, pdfNee, pdfBsdf)", scale), std::string::npos);
     for (const auto* file : {"path_trace.comp", "path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp",

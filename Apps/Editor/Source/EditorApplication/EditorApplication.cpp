@@ -2801,6 +2801,12 @@ bool EditorApplication::Initialize()
         // subscriptions are in place when watching begins.
         {
             Editor::PackageManagerController::Dependencies packageDeps;
+            packageDeps.PlacePrefab = [this](const std::filesystem::path& path) {
+                if (IsPlayModeBlockingSceneWrites())
+                    return;
+                if (auto* panel = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
+                    panel->PlacePrefabAtRoot(path);
+            };
             packageDeps.GetPackageManagerPanels = [this]()
             {
                 std::vector<PackageManagerPanel*> panels;
