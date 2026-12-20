@@ -50576,6 +50576,25 @@ TEST(RenderPipelineDeclareTests, MergedIndirectLightingWeightsTheOriginalWinner)
     }
 }
 
+TEST(RenderPipelineDeclareTests, ScheduledRefreshSkipsTheRadianceLookupOnBothTracingPaths)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool PtTryCachedBounce(");
+    ASSERT_NE(start, std::string::npos);
+    const auto lookup = core.find("PtRadCacheQuery(", start);
+    ASSERT_NE(lookup, std::string::npos);
+    const auto phase = core.find("PtRefreshPhase(pixel) + uTraceCfg.z + bounce + sampleIndex", start);
+    EXPECT_LT(core.find("!reuseDiffuse && (bounce < 2u ||", start), phase);
+    EXPECT_LT(core.find("return false;", phase), lookup);
+    EXPECT_NE(core.find("reuseDiffuse ? count >= 32u", lookup), std::string::npos);
+    for (const char* path : {"path_trace.comp", "path_trace_wf_diffuse.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(path);
+        EXPECT_NE(shader.find("PtTryCachedBounce(hs, bounce, s, pxIdx, reuseDiffuse,"), std::string::npos);
+        EXPECT_EQ(shader.find("PtRadCacheQuery("), std::string::npos);
+    }
+}
+
 TEST(RenderPipelineDeclareTests, SurfaceRefreshTracesTheFirstDiffuseBounce)
 {
     const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");

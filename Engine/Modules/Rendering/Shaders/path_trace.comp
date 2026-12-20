@@ -537,33 +537,18 @@ void main()
                     b1FirstNorm = hs.GeomN;
                 }
 
-                bool terminateViaCache = false;
-                bool isCacheUpdateRay = (((PtRefreshPhase(pxIdx) + uTraceCfg.z + bounce + s) & 3u) == 0u);
                 bool reuseDiffuse = useRadianceCache && PtReuseDiffuseBounce(hs, bounce, sampleTookPrimarySpec, pxIdx);
-                if (useRadianceCache && (bounce >= 2u || reuseDiffuse) && hs.TransWeight <= 0.01 &&
-                    hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)
+                vec3 cachedLout;
+                if (useRadianceCache && PtTryCachedBounce(hs, bounce, s, pxIdx, reuseDiffuse, cachedLout))
                 {
-                    vec3 cachedLout = vec3(0.0);
-                    uint cachedCnt = 0u;
-                    bool cacheHit = PtRadCacheQuery(hs.HitPos, hs.GeomN, cachedLout, cachedCnt);
-                    bool forceExtStop = (maxBounces == 2u) && !isCacheUpdateRay && (uFlags.y != 0u);
-                    if (cacheHit && (reuseDiffuse ? cachedCnt >= 32u : ((cachedCnt >= 6u || forceExtStop) && !isCacheUpdateRay)))
-                    {
-                        vec3 cacheAdd = throughput * cachedLout;
-                        if (sampleTookPrimarySpec)
-                            sampleSpec += cacheAdd;
-                        else
-                            sampleDiff += cacheAdd;
-                        terminatedByCache = true;
-                        terminateViaCache = true;
-                    }
-                    else if (maxBounces == 2u && !cacheHit && !isCacheUpdateRay)
-                    {
-                        isCacheUpdateRay = true;
-                    }
-                }
-                if (terminateViaCache)
+                    vec3 cacheAdd = throughput * cachedLout;
+                    if (sampleTookPrimarySpec)
+                        sampleSpec += cacheAdd;
+                    else
+                        sampleDiff += cacheAdd;
+                    terminatedByCache = true;
                     break;
+                }
 
                 if (useRadianceCache && hs.TransWeight <= 0.01 && hs.Surf.Roughness >= 0.35 && hs.EmissivePeak <= 0.05)
                 {

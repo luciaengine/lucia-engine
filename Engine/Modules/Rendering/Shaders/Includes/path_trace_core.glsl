@@ -3055,6 +3055,24 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
     return PtRefreshPhase(pixel) != ((uTraceCfg.z >> 2u) & 3u);
 }
 
+// The first diffuse bounce has its own refresh phase above. At later
+// bounces the refresh lane always traces, so it needs no cache probes.
+bool PtTryCachedBounce(GE_HitSurface hit, uint bounce, uint sampleIndex, uint pixel,
+                       bool reuseDiffuse, out vec3 radiance)
+{
+    if (!(hit.TransWeight <= 0.01 && hit.Surf.Roughness >= 0.35 && hit.EmissivePeak <= 0.05))
+        return false;
+    if (!reuseDiffuse && (bounce < 2u ||
+        ((PtRefreshPhase(pixel) + uTraceCfg.z + bounce + sampleIndex) & 3u) == 0u))
+        return false;
+
+    uint count;
+    if (!PtRadCacheQuery(hit.HitPos, hit.GeomN, radiance, count))
+        return false;
+    bool forceExtStop = uTraceCfg.x == 2u && uFlags.y != 0u;
+    return reuseDiffuse ? count >= 32u : (count >= 6u || forceExtStop);
+}
+
 // A fixed 10 cm footprint keeps the same address across camera distances.
 // Secondary hits reuse indirect lighting only. Direct visibility stays per ray.
 const float kSurfaceCellSize = 0.1;
