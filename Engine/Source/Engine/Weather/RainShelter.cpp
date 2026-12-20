@@ -176,8 +176,8 @@ Vector3 VertexPosition(const RainMesh& source, uint32 index)
 }
 
 // A mesh can occur thousands of times. Keep triangle order, but skip whole index
-// ranges that cannot touch any of the nonuniform rain samples. The tree lives
-// for one rebuild so reimports and in-place vertex updates need no invalidation.
+// ranges that cannot touch any of the nonuniform rain samples. Bounds are in mesh
+// space so moving an instance only changes the sample tests.
 struct RainRange
 {
     Mathematics::AABB Bounds = Mathematics::AABB::Empty();
@@ -299,7 +299,10 @@ void DrawRainMeshes(HeightRaster& raster, std::span<const RainMesh> meshes, Rang
         const auto count = source.Geometry->Vertices.size();
         auto& ranges = trees.GetOrInsert(source.Geometry.get());
         if (ranges.empty())
+        {
             BuildRanges(ranges, *source.Geometry, 0, indices.size());
+            ++raster.Field.RangeBuildCount;
+        }
 
         size_t first = cursor.First;
         for (size_t node = cursor.Node; node < ranges.size();)
@@ -387,7 +390,9 @@ void BuildMap(RainShelterField& field, std::span<const RainMesh> meshes, RangeTr
     if (next)
     {
         const auto scans = field.ScanCount;
+        const auto builds = field.RangeBuildCount;
         field = next->Field;
+        field.RangeBuildCount = builds;
         field.ScanCount = scans;
     }
     else
@@ -616,16 +621,18 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
     tableScope.reset();
     if (cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() || cache.MeshRevision != revision || sources != cache.Previous)
     {
-        // Reuse only over a known terrain-only publication. Previous keeps the
-        // old geometry alive until all new pointers have been checked.
+        // A pose change moves the sample grid but leaves local triangle bounds intact.
+        // Previous keeps old geometry alive until stale keys have been removed.
         const auto* patch = FindTerrainRainCover(world);
+        const bool terrainOnly = patch && patch->BeforeRevision == cache.MeshRevision &&
+                                 patch->AfterRevision == revision;
         const Preview* next = nullptr;
-        if (!patch || cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() ||
-            patch->BeforeRevision != cache.MeshRevision || patch->AfterRevision != revision)
+        if (cache.World != world.GetWorldId() || cache.Epoch != world.GetEntityHandleEpoch() ||
+            (cache.MeshRevision != revision && !terrainOnly))
             cache.Trees.Clear();
         else
         {
-            if (cache.Next && cache.Task.IsValid() && cache.Task.IsCompleted() &&
+            if (terrainOnly && cache.Next && cache.Task.IsValid() && cache.Task.IsCompleted() &&
                 cache.Next->Matches(cache.Previous, sources))
                 next = cache.Next.get();
             FlatSet<const Mesh*> current;
@@ -636,8 +643,6 @@ const RainShelterField& CollectRainShelters(ECS::World& world)
         BuildMap(cache.Field, sources, cache.Trees, next);
         cache.Next.reset();
         cache.Task = {};
-        if (!patch)
-            cache.Trees.Clear();
         cache.Previous.swap(sources);
         cache.World = world.GetWorldId();
         cache.Epoch = world.GetEntityHandleEpoch();

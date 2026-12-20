@@ -2139,6 +2139,13 @@ void PtAccumulateLocal(GE_HitSurface hs, vec3 throughput, uint bounce, bool samp
     }
 }
 
+bool PtFacesReceiver(uint index, vec3 receiver)
+{
+    GE_PTEmissiveTri tri = ge_ptEmissiveTris[index];
+    vec3 normal = cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz);
+    return dot(normal, receiver - tri.V0AndArea.xyz) > 0.0;
+}
+
 void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec, float prevRoughness,
                   inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
@@ -2214,13 +2221,27 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
         bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);
         bool motionPair = (bounce == 1u || bounce == 2u) && sampleTookPrimarySpec && prevRoughness < 0.06 &&
                           uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
-        bool pair = standalonePair || motionPair;
+        bool foldBox = standalonePair && (uFlags.z & 65536u) != 0u;
+        bool pair = (standalonePair || motionPair) && !foldBox;
         float pick = Rand01(seed);
         vec2 uv = vec2(Rand01(seed), Rand01(seed));
         for (uint i = 0u; i < (pair ? 2u : 1u); ++i)
         {
             uint triIdx = SelectEmissiveTriIndex(i == 0u ? pick : fract(pick + 0.5), uTraceCfg.w);
             vec2 tUv = i == 0u ? uv : fract(uv + 0.5);
+            // Equal-area opposite triangles have the same selection probability.
+            // Fold the hidden draw onto the visible face. Its doubled density
+            // keeps the same MIS balance as two draws from the full box.
+            float sampleWeight = (pair || foldBox) ? 0.5 : 1.0;
+            if (foldBox && !PtFacesReceiver(triIdx, hs.HitPos))
+            {
+                uint opposite = triIdx ^ 2u;
+                if (PtFacesReceiver(opposite, hs.HitPos))
+                    triIdx = opposite;
+                else
+                    // Between the planes, keep the original two-sided draw.
+                    sampleWeight = 1.0;
+            }
             vec3 eDir, eDiff, eSpec;
             float eDist;
             float areaLum, pdfNee;
@@ -2246,7 +2267,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
                     }
                     pdfNee *= standalonePair ? 2.0 : 1.0;
                     float wMis = PtLightMisWeight(bounce, pdfNee, pdfBsdf);
-                    float scale = (pair ? 0.5 : 1.0) * wMis * (uScalarParams.w / areaLum);
+                    float scale = sampleWeight * wMis * (uScalarParams.w / areaLum);
                     if (bounce == 0u)
                     {
                         sampleDiff += throughput * eDiff * scale;
