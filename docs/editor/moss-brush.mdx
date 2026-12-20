@@ -1,0 +1,14 @@
+---
+title: Moss brush
+description: Paint moss and lichen on scene surfaces and apply slope-based growth and wear.
+---
+
+Select **Moss brush** in the Scene View toolbar. Set the brush radius in the viewport palette, then use the left mouse button on a surface.
+
+| Mode | Gesture | Result |
+| --- | --- | --- |
+| Paint moss or Paint lichen | Drag | Places green moss or golden lichen patches along the stroke. |
+| Wear | Drag over a painted area | Thins existing patches within the brush radius. Repeat to remove their visible coverage. |
+| Auto moss and wear | Click | Samples the clicked surface inside the brush circle. Upward-facing areas favor growth, and areas with low coverage wear down. |
+
+In automatic mode, change **Seed** to vary the patch pattern. Each stroke is one undo step. Patches are child decal projectors on the painted object and move with it. Wear affects patches created with the brush texture.

@@ -25,6 +25,7 @@ set(EDITOR_SOURCES
     Source/Panels/TileSetTerrainBitEditor.cpp
     Source/SceneView/TileMapPaintOverlay.cpp
     Source/SceneView/TileMapPaintTool.cpp
+    Source/SceneView/Moss/MossBrush.cpp
     Source/SceneView/TileMapPaintToolStripEntry.cpp
     Source/Thumbnails/TileMapThumbnailComposite.cpp
     Source/Thumbnails/TileThumbnailHandler.cpp
