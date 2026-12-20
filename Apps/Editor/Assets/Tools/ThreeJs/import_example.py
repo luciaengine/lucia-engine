@@ -180,6 +180,33 @@ renderer.setAnimationLoop(() => renderer.render(scene, camera));
 """
 
 
+GEOLO_HOST = """import * as THREE from 'three';
+import { piece } from './Source/src/piece.js';
+
+const stone = piece({ id: 'lucia-boulder', kind: 'boulder', rock: 'granite', size: [2, 1.3, 1.6], seed: 42 });
+const geometry = new THREE.BufferGeometry();
+geometry.setAttribute('position', new THREE.BufferAttribute(stone.positions, 3));
+geometry.setIndex(Array.from(stone.indices));
+geometry.computeVertexNormals();
+const scene = new THREE.Scene();
+const rock = new THREE.Mesh(geometry,
+    new THREE.MeshStandardMaterial({color: 0x91877c, roughness: 0.93, metalness: 0}));
+scene.add(rock);
+scene.background = new THREE.Color(0x46525b);
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xfff1d8, 2.4);
+sun.position.set(3, 5, 2);
+scene.add(sun);
+const renderer = new THREE.WebGLRenderer();
+document.body.appendChild(renderer.domElement);
+renderer.setSize(window.innerWidth, window.innerHeight);
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.02, 30);
+camera.position.set(2.4, 1.5, 3);
+camera.lookAt(0, 0, 0);
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+"""
+
+
 def convert(source, dest, url, commit, mode):
     name = package_name(url)
     water = source / "src/water-surface.js"
@@ -190,12 +217,34 @@ def convert(source, dest, url, commit, mode):
               and "export function createStandGeometry(" in geometry.read_text(encoding="utf-8"))
     watery = (manifest.get("name") == "wateryjs" and water.is_file()
               and "export function createWaterSurface(" in water.read_text(encoding="utf-8"))
+    piece = source / "src/piece.js"
+    geology = (manifest.get("name") == "geolojs" and isinstance(manifest.get("exports"), dict)
+               and manifest["exports"].get(".") == "./src/index.js" and piece.is_file()
+               and "export function piece(" in piece.read_text(encoding="utf-8"))
     inline = False
     if watery:
         feature = "Water Surface"
         entry = "water.mjs"
         native = "OceanSurface.Enabled = true\n"
         mapping = "Lucia ocean surface"
+    elif geology:
+        feature = "Granite Boulder"
+        entry = "boulder.mjs"
+        mapping = "Lucia mesh from a baked GeoloJS granite boulder"
+        model = "Models/GeoloJS/Boulder.glb"
+        model_guid = "5723f483-8ede-468c-a295-bb217e01d620"
+        native = f'MeshRenderer.meshAsset = [path="{model}" guid="{model_guid}"]\n'
+        if mode == "native":
+            template = Path(__file__).parent / "GeoloJS"
+            target = dest / "Assets" / model
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(template / "Boulder.glb", target)
+            shutil.copyfile(template / "LICENSE.txt", dest / "LICENSE-GeoloJS.txt")
+            (dest / "Assets/.assetmanifest").write_text(
+                json.dumps({"format": "assetdb", "version": 2}) + "\n" +
+                json.dumps({"guid": model_guid, "path": model, "type": "Model"}) + "\n" +
+                json.dumps({"guid": "87605f96-b891-4677-969b-845b9ed3ed83",
+                            "path": "Package Features/Granite Boulder.prefab", "type": "Prefab"}) + "\n", encoding="utf-8")
     elif meadow:
         feature = "Meadow Grass"
         entry = "meadow.mjs"
@@ -232,8 +281,9 @@ def convert(source, dest, url, commit, mode):
         if inline:
             with (dest / entry).open("x", encoding="utf-8") as file:
                 file.write(code)
-        if watery or meadow:
-            (dest / entry).write_text(WATER_HOST if watery else MEADOW_HOST, encoding="utf-8")
+        if watery or meadow or geology:
+            hosts = {"water.mjs": WATER_HOST, "meadow.mjs": MEADOW_HOST, "boulder.mjs": GEOLO_HOST}
+            (dest / entry).write_text(hosts[entry], encoding="utf-8")
         fields = (f'ThreeJsScene.entryScript = "Packages/{name}/{entry}"\n'
                   f'ThreeJsScene.threeRoot = "Packages/{name}/Three"\n')
     else:
