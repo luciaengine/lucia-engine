@@ -43,6 +43,9 @@ void main()
     // Out-of-bounds threads must reach the barriers below with everyone else, so
     // the bounds test gates work rather than returning early.
     bool inBounds = all(lessThan(pixel, size));
+    // A full-screen hardware dispatch writes both outputs at every pixel.
+    // Tile compaction and the prefilter clear are still needed in both modes.
+    bool tilesOnly = sssr.sssrMaxSteps == 0;
 
     if (gl_LocalInvocationIndex == 0u)
         sTileHasReflectivePixel = 0u;
@@ -53,8 +56,11 @@ void main()
     bool reflective = false;
     if (inBounds)
     {
-        imageStore(uRadiance, pixel, vec4(0.0));
-        imageStore(uHitData, pixel, vec4(0.0));
+        if (!tilesOnly)
+        {
+            imageStore(uRadiance, pixel, vec4(0.0));
+            imageStore(uHitData, pixel, vec4(0.0));
+        }
         imageStore(uPrefiltered, pixel, vec4(0.0));
         depth = texelFetch(uDepth, pixel, 0).r;
         roughness = GE_Roughness(texelFetch(uNormalRoughness, pixel, 0));
@@ -75,7 +81,7 @@ void main()
         TileList.tiles[slot] = gl_WorkGroupID.x | (gl_WorkGroupID.y << 16u);
     }
 
-    if (!reflective)
+    if (tilesOnly || !reflective)
         return;
 
     // Mirror-like surfaces get one ray per pixel. Rougher lobes are sampled
