@@ -2000,6 +2000,68 @@ TEST(Humanoid, OutfitRecognizesClothingOnNamedMaterialAndAnonymousMesh)
     EXPECT_EQ(piece["extras"]["targetNames"][3],"Humanoid.Cloth.03");
 }
 
+TEST(Humanoid, LiningYieldsOnlyToAnApproachingOppositeSurface)
+{
+    Mesh body;
+    for (float z : {0.f,.012f})
+        for (auto xy : {glm::vec2(-.1f,-.1f),glm::vec2(.1f,-.1f),glm::vec2(0,.1f)})
+        {
+            Vertex v{};
+            v.Position[0] = xy.x;
+            v.Position[1] = xy.y;
+            v.Position[2] = z;
+            v.Normal[2] = z == 0 ? 1.f : -1.f;
+            body.Vertices.push_back(v);
+        }
+    body.Indices = {0,1,2};
+    const glm::vec3 lining(0,0,.006f), outward(0,0,1);
+    ClothBody open;
+    open.Add(body,{});
+    EXPECT_EQ(open.Compress(lining,outward),lining);
+    body.Indices.insert(body.Indices.end(),{3,5,4});
+    ClothBody pinched;
+    pinched.Add(body,{});
+    const auto resolved = pinched.Compress(lining,outward);
+    EXPECT_NEAR(resolved.z,.002f,.00001f);
+    EXPECT_EQ(pinched.Compress(resolved,outward),resolved);
+}
+
+TEST(Humanoid, FittedPanelFollowsSkinWhenItsOwnJointIsStationary)
+{
+    Mesh body, panel;
+    for (auto* mesh : {&body,&panel})
+    {
+        mesh->Skinned = true;
+        mesh->Indices = {0,1,2};
+        const uint16 joint = mesh == &body ? 0 : 1;
+        for (int i = 0; i < 3; ++i)
+        {
+            Vertex v{};
+            const float size = mesh == &body ? .2f : .03f;
+            v.Position[0] = (i == 1 ? 2.f : -1.f)*size;
+            v.Position[1] = (i == 2 ? 2.f : -1.f)*size;
+            v.Position[2] = mesh == &body ? 0.f : .045f;
+            v.Normal[2] = 1.f;
+            mesh->Vertices.push_back(v);
+            mesh->Joints0.insert(mesh->Joints0.end(),{joint,0,0,0});
+            mesh->Weights0.insert(mesh->Weights0.end(),{1,0,0,0});
+        }
+    }
+    LiveCloth cloth;
+    for (float move : {0.f,.07f,-.04f})
+    {
+        glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
+        bones[0][3][0] = move;
+        const std::span<const float> palette(glm::value_ptr(bones[0]),32);
+        ClothContacts contacts;
+        contacts.Body.Add(body,palette);
+        Vector<Vertex> out;
+        cloth.Step(panel,palette,.016f,{},.95f,.4f,3,contacts,out);
+        for (size_t i = 0; i < out.size(); ++i)
+            EXPECT_NEAR(out[i].Position[0],panel.Vertices[i].Position[0]+move,.006f);
+    }
+}
+
 TEST(Humanoid, AnimatedBodyPushesThroughTetherForEveryGarmentRole)
 {
     Mesh body, garment;

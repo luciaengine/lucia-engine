@@ -7,6 +7,7 @@
 #include "LayerContact.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
+#include <glm/gtc/quaternion.hpp>
 
 namespace GameEngine::Humanoid
 {
@@ -85,10 +86,11 @@ class ClothBody
     struct Sample
     {
         Point Rest, Normal, Posed, Direction;
+        size_t Joint = 0;
     };
     std::vector<Sample> m_Samples;
     std::vector<glm::uvec3> m_Faces;
-    LayerContact m_Rest{.025f,true}, m_Pose;
+    LayerContact m_Rest{.025f,true}, m_Pose{.025f,true};
 
 public:
     struct Anchor
@@ -110,6 +112,21 @@ public:
             const Point p = glm::make_vec3(v.Position), n = glm::make_vec3(v.Normal);
             const auto skin = ClothSkin(mesh,i,palette);
             m_Samples.push_back({p,n,Point(skin*glm::vec4(p,1)),glm::mat3(skin)*n});
+            if (mesh.IsSkinned())
+            {
+                float best = 0;
+                const auto dominant = [&](const auto& joints, const auto& weights) {
+                    for (size_t j = 4*i; j < 4*i+4; ++j)
+                        if (weights[j] > best)
+                        {
+                            best = weights[j];
+                            m_Samples.back().Joint = joints[j];
+                        }
+                };
+                dominant(mesh.Joints0,mesh.Weights0);
+                if (mesh.HasSkinning1())
+                    dominant(mesh.Joints1,mesh.Weights1);
+            }
         }
         // Use the mesh winding consistently across folded or split normals.
         // Mirrored imports can reverse every triangle relative to the skin.
@@ -130,14 +147,16 @@ public:
             m_Rest.AddMoving(static_cast<int>(m_Faces.size()),a.Rest,b.Rest,c.Rest,
                              a.Rest,b.Rest,c.Rest,glm::cross(b.Rest-a.Rest,c.Rest-a.Rest)*(orientation < 0 ? -1.f : 1.f));
             m_Pose.AddMoving(static_cast<int>(m_Faces.size()),a.Posed,b.Posed,c.Posed,
-                             a.Posed,b.Posed,c.Posed,a.Direction+b.Direction+c.Direction);
+                             a.Posed,b.Posed,c.Posed,glm::cross(b.Posed-a.Posed,c.Posed-a.Posed)*(orientation < 0 ? -1.f : 1.f));
             m_Faces.push_back(face);
         }
     }
 
-    // Project once in the neutral pose. Move the entire neighbourhood
-    // of a deep fold, including coincident points on separate UV islands.
-    void FitRest(std::vector<Point>& points, double clearance = .002) const
+    void FitRest(std::vector<Point>& points) const { Project(m_Rest,points); }
+    void FitPose(std::vector<Point>& points) const { Project(m_Pose,points); }
+private:
+    // Project the neighborhood of a deep fold as a single patch.
+    static void Project(const LayerContact& surface, std::vector<Point>& points, double clearance = .002)
     {
 #if defined(__clang__)
 #pragma clang fp contract(off)
@@ -155,14 +174,14 @@ public:
             const glm::dvec3 p(points[i]);
             glm::dvec3 n;
             double gap = 0;
-            const bool nearSurface = m_Rest.Support(p,radius,n,gap);
-            if (!nearSurface && (!m_Rest.Encloses(p) || !m_Rest.Support(p,2.,n,gap)))
+            const bool nearSurface = surface.Support(p,radius,n,gap);
+            if (!nearSurface && (!surface.Encloses(p) || !surface.Support(p,2.,n,gap)))
                 continue;
             const double lift = clearance-gap;
             if (lift <= 0)
                 continue;
             projected[i] = Point(p+n*lift);
-            if (lift > deep && (!nearSurface || m_Rest.Encloses(p)))
+            if (lift > deep && (!nearSurface || surface.Encloses(p)))
                 supports[key(cell(p))].push_back({p,n,lift*std::min(1.,(lift-deep)/deep)});
         }
         if (!supports.empty())
@@ -189,14 +208,14 @@ public:
                                 lift = std::max(lift,height);
                             }
                         }
-                if (glm::length(normal) <= 1.e-18f)
+                if (glm::length(normal) == 0.)
                     continue;
                 auto candidate = p+normal*(lift/glm::length(normal));
                 for (int step = 0; step < 3; ++step)
                 {
                     glm::dvec3 n;
                     double gap = 0;
-                    if (!m_Rest.Support(candidate,2.,n,gap))
+                    if (!surface.Support(candidate,2.,n,gap))
                         break;
                     const double remaining = clearance-gap;
                     if (remaining <= .00001f)
@@ -207,6 +226,95 @@ public:
             }
         points.swap(projected);
     }
+
+public:
+    // A shared 22 mm lattice follows the skin and rotates each offset
+    // with its dominant joint. Coincident trim and cloth move together.
+    class Lattice
+    {
+        struct Corner
+        {
+            LayerContact::Binding Contact;
+            Point Position;
+        };
+        struct Influence { size_t Index; float Weight; };
+        std::vector<Corner> m_Corners;
+        std::vector<Influence> m_Weights;
+
+    public:
+        void Bind(const ClothBody& body, std::span<const Point> points)
+        {
+            constexpr double stride = .022;
+            FastHashMap<uint64,size_t> indices;
+            for (const auto& point : points)
+            {
+                if (!glm::all(glm::lessThan(glm::abs(point),Point(100.f))))
+                    return;
+                const glm::dvec3 p = glm::dvec3(point)/stride;
+                const auto low = glm::floor(p);
+                for (int j = 0; j < 8; ++j)
+                {
+                    const glm::dvec3 cell = low+glm::dvec3(j&1,(j>>1)&1,j>>2);
+                    const auto k = glm::uvec3(cell+8192.);
+                    const uint64 key = uint64(k.x) | (uint64(k.y)<<16) | (uint64(k.z)<<32);
+                    const auto [it,added] = indices.try_emplace(key,m_Corners.size());
+                    if (added)
+                    {
+                        glm::dvec3 normal;
+                        double gap;
+                        LayerContact::Binding hit;
+                        if (!body.m_Rest.Support(cell*stride,2.,normal,gap,&hit))
+                            return;
+                        m_Corners.push_back({hit,{}});
+                    }
+                    const auto w = 1.-glm::abs(p-cell);
+                    m_Weights.push_back({it->second,float(w.x*w.y*w.z)});
+                }
+            }
+        }
+
+        bool Follow(const ClothBody& body, std::span<const float> palette, std::vector<Point>& points)
+        {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+            if (m_Weights.size() != points.size()*8)
+                return false;
+            for (auto& corner : m_Corners)
+            {
+                const auto& [index,w,offset] = corner.Contact;
+                if (size_t(index) >= body.m_Faces.size())
+                    return false;
+                const auto face = body.m_Faces[index];
+                const auto& a = body.m_Samples[face.x];
+                const auto& b = body.m_Samples[face.y];
+                const auto& c = body.m_Samples[face.z];
+                const size_t at = 16*(w.x > w.y && w.x > w.z ? a : w.y > w.z ? b : c).Joint;
+                const auto rotation = at+16 <= palette.size() ?
+                    glm::dmat3(glm::make_mat4(palette.data()+at)) : glm::dmat3(1);
+                const auto trace = rotation[0][0]+rotation[1][1]+rotation[2][2];
+                glm::dquat q;
+                if (trace > 0)
+                {
+                    const double s = .5/std::sqrt(trace+1.);
+                    q = glm::dquat(.25/s,(rotation[1][2]-rotation[2][1])*s,
+                                   (rotation[2][0]-rotation[0][2])*s,(rotation[0][1]-rotation[1][0])*s);
+                }
+                else
+                    q = glm::quat_cast(rotation);
+                const auto delta = Point(glm::dquat(glm::quat(q))*offset);
+                corner.Position = Point(glm::dvec3(delta)+(w.x*glm::dvec3(a.Posed)+w.y*glm::dvec3(b.Posed)+w.z*glm::dvec3(c.Posed)));
+            }
+            for (size_t i = 0; i < points.size(); ++i)
+            {
+                glm::dvec3 p(0);
+                for (size_t j = 8*i; j < 8*i+8; ++j)
+                    p += double(m_Weights[j].Weight)*glm::dvec3(m_Corners[m_Weights[j].Index].Position);
+                points[i] = Point(p);
+            }
+            return true;
+        }
+    };
 
     Anchor Bind(Point p) const
     {
@@ -250,6 +358,19 @@ public:
     Point FaceCorrection(Point a, Point b, Point c, float gap) const
     {
         return m_Pose.FaceCorrection(a,b,c,gap);
+    }
+
+    // Compress the lining where another limb approaches from outside.
+    // Keep a minimum gap on the supporting side.
+    Point Compress(Point p, Point normal) const
+    {
+        constexpr float reach = .010f;
+        Point q, other;
+        if (glm::length(normal) < .9f || m_Pose.Nearest(p+reach*normal,reach,q,&other) < 0 ||
+            glm::dot(normal,other) > -.6f)
+            return p;
+        const float pressure = glm::clamp(reach-glm::dot(q-p,normal),0.f,reach);
+        return Correct(p-normal*pressure,.0015f);
     }
 
     Point Correct(Point p, float gap) const

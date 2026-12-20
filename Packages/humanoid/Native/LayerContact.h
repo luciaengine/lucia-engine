@@ -101,7 +101,7 @@ class LayerContact
     };
     mutable std::vector<Bounds> m_Faces, m_Nodes;
     mutable size_t m_Built = 0;
-    bool m_Neutral = false;
+    bool m_Projection = false;
     float m_Proximity = .025f;
 
     // Preorder layout. An internal node skips to the end of its subtree
@@ -117,7 +117,7 @@ class LayerContact
         const auto node = m_Nodes.size();
         box.Index = first;
         m_Nodes.push_back(box);
-        if (last-first <= (m_Neutral ? 6u : 8u))
+        if (last-first <= (m_Projection ? 6u : 8u))
         {
             m_Ends.push_back(last);
             return;
@@ -126,7 +126,7 @@ class LayerContact
         const auto span = glm::dvec3(box.High)-glm::dvec3(box.Low);
         const int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
         size_t mid = first+(last-first)/2;
-        if (m_Neutral)
+        if (m_Projection)
         {
             const double pivot = 1.5*(double(box.Low[axis])+box.High[axis]);
             size_t split = first;
@@ -174,7 +174,7 @@ class LayerContact
     }
 
 public:
-    explicit LayerContact(float proximity = .025f, bool neutral = false) : m_Neutral(neutral), m_Proximity(proximity) {}
+    explicit LayerContact(float proximity = .025f, bool projection = false) : m_Projection(projection), m_Proximity(proximity) {}
 
     // A garment can include several overlapping pieces (lining, pockets,
     // fasteners). Find the outermost contact in the skin normal direction.
@@ -296,8 +296,14 @@ public:
             }
     }
 
+    struct Binding
+    {
+        int Face;
+        glm::dvec3 Weights, Offset;
+    };
+
 private:
-    void FindSupport(size_t i, glm::dvec3 p, double& best, glm::dvec3& normal, double& gap) const
+    void FindSupport(size_t i, glm::dvec3 p, double& best, glm::dvec3& normal, double& gap, Binding* binding) const
     {
 #if defined(__clang__)
 #pragma clang fp contract(off)
@@ -314,8 +320,8 @@ private:
             size_t a = i+1, b = m_Ends[a] ? a+1 : m_Nodes[a].Index;
             if (distance(b) <= distance(a))
                 std::swap(a,b);
-            FindSupport(a,p,best,normal,gap);
-            FindSupport(b,p,best,normal,gap);
+            FindSupport(a,p,best,normal,gap,binding);
+            FindSupport(b,p,best,normal,gap,binding);
             return;
         }
         for (size_t j = m_Nodes[i].Index; j < m_Ends[i]; ++j)
@@ -355,6 +361,8 @@ private:
             if (d >= best)
                 continue;
             best = d;
+            if (binding)
+                *binding = {tri.Id,{1-u-v,u,v},delta};
             normal = glm::cross(ab,ac);
             normal /= glm::length(normal);
             if (glm::dot(normal,glm::dvec3(tri.Normal)) < 0)
@@ -364,9 +372,9 @@ private:
     }
 
 public:
-    // The neutral fit is cached. Use double precision and nearest-first
+    // Use double precision and nearest-first
     // traversal here so a shared edge keeps the same supporting triangle.
-    bool Support(glm::dvec3 p, double radius, glm::dvec3& normal, double& gap) const
+    bool Support(glm::dvec3 p, double radius, glm::dvec3& normal, double& gap, Binding* binding = nullptr) const
     {
         if (m_Built < m_Faces.size())
         {
@@ -375,7 +383,7 @@ public:
         }
         double best = radius*radius;
         for (size_t i = 0; i < m_Nodes.size(); i = m_Ends[i] ? i+1 : m_Nodes[i].Index)
-            FindSupport(i,p,best,normal,gap);
+            FindSupport(i,p,best,normal,gap,binding);
         return best < radius*radius;
     }
 
@@ -384,18 +392,18 @@ public:
     bool Encloses(glm::vec3 p) const
     {
         constexpr float far = std::numeric_limits<float>::max();
-        float front = far, back = -far;
+        double front = far, back = -far;
         bool forward = false, backward = false;
         Visit({p.x,p.y,-far},{p.x,p.y,far},[&](const Triangle& t) {
-            const glm::vec2 a(t.B-t.A), b(t.C-t.A), d(p-t.A);
-            const auto cross = [](glm::vec2 x, glm::vec2 y) { return x.x*y.y-x.y*y.x; };
-            const float area = cross(a,b);
+            const glm::dvec2 a = glm::dvec2(t.B)-glm::dvec2(t.A), b = glm::dvec2(t.C)-glm::dvec2(t.A), d = glm::dvec2(p)-glm::dvec2(t.A);
+            const auto cross = [](glm::dvec2 x, glm::dvec2 y) { return x.x*y.y-x.y*y.x; };
+            const double area = cross(a,b);
             if (std::abs(area) < 1.e-15f)
                 return;
-            const float u = cross(d,b)/area, v = cross(a,d)/area;
+            const double u = cross(d,b)/area, v = cross(a,d)/area;
             if (u < 0 || v < 0 || u+v > 1)
                 return;
-            const float z = t.A.z+u*(t.B.z-t.A.z)+v*(t.C.z-t.A.z);
+            const double z = t.A.z+u*(double(t.B.z)-t.A.z)+v*(double(t.C.z)-t.A.z);
             if (z > p.z && z < front)
             {
                 front = z;
