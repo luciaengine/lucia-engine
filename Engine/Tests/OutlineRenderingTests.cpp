@@ -25,6 +25,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/PassPhase.h"
@@ -45,6 +46,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -146,6 +148,13 @@ struct OutlineFixture
 
     bool Up()
     {
+        Utils::SetShaderPathResolver(+[](const std::filesystem::path& rel)
+        {
+            const std::filesystem::path base(RENDERING_SHADER_OUTPUT_DIR);
+            if (rel.begin() != rel.end() && *rel.begin() == "Shaders")
+                return base.parent_path() / rel;
+            return base / rel;
+        });
         Device = CreateVulkanDeviceFast();
         if (!Device)
             return false;
@@ -173,6 +182,7 @@ struct OutlineFixture
     {
         Rs.Shutdown();
         Device->Shutdown();
+        Utils::SetShaderPathResolver(nullptr);
     }
 };
 

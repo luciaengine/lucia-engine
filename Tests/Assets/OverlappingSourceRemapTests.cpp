@@ -46,8 +46,10 @@
 
 using namespace GameEngine;
 
+namespace GameEngine
+{
 // The count of loaded asset entries. A remap re-keys the one entry and adds no second one.
-struct GameEngine::AssetManagerTestAccess
+struct AssetManagerTestAccess
 {
     static size_t LoadedAssetCount(const AssetManager& manager)
     {
@@ -55,6 +57,7 @@ struct GameEngine::AssetManagerTestAccess
         return manager.m_LoadedAssets.size();
     }
 };
+} // namespace GameEngine
 
 namespace
 {

@@ -175,7 +175,7 @@ TEST(TextureFormatTables, Bc3SrgbIsAppendedWithTheBlocksOfBc3)
 // color channel: not depth, not block compressed, and named in diagnostics.
 TEST(TextureFormatTables, R16UnormIsAppendedAsOneTwoByteColorChannel)
 {
-    EXPECT_EQ(static_cast<uint32_t>(TextureFormat::R16_UNORM), static_cast<uint32_t>(TextureFormat::BC6H_UF16) + 1u);
+    EXPECT_EQ(static_cast<uint32_t>(TextureFormat::R16_UNORM), static_cast<uint32_t>(TextureFormat::ETC2_RGBA8_SRGB) + 1u);
     EXPECT_STREQ(ToString(TextureFormat::R16_UNORM), "R16_UNORM");
     EXPECT_FALSE(IsDepthFormat(TextureFormat::R16_UNORM));
     EXPECT_FALSE(IsBlockCompressedFormat(TextureFormat::R16_UNORM));

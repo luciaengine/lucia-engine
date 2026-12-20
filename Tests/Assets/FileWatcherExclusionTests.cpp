@@ -833,7 +833,7 @@ TEST_F(FileWatcherLostEventsTest, ADeferredCallbackDoesNotExtendThePollDeadline)
     using namespace std::chrono_literals;
 
     constexpr auto kInterval = 1000ms;
-    m_Watcher.SetPollingInterval(kInterval.count());
+    m_Watcher.SetPollingInterval(static_cast<GameEngine::uint32>(kInterval.count()));
     Clock::time_point callbackFinished;
     const auto deadline = Clock::now() + kInterval;
     m_Watcher.SetCallback([&](const FileChangeEvent&) {

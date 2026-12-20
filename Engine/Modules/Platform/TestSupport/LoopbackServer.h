@@ -110,7 +110,7 @@ public:
     {
         while (!bytes.empty())
         {
-            const int sent = send(client, bytes.data(), static_cast<int>(bytes.size()), kSendFlags);
+            const int sent = static_cast<int>(send(client, bytes.data(), static_cast<int>(bytes.size()), kSendFlags));
             if (sent <= 0)
                 return;
             bytes.remove_prefix(static_cast<size_t>(sent));
@@ -166,7 +166,7 @@ private:
         {
             if (headEnd != std::string::npos && request.size() >= headEnd + 4 + contentLength)
                 return request;
-            const int received = recv(client, buffer, sizeof(buffer), 0);
+            const int received = static_cast<int>(recv(client, buffer, sizeof(buffer), 0));
             if (received <= 0)
                 return request;
             request.append(buffer, static_cast<size_t>(received));

@@ -506,6 +506,16 @@ TEST(EZTreeNativeTests, LateRegisteredPluginLandsInExtractionWave)
     // (persistent builder + full re-solve; component/schema hooks replay into
     // their process-global registries).
     auto& registry = Plugins::EnginePluginRegistry::Get();
+    // Detach any earlier registration in the same test binary (e.g. EZTreeAssetRequestTests)
+    // so RegisterEZTreeEnginePlugin() exercises the late-registration replay path.
+    for (Plugins::IEnginePlugin* existing : registry.GetPlugins())
+    {
+        if (existing && std::string_view(existing->GetDescriptor().Id) == EZTree::kPluginId)
+        {
+            registry.UnregisterPlugin(*existing);
+            break;
+        }
+    }
     Plugins::EnginePluginContext context{};
     bool replayed = false;
     registry.SetLateRegistrationHandler(

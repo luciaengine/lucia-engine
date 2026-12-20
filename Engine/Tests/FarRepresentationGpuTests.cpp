@@ -2420,7 +2420,7 @@ FarFrames FarRepresentationGpu::RenderFarFrames(const FarFrameSetup& setup)
     RunFramesWhile([&] { return !farForm.IsResident(); },
                    [&](RenderGraph::RGFrame&) { farForm.Feature.Update(*m_Services); }, kBakeBudget, false);
     if (!farForm.IsResident())
-        return {};
+        return FarFrames{};
     MeshGPURegistry& meshes = m_Services->GetMeshGPURegistry();
     const MeshGPUHandle partMesh = meshes.FindHandle({m_Model, 0u});
     FarPlacementWorld placed(m_Model, partMesh, farForm);
@@ -2465,7 +2465,7 @@ FarFrames FarRepresentationGpu::RenderFarFrames(const FarFrameSetup& setup)
     const Material* caster = m_Services->Materials().Registry().Find(RegisterMaterial(OpaqueShapeDocument()));
     const MeshGPUEntry* casterEntry = meshes.Find(casterMesh);
     if (caster == nullptr || casterEntry == nullptr)
-        return {};
+        return FarFrames{};
     const uint32 casterMaterialIndex = caster->GetGpuSceneMaterialIndex();
     const uint32 casterFlags = ComputeInstanceFlags(
         Components::ShadowCasting::On, true, true, m_Services->Materials().GetMaterialDepthClass(casterMaterialIndex),
@@ -2484,7 +2484,7 @@ FarFrames FarRepresentationGpu::RenderFarFrames(const FarFrameSetup& setup)
             meshes.RegisterSubmesh({GUID::Generate(), 0u}, PrimitiveGenerator::GeneratePlaneSpriteUv());
         const GUID farMaterial = farForm.FarMaterial() ? farForm.FarMaterial()->GetGuid() : GUID::Null();
         if (farMaterial.IsNull())
-            return {};
+            return FarFrames{};
         for (const Mathematics::Vector3& offset : setup.FarQuadCasterOffsets)
         {
             FarFrameSetup::Shape farQuad;
@@ -2519,7 +2519,7 @@ FarFrames FarRepresentationGpu::RenderFarFrames(const FarFrameSetup& setup)
         row.Material = m_Services->Materials().Registry().Find(material);
         const MeshGPUEntry* entry = meshes.Find(row.Mesh);
         if (row.Material == nullptr || entry == nullptr)
-            return {};
+            return FarFrames{};
         const uint32 materialIndex = row.Material->GetGpuSceneMaterialIndex();
         row.Flags = ComputeInstanceFlags(shape.Casting, true, true,
                                          m_Services->Materials().GetMaterialDepthClass(materialIndex), false, false,
@@ -2535,7 +2535,7 @@ FarFrames FarRepresentationGpu::RenderFarFrames(const FarFrameSetup& setup)
     namespace Pipeline = ::GameEngine::Engine::Renderer::Pipeline;
     Pipeline::RenderPipelineNodeRegistry* registry = m_Services->Spine().GetPipelineNodeRegistry();
     if (registry == nullptr)
-        return {};
+        return FarFrames{};
     RenderPipelineAsset asset(GUID::Null(), fs::path("far_frame.rendergraph"));
     const std::string pipelineJson = FarFramePipeline(setup.Taa, setup.MaxShadowDistance, setup.ShadowResolution);
     const Vector<uint8> pipelineBytes(pipelineJson.begin(), pipelineJson.end());

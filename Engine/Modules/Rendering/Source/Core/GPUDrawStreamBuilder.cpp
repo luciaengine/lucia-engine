@@ -2443,7 +2443,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
             std::fill_n(ranks, meshes.size(), kAbsentPoolGroup);
             std::copy_n(orderedMeshes.begin(), std::min(meshes.size(), orderedMeshes.size()), ranks);
             std::vector<size_t> requestedOffsets;
-            std::vector<FadeGroup> groups;
+            std::vector<FadeGroup> fadeGroups;
             std::vector<size_t> groupOffsets;
             for (const Model& model : models)
             {
@@ -2469,9 +2469,9 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                     requireRow(sourceRow(model.CardMaterial, slice.lod.impostorCardMesh, card->second));
                 else
                     groupOffsets.push_back(SIZE_MAX);
-                groups.push_back(FadeGroup{model.Owner, frame.CopyPassArray<size_t>(groupOffsets)});
+                fadeGroups.push_back(FadeGroup{model.Owner, frame.CopyPassArray<size_t>(groupOffsets)});
             }
-            view.Groups = frame.CopyPassArray<FadeGroup>(groups);
+            view.Groups = frame.CopyPassArray<FadeGroup>(fadeGroups);
             // Each slice appends a fresh arena range. Insert its keys in order so the flat
             // pass table never shifts earlier groups' entries as a forest grows.
             std::ranges::sort(requestedOffsets);

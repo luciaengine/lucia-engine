@@ -64,11 +64,22 @@
     "terrain_sculpt_dab": "Applies one terrain sculpt stroke; on a planet whose sculpt is refused it applies no dab and replies with the refusal; no typed tool yet.",
     "planet_page_overlay": "Places a test bump in a planet's height-page overlay; a terrain-debugging primitive for capture pairs, not a workflow.",
     "set_terrain_brush": "Configures the terrain sculpt brush; pairs with terrain_sculpt_dab, promote together.",
+    "get_virtual_material_stats": "Reads internal virtual material mip-streaming counters; diagnostic telemetry, not an authoring workflow.",
+    "set_virtual_material_config": "Tunes virtual material mip-streaming debug thresholds at runtime; diagnostic knob, not an authoring workflow.",
     "graph_set_viewport": "B1 spike zoom-ladder harness: SetPanZoom on the live GraphCanvas. Measurement-only, not a user workflow.",
     "graph_get_nodes": "Scripting/verification helper: lists the active graph's node ids/types/positions; too niche for a typed tool.",
     "graph_delete_node": "Scripting/verification helper: deletes one node by id through the canvas's undo-scoped delete path; too niche for a typed tool.",
     "mark_navigation_dirty": "Navigation::MarkDirty for a live check of a surface's dirty queue; a game calls MarkDirty itself.",
     "set_destination": "Navigation::SetDestination for a live check of an agent's request; a game calls SetDestination itself.",
-    "graph_spike_dummy_nodes": "B1 spike: spawn pooled dummy GraphPortedNode slots. Measurement-only, not a user workflow."
+    "graph_spike_dummy_nodes": "B1 spike: spawn pooled dummy GraphPortedNode slots. Measurement-only, not a user workflow.",
+    "texture_paint_begin": "Starts an in-editor GPU texture-paint session on a target material texture; raw-driven alongside texture_paint_stroke and texture_paint_end.",
+    "texture_paint_stroke": "Applies one brush stroke in an active GPU texture-paint session; raw-driven alongside texture_paint_begin.",
+    "texture_paint_undo": "Undoes the last stroke in an active GPU texture-paint session; raw-driven alongside texture_paint_stroke.",
+    "texture_paint_redo": "Redoes an undone stroke in an active GPU texture-paint session; raw-driven alongside texture_paint_undo.",
+    "texture_paint_status": "Reports active GPU texture-paint session state and dirty mip counters; diagnostic readback for the raw texture-paint harness.",
+    "texture_paint_end": "Commits or cancels an active GPU texture-paint session; paired with texture_paint_begin.",
+    "virtual_material_bake_procedural": "Bakes a procedural material graph directly into a .vmat asset; raw verification primitive until a procedural-material tool group exists.",
+    "cook_all_virtual_materials": "Triggers a batch cook of all virtual materials in the project; diagnostic/build verification primitive.",
+    "reload_virtual_material_bundle": "Hot-reloads the resident virtual material bundle from disk; diagnostic primitive paired with cook_all_virtual_materials."
   }
 }

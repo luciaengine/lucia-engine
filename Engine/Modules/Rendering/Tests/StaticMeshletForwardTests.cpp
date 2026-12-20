@@ -119,7 +119,7 @@ void main() {
     history.Counters = temporalSupported ? address(std::array<uint32_t, 6>{}) : 0;
     std::array<std::array<uint32_t, pixels>, ArmCount> colors{};
     std::array<std::array<float, pixels>, ArmCount> depths{};
-    for (uint32_t arm = 0; arm < (temporalSupported ? ArmCount : Occluded); ++arm)
+    for (uint32_t arm = 0; arm < static_cast<uint32_t>(temporalSupported ? ArmCount : Occluded); ++arm)
     {
         PipelineDesc pipe{};
         pipe.pixelShader = Tests::CompileGlsl(fragment, shaderc_fragment_shader, "identity.frag");

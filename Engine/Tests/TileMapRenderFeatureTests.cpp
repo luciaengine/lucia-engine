@@ -161,16 +161,16 @@ TEST_F(TileWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejected)
     Feature->SetLayerDraws(12, {draw});
     Feature->BuildViewDraws(Services, camera, 1.0f, batches, 12);
     ASSERT_EQ(batches.size(), 2u);
-    EXPECT_FLOAT_EQ(batches[0].Sort.Depth, -3.5f);
-    EXPECT_FLOAT_EQ(batches[1].Sort.Depth, -7.5f);
+    EXPECT_DOUBLE_EQ(batches[0].Sort.Depth, -3.5);
+    EXPECT_DOUBLE_EQ(batches[1].Sort.Depth, -7.5);
 
     draw.Basis[0].y = 1.0f;
     Feature->SetLayerDraws(12, {draw});
     Feature->BuildViewDraws(Services, camera, 1.0f, batches, 12);
     ASSERT_EQ(batches.size(), 3u) << "A tilted tile row has distinct world ground points";
-    EXPECT_FLOAT_EQ(batches[0].Sort.Depth, -3.0f);
-    EXPECT_FLOAT_EQ(batches[1].Sort.Depth, -2.0f);
-    EXPECT_FLOAT_EQ(batches[2].Sort.Depth, -7.0f);
+    EXPECT_DOUBLE_EQ(batches[0].Sort.Depth, -3.0);
+    EXPECT_DOUBLE_EQ(batches[1].Sort.Depth, -2.0);
+    EXPECT_DOUBLE_EQ(batches[2].Sort.Depth, -7.0);
 
     ECS::World world;
     Components::RenderSorting sorting;

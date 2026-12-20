@@ -188,7 +188,8 @@ public:
         shape.isSensor = settings.isSensor;
         shape.enableContactEvents = true;
         shape.enableSensorEvents = true;
-        shape.filter.categoryBits = 1u << settings.layer;
+        // The filter bits are 64-bit; a 32-bit shift would warn under C4334.
+        shape.filter.categoryBits = uint64_t{1} << settings.layer;
         shape.filter.maskBits = m_Layers.mask[settings.layer];
         for (const auto& part : *parts)
         {

@@ -1310,8 +1310,8 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
         const std::filesystem::path& modifierIncludePath =
             graphVertexModifier ? resolvedSurfacePath : vertexModifierPath;
 
-        const std::string marker = "#include GE_VERTEX_MODIFIER_PATH";
-        size_t at = vsSrc.find(marker);
+        const std::string includeMarker = "#include GE_VERTEX_MODIFIER_PATH";
+        size_t at = vsSrc.find(includeMarker);
         if (!modifierIncludePath.empty() && at != std::string::npos)
         {
             const std::string includeDirective =
@@ -1319,8 +1319,8 @@ ComposedShaderSource ShaderComposer::ComposeSources(const SourceInputs& source,
                                                  graphVertexModifier ? source.surfaceShader : source.vertexModifier);
             while (at != std::string::npos)
             {
-                vsSrc.replace(at, marker.size(), includeDirective);
-                at = vsSrc.find(marker, at + includeDirective.size());
+                vsSrc.replace(at, includeMarker.size(), includeDirective);
+                at = vsSrc.find(includeMarker, at + includeDirective.size());
             }
         }
     }

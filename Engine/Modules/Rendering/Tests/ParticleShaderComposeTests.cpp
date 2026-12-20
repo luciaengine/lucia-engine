@@ -122,6 +122,7 @@ struct RestoreProfile
 // The SPIR-V discard opcodes and fragment execution model the discard guard reads.
 constexpr uint32_t kOpKill = 252;
 constexpr uint32_t kOpTerminateInvocation = 4416;
+constexpr uint32_t kOpDemoteToHelperInvocation = 5380;
 constexpr uint32_t kExecutionModelFragment = 4;
 // Everything that reads the quad's screen-space derivatives: the samples whose level of detail comes
 // from them (ImplicitLod, DrefImplicitLod, ProjImplicitLod, ProjDrefImplicitLod and their sparse
@@ -198,7 +199,7 @@ DiscardOrder ReadDiscardOrder(const std::vector<uint8_t>& bytes)
     DiscardOrder order;
     for (const uint32_t opcode : opcodes)
     {
-        if (opcode == kOpKill || opcode == kOpTerminateInvocation)
+        if (opcode == kOpKill || opcode == kOpTerminateInvocation || opcode == kOpDemoteToHelperInvocation)
             order.Discards = true;
         else if (order.Discards && std::find(std::begin(kDerivativeReads), std::end(kDerivativeReads), opcode) !=
                                        std::end(kDerivativeReads))

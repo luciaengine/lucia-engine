@@ -119,8 +119,9 @@ std::vector<WeatherDripEmitterGPU> ExtractOverhangDripEmitters(
 
     struct Candidate
     {
+        Mathematics::Vector4 posAndRadius{};
+        Mathematics::Vector4 rateAndPhase{};
         float distSq = 0.0f;
-        WeatherDripEmitterGPU emitter{};
     };
     std::vector<Candidate> candidates;
     candidates.reserve(256u);
@@ -185,9 +186,9 @@ std::vector<WeatherDripEmitterGPU> ExtractOverhangDripEmitters(
             const float ey = py - focusPos.y;
             const float ez = pz - focusPos.z;
             Candidate c{};
+            c.posAndRadius = Mathematics::Vector4(px, py, pz, std::min(halfW, halfD));
+            c.rateAndPhase = Mathematics::Vector4(0.25f + 0.45f * u0, u1, 0.0f, 0.0f);
             c.distSq = ex * ex + ey * ey + ez * ez;
-            c.emitter.posAndRadius = Mathematics::Vector4(px, py, pz, std::min(halfW, halfD));
-            c.emitter.rateAndPhase = Mathematics::Vector4(0.25f + 0.45f * u0, u1, 0.0f, 0.0f);
             candidates.push_back(c);
         }
     }
@@ -203,7 +204,7 @@ std::vector<WeatherDripEmitterGPU> ExtractOverhangDripEmitters(
 
     result.reserve(candidates.size());
     for (const Candidate& c : candidates)
-        result.push_back(c.emitter);
+        result.push_back(WeatherDripEmitterGPU{c.posAndRadius, c.rateAndPhase});
     return result;
 }
 

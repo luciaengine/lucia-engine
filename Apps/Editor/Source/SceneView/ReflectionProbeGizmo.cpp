@@ -201,16 +201,16 @@ void ReflectionProbeGizmo::Render(GizmoRenderContext& context)
                           }
                       }
 
-                      const GizmoPoint origin = pos + volume.AxisX * probe.OriginOffsetX +
-                                             volume.AxisY * probe.OriginOffsetY +
-                                             volume.AxisZ * probe.OriginOffsetZ;
+                      const GizmoPoint boxOrigin = pos + volume.AxisX * probe.OriginOffsetX +
+                                                   volume.AxisY * probe.OriginOffsetY +
+                                                   volume.AxisZ * probe.OriginOffsetZ;
                       if (std::fabs(probe.OriginOffsetX) > 0.0001f ||
                           std::fabs(probe.OriginOffsetY) > 0.0001f ||
                           std::fabs(probe.OriginOffsetZ) > 0.0001f)
                       {
-                          const Color originColor(1.0f, 0.82f, 0.28f, 0.86f);
-                          context.DrawColoredLine(pos, origin, originColor, 1.2f);
-                          context.DrawWireSphere(origin, iconRadius * 0.45f, originColor, 1.0f);
+                          const Color boxOriginColor(1.0f, 0.82f, 0.28f, 0.86f);
+                          context.DrawColoredLine(pos, boxOrigin, boxOriginColor, 1.2f);
+                          context.DrawWireSphere(boxOrigin, iconRadius * 0.45f, boxOriginColor, 1.0f);
                       }
                       return;
                   }

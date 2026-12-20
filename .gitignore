@@ -545,3 +545,7 @@ _reports/
 # The unity-import package vendors the converter assembly built by its own
 # repository (Packages/unity-import/Tools/UnityConverter.dll.source).
 !/Packages/unity-import/Tools/UnityConverter.dll
+
+# DSH remote gateway probe scratch (probe and replay scripts, socket watches,
+# captures) lands at the tree root while a remote-debug session runs.
+.ptc-*

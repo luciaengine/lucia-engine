@@ -351,7 +351,7 @@ TEST(ShadowLightmapBaker, MirroredReceiverUsesTransformedNormalsForGI)
 {
     auto mesh=Quad();
     auto options=Options(); options.IndirectSamples=16;
-    options.SampleEnvironment=[](glm::vec3 d) { return glm::vec3(d.y>0?1:0); };
+    options.SampleEnvironment=[](glm::vec3 d) { return glm::vec3(d.y>0.0f?1.0f:0.0f); };
     ShadowLightmapBakeResult result;
     std::string error;
     ASSERT_TRUE(BakeShadowLightmap({&mesh,glm::scale(glm::mat4(1),glm::vec3(-1,1,1))},{},options,result,error))<<error;

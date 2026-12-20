@@ -1,4 +1,5 @@
 #include "CanvasWorkflow.h"
+#include "Mathematics/Vector3.h"
 
 #include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 
@@ -287,20 +288,20 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
         data[kBoardLayout] = mode;
 
     const bool strip = mode == "Strip";
-    std::array<float, 3> stripHeights{};
+    Mathematics::Vector3 stripHeights{};
     if (strip)
     {
         for (const auto& group : groups)
             for (size_t row = 0; row < group.Rows.size(); ++row)
                 for (const auto* node : group.Rows[row])
-                    stripHeights[row] = std::max(stripHeights[row], measure(*node).second);
+                    stripHeights[row] = std::max(stripHeights[row], measure(*node).y);
     }
     float stripLeft = 32.0f;
     float top = 64.0f;
     for (auto& group : groups)
     {
         float width = 0;
-        std::array<float, 3> heights{};
+        Mathematics::Vector3 heights{};
         for (size_t row = 0; row < group.Rows.size(); ++row)
         {
             auto& nodes = group.Rows[row];
@@ -309,9 +310,9 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
             });
             for (const auto* node : nodes)
             {
-                const auto [w, h] = measure(*node);
-                width = std::max(width, w);
-                heights[row] = std::max(heights[row], h);
+                const auto size = measure(*node);
+                width = std::max(width, size.x);
+                heights[row] = std::max(heights[row], size.y);
             }
         }
         const float start = top;

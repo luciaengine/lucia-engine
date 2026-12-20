@@ -421,8 +421,14 @@ class VerifyScene
         instance.boundingCenter = bounds.center;
         instance.boundingRadius = bounds.Radius();
         mover.Instance = rs.GetGPUScene()->AddInstance(instance);
-        submissions.push_back(
-            {view, handle, material, mover.Instance, RenderLayerMask::Default(), kSubmissionFlagCastShadows});
+        WorldSubmissionRecord submission{};
+        submission.viewId = view;
+        submission.meshHandle = handle;
+        submission.material = material;
+        submission.instanceIndex = mover.Instance;
+        submission.renderLayerMask = RenderLayerMask::Default();
+        submission.flags = kSubmissionFlagCastShadows;
+        submissions.push_back(submission);
         return mover;
     }
 

@@ -1,6 +1,7 @@
 #include "Core/EngineLoggerBridge.h"
 #include <string>
 #include "Logger/Logger.h"
+#include "LoggerInternals.h"
 #include "LoggerModuleProbe.h"
 #include "NativeScripting/BuildCacheRecord.h"
 #include "NativeScripting/EngineBuildIdentity.h"

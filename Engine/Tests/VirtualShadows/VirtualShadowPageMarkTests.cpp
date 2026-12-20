@@ -769,7 +769,6 @@ TEST_F(VirtualShadowPageMarkTest, SinglePassDirectionalFallsBackWhenWordSpanExce
     constexpr uint32_t kWidth = 16;
     constexpr uint32_t kHeight = 16;
     constexpr uint32_t kDirectional = 2;
-    constexpr uint32_t kPages = 16;
     constexpr uint32_t kFarWord = GameEngine::Engine::Renderer::kVirtualShadowMarkMaxProjectionWords + 4u;
     constexpr uint32_t kWords = kFarWord + 1u;
 
