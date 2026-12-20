@@ -16,6 +16,7 @@
 #include "UndoRedo/UndoRedoService.h"
 
 #include <gtest/gtest.h>
+#include <numbers>
 
 namespace GameEngine::Humanoid
 {
@@ -181,6 +182,105 @@ TEST(Humanoid, TransitionIntentOverridesARepeatingTrack)
     EXPECT_EQ(imported[1], clips[1]);
     EXPECT_NE(imported[2], clips[2]);
     EXPECT_EQ(imported[3], clips[3]);
+}
+
+TEST(Humanoid, MotionDetectsSingleAndMultipleCyclesWithoutNameHints)
+{
+    LoopFixture fixture;
+    for (const char* name : {"", "Take 002", "mixamo.com", "Capture", "Take 005", "Take 006"})
+        fixture.Clip(name);
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    clips[0].erase("name");
+    clips[5]["extras"]["loop"] = false;
+    for (size_t clip = 0; clip < clips.size(); ++clip)
+    {
+        const auto& sampler = clips[clip]["samplers"][0];
+        const size_t input = sampler["input"];
+        const size_t output = sampler["output"];
+        auto times = Stream(doc, input);
+        auto keys = Stream(doc, output);
+        for (size_t i = 0; i < times.size(); ++i)
+        {
+            float t = times[i];
+            if (clip == 1)
+                times[i] = t = t * t;
+            const float cycles = clip == 2 ? 3.f : 1.f;
+            float angle = .4f * std::sin(2.f * std::numbers::pi_v<float> * cycles * t) + .015f * t;
+            if (clip == 3)
+                angle = .4f * std::sin(std::numbers::pi_v<float> * t) + .015f * t;
+            if (clip == 4)
+                angle = i < 3 ? 0.f : i > 17 ? .015f : .4f * std::sin(2.f * std::numbers::pi_v<float> * t);
+            const float sign = clip == 1 && i % 2 ? -1.f : 1.f;
+            keys[i * 4 + 1] = sign * std::sin(angle);
+            keys[i * 4 + 3] = sign * std::cos(angle);
+        }
+        auto write = [&](size_t index, const std::vector<float>& values) {
+            const size_t view = doc.Model["accessors"][index]["bufferView"];
+            const size_t offset = doc.Model["bufferViews"][view]["byteOffset"];
+            std::memcpy(doc.Binary.data() + 8 + offset, values.data(), values.size() * sizeof(float));
+        };
+        write(input, times);
+        write(output, keys);
+    }
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    for (size_t i = 0; i < 3; ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto& samplers = imported[i].at("samplers");
+        const auto keys = Stream(result, samplers[0].at("output"));
+        EXPECT_NEAR(keys[1], keys[81], .00001f);
+        EXPECT_EQ(samplers[1], clips[i]["samplers"][1]);
+    }
+    for (size_t i = 3; i < clips.size(); ++i)
+        EXPECT_EQ(imported[i], clips[i]);
+}
+
+TEST(Humanoid, AutoFixLoopsDefaultsOnAndRestoresOriginalTimingAcrossUndoAndSave)
+{
+    LoopFixture fixture;
+    fixture.Clip("Walk", true);
+    fixture.Clip("Idle");
+    auto source = fixture.FinishGlb();
+    source.Model["extras"] = "Source metadata";
+    CharacterDocument doc;
+    std::string error;
+    ASSERT_TRUE(doc.Open(source.Encode(), error)) << error;
+    ASSERT_TRUE(doc.AutoFixLoops());
+    const auto corrected = doc.Model.at("animations");
+    ASSERT_NE(corrected, source.Model.at("animations"));
+    doc.Model["animations"][1]["name"] = "Rest";
+    StarterSettings settings;
+    Editor::UndoRedoService undo;
+    AuthoringHistory history;
+    history.Attach(doc, settings, [] {});
+    history.Begin(&undo, "Toggle Humanoid loop correction");
+    ASSERT_TRUE(doc.SetAutoFixLoops(false));
+    history.Commit();
+    EXPECT_FALSE(doc.AutoFixLoops());
+    for (size_t i : {0, 1})
+        EXPECT_EQ(doc.Model["animations"][i]["samplers"], source.Model.at("animations")[i].at("samplers"));
+    const auto off = doc.Encode();
+    undo.Undo();
+    EXPECT_TRUE(doc.AutoFixLoops());
+    EXPECT_EQ(doc.Model["animations"][0], corrected[0]);
+    undo.Redo();
+    EXPECT_EQ(doc.Encode(), off);
+
+    CharacterDocument reopened;
+    ASSERT_TRUE(reopened.Open(off, error)) << error;
+    EXPECT_FALSE(reopened.AutoFixLoops());
+    EXPECT_EQ(reopened.Model.at("extras"), "Source metadata");
+    ASSERT_TRUE(reopened.SetAutoFixLoops(true));
+    EXPECT_EQ(reopened.Model["animations"][1]["name"], "Rest");
+    EXPECT_EQ(reopened.Model["animations"][1]["samplers"], corrected[1].at("samplers"));
+    EXPECT_EQ(reopened.Binary, doc.Binary);
+    ASSERT_TRUE(reopened.SetAutoFixLoops(false));
+    EXPECT_EQ(reopened.Encode(), off);
 }
 
 TEST(Humanoid, DuplicateLoopTailShortensOnlyTheClosedCycle)
