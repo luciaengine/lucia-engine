@@ -50966,7 +50966,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                         // Two passes use ping as the intermediate. The last pass
                         // binds a placeholder and writes the resolved image.
                         if (pong.IsValid() && std::getenv("GE_PT_NEURAL_DENOISE") == nullptr)
-                            EXPECT_EQ(frame.Graph().ResourceDesc(pong.Id).SizeBytes, 16u);
+                            EXPECT_EQ(frame.Graph().ResourceDesc(pong.Id).SizeBytes, 64u); // EnsureOwnedBuffer minimum.
                     }
                     else
                     {
