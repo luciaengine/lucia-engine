@@ -105,10 +105,13 @@ void main()
         vec3 N = GE_DecodeNormalVS(nr);
         vec3 V = normalize(-receiver);
         vec3 H = N;
-        if (!GE_SssrIsMirrorLobe(roughness))
+        float alpha = roughness * roughness;
+        if (roughness < kSssrCurvatureLimit && !GE_SssrIsMirrorLobe(roughness))
+            alpha = GE_SssrRayAlpha(roughness, GE_SssrNormalVariance(uNormalRoughness, px, size, N));
+        if (!GE_SssrIsMirrorLobe(sqrt(alpha)))
         {
             mat3 basis = TangentFrame(N);
-            H = basis * SampleGGXVNDF(transpose(basis) * V, roughness * roughness,
+            H = basis * SampleGGXVNDF(transpose(basis) * V, alpha,
                                       GE_BlueNoise(uBlueNoise, uvec2(px), sssr.frameIndex));
         }
         vec3 L = reflect(-V, H);
