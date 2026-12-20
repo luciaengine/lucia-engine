@@ -761,24 +761,29 @@ button.tool-overlay-icon,
     min-height: 0;
 }
 
-.moss-brush-palette {
-    position: absolute;
-    left: 10px;
-    bottom: 34px;
-    max-width: 95%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 6px;
-    row-gap: 4px;
-    padding: 6px 8px;
-    border-radius: var(--ui_radius_md);
-    border-width: 1px;
-    border-color: var(--ui_color_border);
-    background-color: var(--ui_color_bg_plate);
+.moss-brush-mode { width: 126px; }
+.moss-brush-slider { width: 120px; height: 24px; }
+.moss-brush-swatches { max-width: 100%; }
+.moss-brush-swatches .picture-choice-tile {
+    flex: 0 0 54px;
+    flex-direction: column;
+    padding: 2px;
 }
-.moss-brush-title { font-weight: bold; }
-.moss-brush-mode { width: 136px; }
-.moss-brush-slider { width: 82px; }
+.moss-brush-swatches .picture-choice-picture {
+    width: 40px;
+    min-width: 40px;
+    height: 32px;
+    background-size: contain;
+}
+.moss-brush-swatches .picture-choice-text { flex: 0 0 auto; }
+.moss-brush-swatches .picture-choice-description { display: none; }
+.moss-brush-swatches .picture-choice-tile-selected { border-color: var(--ui_color_accent_blue); }
+.moss-tool-toggle { background-image: url("editor:Textures/Moss/Brush.png"); }
+.button.scene-tool-btn.moss-tool-toggle { opacity: 1; background-size: 22px 22px; background-image-tint: #FFFFFF; }
+.moss-cushion { background-image: url("editor:Textures/Moss/Brush.png"); }
+.moss-feather { background-image: url("editor:Textures/Moss/Feather.png"); }
+.moss-star { background-image: url("editor:Textures/Moss/Star.png"); }
+.moss-gold { background-image: url("editor:Textures/Moss/Gold.png"); }
+.moss-silver { background-image: url("editor:Textures/Moss/Silver.png"); }
 .moss-brush-size { min-width: 42px; }
 .moss-brush-seed { width: 46px; }

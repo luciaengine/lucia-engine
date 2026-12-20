@@ -23,12 +23,12 @@ namespace GameEngine::Editor
 class SceneViewToolStripRegistry;
 
 // The Scene View's two tool strips: the floating strip over the viewport and its inline
-// mirror in the toolbar (shown while the floating one is hidden). Both carry every
-// registered entry.
+// mirror in the toolbar (shown while the floating one is hidden), plus the always-visible toolbar buttons.
 enum class ToolStripPlacement : std::uint8_t
 {
     Floating,
-    Inline
+    Inline,
+    Pinned
 };
 
 // What the Scene View tool strip asks of its view for registered entries

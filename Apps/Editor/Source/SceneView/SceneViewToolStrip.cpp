@@ -19,6 +19,8 @@ constexpr StringId kHiddenClassId = HashStringId("hidden");
 
 std::string_view IdPrefix(ToolStripPlacement placement)
 {
+    if (placement == ToolStripPlacement::Pinned)
+        return "PinnedToolStrip.";
     return placement == ToolStripPlacement::Floating ? "ToolStrip." : "InlineToolStrip.";
 }
 
@@ -85,6 +87,8 @@ void RegisteredToolStrip::Populate(UIElement& strip, ToolStripPlacement placemen
         const SceneViewToolStripEntry& entry = entries[index];
         Entry& kept = m_Entries.emplace_back();
         kept.RegistryIndex = index;
+        if (entry.PinToToolbar != (placement == ToolStripPlacement::Pinned))
+            continue;
 
         // An entry with a badge button is a group of its own, its tool beside the panel the
         // badge opens: a divider sets the pair apart from the tools before it.
@@ -100,7 +104,7 @@ void RegisteredToolStrip::Populate(UIElement& strip, ToolStripPlacement placemen
         button->AddClass("scene-tool-btn");
         if (!entry.ButtonClass.empty())
             button->AddClass(entry.ButtonClass);
-        if (actions.SetIcon)
+        if (actions.SetIcon && !entry.Icon.empty())
             actions.SetIcon(*button, entry.Icon);
         button->SetTooltip(entry.Tooltip);
         if (floating)
@@ -175,7 +179,7 @@ void RegisteredToolStrip::Refresh(ECS::World* world)
     bool shownChanged = false;
     for (Entry& kept : m_Entries)
     {
-        if (kept.RegistryIndex >= entries.size())
+        if (!kept.ButtonRef.Get() || kept.RegistryIndex >= entries.size())
             continue;
         const SceneViewToolStripEntry& entry = entries[kept.RegistryIndex];
         if (entry.IsAvailable)

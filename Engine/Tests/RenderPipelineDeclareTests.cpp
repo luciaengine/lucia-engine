@@ -20048,6 +20048,14 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithDecalProjectorAsksForItsDrawPipeli
     EXPECT_GE(active->HeldAtDeclare, 1u)
         << "DecalProjector must ask for its graphics pipeline at declare";
     EXPECT_EQ(active->Blocking, 0u) << "DecalProjector record waited on a pipeline that was not asked for";
+
+    decal.ModulateSurface = true;
+    world.SetComponentDirect(decalEntity, decal);
+    world.ProcessCommands();
+    const auto surface = RunPausedNodeView(setup);
+    ASSERT_TRUE(surface);
+    EXPECT_GT(surface->HeldAtDeclare, active->HeldAtDeclare);
+    EXPECT_EQ(surface->Blocking, 0u);
 }
 
 // A live view with an active planar reflection plane asks for its composite, visibility, demand, and blur

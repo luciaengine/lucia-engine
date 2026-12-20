@@ -37,5 +37,7 @@ struct DecalProjector
     bool AlphaMaskOnly = false;
     // @ge-tooltip Linear brightness multiplier applied after tinting. Opacity is independent.
     float32 Intensity = 1.0f; // @ge-range 0
+    // @ge-tooltip Tint the lit receiver through the texture instead of supplying absolute scene radiance.
+    bool ModulateSurface = false;
 };
 }

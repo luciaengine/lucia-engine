@@ -32,7 +32,9 @@ public:
         std::string PictureClass;
     };
 
-    PictureChoiceField(std::vector<Choice> choices, size_t selectedIndex);
+    PictureChoiceField(std::vector<Choice> choices = {}, size_t selectedIndex = 0);
+    /// Populate a layout-declared field and set its selection without reporting a user edit.
+    void SetChoices(const std::vector<Choice>& choices, size_t selectedIndex);
 
     /// Called with the index the user selected; not called when the user selects the selected tile.
     void SetOnSelected(std::function<void(size_t)> onSelected);
