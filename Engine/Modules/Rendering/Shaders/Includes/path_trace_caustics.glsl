@@ -20,20 +20,15 @@ void PtDepositFlux(vec3 pos, vec3 normal, vec3 flux)
     ivec3 cell = ivec3(floor(pos / kPtPhotonCell + 0.5));
     uint tag = PtFluxTag(cell, face);
     uint start = (tag ^ (tag >> 16u)) & kRadCacheMask;
-    for (uint probe = 0u; probe < 4u; ++probe)
-    {
-        uint slot = (start + probe) & kRadCacheMask;
-        uint old = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
-        if (old != 0u && old != tag)
-            continue;
-        uvec3 q = uvec3(clamp(flux * 1024.0 + 0.5, vec3(0.0), vec3(65535.0)));
-        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, q.x);
-        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, q.y);
-        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, q.z);
-        atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
-        atomicExchange(ge_ptRadCache[slot].FrameCountMeta.y, uCacheIndex);
+    uint slot = PtClaimCacheSlot(0u, start, tag, 4u);
+    if (slot == 0xffffffffu)
         return;
-    }
+    uvec3 q = uvec3(clamp(flux * 1024.0 + 0.5, vec3(0.0), vec3(65535.0)));
+    atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, q.x);
+    atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, q.y);
+    atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, q.z);
+    atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
+    atomicExchange(ge_ptRadCache[slot].FrameCountMeta.y, uCacheIndex);
 }
 
 void PtEmitPhoton(uint index)
@@ -106,8 +101,6 @@ vec3 PtReceiveFlux(GE_HitSurface h, uint seed)
     {
         uint slot = (start + probe) & kRadCacheMask;
         uint key = atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u);
-        if (key == 0u)
-            break;
         if (key == tag)
             return ge_ptRadCache[slot].MeanAndShortR.rgb * h.Surf.Albedo *
                    ((1.0 - h.Surf.Metalness) * abs(dot(n, h.GeomN)));
