@@ -1,4 +1,5 @@
 #include "MediaWorkspacePanel.h"
+#include "Editor/Registries/EditorPanelRegistry.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
@@ -348,6 +349,17 @@ static std::vector<float> PackNativeOcclusion(const std::vector<Mathematics::Rec
     return packed;
 }
 
+namespace
+{
+std::filesystem::path s_EditroomImport;
+}
+
+void MediaWorkspacePanel::OpenInEditroom(const std::filesystem::path& file)
+{
+    s_EditroomImport = file;
+    EditorPanelRegistry::Get().OpenPanel("Editroom");
+}
+
 void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
 {
     if (m_Mounted && IsLayoutBound() && host.Window && !m_LoadAttempted)
@@ -379,6 +391,15 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
     m_Workspace->PlaceView(m_Workspace->View, mustYield ? nullptr : host.Window,
                            panel.X * m_HostScale, panel.Y * m_HostScale,
                            panel.Width * m_HostScale, panel.Height * m_HostScale);
+    if (m_PackageId == "editroom" && !mustYield && host.Window && !s_EditroomImport.empty())
+    {
+        const auto files = nlohmann::json::array({PathToUtf8(s_EditroomImport)}).dump();
+        s_EditroomImport.clear();
+        if (!m_Workspace->DropProjectFiles ||
+            !m_Workspace->DropProjectFiles(m_Workspace->View, files.c_str(), panel.Width * m_HostScale * 0.15,
+                                           panel.Height * m_HostScale * 0.35, 1))
+            SetStatus("Editroom could not import the selected file.");
+    }
     if (m_Workspace->SetViewOcclusion)
         m_Workspace->SetViewOcclusion(m_Workspace->View, occlusion.data(), static_cast<uint32_t>(occlusion.size() / 4));
     if (m_Workspace->SetViewInputOcclusion)

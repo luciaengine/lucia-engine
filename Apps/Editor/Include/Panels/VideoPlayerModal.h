@@ -44,7 +44,9 @@ public:
     // Loop repeats the movie; ordinary video previews default to a single play.
     void Open(const std::string& videoPath, const std::string& title = {}, bool loop = false);
     void Close();
-    bool IsOpen() const { return m_Open; }
+    bool IsOpen() const { return m_Open && !m_Inline; }
+    bool HasPlayback() const { return m_Open; }
+    void Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart);
 
     // Decode the next frame and stage its pixels for upload. Call every frame
     // from the host update loop, before the render-graph frame is declared.
@@ -114,6 +116,10 @@ private:
     size_t m_PendingUploadRowPitch = 0;
 
     bool m_Open = false;
+    bool m_Inline = false;
+    WeakRef<UIElement> m_PreviewImage;
+    WeakRef<Button> m_PreviewPlay;
+    void ReleasePreview();
     std::string m_Title;
     std::string m_VideoPath;
 

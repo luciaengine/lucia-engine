@@ -59,6 +59,7 @@ struct GenerationTask
     bool LocalVideo = false;
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
+    bool Upscale = false;
 };
 
 struct CanvasRun

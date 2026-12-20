@@ -151,6 +151,40 @@ std::string LocalVideoConfigurationError()
     return ReadRuntime().Error;
 }
 
+GenerationResult UpscaleCanvasMedia(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                    const std::atomic<bool>& cancel)
+{
+    if (cancel.load())
+        return {{}, "Stopped."};
+    LocalRuntime runtime;
+    runtime.FFmpeg = FindLocalProgram("ffmpeg");
+    if (runtime.FFmpeg.empty())
+        return {{}, "Upscaling needs FFmpeg."};
+    const auto relative = std::filesystem::path(task.Video ? "Assets/LucAI/Videos" : "Assets/LucAI/Generated") /
+        ("upscale-" + GUID::Generate().ToCompactString() + (task.Video ? ".mp4" : ".png"));
+    const auto file = ResolveCanvasAsset(projectRoot, relative);
+    std::error_code error;
+    if (!file.empty())
+        std::filesystem::create_directories(file.parent_path(), error);
+    if (file.empty() || error)
+        return {{}, "Could not create the upscale destination."};
+
+    std::vector<std::string> args{"-nostdin", "-v", "error", "-i", PathToUtf8(task.Reference),
+                                  "-map", "0:v:0", "-vf", "scale=iw*2:ih*2:flags=lanczos"};
+    if (task.Video)
+        args.insert(args.end(), {"-map", "0:a?", "-c:a", "copy", "-c:v", "libx264", "-crf", "16",
+                                 "-pix_fmt", "yuv420p", "-movflags", "+faststart"});
+    else
+        args.insert(args.end(), {"-frames:v", "1"});
+    args.push_back(PathToUtf8(file));
+    if (!RunFilter(runtime, std::move(args), cancel))
+    {
+        std::filesystem::remove(file, error);
+        return {{}, cancel.load() ? "Stopped." : "FFmpeg could not upscale this file."};
+    }
+    return {relative, {}};
+}
+
 GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                           const std::atomic<bool>& cancel)
 {

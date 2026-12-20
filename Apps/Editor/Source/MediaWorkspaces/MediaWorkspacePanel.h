@@ -4,6 +4,7 @@
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/Interaction/DropTarget.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <nlohmann/json_fwd.hpp>
@@ -13,6 +14,7 @@ namespace GameEngine::Editor
 class MediaWorkspacePanel final : public AssetBoundDockPanel, public UI::Interaction::IDropTarget
 {
   public:
+    static void OpenInEditroom(const std::filesystem::path& file);
     static constexpr const char* kLayoutAssetPath = "UI/panels/MediaWorkspaces/MediaWorkspacePanel.uxml";
     static constexpr const char* kStyleAssetPath = "UI/panels/MediaWorkspaces/MediaWorkspacePanel.css";
 

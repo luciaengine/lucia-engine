@@ -583,10 +583,14 @@
     z-index: 8;
 }
 
+.lucai-frame-outline.lucai-frame-selected {
+    border-color: var(--lucai-accent);
+}
+
 .lucai-frame-outline {
     position: absolute;
     border-width: 1px;
-    border-color: var(--lucai-accent);
+    border-color: var(--lucai-divider);
     border-radius: 6px;
     pointer-events: none;
 }
@@ -658,4 +662,9 @@
     outline-width: 1px;
     outline-style: solid;
     outline-color: var(--lucai-accent);
+}
+
+.lucai-transport {
+    flex-direction: row;
+    gap: 4px;
 }

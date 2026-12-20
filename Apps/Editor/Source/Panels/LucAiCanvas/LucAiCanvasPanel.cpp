@@ -1,6 +1,11 @@
 #include "LucAiCanvasPanel.h"
 
 #include "BoardLayout.h"
+#include "Panels/VideoPlayerModal.h"
+#include "Platform/SystemMetrics.h"
+#if !defined(__EMSCRIPTEN__)
+#include "MediaWorkspaces/MediaWorkspacePanel.h"
+#endif
 #include "LucAiGraphNode.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
@@ -487,7 +492,7 @@ void LucAiCanvasPanel::BindLayout()
             PostSafeAction([this, x, y, id] { OpenCreateMenu({x, y}, id); });
         });
         canvas->SetOnRequestWireDropMenu([this](const GraphCanvas::WireDrop& drop) { OnWireDrop(drop); });
-        canvas->SetOnSelectionChanged([this](const std::string&) { m_SelectionDirty = true; });
+        canvas->SetOnSelectionChanged([this](const std::string&) { m_SelectionDirty = m_FramesDirty = true; });
         canvas->SetOnLinkSelected([this](const std::string&) { m_SelectionDirty = true; });
         canvas->SetIdGenerator([] { return GUID::Generate().ToCompactString(); });
         canvas->SetOnGraphChanged([this] { OnGraphChanged(); });
@@ -577,8 +582,44 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiUseLeftReference"_sid, [this] { ChooseComparedReference(true); });
     bind("LucAiUseRightReference"_sid, [this] { ChooseComparedReference(false); });
     bind("LucAiCloseCompare"_sid, [this] { SelectView(m_ListExpanded); });
+    bind("LucAiPause"_sid, [this] {
+        if (!m_Cancel || m_Cancel->load())
+            return;
+        m_PauseQueue = !m_PauseQueue;
+        RefreshRunControls();
+        if (!m_PauseQueue && !m_Job.IsValid() && m_PendingVideo.Id.empty())
+            StartNextTask();
+        else
+            SetStatus(m_PauseQueue ? "Pausing after this task…" : "Queue resumed.");
+    });
     bind("LucAiStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
+    bind("LucAiUpscale"_sid, [this] {
+        if (const auto* node = SelectedNode())
+            StartUpscale(node->Id);
+    });
+#if !defined(__EMSCRIPTEN__)
+    bind("LucAiEditroom"_sid, [this] {
+        if (const auto file = SelectedOutput(); !file.empty())
+            MediaWorkspacePanel::OpenInEditroom(file);
+    });
+#endif
+    bind("LucAiPlay"_sid, [this] { PlayPreview(false, false); });
+    bind("LucAiRewind"_sid, [this] { PlayPreview(false, true); });
+    bind("LucAiFull"_sid, [this] { PlayPreview(true, false); });
+    if (auto* image = FindById("LucAiPreviewImage"_sid))
+        image->RegisterEventHandler(kEventMouseDown, [this, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
+            if (e.Button != 0 || LowerCaseExtension(m_PreviewPath) != ".mp4")
+                return;
+            const auto now = std::chrono::steady_clock::now();
+            if (now - last < Platform::GetDoubleClickInterval())
+            {
+                last = {};
+                PlayPreview(true, false);
+            }
+            else
+                last = now;
+        });
     bind("LucAiOpenPreview"_sid, [this] { OpenPreview(); });
     bind("LucAiOriginalVideo"_sid, [this] {
         const auto* node = SelectedNode();
@@ -755,7 +796,7 @@ void LucAiCanvasPanel::SelectFrame(const std::string& id)
             selected.push_back(node.Id);
     }
     canvas->SetSelectedNodeIds(selected);
-    m_SelectionDirty = true;
+    m_SelectionDirty = m_FramesDirty = true;
 }
 
 void LucAiCanvasPanel::RemoveFrame(const std::string& id)
@@ -834,6 +875,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
         float Top;
         float Right;
         float Bottom;
+        bool Selected;
     };
 
     FlatMap<std::string, Bounds> bounds;
@@ -844,9 +886,10 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             continue;
 
         const Bounds rect{node.PositionX, node.PositionY, node.PositionX + GraphCanvas::GetNodeWidth(node),
-                          node.PositionY + canvas->GetNodeRectHeight(node)};
+                          node.PositionY + canvas->GetNodeRectHeight(node), canvas->GetSelectedNodeIds().contains(node.Id)};
         if (auto* existing = bounds.Find(id))
         {
+            existing->Selected = existing->Selected && rect.Selected;
             existing->Left = std::min(existing->Left, rect.Left);
             existing->Top = std::min(existing->Top, rect.Top);
             existing->Right = std::max(existing->Right, rect.Right);
@@ -906,7 +949,10 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
                 title->SetValueWithoutNotify(name);
         }
         if (auto* outline = outlines->FindById(HashStringId(outlineId)))
+        {
+            SetClass(outline, "lucai-frame-selected", rect.Selected);
             GraphCanvas::SetDecorationRect(*outline, rectOnCanvas);
+        }
     }
 }
 
@@ -1089,6 +1135,23 @@ void LucAiCanvasPanel::OpenCreateMenu(Mathematics::Vector2 position, const std::
         {"Add Note", "editor:Icons/comment.svg", "--menu-icon-gold"_sid, [this, location] { AddNode(kNote, location); }},
         {}
     };
+#if !defined(__EMSCRIPTEN__)
+    if (node && (node->TypeId == kReference || IsGenerator(*node)))
+    {
+        const auto file = TaskOutput(*node);
+        std::error_code error;
+        if (!file.empty() && std::filesystem::is_regular_file(file, error))
+        {
+            items.push_back({"Upscale 2×", "editor:Icons/expand.svg", "--menu-icon-violet"_sid,
+                [this, nodeId] { StartUpscale(nodeId); }});
+            EditorPanelDescriptor descriptor;
+            if (EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor))
+                items.push_back({"Open in Editroom", "editor:Icons/film.svg", "--menu-icon-teal"_sid,
+                    [file] { MediaWorkspacePanel::OpenInEditroom(file); }});
+            items.push_back({});
+        }
+    }
+#endif
     if (!canvas->GetSelectedNodeIds().empty())
         items.push_back({"Group selected nodes", "editor:Icons/frame.svg", "--menu-icon-teal"_sid, [this] { GroupSelection(); }});
     if (node)
@@ -1720,6 +1783,12 @@ void LucAiCanvasPanel::RefreshSelection()
     SetClass(previewIcon, "lucai-icon-play", video);
     SetClass(previewIcon, "lucai-icon-image", !video);
     const auto preview = SelectedOutput();
+#if !defined(__EMSCRIPTEN__)
+    EditorPanelDescriptor descriptor;
+    Show(FindById("LucAiEditroom"_sid), !preview.empty() && EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor));
+    Show(FindById("LucAiUpscale"_sid), node && (node->TypeId == kReference || generate) && !preview.empty() && !m_Cancel);
+#endif
+    Show(FindById("LucAiTransport"_sid), video && !preview.empty());
     Show(FindById("LucAiPreviewGroup"_sid), !preview.empty());
     if (preview != m_PreviewPath)
     {
@@ -1831,6 +1900,18 @@ std::filesystem::path LucAiCanvasPanel::TaskOutput(const Graph::Node& node) cons
     return ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(OutputParameter(node)));
 }
 
+void LucAiCanvasPanel::PlayPreview(bool fullscreen, bool restart)
+{
+    auto* manager = GetOwnerManager();
+    auto* root = manager ? manager->GetRootElement() : nullptr;
+    auto* player = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr;
+    auto* host = FindById("LucAiPreviewImage"_sid);
+    if (!player || !host || host->GetChildren().empty() || LowerCaseExtension(m_PreviewPath) != ".mp4")
+        return;
+    player->Preview(PathToUtf8(m_PreviewPath), host->GetChildren().front().get(),
+                    FindById<Button>("LucAiPlay"_sid).Get(), fullscreen, restart);
+}
+
 void LucAiCanvasPanel::OpenPreview()
 {
     const auto file = SelectedOutput();
@@ -1858,6 +1939,9 @@ void LucAiCanvasPanel::RefreshRunControls()
     RefreshHistoryButtons();
     const bool running = m_Cancel != nullptr;
     Show(FindById("LucAiStop"_sid), running);
+    Show(FindById("LucAiPause"_sid), running && !m_Cancel->load() && (m_PauseQueue || m_NextTask + 1 < m_Tasks.size()));
+    if (auto* pause = FindById<Button>("LucAiPause"_sid).Get())
+        pause->SetText(m_PauseQueue ? "Resume" : "Pause");
     Show(FindById("LucAiRun"_sid), !running);
     const auto* selected = SelectedNode();
     Show(FindById("LucAiRerun"_sid), !running && selected && IsGenerator(*selected));
@@ -1941,11 +2025,32 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake)
     }
     if (!SaveWorkflow())
         return;
+    QueueTasks(std::move(run.Tasks), selectedOnly, compareTake);
+}
 
+void LucAiCanvasPanel::StartUpscale(const std::string& id)
+{
+    const auto* source = m_Graph.FindNode(id);
+    if (!source || m_Cancel || !SaveWorkflow())
+        return;
+    GenerationTask task;
+    task.NodeId = id;
+    task.Reference = TaskOutput(*source);
+    if (task.Reference.empty())
+        return;
+    task.Video = source->TypeId == kGenerateVideo;
+    task.LocalVideo = task.Video;
+    task.Upscale = true;
+    QueueTasks({task}, true, false);
+}
+
+void LucAiCanvasPanel::QueueTasks(std::vector<GenerationTask> tasks, bool selectedOnly, bool compareTake)
+{
     if (!m_Channel)
         m_Channel = std::make_unique<JobSystem::JobChannel>(EngineCore::GetInstance().GetJobSystem(),
                         JobSystem::JobChannelDesc{.Name = "AI Board generation", .MaxRunning = 1});
-    m_Tasks = std::move(run.Tasks);
+    m_SelectionDirty = true;
+    m_Tasks = std::move(tasks);
     m_OpenComparisonAfterRun = selectedOnly && compareTake;
     if (!selectedOnly)
         m_TaskStatus.Clear();
@@ -1964,6 +2069,11 @@ void LucAiCanvasPanel::StopRun()
     if (!m_Cancel)
         return;
     m_Cancel->store(true);
+    if (!m_Job.IsValid() && m_PendingVideo.Id.empty())
+    {
+        FinishRun();
+        return;
+    }
     const auto& task = m_Tasks[m_NextTask];
     SetStatus(task.Video && !task.LocalVideo ? "Stopping locally. MiniMax may continue generating online…" :
                                                "Stopping generation…");
@@ -1975,6 +2085,11 @@ void LucAiCanvasPanel::StartNextTask()
     {
         if (m_Cancel->load())
             break;
+        if (m_PauseQueue)
+        {
+            SetStatus("Queue paused.");
+            return;
+        }
         auto task = m_Tasks[m_NextTask];
         if (!task.UpstreamImageId.empty())
         {
@@ -1991,6 +2106,8 @@ void LucAiCanvasPanel::StartNextTask()
 
         const auto id = task.NodeId;
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
+            if (task.Upscale)
+                return UpscaleCanvasMedia(task, root, *cancel);
             if (task.LocalVideo)
                 return GenerateLocalCanvasVideo(task, root, *cancel);
             return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
@@ -2003,7 +2120,7 @@ void LucAiCanvasPanel::StartNextTask()
             continue;
         }
         m_TaskStatus.InsertOrAssign(id, {"Running", {}});
-        SetStatus(std::string(m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") + std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
+        SetStatus(m_Tasks[m_NextTask].Upscale ? "Upscaling 2×…" : std::string(m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") + std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
         m_ListDirty = true;
         RefreshRunControls();
         return;
@@ -2033,7 +2150,20 @@ void LucAiCanvasPanel::FinishTask()
         if (auto* node = m_Graph.FindNode(id))
         {
             Edit("Generate take", [&] {
-                RecordOutputTake(*node, PathToUtf8(result.File));
+                if (node->TypeId == kReference)
+                {
+                    auto copy = MakeNode(GUID::Generate().ToCompactString(), kReference, 0.0f);
+                    copy.Parameters[kFile] = PathToUtf8(result.File);
+                    copy.Parameters[kName] = Parameter(*node, kName) + " 2×";
+                    copy.PositionX = node->PositionX + kNodeGap;
+                    copy.PositionY = node->PositionY;
+                    if (auto* canvas = m_Canvas.Get())
+                        canvas->FindNearestNonOverlappingPosition(copy, copy.PositionX, copy.PositionY, {},
+                                                                  copy.PositionX, copy.PositionY);
+                    m_Graph.Nodes.push_back(std::move(copy));
+                }
+                else
+                    RecordOutputTake(*node, PathToUtf8(result.File));
                 OnGraphChanged();
                 if (auto* canvas = m_Canvas.Get())
                 {
@@ -2058,6 +2188,7 @@ void LucAiCanvasPanel::FinishTask()
 
 void LucAiCanvasPanel::FinishRun()
 {
+    m_PauseQueue = false;
     const bool stopped = m_Cancel->load();
     for (; m_NextTask < m_Tasks.size(); ++m_NextTask)
         m_TaskStatus.InsertOrAssign(m_Tasks[m_NextTask].NodeId, {"Stopped", {}});

@@ -193,6 +193,16 @@ TEST(LucAiCanvasTests, ResolvesOnlyPathsInsideProjectAssets)
     EXPECT_TRUE(ResolveCanvasAsset(root, ".Editor/LucAiCanvas.graph").empty());
 }
 
+TEST(LucAiCanvasTests, CancelledUpscaleDoesNotLaunchAnEncoderOrWriteAnOutput)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("cancel-upscale"));
+    GenerationTask task;
+    task.Upscale = true;
+    const auto result = UpscaleCanvasMedia(task, project.Path(), std::atomic<bool>{true});
+    EXPECT_TRUE(result.File.empty());
+    EXPECT_EQ(result.Error, "Stopped.");
+}
+
 TEST(LucAiCanvasTests, OpensAndPlansWithAnImageReceivedFromTheRoom)
 {
     const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("shared-reference"));

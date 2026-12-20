@@ -239,8 +239,60 @@ void VideoPlayerModal::BuildUI()
     AddChild(std::move(backdrop));
 }
 
+void VideoPlayerModal::ReleasePreview()
+{
+    if (auto* image = m_PreviewImage.Get())
+        image->Style().Reset(Style::BackgroundImage);
+    if (auto* play = m_PreviewPlay.Get())
+        play->SetText("Play");
+    m_PreviewImage = {};
+    m_PreviewPlay = {};
+    m_Inline = false;
+}
+
+void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart)
+{
+    if (!m_Inline || m_PreviewImage.Get() != image || path != m_VideoPath)
+    {
+        if (m_Open)
+            Close();
+        m_OnClose = {};
+        m_VideoPath = path;
+        m_Player.Load(path);
+        if (!m_Player.IsLoaded())
+            return;
+        m_Player.SetLoop(false);
+        m_Player.Play();
+        m_Open = m_Inline = true;
+        m_PreviewImage = MakeWeakRef(image);
+        m_PreviewPlay = MakeWeakRef(play);
+        image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+    }
+    else if (restart || m_Player.GetCurrentTime() >= m_Player.GetDuration() - 0.05f)
+    {
+        m_Player.Seek(0.0f);
+        m_Player.Play();
+    }
+    else if (!fullscreen)
+        TogglePlayback();
+    if (fullscreen)
+    {
+        ReleasePreview();
+        m_Title = std::filesystem::path(path).filename().string();
+        if (m_TitleLabel)
+            m_TitleLabel->SetText(m_Title);
+        AddClass("visible");
+        SetFullscreen(true);
+        if (m_UIManager)
+            m_UIManager->FocusElement(this);
+    }
+    UpdateControlState();
+}
+
 void VideoPlayerModal::Open(const std::string& videoPath, const std::string& title, bool loop)
 {
+    if (m_Inline)
+        ReleasePreview();
     const bool wasOpen = m_Open;
     if (!wasOpen)
         ResetFrameTextureBinding();
@@ -289,6 +341,8 @@ void VideoPlayerModal::Open(const std::string& videoPath, const std::string& tit
 
 void VideoPlayerModal::Close()
 {
+    if (m_Inline)
+        ReleasePreview();
     m_Open = false;
     SetFullscreen(false);
     m_Player.Stop();
@@ -309,6 +363,10 @@ void VideoPlayerModal::Close()
 
 void VideoPlayerModal::Update()
 {
+    if (m_Inline && !m_PreviewImage.Get())
+        Close();
+    if (auto* play = m_PreviewPlay.Get())
+        play->SetText(m_Player.IsPlaying() ? "Pause" : "Play");
     DrainRetiredTextures();
     m_PendingUploadSlot = kNoPendingUpload;
 
