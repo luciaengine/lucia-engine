@@ -17,7 +17,7 @@ namespace GameEngine::Editor::LucAi
 {
 namespace
 {
-constexpr float kPreviewHeight = 120.0f;
+constexpr float kPreviewAspect = 16.0f / 9.0f;
 constexpr float kResizeFooterHeight = 16.0f;
 constexpr float kTakeRowHeight = 42.0f;
 constexpr size_t kTakesPerRow = 4;
@@ -64,7 +64,8 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     const float inset = GraphNodeMetrics::kNodeBlockInsetGraph;
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
-    const float previewHeight = OutputParameter(node).empty() ? 0.0f : kPreviewHeight;
+    const float previewHeight = OutputParameter(node).empty() ? 0.0f :
+        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / kPreviewAspect;
     const float takeHeight = IsGenerator(node) ? TakeStripHeight(OutputTakes(node).size() + 1) : 0.0f;
     const float contentHeight = previewHeight + takeHeight;
     return contentHeight == 0.0f ? 0.0f : contentHeight + 2.0f * inset;

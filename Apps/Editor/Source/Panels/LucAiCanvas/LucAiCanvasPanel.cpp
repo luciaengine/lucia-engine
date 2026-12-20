@@ -63,21 +63,21 @@ void RegisterNodeTypes()
 {
     auto& registry = GraphNodeRegistry::Get();
     registry.Register(kGraphKind, {.TypeId = kPrompt, .DisplayName = "Prompt", .Category = "Input",
-        .Ports = {{.Id = kPromptPort, .Direction = PortDirection::Out, .DataType = "prompt", .DisplayName = "Prompt"}}});
+        .Ports = {{.Id = kPromptPort, .Direction = PortDirection::Out, .DataType = "prompt", .DisplayName = "Prompt"}}, .IconStem = "prompt"});
     registry.Register(kGraphKind, {.TypeId = kReference, .DisplayName = "Reference Image", .Category = "Input",
-        .Ports = {{.Id = kImagePort, .Direction = PortDirection::Out, .DataType = "image", .DisplayName = "Image"}}});
-    registry.Register(kGraphKind, {.TypeId = kNote, .DisplayName = "Note", .Category = "Canvas"});
-    registry.Register(kGraphKind, {.TypeId = kAsset, .DisplayName = "Asset", .Category = "Input"});
+        .Ports = {{.Id = kImagePort, .Direction = PortDirection::Out, .DataType = "image", .DisplayName = "Image"}}, .IconStem = "image"});
+    registry.Register(kGraphKind, {.TypeId = kNote, .DisplayName = "Note", .Category = "Canvas", .IconStem = "note"});
+    registry.Register(kGraphKind, {.TypeId = kAsset, .DisplayName = "Asset", .Category = "Input", .IconStem = "asset"});
     registry.Register(kGraphKind, {.TypeId = kGenerate, .DisplayName = "Generate Image", .Category = "Image",
         .Ports = {
             {.Id = kPromptPort, .Direction = PortDirection::In, .DataType = "prompt", .DisplayName = "Prompt"},
             {.Id = kReferencePort, .Direction = PortDirection::In, .DataType = "image", .DisplayName = "Reference"},
-            {.Id = kImagePort, .Direction = PortDirection::Out, .DataType = "image", .DisplayName = "Image"}}});
+            {.Id = kImagePort, .Direction = PortDirection::Out, .DataType = "image", .DisplayName = "Image"}}, .IconStem = "create-image"});
     registry.Register(kGraphKind, {.TypeId = kGenerateVideo, .DisplayName = "Generate Video", .Category = "Video",
         .Ports = {
             {.Id = kPromptPort, .Direction = PortDirection::In, .DataType = "prompt", .DisplayName = "Prompt"},
             {.Id = kReferencePort, .Direction = PortDirection::In, .DataType = "image", .DisplayName = "First frame"},
-            {.Id = kVideoPort, .Direction = PortDirection::Out, .DataType = "video", .DisplayName = "Video"}}});
+            {.Id = kVideoPort, .Direction = PortDirection::Out, .DataType = "video", .DisplayName = "Video"}}, .IconStem = "video"});
 }
 
 const bool s_Registered = [] {
