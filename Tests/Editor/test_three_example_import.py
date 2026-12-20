@@ -65,6 +65,23 @@ class ImportTests(unittest.TestCase):
         self.assertIn("OceanSurface.Enabled = true", prefab.read_text())
         self.assertFalse((self.output / "Source").exists())
 
+    def test_weeds_geometry_export_takes_precedence_over_demo_renderers(self):
+        (self.source / "package.json").write_text(json.dumps({
+            "name": "weedsjs", "exports": {"./geometry": "./src/geometry.js"}}))
+        (self.source / "src").mkdir()
+        (self.source / "src/geometry.js").write_text("export function createStandGeometry() {}")
+        (self.source / "another-demo.js").write_bytes((self.source / "main.js").read_bytes())
+        self.convert("native")
+        prefab = self.output / "Assets/Package Features/Meadow Grass.prefab"
+        self.assertIn("Terrain.enabled = true", prefab.read_text())
+        self.assertIn("TerrainGrass.enabled = true", prefab.read_text())
+        self.output = self.root / "source-package"
+        self.output.mkdir()
+        with unittest.mock.patch.object(importer, "install_three"):
+            self.convert("source")
+        self.assertIn("/meadow.mjs", (self.output / "Assets/Package Features/Meadow Grass.prefab").read_text())
+        self.assertIn("./Source/src/geometry.js", (self.output / "meadow.mjs").read_text())
+
     def test_unknown_library_refused(self):
         (self.source / "main.js").write_text("export function run() {}")
         with self.assertRaises(ValueError):

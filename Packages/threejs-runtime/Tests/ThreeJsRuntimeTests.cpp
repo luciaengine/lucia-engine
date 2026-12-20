@@ -4933,7 +4933,8 @@ TEST(ThreeJsRuntimeTests, HtmlImportMapResolvesExactAndPrefixSpecifiers)
     {
         std::ofstream out(tempDir / "helper.js", std::ios::binary | std::ios::trunc);
         ASSERT_TRUE(out.is_open());
-        out << "export const kHelperMagic = 41;\n";
+        out << "export const readBase = () => { return 40 }\n"
+               "export const increment = 1\n";
     }
     {
         std::ofstream out(tempDir / "pkg" / "math.js", std::ios::binary | std::ios::trunc);
@@ -4960,9 +4961,9 @@ TEST(ThreeJsRuntimeTests, HtmlImportMapResolvesExactAndPrefixSpecifiers)
 </head>
 <body>
   <script type="module">
-    import { kHelperMagic } from 'my-helper';
+    import { readBase, increment } from 'my-helper';
     import { addOne } from '@pkg/math.js';
-    globalThis.__importMapResult = addOne(kHelperMagic);
+    globalThis.__importMapResult = addOne(readBase() + increment);
   </script>
 </body>
 </html>)HTML";
