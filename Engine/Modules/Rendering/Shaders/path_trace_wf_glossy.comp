@@ -13,6 +13,29 @@ layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
+// The paired ray estimates only direct lighting. Use the first diffuse
+// connection for both cases. The third bounce behind glass also has two
+// emitter draws and a continuation, so its MIS weights are identical.
+// The original diffuse path owns the ray record, sky, emission and later bounces.
+void WfTracePairedLight(uint pixel)
+{
+    vec4 origin = ge_wfState[WfIndex(pixel, kWfPairOrigin)];
+    vec3 dir = ge_wfState[WfIndex(pixel, kWfPairDirection)].xyz;
+    GE_HitSurface hs;
+    bool water = false;
+    if (!PtTraceClosestHit(origin.xyz, dir, kWfBounceTMin, 10000.0, hs, water) || hs.TransWeight > 0.01)
+        return;
+
+    uint seed = floatBitsToUint(origin.w);
+    vec3 weight = ge_wfState[WfIndex(pixel, kWfPairWeight)].xyz;
+    vec3 diff = vec3(0.0);
+    vec3 spec = vec3(0.0);
+    EvalExactNee(hs, weight, 1u, false, 1.0, seed, diff, spec);
+    // The continuing ray will finish in the other slot. Preserve hit depth.
+    vec3 finished = ge_wfState[WfIndex(pixel, kWfFrameDiff)].rgb;
+    ge_wfState[WfIndex(pixel, kWfFrameDiff)].rgb = min(finished + diff, vec3(max(1.0, uScalarParams.y)));
+}
+
 void main()
 {
     uint idx = gl_GlobalInvocationID.x;
@@ -22,26 +45,32 @@ void main()
         return;
 
     uint pxIdx = ge_wfQueues[uWfPush.ReadBank * 3u * totalPx + kWfQueueGlossy * totalPx + idx];
+    if ((pxIdx & kWfPairedRay) != 0u)
+    {
+        uint pixel = pxIdx & ~kWfPairedRay;
+        if (pixel < totalPx)
+            WfTracePairedLight(pixel);
+        return;
+    }
     if (pxIdx >= totalPx)
         return;
 
     GE_PTWfRay ray = ge_wfRays[pxIdx];
-    vec3 ro = ray.OrigAndTMin.xyz;
+    vec3 ro = ray.OrigAndRoughness.xyz;
     vec3 rd = ray.DirAndPrevPdf.xyz;
     float prevBsdfPdf = ray.DirAndPrevPdf.w;
     vec3 throughput = ray.ThroughputAndRng.rgb;
     uint seed = floatBitsToUint(ray.ThroughputAndRng.w);
     uint bounce = uWfPush.BounceIndex;
     uint s = WfSampleIndex();
-    uint rFlags = ray.Meta.z;
+    uint stateFlags, rFlags;
+    vec3 sampleDiff, sampleSpec;
+    WfUnpackRadiance(ray.RadianceAndFlags, stateFlags, rFlags, sampleDiff, sampleSpec);
     bool sampleTookPrimarySpec = (rFlags & kWfRayPrimarySpec) != 0u;
     bool prevWasDelta = (rFlags & kWfRayPrevWasDelta) != 0u;
     bool inWaterMedium = (rFlags & kWfRayInWater) != 0u;
-    float prevLobeRoughness = uintBitsToFloat(ray.Meta.w);
+    float prevLobeRoughness = ray.OrigAndRoughness.w;
 
-    uint stateFlags = floatBitsToUint(ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w);
-    vec3 sampleDiff = ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb;
-    vec3 sampleSpec = ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb;
     bool isGlass = (stateFlags & kWfStateIsGlass) != 0u;
     bool useRadianceCache = ((uFlags.z & 4u) != 0u);
     uint maxBounces = max(1u, uTraceCfg.x);
@@ -50,7 +79,7 @@ void main()
 
     GE_HitSurface hs;
     bool bIsWater = false;
-    bool hit = PtTraceClosestHit(ro, rd, ray.OrigAndTMin.w, 10000.0, hs, bIsWater);
+    bool hit = PtTraceClosestHit(ro, rd, kWfBounceTMin, 10000.0, hs, bIsWater);
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
@@ -71,11 +100,7 @@ void main()
         else
             sampleDiff += skyContrib;
 
-        float clampLim = max(1.0, uScalarParams.y);
-        ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-        ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
-        ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb = sampleDiff;
-        ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb = sampleSpec;
+        WfFinishSample(pxIdx, sampleTookPrimarySpec, sampleDiff, sampleSpec);
         return;
     }
 
@@ -99,9 +124,12 @@ void main()
 
     if (bounce == 1u)
     {
-        stateFlags |= kWfStateB1Valid;
-        ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz = hs.HitPos;
-        ge_wfState[WfIndex(pxIdx, kWfB1Norm)].xyz = hs.GeomN;
+        if (WfNeedsBounceGuide())
+        {
+            ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags | kWfStateB1Valid);
+            ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz = hs.HitPos;
+            ge_wfState[WfIndex(pxIdx, kWfB1Norm)].xyz = hs.GeomN;
+        }
         // A delta reflection has a repeatable first hit. Give the temporal
         // reconstruction the material boundary inside the mirror.
         if (sampleTookPrimarySpec && prevWasDelta && !isGlass && uTraceCfg.y == 1u &&
@@ -122,6 +150,7 @@ void main()
         {
             float absCosHit = max(abs(dot(hs.GeomN, -rd)), 1e-4);
             float pdfNeeHit = (Luminance(hs.Emissive) / uScalarParams.w) * (hs.HitT * hs.HitT / absCosHit);
+            pdfNeeHit *= PtPairEmitterAt(bounce - 1u, sampleTookPrimarySpec) ? 2.0 : 1.0;
             float wMis = prevBsdfPdf / max(1e-6, prevBsdfPdf + pdfNeeHit);
             emAdd = throughput * hs.Emissive * wMis;
         }
@@ -131,7 +160,7 @@ void main()
             sampleDiff += emAdd;
     }
 
-    if (hs.TransWeight <= 0.01)
+    if (hs.TransWeight <= 0.01 && PtConnectLight(isFinalBounce, isGlass))
     {
         vec3 ambientAccum = uAmbient;
         if (dot(ambientAccum, vec3(1.0)) > 0.0)
@@ -164,7 +193,7 @@ void main()
             needNext = false;
     }
 
-    if (needNext && bounce >= 2u)
+    if (needNext && PtUseRoulette(bounce, isGlass))
     {
         float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
         if (Rand01(seed) > pRR)
@@ -180,14 +209,11 @@ void main()
         uint nextFlags = (sampleTookPrimarySpec ? kWfRayPrimarySpec : 0u) |
                          (prevWasDelta ? kWfRayPrevWasDelta : 0u) |
                          (inWaterMedium ? kWfRayInWater : 0u);
-        ge_wfRays[pxIdx].OrigAndTMin = vec4(ro, 0.002);
+        ge_wfRays[pxIdx].OrigAndRoughness = vec4(ro, prevLobeRoughness);
         ge_wfRays[pxIdx].DirAndPrevPdf = vec4(rd, prevBsdfPdf);
         ge_wfRays[pxIdx].ThroughputAndRng = vec4(throughput, uintBitsToFloat(seed));
-        ge_wfRays[pxIdx].Meta = uvec4(pxIdx, bounce + 1u, nextFlags, floatBitsToUint(prevLobeRoughness));
-        ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb = sampleDiff;
-        ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb = sampleSpec;
-        ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
-        WfEnqueueRay(uWfPush.WriteBank, nextQ, pxIdx, totalPx);
+        ge_wfRays[pxIdx].RadianceAndFlags = WfPackRadiance(sampleDiff, sampleSpec, stateFlags, nextFlags);
+        WfEnqueueContinuation(nextQ, pxIdx, totalPx);
         return;
     }
 
@@ -197,10 +223,5 @@ void main()
         PtRadCacheInsert(ge_wfState[WfIndex(pxIdx, kWfCachePos)].xyz, ge_wfState[WfIndex(pxIdx, kWfCacheNorm)].xyz,
                          (endSum - ge_wfState[WfIndex(pxIdx, kWfCacheStart)].xyz) / max(ge_wfState[WfIndex(pxIdx, kWfCacheTp)].rgb, vec3(1e-4)));
     }
-    float clampLim = max(1.0, uScalarParams.y);
-    ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb += clamp(sampleDiff, vec3(0.0), vec3(clampLim));
-    ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb += clamp(sampleSpec, vec3(0.0), vec3(clampLim));
-    ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb = sampleDiff;
-    ge_wfState[WfIndex(pxIdx, kWfSampleSpec)].rgb = sampleSpec;
-    ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
+    WfFinishSample(pxIdx, sampleTookPrimarySpec, sampleDiff, sampleSpec);
 }

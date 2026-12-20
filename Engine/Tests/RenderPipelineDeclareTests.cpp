@@ -49322,6 +49322,495 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, EnvironmentSearchResolvesPairsOfBitsWithoutSkippingTies)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("uint PtEnvBin(");
+    ASSERT_NE(start, std::string::npos);
+    const auto bin = core.substr(start, core.find("\n}", start) - start);
+    // The row table has an odd number of index bits. Split it once before the four-way steps.
+    EXPECT_NE(bin.find("u > ge_ptEnvCdf[base + 15u] ? 16u : 0u"), std::string::npos);
+    EXPECT_NE(bin.find("stride >>= 2u"), std::string::npos);
+    EXPECT_NE(bin.find("greaterThan(vec3(u), cuts)"), std::string::npos);
+    EXPECT_NE(bin.find("(passed.x + passed.y + passed.z) * stride"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, WavefrontFrameLobesAreContiguousAndSeparateFromSampleGuides)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    EXPECT_NE(common.find("const uint kWfFrameDiff = 2u;"), std::string::npos);
+    EXPECT_NE(common.find("const uint kWfFrameSpec = 3u;"), std::string::npos);
+    EXPECT_NE(common.find("if (field < kWfFrameDiff)\n        return pixel * 2u + field;"), std::string::npos);
+    EXPECT_NE(common.find("return (pixels + pixel) * 2u + (field - kWfFrameDiff);"), std::string::npos);
+    EXPECT_NE(common.find("return pixels * 4u + pixel;"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, SingleSampleHdrPreservesMissDepthWithoutMaterialGuides)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    EXPECT_NE(common.find("return uTraceCfg.y == 1u && !WfNeedsGeometryHistory();"), std::string::npos);
+    EXPECT_NE(ray.find("if (s == 0u && !directHdr)"), std::string::npos);
+    EXPECT_NE(ray.find("directHdr ? gDepth : gHitPos.y"), std::string::npos);
+    EXPECT_NE(common.find("ge_wfState[WfIndex(pixel, field)].rgb = result;"), std::string::npos);
+    const auto fast = resolve.find("if (WfDirectHdr())");
+    ASSERT_LT(fast, resolve.find("vec4 cg0 ="));
+    EXPECT_LT(resolve.find("diffuse.w, diffuse.rgb + specular, 0.0", fast), resolve.find("vec4 cg0 ="));
+    EXPECT_NE(resolve.find("textureLod(uSourceHdr, curFullUv, 0.0)"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, QueuedSingleSampleWritesEachRadianceSlotOnce)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto queued = ray.find("if (directHdr && needNextBounce)");
+    const auto fallback = ray.find("else", queued);
+    ASSERT_LT(queued, fallback);
+    EXPECT_LT(ray.find("sampleTookPrimarySpec ? frameDiffAcc : frameSpecAcc", queued), fallback);
+    EXPECT_LT(ray.find("kWfFrameDiff)] = vec4(finished, gDepth)", queued), fallback);
+    EXPECT_GT(ray.find("kWfFrameSpec)] =", queued), fallback);
+
+    const auto finish = common.find("void WfFinishSample(");
+    const auto direct = common.find("if (WfDirectHdr())", finish);
+    const auto accumulate = common.find("if (uWfPush.SampleIndex != 0u)", finish);
+    ASSERT_LT(direct, accumulate);
+    EXPECT_LT(common.find("kWfFrameSpec)] = vec4(result, 0.0)", direct), accumulate);
+    EXPECT_LT(common.find("return;", direct), accumulate);
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneFramesSkipUnusedGeometryHistory)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    // Accumulation, denoising, the radiance cache, GI reuse and checkerboard fill need guides.
+    EXPECT_NE(common.find("return uFlags.y != 0u || (uFlags.z & 29u) != 0u;"), std::string::npos);
+    const auto guard = ray.find("if (WfNeedsGeometryHistory())");
+    ASSERT_NE(guard, std::string::npos);
+    EXPECT_LT(ray.find("kWfSampleDiff", guard), ray.find("\n    }", guard));
+    EXPECT_LT(ray.find("kWfSampleSpec", guard), ray.find("\n    }", guard));
+    EXPECT_NE(resolve.find("if (WfNeedsGeometryHistory())\n                gBounce1Dist = ge_wfState"), std::string::npos);
+    EXPECT_NE(resolve.find("if (uFlags.y != 0u && (uFlags.w & 3u) != 0u)\n        PtPublishMotionTile"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, RoughDielectricsEvaluateBothLobesOnOneCosineRay)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto select = core.find("if (PtStandaloneEmitterPair() && hs.Surf.Roughness >= 0.75");
+    ASSERT_NE(select, std::string::npos);
+    const auto end = core.find("hs.DiffProb = 1.0;", select);
+    ASSERT_NE(end, std::string::npos);
+    const auto guard = core.substr(select, end - select);
+    EXPECT_NE(guard.find("hs.Surf.Metalness == 0.0 && hs.TransWeight == 0.0"), std::string::npos);
+    EXPECT_NE(guard.find("hs.CoatProb == 0.0 && hs.Surf.AnisotropyAlpha.x <= 0.0"), std::string::npos);
+    EXPECT_NE(guard.find("!hs.HasSss"), std::string::npos);
+    EXPECT_NE(guard.find("hs.SpecProb = 0.0;"), std::string::npos);
+    for (const char* file : {"path_trace.comp", "path_trace_wf_raygen.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto lighting = shader.find("EvalEnvNeeMis(primaryHs");
+        ASSERT_NE(lighting, std::string::npos);
+        EXPECT_LT(shader.find("PtPreparePrimarySampling(primaryHs);"), lighting);
+    }
+    const auto joint = core.find("if (bounce == 0u && hs.SpecProb == 0.0)", end);
+    ASSERT_NE(joint, std::string::npos);
+    const auto sample = core.substr(joint, core.find("else", joint) - joint);
+    EXPECT_NE(sample.find("EvaluateBrdfSplit(hs.Surf, hs.V, nextDir"), std::string::npos);
+    EXPECT_NE(sample.find("throughput *= (diffuse * aoBounce + specular) * kPi;"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, RoughDielectricContinuationsSampleByFresnel)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("float baseSpecProb =");
+    ASSERT_NE(start, std::string::npos);
+    const auto gate = core.find("if (PtRedistributeLightSamples() && roughness >= 0.75 && metalness == 0.0 && hs.TransWeight == 0.0)", start);
+    ASSERT_NE(gate, std::string::npos);
+    // Keep both lobes sampleable and reserve the coat before dividing the base.
+    const auto fresnel = core.find("baseSpecProb = clamp(max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b)), 0.06, 0.95);", gate);
+    const auto spec = core.find("hs.SpecProb = (1.0 - hs.CoatProb) * baseSpecProb;", start);
+    const auto diffuse = core.find("hs.DiffProb = 1.0 - hs.CoatProb - hs.SpecProb;", start);
+    ASSERT_NE(diffuse, std::string::npos);
+    EXPECT_LT(fresnel, spec);
+    EXPECT_LT(spec, diffuse);
+    EXPECT_NE(core.find("max(1e-4, nDotV * nDotH * hs.SpecProb)", diffuse), std::string::npos);
+    EXPECT_NE(core.find("max(1e-4, hs.DiffProb * pdfDiff)", diffuse), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, PrimaryRayReservationsUseUniformQueueAddresses)
+{
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto record = ray.find("ge_wfRays[pxIdx].RadianceAndFlags = WfPackRadiance(");
+    ASSERT_NE(record, std::string::npos);
+    const auto enqueue = ray.substr(record);
+    EXPECT_EQ(enqueue.find("WfEnqueueRay(uWfPush.WriteBank, nextQueue,"), std::string::npos);
+    // Primary rays keep their untagged pixel index in all three queues.
+    // The tagged companion in the glossy queue is a separate reservation.
+    for (const auto* queue : {"kWfQueueDiffuse", "kWfQueueGlossy", "kWfQueueDelta"})
+    {
+        const auto call = std::string("WfEnqueueRay(uWfPush.WriteBank, ") + queue + ", pxIdx, totalPx);";
+        EXPECT_NE(enqueue.find(call), std::string::npos) << queue;
+    }
+}
+
+TEST(RenderPipelineDeclareTests, TerminalDiffuseRaysPreserveEmittersAndSkyWeights)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    const auto helper = shader.find("bool WfFinishTerminalRay(");
+    ASSERT_NE(helper, std::string::npos);
+    const auto body = shader.substr(helper, shader.find("#endif", helper) - helper);
+    EXPECT_NE(body.find("gl_RayFlagsOpaqueEXT, 0xFFu, ro, kWfBounceTMin, rd, 10000.0"), std::string::npos);
+    EXPECT_NE(body.find("WfDiffuseSky(rd, roughness, delta, pdf, throughput)"), std::string::npos);
+    EXPECT_NE(body.find("ge_ptMaterials[row].uParams[19]"), std::string::npos);
+    EXPECT_NE(body.find("return emission.w == 0.0 || all(equal(emission.rgb, vec3(0.0)));"), std::string::npos);
+
+    const auto gate = shader.find("#ifdef GE_PT_OPAQUE_GEOMETRY", shader.find("if (needNext && PtUseRoulette("));
+    ASSERT_NE(gate, std::string::npos);
+    const auto finish = shader.substr(gate, shader.find("#endif", gate) - gate);
+    EXPECT_NE(finish.find("kPtMeshOnly != 0u && bounce + 2u == effectiveMaxBounces && !PtConnectLight(true, isGlass)"),
+              std::string::npos);
+    EXPECT_NE(finish.find("nextQ != kWfQueueDelta && WfDirectHdr() && uDims.z > 0u"), std::string::npos);
+    EXPECT_NE(finish.find("needNext = !WfFinishTerminalRay("), std::string::npos);
+    EXPECT_NE(shader.find("WfDiffuseSky(rd, prevLobeRoughness, prevWasDelta, prevBsdfPdf, throughput)"),
+              std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneSecondaryQueuesKeepCompanionsSeparate)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto start = common.find("void WfEnqueueContinuation(");
+    ASSERT_NE(start, std::string::npos);
+    const auto route = common.substr(start, common.find("\n}", start) - start);
+    const auto gate = route.find("queueId == kWfQueueGlossy && totalPx <= 65535u * 32u && "
+                                 "WfDirectHdr() && PtRedistributeLightSamples()");
+    const auto change = route.find("queueId = kWfQueueDiffuse;");
+    const auto enqueue = route.find("WfEnqueueRay(uWfPush.WriteBank, queueId, pixel, totalPx);");
+    ASSERT_NE(enqueue, std::string::npos);
+    EXPECT_LT(gate, change);
+    EXPECT_LT(change, enqueue);
+
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    EXPECT_EQ(ray.find("WfEnqueueContinuation("), std::string::npos);
+    for (const char* file : {"path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        EXPECT_NE(shader.find("WfEnqueueContinuation(nextQ, pxIdx, totalPx);"), std::string::npos) << file;
+    }
+    const auto delta = GE::Tests::ReadSssrShaderSource("path_trace_wf_delta.comp");
+    EXPECT_NE(delta.find("WfEnqueueRay(uWfPush.WriteBank, kWfQueueGlossy, pxIdx | kWfPairedRay, totalPx);"),
+              std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, GrazingDiffusePairSplitsOnlyFirstBounceDirectLighting)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    const auto glossy = GE::Tests::ReadSssrShaderSource("path_trace_wf_glossy.comp");
+    // Bits 14 through 16 belong to multisample silhouette coverage.
+    EXPECT_NE(common.find("kWfStatePairedDiffuse = 1u << 17;"), std::string::npos);
+    EXPECT_NE(ray.find("nextQueue == kWfQueueDiffuse && kPtMeshOnly != 0u && WfDirectHdr()"), std::string::npos);
+    EXPECT_NE(ray.find("primaryHs.SpecProb == 0.0 && PtStandaloneEmitterPair()"), std::string::npos);
+    // With one sample, dimension 3 supplies the primary cosine direction.
+    // The pair must complement its projected radius and rotate its azimuth.
+    const auto pair = ray.find("vec2 uv = PtBlueNoise2D(p, uTraceCfg.z, 3u);");
+    ASSERT_NE(pair, std::string::npos);
+    EXPECT_LT(ray.find("SampleCosineHemisphere(primaryHs.Surf.N, 1.0 - uv.x, fract(uv.y + 0.5))", pair),
+              ray.find("EvaluateBrdfSplit(primaryHs.Surf, primaryHs.V, dir", pair));
+    EXPECT_NE(ray.find("kWfQueueGlossy, pxIdx | kWfPairedRay"), std::string::npos);
+    EXPECT_NE(ray.find("0.5 * kPi"), std::string::npos);
+    const auto paired = diffuse.find("bounce == 1u && (stateFlags & kWfStatePairedDiffuse) != 0u");
+    const auto light = diffuse.find("EvalExactNee(hs, throughput", paired);
+    ASSERT_NE(light, std::string::npos);
+    EXPECT_LT(diffuse.find("sampleDiff *= 2.0;", paired), light);
+    EXPECT_LT(diffuse.find("sampleDiff *= 0.5;", light), diffuse.find("SampleNextBounceCoord(", light));
+    const auto main = glossy.find("void main()");
+    ASSERT_NE(main, std::string::npos);
+    for (const char* slot : {"kWfPairDirection", "kWfPairWeight", "kWfPairOrigin"})
+    {
+        EXPECT_NE(ray.find(slot), std::string::npos);
+        EXPECT_LT(glossy.find(slot), main);
+        EXPECT_EQ(glossy.find(slot, main), std::string::npos);
+        EXPECT_EQ(diffuse.find(slot), std::string::npos);
+    }
+    const auto extra = glossy.find("if ((pxIdx & kWfPairedRay) != 0u)");
+    const auto path = glossy.find("ge_wfRays[pxIdx]");
+    ASSERT_LT(extra, path);
+    EXPECT_LT(glossy.find("WfTracePairedLight(", extra), path);
+    EXPECT_LT(glossy.find("return;", extra), path);
+}
+
+// A refracted path keeps the primary specular lane through diffuse bounces.
+// Pair only the direct connection after the exit, never the continuation.
+TEST(RenderPipelineDeclareTests, GlassReceiverPairsTheThirdBounceLightInTheSpecularLane)
+{
+    const auto delta = GE::Tests::ReadSssrShaderSource("path_trace_wf_delta.comp");
+    const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    const auto gate = delta.find("bounce == 2u && isGlass && sampleTookPrimarySpec && nextQ == kWfQueueDiffuse");
+    const auto pair = delta.find("kWfQueueGlossy, pxIdx | kWfPairedRay");
+    ASSERT_LT(gate, pair);
+    ASSERT_LT(pair, delta.find("WfPackRadiance(", pair));
+    EXPECT_LT(delta.find("WfDirectHdr() && PtRedistributeLightSamples()", gate), pair);
+    EXPECT_LT(delta.find("vec4(throughput * 0.5, 0.0)", gate), pair);
+    EXPECT_LT(delta.find("stateFlags |= kWfStatePairedDiffuse;", pair), delta.find("WfPackRadiance(", pair));
+    const auto glass = diffuse.find("bounce == 3u && isGlass && (stateFlags & kWfStatePairedDiffuse) != 0u");
+    const auto light = diffuse.find("EvalExactNee(hs, throughput", glass);
+    ASSERT_LT(glass, light);
+    EXPECT_LT(diffuse.find("sampleSpec *= 2.0;", glass), light);
+    EXPECT_LT(diffuse.find("sampleSpec *= 0.5;", light), diffuse.find("SampleNextBounceCoord(", light));
+}
+
+TEST(RenderPipelineDeclareTests, EmitterMisSkipsHalfVectorForCosineOnlySampling)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto light = core.find("PtEmitterSample(triIdx, tUv");
+    const auto cosine = core.find("float pdfBsdf = hs.DiffProb * (nDotL / kPi);", light);
+    const auto glossy = core.find("if (hs.SpecProb > 0.0 || hs.CoatProb > 0.0)", light);
+    const auto halfVector = core.find("normalize(hs.V + eDir)", light);
+    const auto mis = core.find("PtLightMisWeight(bounce, pdfNee, pdfBsdf)", light);
+    ASSERT_LT(cosine, glossy);
+    ASSERT_LT(glossy, halfVector);
+    ASSERT_LT(halfVector, mis);
+    EXPECT_LT(core.find("pdfBsdf += hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec;", halfVector), mis);
+}
+
+TEST(RenderPipelineDeclareTests, EmitterMisUsesTheSameGeometryAsTheLightSample)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto sample = core.find("float PtEmitterSample(");
+    const auto evaluate = core.find("float EvaluateLightSample(");
+    ASSERT_LT(sample, evaluate);
+    EXPECT_LT(core.find("areaLum = area * lumE;", sample), evaluate);
+    EXPECT_LT(core.find("dist * dist / absCosL", sample), evaluate);
+    const auto exact = core.find("void EvalExactNee(");
+    const auto light = core.find("PtEmitterSample(triIdx, tUv", exact);
+    const auto weight = core.find("PtLightMisWeight(bounce, pdfNee, pdfBsdf)", exact);
+    ASSERT_LT(light, weight);
+    EXPECT_GT(core.find("ge_ptEmissiveTris[triIdx]", light), weight);
+    EXPECT_NE(core.find("uScalarParams.w / areaLum", weight), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneSingleLightRetainsBothDrawsBeforeEmitterSampling)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("void EvalExactNee(");
+    ASSERT_NE(start, std::string::npos);
+    const auto nee = core.substr(start, core.find("\n}", start) - start);
+    const auto single = nee.find("if (PtStandaloneEmitterPair())");
+    const auto uv = nee.find("vec2 uv = vec2(Rand01(seed), Rand01(seed));", single);
+    const auto light = nee.find("PtAccumulateLocal(hs, throughput, bounce, sampleTookPrimarySpec, 0u, uv,", uv);
+    const auto loop = nee.find("while (next < uDims.w || candidates != 0u)");
+    const auto indexed = nee.find("PtAccumulateLocal(hs, throughput, bounce, sampleTookPrimarySpec, li, lUv,", loop);
+    EXPECT_LT(single, uv);
+    EXPECT_LT(uv, light);
+    EXPECT_LT(light, loop);
+    EXPECT_LT(loop, indexed);
+    EXPECT_LT(indexed, nee.find("float pick = Rand01(seed);"));
+    EXPECT_NE(nee.find("float pick = Rand01(seed);"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneEmitterPairKeepsSampleWeightAndRandomSequence)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("void EvalExactNee(");
+    ASSERT_NE(start, std::string::npos);
+    const auto nee = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(core.find("bool PtStandaloneEmitterPair()\n{\n    return (uFlags.z & 32768u) != 0u;"), std::string::npos);
+    // Standalone frames reset camera history. Specular paths must also get
+    // both draws when the motion flag is clear, including the glass exit.
+    EXPECT_NE(nee.find("bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);"), std::string::npos);
+    EXPECT_NE(nee.find("bool pair = standalonePair || motionPair;"), std::string::npos);
+    const auto loop = nee.find("for (uint i = 0u; i < (pair ? 2u : 1u); ++i)");
+    ASSERT_NE(loop, std::string::npos);
+    EXPECT_EQ(nee.find("Rand01(", loop), std::string::npos);
+    EXPECT_NE(nee.find("fract(pick + 0.5)", loop), std::string::npos);
+    EXPECT_NE(nee.find("fract(uv + 0.5)", loop), std::string::npos);
+    EXPECT_NE(nee.find("(pair ? 0.5 : 1.0) * wMis", loop), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneEmitterMisCountsBothDrawsAtTheSamplingVertex)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("return PtStandaloneEmitterPair() && bounce <= pairLimit;"), std::string::npos);
+    const auto nee = core.find("bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);");
+    ASSERT_NE(nee, std::string::npos);
+    const auto scale = core.find("pdfNee *= standalonePair ? 2.0 : 1.0;", nee);
+    ASSERT_NE(scale, std::string::npos);
+    EXPECT_NE(core.find("PtLightMisWeight(bounce, pdfNee, pdfBsdf)", scale), std::string::npos);
+    for (const auto* file : {"path_trace.comp", "path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp",
+                             "path_trace_wf_delta.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto hit = shader.find("pdfNeeHit *= PtPairEmitterAt(bounce - 1u, sampleTookPrimarySpec) ? 2.0 : 1.0;");
+        ASSERT_NE(hit, std::string::npos);
+        EXPECT_NE(shader.find("prevBsdfPdf + pdfNeeHit", hit), std::string::npos);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, StandalonePathsSpendTheLastLightConnectionOnTheSecondDiffuseBounce)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("return PtStandaloneEmitterPair() && uTraceCfg.x >= 5u;"), std::string::npos);
+    EXPECT_NE(core.find("uint pairLimit = PtRedistributeLightSamples() ? (sampleTookPrimarySpec ? 4u : 2u) : 1u;"),
+              std::string::npos);
+    for (const auto* file : {"path_trace.comp", "path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp",
+                             "path_trace_wf_delta.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto hit = shader.find("if (hs.EmissivePeak > 0.0");
+        const auto guard = shader.find(file == std::string_view("path_trace.comp")
+            ? "if (hs.TransWeight <= 0.01 && PtConnectLight(isFinalBounce, gIsGlass))"
+            : "if (hs.TransWeight <= 0.01 && PtConnectLight(isFinalBounce, isGlass))", hit);
+        ASSERT_NE(guard, std::string::npos);
+        const auto env = shader.find("EvalEnvNeeMis(hs,", hit);
+        const auto direct = shader.find("EvalExactNee(hs,", hit);
+        EXPECT_LT(guard, env);
+        EXPECT_LT(env, direct);
+        EXPECT_NE(direct, std::string::npos);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, SmoothGlassSamplingPreservesEntryAndInternalReflectionEnergy)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto entry = core.find("if (smoothEntry)");
+    const auto sample = core.find("if (hs.TransWeight > 0.01 && uTrans < pTransmission)", entry);
+    ASSERT_LT(entry, sample);
+    EXPECT_LT(core.find("pTransmission = hs.TransWeight * (1.5 - gain);", entry), sample);
+    EXPECT_LT(core.find("throughput /= uTrans < pTransmission ? 1.5 - gain : 1.0 - gain;", entry), sample);
+    EXPECT_NE(core.find("uTrans / pTransmission : Rand01(seed)", sample), std::string::npos);
+    EXPECT_NE(core.find("uChoice = (uTrans - pTransmission) /", sample), std::string::npos);
+    const auto internal = core.find("if (smoothExit && cosT > 0.0)", sample);
+    const auto reflect = core.find("if (cosT == 0.0 || uFr < Fr)", sample);
+    ASSERT_LT(internal, reflect);
+    EXPECT_LT(core.find("Fr *= 0.5 + gain;", internal), reflect);
+    EXPECT_LT(core.find("throughput /= uFr < Fr ? 0.5 + gain : 1.0 + gain;", internal), reflect);
+
+    for (float probability : {0.0f, 0.04f, 0.5f, 0.95f, 0.999f, 1.0f})
+    {
+        const float gain = 0.5f * probability;
+        const float transmission = probability * (1.5f - gain);
+        const float reflection = probability * (0.5f + gain);
+        EXPECT_NEAR(transmission / (1.5f - gain), probability, 1e-6f);
+        EXPECT_NEAR((1.0f - transmission) / (1.0f - gain), 1.0f - probability, 1e-6f);
+        EXPECT_NEAR(reflection / (0.5f + gain), probability, 1e-6f);
+        EXPECT_NEAR((1.0f - reflection) / (1.0f + gain), 1.0f - probability, 1e-6f);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, GlassExitSamplingPreservesBothLobeWeights)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("bool smoothExit = smoothInterface && !hs.FrontFace && PtRedistributeLightSamples();"),
+              std::string::npos);
+    const auto exit = core.find("else if (smoothExit)");
+    const auto sample = core.find("if (hs.TransWeight > 0.01 && uTrans < pTransmission)", exit);
+    ASSERT_LT(exit, sample);
+    EXPECT_LT(core.find("float mass = mix(0.25, 1.0, hs.TransWeight);", exit), sample);
+    EXPECT_LT(core.find("pTransmission = hs.TransWeight / mass;", exit), sample);
+    EXPECT_LT(core.find("throughput *= uTrans < pTransmission ? mass : 4.0 * mass;", exit), sample);
+    EXPECT_NE(core.find("uFr = 1.0 - uTrans / pTransmission;", sample), std::string::npos);
+
+    // Check both ends of the mixture and the Fresnel split within transmission.
+    for (float t : {0.011f, 0.25f, 0.5f, 0.95f, 0.999f, 1.0f})
+    {
+        const float mass = 0.25f + 0.75f * t;
+        const float p = t / mass;
+        EXPECT_NEAR((1.0f - p) * 4.0f * mass, 1.0f - t, 1e-6f);
+        for (float fresnel : {0.04f, 0.5f, 1.0f})
+        {
+            EXPECT_NEAR(p * fresnel * mass, t * fresnel, 1e-6f);
+            EXPECT_NEAR(p * (1.0f - fresnel) * mass, t * (1.0f - fresnel), 1e-6f);
+        }
+    }
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneGlassKeepsTheFirstReceiverBeforeRussianRoulette)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("return bounce >= 2u && !(bounce <= 3u && primaryGlass && PtRedistributeLightSamples());"),
+              std::string::npos);
+    for (const char* file : {"path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        EXPECT_NE(shader.find("if (needNext && PtUseRoulette(bounce, isGlass))"), std::string::npos);
+    }
+    const auto fallback = GE::Tests::ReadSssrShaderSource("path_trace.comp");
+    EXPECT_NE(fallback.find("if (needNextBounce && PtUseRoulette(bounce, gIsGlass))"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, StandaloneGlassConnectsTheLastReceiverWithoutACompetingRay)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("return !isFinalBounce || primaryGlass || !PtRedistributeLightSamples();"), std::string::npos);
+    EXPECT_NE(core.find("if (PtRedistributeLightSamples() && bounce + 1u >= uTraceCfg.x)"), std::string::npos);
+    EXPECT_NE(core.find("return lightPdf / max(1e-6, lightPdf + bsdfPdf);"), std::string::npos);
+    EXPECT_NE(core.find("float wMis = PtLightMisWeight(bounce, pdfEnv, pdfBsdf);"), std::string::npos);
+    EXPECT_NE(core.find("float wMis = PtLightMisWeight(bounce, pdfNee, pdfBsdf);"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, ShortEmissiveListsKeepLowerBoundTies)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("uint SelectEmissiveTriIndex(");
+    ASSERT_NE(start, std::string::npos);
+    const auto pick = core.substr(start, core.find("\n}", start) - start);
+    ASSERT_NE(pick.find("while (lo < hi)"), std::string::npos);
+    EXPECT_LT(pick.find("if (triCount <= 16u)"), pick.find("while (lo < hi)"));
+    EXPECT_NE(pick.find("i + 3u < triCount"), std::string::npos);
+    EXPECT_NE(pick.find("greaterThan(vec4(u), cut)"), std::string::npos);
+    EXPECT_NE(pick.find("triCount & ~3u"), std::string::npos);
+    EXPECT_NE(pick.find("uint(u > ge_ptEmissiveTris[i].EmissiveAndCdf.w)"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, FlatNormalFallbackPreservesTheGeometricShadingFrame)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("GE_HitSurface UnpackHitSurface(");
+    ASSERT_NE(start, std::string::npos);
+    const auto hit = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(hit.find("uint flatNormal = uExtraCounts.y - 1u;"), std::string::npos);
+    EXPECT_NE(hit.find("bool sampleNormal = normalMap != 0u && normalMap != flatNormal;"), std::string::npos);
+    EXPECT_NE(hit.find("bool sampleCoatNormal = coatMap != flatNormal &&"), std::string::npos);
+    EXPECT_NE(hit.find("sampleNormal || sampleCoatNormal || virtualMaterial"), std::string::npos);
+    EXPECT_NE(hit.find("uint stSlot = sampleNormal || !sampleCoatNormal ? 1u : 5u;"), std::string::npos);
+    EXPECT_LT(hit.find("if (hasTangentFrame && sampleNormal)"), hit.find("vec3 tsN = GE_DecodeTangentNormal("));
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingSkipsOnlyWhiteDefaultsForMultiplicativeMaps)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("return index == uDefaultWhite ? 0u : index;"), std::string::npos);
+    const auto start = core.find("GE_HitSurface UnpackHitSurface(");
+    ASSERT_NE(start, std::string::npos);
+    const auto hit = core.substr(start, core.find("bool needsUV", start) - start);
+    for (int slot : {0, 2, 3, 4})
+        EXPECT_NE(hit.find("PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[" + std::to_string(slot) + "])"), std::string::npos);
+    for (int slot : {1, 5})
+        EXPECT_EQ(hit.find("PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[" + std::to_string(slot) + "])"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, UntexturedHitsSkipUvFetchUnlessTheMaterialNeedsCoordinates)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("GE_HitSurface UnpackHitSurface(");
+    ASSERT_NE(start, std::string::npos);
+    const auto hit = core.substr(start, core.find("\n}", start) - start);
+    const auto guard = hit.find("bool hasUV = needsUV &&");
+    ASSERT_NE(guard, std::string::npos);
+    EXPECT_LT(hit.find("bool needsUV = gltfPhysical || ge_ptMaterials[row].VirtualMaterialBundleId != 0u"), guard);
+    EXPECT_LT(hit.find("uExtraCounts.y != 0u && maps != 0u"), guard);
+    for (int slot = 0; slot < 6; ++slot)
+        EXPECT_LT(hit.find("TextureIndices[" + std::to_string(slot) + "]"), guard);
+    const auto fetch = hit.find("vertUv0 = FetchUV0(mesh, v0);");
+    ASSERT_NE(fetch, std::string::npos);
+    EXPECT_LT(hit.find("if (hasUV)", guard), fetch);
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingUsesCorrelatedGgxForDirectAndReflectedLight)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
@@ -49462,6 +49951,18 @@ TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
         held.RunAll();
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.Motion"));
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.MotionAdaptive"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Opaque.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Diffuse.Opaque.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Glossy.Opaque.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard.MeshOnly"));
+        EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard"));
+
+        Engine::Renderer::PathTracingOutdoorDesc outdoor{};
+        outdoor.HasWater = true;
+        tracer.SetOutdoorOverride(&outdoor);
+        tracer.RequestPipelinesAhead(settings);
+        held.RunAll();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard"));
     }
     device->Shutdown();
 }
@@ -49572,6 +50073,34 @@ TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
         << "Coarse denoise scheduling must be selectable independently of the motion pass";
 }
 
+TEST(RenderPipelineDeclareTests, WavefrontCarriesTheActiveLobeUntilThePathEnds)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto primary = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    // Ray generation commits only the other lobe when a path continues.
+    const auto trace = primary.find("if (traceThisPixel && gDepth > 0.0)", primary.find("if (!WfNeedsPathState("));
+    ASSERT_NE(trace, std::string::npos);
+    EXPECT_LT(primary.find("if (!needNextBounce || sampleTookPrimarySpec)", trace), primary.find("frameDiffAcc +=", trace));
+    EXPECT_LT(primary.find("if (!needNextBounce || !sampleTookPrimarySpec)", trace), primary.find("frameSpecAcc +=", trace));
+    EXPECT_NE(primary.find("WfPackRadiance(sampleDiff, sampleSpec, stateFlags, rayFlags)"), std::string::npos);
+    EXPECT_NE(common.find("floatBitsToUint(radiance)"), std::string::npos);
+    EXPECT_NE(common.find("uintBitsToFloat(packed.xyz)"), std::string::npos);
+    const auto finish = common.find("void WfFinishSample(");
+    EXPECT_LT(common.find("if (uWfPush.SampleIndex != 0u)", finish), common.find("result +=", finish));
+    for (const auto* stage : {"path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        SCOPED_TRACE(stage);
+        const auto shader = GE::Tests::ReadSssrShaderSource(stage);
+        EXPECT_NE(shader.find("WfUnpackRadiance(ray.RadianceAndFlags,"), std::string::npos);
+        EXPECT_EQ(shader.find("kWfSampleSpec"), std::string::npos);
+        const auto miss = shader.find("WfFinishSample(");
+        const auto next = shader.find("WfPackRadiance(sampleDiff, sampleSpec, stateFlags, nextFlags)");
+        EXPECT_LT(miss, next);
+        ASSERT_NE(next, std::string::npos);
+        EXPECT_NE(shader.find("WfFinishSample(", next), std::string::npos);
+    }
+}
+
 TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
 {
     for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_direct_opaque",
@@ -49612,6 +50141,26 @@ TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
     }
 }
 
+TEST(RenderPipelineDeclareTests, ReservoirReusesOnlyUvIndependentLightCandidates)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    // A single point, spot, or directional light can coexist with emissive triangles.
+    // Reuse only its score and ray. Every draw still contributes to the reservoir.
+    const auto fixed = shader.find("bool fixedLight = lCount == 1u && ge_ptLights[0].DirAndType.w < 3.0;");
+    const auto score = shader.find("fixedPdf = EvaluateLightSample(0u,", fixed);
+    const auto loop = shader.find("for (uint ri = 0u; ri < candCount;", score);
+    const auto uv = shader.find("cUv = vec2(Rand01(seed), Rand01(seed));", loop);
+    const auto reuse = shader.find("if (fixedLight && cKey == 0u)", uv);
+    const auto other = shader.find("EvaluateLightSample(cKey, cUv,", reuse);
+    ASSERT_NE(other, std::string::npos);
+    EXPECT_NE(shader.find("float wi = tPdf / srcPdf;", other), std::string::npos);
+    EXPECT_NE(shader.find("rM += 1.0;", other), std::string::npos);
+    // A black light has a valid score of zero. Negative means no fixed candidate.
+    EXPECT_LT(shader.find("float fixedPdf = -1.0;"), fixed);
+    EXPECT_NE(shader.find("prevKey == 0u && fixedPdf >= 0.0 ? fixedPdf", other), std::string::npos);
+    EXPECT_NE(shader.find("qKey == 0u && fixedPdf >= 0.0 ? fixedPdf", other), std::string::npos);
+}
+
 // A previously empty pixel can still contain an older light sample.
 TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
 {
@@ -49620,7 +50169,12 @@ TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
     const std::string fallback = GE::Tests::ReadSssrShaderSource("path_trace.comp");
     const auto writeLight = raygen.find("ge_ptReservoirs[pxIdx] = outRes");
     ASSERT_NE(writeLight, std::string::npos);
-    EXPECT_LT(raygen.find("if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))"), writeLight);
+    EXPECT_LT(raygen.find("if (uFlags.y != 0u && gDepth > 0.0 && (traceThisPixel || useCheckerboard))"), writeLight);
+    const auto output = resolve.find("imageStore(uOutputHdr, p, vec4(hdr, 1.0))");
+    const auto raw = resolve.find("if (uFlags.y == 0u)", output);
+    ASSERT_NE(raw, std::string::npos);
+    EXPECT_LT(resolve.find("return;", raw), resolve.find("PtStoreColor(pxIdx,"));
+    EXPECT_LT(resolve.find("return;", raw), resolve.find("PtStoreMoments(pxIdx,"));
     EXPECT_LT(resolve.find("if (cg0.w > 0.0)"), resolve.find("ge_ptGiReservoirs[pxIdx] = outGiReservoir"));
     const std::string checked = "prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1";
     const auto direct = fallback.find(checked);
@@ -49686,7 +50240,9 @@ TEST(RenderPipelineDeclareTests, WavefrontSkyMissKeepsCoverageWithoutBounceState
     EXPECT_LT(raygen.find("kWfPrevHitAndFlags)] ="), skip);
     EXPECT_LT(skip, raygen.find("kWfFrameDiff)] ="));
     const auto gate = resolve.find("if (hasPrimary)");
-    EXPECT_LT(gate, resolve.find("kWfFrameDiff)]"));
+    const auto guided = resolve.find("vec4 cg0 =");
+    ASSERT_NE(guided, std::string::npos);
+    EXPECT_LT(gate, resolve.find("kWfFrameDiff)]", guided));
     EXPECT_LT(gate, resolve.find("kWfSampleDiff)]"));
     EXPECT_NE(resolve.find("sameResStatic && traceThisPixel && spp == 1u"), std::string::npos);
 }
@@ -49719,6 +50275,38 @@ TEST(RenderPipelineDeclareTests, SurfaceRefreshTracesTheFirstDiffuseBounce)
     EXPECT_LT(shader.find("(stateFlags & kWfStateSurfaceUpdate) == 0u", gate), reuse);
 }
 
+// A partial interface can still scatter through its opaque lobe. Direct
+// samples must match that mixture without changing the refracted path.
+TEST(RenderPipelineDeclareTests, PrimaryTransmissionLightsOnlyTheOpaqueFraction)
+{
+    for (const char* shader : {"path_trace.comp", "path_trace_wf_raygen.comp"})
+    {
+        SCOPED_TRACE(shader);
+        const auto source = GE::Tests::ReadSssrShaderSource(shader);
+        ASSERT_NE(source.find("primaryHs.TransWeight >= 1.0"), std::string::npos);
+        EXPECT_NE(source.find("directWeight *= 1.0 - primaryHs.TransWeight"), std::string::npos);
+        EXPECT_NE(source.find("EvalEnvNeeMis(primaryHs, directWeight"), std::string::npos);
+        EXPECT_NE(source.find("EvalExactNee(primaryHs, directWeight"), std::string::npos);
+        EXPECT_NE(source.find("primaryUseRestir = !partial && PtUseLightReservoirs()"), std::string::npos);
+        EXPECT_NE(source.find("seed = pathSeed;"), std::string::npos);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, GlassHistoryPreservesPrimaryDiffuseLighting)
+{
+    for (const char* shader : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(shader);
+        const auto source = GE::Tests::ReadSssrShaderSource(shader);
+        const auto glass = source.find("if (gIsGlass && spp == 1u)");
+        const auto demodulate = source.find("frameDiff / max(gDiffAlbedo");
+        ASSERT_NE(demodulate, std::string::npos);
+        ASSERT_LT(glass, demodulate);
+        EXPECT_LT(source.find("frameSpec += frameDiff;", glass), demodulate);
+        EXPECT_LT(source.find("frameDiff = vec3(0.0);", glass), demodulate);
+    }
+}
+
 // The guide depth starts at the eye, while a primary ray starts on the
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
@@ -49730,7 +50318,7 @@ TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
     EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
     EXPECT_NE(resolve.find("hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u)"),
               std::string::npos) << "deferred matte pixels have no current hit lanes";
-    EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
+    EXPECT_NE(resolve.find("gHitPos = hasPrimary && WfNeedsGeometryHistory() ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
               std::string::npos);
     EXPECT_NE(resolve.find("PtSurfaceKey(gHitPos, gNormal)"), std::string::npos);
     EXPECT_NE(resolve.find("PtGiOccluded(gHitPos + gNormal"), std::string::npos);
@@ -49903,7 +50491,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         FramePools pools(device.get());
         uint64_t frameIndex = 1;
 
-        auto runMode = [&](bool wavefront, ViewId targetView, uint64_t world) -> ViewReadbackResult {
+        auto runMode = [&](bool wavefront, ViewId targetView, uint64_t world,
+                           bool resume = false, bool reset = false) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 3; ++iter)
@@ -49973,6 +50562,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                     // The megakernel and wavefront arms above still cover the full denoised path.
                     if (world != 1u)
                     {
+                        cfg.Accumulate = !resume || executed == 2;
+                        if (reset && executed == 2)
+                            ptService.ResetAccumulation();
                         cfg.RadianceCache = false;
                         cfg.RestirGi = false;
                         cfg.Denoise = false;
@@ -50010,6 +50602,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const ViewReadbackResult megaImg = runMode(false, viewId, 1u);
         ptService.ResetAccumulation();
         const ViewReadbackResult wfImg = runMode(true, viewId, 1u);
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard.MeshOnly"));
+
         // Identical sample sequences on fresh views. A zero-energy directional
         // light selects the general loop without changing the visible result.
         // Leave the first 64 lights out of range and cover both halves of the next mask.
@@ -50030,6 +50624,17 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
                 light.type = Components::LightType::Directional;
             rs.SubmitLight(3u, light);
         }
+        // The first accumulated frame must ignore all earlier unaccumulated samples.
+        // Match the random sequence on a second view with an explicit reset.
+        const ViewId resumeView = rs.Views().AllocateView("PTResume", camId);
+        const ViewId resetView = rs.Views().AllocateView("PTReset", camId);
+        rs.Views().SetViewWorldId(resumeView, 2u);
+        rs.Views().SetViewWorldId(resetView, 2u);
+        const auto resumed = runMode(false, resumeView, 2u, true);
+        const auto resetImage = runMode(false, resetView, 2u, true, true);
+        ASSERT_EQ(resumed.width, 64u);
+        EXPECT_TRUE(resumed.pixels == resetImage.pixels);
+
         const auto localImg = runMode(false, localView, 2u);
         const auto mixedImg = runMode(false, mixedView, 3u);
         const ViewId localSplitView = rs.Views().AllocateView("PTLocalSplit", camId);

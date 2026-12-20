@@ -199,6 +199,7 @@ void main()
                 }
                 else
                 {
+                    PtPreparePrimarySampling(primaryHs);
                     if (primaryIsWater)
                         inWaterMedium = (rd.y < 0.0);
                     PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
@@ -236,9 +237,8 @@ void main()
                     if (primaryHs.EmissivePeak > 0.0)
                         sampleSpec += throughput * primaryHs.Emissive;
 
-                    if (traceThisPixel && primaryHs.TransWeight > 0.01)
+                    if (traceThisPixel && primaryHs.TransWeight >= 1.0)
                     {
-                        // Glass refraction/reflection handled cleanly without ReSTIR reservoir
                         hasPrimaryOpaque = true;
                         primaryUseRestir = false;
                     }
@@ -246,15 +246,28 @@ void main()
                     {
                         hasPrimaryOpaque = true;
 
-                        sampleDiff += throughput * PtReceiveFlux(primaryHs, seed);
+                        // Match the opaque branch probability in SampleNextBounceCoordWithDiffPdf.
+                        // Keep interface paths on their original random stream.
+                        bool partial = primaryHs.TransWeight > 0.01;
+                        uint pathSeed = seed;
+                        vec3 directWeight = throughput;
+                        if (partial)
+                        {
+                            directWeight *= 1.0 - primaryHs.TransWeight;
+                            seed = PcgHash(seed ^ 0x747089bdu);
+                        }
+                        else
+                        {
+                            sampleDiff += throughput * PtReceiveFlux(primaryHs, seed);
+                        }
                         uint lCount = uDims.w;
                         vec3 ambientAccum = uAmbient;
                         if (dot(ambientAccum, vec3(1.0)) > 0.0)
-                            sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
+                            sampleDiff += directWeight * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
-                        EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+                        EvalEnvNeeMis(primaryHs, directWeight, 0u, false, seed, sampleDiff, sampleSpec);
 
-                        primaryUseRestir = PtUseLightReservoirs();
+                        primaryUseRestir = !partial && PtUseLightReservoirs();
                         if (primaryUseRestir)
                         {
                             float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
@@ -360,8 +373,10 @@ void main()
                         }
                         else
                         {
-                            EvalExactNee(primaryHs, throughput, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
+                            EvalExactNee(primaryHs, directWeight, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
                         }
+                        if (partial)
+                            seed = pathSeed;
                     }
                 }
             }
@@ -583,6 +598,7 @@ void main()
                     {
                         float absCosHit = max(abs(dot(hs.GeomN, -rd)), 1e-4);
                         float pdfNeeHit = (Luminance(hs.Emissive) / uScalarParams.w) * (hs.HitT * hs.HitT / absCosHit);
+                        pdfNeeHit *= PtPairEmitterAt(bounce - 1u, sampleTookPrimarySpec) ? 2.0 : 1.0;
                         float wMis = prevBsdfPdf / max(1e-6, prevBsdfPdf + pdfNeeHit);
                         emAdd = throughput * hs.Emissive * wMis;
                     }
@@ -592,7 +608,8 @@ void main()
                         sampleDiff += emAdd;
                 }
 
-                if (hs.TransWeight <= 0.01)
+                const bool isFinalBounce = bounce + 1u >= deltaCap;
+                if (hs.TransWeight <= 0.01 && PtConnectLight(isFinalBounce, gIsGlass))
                 {
                     vec3 ambientAccum = uAmbient;
                     if (dot(ambientAccum, vec3(1.0)) > 0.0)
@@ -614,7 +631,7 @@ void main()
                 needNextBounce = SampleNextBounce(
                     hs, bounce, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                     sampleDiff, sampleSpec);
-                if (needNextBounce && bounce >= 2u)
+                if (needNextBounce && PtUseRoulette(bounce, gIsGlass))
                 {
                     float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
                     if (Rand01(seed) > pRR)
@@ -841,6 +858,13 @@ void main()
         frameSpec /= float(spp);
         if (gDepth > 0.0 && traceThisPixel)
         {
+            // The glass guide has zero diffuse albedo and a unit specular tint.
+            // Keep the opaque fraction's lighting in the same history as refraction.
+            if (gIsGlass && spp == 1u)
+            {
+                frameSpec += frameDiff;
+                frameDiff = vec3(0.0);
+            }
             // Later samples can hit diffuse geometry behind a glass or emissive first hit.
             if (spp > 1u && any(greaterThan(frameDiff, vec3(0.0))) && all(equal(gDiffAlbedo, vec3(0.0))))
                 gDiffAlbedo = vec3(1.0);

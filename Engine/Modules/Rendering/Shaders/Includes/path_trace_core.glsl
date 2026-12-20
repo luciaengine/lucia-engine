@@ -62,12 +62,13 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec3 uCameraPos;
     uint uCacheIndex;    // shared cache age, independent of per-view sample sequences
     mat4 uPrevViewProj;  // previous world -> previous clip (reverse-Z, LH)
-    vec4 uPrevCameraPos; // xyz = previous world eye
+    vec3 uPrevCameraPos; // previous world eye
+    uint uDefaultWhite;
     vec4 uScalarParams;  // x = skyIntensity, y = radianceClamp, z = hasSkyCube (>0.5), w = totalEmissiveWeight
     uvec4 uDims;         // x = width, y = height, z = tlasInstanceCount, w = lightCount
     uvec4 uTraceCfg;     // x = maxBounces, y = spp, z = frameIndex, w = emissiveTriCount
     uvec4 uFlags;        // x = hardReset, y = accumulate, z = denoise(bit0) | hasEnvCdf(bit1), w = motionFlags
-    uvec4 uExtraCounts;  // x = skinnedRowMapCount, y = hasBindlessTextures, z = materialFlagCount, w = skyCubeMaxMip
+    uvec4 uExtraCounts;  // x = skinnedRowMapCount, y = flat normal index + 1 (0 disables bindless), z = materialFlagCount, w = skyCubeMaxMip
     uvec4 uPrevDims;     // x = prevTraceW, y = prevTraceH, z = fullW, w = fullH
     vec4 uCameraPosRel;  // xyz = camera pos relative to render origin, w = hasHeightFog (>0.5)
     vec4 uTerrainBoundsXZ;    // xy = cornerXZ, zw = authoredSizeXZ
@@ -395,6 +396,7 @@ const float kPi = 3.14159265359;
 const uint kNoAttrOffset = 0xFFFFFFFFu;
 // Full material support unless the uploaded flag table permits a smaller mask.
 layout(constant_id = 0) const uint kPtMaterialMask = 0xFFFFFFFFu;
+layout(constant_id = 2) const uint kPtMeshOnly = 0u;
 const uint kMatFlagTransmission = 1u << 0;
 const uint kMatFlagClearCoat    = 1u << 1;
 const uint kMatFlagCoatNormal   = 1u << 2;
@@ -1096,6 +1098,23 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
 
 uint SelectEmissiveTriIndex(float u, uint triCount)
 {
+    // For short distributions, read the same four thresholds in every lane.
+    // Count only thresholds strictly below u so ties pick the first match.
+    if (triCount <= 16u)
+    {
+        uint count = 0u;
+        for (uint i = 0u; i + 3u < triCount; i += 4u)
+        {
+            vec4 cut = vec4(ge_ptEmissiveTris[i].EmissiveAndCdf.w, ge_ptEmissiveTris[i + 1u].EmissiveAndCdf.w,
+                            ge_ptEmissiveTris[i + 2u].EmissiveAndCdf.w, ge_ptEmissiveTris[i + 3u].EmissiveAndCdf.w);
+            uvec4 passed = uvec4(greaterThan(vec4(u), cut));
+            count += passed.x + passed.y + passed.z + passed.w;
+        }
+        for (uint i = triCount & ~3u; i < triCount; ++i)
+            count += uint(u > ge_ptEmissiveTris[i].EmissiveAndCdf.w);
+        return min(count, triCount - 1u);
+    }
+
     uint lo = 0u;
     uint hi = triCount - 1u;
     while (lo < hi)
@@ -1151,7 +1170,7 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
     }
-    return PtOccludedByOutdoor(origin, dir, maxDist);
+    return kPtMeshOnly == 0u && PtOccludedByOutdoor(origin, dir, maxDist);
 }
 
 // The visibility ray starts off the receiver. Aim from there so a grazing
@@ -1200,14 +1219,23 @@ float EnvPdf(vec3 dir)
     return (pRow * pCol) * (2048.0 / (2.0 * kPi * kPi * sinT));
 }
 
-// The marginal and conditional CDFs have power-of-two lengths. Resolve
-// one index bit per step. Equality stays on the first bin reaching u,
-// including when a run of empty bins shares the same cumulative weight.
+// Read three independent boundaries per step to resolve two index bits.
+// Strict comparisons preserve the first matching bin, including plateaus.
 uint PtEnvBin(uint base, uint count, float u)
 {
     uint bin = 0u;
-    for (uint stride = count >> 1u; stride > 0u; stride >>= 1u)
-        bin += u > ge_ptEnvCdf[base + bin + stride - 1u] ? stride : 0u;
+    if (count == 32u)
+    {
+        bin = u > ge_ptEnvCdf[base + 15u] ? 16u : 0u;
+        count = 16u;
+    }
+    for (uint stride = count >> 2u; stride > 0u; stride >>= 2u)
+    {
+        uint first = base + bin + stride - 1u;
+        vec3 cuts = vec3(ge_ptEnvCdf[first], ge_ptEnvCdf[first + stride], ge_ptEnvCdf[first + 2u * stride]);
+        uvec3 passed = uvec3(greaterThan(vec3(u), cuts));
+        bin += (passed.x + passed.y + passed.z) * stride;
+    }
     return bin;
 }
 
@@ -1393,6 +1421,54 @@ void EvaluateBrdfSplit(GE_SurfacePbr s, vec3 V, vec3 L, out vec3 outDiff, out ve
     }
 }
 
+// Keep the triangle's selection weight and solid-angle PDF with the draw.
+// The direct estimator can then cross the visibility query without fetching
+// the triangle and reconstructing its normal a second time.
+float PtEmitterSample(uint triIdx, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf, vec3 V,
+                      out vec3 outDir, out float outMaxDist, out vec3 outDiff, out vec3 outSpec,
+                      out float areaLum, out float pdfNee)
+{
+    outDir = vec3(0.0, 1.0, 0.0);
+    outMaxDist = 0.0;
+    outDiff = vec3(0.0);
+    outSpec = vec3(0.0);
+    areaLum = 0.0;
+    pdfNee = 0.0;
+    GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
+    float su0 = sqrt(clamp(surfUv.x, 0.0, 1.0));
+    float uB = 1.0 - su0;
+    float vB = clamp(surfUv.y, 0.0, 1.0) * su0;
+    vec3 lightPos = tri.V0AndArea.xyz + tri.E1AndPad.xyz * uB + tri.E2AndPad.xyz * vB;
+    vec3 eCross = cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz);
+    float eLen = length(eCross);
+    vec3 lightN = eLen > 1e-8 ? (eCross / eLen) : vec3(0.0, 1.0, 0.0);
+
+    vec3 delta = lightPos - hitPos;
+    float dist = length(delta);
+    if (dist <= 0.01)
+        return 0.0;
+    vec3 L = delta / dist;
+    float nDotL = dot(surf.N, L);
+    float absCosL = abs(dot(lightN, -L));
+    if (nDotL <= 0.0 || absCosL <= 1e-4)
+        return 0.0;
+
+    float nDotH, vDotH;
+    vec3 brdfDiff, brdfSpec;
+    EvaluateBrdfSplit(surf, V, L, brdfDiff, brdfSpec, nDotH, vDotH);
+    float area = max(tri.V0AndArea.w, 1e-6);
+    float geom = (area * absCosL) / max(dist * dist, 1e-4);
+    outDiff = brdfDiff * tri.EmissiveAndCdf.rgb * nDotL * geom;
+    outSpec = brdfSpec * tri.EmissiveAndCdf.rgb * nDotL * geom;
+    outDir = L;
+    outMaxDist = dist - 0.006;
+    float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
+    areaLum = area * lumE;
+    // The visibility ray stops short of the panel. The PDF uses its true distance.
+    pdfNee = (lumE / max(uScalarParams.w, 1e-6)) * (dist * dist / absCosL);
+    return Luminance(outDiff + outSpec);
+}
+
 float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf, vec3 V,
                           out vec3 outDir, out float outMaxDist, out vec3 outDiff, out vec3 outSpec)
 {
@@ -1408,35 +1484,8 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         uint triIdx = key & ~kEmissiveLightBit;
         if (triIdx >= uTraceCfg.w)
             return 0.0;
-        GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
-        float su0 = sqrt(clamp(surfUv.x, 0.0, 1.0));
-        float uB = 1.0 - su0;
-        float vB = clamp(surfUv.y, 0.0, 1.0) * su0;
-        vec3 lightPos = tri.V0AndArea.xyz + tri.E1AndPad.xyz * uB + tri.E2AndPad.xyz * vB;
-        vec3 eCross = cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz);
-        float eLen = length(eCross);
-        vec3 lightN = eLen > 1e-8 ? (eCross / eLen) : vec3(0.0, 1.0, 0.0);
-
-        vec3 delta = lightPos - hitPos;
-        float dist = length(delta);
-        if (dist <= 0.01)
-            return 0.0;
-        vec3 L = delta / dist;
-        float nDotL = dot(surf.N, L);
-        float absCosL = abs(dot(lightN, -L));
-        if (nDotL <= 0.0 || absCosL <= 1e-4)
-            return 0.0;
-
-        float nDotH, vDotH;
-        vec3 brdfDiff, brdfSpec;
-        EvaluateBrdfSplit(surf, V, L, brdfDiff, brdfSpec, nDotH, vDotH);
-        float area = max(tri.V0AndArea.w, 1e-6);
-        float geom = (area * absCosL) / max(dist * dist, 1e-4);
-        outDiff = brdfDiff * tri.EmissiveAndCdf.rgb * nDotL * geom;
-        outSpec = brdfSpec * tri.EmissiveAndCdf.rgb * nDotL * geom;
-        outDir = L;
-        outMaxDist = dist - 0.006;
-        return Luminance(outDiff + outSpec);
+        float areaLum, pdfNee;
+        return PtEmitterSample(triIdx, surfUv, hitPos, surf, V, outDir, outMaxDist, outDiff, outSpec, areaLum, pdfNee);
     }
 
     if (key >= uDims.w)
@@ -1571,6 +1620,69 @@ struct GE_HitSurface
     float SssThickness;
 };
 
+// The host reserves this mode for one unfiltered sample with direct light
+// sampling. No reservoir, material guide or temporal lobe uses the split.
+bool PtStandaloneEmitterPair()
+{
+    return (uFlags.z & 32768u) != 0u;
+}
+
+// For long standalone opaque paths, spend the last direct-light connection earlier,
+// before roulette thins the paths. The final ray still sees emission and sky.
+// Short paths retain direct lighting at their last receiver.
+bool PtRedistributeLightSamples()
+{
+    return PtStandaloneEmitterPair() && uTraceCfg.x >= 5u;
+}
+
+// Two glass interfaces can consume the first two hits. Keep the next two
+// segments and let the last opaque receiver connect to the lights.
+bool PtUseRoulette(uint bounce, bool primaryGlass)
+{
+    return bounce >= 2u && !(bounce <= 3u && primaryGlass && PtRedistributeLightSamples());
+}
+
+bool PtConnectLight(bool isFinalBounce, bool primaryGlass)
+{
+    return !isFinalBounce || primaryGlass || !PtRedistributeLightSamples();
+}
+
+// Both sides of the balance heuristic need the draw count at the
+// vertex that sampled the light, including when a later ray hits it.
+bool PtPairEmitterAt(uint bounce, bool sampleTookPrimarySpec)
+{
+    uint pairLimit = PtRedistributeLightSamples() ? (sampleTookPrimarySpec ? 4u : 2u) : 1u;
+    return PtStandaloneEmitterPair() && bounce <= pairLimit;
+}
+
+float PtLightMisWeight(uint bounce, float lightPdf, float bsdfPdf)
+{
+    // At the last standalone connection no continuation can hit this light.
+    if (PtRedistributeLightSamples() && bounce + 1u >= uTraceCfg.x)
+        return 1.0;
+    return lightPdf / max(1e-6, lightPdf + bsdfPdf);
+}
+
+// On a rough dielectric, the broad reflection overlaps the diffuse lobe.
+// Sample one cosine ray for both. Set the probabilities before direct lighting
+// so the light and continuation samples agree on the competing PDF.
+void PtPreparePrimarySampling(inout GE_HitSurface hs)
+{
+    if (PtStandaloneEmitterPair() && hs.Surf.Roughness >= 0.75 && hs.Surf.Metalness == 0.0 && hs.TransWeight == 0.0 &&
+        hs.CoatProb == 0.0 && hs.Surf.AnisotropyAlpha.x <= 0.0 && !hs.HasSss)
+    {
+        hs.SpecProb = 0.0;
+        hs.DiffProb = 1.0;
+    }
+}
+
+// These slots multiply material parameters by one when unassigned.
+// A pending emissive map can be black, so only skip the white descriptor.
+uint PtNonWhiteMap(uint index)
+{
+    return index == uDefaultWhite ? 0u : index;
+}
+
 GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
 {
     GE_HitSurface hs;
@@ -1615,7 +1727,26 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
         }
     }
 
-    bool hasUV = (mesh.UV0OffsetBytes != kNoAttrOffset) && (mesh.UV0OffsetBytes + 8u <= mesh.VertexStrideBytes);
+    uint materialIndex = ge_ptInstances[instIdx].materialIndex;
+    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
+    uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
+    matFlags &= kPtMaterialMask;
+
+    bool gltfPhysical = (matFlags & kMatFlagGltfPhysical) != 0u;
+    // Constant materials need neither UV interpolation nor texture lookups.
+    // glTF can still need the tangent frame with no base textures bound.
+    // The built-in RGBA8 flat normal decodes 128 as a small positive tilt.
+    // Preserve the interpolated normal on unassigned slots, even with other maps.
+    uint flatNormal = uExtraCounts.y - 1u;
+    uint normalMap = ge_ptMaterials[row].TextureIndices[1];
+    uint coatMap = ge_ptMaterials[row].TextureIndices[5];
+    bool sampleNormal = normalMap != 0u && normalMap != flatNormal;
+    uint maps = PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[0]) | (sampleNormal ? normalMap : 0u) |
+                PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[2]) | PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[3]) |
+                PtNonWhiteMap(ge_ptMaterials[row].TextureIndices[4]) | (coatMap != flatNormal ? coatMap : 0u);
+    bool needsUV = gltfPhysical || ge_ptMaterials[row].VirtualMaterialBundleId != 0u ||
+                   (uExtraCounts.y != 0u && maps != 0u);
+    bool hasUV = needsUV && (mesh.UV0OffsetBytes != kNoAttrOffset) && (mesh.UV0OffsetBytes + 8u <= mesh.VertexStrideBytes);
     vec2 uv0 = vec2(0.0);
     vec2 vertUv0 = vec2(0.0);
     vec2 vertUv1 = vec2(0.0);
@@ -1660,12 +1791,6 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     }
     hs.V = -rd;
 
-    uint materialIndex = ge_ptInstances[instIdx].materialIndex;
-    uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, materialIndex);
-    uint matFlags = (materialIndex < uExtraCounts.z) ? ge_ptMaterialFlags[materialIndex] : 0u;
-    matFlags &= kPtMaterialMask;
-
-    bool gltfPhysical = (matFlags & kMatFlagGltfPhysical) != 0u;
     bool gltfAnisotropy = gltfPhysical && (matFlags & kMatFlagAnisotropy) != 0u;
     uint gltfSlots0 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.x) : 0u;
     uint gltfSlots1 = gltfPhysical ? uint(ge_ptMaterials[row].uUser0.y) : 0u;
@@ -1686,15 +1811,16 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
             hasUV1 = true;
         }
     }
-    bool sampleCoatNormal = (matFlags & kMatFlagCoatNormal) != 0u &&
-        (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV, hasUV1) : ge_ptMaterials[row].TextureIndices[5] != 0u);
+    bool sampleCoatNormal = coatMap != flatNormal && (matFlags & kMatFlagCoatNormal) != 0u &&
+        (gltfPhysical ? PtHasGltfMap(row, 5u, hasUV, hasUV1) : coatMap != 0u);
     vec3 baseN = N;
     vec3 tangentT = vec3(0.0);
     vec3 tangentB = vec3(0.0);
     bool hasTangentFrame = false;
-    if (hasUV && (gltfAnisotropy || (uExtraCounts.y != 0u && (ge_ptMaterials[row].TextureIndices[1] != 0u || sampleCoatNormal))))
+    bool virtualMaterial = ge_ptMaterials[row].VirtualMaterialBundleId != 0u;
+    if (hasUV && (gltfAnisotropy || (uExtraCounts.y != 0u && (sampleNormal || sampleCoatNormal || virtualMaterial))))
     {
-        uint stSlot = (ge_ptMaterials[row].TextureIndices[1] != 0u) ? 1u : 5u;
+        uint stSlot = sampleNormal || !sampleCoatNormal ? 1u : 5u;
         // The glTF surface rotates/scales the sampling coordinates while its tangent
         // basis remains the mesh basis. Reconstruct that basis from the original UVs.
         vec2 uvSt0 = gltfPhysical ? vertUv0 : GE_TransformUV(vertUv0, ge_ptMaterials[row].TextureST[stSlot], ge_ptMaterials[row].TextureST2[stSlot]);
@@ -1721,7 +1847,7 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
         }
     }
 
-    if (hasTangentFrame && ge_ptMaterials[row].TextureIndices[1] != 0u)
+    if (hasTangentFrame && sampleNormal)
     {
         vec3 tsN = GE_DecodeTangentNormal(SampleMatSlot(row, 1u, uv0, vec4(0.5, 0.5, 1.0, 1.0)));
         vec3 mappedN = normalize(tangentT * tsN.x + tangentB * tsN.y + baseN * tsN.z);
@@ -1918,6 +2044,12 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     if (PtSegmentLighting() && clearCoat > 0.25 && coatRough < 0.05)
         hs.CoatProb = max(hs.CoatProb, 0.25 * clearCoat);
     float baseSpecProb = clamp(mix(0.15, 0.9, max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b))), 0.1, 0.95);
+    // On rough dielectrics the fixed reflection allowance oversamples a
+    // weak lobe. Follow the strongest Fresnel channel, keeping a floor for
+    // highlights and a diffuse share at grazing angles. The same probabilities
+    // feed both the light MIS weights and the continuation throughput.
+    if (PtRedistributeLightSamples() && roughness >= 0.75 && metalness == 0.0 && hs.TransWeight == 0.0)
+        baseSpecProb = clamp(max(hs.Fv.r, max(hs.Fv.g, hs.Fv.b)), 0.06, 0.95);
     // Pure conductors have no diffuse lobe. Sampling it drops the reflected
     // hit, corrupting both its radiance and the reconstruction guides.
     if (metalness >= 1.0 && hs.Surf.SheenWeight <= 0.0 && hs.Surf.FuzzWeight <= 0.0)
@@ -1930,6 +2062,14 @@ GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
     hs.SssThickness = clamp(subsurfaceParams.w, 0.0, 10.0);
     hs.HasSss = ((matFlags & kMatFlagSubsurface) != 0u) && (hs.SssThickness > 1e-4) && ((1.0 - metalness) > 0.05);
     return hs;
+}
+
+// A polished interface already counts the emitter or sky on its delta
+// reflection. Analytic lights still need their own explicit connection.
+bool PtPrimarySpecNee(GE_HitSurface hs)
+{
+    return hs.TransWeight <= 0.01 || hs.Surf.Roughness > 0.045 ||
+           (hs.CoatProb > 0.0 && hs.Surf.CoatRough > 0.045);
 }
 
 void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
@@ -1954,14 +2094,15 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
     float pdfDiff = nDotL / kPi;
     float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
-    float wMis = pdfEnv / max(1e-6, pdfEnv + pdfBsdf);
+    float wMis = PtLightMisWeight(bounce, pdfEnv, pdfBsdf);
     float invPdfW = wMis / max(1e-6, pdfEnv);
     vec3 eDiff = throughput * brdfDiff * envRad * nDotL * invPdfW;
     vec3 eSpec = throughput * brdfSpec * envRad * nDotL * invPdfW;
     if (bounce == 0u)
     {
         sampleDiff += eDiff;
-        sampleSpec += eSpec;
+        if (PtPrimarySpecNee(hs))
+            sampleSpec += eSpec;
     }
     else if (sampleTookPrimarySpec)
     {
@@ -1973,89 +2114,107 @@ void EvalEnvNeeMis(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTo
     }
 }
 
+void PtAccumulateLocal(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec,
+                       uint li, vec2 lUv, inout vec3 sampleDiff, inout vec3 sampleSpec)
+{
+    vec3 lDir, lDiff, lSpec;
+    float lDist;
+    float targetPdf = EvaluateLightSample(li, lUv, hs.HitPos, hs.Surf, hs.V, lDir, lDist, lDiff, lSpec);
+    if (targetPdf <= 0.0)
+        return;
+    if (lDist > 0.004 && TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, lDir, lDist))
+        return;
+    if (bounce == 0u)
+    {
+        sampleDiff += throughput * lDiff;
+        sampleSpec += throughput * lSpec;
+    }
+    else if (sampleTookPrimarySpec)
+    {
+        sampleSpec += throughput * (lDiff + lSpec);
+    }
+    else
+    {
+        sampleDiff += throughput * (lDiff + lSpec);
+    }
+}
+
 void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleTookPrimarySpec, float prevRoughness,
                   inout uint seed, inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
-    // Different rays see different subsets of local lights. Compact each lane's
-    // in-range lights in index order so a wave traces its first shadow rays together.
-    // Directional, point and spot lights ignore UV. Advance the random stream
-    // twice per non-ambient light, even when the candidate is rejected.
-    bool compactLights = (uFlags.z & 1024u) != 0u;
-    // A single mask keeps up to 64 lights in the same scan even when adjacent
-    // rays hit different halves of the list. Larger lists use successive masks.
-    uint64_t candidates = 0ul;
-    uint base = 0u;
-    uint next = 0u;
-    while (next < uDims.w || candidates != 0u)
+    // The standalone pair flag guarantees exactly one non-ambient light.
+    // Preserve its two random draws even when the light ignores UV.
+    if (PtStandaloneEmitterPair())
     {
-        uint li;
-        vec2 lUv = vec2(0.0);
-        if (compactLights)
+        vec2 uv = vec2(Rand01(seed), Rand01(seed));
+        PtAccumulateLocal(hs, throughput, bounce, sampleTookPrimarySpec, 0u, uv, sampleDiff, sampleSpec);
+    }
+    else
+    {
+        // Different rays see different subsets of local lights. Compact each lane's
+        // in-range lights in index order so a wave traces its first shadow rays together.
+        // Directional, point and spot lights ignore UV. Advance the random stream
+        // twice per non-ambient light, even when the candidate is rejected.
+        bool compactLights = (uFlags.z & 1024u) != 0u;
+        // A single mask keeps up to 64 lights in the same scan even when adjacent
+        // rays hit different halves of the list. Larger lists use successive masks.
+        uint64_t candidates = 0ul;
+        uint base = 0u;
+        uint next = 0u;
+        while (next < uDims.w || candidates != 0u)
         {
-            if (candidates == 0u)
+            uint li;
+            vec2 lUv = vec2(0.0);
+            if (compactLights)
             {
-                base = next;
-                uint end = min(base + 64u, uDims.w);
-                for (; next < end; ++next)
-                {
-                    vec4 direction = ge_ptLights[next].DirAndType;
-                    if (direction.w == 3.0)
-                        continue;
-                    seed = PcgHash(PcgHash(seed));
-                    if (direction.w == 0.0)
-                    {
-                        if (dot(hs.Surf.N, normalize(-direction.xyz)) > 0.0)
-                            candidates |= 1ul << (next - base);
-                        continue;
-                    }
-                    vec4 light = ge_ptLights[next].PosAndRange;
-                    vec3 delta = light.xyz - hs.HitPos;
-                    float dist = length(delta);
-                    if (dist >= 1e-4 && dist <= light.w && dot(hs.Surf.N, delta / dist) > 0.0)
-                        candidates |= 1ul << (next - base);
-                }
                 if (candidates == 0u)
-                    continue;
+                {
+                    base = next;
+                    uint end = min(base + 64u, uDims.w);
+                    for (; next < end; ++next)
+                    {
+                        vec4 direction = ge_ptLights[next].DirAndType;
+                        if (direction.w == 3.0)
+                            continue;
+                        seed = PcgHash(PcgHash(seed));
+                        if (direction.w == 0.0)
+                        {
+                            if (dot(hs.Surf.N, normalize(-direction.xyz)) > 0.0)
+                                candidates |= 1ul << (next - base);
+                            continue;
+                        }
+                        vec4 light = ge_ptLights[next].PosAndRange;
+                        vec3 delta = light.xyz - hs.HitPos;
+                        float dist = length(delta);
+                        if (dist >= 1e-4 && dist <= light.w && dot(hs.Surf.N, delta / dist) > 0.0)
+                            candidates |= 1ul << (next - base);
+                    }
+                    if (candidates == 0u)
+                        continue;
+                }
+                uint lo = uint(candidates);
+                li = base + (lo != 0u ? uint(findLSB(lo)) : 32u + uint(findLSB(uint(candidates >> 32u))));
+                candidates &= candidates - 1ul;
             }
-            uint lo = uint(candidates);
-            li = base + (lo != 0u ? uint(findLSB(lo)) : 32u + uint(findLSB(uint(candidates >> 32u))));
-            candidates &= candidates - 1ul;
-        }
-        else
-        {
-            li = next++;
-            if (ge_ptLights[li].DirAndType.w == 3.0)
-                continue;
-            lUv = vec2(Rand01(seed), Rand01(seed));
-        }
-        vec3 lDir, lDiff, lSpec;
-        float lDist;
-        float targetPdf = EvaluateLightSample(li, lUv, hs.HitPos, hs.Surf, hs.V, lDir, lDist, lDiff, lSpec);
-        if (targetPdf <= 0.0)
-            continue;
-        if (lDist > 0.004 && TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, lDir, lDist))
-            continue;
-        if (bounce == 0u)
-        {
-            sampleDiff += throughput * lDiff;
-            sampleSpec += throughput * lSpec;
-        }
-        else if (sampleTookPrimarySpec)
-        {
-            sampleSpec += throughput * (lDiff + lSpec);
-        }
-        else
-        {
-            sampleDiff += throughput * (lDiff + lSpec);
+            else
+            {
+                li = next++;
+                if (ge_ptLights[li].DirAndType.w == 3.0)
+                    continue;
+                lUv = vec2(Rand01(seed), Rand01(seed));
+            }
+            PtAccumulateLocal(hs, throughput, bounce, sampleTookPrimarySpec, li, lUv, sampleDiff, sampleSpec);
         }
     }
 
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
-        // Pair opposite halves of the emitter CDF after a sharp reflection or glass exit.
-        // Average the same MIS estimator without shifting later random draws.
-        bool pair = (bounce == 1u || bounce == 2u) && sampleTookPrimarySpec && prevRoughness < 0.06 &&
-                    uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
+        // A half-period shift preserves the distribution of each draw. Average
+        // both estimates without advancing the random stream for later bounces.
+        bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);
+        bool motionPair = (bounce == 1u || bounce == 2u) && sampleTookPrimarySpec && prevRoughness < 0.06 &&
+                          uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
+        bool pair = standalonePair || motionPair;
         float pick = Rand01(seed);
         vec2 uv = vec2(Rand01(seed), Rand01(seed));
         for (uint i = 0u; i < (pair ? 2u : 1u); ++i)
@@ -2064,31 +2223,35 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
             vec2 tUv = i == 0u ? uv : fract(uv + 0.5);
             vec3 eDir, eDiff, eSpec;
             float eDist;
-            if (EvaluateLightSample(kEmissiveLightBit | triIdx, tUv, hs.HitPos, hs.Surf, hs.V, eDir, eDist, eDiff, eSpec) > 0.0)
+            float areaLum, pdfNee;
+            if (PtEmitterSample(triIdx, tUv, hs.HitPos, hs.Surf, hs.V, eDir, eDist, eDiff, eSpec, areaLum, pdfNee) > 0.0)
             {
                 if (eDist <= 0.004 || !TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, eDir, eDist))
                 {
-                    GE_PTEmissiveTri tri = ge_ptEmissiveTris[triIdx];
-                    float triA = max(tri.V0AndArea.w, 1e-6);
-                    float lumE = max(1e-5, Luminance(tri.EmissiveAndCdf.rgb));
-                    float absCosL = max(1e-4, abs(dot(normalize(cross(tri.E1AndPad.xyz, tri.E2AndPad.xyz)), -eDir)));
-                    float distSq = max((eDist + 0.006) * (eDist + 0.006), 1e-4);
-                    float pdfNee = (lumE / uScalarParams.w) * (distSq / absCosL);
-                    vec3 H = normalize(hs.V + eDir);
                     float nDotL = max(1e-4, dot(hs.Surf.N, eDir));
-                    float nDotH = max(0.0, dot(hs.Surf.N, H));
-                    float vDotH = max(1e-4, dot(hs.V, H));
-                    float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
-                    float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
-                    float pdfCoat = DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH);
-                    float pdfDiff = nDotL / kPi;
-                    float pdfBsdf = hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec + hs.DiffProb * pdfDiff;
-                    float wMis = pdfNee / max(1e-6, pdfNee + pdfBsdf);
-                    float scale = (pair ? 0.5 : 1.0) * wMis * (uScalarParams.w / (triA * lumE));
+                    // A cosine-only continuation still evaluates both BRDF lobes.
+                    // Only the sampled direction distribution enters the MIS weight.
+                    float pdfBsdf = hs.DiffProb * (nDotL / kPi);
+                    if (hs.SpecProb > 0.0 || hs.CoatProb > 0.0)
+                    {
+                        vec3 H = normalize(hs.V + eDir);
+                        float nDotH = max(0.0, dot(hs.Surf.N, H));
+                        float vDotH = max(1e-4, dot(hs.V, H));
+                        float pdfSpec = PtBaseReflectionPdf(hs.Surf, H, nDotH, vDotH);
+                        float cnDotH = max(0.0, dot(hs.Surf.CoatN, H));
+                        float pdfCoat = hs.CoatProb > 0.0
+                            ? DistributionGgx(cnDotH, hs.Surf.CoatRough) * cnDotH / max(1e-4, 4.0 * vDotH)
+                            : 0.0;
+                        pdfBsdf += hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec;
+                    }
+                    pdfNee *= standalonePair ? 2.0 : 1.0;
+                    float wMis = PtLightMisWeight(bounce, pdfNee, pdfBsdf);
+                    float scale = (pair ? 0.5 : 1.0) * wMis * (uScalarParams.w / areaLum);
                     if (bounce == 0u)
                     {
                         sampleDiff += throughput * eDiff * scale;
-                        sampleSpec += throughput * eSpec * scale;
+                        if (PtPrimarySpecNee(hs))
+                            sampleSpec += throughput * eSpec * scale;
                     }
                     else if (sampleTookPrimarySpec)
                     {
@@ -2320,7 +2483,27 @@ bool SampleNextBounceCoordWithDiffPdf(
     bool smoothInterface = bounce == 1u && hs.TransWeight > 0.01 && hs.Surf.Roughness < 0.05 && uTraceCfg.y == 1u;
     if (smoothInterface)
         uTrans = fract(PtIgNoise(vec2(bnCoord.y, -bnCoord.x)) + fract(0.41421356 * float(uTraceCfg.z & 4095u)));
-    if (hs.TransWeight > 0.01 && uTrans < hs.TransWeight)
+    // Give smooth transmission more of the standalone sample budget.
+    // For weight t, draw the interface with probability t * (1.5 - t/2).
+    // Dividing by each branch's probability ratio preserves both contributions.
+    bool smoothEntry = bounce == 0u && hs.Surf.Roughness < 0.05 && hs.TransWeight > 0.01 &&
+                       hs.FrontFace && PtRedistributeLightSamples();
+    bool smoothExit = smoothInterface && !hs.FrontFace && PtRedistributeLightSamples();
+    float pTransmission = hs.TransWeight;
+    if (smoothEntry)
+    {
+        float gain = 0.5 * hs.TransWeight;
+        pTransmission = hs.TransWeight * (1.5 - gain);
+        throughput /= uTrans < pTransmission ? 1.5 - gain : 1.0 - gain;
+    }
+    else if (smoothExit)
+    {
+        // An opaque bounce here sends the path back inside the object.
+        float mass = mix(0.25, 1.0, hs.TransWeight);
+        pTransmission = hs.TransWeight / mass;
+        throughput *= uTrans < pTransmission ? mass : 4.0 * mass;
+    }
+    if (hs.TransWeight > 0.01 && uTrans < pTransmission)
     {
         float eta = hs.FrontFace ? (1.0 / hs.Ior) : hs.Ior;
         vec2 microfacet = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u)
@@ -2340,11 +2523,19 @@ bool SampleNextBounceCoordWithDiffPdf(
         float Fr = 0.5 * dot(amplitude, amplitude);
         // The primary blue-noise dimensions share a temporal shift. Reusing the
         // accepted interval gives reflection its full probability TransWeight * Fr.
-        float uFr = (bounce == 0u) ? uTrans / hs.TransWeight : Rand01(seed);
+        float uFr = (bounce == 0u) ? uTrans / pTransmission : Rand01(seed);
         // At the smooth second hit, reserve the upper Fresnel fraction for
         // reflection. This groups reflection and opaque paths in one tail.
         if (smoothInterface)
-            uFr = 1.0 - uTrans / hs.TransWeight;
+            uFr = 1.0 - uTrans / pTransmission;
+        // Internal reflection spends another bounce inside the medium.
+        // Favor refraction when possible. Total internal reflection stays exact.
+        if (smoothExit && cosT > 0.0)
+        {
+            float gain = 0.5 * Fr;
+            Fr *= 0.5 + gain;
+            throughput /= uFr < Fr ? 0.5 + gain : 1.0 + gain;
+        }
         if (cosT == 0.0 || uFr < Fr)
         {
             rd = normalize(reflect(-hs.V, H));
@@ -2369,6 +2560,10 @@ bool SampleNextBounceCoordWithDiffPdf(
     float cnDotV = max(1e-4, dot(hs.Surf.CoatN, hs.V));
     float uChoice = (bounce == 0u) ? PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 2u) : Rand01(seed);
     vec2 bnDir = (bounce == 0u) ? PtBlueNoise2D(bnCoord, uTraceCfg.z, dimension + 3u) : vec2(Rand01(seed), Rand01(seed));
+    // Remap the rejected interval for the opaque lobe instead of using
+    // another dimension with the same temporal shift as the entry draw.
+    if (smoothEntry)
+        uChoice = (uTrans - pTransmission) / max(1.0 - pTransmission, 1e-7);
     float u1 = bnDir.x;
     float u2 = bnDir.y;
 
@@ -2497,7 +2692,15 @@ bool SampleNextBounceCoordWithDiffPdf(
     prevLobeRoughness = 1.0;
     if (bounce == 0u)
         sampleTookPrimarySpec = (hs.TransWeight > 0.05);
-    throughput *= coatAtten * kD * hs.Surf.Albedo * aoBounce * (nDotL / kPi) / max(1e-4, hs.DiffProb * pdfDiff);
+    if (bounce == 0u && hs.SpecProb == 0.0)
+    {
+        // The cosine factor cancels the cosine PDF. Only diffuse receives AO.
+        vec3 diffuse, specular;
+        EvaluateBrdfSplit(hs.Surf, hs.V, nextDir, diffuse, specular, nDotH, vDotH);
+        throughput *= (diffuse * aoBounce + specular) * kPi;
+    }
+    else
+        throughput *= coatAtten * kD * hs.Surf.Albedo * aoBounce * (nDotL / kPi) / max(1e-4, hs.DiffProb * pdfDiff);
     rd = nextDir;
     ro = hs.HitPos + hs.GeomN * 0.003;
     nextQueueKind = 0u;
@@ -2617,7 +2820,7 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
     float terrT = bestT;
     vec3 terrN = vec3(0.0, 1.0, 0.0);
     vec3 terrAlb = vec3(0.2);
-    if (PtIntersectTerrainHeightfield(ro, rd, tMin, bestT, terrT, terrN, terrAlb))
+    if (kPtMeshOnly == 0u && PtIntersectTerrainHeightfield(ro, rd, tMin, bestT, terrT, terrN, terrAlb))
     {
         bestT = terrT;
         hitKind = 2;
@@ -2625,7 +2828,7 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
 
     float waterT = bestT;
     vec3 waterN = vec3(0.0, 1.0, 0.0);
-    if (PtIntersectOceanWater(ro, rd, tMin, bestT, waterT, waterN))
+    if (kPtMeshOnly == 0u && PtIntersectOceanWater(ro, rd, tMin, bestT, waterT, waterN))
     {
         bestT = waterT;
         hitKind = 3;
