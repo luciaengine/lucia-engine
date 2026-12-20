@@ -473,10 +473,6 @@
     flex-grow: 0;
 }
 
-.lucai-video-picture {
-    background-size: 100% auto;
-}
-
 .lucai-node-take-row {
     flex-direction: row;
     flex-grow: 42;
@@ -759,4 +755,8 @@
     min-height: 0;
     margin: 4px 4px 0;
     gap: 6px;
+}
+
+.lucai-video-picture {
+    background-size: 100% auto;
 }
