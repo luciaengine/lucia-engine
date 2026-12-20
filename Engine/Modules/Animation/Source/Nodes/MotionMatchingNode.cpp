@@ -418,6 +418,7 @@ struct MotionMatchingNode::State
     float Time = 0;
     float UntilSearch = 0;
     bool JumpHeld = false;
+    AnimationPose Displayed;
     AnimationPose Last;
     AnimationPose Previous;
     AnimationPose Next;
@@ -425,6 +426,8 @@ struct MotionMatchingNode::State
     std::vector<Vector3> Velocity;
     float LastStep = 0;
     float Age = 0;
+    float SupportHeight = 0;
+    uint32 SupportParent = kMissing;
     struct Contact
     {
         Mathematics::WorldPosition Anchor{};
@@ -486,12 +489,14 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
     if (Active->Jump || parents.size() != pose.BoneCount)
     {
         Feet = {};
+        SupportHeight = 0;
+        SupportParent = kMissing;
         return;
     }
     const Quaternion rotation = environment ? environment->Rotation : Quaternion::Identity();
     const auto position = environment ? environment->Position : Mathematics::WorldPosition{};
     const bool extracted = environment && environment->ExtractRoot;
-    const Vector3 root = extracted ? (Last.BoneCount ? pose.Positions[0] - Last.Positions[0] : Vector3{})
+    const Vector3 root = extracted ? (Previous.BoneCount ? pose.Positions[0] - Previous.Positions[0] : Vector3{})
                                    : pose.Positions[0];
     const Quaternion facing = extracted ? Quaternion::Identity() : pose.Rotations[0];
     struct Placement
@@ -535,6 +540,10 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
             contact = {world, true};
 
         Vector3 delta = contact.Planted ? contact.Anchor - world : Vector3{};
+        // Fade out a strained lock before the reach limit releases it.
+        const float reach = delta.Length() / kMaxReach;
+        const float release = Math::Clamp01((reach - .5f) * 2);
+        delta = delta * (1 - release * release * (3 - 2 * release));
         placement.Weight = contact.Planted ? Math::Clamp01((kReleaseHeight - lift) / (kReleaseHeight - kPlantHeight)) : 0;
 
         // Sample below the locked point, keeping the authored ankle-to-sole
@@ -605,6 +614,22 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         }
     }
 
+    // A ground probe changes discontinuously at a step edge. Ease the
+    // shared pelvis offset in either direction, including back to level
+    // ground where neither probe requests an offset.
+    if (pelvis == kMissing)
+        pelvis = SupportParent;
+    if (Previous.BoneCount && pelvis != kMissing)
+    {
+        const float dt = std::max(0.f, ctx.DeltaTime);
+        const float maxStep = 1.5f * dt;
+        const float change = (elevation - SupportHeight) * (1 - std::exp(-20.f * dt));
+        elevation = SupportHeight + std::clamp(change, -maxStep, maxStep);
+        if (std::abs(elevation) < .00001f)
+            elevation = 0;
+    }
+    SupportHeight = elevation;
+    SupportParent = elevation != 0 ? pelvis : kMissing;
     const Vector3 shift = body.Conjugated().Rotate(Vector3(0, elevation, 0));
     if (pelvis != kMissing)
         pose.Positions[pelvis] = pose.Positions[pelvis] + shift;
@@ -872,9 +897,12 @@ void MotionMatchingNode::State::Advance(const EvaluationContext& ctx, float dt, 
         }
     }
     AvoidCrowd(ctx.Environment, pose, dt);
-    LockFeet(ctx, pose);
+    // Transition offsets and velocities must come from the animation.
+    // Feeding terrain IK back into Seek applies the height a second time.
     std::swap(Previous, Last);
     Last.CopyFrom(pose);
+    LockFeet(ctx, pose);
+    Displayed.CopyFrom(pose);
     LastStep = dt;
 }
 
@@ -905,6 +933,8 @@ void MotionMatchingNode::Evaluate(EvaluationContext& ctx, AnimationPose& outPose
         }))
     {
         state.Active = nullptr;
+        state.SupportHeight = 0;
+        state.SupportParent = kMissing;
         state.Last.Resize(0);
         state.Previous.Resize(0);
         state.JumpHeld = false;
@@ -920,12 +950,12 @@ void MotionMatchingNode::Evaluate(EvaluationContext& ctx, AnimationPose& outPose
     {
         state.Travel = {};
         state.UntilSearch -= dt;
-        outPose.CopyFrom(state.Last.BoneCount ? state.Last : state.Index->Rest);
+        outPose.CopyFrom(state.Last.BoneCount ? state.Displayed : state.Index->Rest);
     }
     else if (!state.Active)
         outPose.CopyFrom(state.Index->Rest);
     else if (dt == 0 && state.Last.BoneCount)
-        outPose.CopyFrom(state.Last);
+        outPose.CopyFrom(state.Displayed);
     else
         state.Advance(ctx, dt, outPose);
 }

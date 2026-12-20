@@ -4378,3 +4378,48 @@ TEST_F(MotionMatchingTests, SideStepDoesNotPullThePlantedFootThroughTheSwingLeg)
     ASSERT_GT(world.Positions[6].y,world.Positions[3].y+.065f);
     EXPECT_GE(world.Positions[6].x-world.Positions[3].x,.139f);
 }
+
+TEST_F(MotionMatchingTests, SharedStepHeightCannotPopThePelvisOrAccumulateAcrossTransitions)
+{
+    struct Curb final : Animation::MotionEnvironment
+    {
+        float Height = 0;
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            height = Height;
+            normal = Mathematics::Vector3(0, 1, 0);
+            return true;
+        }
+    } curb;
+    Context.Environment = &curb;
+    Context.DeltaTime = 1.f / 60;
+    Skeleton.BoneCount = 8;
+    Skeleton.Parent = {-1, 0, 1, 2, 3, 1, 5, 6};
+    Skeleton.BoneNames = {"root", "pelvis", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+                          "RightUpperLeg", "RightLowerLeg", "RightFoot"};
+    Skeleton.RestTranslation = {0,0,0, 0,1,0, -.1f,0,0, 0,-.45f,.04f, 0,-.45f,-.04f,
+                                .1f,0,0, 0,-.45f,.04f, 0,-.45f,-.04f};
+    Skeleton.BuildBoneNameLookup();
+    for (float speed : {0.f, 2.f})
+    {
+        auto clip = LocomotionClip(speed, 0, 0);
+        clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+        Matching->AddClip(clip);
+    }
+    Tick(0, 3);
+    float previous = Pose.Positions[1].y;
+    for (float height : {.15f, 0.f})
+    {
+        curb.Height = height;
+        for (int step = 0; step < 48; ++step)
+        {
+            Tick(step >= 28 ? 2 : 0, 1);
+            const float current = Pose.Positions[1].y;
+            EXPECT_LE(std::abs(current - previous), .0251f);
+            EXPECT_LE(current, 1.151f);
+            EXPECT_FLOAT_EQ(Pose.Positions[0].y, 0);
+            previous = current;
+        }
+        EXPECT_NEAR(previous, 1 + height, .001f);
+    }
+}
