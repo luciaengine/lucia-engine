@@ -705,6 +705,8 @@ void SceneViewPanel::RefreshElementPointers()
     if (m_Toolbar)
     {
         m_Toolbar->SetSceneController(m_Controller);
+        // Register tool buttons before the toolbar restores their saved order.
+        PopulateRegisteredToolStripEntries();
         if (m_OnToolbarReady)
             m_OnToolbarReady(m_Toolbar);
     }

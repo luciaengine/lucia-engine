@@ -230,7 +230,7 @@ def convert(source, dest, url, commit, mode):
     elif geology:
         feature = "Granite Boulder"
         entry = "boulder.mjs"
-        mapping = "Lucia mesh from a baked GeoloJS granite boulder"
+        mapping = "Lucia mesh with baked GeoloJS granite color, normal and roughness"
         model = "Models/GeoloJS/Boulder.glb"
         model_guid = "5723f483-8ede-468c-a295-bb217e01d620"
         native = f'MeshRenderer.meshAsset = [path="{model}" guid="{model_guid}"]\n'
