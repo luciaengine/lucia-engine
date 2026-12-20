@@ -29,13 +29,21 @@ public:
     void Pause();
     void ShareGeneratedTake(const std::filesystem::path& path);
     void ShareReference(const std::filesystem::path& path);
+    struct ReferenceVersion
+    {
+        std::string Id;
+        std::string Author;
+        std::string SavedAt;
+        bool operator==(const ReferenceVersion&) const = default;
+    };
     struct ReferenceVersions
     {
         std::string Current;
-        std::vector<std::string> Versions;
+        std::vector<ReferenceVersion> Versions;
         bool operator==(const ReferenceVersions&) const = default;
     };
     const ReferenceVersions* GetReferenceVersions(const std::filesystem::path& path) const;
+    void InspectReference(std::filesystem::path path, std::vector<std::string> prioritized);
     std::string_view Status() const { return m_Status; }
 
     enum class OriginalAction { None, Share, Download };
@@ -107,6 +115,8 @@ private:
     FlatSet<std::filesystem::path> m_LocalReferences;
     FlatMap<std::filesystem::path, ReferenceState> m_References;
     std::filesystem::path m_ReferenceTransfer;
+    std::filesystem::path m_InspectedReference;
+    std::vector<std::string> m_PrioritizedReferenceVersions;
     uint64_t m_Revision = 0;
     Clock::time_point m_NextBoard{};
     Clock::time_point m_NextMedia{};

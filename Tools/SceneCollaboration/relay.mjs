@@ -168,6 +168,20 @@ function openBoardMedia(room, directory, roomName, create = false) {
   return room.media;
 }
 
+function referenceDetails(file) {
+  const metadata = file + '.metadata';
+  const size = fileSize(metadata);
+  if (size > 0 && size <= 4096) {
+    try {
+      const details = JSON.parse(readFileSync(metadata, 'utf8'));
+      if (typeof details?.author === 'string' && typeof details.savedAt === 'string') return details;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+  }
+  return { author: '', savedAt: statSync(file).mtime.toISOString() };
+}
+
 function openReferenceHistory(media, file) {
   if (media.references.has(file)) return media.references.get(file);
   const files = new Map();
@@ -175,14 +189,17 @@ function openReferenceHistory(media, file) {
   let current = '';
   if (legacySize > 0 && legacySize <= referenceLimit) {
     current = createHash('sha256').update(readFileSync(file)).digest('hex');
-    files.set(current, file);
+    files.set(current, { file, details: referenceDetails(file) });
   }
   const prefix = file.slice(media.folder.length + 1) + '.';
   const archived = readdirSync(media.folder).filter(name =>
     name.startsWith(prefix) && referenceVersionPattern.test(name.slice(prefix.length)));
   archived.sort((left, right) => statSync(resolve(media.folder, left)).mtimeMs -
     statSync(resolve(media.folder, right)).mtimeMs || left.localeCompare(right));
-  for (const name of archived) files.set(name.slice(prefix.length), resolve(media.folder, name));
+  for (const name of archived) {
+    const archivedFile = resolve(media.folder, name);
+    files.set(name.slice(prefix.length), { file: archivedFile, details: referenceDetails(archivedFile) });
+  }
   const pointer = file + '.current';
   if (fileSize(pointer) === 64) {
     const saved = readFileSync(pointer, 'ascii');
@@ -223,14 +240,15 @@ function appendBoardAsset(media, data, partial, limit, video = false) {
   return received + bytes.length;
 }
 
-function exchangeReference(media, data, file, upload) {
+function exchangeReference(media, data, file, upload, author, now) {
   const history = openReferenceHistory(media, file);
   if (data.probe === true && !upload) {
-    return { version: history.current, versions: [...history.files.keys()] };
+    return { version: history.current, versions: [...history.files.keys()],
+      metadata: Object.fromEntries([...history.files].map(([version, entry]) => [version, entry.details])) };
   }
   requireValid(typeof data.version === 'string' && referenceVersionPattern.test(data.version),
     'Invalid reference version');
-  let saved = history.files.get(data.version);
+  let saved = history.files.get(data.version)?.file;
   if (!upload) return readBoardAsset(saved, saved ? fileSize(saved) : 0, data.offset, referenceLimit);
   requireValid(data.expected === '' ||
     (typeof data.expected === 'string' && referenceVersionPattern.test(data.expected)), 'Invalid reference base version');
@@ -247,8 +265,15 @@ function exchangeReference(media, data, file, upload) {
       media.bytes -= total;
       throw new RequestError(400, 'Reference data does not match its version');
     }
+    const details = { author, savedAt: new Date(now).toISOString() };
+    const metadata = saved + '.metadata';
+    const text = JSON.stringify(details);
+    const previousSize = fileSize(metadata);
+    writeFileSync(metadata + '.tmp', text, { mode: 0o600, flush: true });
+    renameSync(metadata + '.tmp', metadata);
+    media.bytes += Buffer.byteLength(text) - previousSize;
     renameSync(partial, saved);
-    history.files.set(data.version, saved);
+    history.files.set(data.version, { file: saved, details });
   }
   // An edit based on an older image remains available as an alternative.
   if (history.current === data.expected && history.current !== data.version) {
@@ -259,7 +284,7 @@ function exchangeReference(media, data, file, upload) {
   return { received: total };
 }
 
-function exchangeBoardAsset(room, data, directory, roomName) {
+function exchangeBoardAsset(room, data, directory, roomName, author, now) {
   requireValid(typeof data.name === 'string' && mediaNamePattern.test(data.name) &&
     Number.isSafeInteger(data.offset) && data.offset >= 0, 'Invalid AI Board asset name or offset');
   const video = data.name.endsWith('.mp4');
@@ -274,10 +299,10 @@ function exchangeBoardAsset(room, data, directory, roomName) {
       typeof data.bytes === 'string' && data.bytes.length <= 4 * Math.ceil(mediaChunk / 3), 'Invalid take size');
   }
   const media = openBoardMedia(room, directory, roomName, upload);
-  if (!media && reference && data.probe === true && !upload) return { version: '', versions: [] };
+  if (!media && reference && data.probe === true && !upload) return { version: '', versions: [], metadata: {} };
   if (!media) throw new RequestError(404, 'Take media is not available');
   const file = resolve(media.folder, original ? originalPrefix + data.name : data.name);
-  if (reference) return exchangeReference(media, data, file, upload);
+  if (reference) return exchangeReference(media, data, file, upload, author, now);
 
   const completed = fileSize(file);
   if (!upload) return readBoardAsset(file, completed, data.offset, limit);
@@ -377,7 +402,7 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
         const media = openBoardMedia(room, directory, roomName);
         return send(status, { ...board, originals: media ? [...media.originals] : [] });
       }
-      if (operation === 'boardAsset') return send(200, exchangeBoardAsset(room, data, directory, roomName));
+      if (operation === 'boardAsset') return send(200, exchangeBoardAsset(room, data, directory, roomName, peer.name, now));
       if (operation === 'leave') {
         room.peers.delete(data.session);
         return send(200, {});

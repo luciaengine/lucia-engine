@@ -73,16 +73,24 @@
       </UIElement>
       <UIElement class="lucai-compare-panes">
         <UIElement class="lucai-compare-pane">
-          <Label class="inspector-section-subheader" text="Left take" />
+          <Label id="LucAiTakeLeftLabel" class="inspector-section-subheader" text="Left take" />
           <Dropdown id="LucAiTakeLeft" />
+          <Label id="LucAiLeftReferenceDetails" class="inspector-field-label hidden" />
           <UIElement id="LucAiTakeLeftImage" class="lucai-compare-image" />
           <Label id="LucAiTakeLeftMissing" class="inspector-field-label hidden" text="Image unavailable" />
+          <Button id="LucAiUseLeftReference" class="secondary lucai-inspector-action hidden" text="Use this version">
+            <UIElement class="button-glyph lucai-icon lucai-icon-image" />
+          </Button>
         </UIElement>
         <UIElement class="lucai-compare-pane">
-          <Label class="inspector-section-subheader" text="Right take" />
+          <Label id="LucAiTakeRightLabel" class="inspector-section-subheader" text="Right take" />
           <Dropdown id="LucAiTakeRight" />
+          <Label id="LucAiRightReferenceDetails" class="inspector-field-label hidden" />
           <UIElement id="LucAiTakeRightImage" class="lucai-compare-image" />
           <Label id="LucAiTakeRightMissing" class="inspector-field-label hidden" text="Image unavailable" />
+          <Button id="LucAiUseRightReference" class="secondary lucai-inspector-action hidden" text="Use this version">
+            <UIElement class="button-glyph lucai-icon lucai-icon-image" />
+          </Button>
         </UIElement>
       </UIElement>
     </UIElement>
@@ -111,6 +119,14 @@
           <Button id="LucAiCompareTakes" class="secondary lucai-inspector-action hidden" text="Compare takes">
             <UIElement class="button-glyph lucai-icon lucai-icon-compare" />
           </Button>
+          <UIElement id="LucAiReferenceVersionGroup" class="lucai-detail-group hidden">
+            <Label class="inspector-field-label" text="Reference version" />
+            <Dropdown id="LucAiReferenceVersion" tooltip="Choose the image used by this board for this reference" />
+            <Button id="LucAiCompareReferences" class="secondary lucai-inspector-action hidden" text="Compare versions">
+              <UIElement class="button-glyph lucai-icon lucai-icon-compare" />
+            </Button>
+            <UIElement id="LucAiReferenceGallery" class="lucai-detail-group" />
+          </UIElement>
           <UIElement id="LucAiTaskSettings" class="lucai-detail-group">
             <UIElement id="LucAiNameGroup" class="lucai-detail-group hidden">
               <Label class="inspector-field-label" text="Task name" />
@@ -128,10 +144,6 @@
                 <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
               </Button>
               <Label id="LucAiReferenceName" class="inspector-field-label" />
-              <UIElement id="LucAiReferenceVersionGroup" class="lucai-detail-group hidden">
-                <Label class="inspector-field-label" text="Reference version" />
-                <Dropdown id="LucAiReferenceVersion" tooltip="Choose the image used by this board for this reference" />
-              </UIElement>
             </UIElement>
             <UIElement id="LucAiGenerationGroup" class="lucai-detail-group hidden">
               <Label class="inspector-field-label" text="Aspect ratio" />

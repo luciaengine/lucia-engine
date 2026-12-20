@@ -216,7 +216,7 @@ test('reference images use the chunked room transfer independently of video orig
 
     assert.equal((await asset(peer)).code, 404);
     assert.equal((await asset(author, { expected: '', size: bytes.length, bytes: bytes.subarray(0, 6).toString('base64') })).code, 200);
-    assert.deepEqual((await asset(peer, { probe: true })).body, { version: '', versions: [] });
+    assert.deepEqual((await asset(peer, { probe: true })).body, { version: '', versions: [], metadata: {} });
     assert.equal((await asset(author, {
       expected: '', offset: 6, size: bytes.length, bytes: bytes.subarray(6).toString('base64'),
     })).code, 200);
@@ -235,34 +235,45 @@ test('reference history keeps completed and competing versions after a relay res
   const digest = bytes => createHash('sha256').update(bytes).digest('hex');
   const previous = digest(first);
   const updated = digest(second);
+  let now = Date.parse('2026-12-19T13:00:00Z');
   const asset = (send, session, fields = {}) => send('scene/boardAsset', { session, name, offset: 0, ...fields });
   try {
-    await useRelay({ directory }, async send => {
+    await useRelay({ directory, clock: () => now }, async send => {
       const owner = (await send('scene/join', { name: 'Author' })).body.session;
       const peer = (await send('scene/join', { name: 'Peer' })).body.session;
       const write = (version, offset, part, expected) =>
         asset(send, owner, { version, expected, offset, size: second.length, bytes: part.toString('base64') });
-      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: '', versions: [] });
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: '', versions: [], metadata: {} });
       assert.equal((await write(previous, 0, first, '')).body.received, first.length);
       assert.equal((await write(updated, 0, second.subarray(0, 5), previous)).body.received, 5);
-      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: previous, versions: [previous] });
+      const initial = (await asset(send, peer, { probe: true })).body;
+      assert.deepEqual(initial, { version: previous, versions: [previous], metadata: {
+        [previous]: { author: 'Author', savedAt: '2026-12-19T13:00:00.000Z' },
+      } });
       assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
       assert.equal((await write(updated, 5, second.subarray(5), previous)).body.received, second.length);
       assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
       assert.equal((await asset(send, peer, { version: updated })).body.bytes, second.toString('base64'));
       const alternative = Buffer.from('offline edit');
       const alternateVersion = digest(alternative);
-      const competing = await asset(send, peer, { version: alternateVersion, expected: previous,
+      now += 1000;
+      const rejoined = (await send('scene/join', { name: 'Peer' })).body.session;
+      const competing = await asset(send, rejoined, { version: alternateVersion, expected: previous,
         size: alternative.length, bytes: alternative.toString('base64') });
       assert.equal(competing.body.received, alternative.length);
       assert.equal((await asset(send, owner, { version: alternateVersion })).body.bytes, alternative.toString('base64'));
-      assert.deepEqual((await asset(send, peer, { probe: true })).body,
-        { version: updated, versions: [previous, updated, alternateVersion] });
+      const history = (await asset(send, rejoined, { probe: true })).body;
+      assert.equal(history.version, updated);
+      assert.deepEqual(history.versions, [previous, updated, alternateVersion]);
+      assert.deepEqual(history.metadata[alternateVersion], { author: 'Peer', savedAt: '2026-12-19T13:00:01.000Z' });
     });
     await useRelay({ directory }, async send => {
       const peer = (await send('scene/join', { name: 'Peer' })).body.session;
       const history = (await asset(send, peer, { probe: true })).body;
       assert.equal(history.version, updated);
+      assert.deepEqual(history.metadata[digest(Buffer.from('offline edit'))], {
+        author: 'Peer', savedAt: '2026-12-19T13:00:01.000Z',
+      });
       assert.deepEqual(new Set(history.versions), new Set([previous, updated, digest(Buffer.from('offline edit'))]));
       assert.equal((await asset(send, peer, { version: digest(Buffer.from('offline edit')) })).body.bytes,
         Buffer.from('offline edit').toString('base64'));

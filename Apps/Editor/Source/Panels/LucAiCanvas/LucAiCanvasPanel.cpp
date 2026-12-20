@@ -179,6 +179,19 @@ void ReplacePreview(UIElement& host, const std::filesystem::path& file)
     show(*target, file, 512);
 }
 
+std::string ReferenceDate(std::string_view timestamp, bool compact = false)
+{
+    if (timestamp.size() < 16 || timestamp[10] != 'T')
+        return "Save time unavailable";
+    const auto date = compact ? timestamp.substr(5, 5) : timestamp.substr(0, 10);
+    return std::string(date) + " " + std::string(timestamp.substr(11, 5)) + " UTC";
+}
+
+std::string ReferenceAuthor(const CanvasBoardCollaboration::ReferenceVersion& version)
+{
+    return version.Author.empty() ? "Unknown author" : version.Author;
+}
+
 std::filesystem::path ExistingImage(const std::filesystem::path& root, const std::filesystem::path& relative)
 {
     const auto file = ResolveCanvasReference(root, relative);
@@ -349,6 +362,15 @@ void LucAiCanvasPanel::UpdateCollaboration()
     {
         if (!m_Collaboration)
             m_Collaboration = std::make_unique<CanvasBoardCollaboration>(EngineCore::GetInstance().GetJobSystem());
+        const auto* selected = SelectedNode();
+        if (selected && selected->TypeId == kReference)
+        {
+            m_Collaboration->InspectReference(PathFromUtf8(Parameter(*selected, kFile)), m_Comparing ?
+                std::vector{ComparedItem(true), ComparedItem(false)} : std::vector<std::string>{});
+        }
+        else
+            m_Collaboration->InspectReference({}, {});
+
         const auto* manager = GetOwnerManager();
         const bool stable = !m_Cancel && !m_TextEdit && !m_MoveEdit && !m_TextResize &&
                             (!manager || !manager->IsMouseCaptured());
@@ -359,11 +381,6 @@ void LucAiCanvasPanel::UpdateCollaboration()
                 m_ListDirty = m_ResultsDirty = m_SelectionDirty = true;
                 if (auto* canvas = m_Canvas.Get())
                     canvas->RebuildNodeWidgets();
-                if (m_Comparing)
-                {
-                    RefreshTakePreview(true);
-                    RefreshTakePreview(false);
-                }
             });
     }
     else if (m_Collaboration)
@@ -556,6 +573,9 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiRun"_sid, [this] { StartRun(false); });
     bind("LucAiRerun"_sid, [this] { StartRun(true); });
     bind("LucAiCompareTakes"_sid, [this] { OpenComparison(); });
+    bind("LucAiCompareReferences"_sid, [this] { OpenComparison(); });
+    bind("LucAiUseLeftReference"_sid, [this] { ChooseComparedReference(true); });
+    bind("LucAiUseRightReference"_sid, [this] { ChooseComparedReference(false); });
     bind("LucAiCloseCompare"_sid, [this] { SelectView(m_ListExpanded); });
     bind("LucAiStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
@@ -1154,58 +1174,144 @@ void LucAiCanvasPanel::ApplyView()
     RefreshList();
 }
 
-void LucAiCanvasPanel::OpenComparison()
+std::vector<std::string> LucAiCanvasPanel::ComparisonItems(const Graph::Node& node) const
+{
+    if (node.TypeId != kReference)
+        return OutputTakes(node);
+    std::vector<std::string> items;
+    if (const auto* history = m_Collaboration ?
+        m_Collaboration->GetReferenceVersions(PathFromUtf8(Parameter(node, kFile))) : nullptr)
+    {
+        for (const auto& version : history->Versions)
+            items.push_back(version.Id);
+    }
+    return items;
+}
+
+void LucAiCanvasPanel::OpenComparison(const std::string& reference)
 {
     const auto* node = SelectedNode();
-    const auto takes = node ? OutputTakes(*node) : std::vector<std::string>{};
-    if (takes.size() < 2)
+    const auto items = node ? ComparisonItems(*node) : std::vector<std::string>{};
+    if (items.size() < 2)
         return;
     m_Comparing = true;
     m_CompareNodeId.clear();
     ApplyView();
-    RefreshComparison(*node, takes);
+    RefreshComparison(*node, items, reference);
 }
 
-void LucAiCanvasPanel::RefreshComparison(const Graph::Node& node, const std::vector<std::string>& takes)
+std::string LucAiCanvasPanel::ComparedItem(bool left)
 {
-    SetLabel(FindById<Label>("LucAiCompareTitle"_sid).Get(), "Compare takes · " + NodeName(node));
-    if (m_CompareNodeId == node.Id && m_CompareTakes == takes)
+    const auto* field = FindById<Dropdown>(left ? "LucAiTakeLeft"_sid : "LucAiTakeRight"_sid).Get();
+    const int selected = field ? field->GetSelectedIndex() : -1;
+    return selected >= 0 && static_cast<size_t>(selected) < m_CompareTakes.size() ?
+        m_CompareTakes[static_cast<size_t>(selected)] : std::string{};
+}
+
+void LucAiCanvasPanel::RefreshComparison(const Graph::Node& node, const std::vector<std::string>& items,
+                                          const std::string& reference)
+{
+    const bool isReference = node.TypeId == kReference;
+    SetLabel(FindById<Label>("LucAiCompareTitle"_sid).Get(),
+             std::string(isReference ? "Compare reference versions" : "Compare takes") + " · " + NodeName(node));
+    const bool sameNode = m_CompareNodeId == node.Id;
+    if (sameNode && m_CompareTakes == items)
         return;
 
+    const auto oldLeft = sameNode ? ComparedItem(true) : std::string{};
+    const auto oldRight = sameNode ? ComparedItem(false) : std::string{};
     m_CompareNodeId = node.Id;
-    m_CompareTakes = takes;
+    m_CompareTakes = items;
     std::vector<std::string> labels;
-    for (size_t index = 0; index < takes.size(); ++index)
+    for (size_t index = 0; index < items.size(); ++index)
     {
-        std::string label = "Take " + std::to_string(index + 1);
-        if (index + 1 == takes.size())
+        auto label = std::string(isReference ? "Version " : "Take ") + std::to_string(index + 1);
+        if (!isReference && index + 1 == items.size())
             label += " (Latest)";
         labels.push_back(std::move(label));
     }
+    const auto history = isReference && m_Collaboration ?
+        m_Collaboration->GetReferenceVersions(PathFromUtf8(Parameter(node, kFile))) : nullptr;
+    auto active = Parameter(node, kReferenceVersion);
+    if (history && active.empty())
+        active = history->Current;
+
     const auto latest = static_cast<int>(labels.size()) - 1;
-    if (auto* left = FindById<Dropdown>("LucAiTakeLeft"_sid).Get())
-        left->SetOptionsFromLabels(labels, latest - 1);
-    if (auto* right = FindById<Dropdown>("LucAiTakeRight"_sid).Get())
-        right->SetOptionsFromLabels(labels, latest);
+    const auto indexOf = [&items](const std::string& item, int fallback) {
+        const auto match = std::ranges::find(items, item);
+        return match == items.end() ? fallback : static_cast<int>(match - items.begin());
+    };
+    int left = indexOf(oldLeft, isReference ? indexOf(active, latest - 1) : latest - 1);
+    int right = indexOf(oldRight, indexOf(reference, latest));
+    if (left == right && (oldLeft.empty() || oldRight.empty()))
+    {
+        if (!reference.empty())
+            left = right == latest ? latest - 1 : latest;
+        else
+            right = left == latest ? latest - 1 : latest;
+    }
+    if (auto* field = FindById<Dropdown>("LucAiTakeLeft"_sid).Get())
+        field->SetOptionsFromLabels(labels, left);
+    if (auto* field = FindById<Dropdown>("LucAiTakeRight"_sid).Get())
+        field->SetOptionsFromLabels(labels, right);
     RefreshTakePreview(true);
     RefreshTakePreview(false);
 }
 
 void LucAiCanvasPanel::RefreshTakePreview(bool left)
 {
-    auto* field = FindById<Dropdown>(left ? "LucAiTakeLeft"_sid : "LucAiTakeRight"_sid).Get();
     auto* preview = FindById(left ? "LucAiTakeLeftImage"_sid : "LucAiTakeRightImage"_sid);
-    if (!field || !preview)
+    const auto* node = SelectedNode();
+    if (!preview || !node)
         return;
-    const int selected = field->GetSelectedIndex();
-    if (selected < 0 || static_cast<size_t>(selected) >= m_CompareTakes.size())
+    const auto item = ComparedItem(left);
+    if (item.empty())
         return;
-    auto file = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(m_CompareTakes[static_cast<size_t>(selected)]));
+
+    const bool reference = node->TypeId == kReference;
+    const auto source = PathFromUtf8(Parameter(*node, kFile));
+    auto file = ResolveCanvasOutput(m_ProjectRoot, reference ? SharedReferenceVersionPath(source, item) : PathFromUtf8(item));
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error))
         file.clear();
     ReplacePreview(*preview, file);
-    Show(FindById(left ? "LucAiTakeLeftMissing"_sid : "LucAiTakeRightMissing"_sid), file.empty());
+
+    const auto* history = reference && m_Collaboration ? m_Collaboration->GetReferenceVersions(source) : nullptr;
+    auto* missing = FindById<Label>(left ? "LucAiTakeLeftMissing"_sid : "LucAiTakeRightMissing"_sid).Get();
+    const bool loading = history && std::ranges::find(history->Versions, item,
+        &CanvasBoardCollaboration::ReferenceVersion::Id) != history->Versions.end();
+    SetLabel(missing, loading ? "Loading reference image…" : "Image unavailable");
+    Show(missing, file.empty());
+    SetLabel(FindById<Label>(left ? "LucAiTakeLeftLabel"_sid : "LucAiTakeRightLabel"_sid).Get(),
+             reference ? (left ? "Left version" : "Right version") : (left ? "Left take" : "Right take"));
+
+    auto* details = FindById<Label>(left ? "LucAiLeftReferenceDetails"_sid : "LucAiRightReferenceDetails"_sid).Get();
+    Show(details, reference);
+    if (history)
+    {
+        const auto version = std::ranges::find(history->Versions, item, &CanvasBoardCollaboration::ReferenceVersion::Id);
+        if (version != history->Versions.end())
+            SetLabel(details, ReferenceAuthor(*version) + " · " + ReferenceDate(version->SavedAt));
+    }
+    auto* use = FindById<Button>(left ? "LucAiUseLeftReference"_sid : "LucAiUseRightReference"_sid).Get();
+    if (use)
+    {
+        const bool pinned = reference && Parameter(*node, kReferenceVersion) == item;
+        Show(use, reference);
+        use->SetText(pinned ? "In use" : "Use this version");
+        use->SetEnabled(reference && !pinned && !file.empty() && !m_Cancel);
+    }
+}
+
+void LucAiCanvasPanel::ChooseComparedReference(bool left)
+{
+    const auto* node = SelectedNode();
+    if (!m_Comparing || !node || node->TypeId != kReference || node->Id != m_CompareNodeId || m_Cancel)
+        return;
+    const auto item = ComparedItem(left);
+    const auto path = SharedReferenceVersionPath(PathFromUtf8(Parameter(*node, kFile)), item);
+    if (!ExistingImage(m_ProjectRoot, path).empty())
+        SetParameter(kReferenceVersion, item);
 }
 
 void LucAiCanvasPanel::RefreshList()
@@ -1437,6 +1543,75 @@ Graph::Node* LucAiCanvasPanel::SelectedNode()
     return m_Canvas.Get() ? m_Graph.FindNode(m_Canvas.Get()->GetSelectedNodeId()) : nullptr;
 }
 
+void LucAiCanvasPanel::RefreshReferenceVersions(const Graph::Node* node)
+{
+    const auto selectedVersion = node ? Parameter(*node, kReferenceVersion) : std::string{};
+    const auto source = node ? PathFromUtf8(Parameter(*node, kFile)) : std::filesystem::path{};
+    const auto* versions = node && m_Collaboration ? m_Collaboration->GetReferenceVersions(source) : nullptr;
+    const bool multiple = versions && versions->Versions.size() > 1;
+    Show(FindById("LucAiReferenceVersionGroup"_sid),
+         !selectedVersion.empty() || (versions && !versions->Versions.empty()));
+    Show(FindById("LucAiCompareReferences"_sid), multiple);
+    auto* dropdown = FindById<Dropdown>("LucAiReferenceVersion"_sid).Get();
+    Show(dropdown, multiple || !selectedVersion.empty());
+    m_ReferenceOptionsPending = node && dropdown && dropdown->IsPopupOpen();
+    if (node && dropdown && !m_ReferenceOptionsPending)
+    {
+        std::vector<Dropdown::Option> options{{.value = "", .label = "Follow shared version"}};
+        if (versions)
+        {
+            for (const auto& item : versions->Versions)
+            {
+                auto label = "Version " + std::to_string(options.size());
+                if (item.Id == versions->Current)
+                    label += " (Shared)";
+                options.push_back({.value = item.Id, .label = std::move(label)});
+            }
+        }
+        auto selected = std::ranges::find(options, selectedVersion, &Dropdown::Option::value);
+        if (selected == options.end())
+        {
+            options.push_back({.value = selectedVersion, .label = "Saved version"});
+            selected = std::prev(options.end());
+        }
+        dropdown->SetOptions(options, static_cast<int>(selected - options.begin()));
+    }
+
+    auto* gallery = FindById("LucAiReferenceGallery"_sid);
+    if (!gallery)
+        return;
+    gallery->RemoveAllChildren();
+    if (!versions)
+        return;
+
+    const auto active = selectedVersion.empty() ? versions->Current : selectedVersion;
+    for (size_t index = 0; index < versions->Versions.size(); ++index)
+    {
+        const auto& item = versions->Versions[index];
+        const auto label = "Version " + std::to_string(index + 1);
+        auto image = UI::Element<UIElement>().Class("lucai-reference-thumbnail").Build();
+        auto* thumbnail = image.get();
+        auto row = UI::Element<Button>().Id("LucAiReferenceThumbnail:" + std::to_string(index + 1))
+            .Class("lucai-button", "lucai-reference-row")
+            .Set(&UIElement::SetTooltip, (multiple ? "Compare " : "") + label + " · " +
+                ReferenceAuthor(item) + " · " + ReferenceDate(item.SavedAt)).Build();
+        SetClass(row.get(), "lucai-result-selected", item.Id == active);
+        row->AddChild(std::move(image));
+        row->AddChild(UI::Element<UIElement>().Class("lucai-reference-caption").Children(
+            UI::Element<Label>().Class("lucai-task-name").Set(&Label::SetText,
+                item.Id == active ? label + " · In use" : label),
+            UI::Element<Label>().Class("inspector-field-label").Set(&Label::SetText, ReferenceAuthor(item)),
+            UI::Element<Label>().Class("inspector-field-label").Set(&Label::SetText, ReferenceDate(item.SavedAt, true))).Build());
+        row->SetOnClick([this, id = item.Id](UIEvent&) { PostSafeAction([this, id] { OpenComparison(id); }); });
+        gallery->AddChild(std::move(row));
+        const auto path = item.Id == versions->Current ? source : SharedReferenceVersionPath(source, item.Id);
+        if (const auto file = ExistingImage(m_ProjectRoot, path); !file.empty() && GetEditorAssetActions().ShowThumbnail)
+            GetEditorAssetActions().ShowThumbnail(*thumbnail, file, 128);
+        else
+            thumbnail->AddChild(UI::Element<UIElement>().Class("lucai-icon", "lucai-icon-image").Build());
+    }
+}
+
 void LucAiCanvasPanel::RefreshSelection()
 {
     const auto* node = SelectedNode();
@@ -1453,8 +1628,17 @@ void LucAiCanvasPanel::RefreshSelection()
     }
     if (m_Comparing)
     {
-        if (takes.size() > 1)
-            RefreshComparison(*node, takes);
+        const auto items = reference ? ComparisonItems(*node) : takes;
+        if (items.size() > 1)
+        {
+            if (m_CompareNodeId == node->Id && m_CompareTakes == items)
+            {
+                RefreshTakePreview(true);
+                RefreshTakePreview(false);
+            }
+            else
+                RefreshComparison(*node, items);
+        }
         else
             SelectView(m_ListExpanded);
     }
@@ -1493,34 +1677,7 @@ void LucAiCanvasPanel::RefreshSelection()
         const auto file = Parameter(*node, kFile);
         SetLabel(FindById<Label>("LucAiReferenceName"_sid).Get(), file.empty() ? "Choose an image under Assets." : file);
     }
-    const auto selectedVersion = reference ? Parameter(*node, kReferenceVersion) : std::string{};
-    const auto* versions = reference && m_Collaboration ?
-        m_Collaboration->GetReferenceVersions(PathFromUtf8(Parameter(*node, kFile))) : nullptr;
-    Show(FindById("LucAiReferenceVersionGroup"_sid),
-        !selectedVersion.empty() || (versions && versions->Versions.size() > 1));
-    auto* version = FindById<Dropdown>("LucAiReferenceVersion"_sid).Get();
-    m_ReferenceOptionsPending = reference && version && version->IsPopupOpen();
-    if (reference && version && !m_ReferenceOptionsPending)
-    {
-        std::vector<Dropdown::Option> options{{.value = "", .label = "Follow shared version"}};
-        if (versions)
-        {
-            for (const auto& item : versions->Versions)
-            {
-                auto label = "Version " + std::to_string(options.size());
-                if (item == versions->Current)
-                    label += " (Shared)";
-                options.push_back({.value = item, .label = std::move(label)});
-            }
-        }
-        auto selected = std::ranges::find(options, selectedVersion, &Dropdown::Option::value);
-        if (selected == options.end())
-        {
-            options.push_back({.value = selectedVersion, .label = "Saved version"});
-            selected = std::prev(options.end());
-        }
-        version->SetOptions(options, static_cast<int>(selected - options.begin()));
-    }
+    RefreshReferenceVersions(reference ? node : nullptr);
     if (generate && !video)
     {
         if (auto ratio = FindById<Dropdown>("LucAiRatio"_sid).Get())

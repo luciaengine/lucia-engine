@@ -91,9 +91,14 @@ private:
     void OpenCreateMenu(Mathematics::Vector2 position, const std::string& nodeId);
     void SelectView(bool list);
     void ApplyView();
-    void OpenComparison();
-    void RefreshComparison(const Graph::Node& node, const std::vector<std::string>& takes);
+    void OpenComparison(const std::string& reference = {});
+    std::vector<std::string> ComparisonItems(const Graph::Node& node) const;
+    void RefreshComparison(const Graph::Node& node, const std::vector<std::string>& items,
+                           const std::string& reference = {});
     void RefreshTakePreview(bool left);
+    std::string ComparedItem(bool left);
+    void ChooseComparedReference(bool left);
+    void RefreshReferenceVersions(const Graph::Node* node);
     void RefreshList();
     void RefreshResults();
     void SelectTask(const std::string& id);

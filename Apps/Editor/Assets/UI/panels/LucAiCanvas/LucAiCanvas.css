@@ -306,6 +306,43 @@
     justify-content: flex-start;
 }
 
+.lucai-reference-row {
+    flex-direction: row;
+    justify-content: flex-start;
+    align-items: center;
+    gap: 8px;
+    padding: 4px;
+    height: auto;
+}
+
+.lucai-reference-thumbnail {
+    width: 52px;
+    height: 48px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    background-color: var(--lucai-preview-background);
+    background-size: contain;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+.lucai-reference-caption {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    align-items: flex-start;
+    gap: 2px;
+}
+
+.lucai-reference-caption label {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .lucai-results {
     flex-direction: row;
     flex-wrap: wrap;

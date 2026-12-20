@@ -320,6 +320,17 @@ const CanvasBoardCollaboration::ReferenceVersions* CanvasBoardCollaboration::Get
     return state ? &state->History : nullptr;
 }
 
+void CanvasBoardCollaboration::InspectReference(std::filesystem::path path, std::vector<std::string> prioritized)
+{
+    path = path.lexically_normal();
+    if (path == m_InspectedReference && prioritized == m_PrioritizedReferenceVersions)
+        return;
+    m_InspectedReference = std::move(path);
+    m_PrioritizedReferenceVersions = std::move(prioritized);
+    if (!m_InspectedReference.empty())
+        m_References.GetOrInsert(m_InspectedReference).CheckAfter = {};
+}
+
 CanvasBoardCollaboration::OriginalAction CanvasBoardCollaboration::GetOriginalAction(
     const std::filesystem::path& project, const std::filesystem::path& path) const
 {
@@ -360,8 +371,23 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
         const auto body = Json::parse(result.body, nullptr, false);
         if (!result.success || !body.is_object() || !body.contains("versions"))
             return std::nullopt;
-        return ReferenceVersions{body.at("version").get<std::string>(),
-                                 body.at("versions").get<std::vector<std::string>>()};
+        ReferenceVersions history;
+        history.Current = body.at("version").get<std::string>();
+        const auto metadata = body.find("metadata");
+        for (const auto& entry : body.at("versions"))
+        {
+            ReferenceVersion version{.Id = entry.get<std::string>()};
+            if (metadata != body.end() && metadata->is_object())
+            {
+                if (const auto details = metadata->find(version.Id); details != metadata->end() && details->is_object())
+                {
+                    version.Author = details->value("author", std::string{});
+                    version.SavedAt = details->value("savedAt", std::string{});
+                }
+            }
+            history.Versions.push_back(std::move(version));
+        }
+        return history;
     };
     auto history = probe();
     if (!history)
@@ -428,7 +454,7 @@ CanvasBoardCollaboration::ReferenceResult CanvasBoardCollaboration::SyncReferenc
     for (const auto& [version, destination] : chosenVersions)
     {
         if (!std::filesystem::is_regular_file(destination, error) &&
-            std::ranges::find(history->Versions, version) != history->Versions.end())
+            std::ranges::find(history->Versions, version, &ReferenceVersion::Id) != history->Versions.end())
             refreshed |= Download(connection, destination, name, kReferenceLimit, false, cancel, version).Downloaded;
     }
     refreshed |= state.History != *history;
@@ -488,14 +514,31 @@ void CanvasBoardCollaboration::UpdateReferences(const std::filesystem::path& pro
     const auto source = m_LocalReferences.Contains(next) ? ResolveCanvasAsset(project, next) : std::filesystem::path{};
     const auto baseline = project / ".Editor/AIReferenceSync" / MediaVersion(connection.Endpoint) / cache.filename();
     std::vector<SelectedReferenceVersion> choices;
+    const auto queueVersion = [&project, &next, &choices](const std::string& version) {
+        const auto choice = SharedReferenceVersionPath(next, version);
+        auto file = ResolveCanvasAsset(project, choice);
+        std::error_code error;
+        if (file.empty() || std::filesystem::is_regular_file(file, error) ||
+            std::ranges::find(choices, version, &SelectedReferenceVersion::Version) != choices.end())
+            return false;
+        choices.push_back({version, std::move(file)});
+        return true;
+    };
     for (const auto& node : current.Nodes)
     {
-        if (node.TypeId != kReference || PathFromUtf8(Parameter(node, kFile)).lexically_normal() != next)
-            continue;
-        auto version = Parameter(node, kReferenceVersion);
-        const auto choice = SharedReferenceVersionPath(next, version);
-        if (auto file = ResolveCanvasAsset(project, choice); !file.empty())
-            choices.push_back({std::move(version), std::move(file)});
+        if (node.TypeId == kReference && PathFromUtf8(Parameter(node, kFile)).lexically_normal() == next)
+            queueVersion(Parameter(node, kReferenceVersion));
+    }
+    if (next == m_InspectedReference)
+    {
+        for (const auto& version : m_PrioritizedReferenceVersions)
+            queueVersion(version);
+        // Fetch one gallery image per poll so large histories do not delay the active board.
+        for (auto item = state.History.Versions.rbegin(); item != state.History.Versions.rend(); ++item)
+        {
+            if (item->Id != state.History.Current && queueVersion(item->Id))
+                break;
+        }
     }
     m_ReferenceTransfer = std::move(next);
     m_ReferenceJob = m_Channel.Submit([connection, source, cache, baseline, state,
