@@ -50,6 +50,17 @@ Graph::Model Workflow()
 }
 } // namespace
 
+TEST(LucAiCanvasTests, GeneratedVideosAndSharedPreviewsUseTheAiBoardFolder)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("board-video"));
+    const auto result = SaveCanvasVideo(std::string_view("\0\0\0\014ftypisom", 12), project.Path());
+    ASSERT_TRUE(result.Error.empty()) << result.Error;
+    EXPECT_EQ(result.File.parent_path(), "Assets/AIBoard/Videos");
+    EXPECT_TRUE(std::filesystem::is_regular_file(project.Path() / result.File));
+    const auto preview = std::filesystem::path("Assets/AIBoard/Videos/Shared") / result.File.filename();
+    EXPECT_EQ(SharedVideoPreviewPath(result.File), preview);
+}
+
 TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
 {
     const auto now = std::chrono::steady_clock::now();

@@ -8,6 +8,8 @@
 
 namespace GameEngine::Editor::LucAi
 {
+inline constexpr char kCanvasVideoFolder[] = "Assets/AIBoard/Videos";
+
 struct GenerationTask;
 
 // Only the submission job can create a remote task. Subsequent jobs carry
