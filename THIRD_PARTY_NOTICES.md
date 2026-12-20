@@ -249,3 +249,12 @@ The nearest-neighbor search in ThirdParty/MotionMatching is adapted from
 [Guilherme Sousa's godot-motion-matching](https://github.com/GuilhermeGSousa/godot-motion-matching),
 copyright 2024 Guilherme Sousa. See the [MIT license](ThirdParty/MotionMatching/LICENSE.md)
 and [source revision](ThirdParty/MotionMatching/REVISION).
+
+Only the tree build and single-neighbor search are used. The importer removes
+the host-specific packed-array serialization, unused search stub and a discarded
+expression, and wraps the code in a private namespace. The original source stays
+in the upstream checkout. To verify the pinned subset, run
+`python3 Tools/Scripts/import-motion-search.py <upstream-checkout> --check`.
+For a reviewed fix, pass `--revision <commit>` without `--check`, inspect the
+resulting diff and rerun AnimationCoreTests and AnimationSystemTests. Changes
+to the license require a separate review.
