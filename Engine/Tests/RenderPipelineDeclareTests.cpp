@@ -49610,6 +49610,32 @@ TEST(RenderPipelineDeclareTests, StandaloneSingleLightRetainsBothDrawsBeforeEmit
     EXPECT_NE(nee.find("float pick = Rand01(seed);"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, BoxEmitterPairsOppositeTrianglesWithEqualArea)
+{
+    const auto cube = Engine::Renderer::PrimitiveGenerator::GenerateCube();
+    ASSERT_EQ(cube.Indices.size(), 36u);
+    using Mathematics::Vector3;
+    auto vertex = [&](size_t i) {
+        const auto& p = cube.Vertices[cube.Indices[i]].Position;
+        return Vector3{p[0], p[1], p[2]};
+    };
+    auto normal = [&](size_t i) {
+        return Vector3::Cross(vertex(i + 1) - vertex(i), vertex(i + 2) - vertex(i));
+    };
+    for (size_t tri = 0; tri < 12; ++tri)
+    {
+        const Vector3 n = normal(tri * 3);
+        const Vector3 opposite = normal((tri ^ 2u) * 3);
+        EXPECT_GT(Vector3::Dot(n, vertex(tri * 3)), 0.0f);
+        EXPECT_FLOAT_EQ(Vector3::Dot(n, n), -Vector3::Dot(n, opposite));
+    }
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("bool foldBox = standalonePair && (uFlags.z & 65536u) != 0u;"), std::string::npos);
+    EXPECT_NE(core.find("uint opposite = triIdx ^ 2u;"), std::string::npos);
+    EXPECT_NE(core.find("if (PtFacesReceiver(opposite, hs.HitPos))"), std::string::npos);
+    EXPECT_NE(core.find("sampleWeight = 1.0;"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, StandaloneEmitterPairKeepsSampleWeightAndRandomSequence)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
@@ -49620,13 +49646,14 @@ TEST(RenderPipelineDeclareTests, StandaloneEmitterPairKeepsSampleWeightAndRandom
     // Standalone frames reset camera history. Specular paths must also get
     // both draws when the motion flag is clear, including the glass exit.
     EXPECT_NE(nee.find("bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);"), std::string::npos);
-    EXPECT_NE(nee.find("bool pair = standalonePair || motionPair;"), std::string::npos);
+    EXPECT_NE(nee.find("bool pair = (standalonePair || motionPair) && !foldBox;"), std::string::npos);
     const auto loop = nee.find("for (uint i = 0u; i < (pair ? 2u : 1u); ++i)");
     ASSERT_NE(loop, std::string::npos);
     EXPECT_EQ(nee.find("Rand01(", loop), std::string::npos);
     EXPECT_NE(nee.find("fract(pick + 0.5)", loop), std::string::npos);
     EXPECT_NE(nee.find("fract(uv + 0.5)", loop), std::string::npos);
-    EXPECT_NE(nee.find("(pair ? 0.5 : 1.0) * wMis", loop), std::string::npos);
+    EXPECT_NE(nee.find("(pair || foldBox) ? 0.5 : 1.0", loop), std::string::npos);
+    EXPECT_NE(nee.find("sampleWeight * wMis", loop), std::string::npos);
 }
 
 TEST(RenderPipelineDeclareTests, StandaloneEmitterMisCountsBothDrawsAtTheSamplingVertex)
