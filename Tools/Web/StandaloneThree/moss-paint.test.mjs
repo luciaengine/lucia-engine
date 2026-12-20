@@ -49,13 +49,25 @@ test('Gold joins paint across a duplicated edge, feathers to bare rock and stays
             [file, null],
             'repeated strokes do not stack the relief'
         );
+        assert.deepEqual(await paint([{ ...stamp, previous: file }]), [file], 'cached charts must reproduce the same published model');
         const [original, distant] = await paint([stamp, { ...stamp, position: [0.65, 0, 0.65] }]);
         assert.equal(original, file, 'painting a distant spot must preserve existing detail positions');
         assert.ok(distant);
+        const [unchanged, regional] = await paint([
+            { ...stamp, bake: false }, { ...stamp, position: [0.65, 0, 0.65] }
+        ]);
+        assert.equal(unchanged, null, 'the distant coat was rebaked');
+        assert.equal(regional, distant, 'a regional coat differs from the complete surface bake');
         const glb = await readFile(join(dir, file));
         const jsonLength = glb.readUInt32LE(12);
         const doc = JSON.parse(glb.subarray(20, 20 + jsonLength));
         const bin = glb.subarray(28 + jsonLength);
+        const tufts = doc.asset.extras.mossTufts;
+        assert.ok(tufts.length > 1, 'the Gold coat must carry upstream tuft instances');
+        assert.equal(new Set(tufts.map(t => t.model)).size, 1, 'Gold must share a single tuft template');
+        assert.ok(tufts.every(t => t.basis.length === 9 && t.position.length === 3 && t.color.length === 3));
+        assert.ok((await readFile(join(dir, tufts[0].model))).length > 0);
+
         // A patch entity's depth scale only changes its local mesh coordinates.
         // Its world-space surface and tangent-space grain stay the same.
         const deeper = { ...stamp, basis: [...stamp.basis] };

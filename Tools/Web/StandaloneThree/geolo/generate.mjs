@@ -122,7 +122,7 @@ function projectPatch(patch) {
         throw Error('Unsupported painted model');
     const level = bind?.level ?? q.from,
         origin = mirror(new Vector3(...(bind?.position ?? patch.position)));
-    if (q.to === level) return { model: file, position: mirror(origin).toArray() };
+    if (q.to === level) return { model: file, position: mirror(origin).toArray(), ...(q.instanceData ? { tufts: readModel(file).doc.asset.extras?.mossTufts ?? [] } : {}) };
     const model = bind ? readModel(file) : edited;
     const center = project(origin, level, q.to).point;
     const toWorldNormal = inverse.clone().transpose(),
@@ -142,6 +142,16 @@ function projectPatch(patch) {
         mirror(n).applyQuaternion(mapped.rotation);
         mirror(mirror(n).applyMatrix3(toLocalNormal)).normalize().toArray(model.normal, i);
     }
+    for (const tuft of model.doc.asset.extras?.mossTufts ?? []) {
+        const point = mirror(new Vector3(...tuft.position).applyMatrix3(basis)).add(origin);
+        const mapped = project(point, level, q.to);
+        tuft.position = mirror(mapped.point.sub(center)).applyMatrix3(inverse).toArray();
+        const orientation = new Matrix3().fromArray(tuft.basis);
+        for (let j = 0; j < 3; ++j) {
+            const axis = new Vector3().fromArray(orientation.elements, 3*j).applyMatrix3(basis);
+            mirror(mirror(axis).applyQuaternion(mapped.rotation)).applyMatrix3(inverse).toArray(tuft.basis, 3*j);
+        }
+    }
     const pos = mirror(center).toArray();
     model.doc.asset.extras = {
         ...model.doc.asset.extras,
@@ -156,7 +166,7 @@ function projectPatch(patch) {
     const primitive = model.doc.meshes[0].primitives[0];
     Object.assign(model.doc.accessors[primitive.attributes.POSITION], bounds(model.position));
     const path = publish(moss, '', packModel(model.doc, model.data));
-    return { model: path, position: pos };
+    return { model: path, position: pos, ...(q.instanceData ? { tufts: model.doc.asset.extras?.mossTufts ?? [] } : {}) };
 }
 for (const level of [q.from, q.to])
     if (level !== 0 && !resolutions.includes(level)) throw Error('Invalid generator resolution');

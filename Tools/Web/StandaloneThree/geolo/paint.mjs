@@ -54,8 +54,9 @@ writeFileSync(
         to: current.doc.asset.extras.segments,
         patches,
         paintOnly: true,
+        instanceData: input.instanceData,
     }),
 );
 execFileSync(process.execPath, [fileURLToPath(new URL('./generate.mjs', import.meta.url)), requestFile]);
 const painted = JSON.parse(readFileSync(requestFile)).patches;
-writeFileSync(requestFile, JSON.stringify(painted.map((p) => (p.model ? basename(p.model) : null))));
+writeFileSync(requestFile, JSON.stringify(painted.map((p) => input.instanceData ? { model: p.model ? basename(p.model) : null, tufts: p.tufts ?? [] } : (p.model ? basename(p.model) : null))));

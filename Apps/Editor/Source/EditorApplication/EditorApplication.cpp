@@ -169,6 +169,7 @@
 #include "Thumbnails/TileThumbnailHandler.h"
 #include "TileMap/TileMapEditorIntegration.h"
 #include "SceneView/Moss/MossBrush.h"
+#include "SceneView/Moss/MossBakeQueue.h"
 #include "Panels/AssetsPanel.h"
 #include "Panels/TodoPanel.h"
 #include "Panels/BookmarksPanel.h"
@@ -4740,6 +4741,7 @@ bool EditorApplication::Initialize()
                         if (auto* world = EngineCore::GetInstance().EnsurePrimaryWorld())
                         {
                             m_SceneEditor->AttachToRoot(*rootEl, *world, *m_ChangeNotifications, m_UndoRedo.get());
+                            m_SceneEditor->GetDocument()->SetGeneratedDataBarrier(Editor::SettleMossBakes);
                         }
                     }
                     // The "Import Unity Package" modal ships in the
@@ -7328,6 +7330,8 @@ void EditorApplication::Update(float64 deltaTime)
     // Drive scene document UX (Ctrl+S save/save-as, dirty prompt, scene open requests).
     if (m_SceneEditor)
     {
+        if (!m_UndoRedo || !m_UndoRedo->HasOpenCompound())
+            Editor::SettleMossBakes(0, false);
         m_SceneEditor->Update(GetInputSystem());
         m_SceneEditor->TickAutoSave(static_cast<float>(deltaTime), IsPlayModeBlockingSceneWrites());
     }

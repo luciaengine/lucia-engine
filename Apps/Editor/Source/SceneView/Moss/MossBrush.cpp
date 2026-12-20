@@ -12,6 +12,7 @@
 #include "EditorChangeNotifications.h"
 #include "Scene/SceneRaycast.h"
 #include "Input/KeyCodes.h"
+#include "SceneView/Moss/MossBakeQueue.h"
 #include "SceneView/Moss/MossDistribution.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewEvents.h"
@@ -20,6 +21,7 @@
 #include "SceneView/SceneViewTools.h"
 
 #include "Types/FlatSet.h"
+#include "Types/FlatMap.h"
 #include "Types/StringId.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Dropdown.h"
@@ -229,6 +231,11 @@ class MossBrush final : public ISceneTool, public IGizmo
         while (result.Hit)
         {
             const auto* patch = world.GetComponent<DecalProjector>(result.Best.Entity);
+            if (!patch)
+            {
+                const auto* parent = world.GetComponent<Components::Parent>(result.Best.Entity);
+                if (parent) patch = world.GetComponent<DecalProjector>(parent->Entity);
+            }
             if (!patch || !IsBrushTexture(patch->Texture.Guid))
                 break;
             painted.push_back(result.Best.Entity);
@@ -292,8 +299,8 @@ class MossBrush final : public ISceneTool, public IGizmo
     {
         if (m_StrokeSurface.IsValid())
         {
-            for (auto receiver : m_Receivers)
-                BakeMossSurface(m_View, receiver, m_BrushTextures);
+            for (const auto& [receiver, regions] : m_Receivers)
+                BakeMossSurface(m_View, receiver, m_BrushTextures, regions);
             m_View.GetUndoRedoService()->EndCompound();
         }
         m_Receivers.Clear();
@@ -337,7 +344,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         decal.ModulateSurface = true;
         decal.Intensity = 3.0f;
         decal.AngleFade = true;
-        m_Receivers.Insert(hit.Entity);
+        m_Receivers.GetOrInsert(hit.Entity).push_back({hit.Point, radius});
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
                                                                                 hit.Entity, local, decal, m_Models[m_Settings->Preset]));
     }
@@ -391,11 +398,25 @@ class MossBrush final : public ISceneTool, public IGizmo
                     (decal.Opacity > 0.0f || (m_Settings->Mode != BrushMode::Wear && m_Settings->Mode != BrushMode::Auto)) &&
                     (pose.Position - hit.Point).Length() <= radius) affected.push_back(entity); });
         if (affected.empty()) return;
-        m_Receivers.Insert(hit.Entity);
+        // Snapshot the completed coat and its children for undo before changing the patch.
+        SettleMossBakes(world.GetWorldId(), true);
+        auto& regions = m_Receivers.GetOrInsert(hit.Entity);
+        for (auto entity : affected)
+        {
+            const auto& pose = *world.GetComponent<Components::WorldTransform>(entity);
+            const float previous = glm::length(pose.Basis.GetGLM()[0]) * 0.5f;
+            regions.push_back({pose.Position, std::max(previous, radius)});
+        }
         if (m_Settings->Mode == BrushMode::Erase)
         {
-                m_View.GetUndoRedoService()->Execute(std::make_unique<DeleteEntitiesCommand>(
-                    "Erase moss", &world, m_View.GetChangeNotifications(), std::move(affected)));
+            std::vector<ECS::EntityHandle> erased;
+            for (auto entity : affected)
+            {
+                auto subtree = DeleteEntitiesCommand::CollectSubtree(world, entity);
+                erased.insert(erased.end(), subtree.begin(), subtree.end());
+            }
+            m_View.GetUndoRedoService()->Execute(std::make_unique<DeleteEntitiesCommand>(
+                "Erase moss", &world, m_View.GetChangeNotifications(), std::move(erased)));
             return;
         }
         const auto mode = m_Settings->Mode;
@@ -467,7 +488,7 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::optional<WorldPosition> m_Last;
     ECS::EntityHandle m_StrokeSurface{};
     FlatSet<ECS::EntityHandle> m_Edited;
-    FlatSet<ECS::EntityHandle> m_Receivers;
+    FlatMap<ECS::EntityHandle, std::vector<MossBrushRegion>> m_Receivers;
     std::mt19937 m_Random{std::random_device{}()};
     std::array<GUID, kPresets.size()> m_Models{};
     std::array<GUID, kPresets.size()> m_BrushTextures{};

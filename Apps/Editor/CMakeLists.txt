@@ -27,6 +27,8 @@ set(EDITOR_SOURCES
     Source/SceneView/TileMapPaintTool.cpp
     Source/SceneView/Moss/MossSurfacePaint.cpp
     Source/SceneView/Moss/MossBrush.cpp
+    Source/SceneView/Moss/MossTufts.cpp
+    Source/SceneView/Moss/MossBakeQueue.cpp
     Source/SceneView/TileMapPaintToolStripEntry.cpp
     Source/Thumbnails/TileMapThumbnailComposite.cpp
     Source/Thumbnails/TileThumbnailHandler.cpp

@@ -10,15 +10,19 @@
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
+#include "EditorChangeNotifications.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "Platform/Process.h"
 #include "Scene/SceneRaycast.h"
+#include "SceneView/Moss/MossBakeQueue.h"
+#include "SceneView/Moss/MossTufts.h"
 #include "SceneView/SceneViewController.h"
 #include "Types/PathUtils.h"
-#include "UndoRedo/EntityComponentsEdit.h"
+#include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
 #include <fstream>
@@ -34,6 +38,7 @@ struct Dab
     Components::WorldTransform Pose;
     size_t Species;
     float Opacity;
+    bool Bake;
 };
 
 struct BakeRequest
@@ -45,9 +50,100 @@ struct BakeRequest
         std::filesystem::remove(Path, error);
     }
 };
+// A command is attached to the stroke immediately. Undo can disarm a pending
+// result; redo can reuse it without running the texture baker again.
+struct SurfaceBake
+{
+    ECS::EntityHandleRun Run;
+    ECS::EntityHandle Receiver;
+    GUID Rock;
+    EditorChangeNotifications* Changes{};
+    struct Patch
+    {
+        ECS::EntityHandle Entity;
+        GUID Model;
+        nlohmann::json Tufts;
+        std::optional<Components::MeshRenderer> Previous;
+        float PreviousAlpha{};
+        std::unique_ptr<IEditorCommand> Instances;
+    };
+    std::vector<Patch> Patches;
+    std::filesystem::path Directory;
+    bool Active = false;
+    bool Applied = false;
+
+    void SetActive(bool active)
+    {
+        Active = active;
+        if (Applied == active || Patches.empty() || !ECS::World::IsEntityHandleRunLive(Run))
+            return;
+        auto& world = *ECS::World::FindLiveWorld(Run.WorldId);
+        auto* rock = world.GetComponent<Components::MeshRenderer>(Receiver);
+        if (!rock || rock->modelAssetGuid.ToGuid() != Rock)
+            return;
+        if (active)
+        {
+            // Validate and prepare every replacement before changing the first live patch.
+            for (auto& patch : Patches)
+            {
+                if (patch.Instances)
+                    continue;
+                const auto* mesh = world.GetComponent<Components::MeshRenderer>(patch.Entity);
+                const auto* decal = world.GetComponent<Components::DecalProjector>(patch.Entity);
+                if (!mesh || !decal)
+                    continue;
+                patch.Previous = *mesh;
+                patch.PreviousAlpha = decal->Tint.a;
+                patch.Instances = MakeMossTuftEdit(world, patch.Entity, Directory, patch.Tufts, nullptr);
+            }
+        }
+        for (auto& patch : Patches)
+        {
+            const auto* previous = world.GetComponent<Components::DecalProjector>(patch.Entity);
+            if (!previous || !patch.Instances)
+                continue;
+            auto decal = *previous;
+            if (active)
+            {
+                Components::MeshRenderer surface;
+                surface.shadowCasting = Components::ShadowCasting::Off;
+                surface.modelAssetGuid.Set(patch.Model);
+                if (patch.Model.IsNull())
+                    surface.RenderLayers = Rendering::RenderLayerMask::None();
+                decal.Tint.a = 0;
+                world.AddComponentImmediate(patch.Entity, surface);
+                patch.Instances->Do();
+            }
+            else if (patch.Previous)
+            {
+                patch.Instances->Undo();
+                auto restored = *patch.Previous;
+                restored.meshGpuHandleId = 0;
+                world.AddComponentImmediate(patch.Entity, restored);
+                decal.Tint.a = patch.PreviousAlpha;
+            }
+            world.AddComponentImmediate(patch.Entity, decal);
+        }
+        Applied = active;
+        NotifyWorldStructure(Changes, &world);
+    }
+};
+class SurfaceBakeCommand final : public IEditorCommand
+{
+  public:
+    explicit SurfaceBakeCommand(std::shared_ptr<SurfaceBake> result) : m_Result(std::move(result)) {}
+    const char* GetName() const override { return "Bake moss surface"; }
+    void Do() override { m_Result->SetActive(true); }
+    void Undo() override { m_Result->SetActive(false); }
+
+  private:
+    std::shared_ptr<SurfaceBake> m_Result;
+};
+
 } // namespace
 
-void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures)
+void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures,
+                     std::span<const MossBrushRegion> regions)
 {
     auto& world = view.GetWorld();
     const auto* renderer = world.GetComponent<Components::MeshRenderer>(receiver);
@@ -78,18 +174,21 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
                   if (preset == brushTextures.end()) return;
                   Components::WorldTransform pose;
                   Components::ComposeWorldPose(*host, local, pose);
-                  dabs.push_back({entity, pose, static_cast<size_t>(preset - brushTextures.begin()), decal.Opacity}); });
-    if (dabs.empty())
+                  const float radius = glm::length(pose.Basis.GetGLM()[0]) * 0.5f;
+                  const bool bake = std::ranges::any_of(regions, [&](const auto& region)
+                  { return (pose.Position - region.Center).Length() <= radius + region.Radius + 0.18f; });
+                  dabs.push_back({entity, pose, static_cast<size_t>(preset - brushTextures.begin()), decal.Opacity, bake}); });
+    if (std::ranges::none_of(dabs, &Dab::Bake))
         return;
     // Entity order is stable across archetype changes and deterministic for overlapping species.
     std::sort(dabs.begin(), dabs.end(), [](const Dab& a, const Dab& b)
               { return a.Entity < b.Entity; });
-    nlohmann::json request;
+    nlohmann::json request{{"instanceData", true}};
     const auto assetsRoot = engine.GetResolvedAssetRoot();
     const auto modelPath = model ? assets.ResolveAssetPath(model->GetPath()) : std::filesystem::path{};
     std::error_code ec;
     const bool generatedRock = !modelPath.empty() && std::filesystem::equivalent(
-        modelPath.parent_path(), assetsRoot / "Models/GeoloJS/Generated", ec);
+                                                         modelPath.parent_path(), assetsRoot / "Models/GeoloJS/Generated", ec);
     if (generatedRock)
     {
         request["assets"] = PathToUtf8(assetsRoot);
@@ -124,7 +223,14 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     {
         const auto p = dab.Pose.Position - host->Position;
         const auto& basis = dab.Pose.Basis.GetGLM();
-        nlohmann::json stamp{{"position", {p.x, p.y, p.z}}, {"opacity", dab.Opacity}, {"preset", dab.Species}};
+        nlohmann::json stamp{{"position", {p.x, p.y, p.z}}, {"opacity", dab.Opacity}, {"preset", dab.Species}, {"bake", dab.Bake}};
+        if (dab.Bake)
+        {
+            const auto* previous = world.GetComponent<Components::MeshRenderer>(dab.Entity);
+            AssetMetadata metadata{};
+            if (previous && assets.GetRegistry().TryGetAssetMetadata(previous->modelAssetGuid.ToGuid(), metadata))
+                stamp["previous"] = PathToUtf8(metadata.Path.filename());
+        }
         auto& columns = stamp["basis"] = nlohmann::json::array();
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
@@ -145,12 +251,21 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     const auto directory = engine.GetResolvedAssetRoot() / "Models/Moss/Surfaces";
     const auto script = ApplicationPaths::GetInstallAssetsRoot().parent_path() / "Tools/StandaloneThree" /
                         (generatedRock ? "geolo/paint.mjs" : "moss/paint.mjs");
+    auto result = std::make_shared<SurfaceBake>();
+    result->Run = world.GetEntityHandleRun();
+    result->Receiver = receiver;
+    result->Rock = guid;
+    result->Changes = view.GetChangeNotifications();
+    result->Directory = directory;
+    view.GetUndoRedoService()->Execute(std::make_unique<SurfaceBakeCommand>(result));
+    QueueMossBake(world.GetWorldId(), [request = std::move(request), directory, script, result, dabs = std::move(dabs)]() -> std::function<void()>
+                  {
     const BakeRequest scratch{std::filesystem::temp_directory_path() / ("lucia-moss-" + GUID::Generate().ToString() + ".json")};
     {
         std::ofstream out(scratch.Path, std::ios::binary);
         out << request;
         if (!out)
-            return;
+            return {};
     }
     auto folders = Platform::PathFolders({});
 #if defined(__APPLE__)
@@ -162,53 +277,44 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     if (node == programs.end())
     {
         Logger::Log::Warning("Moss brush: Node.js is required to bake the WeedsJS surface.");
-        return;
+        return {};
     }
     const auto process = RunProcessCaptured(PathToUtf8(node->Path), {PathToUtf8(script), PathToUtf8(scratch.Path), PathToUtf8(directory)},
-                                            std::chrono::seconds(15));
+                                            std::chrono::minutes(2));
     if (process.exitCode != 0)
     {
         Logger::Log::Warning("Moss brush: WeedsJS surface bake failed: {}", process.output);
-        return;
+        return {};
     }
-    std::ifstream result(scratch.Path);
-    const auto files = nlohmann::json::parse(result, nullptr, false);
+    std::ifstream input(scratch.Path);
+    const auto files = nlohmann::json::parse(input, nullptr, false);
     if (!files.is_array() || files.size() != dabs.size())
-        return;
-    std::vector<GUID> models(dabs.size());
-    for (size_t i = 0; i < dabs.size(); ++i)
+        return {};
+    return [result, dabs, files, directory]()
     {
-        if (files[i].is_null())
-            continue;
-        const auto path = directory / files[i].get<std::string>();
-        auto& registry = assets.GetRegistry();
-        const auto registered = registry.RegisterAssetByPath(path);
-        if (!registered.IsOk())
-            return;
-        // Each triangle has its own pigment chart. Simplification breaks that mapping.
-        if (!registry.SetMetaValue(path, LodAssetSettings::kUseGlobalKey, "0") ||
-            !registry.SetMetaValue(path, LodAssetSettings::kGenerateKey, "0"))
-            return;
-        models[i] = registered.Value();
-    }
-    for (size_t i = 0; i < dabs.size(); ++i)
-    {
-        const auto entity = dabs[i].Entity;
-        CommitEntityComponentsEdit(world, entity, view.GetUndoRedoService(), view.GetChangeNotifications(),
-                                   "Paint surface moss", [&]
-                                   {
-            auto decal = *world.GetComponent<Components::DecalProjector>(entity);
-            const auto* existing = world.GetComponent<Components::MeshRenderer>(entity);
-            if (existing && existing->modelAssetGuid.Guid == models[i] && decal.Tint.a == 0) return false;
-            Components::MeshRenderer surface;
-            surface.modelAssetGuid.Guid = models[i];
-            surface.shadowCasting = Components::ShadowCasting::Off;
-            if (models[i].IsNull()) surface.RenderLayers = Rendering::RenderLayerMask::None();
-            // The projector keeps editable stroke parameters. Its pigment is now in the shared surface.
-            decal.Tint.a = 0;
-            world.AddComponentImmediate(entity, decal);
-            world.AddComponentImmediate(entity, surface);
-            return true; });
-    }
+        if (!ECS::World::IsEntityHandleRunLive(result->Run)) return;
+        auto& registry = EngineCore::GetInstance().GetAssetManager().GetRegistry();
+        for (size_t i = 0; i < dabs.size(); ++i)
+        {
+            if (!dabs[i].Bake) continue;
+            const auto& file = files.at(i);
+            GUID model;
+            if (!file.at("model").is_null())
+            {
+                const auto path = directory / file.at("model").get<std::string>();
+                const auto registered = registry.RegisterAssetByPath(path);
+                if (!registered.IsOk() || !registry.SetMetaValue(path, LodAssetSettings::kUseGlobalKey, "0") ||
+                    !registry.SetMetaValue(path, LodAssetSettings::kGenerateKey, "0"))
+                    throw std::runtime_error("Cannot register painted coat");
+                model = registered.Value();
+            }
+            SurfaceBake::Patch patch{};
+            patch.Entity = dabs[i].Entity;
+            patch.Model = model;
+            patch.Tufts = file.at("tufts");
+            result->Patches.push_back(std::move(patch));
+        }
+        result->SetActive(result->Active);
+    }; });
 }
 } // namespace GameEngine::Editor

@@ -1162,6 +1162,7 @@ bool SceneDocumentManager::SaveSteps(DegradedSavePolicy degradedPolicy, SaveProg
     if (RefuseSaveWrite(*m_ScenePath, degradedPolicy))
         return false;
 
+    if (m_GeneratedDataBarrier) m_GeneratedDataBarrier(m_World->GetWorldId(), true);
     progress.Step = "asset resolver";
     Scene::SceneWriteOptions opts{};
     auto& am = EngineCore::GetInstance().GetAssetManager();
@@ -1279,6 +1280,7 @@ bool SceneDocumentManager::SaveAsSteps(const std::filesystem::path& scenePath, D
 
     // Announced before the target is touched: a file watcher can report the write landing
     // before this thread gets to, and the announcement marks that report as this write.
+    if (m_GeneratedDataBarrier) m_GeneratedDataBarrier(m_World->GetWorldId(), true);
     progress.Step = "asset resolver";
     auto sceneWrite = EngineCore::GetInstance().GetAssetManager().ExpectWrite(scenePath);
 
@@ -1385,6 +1387,8 @@ SceneBackupWrite SceneDocumentManager::SaveBackupCopySteps(SaveProgress& progres
     progress.Step = "backup checks";
     if (!m_World || !m_ScenePath.has_value())
         return SceneBackupWrite::Skipped;
+
+    if (m_GeneratedDataBarrier && !m_GeneratedDataBarrier(m_World->GetWorldId(), false)) return SceneBackupWrite::Skipped;
 
     // Autosave is unattended, so it can never ask. It still backs up a degraded scene whose text was
     // fully preserved — that backup round-trips and crash protection is worth keeping — but it will
