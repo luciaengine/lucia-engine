@@ -272,7 +272,7 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
     if (input.IsValid())
         d.PublishTexture(m_OutputKey, input);
 
-    const PostProcessSettings settings =
+    PostProcessSettings settings =
         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
     if (!settings.IsSSSRActive() || !m_ShadersLoaded || !input.IsValid() || !output.IsValid())
     {
@@ -521,8 +521,40 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
         historyRendered && !historyReadFresh && !momentsReadFresh && !sceneHistoryReadFresh &&
         !surfaceReadFresh;
 
+    const ReflectionMode effectiveReflectionMode = SelectReflectionMode(settings, d.Services.GetDevice());
+    const bool wantsRtRefl =
+        (effectiveReflectionMode == ReflectionMode::RayTraced ||
+         effectiveReflectionMode == ReflectionMode::Hybrid) &&
+        m_RtReflPipeline.IsValid();
+    SceneAccelerationStructureService::SceneTlasBuildResult tlasRes{};
+    if (wantsRtRefl)
+    {
+        if (auto* sceneAS = d.Services.EnsureSceneAccelerationStructureService();
+            sceneAS && sceneAS->GetBackend())
+        {
+            if (!m_RtReflTlasSlot.IsValid())
+            {
+                m_RtReflTlasSlot = sceneAS->AcquireTlasChannel("RTReflections");
+                m_RtReflServices = &d.Services;
+            }
+            if (m_RtReflTlasSlot.IsValid())
+            {
+                tlasRes = sceneAS->DeclareSceneTlasAndMaterialsRG(
+                    d.Frame, m_RtReflTlasSlot, m_RtReflInstanceBuf, m_RtReflInstanceCap, m_RtReflMatBuf,
+                    m_RtReflMatCap, "RTReflections.ASBuild", &d.Services.Materials());
+            }
+        }
+    }
+    const bool hardwareTrace = m_RtReflTlasSlot.IsValid() && tlasRes.TlasBuilt &&
+                               tlasRes.InstanceCount > 0u && tlasRes.MaterialTableBuffer.IsValid();
+    // IsSSSRActive requires positive steps. Zero in this view's dispatch
+    // constants means the hardware pass owns every ray, including misses.
+    if (hardwareTrace)
+        settings.SSSRMaxSteps = 0;
+
+    // Keep a valid descriptor for the shared classifier on the hardware path.
     BufferDesc rayDesc{};
-    const size_t rayBytes = static_cast<size_t>(width) * height * sizeof(uint32_t);
+    const size_t rayBytes = (hardwareTrace ? 1u : static_cast<size_t>(width) * height) * sizeof(uint32_t);
     rayDesc.size = rayBytes;
     rayDesc.stride = sizeof(uint32_t);
     rayDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
@@ -677,131 +709,102 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                 ctx.Cmd->Dispatch(1, 1, 1);
         });
 
-    const ReflectionMode effectiveReflectionMode = SelectReflectionMode(settings, d.Services.GetDevice());
-    const bool wantsRtRefl =
-        (effectiveReflectionMode == ReflectionMode::RayTraced ||
-         effectiveReflectionMode == ReflectionMode::Hybrid) &&
-        m_RtReflPipeline.IsValid();
-    bool dispatchedRtRefl = false;
-    if (wantsRtRefl)
+    if (hardwareTrace)
     {
-        SceneAccelerationStructureService::SceneTlasBuildResult tlasRes{};
-        if (auto* sceneAS = d.Services.EnsureSceneAccelerationStructureService();
-            sceneAS && sceneAS->GetBackend())
+        Mathematics::Vector3 sunToLight{0.4f, 0.8f, 0.4f};
+        Mathematics::Vector3 sunColor{0.0f, 0.0f, 0.0f};
+        if (const ExtractedLight* sun =
+                SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
         {
-            if (!m_RtReflTlasSlot.IsValid())
-            {
-                m_RtReflTlasSlot = sceneAS->AcquireTlasChannel("RTReflections");
-                m_RtReflServices = &d.Services;
-            }
-            if (m_RtReflTlasSlot.IsValid())
-            {
-                tlasRes = sceneAS->DeclareSceneTlasAndMaterialsRG(
-                    d.Frame, m_RtReflTlasSlot, m_RtReflInstanceBuf, m_RtReflInstanceCap, m_RtReflMatBuf,
-                    m_RtReflMatCap, "RTReflections.ASBuild", &d.Services.Materials());
-            }
+            sunToLight =
+                Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
+                    .NormalizeOr(sunToLight);
+            sunColor = Mathematics::Vector3{sun->color[0], sun->color[1], sun->color[2]} *
+                       sun->intensity;
         }
 
-        if (m_RtReflTlasSlot.IsValid() && tlasRes.TlasBuilt && tlasRes.InstanceCount > 0u &&
-            tlasRes.MaterialTableBuffer.IsValid())
-        {
-            Mathematics::Vector3 sunToLight{0.4f, 0.8f, 0.4f};
-            Mathematics::Vector3 sunColor{0.0f, 0.0f, 0.0f};
-            if (const ExtractedLight* sun =
-                    SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
+        RtReflectPushConstantsCPU rtPc{};
+        rtPc.RoughnessCutoff = std::clamp(settings.RtRoughnessCutoff, 0.02f, 1.0f);
+        rtPc.EdgeFade = settings.SSSREdgeFade;
+        rtPc.PolishedOnly = m_PolishedOnly ? 1u : 0u;
+        rtPc.ViewportRect = Mathematics::Vector4{viewportRect.X, viewportRect.Y, viewportRect.Width, viewportRect.Height};
+        rtPc.SunDirMaxDist = Mathematics::Vector4{
+            sunToLight.x, sunToLight.y, sunToLight.z,
+            std::max(settings.RtMaxRayDistance, 1.0f)};
+        rtPc.SunColorRayBias = Mathematics::Vector4{
+            sunColor.x, sunColor.y, sunColor.z,
+            std::max(settings.RtRayBias, 0.0001f)};
+        rtPc.FrameIndex = frameIndex;
+
+        const TlasSlotHandle tlasSlot = m_RtReflTlasSlot;
+        const RenderGraph::RGAccelerationStructure tlasRG = tlasRes.TlasRG;
+        const BufferHandle matBuf = tlasRes.MaterialTableBuffer;
+        const size_t matBytes = tlasRes.MaterialTableBytes;
+        d.Frame.AddComputePass(
+            d.PassName("RTReflections").c_str(), PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
             {
-                sunToLight =
-                    Mathematics::Vector3{-sun->directionWS[0], -sun->directionWS[1], -sun->directionWS[2]}
-                        .NormalizeOr(sunToLight);
-                sunColor = Mathematics::Vector3{sun->color[0], sun->color[1], sun->color[2]} *
-                           sun->intensity;
-            }
+                p.UsePipeline(m_RtReflPipeline);
+                p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
+                if (tlasRG.IsValid())
+                    p.Read(tlasRG);
+                p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
+                p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
+                p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
+            },
+            [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes,
+             viewParams, exposure, rtPc, gx, gy](
+                RenderGraph::RGContext& ctx)
+            {
+                auto* device = ctx.GetDevice();
+                if (!device || !ctx.Cmd)
+                    return;
+                const auto pipe = ctx.GetOrCreatePipelineVariant(m_RtReflPipeline);
+                if (!pipe.IsValid())
+                    return;
+                auto set = device->CreateDescriptorSet(m_RtReflSet0);
+                if (!set.IsValid())
+                    return;
+                const auto depthTex = ctx.GetTexture(depth);
+                const auto nrTex = ctx.GetTexture(normalRoughness);
+                const auto envTex = ctx.GetTexture(input);
+                const auto radTex = ctx.GetTexture(radiance);
+                const auto hitTex = ctx.GetTexture(hitData);
+                if (!depthTex.IsValid() || !nrTex.IsValid() || !envTex.IsValid() ||
+                    !radTex.IsValid() || !hitTex.IsValid())
+                    return;
 
-            RtReflectPushConstantsCPU rtPc{};
-            rtPc.RoughnessCutoff = std::clamp(settings.RtRoughnessCutoff, 0.02f, 1.0f);
-            rtPc.EdgeFade = settings.SSSREdgeFade;
-            rtPc.PolishedOnly = m_PolishedOnly ? 1u : 0u;
-            rtPc.ViewportRect = Mathematics::Vector4{viewportRect.X, viewportRect.Y, viewportRect.Width, viewportRect.Height};
-            rtPc.SunDirMaxDist = Mathematics::Vector4{
-                sunToLight.x, sunToLight.y, sunToLight.z,
-                std::max(settings.RtMaxRayDistance, 1.0f)};
-            rtPc.SunColorRayBias = Mathematics::Vector4{
-                sunColor.x, sunColor.y, sunColor.z,
-                std::max(settings.RtRayBias, 0.0001f)};
-            rtPc.FrameIndex = frameIndex;
+                DescriptorSetUpdate tlasUpd{};
+                tlasUpd.binding = 0u;
+                tlasUpd.type = DescriptorType::AccelerationStructure;
+                tlasUpd.accelerationStructures = {tlasSlot};
+                device->UpdateDescriptorSet(set, tlasUpd);
+                device->UpdateCombinedImageSamplers(
+                    set, 1u, std::vector<Rendering::TextureHandle>{depthTex},
+                    std::vector<Rendering::SamplerHandle>{m_PointSampler});
+                device->UpdateCombinedImageSamplers(
+                    set, 2u, std::vector<Rendering::TextureHandle>{nrTex},
+                    std::vector<Rendering::SamplerHandle>{m_PointSampler});
+                device->UpdateCombinedImageSamplers(
+                    set, 3u, std::vector<Rendering::TextureHandle>{envTex},
+                    std::vector<Rendering::SamplerHandle>{m_LinearSampler});
+                device->UpdateStorageImageBinding(set, 4u, radTex);
+                device->UpdateStorageImageBinding(set, 5u, hitTex);
+                device->UpdateStorageBufferBinding(set, 6u, matBuf, 0u, matBytes);
+                device->UpdateBufferBinding(set, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+                device->UpdateStorageBufferBinding(set, 8u, exposure.Buffer, exposure.Offset, exposure.Size);
+                device->UpdateCombinedImageSamplers(set, 9u, std::vector<Rendering::TextureHandle>{m_BlueNoiseTexture},
+                                                    std::vector<Rendering::SamplerHandle>{m_PointSampler});
 
-            const TlasSlotHandle tlasSlot = m_RtReflTlasSlot;
-            const RenderGraph::RGAccelerationStructure tlasRG = tlasRes.TlasRG;
-            const BufferHandle matBuf = tlasRes.MaterialTableBuffer;
-            const size_t matBytes = tlasRes.MaterialTableBytes;
-            d.Frame.AddComputePass(
-                d.PassName("RTReflections").c_str(), PassPhase::kDefault,
-                [&](RenderGraph::RGPassBuilder& p)
-                {
-                    p.UsePipeline(m_RtReflPipeline);
-                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
-                    if (tlasRG.IsValid())
-                        p.Read(tlasRG);
-                    p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
-                    p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
-                    p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
-                    p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
-                    p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
-                },
-                [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes,
-                 viewParams, exposure, rtPc, gx, gy](
-                    RenderGraph::RGContext& ctx)
-                {
-                    auto* device = ctx.GetDevice();
-                    if (!device || !ctx.Cmd)
-                        return;
-                    const auto pipe = ctx.GetOrCreatePipelineVariant(m_RtReflPipeline);
-                    if (!pipe.IsValid())
-                        return;
-                    auto set = device->CreateDescriptorSet(m_RtReflSet0);
-                    if (!set.IsValid())
-                        return;
-                    const auto depthTex = ctx.GetTexture(depth);
-                    const auto nrTex = ctx.GetTexture(normalRoughness);
-                    const auto envTex = ctx.GetTexture(input);
-                    const auto radTex = ctx.GetTexture(radiance);
-                    const auto hitTex = ctx.GetTexture(hitData);
-                    if (!depthTex.IsValid() || !nrTex.IsValid() || !envTex.IsValid() ||
-                        !radTex.IsValid() || !hitTex.IsValid())
-                        return;
-
-                    DescriptorSetUpdate tlasUpd{};
-                    tlasUpd.binding = 0u;
-                    tlasUpd.type = DescriptorType::AccelerationStructure;
-                    tlasUpd.accelerationStructures = {tlasSlot};
-                    device->UpdateDescriptorSet(set, tlasUpd);
-                    device->UpdateCombinedImageSamplers(
-                        set, 1u, std::vector<Rendering::TextureHandle>{depthTex},
-                        std::vector<Rendering::SamplerHandle>{m_PointSampler});
-                    device->UpdateCombinedImageSamplers(
-                        set, 2u, std::vector<Rendering::TextureHandle>{nrTex},
-                        std::vector<Rendering::SamplerHandle>{m_PointSampler});
-                    device->UpdateCombinedImageSamplers(
-                        set, 3u, std::vector<Rendering::TextureHandle>{envTex},
-                        std::vector<Rendering::SamplerHandle>{m_LinearSampler});
-                    device->UpdateStorageImageBinding(set, 4u, radTex);
-                    device->UpdateStorageImageBinding(set, 5u, hitTex);
-                    device->UpdateStorageBufferBinding(set, 6u, matBuf, 0u, matBytes);
-                    device->UpdateBufferBinding(set, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
-                    device->UpdateStorageBufferBinding(set, 8u, exposure.Buffer, exposure.Offset, exposure.Size);
-                    device->UpdateCombinedImageSamplers(set, 9u, std::vector<Rendering::TextureHandle>{m_BlueNoiseTexture},
-                                                        std::vector<Rendering::SamplerHandle>{m_PointSampler});
-
-                    ctx.Cmd->SetPipeline(pipe);
-                    ctx.Cmd->SetPushConstants(rtPc);
-                    ctx.Cmd->BindDescriptorSet(0u, set, pipe);
-                    ctx.Cmd->Dispatch(gx, gy, 1u);
-                });
-            dispatchedRtRefl = true;
-        }
+                ctx.Cmd->SetPipeline(pipe);
+                ctx.Cmd->SetPushConstants(rtPc);
+                ctx.Cmd->BindDescriptorSet(0u, set, pipe);
+                ctx.Cmd->Dispatch(gx, gy, 1u);
+            });
     }
-
-    if (!dispatchedRtRefl)
+    else
     {
         d.Frame.AddPass(
             d.PassName("Intersect").c_str(), PassPhase::kDefault,
