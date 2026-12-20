@@ -2210,7 +2210,9 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     int32_t effectiveH = height;
 
     config.ProjectRoot = projectRoot;
-    config.AutoExecuteStandaloneWebGL = false;
+    // Without a render-graph callback nobody consumes the recorded frame.
+    // Real editor viewports keep their pending frame until the next render tick.
+    config.AutoExecuteStandaloneWebGL = m_RenderGraphTick == 0;
     config.StartPaused = !activelyPlaying;
     config.Viewport.DevicePixelRatio = devicePixelRatio;
     config.Viewport.EnableHardwareAudio = true;
