@@ -16,6 +16,7 @@
 #include "Animation/Nodes/BlendSpace1DNode.h"
 #include "Animation/Nodes/BlendSpace2DNode.h"
 #include "Animation/Nodes/MotionMatchingNode.h"
+#include "Animation/PoseUtilities.h"
 #include "Animation/Nodes/ClipPlayerNode.h"
 #include "Animation/Nodes/StateMachineNode.h"
 #include "Components/Animation/Animator.h"
@@ -4109,4 +4110,80 @@ TEST_F(MotionMatchingTests, FacingSelectsTheTurningClipEvenAtRest)
     Tick(0, 10);
     ASSERT_EQ(Pose.BoneCount, 2u);
     EXPECT_NEAR(Pose.Rotations[0].Rotate(Mathematics::Vector3(0, 0, 1)).x, std::sin(0.5f), 0.001f);
+}
+
+TEST_F(MotionMatchingTests, SharesFramesButNotPlaybackAndReplacesEditedData)
+{
+    auto clip = LocomotionClip(1, 0, 0);
+    Matching->AddClip(clip);
+    Animation::MotionMatchingNode peer(GUID{});
+    peer.AddClip(clip);
+    Tick(1, 8);
+    Animation::AnimationPose other;
+    peer.Evaluate(Context, other);
+    EXPECT_TRUE(peer.SharesDatabaseWith(*Matching));
+    EXPECT_NEAR(other.Positions[0].z, 0.05f, 0.001f);
+    EXPECT_NEAR(Pose.Positions[0].z, 0.4f, 0.001f);
+
+    clip->SetChannelsAndDurationForTest(LocomotionClip(2, 0, 0)->GetChannels(), 1);
+    Tick(2, 1);
+    EXPECT_FALSE(peer.SharesDatabaseWith(*Matching));
+    peer.Evaluate(Context, other);
+    EXPECT_TRUE(peer.SharesDatabaseWith(*Matching));
+    EXPECT_NEAR(other.Positions[0].z, 0.1f, 0.001f);
+
+    Animation::SkeletonData longer = Skeleton;
+    longer.RestTranslation = {0, 0, 0, 0, 0.3f, 0};
+    Context.TargetSkeleton = &longer;
+    peer.Evaluate(Context, other);
+    EXPECT_FALSE(peer.SharesDatabaseWith(*Matching));
+}
+
+TEST_F(MotionMatchingTests, HoldsThePlantedAnkleAcrossActorMotionAndReleasesOnTeleport)
+{
+    Skeleton.BoneCount = 4;
+    Skeleton.Parent = {-1, 0, 1, 2};
+    Skeleton.BoneNames = {"root", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"};
+    Skeleton.RestTranslation = {0, 0, 0, 0, 1, 0, 0, -0.45f, 0.16f, 0, -0.45f, -0.16f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Animation::MotionEnvironment environment;
+    Context.Environment = &environment;
+    environment.Position.X = 10000000;
+    Tick(0, 1);
+    environment.Position.X += 0.06;
+    Tick(0, 1);
+    auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].x, -0.06f, 0.001f);
+    EXPECT_NEAR(world.Positions[3].y, 0.1f, 0.001f);
+    environment.Position.X += 2;
+    Tick(0, 1);
+    world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].x, 0, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, SelectsAnUnblockedStopAndResumesWhenThePathClears)
+{
+    struct Wall final : Animation::MotionEnvironment
+    {
+        bool Present = true;
+        bool Blocked(Mathematics::WorldPosition, Mathematics::WorldPosition to) const override
+        {
+            return Present && to.Z >= 1.5;
+        }
+    } wall;
+    Context.Environment = &wall;
+    Matching->AddClip(LocomotionClip(2, 0, 0));
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Tick(2, 20);
+    const auto stopped = Pose.Positions[0].z;
+    EXPECT_GT(stopped, 0.1f);
+    EXPECT_LT(stopped, 0.8f);
+    Tick(2, 6);
+    EXPECT_NEAR(Pose.Positions[0].z, stopped, 0.001f);
+    wall.Present = false;
+    Tick(2, 10);
+    EXPECT_GT(Pose.Positions[0].z, stopped + 0.65f);
 }

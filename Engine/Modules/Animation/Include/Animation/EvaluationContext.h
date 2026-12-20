@@ -16,6 +16,7 @@ namespace Animation
 class AnimationEventCollector;
 class SkeletonProfile;
 class PoseStack;
+struct MotionEnvironment;
 
 // Per-Evaluate context passed through the animation graph. Replaces the v1
 // `Evaluate(deltaTime, outPose)` signature with one that carries the source
@@ -42,6 +43,8 @@ struct EvaluationContext
     // The share of the graph's output pose that the node being evaluated supplies: 1 at the root, scaled by each
     // blend above it (EvaluateAtWeight). A clip player fires its events only while this is above 0.
     float                   Weight         = 1.0f;
+    // The host supplies world placement and optional obstacle queries for this evaluation only.
+    const MotionEnvironment* Environment = nullptr;
 };
 
 // Evaluates `child` into `outPose` for a node whose output takes `weight` of the child's pose, so the child's Weight

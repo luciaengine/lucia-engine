@@ -23,10 +23,6 @@ namespace
     {
         const float dot = std::clamp(Mathematics::Vector3::Dot(from, to), -1.0f, 1.0f);
 
-        // Nearly identical directions
-        if (dot > 0.9999f)
-            return Mathematics::Quaternion::Identity();
-
         // Nearly opposite directions
         if (dot < -0.9999f)
         {
@@ -39,9 +35,9 @@ namespace
             return Mathematics::Quaternion::FromAxisAngle(perp, Mathematics::Pi);
         }
 
-        Mathematics::Vector3 axis = Mathematics::Vector3::Cross(from, to).Normalize();
-        float angle = std::acos(dot);
-        return Mathematics::Quaternion::FromAxisAngle(axis, angle);
+        // Keep small stance corrections even when the dot product rounds to one.
+        const auto axis = Mathematics::Vector3::Cross(from, to);
+        return Mathematics::Quaternion(1.0f + dot, axis.x, axis.y, axis.z).Normalized();
     }
 
 } // namespace

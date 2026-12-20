@@ -1,0 +1,8 @@
+{
+  "name": "motion-matching",
+  "displayName": "Motion Matching",
+  "version": "1.0.0",
+  "description": "Start with a locomotion graph that matches poses to movement, locks planted feet and checks paths for obstacles. Assign a rigged model with embedded animation clips.",
+  "icon": "Preview/icon.svg",
+  "assets": "Assets/"
+}
