@@ -41,6 +41,7 @@ public:
     ClothFolds Folds;
     ContactRelief Relief;
     int Layer = 0;
+    bool FittedPlayback = false;
 
     // The swept BVH uses radial normals for starter volumes. On a moving
     // arm or leg the outward side instead comes from the attached skin.
@@ -87,6 +88,7 @@ class LiveCloth
     std::vector<Point> m_Delta;
     std::vector<unsigned char> m_Moved;
     std::vector<ClothBody::Anchor> m_Anchors;
+    bool m_Playback = false;
     size_t m_BodyVertices = 0;
     struct Edge { uint32 A, B; float Length; };
     std::vector<Edge> m_Edges, m_ContactEdges;
@@ -287,13 +289,20 @@ class LiveCloth
     }
 
 public:
+    bool Bound(size_t vertices, size_t bodyVertices) const
+    {
+        return m_Playback && !m_Anchors.empty() && m_Anchors.size() == vertices && m_BodyVertices == bodyVertices;
+    }
+
     void Step(const Mesh& mesh,std::span<const float> palette,float dt,Point wind,float stiffness,
               float damping,int id,ClothContacts& contacts,Vector<Vertex>& out)
     {
-        if (m_Bind.size() != mesh.Vertices.size() || m_BodyVertices != contacts.Body.VertexCount())
+        if (m_Playback != contacts.FittedPlayback || m_Bind.size() != mesh.Vertices.size() ||
+            m_BodyVertices != contacts.Body.VertexCount())
         {
             *this = {};
             m_BodyVertices = contacts.Body.VertexCount();
+            m_Playback = contacts.FittedPlayback;
             Init(mesh);
         }
         const auto n = m_Bind.size();
@@ -321,7 +330,8 @@ public:
         {
             for (size_t i = 0; i < n; ++i)
                 m_Unsmoothed[i] = contacts.Folds.Apply(mesh,i,id,m_Bind[i],m_Unsmoothed[i]);
-            contacts.Body.FitPose(m_Unsmoothed);
+            if (!m_Playback)
+                contacts.Body.FitPose(m_Unsmoothed);
         }
         if (!initial)
             m_Start = m_Current;
@@ -345,7 +355,7 @@ public:
             m_Inverse[i] = glm::inverse(glm::mat3(skin));
             m_Target[i] = target;
         }
-        if (conform)
+        if (conform && !m_Playback)
         {
             m_Unsmoothed = m_Target;
             SmoothFit(contacts.Body);
@@ -374,7 +384,7 @@ public:
                 m_Previous[i] = p;
                 m_Current[i] = glm::mix(m_Target[i],q,m_Free[i]*(1.f-.12f*stiffness));
             }
-            for (int iteration = 0; iteration < 4; ++iteration)
+            for (int iteration = 0; iteration < (m_Playback ? 1 : 4); ++iteration)
                 for (auto [a,b,length] : m_Edges)
                 {
                     auto d = m_Current[b]-m_Current[a];
@@ -388,6 +398,29 @@ public:
                     m_Current[a] += d*m_Free[a];
                     m_Current[b] -= d*m_Free[b];
                 }
+        }
+        if (conform && m_Playback)
+        {
+            // The spring moves relative to its fitted triangle. Limit inward
+            // travel along its posed normal, retaining tangential wind motion.
+            for (size_t i = 0; i < n; ++i)
+            {
+                const auto normal = contacts.Body.Outward(m_Anchors[i]);
+                auto offset = m_Current[i]-m_Target[i];
+                const float reach = gap*(1.f+3.f*(1.f-stiffness))*m_Free[i];
+                const float length = glm::length(offset);
+                if (length > reach)
+                    offset *= reach/length;
+                offset -= normal*std::min(0.f,glm::dot(offset,normal)+.001f);
+                m_Current[i] = m_Target[i]+offset;
+                auto p = contacts.Weld(m_Bind[i],m_Current[i]);
+                if (contacts.Relief.Loaded())
+                    p = contacts.Relief.Separate(contacts.Folds,SkinInfluence::At(mesh,i).Joint,p,id);
+                const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
+                std::copy_n(glm::value_ptr(joined),3,out[i].Position);
+            }
+            SurfaceNormals(mesh,out);
+            return;
         }
         ClothFoldContact folds;
         for (size_t i = 0; i < n; ++i)
