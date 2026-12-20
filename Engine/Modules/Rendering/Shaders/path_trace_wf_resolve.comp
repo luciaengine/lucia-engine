@@ -94,6 +94,29 @@ vec3 WfGlassImage(vec3 hit, vec3 normal, float depth, float radius, float ior,
     return image;
 }
 
+void WfWriteHdr(ivec2 p, vec2 curFullUv, float gDepth, vec3 sceneLin, float sky)
+{
+    if (gDepth <= 0.0)
+    {
+        imageStore(uOutputHdr, p, textureLod(uSourceHdr, curFullUv, 0.0));
+    }
+    else
+    {
+        vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
+        vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
+        vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
+        vNear.xyz /= vNear.w;
+        vMid.xyz  /= vMid.w;
+        vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
+        vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
+        sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv, 1.0 - sky);
+        vec3 hdr = sceneLin * GE_PreExposure();
+        if (sky > 0.0)
+            hdr += sky * textureLod(uSourceHdr, curFullUv, 0.0).rgb;
+        imageStore(uOutputHdr, p, vec4(hdr, 1.0));
+    }
+}
+
 void main()
 {
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
@@ -104,6 +127,20 @@ void main()
     bool useRestirGi = ((uFlags.z & 8u) != 0u);
     uint prevW = max(1u, uPrevDims.x);
     uint prevH = max(1u, uPrevDims.y);
+
+    // Uniform across the workgroup. Nothing downstream needs demodulated
+    // lighting, material guides or history for these single-sample frames.
+    if (WfDirectHdr())
+    {
+        if (inBounds)
+        {
+            vec4 diffuse = ge_wfState[WfIndex(pxIdx, kWfFrameDiff)];
+            vec3 specular = ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb;
+            vec2 uv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
+            WfWriteHdr(p, uv, diffuse.w, diffuse.rgb + specular, 0.0);
+        }
+        return;
+    }
 
     vec4 cg0 = inBounds ? ge_ptGuide[pxIdx].Surface : vec4(0.0, 0.0, 0.0, -1.0);
     vec4 cg1 = inBounds ? PtMaterialLobe(ge_ptGuide[pxIdx].Material, 0u) : vec4(0.0);
@@ -135,7 +172,8 @@ void main()
         {
             frameDiff = ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb;
             frameSpec = ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb;
-            gBounce1Dist = ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].w;
+            if (WfNeedsGeometryHistory())
+                gBounce1Dist = ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].w;
         }
         // Stationary accumulation must not remodulate history with jittered receiver colors.
         if (movingTransmission && (stateFlags & kWfStateIsGlass) != 0u)
@@ -143,7 +181,8 @@ void main()
             // A Fresnel reflection can replace the transmitted sample. Fill
             // just that guide from nearby transmitted rays on the same surface.
             // A borrowed tint cannot establish which surface this path hit.
-            receiver = ge_wfState[WfIndex(pxIdx, kWfB1Pos)].w;
+            if (WfNeedsGeometryHistory())
+                receiver = ge_wfState[WfIndex(pxIdx, kWfB1Pos)].w;
             float packedTint = ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w;
             if (packedTint == 0.0)
             {
@@ -190,7 +229,7 @@ void main()
     // Ray generation stores distance from the camera, not from the near plane.
     // Reuse its exact primary hit for GI connections and cache deposits.
     // Deferred hits and single sky misses only store the previous position.
-    vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
+    vec3 gHitPos = hasPrimary && WfNeedsGeometryHistory() ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
     GE_PTStoredGi outGiReservoir = GE_PTStoredGi(vec4(0.0), uvec4(0u));
@@ -432,6 +471,13 @@ void main()
         frameSpec /= float(spp);
         if (gDepth > 0.0 && traceThisPixel)
         {
+            // The glass guide has zero diffuse albedo and a unit specular tint.
+            // Keep the opaque fraction's lighting in the same history as refraction.
+            if (gIsGlass && spp == 1u)
+            {
+                frameSpec += frameDiff;
+                frameDiff = vec3(0.0);
+            }
             // Later samples can hit diffuse geometry behind a glass or emissive first hit.
             if (spp > 1u && any(greaterThan(frameDiff, vec3(0.0))) && all(equal(gDiffAlbedo, vec3(0.0))))
                 gDiffAlbedo = vec3(1.0);
@@ -447,7 +493,7 @@ void main()
     }
 
     // Uniform across the group, including out-of-bounds lanes.
-    if ((uFlags.w & 3u) != 0u)
+    if (uFlags.y != 0u && (uFlags.w & 3u) != 0u)
         PtPublishMotionTile(lid, useRestirGi, traceThisPixel, gHitPos, gDepth,
                             gNormal, gSpecRough, frameDiff, frameSpec);
 
@@ -1100,6 +1146,17 @@ void main()
         outDiffGrad = outSpecGrad = -1.0 - sky;
         outDiffCount = outSpecCount = 1.0;
     }
+    if ((uFlags.z & 1u) == 0u)
+    {
+        vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
+        WfWriteHdr(p, curFullUv, gDepth, sceneLin, max(0.0, -outDiffGrad - 1.0));
+
+        // Without accumulation or denoising, the HDR image is the final consumer.
+        // Re-enabling accumulation invalidates history in the scene hash.
+        if (uFlags.y == 0u)
+            return;
+    }
+
     PtStoreColor(pxIdx, vec4(outDiffMean, outDiffCount), vec4(outSpecMean, outSpecCount));
     PtStoreMoments(pxIdx, vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad),
                    vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad));
@@ -1163,29 +1220,4 @@ void main()
     // Use the original ray depth. A mixed silhouette can inherit a foreground depth.
     if (cg0.w > 0.0)
         ge_ptGiReservoirs[pxIdx] = outGiReservoir;
-
-    if ((uFlags.z & 1u) == 0u)
-    {
-        if (gDepth <= 0.0)
-        {
-            imageStore(uOutputHdr, p, textureLod(uSourceHdr, curFullUv, 0.0));
-        }
-        else
-        {
-            vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
-            float sky = max(0.0, -outDiffGrad - 1.0);
-            vec2 ndc = vec2(curFullUv.x * 2.0 - 1.0, 1.0 - curFullUv.y * 2.0);
-            vec4 vNear = uInvProj * vec4(ndc, 1.0, 1.0);
-            vec4 vMid  = uInvProj * vec4(ndc, 0.5, 1.0);
-            vNear.xyz /= vNear.w;
-            vMid.xyz  /= vMid.w;
-            vec3 ro = (uInvView * vec4(vNear.xyz, 1.0)).xyz;
-            vec3 rd = normalize((uInvView * vec4(vMid.xyz, 1.0)).xyz - ro);
-            sceneLin = PtApplyHeightFog(sceneLin, rd, gDepth, curFullUv, 1.0 - sky);
-            vec3 hdr = sceneLin * GE_PreExposure();
-            if (sky > 0.0)
-                hdr += sky * textureLod(uSourceHdr, curFullUv, 0.0).rgb;
-            imageStore(uOutputHdr, p, vec4(hdr, 1.0));
-        }
-    }
 }

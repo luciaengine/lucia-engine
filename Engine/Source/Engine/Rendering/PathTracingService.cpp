@@ -92,12 +92,13 @@ struct alignas(16) TraceParamsUBO
     float CameraPos[3]{};
     uint32_t CacheIndex{};
     float PrevViewProj[16]{};
-    float PrevCameraPos[4]{};
+    float PrevCameraPos[3]{};
+    uint32_t DefaultWhite{};
     float ScalarParams[4]{};      // x = skyIntensity, y = radianceClamp, z = hasSkyCube, w = totalEmissiveWeight
     uint32_t Dims[4]{};           // x = width, y = height, z = tlasInstanceCount, w = lightCount
     uint32_t TraceCfg[4]{};       // x = maxBounces, y = spp, z = frameIndex, w = emissiveTriCount
     uint32_t Flags[4]{};          // x = hardReset, y = accumulate, z = denoise(bit0)|hasEnvCdf(bit1)|..., w = motionFlags
-    uint32_t ExtraCounts[4]{};    // x = skinnedRowMapCount, y = hasBindlessTextures, z = matFlagCount, w = skyMaxMip
+    uint32_t ExtraCounts[4]{};    // x = skinnedRowMapCount, y = flat normal index + 1 (0 disables bindless), z = matFlagCount, w = skyMaxMip
     uint32_t PrevDims[4]{};       // x = prevTraceW, y = prevTraceH, z = fullW, w = fullH
     Mathematics::Vector4 CameraPosRel{};       // xyz = eye relative to render origin, w = hasHeightFog (>0.5)
     Mathematics::Vector4 TerrainBoundsXZ{};    // xy = cornerXZ, zw = authoredSizeXZ
@@ -1152,9 +1153,12 @@ void PathTracingService::LoadShaders()
         auto standard = *desc;
         standard.Specialization.emplace().AddConstant(0u, kTransmissionFlag);
         standard.DebugName += ".Standard";
-        const auto id = m_Device->InternComputePipeline(standard);
-        if (id.IsValid())
-            m_StandardPipelines.InsertOrAssign(full.Value, id);
+        StandardPipelines variants{};
+        variants.General = m_Device->InternComputePipeline(standard);
+        standard.Specialization->AddConstant(2u, 1u);
+        standard.DebugName += ".MeshOnly";
+        variants.MeshOnly = m_Device->InternComputePipeline(standard);
+        m_StandardPipelines.InsertOrAssign(full.Value, variants);
     }
     loadCompute("Shaders/path_trace_wf_resolve.shaderpkg", "PathTracing.WF.Resolve", m_WfResolvePipeline,
                 m_WfResolveMeta, m_WfResolveSet0Layout);
@@ -1944,12 +1948,17 @@ bool PathTracingService::CanDeclarePass() const
            m_PointSampler.IsValid();
 }
 
-Rendering::ComputePipelineId PathTracingService::MaterialPipeline(Rendering::ComputePipelineId full) const
+Rendering::ComputePipelineId PathTracingService::MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const
 {
     if (!m_NeedsExtendedMaterials)
     {
         if (const auto* standard = m_StandardPipelines.Find(full.Value))
-            return *standard;
+        {
+            if (meshOnly && standard->MeshOnly.IsValid())
+                return standard->MeshOnly;
+            if (standard->General.IsValid())
+                return standard->General;
+        }
     }
     return full;
 }
@@ -1979,7 +1988,8 @@ bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width,
                  "PathTracing.WF.Queues");
 }
 
-void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings& settings)
+void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,
+                                               const PathTracingOutdoorDesc& outdoor, bool hasHeightFog)
 {
     if (!m_Device || !settings.Enabled)
         return;
@@ -2019,6 +2029,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
         m_Device->RequestComputePipeline(m_CacheDecayPipeline);
     if (settings.WavefrontSorting)
     {
+        const auto& effectiveOutdoor = m_HasOutdoorOverride ? m_OutdoorOverride : outdoor;
+        const bool meshOnly = !effectiveOutdoor.HasTerrain && !effectiveOutdoor.HasWater && !hasHeightFog;
         for (Rendering::ComputePipelineId pid :
              {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfDirectOpaquePipeline, m_WfOpaquePipeline,
               m_WfAnalyticPipeline, m_WfPrepPipeline,
@@ -2026,7 +2038,7 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
               m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
-                m_Device->RequestComputePipeline(MaterialPipeline(pid));
+                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly));
         }
     }
     if (!m_SkinnedGeometry && m_MeshRegistry != nullptr)
@@ -2373,7 +2385,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                    (settings.CheckerboardTracing ? 4u : 0u) |
                                    (settings.HybridGBufferPrimary ? 8u : 0u) |
                                    (settings.TemporalUpscale ? 16u : 0u) |
-                                   (settings.WavefrontSorting ? 32u : 0u);
+                                   (settings.WavefrontSorting ? 32u : 0u) |
+                                   (settings.Accumulate ? 64u : 0u);
 
     uint64_t sceneHash = 14695981039346656037ull;
     sceneHash = FnvMix(sceneHash, &worldId, sizeof(worldId));
@@ -2643,7 +2656,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.PrevCameraPos[0] = prevEye.x;
     ubo.PrevCameraPos[1] = prevEye.y;
     ubo.PrevCameraPos[2] = prevEye.z;
-    ubo.PrevCameraPos[3] = 1.0f;
+    ubo.DefaultWhite = hasBindless ? services.Textures().DefaultWhiteBindlessIndex() : 0u;
     ubo.ScalarParams[0] = skyIntensity;
     ubo.ScalarParams[1] = radianceClamp;
     ubo.ScalarParams[2] = hasSkyCube ? 1.0f : 0.0f;
@@ -2666,11 +2679,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
-    // With one analytic source and up to one box worth of triangles, sample each type directly
-    // during camera motion. The general kernel can use the same path on fallback.
-    const bool directLights = nonAmbientCount + emissiveTriCount < 3u ||
-        (cameraMoved && !objectsMoved && spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
-         emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f);
+    // With one analytic light and a small emitter, standalone frames can spend
+    // the reservoir search budget on a second visibility sample instead.
+    const bool smallEmitter = spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
+                              emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f;
+    const bool pairEmitter = smallEmitter && !settings.Accumulate && !runDenoise && !useRadianceCache &&
+                             !useRestirGi && !useCheckerboard;
+    const bool directLights = nonAmbientCount + emissiveTriCount < 3u || pairEmitter ||
+                              (smallEmitter && cameraMoved && !objectsMoved);
     const bool resolveCoverage = nativeMotion && runDenoise && !useMetalFXDenoised && !neuralDenoise &&
                                  settings.DenoiseIterations == 2 && !objectsMoved && !useCheckerboard;
     // Keep stationary, neural, and higher-sample histories at full precision.
@@ -2682,10 +2698,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                    (hasNormalRoughness ? 256u : 0u) | (segmentLighting ? 512u : 0u) |
                    (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u) |
                    (resolveCoverage ? 4096u : 0u) |
-                   (compactColor ? 8192u : 0u) | (vb->PrevCompactColor ? 16384u : 0u);
+                   (compactColor ? 8192u : 0u) | (vb->PrevCompactColor ? 16384u : 0u) |
+                   (pairEmitter ? 32768u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
-    ubo.ExtraCounts[1] = hasBindless ? 1u : 0u;
+    ubo.ExtraCounts[1] = hasBindless ? services.Textures().DefaultFlatNormalBindlessIndex() + 1u : 0u;
     ubo.ExtraCounts[2] = matFlagCount;
     ubo.ExtraCounts[3] = iblMaxMip;
     ubo.PrevDims[0] = prevTraceW;
@@ -3091,12 +3108,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             rayGenLayout = &m_WfDirectSet0Layout;
             rayGenName = "PathTracing.WF.RayGen.Direct.S";
         }
-        rayGen = MaterialPipeline(rayGen);
+        // An outdoor override or a supplied fog buffer requires the full intersection
+        // and segment lighting code, even when the previous view had neither.
+        const bool meshOnly = !effectiveOutdoor.HasTerrain && !effectiveOutdoor.HasWater && !hasHeightFog;
+        rayGen = MaterialPipeline(rayGen, meshOnly);
         const bool opaqueDiffuse = opaqueGeometry && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
-        const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline);
+        const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly);
         const bool opaqueGlossy = opaqueGeometry && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
-        const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline);
-        const auto delta = MaterialPipeline(m_WfDeltaPipeline);
+        const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly);
+        const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly);
         for (uint32_t s = 0u; s < spp; ++s)
         {
             // The final bounce can leave bank zero populated. Start each
