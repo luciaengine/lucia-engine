@@ -4,6 +4,7 @@
       <UIElement class="lucai-icon lucai-icon-group" />
     </Button>
     <TextField id="Title" class="lucai-frame-title" tooltip="Rename frame" />
+    <Button id="Render" class="lucai-frame-action lucai-render-group" text="Render videos" tooltip="Render all video tasks in this group as new takes" />
     <Button id="Remove" class="lucai-frame-action" text="×" tooltip="Remove frame" />
   </UIElement>
   <UIElement id="Resize" class="lucai-text-resize-corner lucai-frame-grip" tooltip="Drag to resize group">

@@ -595,8 +595,9 @@
     pointer-events: none;
 }
 
-.lucai-frame-outline-layer {
-    z-index: 8;
+.lucai-layout-picker {
+    width: 110px;
+    flex-shrink: 0;
 }
 
 .lucai-frame-outline.lucai-frame-selected {
@@ -656,6 +657,10 @@
     background-image-tint: var(--ui_icon_tint_hover);
 }
 
+.lucai-note {
+    z-index: 9;
+}
+
 .lucai-note .graph-node-header {
     background-color: #ad7d31;
 }
@@ -683,4 +688,8 @@
 .lucai-transport {
     flex-direction: row;
     gap: 4px;
+}
+
+.lucai-frame-action.lucai-render-group {
+    width: 108px;
 }

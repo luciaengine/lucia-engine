@@ -121,7 +121,7 @@ private:
     void QueueTasks(std::vector<GenerationTask> tasks, bool selectedOnly, bool compareTake);
     bool m_PauseQueue = false;
     void PlayPreview(bool fullscreen, bool restart);
-    void StartRun(bool selectedOnly, bool compareTake = true);
+    void StartRun(bool selectedOnly, bool compareTake = true, const std::string& frame = {});
     void StopRun();
     void StartNextTask();
     void FinishTask();

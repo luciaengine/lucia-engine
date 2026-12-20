@@ -21,6 +21,7 @@
       <Button id="LucAiAddVideo" class="small secondary lucai-toolbar-button" text="Generate Video" tooltip="Add a MiniMax H3 video task">
         <UIElement class="lucai-icon lucai-icon-video" />
       </Button>
+      <Dropdown id="LucAiLayout" class="lucai-layout-picker" tooltip="Board layout. Custom restores manual positions." />
       <Button id="LucAiGroup" class="small secondary icon-button lucai-toolbar-button" tooltip="Group the selected nodes in a frame">
         <UIElement class="lucai-icon lucai-icon-group" />
       </Button>

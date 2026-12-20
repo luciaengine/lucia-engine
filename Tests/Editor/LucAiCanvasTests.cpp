@@ -85,6 +85,42 @@ TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)
     EXPECT_EQ(run.Tasks[2].UpstreamImageId, "base");
 }
 
+TEST(LucAiCanvasTests, StripAndAutoRestoreManualPositionsAfterReload)
+{
+    auto graph = Workflow();
+    graph.Nodes.front().PositionX = -41.0f;
+    const auto measure = [](const Graph::Node&) { return std::pair{300.0f, 190.0f}; };
+    ArrangeBoard(graph, "Strip", measure);
+    EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.FindNode("base")->PositionY);
+    EXPECT_EQ(graph.Nodes.front().PositionY, graph.FindNode("base")->PositionY);
+    EXPECT_LT(graph.Nodes.front().PositionX, graph.FindNode("base")->PositionX);
+    ArrangeBoard(graph, "Auto", measure);
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    ArrangeBoard(saved, "Custom", measure);
+    EXPECT_EQ(saved.Nodes.front().PositionX, -41.0f);
+    EXPECT_EQ(saved.FindNode("base")->PositionY, 0.0f);
+}
+
+TEST(LucAiCanvasTests, GroupRenderOnlyQueuesVideosInTheRequestedFrame)
+{
+    auto graph = Workflow();
+    for (const auto* id : {"first", "second", "outside"})
+    {
+        auto video = Generator(id);
+        video.TypeId = kGenerateVideo;
+        video.Parameters[kFrame] = std::string_view(id) == "outside" ? "other" : "story";
+        graph.Nodes.push_back(std::move(video));
+        graph.Links.push_back({std::string("input-") + id, "prompt-input", kPromptPort, id, kPromptPort, {}});
+    }
+    const auto run = PlanGroupVideos(graph, "story");
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 2u);
+    EXPECT_EQ(run.Tasks.front().NodeId, "first");
+    EXPECT_EQ(run.Tasks.back().NodeId, "second");
+    EXPECT_FALSE(PlanGroupVideos(graph, "missing").Error.empty());
+}
+
 TEST(LucAiCanvasTests, PlansMiniMaxVideoAfterTheImageThatSuppliesItsFirstFrame)
 {
     auto graph = Workflow();

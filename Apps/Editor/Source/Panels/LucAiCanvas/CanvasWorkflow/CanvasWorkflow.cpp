@@ -222,6 +222,107 @@ void RecordOutputTake(Graph::Node& node, const std::string& file)
     node.Parameters.erase(kActiveTake);
 }
 
+void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure)
+{
+    auto& data = graph.Extensions;
+    const bool restoring = mode == "Custom";
+    struct Group
+    {
+        std::string Id;
+        std::array<std::vector<Graph::Node*>, 3> Rows;
+    };
+    std::vector<Group> groups;
+    for (auto& node : graph.Nodes)
+    {
+        const auto x = "customX:" + node.Id;
+        const auto y = "customY:" + node.Id;
+        if (restoring)
+        {
+            if (data.contains(x) && data.contains(y))
+            {
+                node.PositionX = static_cast<float>(data.GetFloat(x));
+                node.PositionY = static_cast<float>(data.GetFloat(y));
+            }
+            data.erase(x);
+            data.erase(y);
+            continue;
+        }
+        if (!data.contains(x))
+        {
+            data[x] = node.PositionX;
+            data[y] = node.PositionY;
+        }
+        const auto id = Parameter(node, kFrame);
+        auto group = std::ranges::find(groups, id, &Group::Id);
+        if (group == groups.end())
+        {
+            groups.push_back({id, {}});
+            group = groups.end() - 1;
+        }
+        const bool input = node.TypeId == kPrompt || node.TypeId == kNote;
+        group->Rows[input ? 0 : node.TypeId == kGenerateVideo ? 2 : 1].push_back(&node);
+    }
+    if (restoring)
+        data.erase(kBoardLayout);
+    else
+        data[kBoardLayout] = mode;
+
+    float top = 64.0f;
+    for (auto& group : groups)
+    {
+        float width = 0;
+        std::array<float, 3> heights{};
+        for (size_t row = 0; row < group.Rows.size(); ++row)
+        {
+            auto& nodes = group.Rows[row];
+            std::stable_sort(nodes.begin(), nodes.end(), [&data](const auto* a, const auto* b) {
+                return data.GetFloat("customX:" + a->Id) < data.GetFloat("customX:" + b->Id);
+            });
+            for (const auto* node : nodes)
+            {
+                const auto [w, h] = measure(*node);
+                width = std::max(width, w);
+                heights[row] = std::max(heights[row], h);
+            }
+        }
+        const float start = top;
+        const bool strip = mode == "Strip";
+        const float stack = heights[0] + heights[1] + 52.0f;
+        for (size_t row = 0; row < group.Rows.size(); ++row)
+        {
+            float left = 32.0f;
+            for (auto* node : group.Rows[row])
+            {
+                node->PositionX = left + (!strip && row == 2 ? width + 76.0f : 0.0f);
+                node->PositionY = strip ? top : start + (row == 1 ? heights[0] + 52.0f : 0.0f);
+                left += strip ? width + 24.0f : 2.0f * width + 152.0f;
+            }
+            if (strip && !group.Rows[row].empty())
+                top += heights[row] + 70.0f;
+        }
+        if (!strip)
+            top += std::max(stack, heights[2]);
+        top = std::max(top, start + static_cast<float>(data.GetFloat("frameHeight:" + group.Id))) + 144.0f;
+    }
+}
+
+CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame)
+{
+    CanvasRun batch;
+    for (const auto& node : graph.Nodes)
+    {
+        if (frame.empty() || node.TypeId != kGenerateVideo || Parameter(node, kFrame) != frame)
+            continue;
+        auto run = PlanRun(graph, node.Id);
+        if (!run.Error.empty())
+            return run;
+        batch.Tasks.push_back(std::move(run.Tasks.front()));
+    }
+    if (batch.Tasks.empty())
+        batch.Error = "Add a video task to this group first.";
+    return batch;
+}
+
 CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
 {
     FlatMap<std::string, Inputs> inputs;

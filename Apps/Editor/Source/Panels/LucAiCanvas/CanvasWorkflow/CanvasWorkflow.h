@@ -3,6 +3,8 @@
 #include "Graph/GraphModel.h"
 
 #include <array>
+#include <functional>
+#include <utility>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -82,6 +84,10 @@ struct LocalVideoFraming
 
 inline constexpr char kVideoSteps[] = "steps";
 inline constexpr int kMaxLocalSteps = 100;
+inline constexpr char kBoardLayout[] = "boardLayout";
+using NodeMeasure = std::function<std::pair<float, float>(const Graph::Node&)>;
+void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure);
+
 int VideoSteps(const Graph::Node& node);
 int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 
@@ -97,5 +103,6 @@ std::string OutputParameter(const Graph::Node& node);
 std::vector<std::string> OutputTakes(const Graph::Node& node);
 void RecordOutputTake(Graph::Node& node, const std::string& file);
 /// A selected run uses its upstream node’s saved result as a reference.
+CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame);
 CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput = {});
 } // namespace GameEngine::Editor::LucAi
