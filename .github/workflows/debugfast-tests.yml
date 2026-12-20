@@ -347,6 +347,29 @@ jobs:
           path: ${{ runner.temp }}\vcpkg-archives
           key: windows-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/triplets/**') }}
 
+      # A complete test build evicts the engine objects from the 4 GiB cache.
+      # Save the engine dependencies before compiling the test executables.
+      - name: Build Engine
+        shell: cmd
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}\vcpkg-archives
+        run: |
+          call "%VSDEVCMD%" -arch=x64 -host_arch=x64 || exit /b 1
+          set "VCPKG_ROOT=%GITHUB_WORKSPACE%\dependencies\vcpkg"
+          rem Let Ninja report independent errors in one run and cache successful compiles.
+          cmake --build --preset %PRESET% --target Engine --parallel 4 -- -k 0
+          set "buildExit=%ERRORLEVEL%"
+          sccache --show-stats
+          sccache --stop-server
+          exit /b %buildExit%
+
+      - name: Save sccache
+        if: "!cancelled() && steps.configure.outcome == 'success'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}\sccache
+          key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       # Builds the whole tree with the tests on. The build preset pins the
       # DebugFast configuration; parallelism stays at 4 for the runner's
       # 16 GB of memory.
@@ -364,13 +387,6 @@ jobs:
           sccache --show-stats
           sccache --stop-server
           exit /b %buildExit%
-
-      - name: Save sccache
-        if: "!cancelled() && steps.configure.outcome == 'success'"
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: ${{ runner.temp }}\sccache
-          key: windows-sccache-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Install software graphics drivers for the hosted runner
         shell: pwsh
