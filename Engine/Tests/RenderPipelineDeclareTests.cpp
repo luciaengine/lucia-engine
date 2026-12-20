@@ -50044,6 +50044,22 @@ TEST(RenderPipelineDeclareTests, PairedMotionFilterKeepsIndependentLobeWeightsAn
     EXPECT_NE(shader.find("greaterThanEqual(specHistory, vec2(minCount, 0.0))"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, CompactMotionTileLoadsTheOuterRingBeforeSharpReflectionsReadIt)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto reset = shader.find("tileNeedsOuterRing = 0u;");
+    const auto initialized = shader.find("barrier();", reset);
+    const auto vote = shader.find("tileAlbedo[i + kTileSize].w < kSharpSpecularRoughness", initialized);
+    const auto request = shader.find("atomicOr(tileNeedsOuterRing, 1u)", vote);
+    const auto published = shader.find("barrier();", request);
+    const auto ring = shader.find("tileNeedsOuterRing != 0u", published);
+    const auto loaded = shader.find("LoadDenoiseTap(", ring);
+    const auto ready = shader.find("barrier();", loaded);
+    ASSERT_NE(ready, std::string::npos);
+    EXPECT_LT(ready, shader.find("if (any(greaterThanEqual(p, dims)))", reset));
+    EXPECT_NE(shader.find("isSpecular && cRough < kSharpSpecularRoughness"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
 {
     const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
