@@ -194,15 +194,10 @@ void main()
         uint nextQ = kWfQueueDiffuse;
         if (canContinue)
         {
-            if (hs.TransWeight <= 0.01 && !hs.HasSss && hs.CoatProb <= 1e-4 && hs.SpecProb <= 0.25)
-                needNext = PtSampleDiffuseBounce(hs, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, nextQ);
-            else
-            {
-                ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
-                needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,
-                                                 prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
-                                                 sampleDiff, sampleSpec, nextQ);
-            }
+            ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
+            needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,
+                                             prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
+                                             sampleDiff, sampleSpec, nextQ);
         }
 
         if (needNext && bounce >= 2u)

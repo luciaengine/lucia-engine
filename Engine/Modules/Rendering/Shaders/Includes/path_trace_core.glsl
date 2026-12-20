@@ -2648,31 +2648,6 @@ bool PtTraceClosestHit(vec3 ro, vec3 rd, float tMin, float tMax,
     return true;
 }
 
-// Lean diffuse-only bounce sampler for Wavefront diffuse queue (avoids glass/clearcoat/SSS registers).
-bool PtSampleDiffuseBounce(GE_HitSurface hs, inout uint seed, inout vec3 ro, inout vec3 rd,
-                           inout vec3 throughput, inout float prevBsdfPdf, inout bool prevWasDelta,
-                           inout float prevLobeRoughness, out uint nextQueueKind)
-{
-    vec2 u = vec2(Rand01(seed), Rand01(seed));
-    vec3 coatAtten = (hs.Surf.ClearCoat > 1e-4)
-        ? mix(vec3(1.0), hs.Surf.CoatColor * (vec3(1.0) - hs.FcV), hs.Surf.CoatDarkening * hs.Surf.ClearCoat)
-        : vec3(1.0);
-    vec3 kD = (vec3(1.0) - hs.Fv) * (1.0 - hs.Surf.Metalness);
-    vec3 nextDir = vec3(0.0);
-    float mixPdf = 0.0;
-    if (!PtSampleGuidedDiffuse(hs.HitPos, hs.GeomN, hs.Surf.N, Rand01(seed), u, nextDir, mixPdf))
-        return false;
-    float nDotL = max(1e-4, dot(hs.Surf.N, nextDir));
-    prevBsdfPdf = mixPdf;
-    prevWasDelta = false;
-    prevLobeRoughness = 1.0;
-    throughput *= coatAtten * kD * hs.Surf.Albedo * (nDotL / kPi) / max(1e-4, hs.DiffProb * mixPdf);
-    rd = nextDir;
-    ro = hs.HitPos + hs.GeomN * 0.003;
-    nextQueueKind = 0u;
-    return true;
-}
-
 float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float selDist)
 {
     if ((rSelKey & kEmissiveLightBit) == 0u)
@@ -2871,7 +2846,8 @@ bool PtReadSurfaceAt(GE_HitSurface hit, vec3 point, out vec3 indirect)
         uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
         if (ge_ptRadCache[slot].KeyAndFrameRgb.x == key && ge_ptRadCache[slot].FrameCountMeta.z >= 16u)
         {
-            indirect = ge_ptRadCache[slot].MeanAndShortR.rgb * hit.Surf.Albedo * (1.0 - hit.Surf.Metalness);
+            vec3 diffuse = (1.0 - hit.Fv) * hit.Surf.Albedo * (1.0 - hit.Surf.Metalness);
+            indirect = ge_ptRadCache[slot].MeanAndShortR.rgb * diffuse / max(hit.DiffProb, 1e-4);
             return true;
         }
     }

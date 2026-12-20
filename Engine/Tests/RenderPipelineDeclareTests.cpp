@@ -49366,8 +49366,42 @@ TEST(RenderPipelineDeclareTests, ReflectionsVaryIndirectSurfaceLookupAcrossPixel
     for (const auto* stage : {"path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
     {
         const auto shader = GE::Tests::ReadSssrShaderSource(stage);
-        EXPECT_NE(shader.find("PtReuseSpecularReceiver(hs, pxIdx, throughput, sampleSpec)"), std::string::npos);
+        EXPECT_NE(shader.find("PtReuseSpecularReceiver(hs, pxIdx,"), std::string::npos);
     }
+}
+
+TEST(RenderPipelineDeclareTests, IndirectPathsSelectTheLobeBeforeReusingDiffuseLight)
+{
+    // Sampling diffuse unconditionally but dividing by its selection probability
+    // adds energy at every bounce. The diffuse queue needs the same mixture.
+    const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    EXPECT_EQ(diffuse.find("PtSampleDiffuseBounce("), std::string::npos);
+    EXPECT_NE(diffuse.find("SampleNextBounceCoord(hs, bounce,"), std::string::npos);
+    for (const auto* stage : {"path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(stage);
+        const auto incoming = shader.find("vec3 incoming = throughput;");
+        const auto sample = shader.find("needNext = SampleNextBounceCoord(");
+        const auto gate = shader.find("needNext && nextQ == kWfQueueDiffuse");
+        const auto reuse = shader.find("PtReuseSpecularReceiver(hs, pxIdx, incoming, sampleSpec)");
+        ASSERT_NE(reuse, std::string::npos) << stage;
+        EXPECT_LT(incoming, sample) << stage;
+        EXPECT_LT(sample, gate) << stage;
+        EXPECT_LT(gate, reuse) << stage;
+    }
+}
+
+TEST(RenderPipelineDeclareTests, SurfaceLightingAppliesTheCurrentReceiverResponse)
+{
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto primary = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    // Deposit incident light with the direction PDF, then apply the current
+    // material and lobe probability. Ambient occlusion affects primary hits only.
+    EXPECT_NE(resolve.find("gLin * (cosine / (kPi * b0Pdf))"), std::string::npos);
+    EXPECT_NE(core.find("(1.0 - hit.Fv) * hit.Surf.Albedo * (1.0 - hit.Surf.Metalness)"), std::string::npos);
+    EXPECT_NE(core.find("MeanAndShortR.rgb * diffuse / max(hit.DiffProb, 1e-4)"), std::string::npos);
+    EXPECT_NE(primary.find("sampleDiff += indirect * mix(1.0, primaryHs.AoFactor, 0.75)"), std::string::npos);
 }
 
 // A rough reflection below the horizon ends a path, but the primary hit

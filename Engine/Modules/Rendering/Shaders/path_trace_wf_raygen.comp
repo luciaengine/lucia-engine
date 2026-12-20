@@ -579,7 +579,7 @@ void main()
             else if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtSampleSurfaceIndirect(primaryHs, pxIdx, indirect))
             {
-                sampleDiff += indirect;
+                sampleDiff += indirect * mix(1.0, primaryHs.AoFactor, 0.75);
                 stateFlags |= kWfStateSurfaceReuse;
                 needNextBounce = false;
             }
