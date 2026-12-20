@@ -315,7 +315,13 @@ public:
                 }
                 p = contacts.Separate(p,gap*1.5f);
                 if (beforeLayers != p)
+                {
                     p = contacts.Body.Correct(p,gap*.7f);
+                    // A body projection can push the fabric back through a passing limb.
+                    // Restore clearance on the opposing side before welding the seam.
+                    if (contacts.Layer > 0)
+                        p = contacts.ClearLayer(p,-contacts.Body.Outward(m_Anchors[i]),gap*0.6f);
+                }
             }
             p = contacts.Weld(m_Bind[i],p);
             const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
