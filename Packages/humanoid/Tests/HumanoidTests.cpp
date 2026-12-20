@@ -1804,6 +1804,103 @@ TEST(Humanoid, ImportedOutfitPreservesBodyAnimationAndAuthoredMorphs)
     EXPECT_EQ(loaded.Encode(),bytes);
 }
 
+TEST(Humanoid, ImportedOutfitReservesPrivateSkinWithoutCuttingTriangles)
+{
+    auto doc = MakeStarterRig();
+    auto& meshes = doc.Model["meshes"];
+    meshes[0]["name"] = "Body";
+    meshes[1]["name"] = "Jeans";
+    for (size_t i : {0,1})
+    {
+        meshes[i].erase("weights");
+        meshes[i].erase("extras");
+        meshes[i]["primitives"][0].erase("targets");
+    }
+    const auto original = doc;
+    PrepareOutfit(doc);
+    EXPECT_EQ(meshes[0]["primitives"][0]["indices"],original.Model["meshes"][0]["primitives"][0]["indices"]);
+    EXPECT_EQ(meshes[0]["primitives"][0]["attributes"],original.Model["meshes"][0]["primitives"][0]["attributes"]);
+    EXPECT_EQ(doc.Model["animations"],original.Model["animations"]);
+    ASSERT_TRUE(meshes[0].contains("extras"));
+    EXPECT_EQ(meshes[0]["extras"]["targetNames"][0],"Humanoid.Contact");
+    const auto bytes = doc.Encode();
+    PrepareOutfit(doc);
+    EXPECT_EQ(bytes,doc.Encode());
+}
+
+TEST(Humanoid, FootAndOpposingShinShareClearanceOnlyWhenLoaded)
+{
+    ClothFolds pose;
+    pose.Left.Foot = {0,{}, {.04,.3,-.08}};
+    pose.Left.Toe = {1,{}, {.04,.3,.08}};
+    pose.Right.Knee = {2,{}, {-.04,.5,0}};
+    pose.Right.Foot = {3,{}, {-.04,.1,0}};
+    ContactRelief relief;
+    relief.Pose(pose,false,true,false);
+    EXPECT_FALSE(relief.Loaded());
+    relief.Pose(pose,false,true,true);
+    ASSERT_TRUE(relief.Loaded());
+    const glm::vec3 foot(-.005f,.3f,0), shin(.005f,.3f,0);
+    const auto shoe = relief.Separate(pose,0,foot,0);
+    const auto cuff = relief.Separate(pose,2,shin,3);
+    EXPECT_LT(cuff.x,shoe.x);
+    EXPECT_GT(relief.Separate(pose,0,foot,-1).x,shoe.x);
+    EXPECT_LT(relief.Separate(pose,2,shin,-1).x,cuff.x);
+    EXPECT_EQ(relief.Separate(pose,4,foot,0),foot);
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(1);
+    mesh.Vertices[0].Position[0] = .04f;
+    mesh.Vertices[0].Position[1] = .30f;
+    mesh.Vertices[0].Position[2] = .14f;
+    mesh.Joints0 = {1,0,0,0};
+    mesh.Weights0 = {1,0,0,0};
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(support[0].z,.14f);
+    EXPECT_LT(out[0].Position[2],support[0].z);
+    pose.Left.Foot.Posed.x = pose.Left.Toe.Posed.x = .18;
+    relief.Pose(pose,false,true,true);
+    EXPECT_FALSE(relief.Loaded());
+    EXPECT_EQ(relief.Separate(pose,0,foot,0),foot);
+}
+
+TEST(Humanoid, UnderarmPressureFadesAtAJointAndReleasesWithTheSleeve)
+{
+    ClothFolds pose;
+    pose.Scale = 1;
+    pose.Across = {1,0,0};
+    pose.Up = {0,1,0};
+    pose.Shoulders[0] = {0,{}, {.16,1.4,0}};
+    pose.Elbows[0] = {1,{}, {.16,1.1,0}};
+    Mesh mesh;
+    mesh.Skinned = true;
+    for (float weight : {1.f,.5f})
+    {
+        Vertex v{};
+        v.Position[0] = .11f;
+        v.Position[1] = 1.25f;
+        mesh.Vertices.push_back(v);
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,1,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{weight,1-weight,0,0});
+    }
+    ContactRelief relief;
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Pose(pose,true,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    ASSERT_EQ(out.size(),2u);
+    EXPECT_GT(out[0].Position[0],.11f);
+    EXPECT_LT(out[0].Position[0],.16f);
+    EXPECT_FLOAT_EQ(out[1].Position[0],.11f);
+    EXPECT_FLOAT_EQ(mesh.Vertices[0].Position[0],.11f);
+    EXPECT_FLOAT_EQ(support[0].x,.11f);
+    relief.Pose(pose,false,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(out[0].Position[0],.11f);
+}
+
 TEST(Humanoid, OnlyEmbeddedClosedGarmentEndsOpen)
 {
     Mesh body, garment;
@@ -1944,6 +2041,51 @@ TEST(Humanoid, AnonymousShellUsesBodyCoverageAndLeavesDistantObjectsAlone)
     EXPECT_TRUE(classify(.1f,1.6f,0).empty());
 }
 
+TEST(Humanoid, OuterPanelSlidesAlongSkinWhenAnOpposingFoldCrossesItsEdge)
+{
+    Mesh body, garment;
+    auto vertex = [](Mesh& mesh,float x,float y,float z) {
+        Vertex v{};
+        v.Position[0] = x;
+        v.Position[1] = y;
+        v.Position[2] = z;
+        v.Normal[2] = 1.f;
+        mesh.Vertices.push_back(v);
+        mesh.Skinned = true;
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    };
+    // A flat panel rests on the XY plane. An approaching vertical
+    // fold touches only its outer edge, between the corner samples.
+    vertex(body,-.2f,-.2f,0);
+    vertex(body,.2f,-.2f,0);
+    vertex(body,0,.3f,0);
+    vertex(body,.043f,-.02f,.01f);
+    vertex(body,.043f,0,.02f);
+    vertex(body,.043f,.02f,.01f);
+    for (size_t i = 3; i < 6; ++i)
+    {
+        body.Vertices[i].Normal[0] = -1;
+        body.Vertices[i].Normal[2] = 0;
+    }
+    body.Indices = {0,1,2,3,4,5};
+    vertex(garment,-.05f,0,0);
+    vertex(garment,.05f,-.05f,0);
+    vertex(garment,.05f,.05f,0);
+    garment.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts contacts;
+    contacts.Layer = 1;
+    contacts.Body.Add(body,{});
+    Vector<Vertex> out;
+    cloth.Step(garment,{},.016f,{},.95f,.4f,1,contacts,out);
+    for (const auto& v : out)
+    {
+        EXPECT_LT(v.Position[0],.043f);
+        EXPECT_GT(v.Position[2],.01f);
+    }
+}
+
 TEST(Humanoid, SkinRidgeBetweenClothCornersClearsTheWholeFace)
 {
     Mesh body, garment;
@@ -2000,7 +2142,7 @@ TEST(Humanoid, OutfitRecognizesClothingOnNamedMaterialAndAnonymousMesh)
     EXPECT_EQ(piece["extras"]["targetNames"][3],"Humanoid.Cloth.03");
 }
 
-TEST(Humanoid, ImportedFoldsFollowEachArmInPaletteOrder)
+TEST(Humanoid, ImportedHoodieLowersFoldsOnlyWithBothArmsDown)
 {
     Animation::SkeletonData rig;
     rig.BoneNames = {"upperarm_l","lowerarm_l","upperarm_r","lowerarm_r","neck_01","spine_03"};
@@ -2018,22 +2160,76 @@ TEST(Humanoid, ImportedFoldsFollowEachArmInPaletteOrder)
         std::copy_n(glm::value_ptr(glm::mat4(1)),16,palette.data()+i);
     ClothRig binding;
     binding.Bind(rig);
+    const glm::dvec3 left(.13f,.923f,-.016f), right(-.13f,.923f,-.016f), waist(.13f,.5f,0);
+    EXPECT_EQ(binding.Pose(palette).Lower(left),left);
+    palette[32+12] = .3f;
+    palette[32+13] = -.3f;
     const auto folds = binding.Pose(palette);
-    const glm::vec3 left(.13f,.865f,-.016f), right(-.13f,.865f,-.016f), waist(.13f,.5f,0);
     EXPECT_NEAR(folds.Lower(left).y,left.y-.019f,.00001f);
-    EXPECT_NEAR(folds.Lower(left).x,left.x+.014f,.00001f);
-    EXPECT_EQ(folds.Lower(right),right);
+    EXPECT_NEAR(folds.Lower(left).x,left.x,.000001);
+    EXPECT_NEAR(folds.Lower(right).y,right.y-.019f,.00001f);
     EXPECT_EQ(folds.Lower(waist),waist);
     EXPECT_EQ(binding.Pose({}).Lower(left),left);
     // Rotate the rig in model space. The channel follows the torso.
     const auto turn = glm::rotate(glm::mat4(1),glm::radians(90.f),glm::vec3(0,0,1));
     for (size_t i = 0; i < palette.size(); i+=16)
-        std::copy_n(glm::value_ptr(turn),16,palette.data()+i);
+    {
+        const auto rotatedBone = turn*glm::make_mat4(palette.data()+i);
+        std::copy_n(glm::value_ptr(rotatedBone),16,palette.data()+i);
+    }
     const auto rotated = glm::vec3(turn*glm::vec4(left,1));
     EXPECT_NEAR(binding.Pose(palette).Lower(rotated).x,rotated.x+.019f,.00001f);
     rig.BoneNames.clear();
     binding.Bind(rig);
     EXPECT_EQ(binding.Pose(palette).Lower(left),left);
+}
+
+TEST(Humanoid, ImportedJointRecoversRestPositionFromGltfInverseBind)
+{
+    Animation::SkeletonData rig;
+    rig.BoneNames = {"foot_l"};
+    rig.BoneCount = 1;
+    rig.BindPose.resize(16,0.f);
+    glm::mat4 inverse(1);
+    inverse[3][1] = -.12f;
+    rig.InverseBind.assign(glm::value_ptr(inverse),glm::value_ptr(inverse)+16);
+    const glm::mat4 identity(1);
+    ClothRig binding;
+    binding.Bind(rig);
+    const auto pose = binding.Pose({glm::value_ptr(identity),16});
+    EXPECT_NEAR(pose.Left.Foot.Posed.y,.12,.00001);
+}
+
+TEST(Humanoid, ImportedShoeAndCuffFollowTheirOwnJoints)
+{
+    Animation::SkeletonData rig;
+    rig.BoneNames = {"thigh_l","calf_l","foot_l","ball_l"};
+    rig.BoneCount = 4;
+    std::vector<float> palette;
+    for (float height : {.95f,.5f,.1f,.02f})
+    {
+        glm::mat4 m(1);
+        m[3][1] = height;
+        rig.BindPose.insert(rig.BindPose.end(),glm::value_ptr(m),glm::value_ptr(m)+16);
+        const glm::mat4 identity(1);
+        palette.insert(palette.end(),glm::value_ptr(identity),glm::value_ptr(identity)+16);
+    }
+    ClothRig rigMap;
+    rigMap.Bind(rig);
+    palette[16+12] = .03f;
+    palette[32+12] = .06f;
+    const auto folds = rigMap.Pose(palette);
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(1);
+    mesh.Joints0 = {3,0,0,0};
+    mesh.Weights0 = {1,0,0,0};
+    const glm::vec3 bound(-.15f,0,0);
+    EXPECT_NEAR(folds.Apply(mesh,0,0,{.1f,0,.1f},bound).x,.16f,.00001f);
+    EXPECT_NEAR(folds.Apply(mesh,0,3,{.1f,.5f,0},bound).x,.13f,.00001f);
+    EXPECT_EQ(folds.Apply(mesh,0,3,{.1f,.9f,0},bound),bound);
+    EXPECT_EQ(folds.Apply(mesh,0,4,{.1f,0,.1f},bound),bound);
+    EXPECT_EQ(rigMap.Pose({}).Apply(mesh,0,0,{.1f,0,.1f},bound),bound);
 }
 
 TEST(Humanoid, LiningYieldsOnlyToAnApproachingOppositeSurface)

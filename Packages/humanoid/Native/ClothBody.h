@@ -11,6 +11,18 @@
 
 namespace GameEngine::Humanoid
 {
+// The reference frame stores rotations at float precision and applies
+// them at double precision, shared by the lattice and the garment poses.
+inline glm::dquat ClothRotation(const glm::dmat3& rotation)
+{
+    const auto trace = rotation[0][0]+rotation[1][1]+rotation[2][2];
+    if (trace <= 0)
+        return glm::quat(glm::quat_cast(rotation));
+    const double s = .5/std::sqrt(trace+1.);
+    return glm::quat(glm::dquat(.25/s,(rotation[1][2]-rotation[2][1])*s,
+                               (rotation[2][0]-rotation[0][2])*s,(rotation[0][1]-rotation[1][0])*s));
+}
+
 inline std::string SurfaceToken(std::string_view name)
 {
     while (!name.empty())
@@ -78,6 +90,39 @@ inline glm::mat4 ClothSkin(const Mesh& mesh, size_t i, std::span<const float> pa
     return std::abs(glm::determinant(glm::mat3(skin))) > .001f ? skin : glm::mat4(1);
 }
 
+struct SkinInfluence
+{
+    uint32 Joint = ~0u, RunnerUp = ~0u;
+    float Weight = 0, Second = 0;
+
+    static SkinInfluence At(const Mesh& mesh, size_t i)
+    {
+        SkinInfluence result;
+        const auto accumulate = [&](const auto& joints, const auto& weights) {
+            for (size_t j = 4*i; j < 4*i+4; ++j)
+            {
+                if (weights[j] > result.Weight)
+                {
+                    result.Second = result.Weight;
+                    result.RunnerUp = result.Joint;
+                    result.Weight = weights[j];
+                    result.Joint = joints[j];
+                }
+                else if (weights[j] > result.Second)
+                {
+                    result.Second = weights[j];
+                    result.RunnerUp = joints[j];
+                }
+            }
+        };
+        if (mesh.IsSkinned())
+            accumulate(mesh.Joints0,mesh.Weights0);
+        if (mesh.HasSkinning1())
+            accumulate(mesh.Joints1,mesh.Weights1);
+        return result;
+    }
+};
+
 // A stable point on the skin under the garment. Binding in the rest pose
 // keeps a passing hand from taking ownership of a sleeve or trouser leg.
 class ClothBody
@@ -103,7 +148,7 @@ public:
     bool Empty() const { return m_Faces.empty(); }
     size_t VertexCount() const { return m_Samples.size(); }
 
-    void Add(const Mesh& mesh, std::span<const float> palette)
+    void Add(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {})
     {
         const auto base = static_cast<uint32>(m_Samples.size());
         for (size_t i = 0; i < mesh.Vertices.size(); ++i)
@@ -112,21 +157,11 @@ public:
             const Point p = glm::make_vec3(v.Position), n = glm::make_vec3(v.Normal);
             const auto skin = ClothSkin(mesh,i,palette);
             m_Samples.push_back({p,n,Point(skin*glm::vec4(p,1)),glm::mat3(skin)*n});
-            if (mesh.IsSkinned())
-            {
-                float best = 0;
-                const auto dominant = [&](const auto& joints, const auto& weights) {
-                    for (size_t j = 4*i; j < 4*i+4; ++j)
-                        if (weights[j] > best)
-                        {
-                            best = weights[j];
-                            m_Samples.back().Joint = joints[j];
-                        }
-                };
-                dominant(mesh.Joints0,mesh.Weights0);
-                if (mesh.HasSkinning1())
-                    dominant(mesh.Joints1,mesh.Weights1);
-            }
+            const auto influence = SkinInfluence::At(mesh,i);
+            if (influence.Weight > 0)
+                m_Samples.back().Joint = influence.Joint;
+            if (contact.size() == mesh.Vertices.size())
+                m_Samples.back().Posed = contact[i];
         }
         // Use the mesh winding consistently across folded or split normals.
         // Mirrored imports can reverse every triangle relative to the skin.
@@ -292,17 +327,7 @@ public:
                 const size_t at = 16*(w.x > w.y && w.x > w.z ? a : w.y > w.z ? b : c).Joint;
                 const auto rotation = at+16 <= palette.size() ?
                     glm::dmat3(glm::make_mat4(palette.data()+at)) : glm::dmat3(1);
-                const auto trace = rotation[0][0]+rotation[1][1]+rotation[2][2];
-                glm::dquat q;
-                if (trace > 0)
-                {
-                    const double s = .5/std::sqrt(trace+1.);
-                    q = glm::dquat(.25/s,(rotation[1][2]-rotation[2][1])*s,
-                                   (rotation[2][0]-rotation[0][2])*s,(rotation[0][1]-rotation[1][0])*s);
-                }
-                else
-                    q = glm::quat_cast(rotation);
-                const auto delta = Point(glm::dquat(glm::quat(q))*offset);
+                const auto delta = Point(ClothRotation(rotation)*offset);
                 corner.Position = Point(glm::dvec3(delta)+(w.x*glm::dvec3(a.Posed)+w.y*glm::dvec3(b.Posed)+w.z*glm::dvec3(c.Posed)));
             }
             for (size_t i = 0; i < points.size(); ++i)

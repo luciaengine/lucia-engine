@@ -1,7 +1,10 @@
 #pragma once
 
+// Drape reprojection and contact sliding adapted from Humanoit tailored.js
+// and scripts/cloth-bake/pullover.py (MIT), (c) 2026 Avetis Zakharyan and
+// Humanoit contributors. See ../Licenses/Humanoit.txt.
 #include "ClothBody.h"
-#include "ClothFolds.h"
+#include "ContactRelief.h"
 #include "Assets/ModelAsset.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
@@ -36,6 +39,7 @@ class ClothContacts : public LayerContact
 public:
     ClothBody Body;
     ClothFolds Folds;
+    ContactRelief Relief;
     int Layer = 0;
 
     // The swept BVH uses radial normals for starter volumes. On a moving
@@ -164,7 +168,8 @@ class LiveCloth
         m_Moved.resize(m_Resolved.size());
         for (auto [a,b] : m_Seams)
             m_Resolved[b] = m_Resolved[a];
-        for (int pass = 0; pass < 20; ++pass)
+        const bool slide = contacts.Layer > 0;
+        for (int pass = 0; pass < (slide ? 64 : 20); ++pass)
         {
             bool changed = false;
             std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
@@ -185,9 +190,21 @@ class LiveCloth
                 // Keep the inner layer on its original side of the skin.
                 if (onBody && glm::dot(d,normal) < glm::length(d))
                 {
-                    if (contacts.Layer > 0 || glm::length(normal) < .25f)
+                    if (glm::length(normal) < .25f)
                         continue;
-                    d = glm::normalize(normal)*.003f;
+                    if (slide)
+                    {
+                        // Remove the inward component at a loaded contact.
+                        // Small steps let a fold turn along its supporting skin.
+                        const auto outward = glm::normalize(normal);
+                        d -= outward*std::min(0.f,glm::dot(outward,d));
+                        const float length = glm::length(d);
+                        if (length < 1.e-8f)
+                            continue;
+                        d *= std::min(1.f,.0007f/length);
+                    }
+                    else
+                        d = glm::normalize(normal)*.003f;
                 }
                 changed = true;
                 for (auto v : {a,b,c})
@@ -302,8 +319,8 @@ public:
         const bool bound = conform && m_Lattice.Follow(contacts.Body,palette,m_Unsmoothed);
         if (bound)
         {
-            for (auto& vertex : m_Unsmoothed)
-                vertex = contacts.Folds.Lower(vertex);
+            for (size_t i = 0; i < n; ++i)
+                m_Unsmoothed[i] = contacts.Folds.Apply(mesh,i,id,m_Bind[i],m_Unsmoothed[i]);
             contacts.Body.FitPose(m_Unsmoothed);
         }
         if (!initial)
@@ -316,7 +333,7 @@ public:
             if (conform)
             {
                 const Point fittedTarget = bound ? m_Unsmoothed[i] :
-                    contacts.Folds.Lower(Point(skin*glm::vec4(m_FittedRest[i],1)));
+                    contacts.Folds.Apply(mesh,i,id,m_Bind[i],Point(skin*glm::vec4(m_FittedRest[i],1)));
                 target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],fittedTarget,.006f+.009f*contacts.Layer);
             }
             if (fitted && !initial)
@@ -332,6 +349,9 @@ public:
         {
             m_Unsmoothed = m_Target;
             SmoothFit(contacts.Body);
+            // Smoothing displaces the projected cut. Restore the fabric
+            // clearance before transporting both samples to the new target.
+            contacts.Body.FitPose(m_Target);
             if (!initial)
                 for (size_t i = 0; i < n; ++i)
                 {
@@ -460,6 +480,8 @@ public:
         {
             auto& p = m_Resolved[i];
             p = contacts.Weld(m_Bind[i],p);
+            if (conform && contacts.Relief.Loaded())
+                p = contacts.Relief.Separate(contacts.Folds,SkinInfluence::At(mesh,i).Joint,p,id);
             if (!conform)
                 m_Current[i] = p;
             const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
