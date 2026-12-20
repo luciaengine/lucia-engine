@@ -717,3 +717,26 @@
 .lucai-take-check .checkbox-label {
     display: none;
 }
+
+.lucai-node-upscale {
+    flex-grow: 32;
+    flex-basis: 0;
+    min-height: 0;
+}
+
+.lucai-comparison-row {
+    flex-grow: 80;
+}
+
+.lucai-comparison-tile {
+    width: 48%;
+    align-items: flex-start;
+    justify-content: flex-end;
+}
+
+.lucai-comparison-caption {
+    background-color: rgba(0, 0, 0, 0.8);
+    color: white;
+    padding: 1px 4px;
+    pointer-events: none;
+}

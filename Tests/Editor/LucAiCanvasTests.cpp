@@ -76,6 +76,33 @@ TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
     EXPECT_NE(expired.Error.find("remote-task"), std::string::npos);
 }
 
+TEST(LucAiCanvasTests, PlansTheChosenUpscalerOnlyForConfiguredGenerators)
+{
+    auto graph = Workflow();
+    graph.FindNode("base")->Parameters["autoUpscale"] = "AnimeVideo v3 4×";
+    const auto run = PlanRun(graph);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 3u);
+    EXPECT_EQ(run.Tasks.front().Upscaler.Scale, 4);
+    EXPECT_FALSE(run.Tasks.front().Upscale);
+    EXPECT_EQ(run.Tasks.back().Upscaler.Scale, 0);
+}
+
+TEST(LucAiCanvasTests, ComparesAnUpscaleWithItsSourceEvenAfterAnotherTake)
+{
+    auto node = Generator("base");
+    RecordOutputTake(node, "a.png");
+    RecordOutputTake(node, "b.png");
+    RecordOutputTake(node, "a-large.png", "a.png");
+    RecordOutputTake(node, "c.png");
+    const auto takes = OutputTakes(node);
+    EXPECT_EQ(ComparedTakes(node, takes).Before, "a.png");
+    EXPECT_EQ(ComparedTakes(node, takes).After, "a-large.png");
+    RecordOutputTake(node, "b-large.png", "b.png");
+    node.Parameters[kActiveTake] = "a.png";
+    EXPECT_EQ(ComparedTakes(node, OutputTakes(node)).After, "a-large.png");
+}
+
 TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)
 {
     Graph::Model saved;

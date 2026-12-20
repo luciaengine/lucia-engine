@@ -1,0 +1,4 @@
+<UIElement class="lucai-node-take-row lucai-comparison-row">
+  <Button id="Before" class="lucai-node-take lucai-comparison-tile"><Label class="lucai-comparison-caption" text="Before" /></Button>
+  <Button id="After" class="lucai-node-take lucai-comparison-tile"><Label class="lucai-comparison-caption" text="After" /></Button>
+</UIElement>

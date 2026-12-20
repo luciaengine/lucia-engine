@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BoardLayout.h"
+#include "CanvasWorkflow/CanvasWorkflow.h"
 #include "Graph/GraphPortedNode.h"
 #include "Mathematics/Vector2.h"
 
@@ -20,7 +21,7 @@ public:
     using NodeEdit = std::function<void(const std::string& id, const std::string& value)>;
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using GenerateTake = std::function<void(const std::string& id)>;
-    LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake, NodeEdit checkTake,
+    LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
                    GenerateTake generateTake, TextResize resizeText);
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
@@ -33,6 +34,7 @@ private:
     BoardLayout m_Layout;
     std::filesystem::path m_ProjectRoot;
     NodeEdit m_EditPrompt;
+    NodeEdit m_EditUpscale;
     NodeEdit m_SelectTake;
     NodeEdit m_CheckTake;
     std::vector<std::string> m_Checked;
@@ -46,6 +48,10 @@ private:
     std::string m_PreviewNodeId;
     std::string m_PreviewParameter;
     std::vector<std::string> m_Takes;
+    std::string m_AutoUpscale;
+    UpscaleComparison m_Comparison;
+
+    void BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot);
 
     void BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot);
     void BindResizeGrip(const Graph::Node& node, bool visible);
