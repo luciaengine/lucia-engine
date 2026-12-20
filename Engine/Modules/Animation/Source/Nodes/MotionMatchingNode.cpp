@@ -497,6 +497,7 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
     struct Placement
     {
         Vector3 Local;
+        bool Valid = false;
         Vector3 Correction;
         Quaternion Tilt;
         float Weight = 0;
@@ -522,6 +523,7 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         auto& placement = placements[side];
         const Vector3 local = FootPosition(*Skeleton, pose, foot);
         placement.Local = local;
+        placement.Valid = true;
         const auto world = position + rotation.Rotate(root + facing.Rotate(local));
         const float lift = local.y - Active->Floor[side];
         constexpr float kPlantHeight = 0.025f;
@@ -583,6 +585,24 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
             }
         }
         placement.Correction = delta * placement.Weight;
+    }
+
+    // Steering can carry a locked foot into the swing leg. Keep the
+    // common sideways translation of two planted feet, but never let
+    // the lock narrow the authored stride. A free foot contributes zero.
+    const auto lateral = body.Rotate(Vector3(1, 0, 0));
+    auto& left = placements[0];
+    auto& right = placements[1];
+    if (left.Valid && right.Valid)
+    {
+        const float a = Vector3::Dot(left.Correction, lateral);
+        const float b = Vector3::Dot(right.Correction, lateral);
+        if ((left.Local.x - right.Local.x) * (a - b) < 0)
+        {
+            const float common = std::clamp(0.0f, std::min(a,b), std::max(a,b));
+            left.Correction = left.Correction + lateral * (common - a);
+            right.Correction = right.Correction + lateral * (common - b);
+        }
     }
 
     const Vector3 shift = body.Conjugated().Rotate(Vector3(0, elevation, 0));

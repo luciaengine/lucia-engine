@@ -4349,3 +4349,32 @@ TEST_F(MotionMatchingTests, BothFeetRaiseThePelvisOnAPlatformWithoutChangingRoot
     EXPECT_NEAR(world.Positions[4].y, 0.25f, 0.001f);
     EXPECT_FLOAT_EQ(Pose.Positions[0].y, 0);
 }
+
+TEST_F(MotionMatchingTests, SideStepDoesNotPullThePlantedFootThroughTheSwingLeg)
+{
+    Animation::MotionEnvironment environment;
+    Context.Environment = &environment;
+    Skeleton.BoneCount = 7;
+    Skeleton.Parent = {-1,0,1,2,0,4,5};
+    Skeleton.BoneNames = {"root","LeftUpperLeg","LeftLowerLeg","LeftFoot",
+                          "RightUpperLeg","RightLowerLeg","RightFoot"};
+    Skeleton.RestTranslation = {0,0,0, -.07f,1,0, 0,-.45f,.12f, 0,-.45f,-.12f,
+                                 .07f,1,0, 0,-.45f,.12f, 0,-.45f,-.12f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0,0,0);
+    auto lift = clip->GetChannels().back();
+    lift.boneIndex = 6;
+    for (auto& key : lift.keys)
+    {
+        key.translation[1] = key.time == .5f ? -.25f : -.45f;
+        key.translation[2] = -.12f;
+    }
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front(),lift},1);
+    Matching->AddClip(clip);
+    Tick(0,6);
+    environment.Position.X = -.12;
+    Tick(0,1);
+    const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose,Skeleton.Parent);
+    ASSERT_GT(world.Positions[6].y,world.Positions[3].y+.065f);
+    EXPECT_GE(world.Positions[6].x-world.Positions[3].x,.139f);
+}
