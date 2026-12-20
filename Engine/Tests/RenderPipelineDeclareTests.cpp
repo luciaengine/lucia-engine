@@ -49617,7 +49617,29 @@ TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
     EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
               std::string::npos);
     EXPECT_NE(resolve.find("PtSurfaceKey(gHitPos, gNormal)"), std::string::npos);
-    EXPECT_NE(resolve.find("TraceShadowRay(gHitPos + gNormal"), std::string::npos);
+    EXPECT_NE(resolve.find("PtGiOccluded(gHitPos + gNormal"), std::string::npos);
+}
+
+// A normal offset changes both the direction and the distance of the
+// connection. A parallel ray can cross a grazing sender before its endpoint.
+TEST(RenderPipelineDeclareTests, GiVisibilityTargetsTheSenderFromTheOffsetOrigin)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto begin = core.find("bool PtGiOccluded(");
+    ASSERT_NE(begin, std::string::npos);
+    const auto segment = core.substr(begin, core.find('}', begin) - begin);
+    EXPECT_NE(segment.find("vec3 delta = sender - origin;"), std::string::npos);
+    EXPECT_NE(segment.find("float distanceToSender = length(delta);"), std::string::npos);
+    EXPECT_NE(segment.find("TraceShadowRay(origin, delta / distanceToSender, distanceToSender - 0.005)"),
+              std::string::npos);
+    for (const char* file : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto call = shader.find("PtGiOccluded(");
+        ASSERT_NE(call, std::string::npos);
+        EXPECT_NE(shader.substr(call, shader.find(';', call) - call).find(", s0GiPos)"), std::string::npos);
+    }
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingProtectsSharedNeighborsAcrossResolvePhases)

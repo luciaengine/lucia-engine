@@ -1151,6 +1151,15 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     return PtOccludedByOutdoor(origin, dir, maxDist);
 }
 
+// The visibility ray starts off the receiver. Aim from there so a grazing
+// connection stops short of its sender. Evaluate the BSDF at the original hit.
+bool PtGiOccluded(vec3 origin, vec3 sender)
+{
+    vec3 delta = sender - origin;
+    float distanceToSender = length(delta);
+    return distanceToSender > 0.009 && TraceShadowRay(origin, delta / distanceToSender, distanceToSender - 0.005);
+}
+
 #include "path_trace_segments.glsl"
 
 vec3 EnvUvToDir(vec2 uv)

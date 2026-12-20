@@ -816,7 +816,7 @@ void main()
                 float fDist = length(fVec);
                 vec3 fDir = fVec / max(fDist, 1e-4);
                 bool occ = s0GiUsedReuse && (fDist > 0.008) &&
-                           TraceShadowRay(s0PrimaryHs.HitPos + s0PrimaryHs.GeomN * 0.003, fDir, fDist - 0.005);
+                           PtGiOccluded(s0PrimaryHs.HitPos + s0PrimaryHs.GeomN * 0.003, s0GiPos);
                 if (!occ)
                 {
                     float fCos = max(0.0, dot(s0PrimaryHs.Surf.N, fDir));
