@@ -56,6 +56,22 @@ test('Gold joins paint across a duplicated edge, feathers to bare rock and stays
         const jsonLength = glb.readUInt32LE(12);
         const doc = JSON.parse(glb.subarray(20, 20 + jsonLength));
         const bin = glb.subarray(28 + jsonLength);
+        // A patch entity's depth scale only changes its local mesh coordinates.
+        // Its world-space surface and tangent-space grain stay the same.
+        const deeper = { ...stamp, basis: [...stamp.basis] };
+        deeper.basis[4] *= 3;
+        const [deeperFile] = await paint([deeper]);
+        const deeperGlb = await readFile(join(dir, deeperFile));
+        function normalMap(bytes) {
+            const jsonLength = bytes.readUInt32LE(12);
+            const model = JSON.parse(bytes.subarray(20, 20 + jsonLength));
+            const texture = model.materials[0].normalTexture.index;
+            const image = model.images[model.textures[texture].source];
+            const view = model.bufferViews[image.bufferView];
+            const start = 28 + jsonLength + view.byteOffset;
+            return bytes.subarray(start, start + view.byteLength);
+        }
+        assert.ok(normalMap(glb).equals(normalMap(deeperGlb)), 'brush depth changed the grain normal map');
         const positionAccessor = doc.accessors[doc.meshes[0].primitives[0].attributes.POSITION];
         const positions = doc.bufferViews[positionAccessor.bufferView];
         let left = false,
