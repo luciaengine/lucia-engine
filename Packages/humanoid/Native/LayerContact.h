@@ -153,11 +153,7 @@ class LayerContact
     template<class Visitor>
     void Visit(glm::vec3 low, glm::vec3 high, Visitor visitor) const
     {
-        if (m_Built < m_Faces.size())
-        {
-            Build(m_Built,m_Faces.size());
-            m_Built = m_Faces.size();
-        }
+        Prepare();
         for (size_t i = 0; i < m_Nodes.size();)
         {
             const auto& node = m_Nodes[i];
@@ -303,25 +299,35 @@ public:
     };
 
 private:
+    double DistanceSquared(size_t i, glm::dvec3 p) const
+    {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+        const auto& box = m_Nodes[i];
+        const auto d = p-glm::clamp(p,glm::dvec3(box.Low),glm::dvec3(box.High));
+        return glm::dot(d,d);
+    }
+
     void FindSupport(size_t i, glm::dvec3 p, double& best, glm::dvec3& normal, double& gap, Binding* binding) const
     {
 #if defined(__clang__)
 #pragma clang fp contract(off)
 #endif
-        const auto distance = [&](size_t i) {
-            const auto& box = m_Nodes[i];
-            const auto d = p-glm::clamp(p,glm::dvec3(box.Low),glm::dvec3(box.High));
-            return glm::dot(d,d);
-        };
-        if (distance(i) >= best)
-            return;
         if (!m_Ends[i])
         {
             size_t a = i+1, b = m_Ends[a] ? a+1 : m_Nodes[a].Index;
-            if (distance(b) <= distance(a))
+            auto nearDistance = DistanceSquared(a,p);
+            auto farDistance = DistanceSquared(b,p);
+            if (farDistance <= nearDistance)
+            {
                 std::swap(a,b);
-            FindSupport(a,p,best,normal,gap,binding);
-            FindSupport(b,p,best,normal,gap,binding);
+                std::swap(nearDistance,farDistance);
+            }
+            if (nearDistance < best)
+                FindSupport(a,p,best,normal,gap,binding);
+            if (farDistance < best)
+                FindSupport(b,p,best,normal,gap,binding);
             return;
         }
         for (size_t j = m_Nodes[i].Index; j < m_Ends[i]; ++j)
@@ -372,18 +378,25 @@ private:
     }
 
 public:
-    // Use double precision and nearest-first
-    // traversal here so a shared edge keeps the same supporting triangle.
-    bool Support(glm::dvec3 p, double radius, glm::dvec3& normal, double& gap, Binding* binding = nullptr) const
+    // Finish lazy construction before publishing the surface to query jobs.
+    void Prepare() const
     {
         if (m_Built < m_Faces.size())
         {
             Build(m_Built,m_Faces.size());
             m_Built = m_Faces.size();
         }
+    }
+
+    // Use double precision and nearest-first
+    // traversal here so a shared edge keeps the same supporting triangle.
+    bool Support(glm::dvec3 p, double radius, glm::dvec3& normal, double& gap, Binding* binding = nullptr) const
+    {
+        Prepare();
         double best = radius*radius;
         for (size_t i = 0; i < m_Nodes.size(); i = m_Ends[i] ? i+1 : m_Nodes[i].Index)
-            FindSupport(i,p,best,normal,gap,binding);
+            if (DistanceSquared(i,p) < best)
+                FindSupport(i,p,best,normal,gap,binding);
         return best < radius*radius;
     }
 

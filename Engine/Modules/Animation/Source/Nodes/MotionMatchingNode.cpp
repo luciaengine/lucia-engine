@@ -497,13 +497,16 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
     struct Placement
     {
         Vector3 Local;
+        bool Valid = false;
         Vector3 Correction;
         Quaternion Tilt;
         float Weight = 0;
     };
     std::array<Placement, kFootCount> placements{};
     const auto body = rotation * facing;
-    float lower = 0;
+    float elevation = 0;
+    uint32 raisedParent = kMissing;
+    float raisedHeight = 0;
     uint32 pelvis = kMissing;
     for (size_t side = 0; side < Feet.size(); ++side)
     {
@@ -520,6 +523,7 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         auto& placement = placements[side];
         const Vector3 local = FootPosition(*Skeleton, pose, foot);
         placement.Local = local;
+        placement.Valid = true;
         const auto world = position + rotation.Rotate(root + facing.Rotate(local));
         const float lift = local.y - Active->Floor[side];
         constexpr float kPlantHeight = 0.025f;
@@ -541,6 +545,10 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         Vector3 normal;
         if (environment && environment->Ground(probe, height, normal))
         {
+            // A raised surface can require full vertical correction even
+            // when the horizontal lock is fading out.
+            if (height > 0)
+                delta = delta * placement.Weight;
             delta.y = height;
             if (height > 0)
             {
@@ -555,21 +563,49 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
                 const Quaternion tilt = Quaternion(1 + normal.y, axis.x, axis.y, axis.z).Normalized();
                 placement.Tilt = body.Conjugated() * tilt * body;
             }
-            // Drop the common parent on downhill steps so a straight leg can
-            // reach the lower surface without stretching or changing root travel.
+            // Follow the lower support. A single high step bends one knee,
+            // while shared raised ground should lift the whole pelvis.
             uint32 ancestor = hip;
             while (parents[ancestor] > 0 && static_cast<uint32>(parents[ancestor]) < ancestor)
                 ancestor = static_cast<uint32>(parents[ancestor]);
-            if (parents[ancestor] == 0 && height * placement.Weight < lower)
+            if (parents[ancestor] == 0 && height > 0)
+            {
+                if (raisedParent == ancestor)
+                {
+                    pelvis = ancestor;
+                    elevation = std::min(raisedHeight, height);
+                }
+                raisedParent = ancestor;
+                raisedHeight = height;
+            }
+            else if (parents[ancestor] == 0 && height * placement.Weight < elevation)
             {
                 pelvis = ancestor;
-                lower = height * placement.Weight;
+                elevation = height * placement.Weight;
             }
         }
-        placement.Correction = body.Conjugated().Rotate(delta * placement.Weight);
+        placement.Correction = delta * placement.Weight;
     }
 
-    const Vector3 shift = body.Conjugated().Rotate(Vector3(0, lower, 0));
+    // Steering can carry a locked foot into the swing leg. Keep the
+    // common sideways translation of two planted feet, but never let
+    // the lock narrow the authored stride. A free foot contributes zero.
+    const auto lateral = body.Rotate(Vector3(1, 0, 0));
+    auto& left = placements[0];
+    auto& right = placements[1];
+    if (left.Valid && right.Valid)
+    {
+        const float a = Vector3::Dot(left.Correction, lateral);
+        const float b = Vector3::Dot(right.Correction, lateral);
+        if ((left.Local.x - right.Local.x) * (a - b) < 0)
+        {
+            const float common = std::clamp(0.0f, std::min(a,b), std::max(a,b));
+            left.Correction = left.Correction + lateral * (common - a);
+            right.Correction = right.Correction + lateral * (common - b);
+        }
+    }
+
+    const Vector3 shift = body.Conjugated().Rotate(Vector3(0, elevation, 0));
     if (pelvis != kMissing)
         pose.Positions[pelvis] = pose.Positions[pelvis] + shift;
     for (size_t side = 0; side < Feet.size(); ++side)
@@ -588,8 +624,12 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         }
         const Quaternion ankle = pose.Rotations[hip] * pose.Rotations[knee] * pose.Rotations[foot];
         const auto tilt = Quaternion::Slerp(Quaternion::Identity(), placement.Tilt, placement.Weight);
-        const auto target = pose.Positions[0] + pose.Rotations[0].Rotate(placement.Local + placement.Correction);
-        if ((placement.Correction - shift).LengthSquared() > 1e-10f)
+        auto delta = placement.Correction;
+        if (elevation > 0)
+            delta.y = std::max(delta.y, elevation);
+        const auto correction = body.Conjugated().Rotate(delta);
+        const auto target = pose.Positions[0] + pose.Rotations[0].Rotate(placement.Local + correction);
+        if ((correction - shift).LengthSquared() > 1e-10f)
             TwoBoneIKNode::SolveTwoBoneIK(pose, parents, hip, knee, foot, target, 1);
         pose.Rotations[foot] = (pose.Rotations[hip] * pose.Rotations[knee]).Conjugated() *
                                parentRotation.Conjugated() * tilt * parentRotation * ankle;

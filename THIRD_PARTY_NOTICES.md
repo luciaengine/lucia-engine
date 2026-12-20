@@ -265,3 +265,7 @@ The five GLBs in the editor's moss brush use the WeedsJS surface tuft generator
 by maxliebscher, copyright 2026. The model metadata identifies the pinned
 upstream source. Each GLB embeds the full notice from the
 [bundled MIT license](Apps/Editor/Assets/Models/Moss/LICENSE.txt).
+
+## GeoloJS
+
+The granite boulder in the Three.js example importer was generated with GeoloJS 0.4.0, copyright 2026 Max Liebscher, under the MIT license. The native package includes the notice. [Upstream](https://github.com/maxliebscher/GeoloJS/tree/d38f4ffe668a8fba8365d0889eda968bedc059d1) · [License](Apps/Editor/Assets/Tools/ThreeJs/GeoloJS/LICENSE.txt)
