@@ -3,7 +3,7 @@
 
 #include "Includes/bindless_textures.glsl"
 #include "Includes/surface_io.glsl"
-#include "Includes/ggx_anisotropy.glsl"
+#include "Includes/standard_pbr.glsl"
 #include "Includes/gltf_physical_map_slots.glsl"
 #include "Includes/material_param_lanes.glsl"
 
@@ -938,11 +938,9 @@ float PtBaseReflectionPdf(GE_SurfacePbr s, vec3 H, float nDotH, float vDotH)
 
 float GeometrySmith(float nDotV, float nDotL, float roughness)
 {
-    float r = roughness + 1.0;
-    float k = (r * r) / 8.0;
-    float gv = nDotV / max(1e-5, nDotV * (1.0 - k) + k);
-    float gl = nDotL / max(1e-5, nDotL * (1.0 - k) + k);
-    return gv * gl;
+    // Use the same height-correlated masking for light and BSDF samples.
+    // The visibility function already includes the Cook-Torrance denominator.
+    return 4.0 * nDotV * nDotL * GE_V_SmithGGX(nDotV, nDotL, PtGgxAlpha(roughness));
 }
 
 float PtAnisotropicVisibility(GE_SurfacePbr s, vec3 V, vec3 L, float nDotV, float nDotL)

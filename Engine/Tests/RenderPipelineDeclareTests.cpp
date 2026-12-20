@@ -49322,6 +49322,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingUsesCorrelatedGgxForDirectAndReflectedLight)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("float GeometrySmith(");
+    ASSERT_NE(start, std::string::npos);
+    const auto smith = core.substr(start, core.find("\n}", start) - start);
+    // GE_V returns G divided by 4 NoV NoL. Recover G for the sampled path throughput.
+    EXPECT_NE(smith.find("4.0 * nDotV * nDotL * GE_V_SmithGGX(nDotV, nDotL, PtGgxAlpha(roughness))"), std::string::npos);
+    EXPECT_NE(core.find("D * GeometrySmith(nDotV, nDotL, s.Roughness)"), std::string::npos);
+    EXPECT_NE(core.find("F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness)"), std::string::npos);
+    EXPECT_NE(core.find("Fc * GeometrySmith(cnDotV, cnDotL, hs.Surf.CoatRough)"), std::string::npos);
+}
+
 // Two translated samples of the same scalar gradient put rough glass
 // microfacets on a diagonal. Use the same 2D sequence as opaque reflections.
 TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamples)
