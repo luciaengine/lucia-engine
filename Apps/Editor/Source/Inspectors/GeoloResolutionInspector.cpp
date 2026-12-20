@@ -15,6 +15,7 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Logger/Logger.h"
 #include "Platform/Process.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "UndoRedo/EntityComponentsEdit.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -156,8 +157,8 @@ void Regenerate(const InspectorContext& ctx, int target)
     for (size_t i = 0; i < changes.size(); ++i)
     {
         const auto& p = outputs.at(i);
-        const auto xyz = p.at("position").get<std::array<double, 3>>();
-        changes[i].Position = {xyz[0], xyz[1], xyz[2]};
+        const auto& xyz = p.at("position");
+        changes[i].Position = {xyz.at(0).get<double>(), xyz.at(1).get<double>(), xyz.at(2).get<double>()};
         if (!p.at("model").is_null())
             changes[i].Model = registerModel(p.at("model").get<std::string>());
     }
@@ -211,7 +212,10 @@ void AddGeoloResolutionInspector(const InspectorContext& ctx, const GUID& guid)
     {
         try
         {
-            Regenerate(ctx, std::stoi(value));
+            const auto segments = ParseInt(value);
+            if (!segments || std::ranges::find(kSegments, *segments) == kSegments.end())
+                throw std::invalid_argument("Unknown granite resolution");
+            Regenerate(ctx, static_cast<int>(*segments));
         }
         catch (const std::exception& error)
         {
