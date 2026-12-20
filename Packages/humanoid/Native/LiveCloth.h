@@ -71,10 +71,11 @@ public:
 class LiveCloth
 {
     using Point = glm::vec3;
-    std::vector<Point> m_Current, m_Previous, m_Target, m_Skinned, m_Unsmoothed, m_Bind, m_Start;
+    std::vector<Point> m_Current, m_Previous, m_Target, m_Skinned, m_Unsmoothed, m_Resolved, m_FittedRest, m_Bind, m_Start;
     std::vector<glm::mat3> m_Inverse;
     std::vector<float> m_Free, m_Count;
     std::vector<Point> m_Delta;
+    std::vector<unsigned char> m_Moved;
     std::vector<ClothBody::Anchor> m_Anchors;
     size_t m_BodyVertices = 0;
     struct Edge { uint32 A, B; float Length; };
@@ -136,6 +137,69 @@ class LiveCloth
         }
     }
 
+    // Keep the projection out of the velocity history. A passing limb can
+    // pinch the fabric for one frame without imparting a kick on release.
+    void ClearFaces(const Mesh& mesh, const ClothContacts& contacts)
+    {
+        m_Moved.resize(m_Resolved.size());
+        for (int pass = 0; pass < 10; ++pass)
+        {
+            bool changed = false;
+            std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
+            for (size_t t = 2; t < mesh.Indices.size(); t+=3)
+            {
+                const auto a = mesh.Indices[t-2], b = mesh.Indices[t-1], c = mesh.Indices[t];
+                if (pass && !m_Moved[a] && !m_Moved[b] && !m_Moved[c])
+                    continue;
+                auto d = contacts.Body.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f);
+                const bool onBody = d != Point(0);
+                if (!onBody && contacts.Layer > 0)
+                    d = contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f);
+                if (d == Point(0))
+                    continue;
+                const auto normal = contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
+                                    contacts.Body.Outward(m_Anchors[c]);
+                // Separating against a surface facing into the opposite limb
+                // would pull the panel through its own skin.
+                if (onBody && glm::dot(d,normal) < glm::length(d))
+                    continue;
+                changed = true;
+                for (auto v : {a,b,c})
+                    if (glm::dot(d,d) > glm::dot(m_Delta[v],m_Delta[v]))
+                        m_Delta[v] = d;
+            }
+            if (!changed)
+                return;
+            std::fill(m_Unsmoothed.begin(),m_Unsmoothed.end(),Point(0));
+            for (const auto& edge : m_Edges)
+            {
+                m_Unsmoothed[edge.A] += m_Delta[edge.B];
+                m_Unsmoothed[edge.B] += m_Delta[edge.A];
+            }
+            for (size_t i = 0; i < m_Resolved.size(); ++i)
+            {
+                const auto d = glm::mix(m_Delta[i],m_Unsmoothed[i]/std::max(1.f,m_Count[i]),.5f);
+                m_Delta[i] = d;
+            }
+            if (contacts.Layer > 0)
+                for (size_t t = 2; t < mesh.Indices.size(); t+=3)
+                {
+                    const auto a = mesh.Indices[t-2], b = mesh.Indices[t-1], c = mesh.Indices[t];
+                    if (m_Delta[a] == Point(0) && m_Delta[b] == Point(0) && m_Delta[c] == Point(0))
+                        continue;
+                    if (contacts.FaceCorrection(m_Resolved[a]+m_Delta[a],m_Resolved[b]+m_Delta[b],
+                                                m_Resolved[c]+m_Delta[c],.001f) != Point(0) &&
+                        contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f) == Point(0))
+                        m_Delta[a] = m_Delta[b] = m_Delta[c] = Point(0);
+                }
+            for (size_t i = 0; i < m_Resolved.size(); ++i)
+            {
+                m_Moved[i] = m_Delta[i] != Point(0);
+                m_Resolved[i] += m_Delta[i];
+            }
+        }
+    }
+
     // Starter body volumes in the local bind frame of the attached limb.
     static Point Project(Point p,Point rest,int id)
     {
@@ -183,8 +247,17 @@ public:
         const bool conform = mesh.IsSkinned() && !contacts.Body.Empty();
         const bool fitted = conform || (mesh.IsSkinned() && (id == 1 || id == 3));
         if (conform && m_Anchors.empty())
-            for (const auto& p : m_Bind)
+        {
+            // Preserve a stitch's original attachment on shallow projections.
+            // Only a displaced fold can change the support across a crease.
+            m_FittedRest = m_Bind;
+            contacts.Body.FitRest(m_FittedRest);
+            for (size_t i = 0; i < n; ++i)
+            {
+                const auto p = glm::distance(m_Bind[i],m_FittedRest[i]) > .012f ? m_FittedRest[i] : m_Bind[i];
                 m_Anchors.push_back(contacts.Body.Bind(p));
+            }
+        }
         if (!initial)
             m_Start = m_Current;
         for (size_t i = 0; i < n; ++i)
@@ -193,7 +266,10 @@ public:
             Point target(skin*glm::vec4(m_Bind[i],1));
             m_Skinned[i] = target;
             if (conform)
-                target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],target,.009f+.009f*contacts.Layer);
+            {
+                const Point fittedTarget(skin*glm::vec4(m_FittedRest[i],1));
+                target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],fittedTarget,.009f+.009f*contacts.Layer);
+            }
             if (fitted && !initial)
             {
                 const auto transport = glm::mat3(skin)*m_Inverse[i];
@@ -257,6 +333,8 @@ public:
                 continue;
             p = initial && !fitted ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
         }
+        if (!fitted && !initial)
+            LayerContact::SeparateFolds(mesh.Indices,m_Current,m_Start,m_Bind,m_Free,gap);
         for (auto [a,b,length] : m_ContactEdges)
         {
             if (conform && (m_Anchors[a].Influence > 0 || m_Anchors[b].Influence > 0))
@@ -323,7 +401,16 @@ public:
                         p = contacts.ClearLayer(p,-contacts.Body.Outward(m_Anchors[i]),gap*0.6f);
                 }
             }
+        }
+        m_Resolved = m_Current;
+        if (conform)
+            ClearFaces(mesh,contacts);
+        for (size_t i = 0; i < n; ++i)
+        {
+            auto& p = m_Resolved[i];
             p = contacts.Weld(m_Bind[i],p);
+            if (!conform)
+                m_Current[i] = p;
             const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
             std::copy_n(glm::value_ptr(joined),3,out[i].Position);
         }
@@ -331,12 +418,12 @@ public:
         {
             const auto a = mesh.Indices[i-2], b = mesh.Indices[i-1], c = mesh.Indices[i];
             if (conform)
-                contacts.AddMoving(id,m_Current[a],m_Current[b],m_Current[c],
-                                   m_Current[a],m_Current[b],m_Current[c],
+                contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],
+                                   m_Resolved[a],m_Resolved[b],m_Resolved[c],
                                    contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
                                    contacts.Body.Outward(m_Anchors[c]));
             else
-                contacts.AddMoving(id,m_Current[a],m_Current[b],m_Current[c],m_Start[a],m_Start[b],m_Start[c]);
+                contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],m_Start[a],m_Start[b],m_Start[c]);
         }
         SurfaceNormals(mesh,out);
     }

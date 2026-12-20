@@ -1,5 +1,8 @@
 #pragma once
 
+// Garment contact adapted from Humanoit (MIT), (c) 2026 Avetis Zakharyan and Humanoit contributors.
+// See ../Licenses/Humanoit.txt.
+
 #include "Assets/ModelAsset.h"
 #include "LayerContact.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -85,7 +88,7 @@ class ClothBody
     };
     std::vector<Sample> m_Samples;
     std::vector<glm::uvec3> m_Faces;
-    LayerContact m_Rest, m_Pose;
+    LayerContact m_Rest{.025f,true}, m_Pose;
 
 public:
     struct Anchor
@@ -111,12 +114,88 @@ public:
         for (size_t i = 2; i < mesh.Indices.size(); i+=3)
         {
             const auto face = glm::uvec3(mesh.Indices[i-2],mesh.Indices[i-1],mesh.Indices[i])+base;
-            m_Rest.Add(static_cast<int>(m_Faces.size()),m_Samples[face.x].Rest,
-                       m_Samples[face.y].Rest,m_Samples[face.z].Rest);
-            m_Pose.Add(static_cast<int>(m_Faces.size()),m_Samples[face.x].Posed,
-                       m_Samples[face.y].Posed,m_Samples[face.z].Posed);
+            const auto& a = m_Samples[face.x];
+            const auto& b = m_Samples[face.y];
+            const auto& c = m_Samples[face.z];
+            m_Rest.AddMoving(static_cast<int>(m_Faces.size()),a.Rest,b.Rest,c.Rest,
+                             a.Rest,b.Rest,c.Rest,a.Normal+b.Normal+c.Normal);
+            m_Pose.AddMoving(static_cast<int>(m_Faces.size()),a.Posed,b.Posed,c.Posed,
+                             a.Posed,b.Posed,c.Posed,a.Direction+b.Direction+c.Direction);
             m_Faces.push_back(face);
         }
+    }
+
+    // Project once in the neutral pose. Move the entire neighbourhood
+    // of a deep fold, including coincident points on separate UV islands.
+    void FitRest(std::vector<Point>& points, double clearance = .002) const
+    {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+        constexpr double radius = .032, deep = .012, reach = .04;
+        struct Support { glm::dvec3 P, N; double Lift; };
+        FastHashMap<int,std::vector<Support>> supports;
+        const auto key = [](glm::ivec3 cell) { return cell.x+1024*(cell.y+1024*cell.z); };
+        const auto cell = [](glm::dvec3 p) {
+            return glm::ivec3(glm::clamp(glm::floor(p/reach),-511.,511.));
+        };
+        auto projected = points;
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            const glm::dvec3 p(points[i]);
+            glm::dvec3 n;
+            double gap = 0;
+            const bool nearSurface = m_Rest.Support(p,radius,n,gap);
+            if (!nearSurface && (!m_Rest.Encloses(p) || !m_Rest.Support(p,2.,n,gap)))
+                continue;
+            const double lift = clearance-gap;
+            if (lift <= 0)
+                continue;
+            projected[i] = Point(p+n*lift);
+            if (lift > deep && (!nearSurface || m_Rest.Encloses(p)))
+                supports[key(cell(p))].push_back({p,n,lift*std::min(1.,(lift-deep)/deep)});
+        }
+        if (!supports.empty())
+            for (size_t i = 0; i < points.size(); ++i)
+            {
+                const glm::dvec3 p(points[i]);
+                const auto center = cell(p);
+                glm::dvec3 normal(0);
+                double lift = 0;
+                for (int x = -1; x <= 1; ++x)
+                    for (int y = -1; y <= 1; ++y)
+                        for (int z = -1; z <= 1; ++z)
+                        {
+                            const auto found = supports.find(key(center+glm::ivec3(x,y,z)));
+                            if (found == supports.end())
+                                continue;
+                            for (const auto& support : found->second)
+                            {
+                                const auto d = support.P-p;
+                                const double height = support.Lift*(1-glm::dot(d,d)/(reach*reach));
+                                if (height <= 0)
+                                    continue;
+                                normal += support.N*(height*height*support.Lift);
+                                lift = std::max(lift,height);
+                            }
+                        }
+                if (glm::length(normal) <= 1.e-18f)
+                    continue;
+                auto candidate = p+normal*(lift/glm::length(normal));
+                for (int step = 0; step < 3; ++step)
+                {
+                    glm::dvec3 n;
+                    double gap = 0;
+                    if (!m_Rest.Support(candidate,2.,n,gap))
+                        break;
+                    const double remaining = clearance-gap;
+                    if (remaining <= .00001f)
+                        break;
+                    candidate += n*remaining;
+                }
+                projected[i] = Point(candidate);
+            }
+        points.swap(projected);
     }
 
     Anchor Bind(Point p) const
@@ -156,6 +235,11 @@ public:
         for (int i = 0; i < 3; ++i)
             normal += anchor.Weights[i]*m_Samples[anchor.Face[i]].Direction;
         return glm::length(normal) > .001f ? glm::normalize(normal) : Point(0);
+    }
+
+    Point FaceCorrection(Point a, Point b, Point c, float gap) const
+    {
+        return m_Pose.FaceCorrection(a,b,c,gap);
     }
 
     Point Correct(Point p, float gap) const

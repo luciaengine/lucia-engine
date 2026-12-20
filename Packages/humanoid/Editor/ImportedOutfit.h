@@ -3,6 +3,7 @@
 #include "CharacterDocument.h"
 #include "../Native/ClothBody.h"
 #include <cstring>
+#include <limits>
 
 namespace GameEngine::Humanoid
 {
@@ -105,6 +106,54 @@ inline Vector<uint32> OpenGarmentCaps(const Mesh& mesh, const ClothBody& body)
     return result;
 }
 
+// Exporters often name a mesh after the object number and put the
+// clothing description on the material or the node instead.
+inline std::string GarmentLabel(std::string_view label)
+{
+    while (!label.empty())
+    {
+        if (const auto role = ImportedGarment(label); !role.empty())
+            return role;
+        const auto end = label.find_last_of("_ -.");
+        if (end == std::string_view::npos)
+            break;
+        label = label.substr(0,end);
+    }
+    return {};
+}
+
+// For anonymous pieces require distributed contact with the torso or
+// limbs. A nearby rigid prop, loose strand or facial accessory is not enough.
+inline std::string GarmentShell(const Mesh& mesh, const ClothBody& body, float low, float high)
+{
+    const float height = high-low;
+    if (height <= 0 || mesh.Indices.size() < 12)
+        return {};
+    float bottom = high, top = low;
+    size_t near = 0, distinct = 0;
+    for (const auto& v : mesh.Vertices)
+    {
+        const auto p = glm::make_vec3(v.Position);
+        const auto [depth,alignment] = body.Measure(p,glm::make_vec3(v.Normal));
+        if (depth < -.025f || depth > .065f || alignment < .4f)
+            continue;
+        ++near;
+        if (std::abs(depth) > .001f)
+            ++distinct;
+        bottom = std::min(bottom,p.y);
+        top = std::max(top,p.y);
+    }
+    if (near*3 < mesh.Vertices.size() || distinct*2 < near || bottom > low+.77f*height)
+        return {};
+    if (bottom < low+.055f*height && top < low+.18f*height && top-bottom >= .025f*height)
+        return "20";
+    if (top-bottom < .12f*height)
+        return {};
+    if (top < low+.63f*height)
+        return "03";
+    return bottom < low+.42f*height ? "14" : "11";
+}
+
 inline void PrepareOutfit(CharacterDocument& doc)
 {
     auto& model = doc.Model;
@@ -126,9 +175,17 @@ inline void PrepareOutfit(CharacterDocument& doc)
         asset.GetMeshCount() != meshes.size())
         return;
     ClothBody body;
+    float low = std::numeric_limits<float>::max(), high = std::numeric_limits<float>::lowest();
     for (const auto& mesh : asset.GetMeshes())
         if (IsBodySurface(mesh))
+        {
             body.Add(mesh,{});
+            for (const auto& v : mesh.Vertices)
+            {
+                low = std::min(low,v.Position[1]);
+                high = std::max(high,v.Position[1]);
+            }
+        }
     if (body.Empty())
         return;
 
@@ -149,7 +206,25 @@ inline void PrepareOutfit(CharacterDocument& doc)
             continue;
         if (!prim.contains("targets"))
         {
-            const auto role = ImportedGarment(mesh.Name);
+            auto role = GarmentLabel(mesh.Name);
+            if (role.empty() && model.contains("nodes"))
+                for (const auto& node : model["nodes"])
+                    if (node.contains("mesh") && node["mesh"] == i && node.contains("name") && node["name"].is_string())
+                    {
+                        role = GarmentLabel(node["name"].get_ref<const std::string&>());
+                        if (!role.empty())
+                            break;
+                    }
+            if (role.empty() && prim.contains("material") && prim["material"].is_number_integer() &&
+                model.contains("materials") && model["materials"].is_array())
+            {
+                const auto index = prim["material"].get<size_t>();
+                const auto& materials = model["materials"];
+                if (index < materials.size() && materials[index].contains("name") && materials[index]["name"].is_string())
+                    role = GarmentLabel(materials[index]["name"].get_ref<const std::string&>());
+            }
+            if (role.empty())
+                role = GarmentShell(mesh,body,low,high);
             if (role.empty() || m.contains("weights") ||
                 (m.contains("extras") && m.at("extras").contains("targetNames")))
                 continue;

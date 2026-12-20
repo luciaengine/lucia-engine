@@ -1844,6 +1844,158 @@ TEST(Humanoid, OnlyEmbeddedClosedGarmentEndsOpen)
     EXPECT_TRUE(OpenGarmentCaps(garment,surface).empty());
 }
 
+TEST(Humanoid, DeepFoldLiftsSpatialNeighborsOnlyInsideTheShell)
+{
+    Mesh body;
+    for (float z : {-.06f,.06f})
+        for (float y : {-.12f,.12f})
+            for (float x : {-.12f,.12f})
+            {
+                Vertex v{};
+                v.Position[0] = x;
+                v.Position[1] = y;
+                v.Position[2] = z;
+                v.Normal[2] = z > 0 ? 1.f : -1.f;
+                body.Vertices.push_back(v);
+            }
+    body.Indices = {0,2,1,1,2,3,4,5,6,5,7,6};
+    ClothBody surface;
+    surface.Add(body,{});
+    std::vector<glm::vec3> p = {{0,0,.02f},{.005f,0,.045f},{.005f,0,.045f},{.1f,0,.059f}};
+    surface.FitRest(p);
+    EXPECT_NEAR(p[0].z,.062f,.00001f);
+    EXPECT_GT(p[1].z,.064f);
+    EXPECT_EQ(p[1],p[2]);
+    EXPECT_NEAR(p[3].z,.062f,.00001f);
+    body.Indices.resize(6);
+    ClothBody open;
+    open.Add(body,{});
+    std::vector<glm::vec3> outside = {{0,0,.02f}};
+    open.FitRest(outside);
+    EXPECT_FLOAT_EQ(outside[0].z,.02f);
+}
+
+TEST(Humanoid, LooseFoldKeepsPreviousSideBetweenPinnedStitches)
+{
+    const uint32 indices[] = {0,1,2};
+    const float free[] = {0,0,0,1};
+    glm::vec3 previous[] = {{-.1f,-.1f,0},{.1f,-.1f,0},{0,.1f,0},{0,0,.03f}};
+    std::vector<glm::vec3> p(std::begin(previous),std::end(previous));
+    p[3].z = -.001f;
+    LayerContact::SeparateFolds(indices,p,previous,previous,free,.004f);
+    EXPECT_GT(p[3].z,.003f);
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(p[i],previous[i]);
+}
+
+TEST(Humanoid, LooseFoldSeparatesCrossedEdgesAwayFromVertices)
+{
+    const uint32 indices[] = {0,1,2,3,4,5};
+    const float free[] = {0,0,0,1,1,0};
+    glm::vec3 previous[] = {{-.1f,0,0},{.1f,0,0},{0,-.02f,-.1f},
+                            {0,-.1f,.03f},{0,.1f,.03f},{.01f,0,.1f}};
+    std::vector<glm::vec3> p(std::begin(previous),std::end(previous));
+    p[3].z = p[4].z = -.001f;
+    LayerContact::SeparateFolds(indices,p,previous,previous,free,.004f);
+    EXPECT_GT((p[3].z+p[4].z)*.5f,.003f);
+    EXPECT_EQ(p[0],previous[0]);
+    EXPECT_EQ(p[1],previous[1]);
+}
+
+TEST(Humanoid, AnonymousShellUsesBodyCoverageAndLeavesDistantObjectsAlone)
+{
+    Mesh body, piece;
+    body.Indices = {0,1,2,2,1,3};
+    for (float y : {0.f,1.8f})
+        for (float x : {-.3f,.3f})
+        {
+            Vertex v{};
+            v.Position[0] = x;
+            v.Position[1] = y;
+            v.Normal[2] = 1.f;
+            body.Vertices.push_back(v);
+        }
+    ClothBody surface;
+    surface.Add(body,{});
+    piece.Indices = {0,1,2,2,1,3,2,3,4,4,3,5};
+    auto classify = [&](float bottom,float top,float distance) {
+        piece.Vertices.clear();
+        for (float y : {bottom,(top+bottom)*.5f,top})
+            for (float x : {-.1f,.1f})
+            {
+                auto v = body.Vertices.front();
+                v.Position[0] = x;
+                v.Position[1] = y;
+                v.Position[2] = distance;
+                piece.Vertices.push_back(v);
+            }
+        return GarmentShell(piece,surface,0,1.8f);
+    };
+    EXPECT_EQ(classify(.01f,.13f,.01f),"20");
+    EXPECT_EQ(classify(.14f,1.f,.012f),"03");
+    EXPECT_EQ(classify(.98f,1.45f,.008f),"11");
+    EXPECT_EQ(classify(.6f,1.45f,.008f),"14");
+    EXPECT_TRUE(classify(.6f,1.45f,.5f).empty());
+    EXPECT_TRUE(classify(1.48f,1.78f,.01f).empty());
+    EXPECT_TRUE(classify(.1f,1.6f,0).empty());
+}
+
+TEST(Humanoid, SkinRidgeBetweenClothCornersClearsTheWholeFace)
+{
+    Mesh body, garment;
+    auto vertex = [](Mesh& mesh,float x,float y,float z) {
+        Vertex v{};
+        v.Position[0] = x;
+        v.Position[1] = y;
+        v.Position[2] = z;
+        v.Normal[2] = 1.f;
+        mesh.Vertices.push_back(v);
+        mesh.Skinned = true;
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    };
+    for (float y : {0.f,.2f})
+    {
+        vertex(body,-.1f,y,0);
+        vertex(body,-.02f,y,0);
+        vertex(body,0,y,.011f);
+        vertex(body,.02f,y,0);
+        vertex(body,.1f,y,0);
+    }
+    for (uint32 i = 0; i < 4; ++i)
+        body.Indices.insert(body.Indices.end(),{i,i+1,i+5,i+5,i+1,i+6});
+    vertex(garment,-.05f,.04f,0);
+    vertex(garment,.05f,.04f,0);
+    vertex(garment,.05f,.16f,0);
+    garment.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts contacts;
+    contacts.Body.Add(body,{});
+    Vector<Vertex> out;
+    cloth.Step(garment,{},.016f,{},.95f,.4f,3,contacts,out);
+    for (const auto& v : out)
+        EXPECT_GT(v.Position[2],.011f);
+    EXPECT_FLOAT_EQ(body.Vertices[2].Position[2],.011f);
+}
+
+TEST(Humanoid, OutfitRecognizesClothingOnNamedMaterialAndAnonymousMesh)
+{
+    auto doc = MakeStarterRig();
+    auto& meshes = doc.Model["meshes"];
+    meshes[0]["name"] = "Body";
+    auto& piece = meshes[1];
+    piece["name"] = "Object.007";
+    piece.erase("weights");
+    piece.erase("extras");
+    auto& prim = piece["primitives"][0];
+    prim.erase("targets");
+    prim["material"] = doc.Model["materials"].size();
+    doc.Model["materials"].push_back({{"name","Woven_Trousers_Blue"}});
+    PrepareOutfit(doc);
+    ASSERT_TRUE(piece.contains("extras"));
+    EXPECT_EQ(piece["extras"]["targetNames"][3],"Humanoid.Cloth.03");
+}
+
 TEST(Humanoid, AnimatedBodyPushesThroughTetherForEveryGarmentRole)
 {
     Mesh body, garment;

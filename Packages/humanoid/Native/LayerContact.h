@@ -1,10 +1,15 @@
 #pragma once
 
+// Garment contact adapted from Humanoit (MIT), (c) 2026 Avetis Zakharyan and Humanoit contributors.
+// See ../Licenses/Humanoit.txt.
+
 #include "Mathematics/Geometry.h"
 #include <glm/glm.hpp>
 #include "Types/Types.h"
 #include <vector>
 #include <algorithm>
+#include <limits>
+#include <span>
 
 namespace GameEngine::Humanoid
 {
@@ -96,11 +101,12 @@ class LayerContact
     };
     mutable std::vector<Bounds> m_Faces, m_Nodes;
     mutable size_t m_Built = 0;
+    bool m_Neutral = false;
     float m_Proximity = .025f;
 
     // Preorder layout. An internal node skips to the end of its subtree
     // on a miss. Leaves reference disjoint ranges of at most eight faces.
-    void Build(size_t first, size_t last) const
+    void Build(size_t first, size_t last, int depth = 0) const
     {
         auto box = m_Faces[first];
         for (size_t i = first+1; i < last; ++i)
@@ -111,21 +117,35 @@ class LayerContact
         const auto node = m_Nodes.size();
         box.Index = first;
         m_Nodes.push_back(box);
-        if (last-first <= 8)
+        if (last-first <= (m_Neutral ? 6u : 8u))
         {
             m_Ends.push_back(last);
             return;
         }
         m_Ends.push_back(0);
-        const auto span = box.High-box.Low;
-        const int axis = span.x > span.y ? (span.x > span.z ? 0 : 2) : (span.y > span.z ? 1 : 2);
-        const auto mid = first+(last-first)/2;
-        std::nth_element(m_Faces.begin()+first,m_Faces.begin()+mid,m_Faces.begin()+last,
-            [axis](const Bounds& a,const Bounds& b) {
-                return a.Low[axis]+a.High[axis] < b.Low[axis]+b.High[axis];
-            });
-        Build(first,mid);
-        Build(mid,last);
+        const auto span = glm::dvec3(box.High)-glm::dvec3(box.Low);
+        const int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
+        size_t mid = first+(last-first)/2;
+        if (m_Neutral)
+        {
+            const double pivot = 1.5*(double(box.Low[axis])+box.High[axis]);
+            size_t split = first;
+            for (size_t i = first; i < last; ++i)
+            {
+                const auto& t = m_Triangles[m_Faces[i].Index];
+                if (double(t.A[axis])+t.B[axis]+t.C[axis] < pivot)
+                    std::swap(m_Faces[split++],m_Faces[i]);
+            }
+            if (split != first && split != last && depth <= 30)
+                mid = split;
+        }
+        else
+            std::nth_element(m_Faces.begin()+first,m_Faces.begin()+mid,m_Faces.begin()+last,
+                [axis](const Bounds& a,const Bounds& b) {
+                    return a.Low[axis]+a.High[axis] < b.Low[axis]+b.High[axis];
+                });
+        Build(first,mid,depth+1);
+        Build(mid,last,depth+1);
         m_Nodes[node].Index = m_Nodes.size();
     }
     mutable std::vector<size_t> m_Ends;
@@ -154,7 +174,7 @@ class LayerContact
     }
 
 public:
-    explicit LayerContact(float proximity = .025f) : m_Proximity(proximity) {}
+    explicit LayerContact(float proximity = .025f, bool neutral = false) : m_Neutral(neutral), m_Proximity(proximity) {}
 
     // A garment can include several overlapping pieces (lining, pockets,
     // fasteners). Find the outermost contact in the skin normal direction.
@@ -180,6 +200,247 @@ public:
                 lift = std::max(lift,depth+gap-.4f*glm::distance(q,p));
         });
         return p+lift*n;
+    }
+
+    // Loose panels can fold through the middle of a triangle or cross
+    // between stitches. Keep the previous side, sharing load with the
+    // contacted panel according to the freedom of each corner.
+    static void SeparateFolds(std::span<const uint32> indices, std::span<glm::vec3> p,
+                       std::span<const glm::vec3> previous, std::span<const glm::vec3> rest,
+                       std::span<const float> free, float gap)
+    {
+        LayerContact panel;
+        for (size_t t = 0; t+2 < indices.size(); t+=3)
+            panel.Add(static_cast<int>(t),p[indices[t]],p[indices[t+1]],p[indices[t+2]]);
+        const float reach = 1.5f*gap;
+        for (size_t i = 0; i < p.size(); ++i)
+        {
+            if (free[i] <= 0)
+                continue;
+            panel.Visit(p[i]-reach,p[i]+reach,[&](const Triangle& face) {
+                const auto a = indices[face.Id], b = indices[face.Id+1], c = indices[face.Id+2];
+                if (a == i || b == i || c == i)
+                    return;
+                const auto ab = p[b]-p[a], ac = p[c]-p[a], r = p[i]-p[a];
+                const auto n = glm::cross(ab,ac);
+                const float squared = glm::dot(n,n);
+                if (squared < 1.e-15f)
+                    return;
+                const auto normal = n/std::sqrt(squared);
+                const float depth = glm::dot(normal,r);
+                if (std::abs(depth) >= reach)
+                    return;
+                const float v = glm::dot(n,glm::cross(r,ac))/squared;
+                const float w = glm::dot(n,glm::cross(ab,r))/squared;
+                const float u = 1-v-w;
+                if (std::min({u,v,w}) < -.06f ||
+                    glm::distance(rest[i],u*rest[a]+v*rest[b]+w*rest[c]) < gap*3)
+                    return;
+                const auto last = previous[i]-u*previous[a]-v*previous[b]-w*previous[c];
+                const float side = glm::dot(normal,last) < 0 ? -1.f : 1.f;
+                if (side*depth >= gap)
+                    return;
+                const float weight = free[i]+u*u*free[a]+v*v*free[b]+w*w*free[c];
+                const auto move = normal*(.86f*(side*gap-depth)/weight);
+                p[i] += free[i]*move;
+                p[a] -= (u*free[a])*move;
+                p[b] -= (v*free[b])*move;
+                p[c] -= (w*free[c])*move;
+            });
+        }
+        for (size_t j = 0; j+2 < indices.size(); j+=3)
+            for (size_t edge = 0; edge < 3; ++edge)
+            {
+                const auto a = indices[j+edge], b = indices[j+(edge+1)%3];
+                if (free[a]+free[b] <= 0)
+                    continue;
+                panel.Visit(glm::min(p[a],p[b])-reach,glm::max(p[a],p[b])+reach,[&](const Triangle& face) {
+                    const auto k = static_cast<size_t>(face.Id);
+                    if (k >= j)
+                        return;
+                    for (size_t e = 0; e < 3; ++e)
+                    {
+                        const auto c = indices[k+e], d = indices[k+(e+1)%3];
+                        if (a == c || a == d || b == c || b == d)
+                            continue;
+                        const auto ab = p[b]-p[a], cd = p[d]-p[c], r = p[a]-p[c];
+                        const auto n = glm::cross(ab,cd);
+                        const float det = glm::dot(n,n);
+                        if (det < 1.e-13f)
+                            continue;
+                        const float s = glm::dot(glm::cross(cd,r),n)/det;
+                        const float t = glm::dot(glm::cross(ab,r),n)/det;
+                        if (s <= 0 || s >= 1 || t <= 0 || t >= 1)
+                            continue;
+                        const auto delta = r+s*ab-t*cd;
+                        if (glm::length(delta) >= reach ||
+                            glm::distance(glm::mix(rest[a],rest[b],s),glm::mix(rest[c],rest[d],t)) < gap*3)
+                            continue;
+                        const auto last = glm::mix(previous[a],previous[b],s)-glm::mix(previous[c],previous[d],t);
+                        auto normal = n/std::sqrt(det);
+                        if (glm::dot(last,normal) < 0)
+                            normal = -normal;
+                        const float depth = glm::dot(delta,normal);
+                        if (depth >= gap)
+                            continue;
+                        const float weight = (1-s)*(1-s)*free[a]+s*s*free[b]+(1-t)*(1-t)*free[c]+t*t*free[d];
+                        if (weight < .00001f)
+                            continue;
+                        const auto move = normal*(.92f*(gap-depth)/weight);
+                        p[a] += ((1-s)*free[a])*move;
+                        p[b] += (s*free[b])*move;
+                        p[c] -= ((1-t)*free[c])*move;
+                        p[d] -= (t*free[d])*move;
+                    }
+                });
+            }
+    }
+
+private:
+    void FindSupport(size_t i, glm::dvec3 p, double& best, glm::dvec3& normal, double& gap) const
+    {
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+        const auto distance = [&](size_t i) {
+            const auto& box = m_Nodes[i];
+            const auto d = p-glm::clamp(p,glm::dvec3(box.Low),glm::dvec3(box.High));
+            return glm::dot(d,d);
+        };
+        if (distance(i) >= best)
+            return;
+        if (!m_Ends[i])
+        {
+            size_t a = i+1, b = m_Ends[a] ? a+1 : m_Nodes[a].Index;
+            if (distance(b) <= distance(a))
+                std::swap(a,b);
+            FindSupport(a,p,best,normal,gap);
+            FindSupport(b,p,best,normal,gap);
+            return;
+        }
+        for (size_t j = m_Nodes[i].Index; j < m_Ends[i]; ++j)
+        {
+            const auto& tri = m_Triangles[m_Faces[j].Index];
+            const glm::dvec3 a(tri.A), ab = glm::dvec3(tri.B)-a, ac = glm::dvec3(tri.C)-a, r = p-a;
+            const double x = glm::dot(ab,r), y = glm::dot(ac,r);
+            const double xy = glm::dot(ab,ac);
+            const double bx = x-glm::dot(ab,ab), by = y-xy;
+            const double cx = x-xy, cy = y-glm::dot(ac,ac);
+            const double wa = bx*cy-cx*by, wb = cx*y-x*cy, wc = x*by-bx*y;
+            double u = 0, v = 0;
+            if (x > 0 || y > 0)
+            {
+                if (bx >= 0 && by <= bx)
+                    u = 1;
+                else if (cy >= 0 && cx <= cy)
+                    v = 1;
+                else if (wc <= 0 && x >= 0 && bx <= 0)
+                    u = x/(x-bx);
+                else if (wb <= 0 && y >= 0 && cy <= 0)
+                    v = y/(y-cy);
+                else if (wa <= 0 && by >= bx && cx >= cy)
+                {
+                    v = (by-bx)/((by-bx)+(cx-cy));
+                    u = 1-v;
+                }
+                else
+                {
+                    const double inv = 1/(wa+wb+wc);
+                    u = wb*inv;
+                    v = wc*inv;
+                }
+            }
+            const auto delta = r-ab*u-ac*v;
+            const double d = glm::dot(delta,delta);
+            if (d >= best)
+                continue;
+            best = d;
+            normal = glm::cross(ab,ac);
+            normal /= glm::length(normal);
+            if (glm::dot(normal,glm::dvec3(tri.Normal)) < 0)
+                normal = -normal;
+            gap = glm::dot(normal,delta);
+        }
+    }
+
+public:
+    // The neutral fit is cached. Use double precision and nearest-first
+    // traversal here so a shared edge keeps the same supporting triangle.
+    bool Support(glm::dvec3 p, double radius, glm::dvec3& normal, double& gap) const
+    {
+        if (m_Built < m_Faces.size())
+        {
+            Build(m_Built,m_Faces.size());
+            m_Built = m_Faces.size();
+        }
+        double best = radius*radius;
+        for (size_t i = 0; i < m_Nodes.size(); i = m_Ends[i] ? i+1 : m_Nodes[i].Index)
+            FindSupport(i,p,best,normal,gap);
+        return best < radius*radius;
+    }
+
+    // Test the nearest crossing on each side, so a point in the gap
+    // between two legs is not treated as buried in a single solid.
+    bool Encloses(glm::vec3 p) const
+    {
+        constexpr float far = std::numeric_limits<float>::max();
+        float front = far, back = -far;
+        bool forward = false, backward = false;
+        Visit({p.x,p.y,-far},{p.x,p.y,far},[&](const Triangle& t) {
+            const glm::vec2 a(t.B-t.A), b(t.C-t.A), d(p-t.A);
+            const auto cross = [](glm::vec2 x, glm::vec2 y) { return x.x*y.y-x.y*y.x; };
+            const float area = cross(a,b);
+            if (std::abs(area) < 1.e-15f)
+                return;
+            const float u = cross(d,b)/area, v = cross(a,d)/area;
+            if (u < 0 || v < 0 || u+v > 1)
+                return;
+            const float z = t.A.z+u*(t.B.z-t.A.z)+v*(t.C.z-t.A.z);
+            if (z > p.z && z < front)
+            {
+                front = z;
+                forward = t.Normal.z > 0;
+            }
+            if (z < p.z && z > back)
+            {
+                back = z;
+                backward = t.Normal.z < 0;
+            }
+        });
+        return forward && backward;
+    }
+
+    // A cloth edge can cut through a ridge even when all three corners
+    // are outside the skin. Test both sets of edges in posed space.
+    glm::vec3 FaceCorrection(glm::vec3 a, glm::vec3 b, glm::vec3 c, float gap) const
+    {
+        using Point = glm::vec3;
+        const auto crosses = [](Point p, Point q, Point u, Point v, Point w) {
+            const auto n = glm::cross(v-u,w-u);
+            const float start = glm::dot(p-u,n), end = glm::dot(q-u,n);
+            if ((start >= 0) == (end >= 0))
+                return false;
+            const auto hit = p+(q-p)*(start/(start-end));
+            return glm::dot(glm::cross(v-u,hit-u),n) >= 0 &&
+                   glm::dot(glm::cross(w-v,hit-v),n) >= 0 &&
+                   glm::dot(glm::cross(u-w,hit-w),n) >= 0;
+        };
+        Point correction(0);
+        float depth = 0;
+        Visit(glm::min(a,glm::min(b,c)),glm::max(a,glm::max(b,c)),[&](const Triangle& t) {
+            const auto n = t.Normal;
+            const float da = glm::dot(a-t.A,n), db = glm::dot(b-t.A,n), dc = glm::dot(c-t.A,n);
+            const float lift = gap-std::min({da,db,dc});
+            if (lift <= depth || lift < gap || std::max({da,db,dc}) < 0)
+                return;
+            if (crosses(a,b,t.A,t.B,t.C) || crosses(b,c,t.A,t.B,t.C) || crosses(c,a,t.A,t.B,t.C) ||
+                crosses(t.A,t.B,a,b,c) || crosses(t.B,t.C,a,b,c) || crosses(t.C,t.A,a,b,c))
+            {
+                depth = lift;
+                correction = n*std::min(lift,.004f);
+            }
+        });
+        return correction;
     }
 
     int Nearest(glm::vec3 point, float radius, glm::vec3& closest, glm::vec3* normal = nullptr) const
