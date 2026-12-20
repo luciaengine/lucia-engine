@@ -276,3 +276,7 @@ The moss authoring tool runs the surface sampler, brush, biomass field, pigment,
 relief and tuft generator from [WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/61e8996336a2bcd4471cc1c79b4be88d381d1bb6).
 Copyright 2026 maxliebscher. The upstream modules and the adaptation of the
 near surface material use the [MIT license](Tools/Web/StandaloneThree/moss/upstream/LICENSE.txt).
+
+### Editroom
+
+[Editroom](https://github.com/robbietilton/Editroom), copyright 2026 Wonder Assembly LLC. The [MIT license](Licenses/Editroom.txt) covers the bundled macOS editor and its local patches.

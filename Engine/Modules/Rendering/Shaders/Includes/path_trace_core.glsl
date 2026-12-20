@@ -139,8 +139,14 @@ layout(std430, set = 0, binding = 15) buffer PTMomentsBuffer
 
 #ifdef GE_PT_WF_RESOLVE
 layout(constant_id = 1) const uint kPtMotionHistory = 0u;
+layout(constant_id = 3) const uint kPtOpaqueVisibility = 0u;
 #else
 const uint kPtMotionHistory = 0u;
+#ifdef GE_PT_OPAQUE_GEOMETRY
+const uint kPtOpaqueVisibility = 1u;
+#else
+const uint kPtOpaqueVisibility = 0u;
+#endif
 #endif
 
 // Read and write formats can differ on the first frame of a turn or a stop.
@@ -1151,22 +1157,25 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     if (uDims.z > 0u)
     {
         rayQueryEXT srq;
-#ifdef GE_PT_OPAQUE_GEOMETRY
-        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                              0xFFu, origin, 0.002, dir, maxDist);
-        rayQueryProceedEXT(srq);
-#else
-        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
-                              0xFFu, origin, 0.002, dir, maxDist);
-        while (rayQueryProceedEXT(srq))
+        if (kPtOpaqueVisibility != 0u)
         {
-            if (rayQueryGetIntersectionTypeEXT(srq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)
+            rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                                  0xFFu, origin, 0.002, dir, maxDist);
+            rayQueryProceedEXT(srq);
+        }
+        else
+        {
+            rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
+                                  0xFFu, origin, 0.002, dir, maxDist);
+            while (rayQueryProceedEXT(srq))
             {
-                if (TestAlphaCutoutCandidate(srq))
-                    rayQueryConfirmIntersectionEXT(srq);
+                if (rayQueryGetIntersectionTypeEXT(srq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)
+                {
+                    if (TestAlphaCutoutCandidate(srq))
+                        rayQueryConfirmIntersectionEXT(srq);
+                }
             }
         }
-#endif
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
     }

@@ -56,6 +56,8 @@ GenerationResult CheckCanvasVideo(PendingVideo video, const std::filesystem::pat
                                   const std::atomic<bool>& cancel);
 /// Empty when the local backend has an executable and a weights directory.
 std::string LocalVideoConfigurationError();
+GenerationResult UpscaleCanvasMedia(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                    const std::atomic<bool>& cancel);
 GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                           const std::atomic<bool>& cancel);
 GenerationResult SaveCanvasVideo(std::string_view bytes, const std::filesystem::path& projectRoot);

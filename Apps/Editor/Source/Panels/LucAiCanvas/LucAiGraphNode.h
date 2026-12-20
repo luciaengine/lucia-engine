@@ -20,7 +20,7 @@ public:
     using NodeEdit = std::function<void(const std::string& id, const std::string& value)>;
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using GenerateTake = std::function<void(const std::string& id)>;
-    LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
+    LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake, NodeEdit checkTake,
                    GenerateTake generateTake, TextResize resizeText);
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
@@ -34,6 +34,8 @@ private:
     std::filesystem::path m_ProjectRoot;
     NodeEdit m_EditPrompt;
     NodeEdit m_SelectTake;
+    NodeEdit m_CheckTake;
+    std::vector<std::string> m_Checked;
     GenerateTake m_GenerateTake;
     TextResize m_ResizeText;
     UIElement* m_ResizeGrip = nullptr;

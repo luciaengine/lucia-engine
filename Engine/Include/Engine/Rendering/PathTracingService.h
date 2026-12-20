@@ -112,6 +112,7 @@ class PathTracingService
     void ResetAccumulation();
 
     bool CanDeclarePass() const;
+    bool ReplacesOpaqueColor(const Rendering::RenderGraph::RGFrame& frame, uint32_t viewId) const;
     void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,
                                const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
@@ -177,6 +178,7 @@ class PathTracingService
         Mathematics::Vector3 PrevCameraPos{};
         bool HasPrevCamera = false;
         bool PrevCompactColor = false;
+        Rendering::RenderGraph::RGFrameStamp OpaqueColorReplacement;
         uint64_t LastSceneHash = 0;
         uint64_t LastCameraHash = 0;
         uint64_t LastInstanceHash = 0;
@@ -333,6 +335,7 @@ class PathTracingService
     Rendering::DescriptorSetLayoutDesc m_WfDeltaSet0Layout{};
     Rendering::ComputePipelineId m_WfResolvePipeline{};
     Rendering::ComputePipelineId m_MotionResolvePipeline{};
+    Rendering::ComputePipelineId m_OpaqueMotionResolvePipeline{};
     Rendering::ComputePipelineId m_CompactDenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfResolveMeta;
     Rendering::DescriptorSetLayoutDesc m_WfResolveSet0Layout{};

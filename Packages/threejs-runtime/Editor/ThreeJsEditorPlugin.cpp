@@ -2940,6 +2940,14 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
         m_HasLastSceneViewCamera = true;
     }
 
+    // A hidden viewport skips TickRenderGraph. Keep one complete frame for its
+    // return instead of appending every hidden tick to the same command list.
+    if (!m_Session->SceneMirror().UsesNativePresentation() && m_Session->WebGLRenderer().HasRecordedPasses())
+    {
+        m_HasLastUpdate = false;
+        return;
+    }
+
     if (inPlayMode && isPaused)
     {
         m_HasLastUpdate = false;
