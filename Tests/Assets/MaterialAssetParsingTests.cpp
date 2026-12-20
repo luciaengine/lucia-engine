@@ -723,3 +723,26 @@ TEST(MaterialInheritance, CookedChildLoadsFromBytesWithoutItsParents)
     EXPECT_FLOAT_EQ(std::get<float>(player.GetDocument().properties.at("metallic")), 0.75f);
     EXPECT_TRUE(player.GetParentChain().empty());
 }
+
+TEST(MaterialAssetParsing, PathOnlyTextureSurvivesSaveAndReloadWithoutRevivingClearedSlots)
+{
+    TestUtils::ScopedTempDir dir(TestUtils::MakeUniqueTempDirectory("material_path"));
+    const auto path = dir.Path() / "Surface.material";
+    WriteTextFile(path, R"({"schemaVersion":3,"textures":{
+        "albedoMap":{"path":"Textures/Road.png","tiling":[2,3]},
+        "normalMap":{"guid":"","path":"Textures/Old.png"},"roughnessMap":null}})");
+    MaterialAsset material(GUID::Generate(), path);
+    ASSERT_TRUE(material.Load());
+    const auto saved = SerializeMaterialDocument(material.GetDocument());
+    const auto& albedo = saved.at("textures").at("albedoMap");
+    EXPECT_FALSE(albedo.contains("guid"));
+    EXPECT_EQ(albedo.at("path"), "Textures/Road.png");
+    EXPECT_TRUE(saved.at("textures").at("normalMap").is_null());
+    EXPECT_TRUE(saved.at("textures").at("roughnessMap").is_null());
+    WriteTextFile(path, saved.dump());
+    MaterialAsset restored(GUID::Generate(), path);
+    ASSERT_TRUE(restored.Load());
+    const auto& doc = restored.GetDocument();
+    EXPECT_EQ(doc.textures.at("albedoMap"), "Textures/Road.png");
+    EXPECT_FLOAT_EQ(doc.textureTransforms.at("albedoMap")[5], 3.0f);
+}
