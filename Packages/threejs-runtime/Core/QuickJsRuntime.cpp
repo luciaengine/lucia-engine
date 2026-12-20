@@ -1867,9 +1867,6 @@ std::string TransformEsmToFactoryBody(std::string_view src)
     bool stmtBoundary = true;
 
     std::string pendingBlockExport;
-    std::vector<std::string> pendingVarExports;
-    bool inVarExportDecl = false;
-
     const size_t n = src.size();
     size_t pos = 0;
 
@@ -1880,45 +1877,6 @@ std::string TransformEsmToFactoryBody(std::string_view src)
 
     while (pos < n)
     {
-        // Flush `export const/let/var` bindings when returning to top-level `;` or ASI newline
-        if (inVarExportDecl && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 && templateStack.empty())
-        {
-            if (src[pos] == ';')
-            {
-                out.push_back(';');
-                ++pos;
-                for (const std::string& id : pendingVarExports)
-                    out += "__luciaDef(__exports," + nlohmann::json(id).dump() + ",()=>" + id + ");";
-                pendingVarExports.clear();
-                inVarExportDecl = false;
-                stmtBoundary = true;
-                expectRegex = true;
-                continue;
-            }
-            if (src[pos] == '\n' && expectRegex == false)
-            {
-                // Last token wasn't an infix operator or newline continuation — safe ASI point unless next non-ws is '.' or '[' etc.
-                size_t la = pos + 1;
-                SkipWsAndComments(src, la);
-                const char nextCh = (la < n) ? src[la] : '\0';
-                if (nextCh != '.' && nextCh != '[' && nextCh != '(' && nextCh != '?' && nextCh != ':' &&
-                    nextCh != '+' && nextCh != '-' && nextCh != '*' && nextCh != '/' && nextCh != '&' &&
-                    nextCh != '|' && nextCh != ',')
-                {
-                    out.push_back(';');
-                    for (const std::string& id : pendingVarExports)
-                        out += "__luciaDef(__exports," + nlohmann::json(id).dump() + ",()=>" + id + ");";
-                    pendingVarExports.clear();
-                    inVarExportDecl = false;
-                    stmtBoundary = true;
-                    expectRegex = true;
-                    out.push_back('\n');
-                    ++pos;
-                    continue;
-                }
-            }
-        }
-
         // Template literal continuation when a `${...}` brace closes
         if (!templateStack.empty() && src[pos] == '}' && braceDepth == templateStack.back().BraceDepth)
         {
@@ -2308,12 +2266,11 @@ std::string TransformEsmToFactoryBody(std::string_view src)
                 }
                 if (effectiveKw == "const" || effectiveKw == "let" || effectiveKw == "var")
                 {
-                    // Collect all top-level declared binding identifiers cleanly before `export`'s declarator initializer runs
-                    pendingVarExports.clear();
+                    std::vector<std::string> bindings;
                     size_t declCursor = scan;
                     while (declCursor < n)
                     {
-                        CollectPatternBindingNames(src, declCursor, pendingVarExports);
+                        CollectPatternBindingNames(src, declCursor, bindings);
                         // Advance to `,` (next declarator) or `;` / ASI newline
                         int dp = 0, db = 0, dk = 0;
                         bool foundComma = false;
@@ -2382,8 +2339,11 @@ std::string TransformEsmToFactoryBody(std::string_view src)
                             break;
                     }
                     emitNewlines(nls);
+                    // Register getters before the declaration. Each binding is read only when the importer uses it.
+                    out.push_back(';');
+                    for (const std::string& binding : bindings)
+                        out += "__luciaDef(__exports," + nlohmann::json(binding).dump() + ",()=>" + binding + ");";
                     out.append(effectiveKw);
-                    inVarExportDecl = !pendingVarExports.empty();
                     pos = scan;
                     stmtBoundary = false;
                     expectRegex = false;
@@ -2480,12 +2440,6 @@ std::string TransformEsmToFactoryBody(std::string_view src)
         }
     }
 
-    if (inVarExportDecl && !pendingVarExports.empty())
-    {
-        out.push_back(';');
-        for (const std::string& id : pendingVarExports)
-            out += "__luciaDef(__exports," + nlohmann::json(id).dump() + ",()=>" + id + ");";
-    }
     if (!footer.empty())
     {
         out.push_back('\n');
