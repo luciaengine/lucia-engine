@@ -75,7 +75,7 @@ void RegisteredToolStrip::Populate(UIElement& strip, ToolStripPlacement placemen
     if (m_Strip.Get() != &strip || m_Registry != &registry)
     {
         m_Entries.clear();
-        m_ToolInsertionIndex = strip.GetChildren().size();
+        m_ToolInsertionIndex = placement == ToolStripPlacement::Pinned ? 0 : strip.GetChildren().size();
     }
     m_Strip = UIElement::MakeWeakRef(&strip);
     m_Registry = &registry;
