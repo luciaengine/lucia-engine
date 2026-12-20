@@ -3,6 +3,7 @@
 #include "Packages/OpenPencilPackageOptions.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Checkbox.h"
+#include "UI/Controls/Dropdown.h"
 
 #include "Editor/Settings/AssetPreviewSettings.h"
 #include "UI/Controls/Button.h"
@@ -159,11 +160,18 @@ void PackageManagerPanel::BuildLayout()
     m_AddField = addField.get();
     toolbar->AddChild(std::move(addField));
 
+    auto importMode = std::make_unique<Dropdown>();
+    importMode->SetId("PackageImportMode");
+    importMode->SetOptionsFromLabels({"Lucia package", "Three.js → Native Lucia", "Keep Three.js"}, 0);
+    importMode->SetTooltip("Choose how to import the repository in the package field");
+    auto* mode = importMode.get();
+    toolbar->AddChild(std::move(importMode));
+
     auto addButton = MakeActionButton("PackageAddButton", "Add");
     addButton->SetTooltip("Add the package at this path or git URL (git+https://...#ref)");
-    addButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+    addButton->RegisterEventHandler(kEventButtonClick, [this, mode](UIEvent&) {
         if (m_AddField)
-            OnAddClicked(m_AddField->GetValue());
+            OnAddClicked(m_AddField->GetValue(), static_cast<PackageImportMode>(mode->GetSelectedIndex()));
     });
     toolbar->AddChild(std::move(addButton));
 
@@ -287,6 +295,7 @@ void PackageManagerPanel::BuildLayout()
 
 void PackageManagerPanel::SetDataSource(SnapshotProvider provider, PackageManagerActions actions)
 {
+    m_ImportPending = std::make_shared<bool>(false);
     m_Provider = std::move(provider);
     m_Actions = std::move(actions);
     RefreshList();
@@ -312,12 +321,37 @@ void PackageManagerPanel::RunAction(const std::function<bool(std::string& outErr
     PostAction([this]() { RefreshList(); });
 }
 
-void PackageManagerPanel::OnAddClicked(const std::string& input)
+void PackageManagerPanel::OnAddClicked(const std::string& input, PackageImportMode mode)
 {
     if (input.empty())
     {
         SetActionStatus("Type a package path or a git URL (git+https://host/repo.git#ref).", true);
         PostAction([this]() { RefreshList(); });
+        return;
+    }
+    if (mode != PackageImportMode::Package)
+    {
+        if (!m_Actions.ImportThreeExample || *m_ImportPending)
+            return;
+        *m_ImportPending = true;
+        SetActionStatus("Importing Three.js example…", false);
+        std::weak_ptr<bool> pending = m_ImportPending;
+        m_Actions.ImportThreeExample(input, mode, [this, pending, input](std::string name, std::string error) {
+            const auto state = pending.lock();
+            if (!state)
+                return;
+            *state = false;
+            if (error.empty())
+            {
+                if (m_AddField && m_AddField->GetValue() == input)
+                    m_AddField->SetValue(std::string());
+                if (m_Actions.Refresh)
+                    m_Actions.Refresh(error);
+            }
+            SetActionStatus(error.empty() ? "Added " + name + ". Reopen the project to use its prefab." : error,
+                            !error.empty());
+            RefreshList();
+        });
         return;
     }
     if (!m_Actions.Add)

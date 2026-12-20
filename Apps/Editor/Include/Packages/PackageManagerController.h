@@ -4,6 +4,7 @@
 #include "Assets/Packages/PackageCodeModules.h"
 #include "Assets/Packages/PackageResolver.h"
 #include "Types/Types.h"
+#include "Types/ScopedSubscription.h"
 
 #include <filesystem>
 #include <functional>
@@ -30,6 +31,7 @@ class PackageManagerController
   public:
     struct Dependencies
     {
+        std::function<void(const std::filesystem::path&)> PlacePrefab;
         // Package Manager panels to wire (app-lifetime panel storage; evaluated
         // lazily, so panels may be created after Initialize).
         std::function<std::vector<PackageManagerPanel*>()> GetPackageManagerPanels;
@@ -80,6 +82,7 @@ class PackageManagerController
     const std::vector<DiscoveredPackageModule>& ModulesOf(const std::string& packageName) const;
 
     Dependencies m_Deps;
+    std::vector<ScopedSubscription> m_FeatureMenus;
     bool m_OpenPencilEnabledAtMount = false;
     std::vector<std::string> m_MountedAliases;
     std::vector<PackageCodeModule> m_CodeModules;
