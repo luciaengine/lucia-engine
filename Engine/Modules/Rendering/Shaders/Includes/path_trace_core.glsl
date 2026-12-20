@@ -3152,7 +3152,7 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
 {
     // Bound the cost of stationary frames already queued when the camera
     // starts moving. Keep tracing visibility and progressively refine both lobes.
-    bool stationary = uFlags.w == 0u && roughness >= 0.8 && (uFlags.z & 4u) != 0u;
+    bool stationary = uFlags.w == 0u && roughness >= 0.58 && (uFlags.z & 4u) != 0u;
     if ((!stationary && uFlags.w != 1u) || uFlags.x != 0u || uFlags.y == 0u || (uFlags.z & 17u) != 1u ||
         uTraceCfg.y != 1u || any(notEqual(uPrevDims.xy, uDims.xy)))
         return false;
@@ -3186,9 +3186,23 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
     vec4 d = PtPreviousMoments(q, 0u);
     vec4 s = PtPreviousMoments(q, 1u);
     if (stationary)
-        return min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0 &&
-               dot(surface.xyz, normal) > 0.999 && abs(surface.w - depth) < 0.002 * depth &&
-               distance(PtMaterialLobe(ge_ptPrevGuide[q].Material, 0u).rgb, diffuse) < 0.01;
+    {
+        bool settled = min(d.z, s.z) >= 96.0 && d.w == 0.0 && s.w == 0.0;
+        if (!settled || abs(surface.w - depth) >= 0.002 * depth)
+            return false;
+        float alignment = dot(surface.xyz, normal);
+        float change = distance(PtMaterialLobe(ge_ptPrevGuide[q].Material, 0u).rgb, diffuse);
+        if (roughness >= 0.8 && alignment > 0.999 && change < 0.01)
+            return true;
+        // For textured or less rough receivers require low standard error
+        // in both lobes. Compare squared errors to avoid two square roots.
+        // The rotating refresh above still samples these surfaces.
+        vec2 means = vec2(d.x, s.x);
+        vec2 variance = max(vec2(d.y, s.y) - means * means, vec2(0.0));
+        vec2 error = 0.03 * means + 0.005;
+        return alignment > 0.995 && change < 0.04 &&
+               all(lessThanEqual(variance, error * error * vec2(d.z, s.z)));
+    }
     // Only fully supported rough surfaces can carry a longer history.
     // Keep the existing refresh cadence at boundaries and on young histories.
     bool mature = roughness >= 0.85 && d.z >= 24.0 && s.z >= 12.0 && d.w == 0.0 && s.w == 0.0 &&
