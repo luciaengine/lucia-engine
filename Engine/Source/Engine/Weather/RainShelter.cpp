@@ -146,25 +146,42 @@ struct HeightRaster
             below = std::max(below, height);
     }
 
-    void Triangle(uint64 owner, Vector3 a, Vector3 b, Vector3 c)
+    static size_t FirstSample(const RainAxis& samples, size_t first, float minimum)
+    {
+        // Terrain bricks have no mesh ranges. Bound the scan for them and
+        // for leaves spanning many cells, while keeping small leaves cheap.
+        if (first < samples.size() && samples[first] < minimum)
+        {
+            ++first;
+            if (first < samples.size() && samples[first] < minimum)
+                return static_cast<size_t>(std::lower_bound(samples.begin() + first, samples.end(), minimum) - samples.begin());
+        }
+        return first;
+    }
+
+    void Triangle(uint64 owner, Vector3 a, Vector3 b, Vector3 c, size_t firstX = 0, size_t firstZ = 0)
     {
         const float bx = b.x - a.x, bz = b.z - a.z;
         const float cx = c.x - a.x, cz = c.z - a.z;
         const float determinant = bx * cz - bz * cx;
         if (std::abs(determinant) < 1e-10f)
             return;
-        const int x0 = static_cast<int>(std::lower_bound(X.begin(), X.end(), std::min({a.x, b.x, c.x})) - X.begin());
-        const int x1 = static_cast<int>(std::upper_bound(X.begin(), X.end(), std::max({a.x, b.x, c.x})) - X.begin());
-        const int z0 = static_cast<int>(std::lower_bound(Z.begin(), Z.end(), std::min({a.z, b.z, c.z})) - Z.begin());
-        const int z1 = static_cast<int>(std::upper_bound(Z.begin(), Z.end(), std::max({a.z, b.z, c.z})) - Z.begin());
-        for (int z = z0; z < z1; ++z)
-            for (int x = x0; x < x1; ++x)
+        // A leaf usually overlaps only one or two samples. Reuse its first
+        // possible cell and walk the sorted centers up to the inclusive edge.
+        const float minX = std::min({a.x, b.x, c.x}), maxX = std::max({a.x, b.x, c.x});
+        firstX = FirstSample(X, firstX, minX);
+        if (firstX == X.size() || X[firstX] > maxX)
+            return;
+        const float minZ = std::min({a.z, b.z, c.z}), maxZ = std::max({a.z, b.z, c.z});
+        firstZ = FirstSample(Z, firstZ, minZ);
+        for (size_t z = firstZ; z < Z.size() && Z[z] <= maxZ; ++z)
+            for (size_t x = firstX; x < X.size() && X[x] <= maxX; ++x)
             {
                 const float dx = X[x] - a.x, dz = Z[z] - a.z;
                 const float u = (dx * cz - dz * cx) / determinant;
                 const float v = (bx * dz - bz * dx) / determinant;
                 if (u >= 0 && v >= 0 && u + v <= 1)
-                    Sample(z * kRainMapSize + x, owner, a.y + u * (b.y - a.y) + v * (c.y - a.y));
+                    Sample(static_cast<uint32>(z * kRainMapSize + x), owner, a.y + u * (b.y - a.y) + v * (c.y - a.y));
             }
     }
 };
@@ -212,24 +229,20 @@ void BuildRanges(std::vector<RainRange>& ranges, const Mesh& mesh, size_t first,
     ranges[node].Next = ranges.size();
 }
 
-bool HasSample(const HeightRaster& raster, const Matrix4x4& transform, const Mathematics::AABB& bounds)
+bool OverlapsSamples(const Matrix4x4& transform, const Mathematics::AABB& bounds, size_t axis,
+                     const RainAxis& samples, size_t& offset)
 {
-    if (bounds.IsEmpty())
-        return false;
     // Use the vertex transform itself at the two extrema of each axis. A
     // center/extent conversion can round inward at a cell boundary.
-    const auto overlaps = [&](size_t axis, const RainAxis& samples)
-    {
-        Vector3 lo = bounds.min, hi = bounds.max;
-        for (size_t i = 0; i < 3; ++i)
-            if (transform.Data()[i * 4 + axis] < 0)
-                std::swap(lo[i], hi[i]);
-        const float minimum = transform.TransformPoint(lo)[axis];
-        const float maximum = transform.TransformPoint(hi)[axis];
-        const auto first = std::lower_bound(samples.begin(), samples.end(), minimum);
-        return first != samples.end() && *first <= maximum;
-    };
-    return overlaps(0, raster.X) && overlaps(2, raster.Z);
+    Vector3 lo = bounds.min, hi = bounds.max;
+    for (size_t i = 0; i < 3; ++i)
+        if (transform.Data()[i * 4 + axis] < 0)
+            std::swap(lo[i], hi[i]);
+    const float minimum = transform.TransformPoint(lo)[axis];
+    const float maximum = transform.TransformPoint(hi)[axis];
+    const auto first = std::lower_bound(samples.begin(), samples.end(), minimum);
+    offset = static_cast<size_t>(first - samples.begin());
+    return first != samples.end() && *first <= maximum;
 }
 
 void PackHeights(RainShelterField& field, const HeightRaster& raster)
@@ -317,7 +330,10 @@ void DrawRainMeshes(HeightRaster& raster, std::span<const RainMesh> meshes, Rang
                 }
             }
             const auto& range = ranges[node];
-            if (HasSample(raster, source.Transform, range.Bounds))
+            size_t firstX, firstZ;
+            if (!range.Bounds.IsEmpty() &&
+                OverlapsSamples(source.Transform, range.Bounds, 0, raster.X, firstX) &&
+                OverlapsSamples(source.Transform, range.Bounds, 2, raster.Z, firstZ))
             {
                 if (range.Next != node + 1)
                 {
@@ -327,7 +343,7 @@ void DrawRainMeshes(HeightRaster& raster, std::span<const RainMesh> meshes, Rang
                 for (size_t i = first; i + 2 < range.End; i += 3)
                     if (indices[i] < count && indices[i + 1] < count && indices[i + 2] < count)
                         raster.Triangle(source.Owner, VertexPosition(source, indices[i]),
-                                        VertexPosition(source, indices[i + 1]), VertexPosition(source, indices[i + 2]));
+                                        VertexPosition(source, indices[i + 1]), VertexPosition(source, indices[i + 2]), firstX, firstZ);
             }
             first = range.End;
             node = range.Next;
