@@ -20,8 +20,6 @@
 #include "UI/UIManager.h"
 #include "UI/UIStyle.h"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -34,6 +32,7 @@
 #include <string_view>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 namespace GameEngine::Editor
 {
@@ -119,8 +118,8 @@ TEST(PackageManagerPreviewTests, AddUsesSelectedThreeJsModeAndKeepsInputOnImport
     PackageManagerActions actions;
     std::vector<PackageImportMode> submitted;
     const std::string url = "https://github.com/example/water";
-    actions.ImportThreeExample = [&](const std::string& value, PackageImportMode mode,
-                                     PackageManagerActions::ImportCompleted completed) {
+    actions.ImportThreeExample = [&submitted, &url](const std::string& value, PackageImportMode mode,
+                                                    PackageManagerActions::ImportCompleted completed) {
         EXPECT_EQ(value, url);
         submitted.push_back(mode);
         completed({}, "Unsupported entry");

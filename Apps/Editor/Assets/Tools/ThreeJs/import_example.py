@@ -27,10 +27,10 @@ def parse_url(value):
 def read_object(path):
     if not path.exists():
         return {}
-    obj = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(obj, dict):
+    contents = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(contents, dict):
         raise ValueError(f"{path.name} must contain a JSON object.")
-    return obj
+    return contents
 
 
 def package_name(url):
