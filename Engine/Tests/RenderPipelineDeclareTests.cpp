@@ -50050,6 +50050,23 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, StationaryMatteWarmupEndsBeforeDeferredRefinement)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto start = shader.find("bool reuse = uFlags.w == 1u || uFlags.x != 0u;");
+    ASSERT_NE(start, std::string::npos);
+    const auto end = shader.find("PtSampleSurfaceIndirect(primaryHs, pxIdx, indirect)", start);
+    ASSERT_NE(end, std::string::npos);
+    const auto rule = shader.substr(start, end - start);
+    EXPECT_NE(rule.find("!reuse && uFlags.w == 0u && (uFlags.z & 17u) == 1u && all(equal(uPrevDims.xy, uDims.xy))"),
+              std::string::npos);
+    EXPECT_NE(rule.find("vec4 moments = PtPreviousMoments(pxIdx, 0u);"), std::string::npos);
+    EXPECT_NE(rule.find("reuse = moments.z < 96.0 && moments.w == 0.0;"), std::string::npos);
+    EXPECT_NE(rule.find("reuse && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u"), std::string::npos);
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    EXPECT_NE(core.find("min(d.z, s.z) >= 96.0"), std::string::npos);
+}
+
 // A newly revealed receiver has no screen history. The live cache contains
 // indirect samples only. Only a settled snapshot can seed both lighting terms.
 TEST(RenderPipelineDeclareTests, MovingMatteHistoryRequiresASettledSurfaceSnapshot)
