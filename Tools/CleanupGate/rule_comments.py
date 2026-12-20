@@ -1,5 +1,5 @@
 """Class 10, comments: a comment that narrates a change (history_comment: a word of history_words.txt, which the change-scrutiny
-skill's grep also reads) and a run of more than five full-line comment lines (long_comment: one site per run; a run with a
+scanner also reads) and a run of more than five full-line comment lines (long_comment: one site per run; a run with a
 copyright or SPDX-License-Identifier line is a license notice and does not count)."""
 import os
 import re
