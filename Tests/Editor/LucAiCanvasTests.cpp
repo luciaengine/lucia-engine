@@ -89,7 +89,7 @@ TEST(LucAiCanvasTests, StripAndAutoRestoreManualPositionsAfterReload)
 {
     auto graph = Workflow();
     graph.Nodes.front().PositionX = -41.0f;
-    const auto measure = [](const Graph::Node&) { return std::pair{300.0f, 190.0f}; };
+    const auto measure = [](const Graph::Node&) { return Mathematics::Vector2{300.0f, 190.0f}; };
     ArrangeBoard(graph, "Strip", measure);
     EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.FindNode("base")->PositionY);
     EXPECT_EQ(graph.Nodes.front().PositionY, graph.FindNode("base")->PositionY);
@@ -129,7 +129,7 @@ TEST(LucAiCanvasTests, StripContinuesAcrossGroupsWithUnequalInputs)
     graph.Nodes.back().Parameters[kFrame] = "two";
     graph.FindNode("prompt-input")->Parameters[kFrame] = "one";
     graph.Extensions["frameWidth:one"] = 900.0f;
-    ArrangeBoard(graph, "Strip", [](const Graph::Node&) { return std::pair{300.0f, 190.0f}; });
+    ArrangeBoard(graph, "Strip", [](const Graph::Node&) { return Mathematics::Vector2{300.0f, 190.0f}; });
     EXPECT_EQ(graph.Nodes.front().PositionY, graph.Nodes.back().PositionY);
     EXPECT_GT(graph.Nodes.back().PositionX, graph.Nodes.front().PositionX + 900.0f);
     EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.Nodes.front().PositionY);

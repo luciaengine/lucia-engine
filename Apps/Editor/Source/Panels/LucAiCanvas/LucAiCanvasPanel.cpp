@@ -569,7 +569,7 @@ void LucAiCanvasPanel::BindLayout()
                 return;
             Edit("Change AI Board layout", [&] {
                 ArrangeBoard(m_Graph, value, [canvas](const Graph::Node& node) {
-                    return std::pair{GraphCanvas::GetNodeWidth(node), canvas->GetNodeRectHeight(node)};
+                    return Mathematics::Vector2{GraphCanvas::GetNodeWidth(node), canvas->GetNodeRectHeight(node)};
                 });
                 canvas->ReconcileStateWithModel();
                 OnGraphChanged();
