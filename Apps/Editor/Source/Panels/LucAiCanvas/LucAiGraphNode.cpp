@@ -72,7 +72,7 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     if (IsGenerator(node))
     {
         const auto takes = OutputTakes(node);
-        takeHeight = TakeStripHeight(takes.size() + 1) + 44.0f;
+        takeHeight = TakeStripHeight(takes.size() + 1) + 44.0f + 32.0f;
         if (!ComparedTakes(node, takes).After.empty())
             takeHeight += 80.0f;
     }
@@ -317,6 +317,13 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
         LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
         BoardLayout::Mount(*row, std::move(tile));
+    }
+
+    if (auto render = m_Layout.Create<Button>("NodeRender"))
+    {
+        render->SetId("LucAiRender:" + node.Id);
+        render->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
+        BoardLayout::Mount(slot, std::move(render));
     }
     BindUpscale(node, slot);
 }

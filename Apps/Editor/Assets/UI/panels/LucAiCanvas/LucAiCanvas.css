@@ -741,3 +741,11 @@
     padding: 1px 4px;
     pointer-events: none;
 }
+
+.lucai-node-render {
+    flex-grow: 28;
+    flex-basis: 0;
+    min-height: 0;
+    margin: 4px 4px 0;
+    gap: 6px;
+}
