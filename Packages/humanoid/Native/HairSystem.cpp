@@ -170,10 +170,12 @@ class HairSystem : public ECS::ISystem
                     playback = false;
             outfits.push_back({parts,&state,runtime->CompactSkinMatrices,playback});
         }
-        JobSystem::ParallelFor(world.GetJobSystem(),outfits.size(),[&](size_t index) {
+        auto* pool = world.GetJobSystem();
+        JobSystem::ParallelFor(pool,outfits.size(),[&](size_t index) {
             const auto& outfit = outfits[index];
             auto& state = *outfit.State;
             ClothContacts contacts;
+            contacts.Body.Pool = pool;
             contacts.FittedPlayback = outfit.Playback;
             std::vector<glm::vec3> support;
             for (auto& surface : outfit.Parts)

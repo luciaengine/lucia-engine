@@ -5,6 +5,7 @@
 
 #include "Assets/ModelAsset.h"
 #include "LayerContact.h"
+#include "JobSystem/ParallelAlgorithms.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
 #include <glm/gtc/quaternion.hpp>
@@ -206,11 +207,25 @@ public:
         }
     }
 
+    JobSystem::WorkStealingThreadPool* Pool = nullptr;
+
+    template<class Query>
+    void QueryPoints(size_t count, Query query) const
+    {
+        // The lattice fallback can enter smoothing without a prior FitPose.
+        // No worker may trigger lazy construction on the shared pose.
+        m_Pose.Prepare();
+        JobSystem::ParallelFor(Pool,count,[&](size_t begin, size_t end) {
+            for (size_t i = begin; i < end; ++i)
+                query(i);
+        },128,{.Helpers = 7});
+    }
+
     void FitRest(std::vector<Point>& points) const { Project(m_Rest,points); }
     void FitPose(std::vector<Point>& points) const { Project(m_Pose,points); }
 private:
     // Project the neighborhood of a deep fold as a single patch.
-    static void Project(const LayerContact& surface, std::vector<Point>& points, double clearance = .002)
+    void Project(const LayerContact& surface, std::vector<Point>& points, double clearance = .002) const
     {
 #if defined(__clang__)
 #pragma clang fp contract(off)
@@ -223,24 +238,29 @@ private:
             return glm::ivec3(glm::clamp(glm::floor(p/reach),-511.,511.));
         };
         auto projected = points;
-        for (size_t i = 0; i < points.size(); ++i)
-        {
+        surface.Prepare();
+        std::vector<Support> deepSupports(points.size());
+        QueryPoints(points.size(),[&](size_t i) {
             const glm::dvec3 p(points[i]);
             glm::dvec3 n;
             double gap = 0;
             const bool nearSurface = surface.Support(p,radius,n,gap);
             if (!nearSurface && (!surface.Encloses(p) || !surface.Support(p,2.,n,gap)))
-                continue;
+                return;
             const double lift = clearance-gap;
             if (lift <= 0)
-                continue;
+                return;
             projected[i] = Point(p+n*lift);
             if (lift > deep && (!nearSurface || surface.Encloses(p)))
-                supports[key(cell(p))].push_back({p,n,lift*std::min(1.,(lift-deep)/deep)});
-        }
-        if (!supports.empty())
-            for (size_t i = 0; i < points.size(); ++i)
-            {
+                deepSupports[i] = {p,n,lift*std::min(1.,(lift-deep)/deep)};
+        });
+        // Preserve the serial accumulation order across worker counts.
+        for (const auto& support : deepSupports)
+            if (support.Lift > 0)
+                supports[key(cell(support.P))].push_back(support);
+        const auto& grid = supports;
+        if (!grid.empty())
+            QueryPoints(points.size(),[&](size_t i) {
                 const glm::dvec3 p(points[i]);
                 const auto center = cell(p);
                 glm::dvec3 normal(0);
@@ -249,8 +269,8 @@ private:
                     for (int y = -1; y <= 1; ++y)
                         for (int z = -1; z <= 1; ++z)
                         {
-                            const auto found = supports.find(key(center+glm::ivec3(x,y,z)));
-                            if (found == supports.end())
+                            const auto found = grid.find(key(center+glm::ivec3(x,y,z)));
+                            if (found == grid.end())
                                 continue;
                             for (const auto& support : found->second)
                             {
@@ -263,7 +283,7 @@ private:
                             }
                         }
                 if (glm::length(normal) == 0.)
-                    continue;
+                    return;
                 auto candidate = p+normal*(lift/glm::length(normal));
                 for (int step = 0; step < 3; ++step)
                 {
@@ -277,7 +297,7 @@ private:
                     candidate += n*remaining;
                 }
                 projected[i] = Point(candidate);
-            }
+            });
         points.swap(projected);
     }
 

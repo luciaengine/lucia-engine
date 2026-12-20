@@ -117,13 +117,19 @@ void TwoBoneIKNode::SolveTwoBoneIK(
     cosRootAngle = std::clamp(cosRootAngle, -1.0f, 1.0f);
     float rootAngle = std::acos(cosRootAngle);
 
-    // Pick a bend direction perpendicular to the chain axis. Without an
-    // explicit pole target, prefer the existing mid bone's offset from the
-    // straight root-to-target line so the bend direction is stable.
-    Mathematics::Vector3 chainDir = targetDir;
-    Mathematics::Vector3 rootToCurrentMid = midPos - rootPos;
-    Mathematics::Vector3 midOffPlane = rootToCurrentMid -
-        chainDir * Mathematics::Vector3::Dot(rootToCurrentMid, chainDir);
+    // Measure the bend against the authored chain before moving the tip.
+    // A planted foot can cross a nearly straight leg and reverse the bend
+    // if the current knee is projected directly onto the new target axis.
+    const auto chainDir = targetDir;
+    auto pole = midPos - rootPos;
+    const auto axis = tipPos - rootPos;
+    if (axis.LengthSquared() > kMinLengthSq)
+    {
+        const auto offset = pole - axis * (Mathematics::Vector3::Dot(pole, axis) / axis.LengthSquared());
+        if (offset.LengthSquared() > kMinLengthSq)
+            pole = offset;
+    }
+    const auto midOffPlane = pole - chainDir * Mathematics::Vector3::Dot(pole, chainDir);
 
     Mathematics::Vector3 bendDir;
     if (Mathematics::Vector3::Dot(midOffPlane, midOffPlane) > kMinLengthSq)
