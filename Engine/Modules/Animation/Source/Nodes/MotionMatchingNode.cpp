@@ -6,6 +6,7 @@
 #include "Animation/Humanoid/HumanoidNameMatcher.h"
 #include "Animation/Skeleton/ClipChannelBones.h"
 #include "Animation/Nodes/TwoBoneIKNode.h"
+#include "Mathematics/Interpolation.h"
 #include "kd_tree.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <limits>
 #include <mutex>
+#include <span>
 #include <vector>
 
 namespace GameEngine::Animation
@@ -22,6 +24,7 @@ namespace
 using Mathematics::Quaternion;
 using Mathematics::Vector3;
 
+constexpr size_t kFootCount = 2;
 constexpr float kSampleRate = 30.0f;
 constexpr float kSearchInterval = 0.1f;
 constexpr float kHorizon = 0.2f;
@@ -41,7 +44,7 @@ struct Sample
     Vector3 Root;
     Vector3 PlantedTravel;
     Quaternion Facing;
-    std::array<Vector3, 2> Feet{};
+    std::array<Vector3, kFootCount> Feet{};
 };
 
 struct Motion
@@ -53,7 +56,7 @@ struct Motion
     size_t Count = 0;
     float Duration = 0;
     uint32 Pelvis = kMissing;
-    std::array<float, 2> Floor{};
+    std::array<float, kFootCount> Floor{};
     bool Jump = false;
     bool Loop = false;
     Sample Start;
@@ -163,7 +166,7 @@ void Predict(Features& features, const EvaluationContext& ctx)
     }
 }
 
-float Cost(const float* candidate, const Features& query, const std::vector<float>& weights)
+float Cost(std::span<const float> candidate, const Features& query, const std::vector<float>& weights)
 {
     float cost = 0;
     for (size_t i = 0; i < query.size(); ++i)
@@ -178,7 +181,7 @@ struct Database
 {
     AnimationPose Rest;
     uint32 Pelvis = kMissing;
-    std::array<uint32, 2> Feet{kMissing, kMissing};
+    std::array<uint32, kFootCount> Feet{kMissing, kMissing};
     std::vector<Frame> Frames;
     std::vector<float> Points;
     std::vector<Motion> Motions;
@@ -188,6 +191,11 @@ struct Database
     std::vector<float> RestRotation;
     std::vector<float> RestScale;
     std::unique_ptr<MotionSearch::KDTree> Tree;
+
+    std::span<const float> Point(size_t frame) const
+    {
+        return std::span<const float>(Points).subspan(frame * kDimensions, kDimensions);
+    }
 
     bool Matches(const SkeletonData& skeleton, const std::vector<std::shared_ptr<AnimationClip>>& clips) const;
     void Build(const SkeletonData& skeleton, const std::vector<std::shared_ptr<AnimationClip>>& clips);
@@ -422,14 +430,14 @@ struct MotionMatchingNode::State
         Mathematics::WorldPosition Anchor{};
         bool Planted = false;
     };
-    std::array<Contact, 2> Feet{};
+    std::array<Contact, kFootCount> Feet{};
     bool Waiting = false;
     Vector3 Origin;
     Quaternion Alignment;
 
     void Select(const EvaluationContext& ctx);
     void LockFeet(const EvaluationContext& ctx, AnimationPose& pose);
-    bool Blocked(const MotionEnvironment* environment, const float* path) const;
+    bool Blocked(const MotionEnvironment* environment, std::span<const float> path) const;
     int FindClearFrame(const MotionEnvironment* environment, const Features& query) const;
     void Seek(const Motion& motion, float time);
     void Advance(const EvaluationContext& ctx, float dt, AnimationPose& pose);
@@ -517,7 +525,7 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         }
         if (delta.LengthSquared() < 1e-10f)
             continue;
-        const float weight = std::clamp((kReleaseHeight - lift) / (kReleaseHeight - kPlantHeight), 0.0f, 1.0f);
+        const float weight = Math::Clamp01((kReleaseHeight - lift) / (kReleaseHeight - kPlantHeight));
         const Vector3 target = pose.Positions[0] + pose.Rotations[0].Rotate(local + facing.Conjugated().Rotate(delta));
         const Quaternion ankle = pose.Rotations[hip] * pose.Rotations[knee] * pose.Rotations[foot];
         TwoBoneIKNode::SolveTwoBoneIK(pose, parents, hip, knee, foot, target, weight);
@@ -525,7 +533,7 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
     }
 }
 
-bool MotionMatchingNode::State::Blocked(const MotionEnvironment* environment, const float* path) const
+bool MotionMatchingNode::State::Blocked(const MotionEnvironment* environment, std::span<const float> path) const
 {
     if (!environment)
         return false;
@@ -553,7 +561,7 @@ int MotionMatchingNode::State::FindClearFrame(const MotionEnvironment* environme
         return Index->Tree->search_nn(Index->Points.data(), target.data(), Weights);
     };
     const int first = nearest(query);
-    if (first < 0 || !Blocked(environment, Index->Points.data() + first * kDimensions))
+    if (first < 0 || !Blocked(environment, Index->Point(first)))
         return first;
 
     // Bound the number of scene queries independently of the size of the clip library.
@@ -574,7 +582,7 @@ int MotionMatchingNode::State::FindClearFrame(const MotionEnvironment* environme
         const int frame = nearest(alternative);
         if (frame < 0 || frame == first || frame == best)
             continue;
-        const float* point = Index->Points.data() + frame * kDimensions;
+        const auto point = Index->Point(frame);
         const float cost = Cost(point, query, Weights);
         if (cost < bestCost && !Blocked(environment, point))
         {
@@ -607,7 +615,7 @@ void MotionMatchingNode::State::Select(const EvaluationContext& ctx)
             Features jumpPath{};
             for (size_t step = 0; step < 3; ++step)
                 WriteTrajectory(jumpPath, step, delta * ((step + 1) / 3.0f), Quaternion::Identity());
-            if (Blocked(ctx.Environment, jumpPath.data()))
+            if (Blocked(ctx.Environment, jumpPath))
                 continue;
             const Vector3 desired(query[8], 0, query[9]);
             const float cost = (delta - desired * (motion.Duration / (3 * kHorizon))).LengthSquared();
@@ -627,24 +635,24 @@ void MotionMatchingNode::State::Select(const EvaluationContext& ctx)
         return;
 
     UntilSearch = kSearchInterval;
-    const float* current = nullptr;
+    std::span<const float> current;
     if (Active && Active->Count)
     {
         const size_t frame = std::min(Active->Count - 1, static_cast<size_t>(Time * kSampleRate));
-        current = Index->Points.data() + (Active->First + frame) * kDimensions;
-        std::copy(current + kTrajectorySize, current + kDimensions, query.begin() + kTrajectorySize);
+        current = Index->Point(Active->First + frame);
+        std::copy(current.begin() + kTrajectorySize, current.end(), query.begin() + kTrajectorySize);
     }
-    std::fill(Weights.begin() + kTrajectorySize, Weights.end(), current ? 1.0f : 0.0f);
+    std::fill(Weights.begin() + kTrajectorySize, Weights.end(), !current.empty() ? 1.0f : 0.0f);
     const int choice = FindClearFrame(ctx.Environment, query);
     Waiting = choice < 0;
     if (Waiting)
         return;
     const Frame& frame = Index->Frames[choice];
     const auto& motion = Index->Motions[frame.ClipIndex];
-    if (current && Time < Active->Duration && !Blocked(ctx.Environment, current))
+    if (!current.empty() && Time < Active->Duration && !Blocked(ctx.Environment, current))
     {
         constexpr float kSwitchPenalty = 0.025f;
-        const float candidate = Cost(Index->Points.data() + choice * kDimensions, query, Weights);
+        const float candidate = Cost(Index->Point(choice), query, Weights);
         if (candidate + kSwitchPenalty >= Cost(current, query, Weights))
             return;
     }
@@ -695,11 +703,6 @@ void MotionMatchingNode::State::Advance(const EvaluationContext& ctx, float dt, 
 
 MotionMatchingNode::MotionMatchingNode(const GUID& model) : m_Model(model), m_State(std::make_unique<State>()) {}
 MotionMatchingNode::~MotionMatchingNode() = default;
-
-bool MotionMatchingNode::SharesDatabaseWith(const MotionMatchingNode& other) const
-{
-    return m_State->Index && m_State->Index == other.m_State->Index;
-}
 
 void MotionMatchingNode::AddClip(std::shared_ptr<AnimationClip> clip)
 {

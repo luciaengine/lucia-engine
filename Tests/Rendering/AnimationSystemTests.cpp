@@ -4118,25 +4118,28 @@ TEST_F(MotionMatchingTests, SharesFramesButNotPlaybackAndReplacesEditedData)
     Matching->AddClip(clip);
     Animation::MotionMatchingNode peer(GUID{});
     peer.AddClip(clip);
+    // Each live index owns one clip reference in addition to the two graph bindings.
+    const auto bindings = clip.use_count();
     Tick(1, 8);
+    ASSERT_EQ(clip.use_count(), bindings + 1);
     Animation::AnimationPose other;
     peer.Evaluate(Context, other);
-    EXPECT_TRUE(peer.SharesDatabaseWith(*Matching));
+    EXPECT_EQ(clip.use_count(), bindings + 1);
     EXPECT_NEAR(other.Positions[0].z, 0.05f, 0.001f);
     EXPECT_NEAR(Pose.Positions[0].z, 0.4f, 0.001f);
 
     clip->SetChannelsAndDurationForTest(LocomotionClip(2, 0, 0)->GetChannels(), 1);
     Tick(2, 1);
-    EXPECT_FALSE(peer.SharesDatabaseWith(*Matching));
+    EXPECT_EQ(clip.use_count(), bindings + 2);
     peer.Evaluate(Context, other);
-    EXPECT_TRUE(peer.SharesDatabaseWith(*Matching));
+    EXPECT_EQ(clip.use_count(), bindings + 1);
     EXPECT_NEAR(other.Positions[0].z, 0.1f, 0.001f);
 
     Animation::SkeletonData longer = Skeleton;
     longer.RestTranslation = {0, 0, 0, 0, 0.3f, 0};
     Context.TargetSkeleton = &longer;
     peer.Evaluate(Context, other);
-    EXPECT_FALSE(peer.SharesDatabaseWith(*Matching));
+    EXPECT_EQ(clip.use_count(), bindings + 2);
 }
 
 TEST_F(MotionMatchingTests, HoldsThePlantedAnkleAcrossActorMotionAndReleasesOnTeleport)

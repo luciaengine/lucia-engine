@@ -30,7 +30,6 @@ public:
     ~MotionMatchingNode() override;
 
     const GUID& GetModelGuid() const { return m_Model; }
-    bool SharesDatabaseWith(const MotionMatchingNode& other) const;
     void AddClip(std::shared_ptr<AnimationClip> clip);
     void Evaluate(EvaluationContext& ctx, AnimationPose& outPose) override;
 
