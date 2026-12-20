@@ -12,6 +12,8 @@ class CharacterDocument
 public:
     bool Open(std::string_view bytes, std::string& error);
     std::string Encode() const;
+    bool AutoFixLoops() const;
+    bool SetAutoFixLoops(bool enabled);
 
     nlohmann::json Model;
     std::string Binary;
