@@ -1,5 +1,4 @@
 #include "SceneView/Moss/MossBrush.h"
-#include "SceneView/Moss/MossSurfacePaint.h"
 
 #include "Assets/AssetManager.h"
 #include "Components/Hierarchy.h"

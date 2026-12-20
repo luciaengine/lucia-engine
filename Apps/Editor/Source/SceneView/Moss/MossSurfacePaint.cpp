@@ -1,4 +1,4 @@
-#include "SceneView/Moss/MossSurfacePaint.h"
+#include "SceneView/Moss/MossBrush.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/LodAssetSettings.h"
