@@ -390,6 +390,8 @@ struct DeclareProbeNode final : IRenderPipelineNode
         c.OutputWidth = d.OutputWidth;
         c.PassName = d.PassName();
         c.ResolveFromPipeline = d.ResolveFromPipeline;
+        if (m_Id == "TracedColor")
+            d.PublishTexture(Names::View::PathTracingColorWritten, d.ResolveTexture("HDRSSSR"));
         if (m_Id == "a" && s_ToPublish.IsValid())
             d.PublishTexture("Probe.Tex", s_ToPublish);
         if (m_Id == "b")
@@ -9871,6 +9873,7 @@ struct SssrGateRig
     bool KeepsFrameStream = false;
     // With temporal AA at more than one sample, the blueprint leaves the DepthResolve node out.
     bool OmitsDepthResolve = false;
+    bool PublishTracedColor = false;
 
     bool Init(Rendering::IDevice* device, uint32_t samples, uint32_t samplesB = 0,
               bool letterboxed = false, bool temporalAA = false)
@@ -9946,6 +9949,12 @@ struct SssrGateRig
             addPass("DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})");
         addPass("Sssr", "ScreenSpaceReflections",
                 R"({"id":"Sssr","type":"ScreenSpaceReflections","input":"SceneColor","output":"HDRSSSR"})");
+        if (PublishTracedColor)
+        {
+            if (!Registry.Register("DeclareProbe", [] { return std::make_unique<DeclareProbeNode>(); }, true))
+                return false;
+            addPass("TracedColor", "DeclareProbe", R"({"id":"TracedColor","type":"DeclareProbe"})");
+        }
         if (temporalAA)
             addPass("Taa", "TemporalAA",
                     R"({"id":"Taa","type":"TemporalAA","input":"HDRSSSR","output":"HDRTemporalAA"})");
@@ -10557,10 +10566,16 @@ TEST(RenderPipelineDeclareTests, TemporalAADropsItsHistoryAfterAFrameWithoutTheR
 
 namespace
 {
-// The history mode (uTaa.params2.w) of the native TAA resolve block that the node uploaded this
-// frame for a `width` x `height` view, found in the upload ring below a probe allocation.
-// Empty unless exactly one aligned block carries that extent and valid mode fields.
-std::optional<float> UploadedTaaHistoryClipMode(RenderGraph::RGUploadRing& ring, float width, float height)
+struct TaaSampling
+{
+    float JitterX;
+    float JitterY;
+    float VelocityFalloff;
+    float ClipMode;
+};
+
+// Find the unique native resolve block in the ring from its extent and mode fields.
+std::optional<TaaSampling> UploadedTaaSampling(RenderGraph::RGUploadRing& ring, float width, float height)
 {
     // Float offsets in the block: the extent follows the two matrices, then Params0, Params1, Params2.
     constexpr size_t kExtent = 32;
@@ -10570,7 +10585,7 @@ std::optional<float> UploadedTaaHistoryClipMode(RenderGraph::RGUploadRing& ring,
     const RenderGraph::RGUploadRing::Alloc probe = ring.Allocate(sizeof(float), kUploadAlignment);
     if (!probe.Valid())
         return std::nullopt;
-    std::optional<float> found;
+    std::optional<TaaSampling> found;
     for (uint64_t back = kUploadAlignment; back <= probe.Offset; back += kUploadAlignment)
     {
         const auto* block = reinterpret_cast<const float*>(static_cast<const uint8_t*>(probe.Ptr) - back);
@@ -10584,7 +10599,7 @@ std::optional<float> UploadedTaaHistoryClipMode(RenderGraph::RGUploadRing& ring,
             continue;
         if (found.has_value())
             return std::nullopt;
-        found = clipMode;
+        found = TaaSampling{block[kParams2], block[kParams2 + 1], block[kParams0 + 3], clipMode};
     }
     return found;
 }
@@ -10609,18 +10624,47 @@ TEST(RenderPipelineDeclareTests, TemporalAAResolveClipsTheHistoryWhileAMoverIsIn
     const float width = static_cast<float>(target.width);
     const float height = static_cast<float>(target.height);
     constexpr int kFramesToSettle = 3;
-    constexpr float kNoBlock = 2.0f; // outside the mode range: the upload was not found
     uint64_t frameIndex = 0;
     for (int i = 0; i < kFramesToSettle; ++i)
         rig.NextFrame(device, ++frameIndex);
-    EXPECT_EQ(UploadedTaaHistoryClipMode(rig.Pools->Ring, width, height).value_or(kNoBlock), -1.0f)
+    const auto still = UploadedTaaSampling(rig.Pools->Ring, width, height);
+    ASSERT_TRUE(still.has_value());
+    EXPECT_EQ(still->ClipMode, -1.0f)
         << "a still view with unchanged content certifies its history";
 
     rig.Services.NotifyUnversionedMotion(rig.View);
     rig.NextFrame(device, ++frameIndex);
-    EXPECT_EQ(UploadedTaaHistoryClipMode(rig.Pools->Ring, width, height).value_or(kNoBlock), 1.0f)
+    const auto moving = UploadedTaaSampling(rig.Pools->Ring, width, height);
+    ASSERT_TRUE(moving.has_value());
+    EXPECT_EQ(moving->ClipMode, 1.0f)
         << "a mover in view clips the history";
     rig.Finish(device);
+}
+
+TEST(RenderPipelineDeclareTests, NativeTaaReconstructsTracedColorWithoutRasterJitter)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+    const TextureDesc target = ColorTargetDesc();
+    for (bool traced : {false, true})
+    {
+        SssrGateRig rig;
+        rig.PublishTracedColor = traced;
+        ASSERT_TRUE(rig.Init(device, 1, 0, false, true));
+        rig.KeepsFrameStream = true;
+        rig.NextFrame(device, 1);
+        const auto params = UploadedTaaSampling(rig.Pools->Ring, static_cast<float>(target.width),
+                                                static_cast<float>(target.height));
+        ASSERT_TRUE(params.has_value());
+        const auto* aa = rig.Services.Views().FindViewAntiAliasing(rig.View);
+        ASSERT_NE(aa, nullptr);
+        EXPECT_NE(aa->NdcJitterX, 0.0f);
+        EXPECT_FLOAT_EQ(params->JitterX, traced ? 0.0f : 0.5f * aa->NdcJitterX);
+        EXPECT_FLOAT_EQ(params->JitterY, traced ? 0.0f : -0.5f * aa->NdcJitterY);
+        EXPECT_FLOAT_EQ(params->VelocityFalloff, traced ? 0.20f : 0.01f);
+        rig.Finish(device);
+    }
 }
 
 TEST(RenderPipelineDeclareTests, SssrLetterboxedViewKeepsChainAndMotionSentinel)

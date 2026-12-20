@@ -69,6 +69,8 @@ inline constexpr const char* SSRSpecularRadiance = "View.SSRSpecularRadiance";
 // valid proves nothing — a blueprint-declared resource materializes on demand
 // even on frames nothing writes it (MSAA withholds the attachments).
 inline constexpr const char* NormalRoughnessWritten = "View.NormalRoughness.Written";
+// Only published when the path tracer produced accumulated, denoised color for this view.
+inline constexpr const char* PathTracingColorWritten = "View.PathTracingColor.Written";
 inline constexpr const char* PathTracingAlbedoWritten = "View.PathTracingAlbedo.Written";
 inline constexpr const char* SSRSpecularWeightWritten = "View.SSRSpecularWeight.Written";
 inline constexpr const char* SSRSpecularRadianceWritten = "View.SSRSpecularRadiance.Written";
