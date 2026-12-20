@@ -61,9 +61,11 @@ const grain = surfacePixels();
 function surfaceInk(vertices, weights) {
     const p = [0, 0, 0],
         n = [0, 0, 0],
+        surfaceNormal = new Vector3(),
         color = [0, 0, 0];
     let mass = 0,
-        crust = 0;
+        crust = 0,
+        moisture = 0;
     for (let i = 0; i < 3; ++i) {
         const v = vertices[i],
             w = weights[i];
@@ -72,6 +74,8 @@ function surfaceInk(vertices, weights) {
             n[k] += v.axis.getComponent(k) * w;
             color[k] += v.rgba[k] * w;
         }
+        surfaceNormal.addScaledVector(v.n, w);
+        moisture += v.moisture * w;
         mass += v.mass * w;
         crust += v.crust * w;
     }
@@ -102,7 +106,7 @@ function surfaceInk(vertices, weights) {
     const breakup = (weave * 0.33 + (green - 0.5) * 0.094) * MathUtils.smoothstep(mass, 0.036, 0.202);
     const grad = (axis, ch) => channel(axis, ch) - ((128 / 255) * weights3[axis]) / sum;
     const slope = new Vector3(grad(1, 2) + grad(2, 2), grad(0, 3) + grad(2, 3), grad(0, 2) + grad(1, 3));
-    const axis = new Vector3(...n).normalize();
+    const axis = surfaceNormal.normalize();
     slope.addScaledVector(axis, -slope.dot(axis));
     const normal = axis.addScaledVector(slope, -Math.min(1.71, 0.221 / 0.175)).normalize();
     return {
@@ -111,7 +115,7 @@ function surfaceInk(vertices, weights) {
             MathUtils.smoothstep(mass + breakup, 0.119, 0.293)
         ],
         normal,
-        roughness: MathUtils.clamp(0.956 - 0.66 * 0.289 - 0.135 * weave, 0.48, 0.993)
+        roughness: MathUtils.clamp(0.956 - moisture * 0.289 - 0.135 * weave, 0.48, 0.993)
     };
 }
 const v = () => new Vector3();
@@ -130,6 +134,7 @@ function coatVertex(i) {
                 .fromArray(attributes.baseNormal, 3 * i)
                 .lerp(n, 0.842),
             mass: attributes.layer[4 * i],
+            moisture: attributes.layer[4 * i + 1],
             crust: attributes.layer[4 * i + 2],
             rgba: [...attributes.color.subarray(i * 3, i * 3 + 3), 1]
         });

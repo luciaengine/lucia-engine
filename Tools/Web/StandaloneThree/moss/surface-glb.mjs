@@ -39,9 +39,9 @@ const srgb = (x) =>
 export function encodePatch(triangles, stamp, surfaceInk) {
     const coatCount = triangles.findIndex((triangle) => triangle[0].mass === undefined);
     const coats = coatCount < 0 ? triangles.length : coatCount;
-    const coatTile = 16,
+    const coatTile = 32,
         detailTile = 4;
-    const width = coatTile * Math.max(1, Math.ceil(Math.sqrt(coats + (triangles.length - coats) / 16)));
+    const width = coatTile * Math.max(1, Math.ceil(Math.sqrt(coats + (triangles.length - coats) * (detailTile / coatTile) ** 2)));
     const coatHeight = Math.ceil(coats / (width / coatTile)) * coatTile;
     const height = coatHeight + Math.ceil((triangles.length - coats) / (width / detailTile)) * detailTile;
     const pixels = Buffer.alloc(width * height * 4),
@@ -81,8 +81,8 @@ export function encodePatch(triangles, stamp, surfaceInk) {
                 boundsMax[c] = Math.max(boundsMax[c], point.getComponent(c));
             }
         }
-        const uAxis = new Vector3().subVectors(vertices[1].p, vertices[0].p).applyMatrix3(stamp.inverse);
-        const vAxis = new Vector3().subVectors(vertices[2].p, vertices[0].p).applyMatrix3(stamp.inverse);
+        const uAxis = new Vector3().subVectors(vertices[1].p, vertices[0].p);
+        const vAxis = new Vector3().subVectors(vertices[2].p, vertices[0].p);
         for (let y = 0; y < tile; ++y)
             for (let x = 0; x < tile; ++x) {
                 let b = Math.max(0, (x - 1) / (tile - 3)),
@@ -108,12 +108,11 @@ export function encodePatch(triangles, stamp, surfaceInk) {
                         .addScaledVector(vertices[0].n, a)
                         .addScaledVector(vertices[1].n, b)
                         .addScaledVector(vertices[2].n, c)
-                        .applyMatrix3(stamp.toLocalNormal)
                         .normalize();
                     const tangent = uAxis.clone().addScaledVector(axis, -uAxis.dot(axis)).normalize();
                     const bitangent = new Vector3().crossVectors(axis, tangent);
                     if (bitangent.dot(vAxis) < 0) bitangent.negate();
-                    const n = ink.normal.applyMatrix3(stamp.toLocalNormal).normalize();
+                    const n = ink.normal;
                     tangentNormal.set(n.dot(tangent), n.dot(bitangent), n.dot(axis));
                 }
                 for (let k = 0; k < 3; ++k)
