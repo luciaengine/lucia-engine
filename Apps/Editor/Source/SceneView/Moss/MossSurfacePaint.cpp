@@ -1,6 +1,7 @@
 #include "SceneView/Moss/MossSurfacePaint.h"
 
 #include "Assets/AssetManager.h"
+#include "Assets/LodAssetSettings.h"
 #include "Assets/ModelAsset.h"
 #include "Components/Hierarchy.h"
 #include "Components/Rendering/DecalProjector.h"
@@ -154,8 +155,14 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     {
         if (files[i].is_null())
             continue;
-        const auto registered = assets.GetRegistry().RegisterAssetByPath(directory / files[i].get<std::string>());
+        const auto path = directory / files[i].get<std::string>();
+        auto& registry = assets.GetRegistry();
+        const auto registered = registry.RegisterAssetByPath(path);
         if (!registered.IsOk())
+            return;
+        // Each triangle has its own pigment chart. Simplification breaks that mapping.
+        if (!registry.SetMetaValue(path, LodAssetSettings::kUseGlobalKey, "0") ||
+            !registry.SetMetaValue(path, LodAssetSettings::kGenerateKey, "0"))
             return;
         models[i] = registered.Value();
     }
