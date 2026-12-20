@@ -401,20 +401,20 @@ void main()
                                 {
                                     GE_PTReservoir prevR = ge_ptPrevReservoirs[prevIdx];
                                     uint prevKey = prevR.Key;
-                                    float prevM = min(float(prevR.Counts & 65535u), 20.0);
+                                    float prevM = min(float(prevR.SampleAndCounts.x >> 24u), 20.0);
                                     float prevWVal = prevR.Weight;
                                     if (prevKey != kInvalidLightKey && prevM > 0.0 && prevWVal > 0.0)
                                     {
                                         vec3 pD, pDf, pSp;
                                         float pDist;
-                                        float pPdf = EvaluateLightSample(prevKey, vec2(prevR.U, prevR.V), primaryHs.HitPos, primaryHs.Surf, primaryHs.V, pD, pDist, pDf, pSp);
+                                        float pPdf = EvaluateLightSample(prevKey, PtLightUv(prevR), primaryHs.HitPos, primaryHs.Surf, primaryHs.V, pD, pDist, pDf, pSp);
                                         float wPrev = pPdf * prevWVal * prevM;
                                         rWSum += wPrev;
                                         rM += prevM;
                                         if (wPrev > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wPrev)
                                         {
                                             rSelKey = prevKey;
-                                            rSelUv = vec2(prevR.U, prevR.V);
+                                            rSelUv = PtLightUv(prevR);
                                             rSelTargetPdf = pPdf;
                                         }
                                     }
@@ -509,20 +509,20 @@ void main()
                     continue;
                 GE_PTReservoir qR = s_WgRes[nLid];
                 uint qKey = qR.Key;
-                float qM = min(float(qR.Counts & 65535u), 10.0);
+                float qM = min(float(qR.SampleAndCounts.x >> 24u), 10.0);
                 float qW = qR.Weight;
                 if (qKey == kInvalidLightKey || qM <= 0.0 || qW <= 0.0)
                     continue;
                 vec3 qD, qDf, qSp;
                 float qDst;
-                float qPdf = EvaluateLightSample(qKey, vec2(qR.U, qR.V), primaryHs.HitPos, primaryHs.Surf, primaryHs.V, qD, qDst, qDf, qSp);
+                float qPdf = EvaluateLightSample(qKey, PtLightUv(qR), primaryHs.HitPos, primaryHs.Surf, primaryHs.V, qD, qDst, qDf, qSp);
                 float wQ = qPdf * qW * qM;
                 rWSum += wQ;
                 rM += qM;
                 if (wQ > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wQ)
                 {
                     rSelKey = qKey;
-                    rSelUv = vec2(qR.U, qR.V);
+                    rSelUv = PtLightUv(qR);
                     rSelTargetPdf = qPdf;
                 }
             }
@@ -615,7 +615,7 @@ void main()
             if (uFlags.w == 0u && spp == 1u && !useCheckerboard && gSpecRough >= 0.8)
             {
                 uint tile = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
-                outRes.Counts |= (PcgHash(tile ^ 0x9e3779b9u) & 15u) << 16u;
+                outRes.SampleAndCounts.y |= (PcgHash(tile ^ 0x9e3779b9u) & 15u) << 24u;
             }
             ge_ptReservoirs[pxIdx] = outRes;
         }

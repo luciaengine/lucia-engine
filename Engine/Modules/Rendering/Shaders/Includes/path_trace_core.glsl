@@ -207,22 +207,27 @@ layout(std430, set = 0, binding = 19) readonly buffer PTMaterialFlagsBuffer
     uint ge_ptMaterialFlags[];
 };
 
-// Keep scalar alignment for a 20-byte std430 stride. The running weight
-// sum stays local to the sampler. Only the normalized weight survives.
+// Rand01 produces exact multiples of 2^-24 in [0,1). Store both numerators
+// unchanged. Their high bytes hold the candidate count and deferred age.
 struct GE_PTReservoir
 {
     uint Key;
     float Weight;
-    float U;
-    float V;
-    uint Counts; // Low 16 bits: candidates (0..20). High 16 bits: deferred frames (0..95).
+    uvec2 SampleAndCounts;
 };
 
-const uint kPtDeferredFrame = 1u << 16u;
+const uint kPtDeferredFrame = 1u << 24u;
 
 GE_PTReservoir PtLightReservoir(uint key, vec2 uv, float count, float weight)
 {
-    return GE_PTReservoir(key, weight, uv.x, uv.y, uint(count));
+    uvec2 packed = uvec2(uv * 16777216.0);
+    packed.x |= uint(count) << 24u;
+    return GE_PTReservoir(key, weight, packed);
+}
+
+vec2 PtLightUv(GE_PTReservoir reservoir)
+{
+    return vec2(reservoir.SampleAndCounts & 0x00ffffffu) / 16777216.0;
 }
 
 layout(std430, set = 0, binding = 20) readonly buffer PTPrevReservoirBuffer
@@ -2973,7 +2978,7 @@ bool PtReuseMatteHistory(ivec2 p, vec3 previousHit, vec3 normal, vec3 diffuse, v
     }
     return (mature || (phase & 63u) != 0u) &&
            min(d.z, s.z) >= 8.0 && min(d.w, s.w) >= 0.0 && max(d.w, s.w) < 0.5 &&
-           float(ge_ptPrevReservoirs[q].Counts >> 16u) < ageLimit;
+           float(ge_ptPrevReservoirs[q].SampleAndCounts.y >> 24u) < ageLimit;
 }
 
 bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse, vec3 specular, float roughness)

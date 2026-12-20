@@ -52661,8 +52661,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     giTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                        kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.IndirectHistory");
                     FormatViewName(name, "PathTracing.Res0.View", viewId, "");
-                    lightTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
-                                                          kHistoryPixels * 5u * sizeof(uint32_t), "PTSC.LightHistory");
+                    const auto lightHistory = frame.FindBuffer(name);
+                    ASSERT_TRUE(lightHistory.IsValid());
+                    const size_t lightBytes = kHistoryPixels * 4u * sizeof(uint32_t);
+                    EXPECT_EQ(frame.Graph().ResourceDesc(lightHistory.Id).SizeBytes, lightBytes);
+                    lightTicket = RequestBufferReadbackRG(device.get(), frame, lightHistory, 0u, lightBytes, "PTSC.LightHistory");
                     FormatViewName(name, "PathTracing.DenoisePing.View", viewId, "");
                     denoiseTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                             kHistoryPixels * 4u * sizeof(uint32_t), "PTSC.Denoise");
@@ -52726,7 +52729,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     }
                     if (executed == 216)
                     {
-                        std::vector<uint32_t> lights(kHistoryPixels * 5u);
+                        std::vector<uint32_t> lights(kHistoryPixels * 4u);
                         std::vector<uint32_t> indirect(kHistoryPixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(giTicket, indirect.data(), indirect.size() * sizeof(uint32_t)));
                         std::vector<uint32_t> denoised(kHistoryPixels * 4u);
@@ -52780,9 +52783,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                     for (size_t field = 0; field < 7; ++field)
                                         ASSERT_TRUE(std::isfinite(std::bit_cast<float>(indirect[pixel * 8u + field])));
                                 }
-                                const uint32_t counts = lights[pixel * 5u + 4u];
-                                ASSERT_LE(counts & 65535u, 20u);
-                                ASSERT_LE(counts >> 16u, 95u);
+                                // U carries the candidate count, V the age. The low 24 bits are the sample.
+                                ASSERT_LE(lights[pixel * 4u + 2u] >> 24u, 20u);
+                                ASSERT_LE(lights[pixel * 4u + 3u] >> 24u, 95u);
                             }
                             if (depth <= 0.0f || (guides[pixel * 8u + 5u] >> 30u) == 0u)
                                 continue;
