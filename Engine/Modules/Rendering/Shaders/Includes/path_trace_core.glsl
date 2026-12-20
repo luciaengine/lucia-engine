@@ -2476,6 +2476,14 @@ bool PtSampleGuidedDiffuse(
     return true;
 }
 
+float PtInterfaceReflectance(float eta, float cosI, float cosT)
+{
+    vec2 incident = vec2(eta * cosI, cosI);
+    vec2 transmitted = vec2(cosT, eta * cosT);
+    vec2 amplitude = (incident - transmitted) / max(incident + transmitted, vec2(1e-6));
+    return 0.5 * dot(amplitude, amplitude);
+}
+
 bool SampleNextBounceCoordWithDiffPdf(
     GE_HitSurface hs,
     uint bounce,
@@ -2538,10 +2546,7 @@ bool SampleNextBounceCoordWithDiffPdf(
         // Average the s and p power reflectances. Reuse the transmitted angle
         // from Snell's law so reflectance rises continuously at the critical angle.
         float cosT = max(0.0, -dot(refrDir, H));
-        vec2 incident = vec2(eta * cosI, cosI);
-        vec2 transmitted = vec2(cosT, eta * cosT);
-        vec2 amplitude = (incident - transmitted) / max(incident + transmitted, vec2(1e-6));
-        float Fr = 0.5 * dot(amplitude, amplitude);
+        float Fr = PtInterfaceReflectance(eta, cosI, cosT);
         // The primary blue-noise dimensions share a temporal shift. Reusing the
         // accepted interval gives reflection its full probability TransWeight * Fr.
         float uFr = (bounce == 0u) ? uTrans / pTransmission : Rand01(seed);

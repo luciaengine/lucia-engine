@@ -477,6 +477,9 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             cColor = mix(cColor, FilterMixedDiffuse(p, dims, cColor, cDepth), min(1.0, uParams.x));
         return vec4(cColor, 0.0);
     }
+    // A unit diffuse guide on smooth glass carries the resolved light image.
+    if (!isSpecular && specHitMeta < 0.0 && all(equal(cAlbedo, vec3(1.0))))
+        return vec4(cColor, 0.0);
     float histLen = max(1.0, history.x);
 
     if (DenoiseFlags().x != 0u && histLen < 4.0)
