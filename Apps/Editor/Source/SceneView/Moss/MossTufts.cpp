@@ -103,7 +103,7 @@ std::unique_ptr<IEditorCommand> MakeMossTuftEdit(ECS::World& world, ECS::EntityH
             throw std::runtime_error("Invalid moss tuft transform or color");
         Components::Transform pose;
         pose.Position = {position.at(0).get<double>(), position.at(1).get<double>(), position.at(2).get<double>()};
-        for (size_t index = 0; index < basis.size(); ++index)
+        for (int index = 0; index < 9; ++index)
             pose.Basis.GetGLM()[index / 3][index % 3] = basis.at(index).get<float>();
         const ColorLinear tint(color.at(0).get<float>(), color.at(1).get<float>(), color.at(2).get<float>());
         edit->After.push_back({{}, pose, {tint}, model});
