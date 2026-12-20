@@ -50957,6 +50957,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, targetView, world, srcHdr, dstHdr, exposure, cam,
                                                                   cfg, depthTex);
+                    char scratchName[kRenderViewNameCapacity];
+                    FormatViewName(scratchName, "PathTracing.DenoisePong.View", targetView, "");
+                    const auto pong = frame.FindBuffer(scratchName);
+                    if (cfg.Denoise)
+                    {
+                        EXPECT_TRUE(pong.IsValid());
+                        // Two passes use ping as the intermediate. The last pass
+                        // binds a placeholder and writes the resolved image.
+                        if (pong.IsValid() && std::getenv("GE_PT_NEURAL_DENOISE") == nullptr)
+                            EXPECT_EQ(frame.Graph().ResourceDesc(pong.Id).SizeBytes, 16u);
+                    }
+                    else
+                    {
+                        EXPECT_FALSE(pong.IsValid());
+                        FormatViewName(scratchName, "PathTracing.DenoisePing.View", targetView, "");
+                        EXPECT_FALSE(frame.FindBuffer(scratchName).IsValid());
+                    }
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
                 }
