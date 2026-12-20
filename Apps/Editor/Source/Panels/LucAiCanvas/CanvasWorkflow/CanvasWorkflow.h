@@ -113,6 +113,7 @@ int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sour
 /// Choose a local model canvas and the undistorted region inside it.
 LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 
+float VideoPreviewAspect(const Graph::Node& node);
 bool IsGenerator(const Graph::Node& node);
 int VideoDuration(const Graph::Node& node);
 std::string Parameter(const Graph::Node& node, std::string_view key);

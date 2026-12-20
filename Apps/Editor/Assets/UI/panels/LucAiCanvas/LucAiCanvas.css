@@ -466,6 +466,13 @@
     pointer-events: none;
 }
 
+.lucai-video-frame {
+    width: 100%;
+    flex-basis: auto;
+    flex-shrink: 0;
+    flex-grow: 0;
+}
+
 .lucai-node-take-row {
     flex-direction: row;
     flex-grow: 42;
@@ -719,6 +726,7 @@
 }
 
 .lucai-node-upscale {
+    margin: 6px 4px;
     flex-grow: 32;
     flex-basis: 0;
     min-height: 0;
@@ -739,4 +747,20 @@
     color: white;
     padding: 1px 4px;
     pointer-events: none;
+}
+
+.lucai-node-render {
+    flex-grow: 28;
+    flex-basis: 0;
+    min-height: 0;
+    margin: 4px 4px 0;
+    gap: 6px;
+}
+
+.lucai-video-picture {
+    background-size: 100% auto;
+}
+
+.lucai-render-end-icon {
+    order: 1;
 }

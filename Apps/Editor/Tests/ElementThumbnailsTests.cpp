@@ -87,6 +87,16 @@ private:
 } // namespace
 
 // A picture that the callback brings is shown: the element leaves its pending state.
+TEST_F(ElementThumbnailsTests, AThumbnailCanKeepItsStylesheetSizing)
+{
+    Provider.Immediate = (Source.parent_path() / "copy.png").generic_string();
+    Editor::ShowThumbnail(Provider, 0, *Element, Source, 64);
+    EXPECT_TRUE(Element->Style().Get(Style::BackgroundSize).has_value());
+    Element->AddClass(Editor::kThumbnailCssSizeClass);
+    Editor::ShowThumbnail(Provider, 0, *Element, Source, 64);
+    EXPECT_FALSE(Element->Style().Get(Style::BackgroundSize).has_value());
+}
+
 TEST_F(ElementThumbnailsTests, APictureThatTheCallbackBringsIsShown)
 {
     Editor::ShowThumbnail(Provider, 0, *Element, Source, 64);

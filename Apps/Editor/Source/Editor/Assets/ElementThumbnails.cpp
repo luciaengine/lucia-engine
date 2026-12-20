@@ -67,6 +67,8 @@ struct PendingThumbnail
 void Apply(UIElement& element, const std::string& image)
 {
     ApplyThumbnailImage(element, image);
+    if (element.HasClass(kThumbnailCssSizeClass))
+        element.Style().Reset(Style::BackgroundSize);
     element.RemoveClass(kThumbnailPendingClass);
     element.RemoveClass(kThumbnailUnavailableClass);
 }

@@ -67,12 +67,12 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
     const float previewHeight = OutputParameter(node).empty() ? 0.0f :
-        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / kPreviewAspect;
+        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / (node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : kPreviewAspect);
     float takeHeight = 0.0f;
     if (IsGenerator(node))
     {
         const auto takes = OutputTakes(node);
-        takeHeight = TakeStripHeight(takes.size() + 1) + 32.0f;
+        takeHeight = TakeStripHeight(takes.size() + 1) + 44.0f + 32.0f;
         if (!ComparedTakes(node, takes).After.empty())
             takeHeight += 80.0f;
     }
@@ -204,24 +204,6 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
 
 void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot)
 {
-    if (!m_Comparison.After.empty())
-    {
-        auto row = m_Layout.Create("NodeComparison");
-        if (!row)
-            return;
-        auto bind = [&](StringId part, const std::string& file) {
-            if (auto* tile = BoardLayout::Part<Button>(*row, part))
-            {
-                if (file == m_PreviewParameter)
-                    tile->AddClass("lucai-result-selected");
-                tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
-                LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
-            }
-        };
-        bind("Before"_sid, m_Comparison.Before);
-        bind("After"_sid, m_Comparison.After);
-        BoardLayout::Mount(slot, std::move(row));
-    }
     auto picker = m_Layout.Create<Dropdown>("NodeUpscale");
     if (!picker)
         return;
@@ -252,12 +234,14 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     }
     const auto preset = Parameter(node, kAutoUpscale);
     const auto comparison = ComparedTakes(node, takes);
-    if (preset == m_AutoUpscale && comparison == m_Comparison &&
+    const float videoAspect = node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : 0.0f;
+    if (videoAspect == m_VideoAspect && preset == m_AutoUpscale && comparison == m_Comparison &&
         node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
         return;
 
     m_PreviewNodeId = node.Id;
     m_PreviewParameter = imageParameter;
+    m_VideoAspect = videoAspect;
     m_AutoUpscale = preset;
     m_Comparison = comparison;
     m_Takes = std::move(takes);
@@ -269,14 +253,40 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (!preview || preview->GetChildren().empty())
             return;
         const float width = GraphNodeMetrics::GetNodeWidth(node) - 2.0f * GraphNodeMetrics::kNodeBlockInsetGraph;
-        preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
+        if (videoAspect > 0.0f)
+        {
+            preview->AddClass("lucai-video-frame");
+            preview->Style().Set(Style::AspectRatio, videoAspect);
+            preview->GetChildren().front()->AddClass(kThumbnailCssSizeClass);
+            preview->GetChildren().front()->AddClass("lucai-video-picture");
+        }
+        else
+            preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
         LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
         BoardLayout::Mount(slot, std::move(preview));
     }
     if (!IsGenerator(node))
         return;
 
-    BindUpscale(node, slot);
+    if (!m_Comparison.After.empty())
+    {
+        auto row = m_Layout.Create("NodeComparison");
+        if (!row)
+            return;
+        auto bind = [&](StringId part, const std::string& file) {
+            if (auto* tile = BoardLayout::Part<Button>(*row, part))
+            {
+                if (file == m_PreviewParameter)
+                    tile->AddClass("lucai-result-selected");
+                tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
+                LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
+            }
+        };
+        bind("Before"_sid, m_Comparison.Before);
+        bind("After"_sid, m_Comparison.After);
+        BoardLayout::Mount(slot, std::move(row));
+    }
+
     UIElement* row = nullptr;
     for (size_t index = 0; index <= m_Takes.size(); ++index)
     {
@@ -318,5 +328,13 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
         BoardLayout::Mount(*row, std::move(tile));
     }
+
+    if (auto render = m_Layout.Create<Button>("NodeRender"))
+    {
+        render->SetId("LucAiRender:" + node.Id);
+        render->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
+        BoardLayout::Mount(slot, std::move(render));
+    }
+    BindUpscale(node, slot);
 }
 } // namespace GameEngine::Editor::LucAi
