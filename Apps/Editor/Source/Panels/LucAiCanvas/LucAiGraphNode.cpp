@@ -8,6 +8,7 @@
 #include "Input/KeyCodes.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Checkbox.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 
@@ -250,16 +251,11 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (!tile)
             return;
         tile->SetId("LucAiNodeTake:" + node.Id + ":" + std::to_string(index + 1));
-        if (auto* check = tile->FindById<Button>("Check"_sid).Get())
+        if (auto* check = tile->FindById<Checkbox>("Check"_sid).Get())
         {
             check->SetId("LucAiCheckTake:" + node.Id + ":" + std::to_string(index + 1));
-            if (TakeChecked(node, file))
-            {
-                check->SetText("✓");
-                check->AddClass("lucai-checked");
-            }
-            check->SetOnClick([this, id = node.Id, file](UIEvent& event) {
-                event.Stop();
+            check->SetChecked(TakeChecked(node, file));
+            check->SetOnValueChanged([this, id = node.Id, file](const bool&) {
                 m_CheckTake(id, file);
             });
         }

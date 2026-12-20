@@ -705,19 +705,13 @@
     position: absolute;
     top: 1px;
     right: 1px;
-    width: 16px;
-    min-width: 16px;
-    height: 16px;
-    min-height: 16px;
+    width: 18px;
+    height: 18px;
     padding: 0;
-    background-color: rgba(15, 16, 20, 0.8);
-    border-width: 1px;
-    border-color: var(--lucai-divider);
-    border-radius: 3px;
+    gap: 0;
     pointer-events: auto;
 }
 
-.lucai-take-check.lucai-checked {
-    background-color: var(--lucai-accent);
-    color: #141414;
+.lucai-take-check .checkbox-label {
+    display: none;
 }
