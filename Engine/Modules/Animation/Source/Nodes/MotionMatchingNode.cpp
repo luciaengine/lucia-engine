@@ -61,6 +61,13 @@ struct Motion
     bool Loop = false;
     Sample Start;
     Sample End;
+
+    bool HasCurrentClipData() const
+    {
+        const float duration = Clip->GetDuration();
+        return Data == Clip->GetRuntimeData() &&
+               (Duration == duration || (std::isnan(Duration) && std::isnan(duration)));
+    }
 };
 
 float Parameter(const EvaluationContext& ctx, StringId id, float fallback = 0)
@@ -208,8 +215,7 @@ bool Database::Matches(const SkeletonData& skeleton, const std::vector<std::shar
         return false;
     for (size_t i = 0; i < clips.size(); ++i)
     {
-        if (clips[i] != Motions[i].Clip || clips[i]->GetRuntimeData() != Motions[i].Data ||
-            clips[i]->GetDuration() != Motions[i].Duration)
+        if (clips[i] != Motions[i].Clip || !Motions[i].HasCurrentClipData())
             return false;
     }
     return Parents == skeleton.Parent && Names == skeleton.BoneNames && RestTranslation == skeleton.RestTranslation &&
@@ -901,7 +907,7 @@ void MotionMatchingNode::Evaluate(EvaluationContext& ctx, AnimationPose& outPose
     }
     if (state.Skeleton != ctx.TargetSkeleton || state.Index->Rest.BoneCount != ctx.TargetSkeleton->BoneCount ||
         std::any_of(state.Index->Motions.begin(), state.Index->Motions.end(), [](const Motion& motion) {
-            return motion.Data != motion.Clip->GetRuntimeData() || motion.Duration != motion.Clip->GetDuration();
+            return !motion.HasCurrentClipData();
         }))
     {
         state.Active = nullptr;
