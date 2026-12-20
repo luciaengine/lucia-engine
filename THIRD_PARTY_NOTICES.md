@@ -269,3 +269,10 @@ upstream source. Each GLB embeds the full notice from the
 ## GeoloJS
 
 The granite boulder in the Three.js example importer was generated with GeoloJS 0.4.0, copyright 2026 Max Liebscher, under the MIT license. The native package includes the notice. [Upstream](https://github.com/maxliebscher/GeoloJS/tree/d38f4ffe668a8fba8365d0889eda968bedc059d1) · [License](Apps/Editor/Assets/Tools/ThreeJs/GeoloJS/LICENSE.txt)
+
+## WeedsJS surface painting
+
+The moss authoring tool runs the surface sampler, brush, biomass field, pigment,
+relief and tuft generator from [WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/61e8996336a2bcd4471cc1c79b4be88d381d1bb6).
+Copyright 2026 maxliebscher. The upstream modules and the adaptation of the
+near surface material use the [MIT license](Tools/Web/StandaloneThree/moss/upstream/LICENSE.txt).
