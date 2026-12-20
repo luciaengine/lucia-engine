@@ -258,3 +258,10 @@ in the upstream checkout. To verify the pinned subset, run
 For a reviewed fix, pass `--revision <commit>` without `--check`, inspect the
 resulting diff and rerun AnimationCoreTests and AnimationSystemTests. Changes
 to the license require a separate review.
+
+## WeedsJS surface tuft models
+
+The five GLBs in the editor's moss brush use the WeedsJS surface tuft generator
+by maxliebscher, copyright 2026. The model metadata identifies the pinned
+upstream source. Each GLB embeds the full notice from the
+[bundled MIT license](Apps/Editor/Assets/Models/Moss/LICENSE.txt).

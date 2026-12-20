@@ -4,6 +4,7 @@
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "Components/Rendering/DecalProjector.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
@@ -76,12 +77,32 @@ struct BrushSettings
     size_t Preset = 0;
 };
 
+GUID InstallBrushAsset(const std::filesystem::path& relative)
+{
+    auto& engine = EngineCore::GetInstance();
+    const auto target = engine.GetResolvedAssetRoot() / relative;
+    auto& registry = engine.GetAssetManager().GetRegistry();
+    std::error_code error;
+    if (!std::filesystem::exists(target, error))
+    {
+        std::filesystem::create_directories(target.parent_path(), error);
+        if (error)
+            return {};
+        std::filesystem::copy_file(ApplicationPaths::GetInstallAssetsRoot() / relative, target,
+                                   std::filesystem::copy_options::skip_existing, error);
+        if (error)
+            return {};
+    }
+    const auto registered = registry.RegisterAssetByPath(target);
+    return registered.IsOk() ? registered.Value() : GUID{};
+}
+
 class MossStampCommand final : public IEditorCommand
 {
   public:
     MossStampCommand(ECS::World& world, EditorChangeNotifications* changes, ECS::EntityHandle parent,
-                     Components::Transform local, DecalProjector projector)
-        : m_World(world), m_Changes(changes), m_Parent(parent), m_Local(local), m_Projector(projector) {}
+                     Components::Transform local, DecalProjector projector, GUID model)
+        : m_World(world), m_Changes(changes), m_Parent(parent), m_Local(local), m_Projector(projector), m_Model(model) {}
     const char* GetName() const override { return "Paint moss"; }
     void Do() override
     {
@@ -95,6 +116,10 @@ class MossStampCommand final : public IEditorCommand
         m_World.AddComponentImmediate(m_Stamp, Components::Parent{m_Parent});
         m_World.AddComponentImmediate(m_Stamp, m_Local);
         m_World.AddComponentImmediate(m_Stamp, m_Projector);
+        Components::MeshRenderer mesh;
+        mesh.modelAssetGuid.Guid = m_Model;
+        mesh.shadowCasting = Components::ShadowCasting::Off;
+        m_World.AddComponentImmediate(m_Stamp, mesh);
         NotifyWorldStructure(m_Changes, &m_World);
     }
     void Undo() override
@@ -109,6 +134,7 @@ class MossStampCommand final : public IEditorCommand
     ECS::EntityHandle m_Parent, m_Stamp{};
     Components::Transform m_Local;
     DecalProjector m_Projector;
+    GUID m_Model;
 };
 
 class MossBrush final : public ISceneTool, public IGizmo
@@ -164,6 +190,13 @@ class MossBrush final : public ISceneTool, public IGizmo
         m_Hover.reset();
         FinishStroke();
     }
+    void OnActivated() override
+    {
+        auto& engine = EngineCore::GetInstance();
+        const auto root = engine.GetResolvedAssetRoot() / "Textures/Moss";
+        for (size_t i = 0; i < kPresets.size(); ++i)
+            m_BrushTextures[i] = engine.GetAssetManager().GetRegistry().FindRegisteredGuid(root / kPresets[i].File);
+    }
     void OnDeactivated() override { OnPointerLeave(); }
     void OnPointerEvent(const ScenePointerEvent& event) override
     {
@@ -173,7 +206,19 @@ class MossBrush final : public ISceneTool, public IGizmo
             return;
         Scene::PickOptions options;
         options.WaitForMeshBvh = event.phase == PointerPhase::Down;
-        const auto result = Scene::RaycastScene(event.Ray, m_View.GetWorld(), options);
+        auto& world = m_View.GetWorld();
+        auto result = Scene::RaycastScene(event.Ray, world, options);
+        // Trace through shoots already painted here so an overlapping stroke keeps its original host.
+        std::vector<ECS::EntityHandle> painted;
+        while (result.Hit)
+        {
+            const auto* patch = world.GetComponent<DecalProjector>(result.Best.Entity);
+            if (!patch || !IsBrushTexture(patch->Texture.Guid))
+                break;
+            painted.push_back(result.Best.Entity);
+            options.IgnoreEntities = painted;
+            result = Scene::RaycastScene(event.Ray, world, options);
+        }
         if (!result.Hit || result.Best.MeshBvhPending)
         {
             m_Hover.reset();
@@ -185,27 +230,15 @@ class MossBrush final : public ISceneTool, public IGizmo
             auto* undo = m_View.GetUndoRedoService();
             if (!undo || m_StrokeSurface.IsValid())
                 return;
-            auto& engine = EngineCore::GetInstance();
-            const auto directory = std::filesystem::path("Textures/Moss");
-            const auto relative = directory / kPresets[m_Settings->Preset].File;
-            const auto target = engine.GetResolvedAssetRoot() / relative;
-            std::error_code error;
-            std::filesystem::create_directories(target.parent_path(), error);
-            if (error)
-                return;
-            std::filesystem::copy_file(ApplicationPaths::GetInstallAssetsRoot() / relative, target,
-                                       std::filesystem::copy_options::skip_existing, error);
-            if (error)
-                return;
-            const auto registered = engine.GetAssetManager().GetRegistry().RegisterAssetByPath(target);
-            if (!registered.IsOk())
-                return;
-            m_Texture = registered.Value();
-            if (m_Texture.IsNull())
-                return;
-            const auto& registry = engine.GetAssetManager().GetRegistry();
-            for (size_t i = 0; i < kPresets.size(); ++i)
-                m_BrushTextures[i] = registry.GetAssetGUID(target.parent_path() / kPresets[i].File);
+            if (m_Settings->Mode == BrushMode::Paint || m_Settings->Mode == BrushMode::Auto)
+            {
+                const auto& preset = kPresets[m_Settings->Preset];
+                m_Texture = InstallBrushAsset(std::filesystem::path("Textures/Moss") / preset.File);
+                m_Model = InstallBrushAsset(std::filesystem::path("Models/Moss") / (std::string(preset.Name) + ".glb"));
+                if (m_Texture.IsNull() || m_Model.IsNull())
+                    return;
+                m_BrushTextures[m_Settings->Preset] = m_Texture;
+            }
             m_StrokeSurface = m_Hover->Entity;
             undo->BeginCompound(m_Settings->Mode == BrushMode::Auto ? "Auto place moss and wear" : m_Settings->Mode == BrushMode::Erase ? "Erase moss" : m_Settings->Mode == BrushMode::Wear ? "Wear moss"
                                                                                                                                        : "Paint moss");
@@ -276,7 +309,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         decal.Intensity = 3.0f;
         decal.AngleFade = true;
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
-                                                                                hit.Entity, local, decal));
+                                                                                hit.Entity, local, decal, m_Model));
     }
     void Wear(const Scene::PickHit& hit, float radius, float factor)
     {
@@ -307,6 +340,15 @@ class MossBrush final : public ISceneTool, public IGizmo
                 worn.Opacity = automatic ? std::min(worn.Opacity, std::max(0.0f, 0.34f - factor))
                                          : std::max(0.0f, worn.Opacity - factor);
                 if (worn.Opacity == decal->Opacity) return false;
+                if (const auto* transform = world.GetComponent<Components::Transform>(entity);
+                    transform && world.HasComponent<Components::MeshRenderer>(entity))
+                {
+                    auto flattened = *transform;
+                    // Compress along the local growth axis and keep the footprint rooted. The small
+                    // remaining thickness keeps a fully worn projector invertible for undo.
+                    flattened.Basis.GetGLM()[1] *= std::max(0.01f, worn.Opacity) / std::max(0.01f, decal->Opacity);
+                    world.SetComponentDirect(entity, flattened);
+                }
                 world.SetComponentDirect(entity, worn);
                 return true; });
     }
@@ -347,6 +389,7 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::optional<WorldPosition> m_Last;
     ECS::EntityHandle m_StrokeSurface{};
     GUID m_Texture{};
+    GUID m_Model{};
     std::array<GUID, kPresets.size()> m_BrushTextures{};
 };
 } // namespace
