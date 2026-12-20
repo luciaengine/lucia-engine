@@ -143,8 +143,8 @@ class TestTempRoot
     std::uint64_t m_OwnerProcessId = 0;
 };
 
-// It runs before the initializers of the program's own files: the linker puts this file before them, and ELF also
-// sorts it by its priority. The objects of a module that links as an OBJECT library can come before it.
+// ELF uses initializer priority. MSVC uses the library group above. Apple test sources install the root
+// through TestTempRootStartup.h before their own initializers run.
 #if defined(__ELF__)
 [[maybe_unused]] const TestTempRoot s_TestTempRoot __attribute__((init_priority(101)));
 #elif !defined(__APPLE__)
