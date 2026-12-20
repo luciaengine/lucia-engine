@@ -115,8 +115,9 @@
               <Button id="LucAiRewind" class="small secondary" text="Restart" />
               <Button id="LucAiFull" class="small secondary" text="Full screen" />
             </UIElement>
+            <Dropdown id="LucAiUpscaler" class="hidden" tooltip="Upscaler for a new take. Anime models require Real-ESRGAN." />
             <UIElement class="lucai-transport">
-              <Button id="LucAiUpscale" class="small secondary hidden" text="Upscale 2×" tooltip="Save a separate copy using Lanczos scaling" />
+              <Button id="LucAiUpscale" class="small secondary hidden" text="Upscale" tooltip="Save a new take with the selected upscaler" />
               <Button id="LucAiEditroom" class="small secondary hidden" text="Open in Editroom" />
             </UIElement>
             <Button id="LucAiOpenPreview" class="secondary lucai-inspector-action" text="Open in Asset View">

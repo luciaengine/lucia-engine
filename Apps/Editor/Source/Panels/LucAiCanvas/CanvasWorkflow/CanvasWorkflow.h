@@ -50,6 +50,21 @@ inline constexpr int kMinVideoDuration = 4;
 inline constexpr int kDefaultVideoDuration = 5;
 inline constexpr int kMaxVideoDuration = 15;
 
+struct UpscalePreset
+{
+    const char* Label;
+    const char* Model;
+    int Scale;
+};
+
+inline constexpr std::array<UpscalePreset, 5> kUpscalers{{
+    {"Lanczos 2×", "", 2},
+    {"AnimeVideo v3 2×", "realesr-animevideov3", 2},
+    {"AnimeVideo v3 3×", "realesr-animevideov3", 3},
+    {"AnimeVideo v3 4×", "realesr-animevideov3", 4},
+    {"Real-ESRGAN Anime 4×", "realesrgan-x4plus-anime", 4},
+}};
+
 struct GenerationTask
 {
     std::string NodeId;
@@ -62,6 +77,7 @@ struct GenerationTask
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
     bool Upscale = false;
+    UpscalePreset Upscaler = kUpscalers.front();
     int Steps = 30;
 };
 

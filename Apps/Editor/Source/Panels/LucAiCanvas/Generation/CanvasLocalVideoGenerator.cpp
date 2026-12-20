@@ -36,7 +36,6 @@ struct LocalRuntime
     std::string Error;
 };
 
-#if defined(__APPLE__) && defined(__aarch64__)
 std::filesystem::path FindLocalProgram(std::string_view name)
 {
     const std::array edits{Platform::EnvironmentEdit{"PATH", PathWithPackageManagerFolders()}};
@@ -44,6 +43,7 @@ std::filesystem::path FindLocalProgram(std::string_view name)
     return programs.empty() ? std::filesystem::path{} : programs.front().Path;
 }
 
+#if defined(__APPLE__) && defined(__aarch64__)
 bool IsLoopbackAddress(std::string_view address)
 {
     constexpr auto prefix = std::string_view("http://127.0.0.1:");
@@ -169,10 +169,71 @@ GenerationResult UpscaleCanvasMedia(const GenerationTask& task, const std::files
     if (file.empty() || error)
         return {{}, "Could not create the upscale destination."};
 
-    std::vector<std::string> args{"-nostdin", "-v", "error", "-i", PathToUtf8(task.Reference),
-                                  "-map", "0:v:0", "-vf", "scale=iw*2:ih*2:flags=lanczos"};
+    std::vector<std::string> args{"-nostdin", "-v", "error"};
+    TemporaryClip scratch;
+    const auto source = PathToUtf8(task.Reference);
+    const bool anime = task.Upscaler.Model[0] != 0;
+    if (anime)
+    {
+        const auto* program = std::getenv("REALESRGAN");
+        const auto* models = std::getenv("MODEL_DIR");
+        const auto executable = program ? PathFromUtf8(program) : FindLocalProgram("realesrgan-ncnn-vulkan");
+        const auto weights = models ? PathFromUtf8(models) : executable.parent_path() / "models";
+        if (executable.empty() || !std::filesystem::is_directory(weights, error))
+            return {{}, "Set REALESRGAN to the ncnn executable and MODEL_DIR to its models folder."};
+        const auto temp = std::filesystem::temp_directory_path(error);
+        if (error)
+            return {{}, "Could not locate temporary storage."};
+        scratch.Folder = temp / ("lucia-upscale-" + GUID::Generate().ToCompactString());
+        const auto input = scratch.Folder / "input";
+        const auto output = scratch.Folder / "output";
+        if (!std::filesystem::create_directories(input, error) || !std::filesystem::create_directory(output, error))
+            return {{}, "Could not create temporary frame storage."};
+        std::string fps;
+        CancellableShellProcess process;
+        const auto stopped = [&cancel] { return cancel.load(); };
+        if (task.Video)
+        {
+            ProcessLaunch probe;
+            probe.Executable = PathToUtf8(FindLocalProgram("ffprobe"));
+            probe.Arguments = {"-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate",
+                               "-of", "default=nw=1:nk=1", source};
+            if (probe.Executable.empty() || process.Run(probe, stopped, [&fps](const std::string& line) {
+                    fps = line;
+                }).exitCode != 0 || fps.empty() || fps == "0/0")
+                return {{}, "FFprobe could not read the source frame rate."};
+        }
+        auto decode = args;
+        decode.insert(decode.end(), {"-i", source, "-map", "0:v:0", "-fps_mode", "passthrough"});
+        if (!task.Video)
+            decode.insert(decode.end(), {"-frames:v", "1"});
+        decode.push_back(PathToUtf8(input / "%08d.png"));
+        if (!RunFilter(runtime, std::move(decode), cancel))
+            return {{}, stopped() ? "Stopped." : "FFmpeg could not extract frames."};
+        ProcessLaunch enhance;
+        enhance.Executable = PathToUtf8(executable);
+        enhance.Arguments = {"-i", PathToUtf8(input), "-o", PathToUtf8(output), "-m", PathToUtf8(weights),
+                             "-n", task.Upscaler.Model, "-s", std::to_string(task.Upscaler.Scale), "-f", "png"};
+        if (process.Run(enhance, stopped, {}).exitCode != 0 || stopped())
+            return {{}, stopped() ? "Stopped." : "Real-ESRGAN failed. Check the selected model and GPU."};
+        for (const auto& frame : std::filesystem::directory_iterator(input, error))
+        {
+            if (!std::filesystem::is_regular_file(output / frame.path().filename(), error))
+                return {{}, "Real-ESRGAN did not produce all frames."};
+        }
+        if (task.Video)
+            args.insert(args.end(), {"-framerate", fps});
+        args.insert(args.end(), {"-i", PathToUtf8(output / "%08d.png"), "-map", "0:v:0"});
+        if (task.Video)
+        {
+            args.resize(args.size() - 2);
+            args.insert(args.end(), {"-i", source, "-map", "0:v:0"});
+        }
+    }
+    else
+        args.insert(args.end(), {"-i", source, "-map", "0:v:0", "-vf", "scale=iw*2:ih*2:flags=lanczos"});
     if (task.Video)
-        args.insert(args.end(), {"-map", "0:a?", "-c:a", "copy", "-c:v", "libx264", "-crf", "16",
+        args.insert(args.end(), {"-map", anime ? "1:a?" : "0:a?", "-c:a", "copy", "-c:v", "libx264", "-crf", "16",
                                  "-pix_fmt", "yuv420p", "-movflags", "+faststart"});
     else
         args.insert(args.end(), {"-frames:v", "1"});

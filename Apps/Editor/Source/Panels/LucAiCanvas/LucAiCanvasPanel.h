@@ -117,7 +117,7 @@ private:
     std::filesystem::path TaskOutput(const Graph::Node& node) const;
     void SetStatus(const std::string& status);
 
-    void StartUpscale(const std::string& id);
+    void StartUpscale(const std::string& id, size_t preset);
     void QueueTasks(std::vector<GenerationTask> tasks, bool selectedOnly, bool compareTake);
     bool m_PauseQueue = false;
     void PlayPreview(bool fullscreen, bool restart);
