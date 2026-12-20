@@ -89,8 +89,25 @@ LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWi
         sourceHeight = preset->RatioHeight;
     }
     const bool low = task.Resolution == "480P";
-    const int width = low ? preset->Width480 : preset->Width768;
-    const int height = low ? preset->Height480 : preset->Height768;
+    int width = low ? preset->Width480 : preset->Width768;
+    int height = low ? preset->Height480 : preset->Height768;
+    // MLX Serve sends one RGB response, including all frames on the H3 temporal grid.
+    constexpr int pixelBudget = 768 * 1024 * 1024 / 3;
+    const int frames = 5 + ((std::clamp(task.Duration, 4, 48) * 24 - 5 + 16) / 17) * 17;
+    if (task.Resolution == "Max")
+    {
+        const double ratio = static_cast<double>(preset->RatioWidth) / preset->RatioHeight;
+        const int tiles = pixelBudget / frames / (32 * 32);
+        const int rows = std::max(1, static_cast<int>(std::round(std::sqrt(tiles / ratio))));
+        const int columns = std::max(1, static_cast<int>(std::round(std::sqrt(tiles * ratio))));
+        height = 32 * std::min(rows, tiles / columns);
+        width = 32 * std::min(columns, tiles / rows);
+        if (width * height < (columns * (tiles / columns)) * 1024)
+        {
+            width = columns * 32;
+            height = (tiles / columns) * 32;
+        }
+    }
     const int divisor = std::gcd(sourceWidth, sourceHeight);
     const int unitWidth = sourceWidth / divisor;
     const int unitHeight = sourceHeight / divisor;
@@ -104,12 +121,12 @@ LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWi
     const int fittedWidth = std::min(width, even(sourceWidth * fit));
     const int fittedHeight = std::min(height, even(sourceHeight * fit));
 
-    // Keep the model canvas if an exact ratio would discard more than a tenth of the fitted picture.
-    const bool keepBlackBars = exactWidth * exactHeight * 10 < fittedWidth * fittedHeight * 9;
-    const int contentWidth = keepBlackBars ? fittedWidth : exactWidth;
-    const int contentHeight = keepBlackBars ? fittedHeight : exactHeight;
+    // Round to the nearest even size when an exact ratio costs too much resolution.
+    const bool useFitted = exactWidth * exactHeight * 10 < fittedWidth * fittedHeight * 9;
+    const int contentWidth = useFitted ? fittedWidth : exactWidth;
+    const int contentHeight = useFitted ? fittedHeight : exactHeight;
     return {width, height, contentWidth, contentHeight,
-            ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, keepBlackBars};
+            ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, frames};
 }
 
 bool IsGenerator(const Graph::Node& node)
@@ -117,11 +134,29 @@ bool IsGenerator(const Graph::Node& node)
     return node.TypeId == kGenerate || node.TypeId == kGenerateVideo;
 }
 
+int LocalDurationLimit(const GenerationTask& task, int sourceWidth, int sourceHeight)
+{
+    auto probe = task;
+    if (probe.Resolution == "Max")
+        probe.Resolution = "480P";
+    const auto canvas = PlanLocalVideoFraming(probe, sourceWidth, sourceHeight);
+    const int capacity = (768 * 1024 * 1024 / 3) / (canvas.CanvasWidth * canvas.CanvasHeight);
+    const int frames = 5 + ((capacity - 5) / 17) * 17;
+    return frames / 24;
+}
+
+int VideoSteps(const Graph::Node& node)
+{
+    const auto steps = ParseInt(Parameter(node, kVideoSteps));
+    return steps && *steps >= 1 && *steps <= kMaxLocalSteps ? static_cast<int>(*steps) : 30;
+}
+
 int VideoDuration(const Graph::Node& node)
 {
     const auto value = Parameter(node, kVideoDuration);
     const auto duration = ParseInt(value);
-    if (!duration || *duration < kMinVideoDuration || *duration > kMaxVideoDuration)
+    const int maximum = Parameter(node, kVideoBackend) == kLocalVideoBackend ? 48 : kMaxVideoDuration;
+    if (!duration || *duration < kMinVideoDuration || *duration > maximum)
         return kDefaultVideoDuration;
     return static_cast<int>(*duration);
 }
@@ -187,6 +222,136 @@ void RecordOutputTake(Graph::Node& node, const std::string& file)
     node.Parameters.erase(kActiveTake);
 }
 
+void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure)
+{
+    auto& data = graph.Extensions;
+    const bool restoring = mode == "Custom";
+    struct Group
+    {
+        std::string Id;
+        std::array<std::vector<Graph::Node*>, 3> Rows;
+    };
+    std::vector<Group> groups;
+    for (auto& node : graph.Nodes)
+    {
+        const auto x = "customX:" + node.Id;
+        const auto y = "customY:" + node.Id;
+        if (restoring)
+        {
+            if (data.contains(x) && data.contains(y))
+            {
+                node.PositionX = static_cast<float>(data.GetFloat(x));
+                node.PositionY = static_cast<float>(data.GetFloat(y));
+            }
+            data.erase(x);
+            data.erase(y);
+            continue;
+        }
+        if (!data.contains(x))
+        {
+            data[x] = node.PositionX;
+            data[y] = node.PositionY;
+        }
+        const auto id = Parameter(node, kFrame);
+        auto group = std::ranges::find(groups, id, &Group::Id);
+        if (group == groups.end())
+        {
+            groups.push_back({id, {}});
+            group = groups.end() - 1;
+        }
+        const bool input = node.TypeId == kPrompt || node.TypeId == kNote;
+        group->Rows[input ? 0 : node.TypeId == kGenerateVideo ? 2 : 1].push_back(&node);
+    }
+    if (restoring)
+        data.erase(kBoardLayout);
+    else
+        data[kBoardLayout] = mode;
+
+    float top = 64.0f;
+    for (auto& group : groups)
+    {
+        float width = 0;
+        std::array<float, 3> heights{};
+        for (size_t row = 0; row < group.Rows.size(); ++row)
+        {
+            auto& nodes = group.Rows[row];
+            std::stable_sort(nodes.begin(), nodes.end(), [&data](const auto* a, const auto* b) {
+                return data.GetFloat("customX:" + a->Id) < data.GetFloat("customX:" + b->Id);
+            });
+            for (const auto* node : nodes)
+            {
+                const auto [w, h] = measure(*node);
+                width = std::max(width, w);
+                heights[row] = std::max(heights[row], h);
+            }
+        }
+        const float start = top;
+        const bool strip = mode == "Strip";
+        const float stack = heights[0] + heights[1] + 52.0f;
+        for (size_t row = 0; row < group.Rows.size(); ++row)
+        {
+            float left = 32.0f;
+            for (auto* node : group.Rows[row])
+            {
+                node->PositionX = left + (!strip && row == 2 ? width + 76.0f : 0.0f);
+                node->PositionY = strip ? top : start + (row == 1 ? heights[0] + 52.0f : 0.0f);
+                left += strip ? width + 24.0f : 2.0f * width + 152.0f;
+            }
+            if (strip && !group.Rows[row].empty())
+                top += heights[row] + 70.0f;
+        }
+        if (!strip)
+            top += std::max(stack, heights[2]);
+        top = std::max(top, start + static_cast<float>(data.GetFloat("frameHeight:" + group.Id))) + 144.0f;
+    }
+}
+
+bool TakeChecked(const Graph::Node& node, const std::string& file)
+{
+    return node.Parameters.GetBool("checked:" + file);
+}
+
+void ToggleTakeCheck(Graph::Node& node, const std::string& file)
+{
+    if (TakeChecked(node, file))
+        node.Parameters.erase("checked:" + file);
+    else
+        node.Parameters["checked:" + file] = true;
+}
+
+std::vector<std::string> CheckedGroupTakes(const Graph::Model& graph, const std::string& frame)
+{
+    std::vector<std::string> files;
+    for (const auto& node : graph.Nodes)
+    {
+        if (frame.empty() || !IsGenerator(node) || Parameter(node, kFrame) != frame)
+            continue;
+        for (const auto& file : OutputTakes(node))
+        {
+            if (TakeChecked(node, file) && std::ranges::find(files, file) == files.end())
+                files.push_back(file);
+        }
+    }
+    return files;
+}
+
+CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame)
+{
+    CanvasRun batch;
+    for (const auto& node : graph.Nodes)
+    {
+        if (frame.empty() || node.TypeId != kGenerateVideo || Parameter(node, kFrame) != frame)
+            continue;
+        auto run = PlanRun(graph, node.Id);
+        if (!run.Error.empty())
+            return run;
+        batch.Tasks.push_back(std::move(run.Tasks.front()));
+    }
+    if (batch.Tasks.empty())
+        batch.Error = "Add a video task to this group first.";
+    return batch;
+}
+
 CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
 {
     FlatMap<std::string, Inputs> inputs;
@@ -219,6 +384,12 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
             if (std::ranges::find(kVideoResolutions, task.Resolution) == kVideoResolutions.end() ||
                 (task.LocalVideo && task.Resolution == "2K"))
                 task.Resolution = kVideoResolutions.front();
+            if (task.LocalVideo)
+            {
+                if (Parameter(node, kVideoResolution) == "Max")
+                    task.Resolution = "Max";
+                task.Steps = VideoSteps(node);
+            }
             task.Duration = VideoDuration(node);
         }
         else if (task.AspectRatio.empty())
