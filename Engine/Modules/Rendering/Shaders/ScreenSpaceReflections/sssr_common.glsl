@@ -7,6 +7,14 @@
 
 layout(push_constant) uniform SssrParams
 {
+#ifdef GE_SSSR_RT
+    vec4 sunDirMaxDist;
+    vec4 sunColorRayBias;
+    float roughnessCutoff;
+    float sssrEdgeFade;
+    uint frameIndex;
+    uint polishedOnly;
+#else
     float sssrIntensity;
     float sssrMaxDistance;
     float sssrThickness;
@@ -19,6 +27,7 @@ layout(push_constant) uniform SssrParams
     int multiBounce;     // 1 = hits sample last frame's composited color
     uint hasPlanarMask;  // planar-owned pixels bypass SSR composition
     uint polishedOnly;   // use the forward environment for rough surfaces
+#endif
     // The camera's viewport inside the render target, in target UV: origin in
     // .xy, extent in .zw. A letterboxed view rasterizes the world into a
     // sub-rectangle of a full-size target, so a target UV is NOT an NDC of the
