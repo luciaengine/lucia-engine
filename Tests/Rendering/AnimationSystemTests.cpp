@@ -4289,3 +4289,63 @@ TEST_F(MotionMatchingTests, ReciprocalAvoidanceKeepsBothWalkersMovingOnSeparateS
     EXPECT_GT(a.Position.Z, 1.5);
     EXPECT_LT(b.Position.Z, -1.5);
 }
+
+TEST_F(MotionMatchingTests, KneeKeepsAuthoredBendWhenFootLockCrossesTheLegAxis)
+{
+    struct Curb final : Animation::MotionEnvironment
+    {
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            height = 0.09f;
+            normal = Mathematics::Vector3(0, 1, 0);
+            return true;
+        }
+    } curb;
+    Context.Environment = &curb;
+    Skeleton.BoneCount = 4;
+    Skeleton.Parent = {-1, 0, 1, 2};
+    Skeleton.BoneNames = {"root", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"};
+    Skeleton.RestTranslation = {0, 0, 0, 0, 1, 0, 0, -0.45f, 0.003f, 0, -0.45f, -0.003f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Tick(0, 1);
+    const auto first = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    curb.Position.Z -= 0.04;
+    Tick(0, 1);
+    const auto second = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_GT(second.Positions[2].z, 0.02f);
+    EXPECT_LT((second.Positions[2] - first.Positions[2]).Length(), 0.05f);
+    EXPECT_NEAR(second.Positions[3].z, 0.04f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, BothFeetRaiseThePelvisOnAPlatformWithoutChangingRootMotion)
+{
+    struct Platform final : Animation::MotionEnvironment
+    {
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            height = 0.15f;
+            normal = Mathematics::Vector3(0, 1, 0);
+            return true;
+        }
+    } platform;
+    Context.Environment = &platform;
+    Skeleton.BoneCount = 8;
+    Skeleton.Parent = {-1, 0, 1, 2, 3, 1, 5, 6};
+    Skeleton.BoneNames = {"root", "pelvis", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+                          "RightUpperLeg", "RightLowerLeg", "RightFoot"};
+    Skeleton.RestTranslation = {0,0,0, 0,1,0, -.1f,0,0, 0,-.45f,.04f, 0,-.45f,-.04f,
+                                .1f,0,0, 0,-.45f,.04f, 0,-.45f,-.04f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Tick(0, 10);
+    const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[1].y, 1.15f, 0.001f);
+    EXPECT_NEAR(world.Positions[3].z, 0.04f, 0.001f);
+    EXPECT_NEAR(world.Positions[4].y, 0.25f, 0.001f);
+    EXPECT_FLOAT_EQ(Pose.Positions[0].y, 0);
+}
