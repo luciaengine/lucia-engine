@@ -50201,7 +50201,18 @@ TEST(RenderPipelineDeclareTests, StationaryMatteWarmupEndsBeforeDeferredRefineme
     EXPECT_NE(rule.find("reuse = moments.z < 96.0 && moments.w == 0.0;"), std::string::npos);
     EXPECT_NE(rule.find("reuse && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u"), std::string::npos);
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    EXPECT_NE(core.find("min(d.z, s.z) >= 96.0"), std::string::npos);
+    const auto matte = core.find("bool PtReuseMatteHistory(");
+    ASSERT_NE(matte, std::string::npos);
+    const auto stationary = core.find("if (stationary)", matte);
+    const auto motion = core.find("bool mature =", stationary);
+    ASSERT_NE(stationary, std::string::npos);
+    ASSERT_NE(motion, std::string::npos);
+    const auto settled = core.substr(stationary, motion - stationary);
+    EXPECT_NE(settled.find("min(d.z, s.z) >= 96.0"), std::string::npos);
+    EXPECT_NE(settled.find("d.w == 0.0 && s.w == 0.0"), std::string::npos);
+    EXPECT_NE(settled.find("roughness >= 0.8 && alignment > 0.999 && change < 0.01"), std::string::npos);
+    EXPECT_NE(settled.find("vec2(d.y, s.y) - means * means"), std::string::npos);
+    EXPECT_NE(settled.find("all(lessThanEqual(variance, error * error * vec2(d.z, s.z)))"), std::string::npos);
 }
 
 // A newly revealed receiver has no screen history. The live cache contains
