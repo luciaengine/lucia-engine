@@ -46,12 +46,17 @@ uint WfCoverageMask(bool edge, float signedMid)
     }
     barrier();
 
+    // The barrier publishes one count for the whole tile. Empty tiles can
+    // skip the final barrier together. Only the last batch can have idle lanes.
+    uint count = s_EdgeCount;
+    if (count == 0u)
+        return 0u;
     const uint batch = 32u / kEdgeTaps;
     uint bits = 0u;
-    for (uint roundIndex = 0u; roundIndex < kEdgeTaps; ++roundIndex)
+    for (uint roundIndex = 0u; roundIndex * batch < count; ++roundIndex)
     {
         uint index = roundIndex * batch + lid / kEdgeTaps;
-        if (index >= s_EdgeCount)
+        if (index >= count)
             continue;
         uint owner = s_EdgePixel[index];
         uvec2 pixel = gl_WorkGroupID.xy * gl_WorkGroupSize.xy + uvec2(owner % 8u, owner / 8u);

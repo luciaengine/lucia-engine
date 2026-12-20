@@ -50086,26 +50086,42 @@ TEST(RenderPipelineDeclareTests, WavefrontCoverageKeepsEveryTapAndTheFirstCovere
     EXPECT_LT(mask, resolve.find("if (!inBounds)"));
     EXPECT_NE(resolve.find("min(3u, coverage)"), std::string::npos);
 
-    // Every packed edge, including the last in a full tile, must recover its
-    // own taps in order even when neighboring pixels have opposite coverage.
+    const auto coverage = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_coverage.glsl");
+    const auto published = coverage.find("uint count = s_EdgeCount;");
+    const auto empty = coverage.find("if (count == 0u)", published);
+    const auto rounds = coverage.find("roundIndex * batch < count", empty);
+    ASSERT_NE(rounds, std::string::npos);
+    EXPECT_LT(coverage.find("barrier();", coverage.find("atomicAdd(s_EdgeCount")), published);
+    EXPECT_LT(coverage.find("return 0u;", empty), rounds);
+    EXPECT_LT(coverage.find("if (index >= count)", rounds), coverage.find("s_EdgePixel[index]", rounds));
+
+    // Partial tiles must preserve every active tap without reading empty slots.
     for (unsigned taps : {4u, 8u})
     {
         const unsigned batch = 32u / taps;
-        for (unsigned pattern = 0; pattern < (1u << taps); ++pattern)
+        for (unsigned count = 0; count <= 32; ++count)
         {
-            unsigned bits[32]{};
-            for (unsigned lane = 0; lane < 32; ++lane)
-                for (unsigned round = 0; round < taps; ++round)
-                {
-                    const unsigned slot = round * batch + lane / taps;
-                    bits[lane] |= (((pattern ^ slot) >> (lane % taps)) & 1u) << round;
-                }
-            for (unsigned slot = 0; slot < 32; ++slot)
+            for (unsigned pattern = 0; pattern < (1u << taps); ++pattern)
             {
-                unsigned mask = 0;
-                for (unsigned tap = 0; tap < taps; ++tap)
-                    mask |= ((bits[(slot % batch) * taps + tap] >> (slot / batch)) & 1u) << tap;
-                EXPECT_EQ(mask, (pattern ^ slot) & ((1u << taps) - 1u));
+                unsigned bits[32]{};
+                unsigned visits = 0;
+                for (unsigned lane = 0; lane < 32; ++lane)
+                    for (unsigned round = 0; round * batch < count; ++round)
+                    {
+                        const unsigned slot = round * batch + lane / taps;
+                        if (slot >= count)
+                            continue;
+                        ++visits;
+                        bits[lane] |= (((pattern ^ slot) >> (lane % taps)) & 1u) << round;
+                    }
+                EXPECT_EQ(visits, count * taps);
+                for (unsigned slot = 0; slot < count; ++slot)
+                {
+                    unsigned mask = 0;
+                    for (unsigned tap = 0; tap < taps; ++tap)
+                        mask |= ((bits[(slot % batch) * taps + tap] >> (slot / batch)) & 1u) << tap;
+                    EXPECT_EQ(mask, (pattern ^ slot) & ((1u << taps) - 1u));
+                }
             }
         }
     }
