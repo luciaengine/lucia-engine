@@ -58,6 +58,11 @@ class ContactRelief
         for (int side = 0; side < 2; ++side)
         {
             const auto& leg = side ? pose.Right : pose.Left;
+            // The toe box can flatten against the shin while its lining
+            // still presses into the toes. Yield toward the ball joint
+            // without shrinking the support used to shape the shoe.
+            if (m_Channel[side].Weight > 0 && skin.Joint == leg.Toe.Index)
+                return glm::mix(p,Point(leg.Toe.Posed),.16f*m_Channel[side].Weight);
             if (m_Pants && skin.Joint == leg.Thigh.Index && leg.Knee.Valid())
             {
                 const Point hip(leg.Thigh.Posed), axis = Point(leg.Knee.Posed)-hip;
@@ -67,7 +72,7 @@ class ContactRelief
                 const float t = glm::dot(p-hip,axis)/length;
                 const float weight = glm::smoothstep(.02f,.08f,t)*(1-glm::smoothstep(.9f,.99f,t));
                 const auto inward = axis*t-(p-hip);
-                return p+inward*(.004f*weight/(glm::length(inward)+1.e-6f));
+                return p+inward*(.005f*weight/(glm::length(inward)+1.e-6f));
             }
             if (m_Pants && skin.Joint == leg.Knee.Index && leg.Foot.Valid())
             {
@@ -103,7 +108,7 @@ class ContactRelief
             // so the two sides of the fold stay joined as the arm swings.
             const float influence = !arm && torso(skin.RunnerUp) ? 1.f :
                 glm::smoothstep(.05f,.4f,skin.Weight-skin.Second);
-            const float pressure = lowered*glm::smoothstep(.065f,.12f,h)*
+            const float pressure = lowered*glm::smoothstep(.065f,.115f,h)*
                 (1-glm::smoothstep(.19f,.265f,h))*(1-glm::smoothstep(.07f,.105f,distance))*influence;
             const auto radial = inward/(distance+1.e-6f);
             // Retain a core around the bone even in a thin sleeve.
