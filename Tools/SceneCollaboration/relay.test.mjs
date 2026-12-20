@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createCollaborationRelay } from './relay.mjs';
@@ -154,4 +155,153 @@ test('an invite fills the room and preserves reserved characters in the token', 
   assert.equal(readRoomInvite('#room=studio&room=other&token=' + encodeURIComponent(key)), null);
   assert.equal(readRoomInvite('#room=../studio&token=' + encodeURIComponent(key)), null);
   assert.equal(readRoomInvite('#room=studio&token=short'), null);
+});
+
+test('two board editors receive the same revision and stale writers cannot overwrite it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucia-board-test-'));
+  const board = { kind: 'lucai_canvas', nodes: [{ id: 'prompt', typeId: 'Prompt' }], links: [] };
+  try {
+    await useRelay({ directory }, async send => {
+      const alice = (await send('scene/join', { name: 'Alice' })).body;
+      const bob = (await send('scene/join', { name: 'Bob' })).body;
+      const request = (session, revision, graph) => send('scene/board', { session, revision, graph });
+      assert.equal((await request(alice.session, 0, board)).body.revision, 1);
+      const next = { ...board, nodes: [{ id: 'prompt', parameters: { text: 'Orbit the drone' } }] };
+      assert.equal((await request(alice.session, 1, next)).body.revision, 2);
+      const conflict = await request(bob.session, 1, board);
+      assert.equal(conflict.code, 409);
+      assert.deepEqual(conflict.body.graph, next);
+      assert.deepEqual((await request(bob.session, 1)).body.graph, next);
+      assert.equal((await request(bob.session, 2)).body.graph, undefined);
+      assert.equal((await request('not-a-peer', 2)).code, 401);
+    });
+    await useRelay({ directory }, async send => {
+      const bob = (await send('scene/join', { name: 'Bob' })).body;
+      assert.equal((await send('scene/board', { session: bob.session, revision: 0 })).body.revision, 2);
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('generated media is visible to a second editor only when complete and cannot escape its room', async () => {
+  await useRelay({}, async send => {
+    const alice = (await send('scene/join', { name: 'Alice' })).body;
+    const bob = (await send('scene/join', { name: 'Bob' })).body;
+    const name = 'video-1234567890abcdef1234567890abcdef.mp4';
+    const media = Buffer.from('0000ftyp-test-media');
+    const write = (offset, end) => send('scene/boardAsset', { session: alice.session, name, offset,
+      size: media.length, bytes: media.subarray(offset, end).toString('base64') });
+    const read = (offset, file = name) => send('scene/boardAsset', { session: bob.session, name: file, offset });
+    assert.equal((await write(0, 12)).body.received, 12);
+    assert.equal((await read(0)).code, 404);
+    assert.equal((await write(0, 12)).body.received, 12);
+    assert.equal((await write(12, media.length)).body.received, media.length);
+    assert.deepEqual(Buffer.from((await read(0)).body.bytes, 'base64'), media);
+    assert.equal((await read(0, '../Example.project')).code, 400);
+    assert.equal((await send('scene/boardAsset', { session: 'not-a-peer', name, offset: 0 })).code, 401);
+  });
+});
+
+
+test('reference images use the chunked room transfer independently of video originals', async () => {
+  await useRelay({}, async send => {
+    const author = (await send('scene/join', { name: 'Author' })).body.session;
+    const peer = (await send('scene/join', { name: 'Peer' })).body.session;
+    const name = 'reference-' + 'a'.repeat(64) + '.webp';
+    const bytes = Buffer.from('RIFF\x04\0\0\0WEBP', 'ascii');
+    const version = createHash('sha256').update(bytes).digest('hex');
+    const asset = (session, attributes = {}) =>
+      send('scene/boardAsset', { session, name, offset: 0, version, ...attributes });
+
+    assert.equal((await asset(peer)).code, 404);
+    assert.equal((await asset(author, { expected: '', size: bytes.length, bytes: bytes.subarray(0, 6).toString('base64') })).code, 200);
+    assert.deepEqual((await asset(peer, { probe: true })).body, { version: '', versions: [], metadata: {} });
+    assert.equal((await asset(author, {
+      expected: '', offset: 6, size: bytes.length, bytes: bytes.subarray(6).toString('base64'),
+    })).code, 200);
+    assert.deepEqual((await asset(peer)).body, { size: bytes.length, bytes: bytes.toString('base64') });
+    assert.equal((await asset(peer, { original: true })).code, 400);
+    assert.equal((await asset(author, { name: 'reference-' + 'a'.repeat(64) + '.mp4' })).code, 400);
+    assert.deepEqual((await send('scene/board', { session: peer, revision: 0 })).body.originals, []);
+  });
+});
+
+test('reference history keeps completed and competing versions after a relay restart', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'lucia-ref-replace-'));
+  const name = 'reference-' + 'b'.repeat(64) + '.png';
+  const first = Buffer.from('initial file');
+  const second = Buffer.from('revised file');
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const previous = digest(first);
+  const updated = digest(second);
+  let now = Date.parse('2026-12-19T13:00:00Z');
+  const asset = (send, session, fields = {}) => send('scene/boardAsset', { session, name, offset: 0, ...fields });
+  try {
+    await useRelay({ directory, clock: () => now }, async send => {
+      const owner = (await send('scene/join', { name: 'Author' })).body.session;
+      const peer = (await send('scene/join', { name: 'Peer' })).body.session;
+      const write = (version, offset, part, expected) =>
+        asset(send, owner, { version, expected, offset, size: second.length, bytes: part.toString('base64') });
+      assert.deepEqual((await asset(send, peer, { probe: true })).body, { version: '', versions: [], metadata: {} });
+      assert.equal((await write(previous, 0, first, '')).body.received, first.length);
+      assert.equal((await write(updated, 0, second.subarray(0, 5), previous)).body.received, 5);
+      const initial = (await asset(send, peer, { probe: true })).body;
+      assert.deepEqual(initial, { version: previous, versions: [previous], metadata: {
+        [previous]: { author: 'Author', savedAt: '2026-12-19T13:00:00.000Z' },
+      } });
+      assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
+      assert.equal((await write(updated, 5, second.subarray(5), previous)).body.received, second.length);
+      assert.equal((await asset(send, peer, { version: previous })).body.bytes, first.toString('base64'));
+      assert.equal((await asset(send, peer, { version: updated })).body.bytes, second.toString('base64'));
+      const alternative = Buffer.from('offline edit');
+      const alternateVersion = digest(alternative);
+      now += 1000;
+      const rejoined = (await send('scene/join', { name: 'Peer' })).body.session;
+      const competing = await asset(send, rejoined, { version: alternateVersion, expected: previous,
+        size: alternative.length, bytes: alternative.toString('base64') });
+      assert.equal(competing.body.received, alternative.length);
+      assert.equal((await asset(send, owner, { version: alternateVersion })).body.bytes, alternative.toString('base64'));
+      const history = (await asset(send, rejoined, { probe: true })).body;
+      assert.equal(history.version, updated);
+      assert.deepEqual(history.versions, [previous, updated, alternateVersion]);
+      assert.deepEqual(history.metadata[alternateVersion], { author: 'Peer', savedAt: '2026-12-19T13:00:01.000Z' });
+    });
+    await useRelay({ directory }, async send => {
+      const peer = (await send('scene/join', { name: 'Peer' })).body.session;
+      const history = (await asset(send, peer, { probe: true })).body;
+      assert.equal(history.version, updated);
+      assert.deepEqual(history.metadata[digest(Buffer.from('offline edit'))], {
+        author: 'Peer', savedAt: '2026-12-19T13:00:01.000Z',
+      });
+      assert.deepEqual(new Set(history.versions), new Set([previous, updated, digest(Buffer.from('offline edit'))]));
+      assert.equal((await asset(send, peer, { version: digest(Buffer.from('offline edit')) })).body.bytes,
+        Buffer.from('offline edit').toString('base64'));
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('video previews have a small limit and full-resolution downloads require an explicit variant', async () => {
+  await useRelay({}, async send => {
+    const sender = (await send('scene/join', { name: 'Sender' })).body;
+    const receiver = (await send('scene/join', { name: 'Receiver' })).body;
+    const name = 'video-1234567890abcdef1234567890abcdef.mp4';
+    const proxy = Buffer.from('0000ftyp-proxy');
+    const original = Buffer.from('0000ftyp-full-resolution');
+    const upload = { session: sender.session, name, offset: 0 };
+    const download = { session: receiver.session, name, offset: 0 };
+    assert.equal((await send('scene/boardAsset', { ...upload, size: 9 * 1024 * 1024,
+      bytes: proxy.toString('base64') })).code, 413);
+    assert.equal((await send('scene/boardAsset', { ...upload, size: proxy.length,
+      bytes: proxy.toString('base64') })).code, 200);
+    assert.equal((await send('scene/boardAsset', { ...download, original: true })).code, 404);
+    assert.deepEqual((await send('scene/board', { session: receiver.session, revision: 0 })).body.originals, []);
+    assert.equal((await send('scene/boardAsset', { ...upload, size: original.length, original: true,
+      bytes: original.toString('base64') })).code, 200);
+    assert.deepEqual((await send('scene/board', { session: receiver.session, revision: 0 })).body.originals, [name]);
+    assert.deepEqual(Buffer.from((await send('scene/boardAsset', download)).body.bytes, 'base64'), proxy);
+    assert.deepEqual(Buffer.from((await send('scene/boardAsset', { ...download, original: true })).body.bytes, 'base64'), original);
+  });
 });

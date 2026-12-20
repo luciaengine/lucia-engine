@@ -48,6 +48,51 @@ script-text operations in its room journal. The Editor cursor client does not
 publish or apply these operations yet. The relay never executes script text.
 Scene cameras and selections are not shared by this preview.
 
+## AI Board
+
+Open the same project in each editor and connect both editors to its room.
+Open **AI Board** to join the shared board. The toolbar shows when the board is
+live. Use the same relay version as the editor.
+
+Changes to nodes, wires, frames, prompts, and takes propagate through the room.
+The editor shares completed images and compact H.264 video previews produced by
+AI Board. Video previews use FFmpeg on the generating editor and are capped at
+8 MiB. The generating editor keeps the original. Select **Share Original** to
+make the original available, then **Download Original** on a receiving editor
+to play its full-resolution copy. Receiving editors do not need the generator
+or its plugins.
+
+PNG, JPEG, and WebP files on **Reference Image** nodes sync automatically.
+The author can replace an image at the same project path during a session
+or while the editor is closed. Sync the source once with the current editor
+to record its version. The next time the author joins the same room, the
+editor publishes any replacement from that project. Local sync state lives
+under `.Editor/AIReferenceSync`.
+The room keeps the earlier versions. If two edits start from the same
+reference, the first complete edit becomes the shared version. The other
+edit is saved as an alternative. The Reference Image Inspector shows thumbnails
+with the contributor's room name and the time the relay saved each version.
+Open **Compare versions** to inspect two images side by side, then select
+**Use this version** to pin the chosen image on the board. Choose
+**Follow shared version** to use the room's current image again. Version
+selection supports undo and redo. Older versions without a recorded author
+show **Unknown author**.
+Editors cache the shared version under `Assets/LucAI/SharedReferences` and
+use it for previews and generation. This leaves their project originals intact.
+Each reference can be up to 32 MiB and 8192 pixels on either side.
+Other project assets are managed by the project checkout.
+Provider credentials and clip generation stay on the editor that runs a task.
+
+Independent edits merge, including takes generated on the same node. When
+two edits conflict on another field, the editor keeps the room revision and
+saves the previous local graph to a
+`.Editor/LucAiCanvas-conflict-*.graph` recovery file. Undo and redo replay the
+local edit against the current board. They leave unrelated peer edits intact.
+
+A hosted relay with `LUCIA_COLLAB_STATE` keeps the current board and generated
+media across restarts. An editor-managed local relay keeps its room until the
+session ends. The editors keep their saved project files.
+
 Run the two-client relay checks with:
 
 ```sh

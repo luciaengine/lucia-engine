@@ -1618,7 +1618,7 @@ TEST(GraphNodeLayoutTests, LongOutNameOnSharedRowShrinksValueHost)
         << "'Pressed' reserves more of the row than 'Out'";
 }
 
-TEST(GraphNodeLayoutTests, EveryNodeSharesTheUniformWidth)
+TEST(GraphNodeLayoutTests, NodesWithoutAnExplicitWidthShareTheUniformWidth)
 {
     Graph::Node follow;
     follow.Id = "n-follow";
@@ -1640,6 +1640,24 @@ TEST(GraphNodeLayoutTests, EveryNodeSharesTheUniformWidth)
     EXPECT_FLOAT_EQ(w, GraphNodeMetrics::SnapUpToGrid(GraphNodeMetrics::kNodeUniformWidthGraph));
     EXPECT_FLOAT_EQ(std::fmod(w, GraphNodeMetrics::kGridSizeGraph), 0.f) << "grid-snapped";
     EXPECT_FLOAT_EQ(GraphNodeMetrics::GetNodeWidth(plain), w);
+}
+
+TEST(GraphNodeLayoutTests, ExplicitEditorWidthSnapsAndSurvivesSaving)
+{
+    Graph::Model graph;
+    auto& node = graph.Nodes.emplace_back();
+    node.Id = "resized";
+    node.TypeId = "Prompt";
+    node.Extensions[GraphNodeMetrics::kNodeWidthExtension] = 411.0;
+    EXPECT_FLOAT_EQ(GraphNodeMetrics::GetNodeWidth(node), 420.0f);
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    ASSERT_NE(saved.FindNode("resized"), nullptr);
+    EXPECT_FLOAT_EQ(GraphNodeMetrics::GetNodeWidth(*saved.FindNode("resized")), 420.0f);
+
+    node.Extensions[GraphNodeMetrics::kNodeWidthExtension] = 0.0;
+    EXPECT_FLOAT_EQ(GraphNodeMetrics::GetNodeWidth(node), GraphNodeMetrics::kMinNodeWidthGraph);
 }
 
 TEST(GraphNodeLayoutTests, MaterialGraphNodesReserveNoSpaceForSuppressedEditors)

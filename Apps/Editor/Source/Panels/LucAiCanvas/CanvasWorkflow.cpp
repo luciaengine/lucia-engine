@@ -1,0 +1,268 @@
+#include "CanvasWorkflow.h"
+
+#include "CanvasImageGenerator.h"
+
+#include "Types/FlatMap.h"
+#include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <numeric>
+#include <utility>
+
+namespace GameEngine::Editor::LucAi
+{
+namespace
+{
+struct VideoPreset
+{
+    std::string_view Ratio;
+    int RatioWidth;
+    int RatioHeight;
+    int Width480;
+    int Height480;
+    int Width768;
+    int Height768;
+};
+
+constexpr std::array<VideoPreset, 6> kLocalVideoPresets{{
+    {"16:9", 16, 9, 832, 480, 1344, 768}, {"21:9", 21, 9, 1120, 480, 1344, 576},
+    {"4:3", 4, 3, 640, 480, 1024, 768}, {"1:1", 1, 1, 480, 480, 768, 768},
+    {"3:4", 3, 4, 480, 640, 768, 1024}, {"9:16", 9, 16, 480, 832, 768, 1344}}};
+
+struct Inputs
+{
+    const Graph::Node* Prompt = nullptr;
+    const Graph::Node* Image = nullptr;
+};
+
+bool CollectInputs(const Graph::Model& graph, const std::string& selectedOutput, FlatMap<std::string, Inputs>& inputs)
+{
+    for (const auto& link : graph.Links)
+    {
+        if (!selectedOutput.empty() && link.TargetNodeId != selectedOutput)
+            continue;
+        const auto* source = graph.FindNode(link.SourceNodeId);
+        const auto* target = graph.FindNode(link.TargetNodeId);
+        if (!source || !target || !IsGenerator(*target) || source == target)
+            return false;
+
+        auto& entry = inputs.GetOrInsert(target->Id);
+        if (link.TargetPortId == kPromptPort && link.SourcePortId == kPromptPort &&
+            source->TypeId == kPrompt && !entry.Prompt)
+            entry.Prompt = source;
+        else if (link.TargetPortId == kReferencePort && link.SourcePortId == kImagePort &&
+                 (source->TypeId == kReference || source->TypeId == kGenerate) && !entry.Image)
+            entry.Image = source;
+        else
+            return false;
+    }
+    return true;
+}
+} // namespace
+
+std::string Parameter(const Graph::Node& node, std::string_view key)
+{
+    const auto value = node.Parameters.find(key);
+    if (value != node.Parameters.end() && value->second.IsString())
+        return value->second.ToString();
+    return {};
+}
+
+LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth, int sourceHeight)
+{
+    auto preset = std::ranges::find(kLocalVideoPresets, task.AspectRatio, &VideoPreset::Ratio);
+    if (preset == kLocalVideoPresets.end())
+        preset = kLocalVideoPresets.begin();
+    if (sourceWidth > 0 && sourceHeight > 0)
+    {
+        const double ratio = static_cast<double>(sourceWidth) / sourceHeight;
+        preset = std::ranges::min_element(kLocalVideoPresets, {}, [ratio](const VideoPreset& candidate) {
+            return std::abs(std::log((static_cast<double>(candidate.RatioWidth) / candidate.RatioHeight) / ratio));
+        });
+    }
+    else
+    {
+        sourceWidth = preset->RatioWidth;
+        sourceHeight = preset->RatioHeight;
+    }
+    const bool low = task.Resolution == "480P";
+    const int width = low ? preset->Width480 : preset->Width768;
+    const int height = low ? preset->Height480 : preset->Height768;
+    const int divisor = std::gcd(sourceWidth, sourceHeight);
+    const int unitWidth = sourceWidth / divisor;
+    const int unitHeight = sourceHeight / divisor;
+
+    // H.264 4:2:0 needs even dimensions and chroma-aligned crop offsets.
+    const int multiple = std::min(width / unitWidth, height / unitHeight) & ~1;
+    const int exactWidth = unitWidth * multiple;
+    const int exactHeight = unitHeight * multiple;
+    const auto fit = std::min(static_cast<double>(width) / sourceWidth, static_cast<double>(height) / sourceHeight);
+    const auto even = [](double pixels) { return std::max(2, static_cast<int>(std::lround(pixels / 2.0)) * 2); };
+    const int fittedWidth = std::min(width, even(sourceWidth * fit));
+    const int fittedHeight = std::min(height, even(sourceHeight * fit));
+
+    // Keep the model canvas if an exact ratio would discard more than a tenth of the fitted picture.
+    const bool keepBlackBars = exactWidth * exactHeight * 10 < fittedWidth * fittedHeight * 9;
+    const int contentWidth = keepBlackBars ? fittedWidth : exactWidth;
+    const int contentHeight = keepBlackBars ? fittedHeight : exactHeight;
+    return {width, height, contentWidth, contentHeight,
+            ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, keepBlackBars};
+}
+
+bool IsGenerator(const Graph::Node& node)
+{
+    return node.TypeId == kGenerate || node.TypeId == kGenerateVideo;
+}
+
+int VideoDuration(const Graph::Node& node)
+{
+    const auto value = Parameter(node, kVideoDuration);
+    int duration = kDefaultVideoDuration;
+    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), duration);
+    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+        duration < kMinVideoDuration || duration > kMaxVideoDuration)
+        return kDefaultVideoDuration;
+    return duration;
+}
+
+float TextAreaHeight(const Graph::Node& node)
+{
+    const auto parameter = node.Parameters.find(kTextHeight);
+    constexpr double defaultHeight = kDefaultTextHeight;
+    const double height = parameter == node.Parameters.end() ? defaultHeight : parameter->second.AsFloat(defaultHeight);
+    if (!std::isfinite(height))
+        return kDefaultTextHeight;
+    return static_cast<float>(std::clamp(height, static_cast<double>(kMinTextHeight),
+                                        static_cast<double>(kMaxTextHeight)));
+}
+
+std::string OutputParameter(const Graph::Node& node)
+{
+    if (node.TypeId == kReference)
+    {
+        const auto file = Parameter(node, kFile);
+        const auto version = Parameter(node, kReferenceVersion);
+        return version.empty() ? file : PathToUtf8(SharedReferenceVersionPath(PathFromUtf8(file), version));
+    }
+    if (IsGenerator(node))
+    {
+        const auto active = Parameter(node, kActiveTake);
+        return active.empty() ? Parameter(node, kResult) : active;
+    }
+    return {};
+}
+
+std::vector<std::string> OutputTakes(const Graph::Node& node)
+{
+    std::vector<std::string> takes;
+    if (!IsGenerator(node))
+        return takes;
+
+    if (const auto it = node.Parameters.find(kTakes); it != node.Parameters.end())
+    {
+        if (const auto* history = it->second.TryList())
+        {
+            for (const auto& take : *history)
+            {
+                if (const auto* file = take.TryString(); file && !file->empty())
+                    takes.push_back(*file);
+            }
+        }
+    }
+    const auto current = Parameter(node, kResult);
+    if (!current.empty())
+        takes.push_back(current);
+    return takes;
+}
+
+void RecordOutputTake(Graph::Node& node, const std::string& file)
+{
+    const auto previous = Parameter(node, kResult);
+    if (file.empty() || file == previous)
+        return;
+    if (!previous.empty())
+        node.Parameters[kTakes].AsList().emplace_back(previous);
+    node.Parameters[kResult] = file;
+    node.Parameters.erase(kActiveTake);
+}
+
+CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
+{
+    FlatMap<std::string, Inputs> inputs;
+    if (graph.KindId != kGraphKind || !CollectInputs(graph, selectedOutput, inputs))
+        return {{}, "Check the prompt and reference connections. Each input accepts one wire."};
+
+    std::vector<GenerationTask> pending;
+    for (const auto& node : graph.Nodes)
+    {
+        if (!IsGenerator(node) || (!selectedOutput.empty() && node.Id != selectedOutput))
+            continue;
+
+        const auto& sources = inputs.GetOrInsert(node.Id);
+        GenerationTask task;
+        task.NodeId = node.Id;
+        task.Video = node.TypeId == kGenerateVideo;
+        if (sources.Prompt)
+            task.Prompt = Parameter(*sources.Prompt, kText);
+        if (TrimWhitespaceView(task.Prompt).empty())
+            return {{}, selectedOutput.empty() ? "Connect a prompt with text to every generation task." :
+                                                  "Connect a prompt with text to the selected generation task."};
+
+        task.AspectRatio = Parameter(node, kRatio);
+        if (task.Video)
+        {
+            task.LocalVideo = Parameter(node, kVideoBackend) == kLocalVideoBackend;
+            if (std::ranges::find(kVideoRatios, task.AspectRatio) == kVideoRatios.end())
+                task.AspectRatio = kDefaultVideoRatio;
+            task.Resolution = Parameter(node, kVideoResolution);
+            if (std::ranges::find(kVideoResolutions, task.Resolution) == kVideoResolutions.end() ||
+                (task.LocalVideo && task.Resolution == "2K"))
+                task.Resolution = kVideoResolutions.front();
+            task.Duration = VideoDuration(node);
+        }
+        else if (task.AspectRatio.empty())
+            task.AspectRatio = kDefaultRatio;
+        if (sources.Image && sources.Image->TypeId == kGenerate)
+        {
+            if (selectedOutput.empty())
+                task.UpstreamImageId = sources.Image->Id;
+            else
+            {
+                task.Reference = PathFromUtf8(OutputParameter(*sources.Image));
+                if (task.Reference.empty())
+                    return {{}, "Run the upstream image task first, then rerun the selected output."};
+            }
+        }
+        if (sources.Image && sources.Image->TypeId == kReference)
+        {
+            task.Reference = PathFromUtf8(OutputParameter(*sources.Image));
+            if (task.Reference.empty())
+                return {{}, "Choose a project image for each connected Reference Image task."};
+        }
+        pending.push_back(std::move(task));
+    }
+
+    CanvasRun run;
+    if (pending.empty())
+        return {{}, selectedOutput.empty() ? "Add a Generate Image or Generate Video task to run the workflow." :
+                                             "Select a generation task to rerun it."};
+
+    while (!pending.empty())
+    {
+        const auto ready = std::ranges::find_if(pending, [&run](const GenerationTask& task) {
+            return task.UpstreamImageId.empty() ||
+                std::ranges::any_of(run.Tasks, [&task](const GenerationTask& predecessor) {
+                    return task.UpstreamImageId == predecessor.NodeId;
+                });
+        });
+        if (ready == pending.end())
+            return {{}, "Break the loop between Generate Image tasks before running."};
+        run.Tasks.push_back(std::move(*ready));
+        pending.erase(ready);
+    }
+    return run;
+}
+} // namespace GameEngine::Editor::LucAi

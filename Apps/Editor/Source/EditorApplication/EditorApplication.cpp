@@ -200,6 +200,7 @@
 #include "Editor/PanelColorPicker.h"
 #include "Panels/Script/ScriptEditorPanel.h"
 #include "Panels/GraphPanel.h"
+#include "Panels/LucAiCanvas/LucAiCanvasPanel.h"
 #include "Graph/GraphKindChrome.h"
 #include "Graph/GraphPanelFactory.h"
 #include "ColorPicker/ColorPickerContext.h"
@@ -3946,6 +3947,13 @@ bool EditorApplication::Initialize()
                 m_PanelManager->RegisterUpdateCallback(visPanel, [visPanel](const EditorPanelManager::PanelUpdateContext& ctx) { visPanel->Update(ctx.rg2Frame); });
             else if (auto* vramPanel = dynamic_cast<VramPanel*>(p.get()))
                 m_PanelManager->RegisterUpdateCallback(vramPanel, [vramPanel](const EditorPanelManager::PanelUpdateContext& ctx) { vramPanel->Update(ctx.device, ctx.rg2Frame); });
+            else if (auto* board = dynamic_cast<Editor::LucAi::LucAiCanvasPanel*>(p.get()))
+            {
+                board->SetUndoRedoService(m_UndoRedo.get());
+                board->SetCollaborationSession(&m_SceneCollaboration);
+                m_PanelManager->RegisterUpdateCallback(board,
+                    [board](const EditorPanelManager::PanelUpdateContext&) { board->Update(); }, /*alwaysUpdate=*/true);
+            }
             else if (auto* nodeGraphPanel = dynamic_cast<GraphPanel*>(p.get()))
                 m_PanelManager->RegisterUpdateCallback(nodeGraphPanel, [nodeGraphPanel](const EditorPanelManager::PanelUpdateContext&) { nodeGraphPanel->Update(); });
             else if (auto* hierarchyPanelUpd = dynamic_cast<HierarchyPanel*>(p.get()))

@@ -235,3 +235,10 @@ The standalone Three.js navigation export can bundle [Recast Navigation JS](http
 
 The ACES 1 and ACES 2 shader transforms derive from [OpenColorIO 2.5.2](https://github.com/AcademySoftwareFoundation/OpenColorIO/tree/v2.5.2).
 The [BSD-3-Clause license](ThirdParty/OpenColorIO/LICENSE.txt) and [transform details](ThirdParty/OpenColorIO/UPSTREAM.md) are bundled with the source.
+
+## Humanoit
+
+Lucia Humanoid adapts animated garment binding, projection, underarm relief and cloth contact from
+[Humanoit](https://github.com/azakhary/humanoit/tree/29ef3b4d429ff6211194d36fe369158e784d0e1c/src/clothing).
+Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors.
+[MIT license and copyright notice](Packages/humanoid/Licenses/Humanoit.txt). No upstream character assets are included.
