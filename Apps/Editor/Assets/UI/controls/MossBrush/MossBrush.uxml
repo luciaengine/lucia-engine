@@ -1,6 +1,5 @@
 <UIElement id="MossBrushPalette" class="sceneview-toolbar-buttons">
-  <UIElement id="MossBrushPreview" class="moss-brush-preview" />
-  <Label text="Moss brush" class="moss-brush-title" />
+  <UIElement id="MossBrushSwatches" class="moss-brush-swatches" />
   <Dropdown id="MossBrushMode" class="moss-brush-mode" />
   <Label text="Radius" />
   <Slider id="MossBrushRadius" class="moss-brush-slider" />

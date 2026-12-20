@@ -21,11 +21,13 @@
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/PictureChoiceField.h"
 #include "UI/Controls/Slider.h"
 #include "UndoRedo/EntityComponentsEdit.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -46,12 +48,26 @@ enum class BrushMode
     Wear,
     Auto
 };
+struct MossPreset
+{
+    const char* Name;
+    const char* File;
+    const char* PictureClass;
+};
+constexpr std::array<MossPreset, 5> kPresets{{
+    {"Cushion", "Brush.png", "moss-cushion"},
+    {"Feather", "Feather.png", "moss-feather"},
+    {"Star", "Star.png", "moss-star"},
+    {"Gold", "Gold.png", "moss-gold"},
+    {"Silver", "Silver.png", "moss-silver"},
+}};
+
 struct BrushSettings
 {
     BrushMode Mode = BrushMode::Paint;
     float Radius = 0.25f;
     unsigned Seed = 1;
-    bool Lichen = false;
+    size_t Preset = 0;
 };
 
 class MossStampCommand final : public IEditorCommand
@@ -144,7 +160,8 @@ class MossBrush final : public ISceneTool, public IGizmo
             if (!undo || m_StrokeSurface.IsValid())
                 return;
             auto& engine = EngineCore::GetInstance();
-            const auto relative = std::filesystem::path("Textures/Moss/Brush.png");
+            const auto directory = std::filesystem::path("Textures/Moss");
+            const auto relative = directory / kPresets[m_Settings->Preset].File;
             const auto target = engine.GetResolvedAssetRoot() / relative;
             std::error_code error;
             std::filesystem::create_directories(target.parent_path(), error);
@@ -160,6 +177,9 @@ class MossBrush final : public ISceneTool, public IGizmo
             m_Texture = registered.Value();
             if (m_Texture.IsNull())
                 return;
+            const auto& registry = engine.GetAssetManager().GetRegistry();
+            for (size_t i = 0; i < kPresets.size(); ++i)
+                m_BrushTextures[i] = registry.GetAssetGUID(target.parent_path() / kPresets[i].File);
             m_StrokeSurface = m_Hover->Entity;
             undo->BeginCompound(m_Settings->Mode == BrushMode::Auto ? "Auto place moss and wear" : m_Settings->Mode == BrushMode::Wear ? "Wear moss"
                                                                                                                                        : "Paint moss");
@@ -182,6 +202,10 @@ class MossBrush final : public ISceneTool, public IGizmo
     }
 
   private:
+    bool IsBrushTexture(const GUID& texture) const
+    {
+        return !texture.IsNull() && std::find(m_BrushTextures.begin(), m_BrushTextures.end(), texture) != m_BrushTextures.end();
+    }
     void FinishStroke()
     {
         if (m_StrokeSurface.IsValid())
@@ -202,7 +226,7 @@ class MossBrush final : public ISceneTool, public IGizmo
                 .Each([&](ECS::EntityHandle, const DecalProjector& stamp, const Components::Parent& owner,
                           const Components::Transform& local)
                       {
-                    if (owner.Entity != hit.Entity || stamp.Texture.Guid != m_Texture || stamp.Opacity <= 0.0f) return;
+                    if (owner.Entity != hit.Entity || !IsBrushTexture(stamp.Texture.Guid) || stamp.Opacity <= 0.0f) return;
                     Components::WorldTransform pose;
                     Components::ComposeWorldPose(*parent, local, pose);
                     occupied |= (pose.Position - hit.Point).Length() < radius * 0.5f; });
@@ -220,7 +244,8 @@ class MossBrush final : public ISceneTool, public IGizmo
         DecalProjector decal;
         decal.Texture.Guid = m_Texture;
         decal.Opacity = opacity;
-        decal.Tint = m_Settings->Lichen ? ColorLinear{0.95f, 0.54f, 0.12f, 1} : ColorLinear{0.49f, 0.77f, 0.23f, 1};
+        if (m_Settings->Preset == 0)
+            decal.Tint = ColorLinear{0.49f, 0.77f, 0.23f, 1};
         decal.AngleFade = true;
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
                                                                                 hit.Entity, local, decal));
@@ -233,7 +258,7 @@ class MossBrush final : public ISceneTool, public IGizmo
             .Each([&](ECS::EntityHandle entity, const DecalProjector& decal, const Components::Parent& parent,
                       const Components::WorldTransform& pose)
                   {
-                if (parent.Entity == hit.Entity && decal.Texture.Guid == m_Texture && decal.Opacity > 0.0f &&
+                if (parent.Entity == hit.Entity && IsBrushTexture(decal.Texture.Guid) && decal.Opacity > 0.0f &&
                     (pose.Position - hit.Point).Length() <= radius) affected.push_back(entity); });
         const bool automatic = m_Settings->Mode == BrushMode::Auto;
         for (auto entity : affected)
@@ -285,6 +310,7 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::optional<WorldPosition> m_Last;
     ECS::EntityHandle m_StrokeSurface{};
     GUID m_Texture{};
+    std::array<GUID, kPresets.size()> m_BrushTextures{};
 };
 } // namespace
 
@@ -326,14 +352,22 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
     };
     if (firstMount)
     {
-        mode->SetOptionsFromLabels({"Paint moss", "Paint lichen", "Wear", "Auto moss and wear"});
+        auto* strip = palette->FindById("MossBrushSwatches"_sid);
+        if (!strip)
+            return;
+        std::vector<EditorUI::PictureChoiceField::Choice> choices;
+        for (const auto& preset : kPresets)
+            choices.push_back({preset.Name, {}, preset.PictureClass});
+        auto swatches = std::make_unique<EditorUI::PictureChoiceField>(std::move(choices), settings->Preset);
+        swatches->SetOnSelected([settings](size_t index) { settings->Preset = index; });
+        strip->AddChild(std::move(swatches));
+        mode->SetOptionsFromLabels({"Paint", "Wear", "Auto moss and wear"});
         seed->SetOptionsFromLabels({"1", "2", "3", "4"});
         mode->SetOnValueChanged([mode, settings, showSeed](const std::string&)
                                 {
             const int index = mode->GetSelectedIndex();
-            settings->Mode = index == 3 ? BrushMode::Auto : index == 2 ? BrushMode::Wear : BrushMode::Paint;
-            if (index < 2) settings->Lichen = index == 1;
-            showSeed(index == 3); });
+            settings->Mode = index == 2 ? BrushMode::Auto : index == 1 ? BrushMode::Wear : BrushMode::Paint;
+            showSeed(index == 2); });
         seed->SetOnValueChanged([seed, settings](const std::string&)
                                 { settings->Seed = seed->GetSelectedIndex() + 1; });
         radius->SetMin(0.05f);
@@ -346,14 +380,12 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
         radius->SetOnValueChanging(updateRadius);
         radius->SetOnValueChanged(updateRadius);
     }
-    const int index = settings->Mode == BrushMode::Auto ? 3 : settings->Mode == BrushMode::Wear ? 2
-                                                          : settings->Lichen                    ? 1
-                                                                                                : 0;
+    const int index = settings->Mode == BrushMode::Auto ? 2 : settings->Mode == BrushMode::Wear ? 1 : 0;
     mode->SetSelectedIndexWithoutNotify(index);
     seed->SetSelectedIndexWithoutNotify(static_cast<int>(settings->Seed - 1));
     radius->SetValueWithoutNotify(settings->Radius);
     size->SetText(std::to_string(static_cast<int>(std::lround(100 * settings->Radius))) + " cm");
-    showSeed(index == 3);
+    showSeed(index == 2);
 }
 
 void RegisterMossBrush()
