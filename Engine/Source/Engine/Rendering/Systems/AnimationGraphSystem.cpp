@@ -85,12 +85,12 @@ constexpr float32 kMinRootMotionDiscontinuityMeters = 2.0f;
 struct SceneMotionEnvironment final : Animation::MotionEnvironment
 {
     const Physics::PhysicsWorld* PhysicsWorld = PhysicsECS::PhysicsWorldService::TryGet();
-    ECS::EntityHandle Owner{};
+    mutable std::vector<Physics::RayCastResult> GroundHits;
     mutable std::vector<Physics::OverlapResult> Hits;
 
     void Place(ECS::World& world, ECS::EntityHandle entity, bool extract)
     {
-        Owner = entity;
+        Owner = entity.Bits();
         ExtractRoot = extract;
         const auto* local = world.GetComponent<Transform>(entity);
         const auto* global = world.GetComponent<Components::WorldTransform>(entity);
@@ -108,6 +108,31 @@ struct SceneMotionEnvironment final : Animation::MotionEnvironment
         }
     }
 
+    bool Ground(Mathematics::WorldPosition point, float& height, Mathematics::Vector3& normal) const override
+    {
+        if (!PhysicsWorld)
+            return false;
+        Physics::RayCastQuery ray;
+        ray.origin = point + Mathematics::Vector3(0, 0.26f, 0);
+        ray.direction = Mathematics::Vector3(0, -1, 0);
+        ray.maxDistance = 0.52f;
+        ray.filter.ignoreSensors = true;
+        if (!PhysicsWorld->RayCastAll(ray, GroundHits))
+            return false;
+        float nearest = ray.maxDistance;
+        bool found = false;
+        for (const auto& hit : GroundHits)
+        {
+            if (hit.userData == Owner || hit.hitNormal.y < 0.7f || hit.distance >= nearest)
+                continue;
+            nearest = hit.distance;
+            height = (hit.hitPoint - point).y;
+            normal = hit.hitNormal;
+            found = true;
+        }
+        return found;
+    }
+
     bool Blocked(Mathematics::WorldPosition from, Mathematics::WorldPosition to) const override
     {
         if (!PhysicsWorld)
@@ -122,7 +147,7 @@ struct SceneMotionEnvironment final : Animation::MotionEnvironment
         query.filter.ignoreSensors = true;
         if (!PhysicsWorld->BoxOverlap(query, Hits))
             return false;
-        return std::any_of(Hits.begin(), Hits.end(), [this](const auto& hit) { return hit.userData != Owner.Bits(); });
+        return std::any_of(Hits.begin(), Hits.end(), [this](const auto& hit) { return hit.userData != Owner; });
     }
 };
 
@@ -390,6 +415,23 @@ void AnimationGraphSystem::Update(ECS::World& world, float32 deltaTime)
         if (auto* runtime = skStore.GetRuntime(previous.RuntimeId))
             runtime->ExternalPoseActive = false;
     }
+
+    // Freeze positions before any graph extracts motion. Both actors must see the
+    // same starting separation regardless of archetype or evaluation order.
+    std::vector<Animation::MotionEnvironment::Agent> crowd;
+    world.Query<ECS::Read<Animator>>().Each([&](ECS::EntityHandle entity, const Animator& animator) {
+        if (!animator.active || animator.source != AnimatorPlaybackSource::Graph || !animator.graphRuntimeId)
+            return;
+        const auto* player = store.Get(animator.graphRuntimeId);
+        const auto* match = player ? dynamic_cast<const Animation::MotionMatchingNode*>(player->RootNode.get()) : nullptr;
+        if (!match)
+            return;
+        environment.Place(world, entity, animator.rootMotionLocal);
+        auto agent = match->DescribeAgent(environment);
+        agent.Velocity = agent.Velocity * (animator.graphPaused ? 0.0f : std::max(0.0f, animator.speedScale));
+        crowd.push_back(agent);
+    });
+    environment.Crowd = crowd;
 
     world.Query<ECS::Write<Animator>>().Each([&](ECS::EntityHandle rootEntity, Animator& animator) {
         if (!animator.active || animator.source != AnimatorPlaybackSource::Graph)
