@@ -50197,6 +50197,81 @@ TEST(RenderPipelineDeclareTests, PathTracingCombinesBilateralWeights)
     EXPECT_EQ(filter.find("exp("), filter.rfind("exp("));
 }
 
+namespace
+{
+struct PathTracingCacheFixture
+{
+    using uint = uint32_t;
+    static constexpr uint kRadCacheMask = 7u;
+    struct Entry
+    {
+        glm::uvec4 KeyAndFrameRgb{};
+    };
+    std::array<Entry, 16> ge_ptRadCache{};
+    uint competingTag = 0u;
+
+    static int findLSB(uint bits) { return std::countr_zero(bits); }
+    static uint atomicAdd(uint& key, uint value)
+    {
+        const uint old = key;
+        key += value;
+        return old;
+    }
+    uint atomicCompSwap(uint& key, uint expected, uint tag)
+    {
+        if (competingTag != 0u)
+        {
+            key = competingTag;
+            competingTag = 0u;
+        }
+        const uint old = key;
+        if (old == expected)
+            key = tag;
+        return old;
+    }
+
+#include "../Modules/Rendering/Shaders/Includes/path_trace_cache_slot.glsl"
+};
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingCacheKeepsLiveLightingAcrossEvictedSlots)
+{
+    // All three probe ranges wrap. The first entry expired while the last
+    // retained its history. Storing a fresh copy at the head would hide it.
+    for (unsigned probes : {2u, 4u, 6u})
+    {
+        PathTracingCacheFixture cache;
+        const unsigned base = probes == 6u ? 8u : 0u;
+        const unsigned tag = probes == 4u ? 42u : 43u;
+        const unsigned last = base + probes - 2u;
+        cache.ge_ptRadCache[last].KeyAndFrameRgb.x = tag;
+        EXPECT_EQ(cache.PtClaimCacheSlot(base, 7u, tag, probes), last);
+        EXPECT_EQ(cache.ge_ptRadCache[base + 7u].KeyAndFrameRgb.x, 0u);
+
+        // A competing receiver can claim the first hole between scan and insert.
+        cache.competingTag = 99u;
+        EXPECT_EQ(cache.PtClaimCacheSlot(base, 7u, 17u, probes), probes == 2u ? 0xffffffffu : base);
+        EXPECT_EQ(cache.ge_ptRadCache[base + 7u].KeyAndFrameRgb.x, 99u);
+        EXPECT_EQ(cache.ge_ptRadCache[last].KeyAndFrameRgb.x, tag);
+    }
+
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto flux = GE::Tests::ReadSssrShaderSource("Includes/path_trace_caustics.glsl");
+    EXPECT_NE(core.find("PtClaimCacheSlot(base, slot0, tag,"), std::string::npos);
+    EXPECT_NE(core.find("PtClaimCacheSlot(0u, slot0, tag, 2u)"), std::string::npos);
+    EXPECT_NE(flux.find("PtClaimCacheSlot(0u, start, tag, 4u)"), std::string::npos);
+    const auto checkReader = [](const std::string& shader, const char* reader, const char* stop) {
+        const auto start = shader.find(reader);
+        ASSERT_NE(start, std::string::npos);
+        const auto lookup = shader.substr(start, shader.find("\n}", start) - start);
+        EXPECT_EQ(lookup.find(stop), std::string::npos) << reader;
+    };
+    checkReader(core, "bool PtRadCacheQueryLevel(", "if (kr.x == 0u)");
+    checkReader(core, "bool PtFindRadCacheSlotForLevel(", "if (existing == 0u)");
+    checkReader(flux, "vec3 PtReceiveFlux(", "if (key == 0u)");
+}
+
+
 TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
 {
     const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");

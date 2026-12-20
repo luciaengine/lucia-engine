@@ -681,8 +681,6 @@ bool PtRadCacheQueryLevel(vec3 posWS, vec3 geomN, int level, out vec3 outRad, ou
             }
             return false;
         }
-        if (kr.x == 0u)
-            return false;
     }
     return false;
 }
@@ -733,27 +731,22 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
 // Surface snapshots live much longer than path guiding entries. Give
 // colliding receivers more slots without changing the guiding table.
 const uint kSurfaceProbes = 6u;
+#include "path_trace_cache_slot.glsl"
 
 void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
 {
-    for (uint probe = 0u; probe < (base == kRadCacheEntries ? kSurfaceProbes : 2u); ++probe)
+    uint slot = PtClaimCacheSlot(base, slot0, tag, base == kRadCacheEntries ? kSurfaceProbes : 2u);
+    if (slot == 0xffffffffu)
+        return;
+    if (ge_ptRadCache[slot].FrameCountMeta.x < 256u)
     {
-        uint slot = base + ((slot0 + probe) & kRadCacheMask);
-        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
-        if (existing == 0u || existing == tag)
-        {
-            if (ge_ptRadCache[slot].FrameCountMeta.x < 256u)
-            {
-                vec3 q = clampedRad * 1024.0;
-                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
-                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
-                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
-                atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
-            }
-            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
-            return;
-        }
+        vec3 q = clampedRad * 1024.0;
+        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
+        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
+        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
+        atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
     }
+    ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
 }
 
 void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
@@ -797,21 +790,15 @@ void PtRadCacheSplatGuideLevel(vec3 posWS, vec3 geomN, int level, vec3 dirWS, ve
     if (q == 0u)
         return;
 
-    for (uint probe = 0u; probe < 2u; ++probe)
+    uint slot = PtClaimCacheSlot(0u, slot0, tag, 2u);
+    if (slot == 0xffffffffu)
+        return;
+    if (ge_ptRadCache[slot].FrameCountMeta.w < 4096u)
     {
-        uint slot = (slot0 + probe) & kRadCacheMask;
-        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
-        if (existing == 0u || existing == tag)
-        {
-            if (ge_ptRadCache[slot].FrameCountMeta.w < 4096u)
-            {
-                atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
-                atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
-            }
-            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
-            return;
-        }
+        atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
+        atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
     }
+    ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
 }
 
 void PtRadCacheSplatGuide(vec3 posWS, vec3 geomN, vec3 dirWS, vec3 radLin, float samplePdf)
@@ -843,8 +830,6 @@ bool PtFindRadCacheSlotForLevel(vec3 posWS, vec3 geomN, int level, out uint outS
             outNFace = nFace;
             return true;
         }
-        if (existing == 0u)
-            return false;
     }
     return false;
 }
