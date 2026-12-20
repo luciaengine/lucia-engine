@@ -640,11 +640,19 @@ void main()
             uFlags.y != 0u && PtSurfaceReceiver(primaryHs))
         {
             vec3 indirect;
+            // Keep the motion cache available until a stationary receiver can
+            // defer shading. Mature pixels refine with independent paths.
+            bool reuse = uFlags.w == 1u || uFlags.x != 0u;
+            if (!reuse && uFlags.w == 0u && (uFlags.z & 17u) == 1u && all(equal(uPrevDims.xy, uDims.xy)))
+            {
+                vec4 moments = PtPreviousMoments(pxIdx, 0u);
+                reuse = moments.z < 96.0 && moments.w == 0.0;
+            }
             // A rejected bounce still has a valid primary receiver. Keep its
             // surface history without tracing or depositing a nonexistent ray.
             if (!needNextBounce || sampleTookPrimarySpec)
                 stateFlags |= kWfStateMatteReceiver;
-            else if ((uFlags.w == 1u || uFlags.x != 0u) && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
+            else if (reuse && ((PtRefreshPhase(pxIdx) + uTraceCfg.z) & 3u) != 0u &&
                 PtSampleSurfaceIndirect(primaryHs, pxIdx, indirect))
             {
                 sampleDiff += indirect * mix(1.0, primaryHs.AoFactor, 0.75);
