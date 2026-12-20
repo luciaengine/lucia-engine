@@ -1,6 +1,6 @@
 <UIElement class="pkg-toolbar">
   <TextField id="PackageAddField" class="pkg-field pkg-add-field" />
-  <Dropdown id="PackageImportMode" />
+  <Dropdown class="pkg-import-mode" id="PackageImportMode" />
   <Button id="PackageAddButton" text="Add" class="small secondary" />
   <Button id="PackageAddBrowseButton" text="Browse..." class="small secondary" />
   <UIElement class="pkg-toolbar-spacer" />
