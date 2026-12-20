@@ -2666,18 +2666,32 @@ TEST(Humanoid, FittedPanelFollowsSkinWhenItsOwnJointIsStationary)
             mesh->Weights0.insert(mesh->Weights0.end(),{1,0,0,0});
         }
     }
-    LiveCloth cloth;
-    for (float move : {0.f,.07f,-.04f})
+    for (bool playback : {false,true})
     {
-        glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
-        bones[0][3][0] = move;
-        const std::span<const float> palette(glm::value_ptr(bones[0]),32);
-        ClothContacts contacts;
-        contacts.Body.Add(body,palette);
-        Vector<Vertex> out;
-        cloth.Step(panel,palette,.016f,{},.95f,.4f,3,contacts,out);
-        for (size_t i = 0; i < out.size(); ++i)
-            EXPECT_NEAR(out[i].Position[0],panel.Vertices[i].Position[0]+move,.006f);
+        LiveCloth cloth;
+        for (float move : {0.f,.07f,-.04f})
+        {
+            glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
+            bones[0][3][0] = move;
+            const std::span<const float> palette(glm::value_ptr(bones[0]),32);
+            ClothContacts contacts;
+            contacts.FittedPlayback = playback;
+            if (playback && move != 0)
+            {
+                ASSERT_TRUE(cloth.Bound(panel.Vertices.size(),body.Vertices.size()));
+                EXPECT_FALSE(cloth.Bound(panel.Vertices.size(),body.Vertices.size()+1));
+                contacts.Body.AddSamples(body,palette);
+            }
+            else
+                contacts.Body.Add(body,palette);
+            Vector<Vertex> out;
+            cloth.Step(panel,palette,.016f,{},.95f,.4f,3,contacts,out);
+            for (size_t i = 0; i < out.size(); ++i)
+            {
+                EXPECT_NEAR(out[i].Position[0],panel.Vertices[i].Position[0]+move,.006f);
+                EXPECT_GT(out[i].Position[2],0.f);
+            }
+        }
     }
 }
 

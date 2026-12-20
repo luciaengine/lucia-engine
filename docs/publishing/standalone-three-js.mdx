@@ -52,7 +52,27 @@ Open `http://127.0.0.1:8000/`. To deploy, copy the output directory to a static 
 
 ## Supported content
 
-The exporter includes the entire selected flat scene and the JavaScript entry's statically resolvable module graph. Native scene support includes hierarchy, transforms, unit cube and sphere primitives, opaque scalar Standard PBR materials with explicit path references, and directional, point and ambient lights. The authored camera drives the browser view. Three.js handles lighting and shadows, so the appearance can vary from Lucia.
+The exporter includes the entire selected flat scene and the JavaScript entry's statically resolvable module graph. Native scene support includes hierarchy, transforms, unit cube and sphere primitives, opaque and masked Standard PBR materials with explicit path references, and directional, point and ambient lights. The authored camera drives the browser view. Three.js handles lighting and shadows, so the appearance can vary from Lucia.
+
+### Portable material textures
+
+Reference the material by path. For a base-color texture, give its PNG or JPEG path relative to the project’s `Assets` folder. Omit the GUID. The exporter embeds each image once and waits for it to load before calling `startGame`.
+
+```json
+{
+  "schemaVersion": 3,
+  "lightingModel": "StandardPBR",
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "alphaMode": "Mask",
+  "doubleSided": true,
+  "properties": { "baseColor": [1, 1, 1, 1], "alphaCutoff": 0.49 },
+  "textures": { "albedoMap": { "path": "Textures/Leaves.png" } }
+}
+```
+
+The browser samples the albedo in sRGB with repeat wrapping on UV channel 0. The optional six-number `uvMatrix` contains two affine rows. `tiling` and `offset` override the diagonal and translation. Masked materials use the image alpha and base-color alpha, with a default cutoff of 0.5. Other texture slots, GUID references, blended materials and custom surface shaders need a browser implementation or the Lucia WebPlayer.
+
+### Other assets and build targets
 
 Use module imports for assets referenced by JavaScript. PNG, JPEG, WebP and GLB imports can be embedded in the bundle. Assets fetched only at runtime, dynamic import paths that cannot be resolved during bundling, and other runtime URLs are the game's responsibility.
 

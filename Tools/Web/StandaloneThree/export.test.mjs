@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { access, cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { projectScene } from './project.mjs';
 
 const cli = fileURLToPath(new URL('./export.mjs', import.meta.url));
 const fixtures = fileURLToPath(new URL('../../../Tests/Assets/StandaloneThreeProject', import.meta.url));
@@ -166,4 +167,42 @@ test('server simulation still rejects an unsupported rendering component', async
         assert.throws(() => runExport('--server-simulation'), /Unsupported component TextRenderer/);
         await assert.rejects(access(output), { code: 'ENOENT' });
     }, { fixture: networkFixtures, sceneFile: networkScene });
+});
+
+test('bundles a source-relative albedo map with its UV transform and mask', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        const file = join(project, 'Assets', 'Materials', 'Floor.material');
+        const material = JSON.parse(await readFile(file, 'utf8'));
+        const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+        await writeFile(join(project, 'Assets', 'leaf.png'), Buffer.from(pixel, 'base64'));
+        material.textures.albedoMap = { path: 'leaf.png', tiling: [2, 3], offset: [0.2, 0.1] };
+        material.alphaMode = 'Mask';
+        material.properties.alphaCutoff = 0.43;
+        material.properties.opacity = 1;
+        await writeFile(file, JSON.stringify(material));
+        runExport();
+        const script = await readFile(join(output, 'game.js'), 'utf8');
+        assert.ok(script.includes('data:image/png;base64,' + pixel));
+
+        const root = await realpath(project);
+        const catalog = join(root, 'catalog');
+        execFileSync(tool, ['--scene', join(project, scene), '--output', catalog, '--properties']);
+        const rows = JSON.parse(await readFile(join(catalog, 'catalog.json'), 'utf8'));
+        const result = await projectScene(rows, root, join(root, 'Assets'), scene, false);
+        const floor = result.scene.entities.find(row => row.id === 'floor').mesh.material;
+        assert.equal(floor.alphaTest, 0.43);
+        assert.deepEqual(floor.albedo.uvMatrix, [2, 0, 0.2, 0, 3, 0.1]);
+    });
+});
+
+test('refuses albedo outside Assets before publishing', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        const file = join(project, 'Assets', 'Materials', 'Floor.material');
+        const material = JSON.parse(await readFile(file, 'utf8'));
+        material.textures.albedoMap = { path: '../outside.png' };
+        await writeFile(join(project, 'outside.png'), 'outside');
+        await writeFile(file, JSON.stringify(material));
+        assert.throws(runExport, /outside the project|project-relative file path/);
+        await assert.rejects(access(output), { code: 'ENOENT' });
+    });
 });
