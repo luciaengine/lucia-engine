@@ -302,8 +302,8 @@ public:
         const bool bound = conform && m_Lattice.Follow(contacts.Body,palette,m_Unsmoothed);
         if (bound)
         {
-            for (auto& vertex : m_Unsmoothed)
-                vertex = contacts.Folds.Lower(vertex);
+            for (size_t i = 0; i < n; ++i)
+                m_Unsmoothed[i] = contacts.Folds.Apply(mesh,i,id,m_Bind[i],m_Unsmoothed[i]);
             contacts.Body.FitPose(m_Unsmoothed);
         }
         if (!initial)
@@ -316,7 +316,7 @@ public:
             if (conform)
             {
                 const Point fittedTarget = bound ? m_Unsmoothed[i] :
-                    contacts.Folds.Lower(Point(skin*glm::vec4(m_FittedRest[i],1)));
+                    contacts.Folds.Apply(mesh,i,id,m_Bind[i],Point(skin*glm::vec4(m_FittedRest[i],1)));
                 target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],fittedTarget,.006f+.009f*contacts.Layer);
             }
             if (fitted && !initial)

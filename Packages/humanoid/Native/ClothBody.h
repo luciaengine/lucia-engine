@@ -11,6 +11,18 @@
 
 namespace GameEngine::Humanoid
 {
+// The reference frame stores rotations at float precision and applies
+// them at double precision, shared by the lattice and the garment poses.
+inline glm::dquat ClothRotation(const glm::dmat3& rotation)
+{
+    const auto trace = rotation[0][0]+rotation[1][1]+rotation[2][2];
+    if (trace <= 0)
+        return glm::quat(glm::quat_cast(rotation));
+    const double s = .5/std::sqrt(trace+1.);
+    return glm::quat(glm::dquat(.25/s,(rotation[1][2]-rotation[2][1])*s,
+                               (rotation[2][0]-rotation[0][2])*s,(rotation[0][1]-rotation[1][0])*s));
+}
+
 inline std::string SurfaceToken(std::string_view name)
 {
     while (!name.empty())
@@ -292,17 +304,7 @@ public:
                 const size_t at = 16*(w.x > w.y && w.x > w.z ? a : w.y > w.z ? b : c).Joint;
                 const auto rotation = at+16 <= palette.size() ?
                     glm::dmat3(glm::make_mat4(palette.data()+at)) : glm::dmat3(1);
-                const auto trace = rotation[0][0]+rotation[1][1]+rotation[2][2];
-                glm::dquat q;
-                if (trace > 0)
-                {
-                    const double s = .5/std::sqrt(trace+1.);
-                    q = glm::dquat(.25/s,(rotation[1][2]-rotation[2][1])*s,
-                                   (rotation[2][0]-rotation[0][2])*s,(rotation[0][1]-rotation[1][0])*s);
-                }
-                else
-                    q = glm::quat_cast(rotation);
-                const auto delta = Point(glm::dquat(glm::quat(q))*offset);
+                const auto delta = Point(ClothRotation(rotation)*offset);
                 corner.Position = Point(glm::dvec3(delta)+(w.x*glm::dvec3(a.Posed)+w.y*glm::dvec3(b.Posed)+w.z*glm::dvec3(c.Posed)));
             }
             for (size_t i = 0; i < points.size(); ++i)
