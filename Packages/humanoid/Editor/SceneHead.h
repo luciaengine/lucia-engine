@@ -38,6 +38,7 @@ class SceneHead : private GlbBuilder
     struct Geometry
     {
         std::vector<glm::vec3> Positions, Normals, Left, Right;
+        std::array<std::vector<glm::vec3>,4> ExtraMotion;
         std::vector<glm::vec2> UV;
         std::vector<uint32_t> Indices;
     };
@@ -119,7 +120,9 @@ class SceneHead : private GlbBuilder
             const int zero = Positions(std::vector<glm::vec3>(geometry.Positions.size(), glm::vec3(0)));
             for (int target : {zero, zero, zero, Positions(geometry.Left), Positions(geometry.Right)})
                 primitive["targets"].push_back({{"POSITION", target}});
-            mesh["weights"] = {motion->Wind, motion->Stiffness, motion->Damping, 0.f, 0.f};
+            for (const auto& points : geometry.ExtraMotion)
+                primitive["targets"].push_back({{"POSITION",Positions(points)}});
+            mesh["weights"] = {motion->Wind, motion->Stiffness, motion->Damping, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
             mesh["extras"]["targetNames"] = HairChannels::Names;
         }
         mesh["primitives"].push_back(std::move(primitive));
@@ -420,7 +423,8 @@ public:
             m_BrowMesh = m_Model["meshes"].size();
             m_BrowNode = m_Model["nodes"].size();
         }
-        groom.Ribbons([&](bool root, float width, glm::vec3 rest, glm::vec3 left, glm::vec3 right, uint32_t tint) {
+        groom.Ribbons([&](bool root, float width, glm::vec3 rest, glm::vec3 left, glm::vec3 right, uint32_t tint,
+                          const std::array<glm::vec3,4>& extra) {
             if (root)
             {
                 atlas.Valid |= tint != 0;
@@ -443,6 +447,8 @@ public:
                 if (!brows)
                 {
                     geometry.Left.push_back(.01f * (face.Apply(left + offset) - point));
+                    for (size_t i = 0; i < extra.size(); ++i)
+                        geometry.ExtraMotion[i].push_back(.01f * (face.Apply(extra[i] + offset) - point));
                     geometry.Right.push_back(.01f * (face.Apply(right + offset) - point));
                 }
             }

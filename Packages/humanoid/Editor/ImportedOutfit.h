@@ -159,6 +159,18 @@ inline std::string GarmentShell(const Mesh& mesh, const ClothBody& body, float l
     return bottom < low+.42f*height ? "14" : "11";
 }
 
+inline float MotionSetting(const CharacterDocument& doc, const char* property, float fallback)
+{
+    const auto& model = doc.Model;
+    if (model.contains("asset") && model["asset"].contains("extras"))
+    {
+        const auto& extras = model["asset"]["extras"];
+        if (extras.contains(property) && extras[property].is_number())
+            return std::clamp(extras[property].get<float>(),0.f,1.f);
+    }
+    return fallback;
+}
+
 inline void PrepareOutfit(CharacterDocument& doc)
 {
     auto& model = doc.Model;
@@ -282,12 +294,30 @@ inline void PrepareOutfit(CharacterDocument& doc)
         }
         // A nonzero channel with zero authored deltas gives the morph
     // uploader a private vertex buffer for each dressed instance.
-    if (clothed)
+    const float chest = MotionSetting(doc,"luciaChest",0);
+    const float glutes = MotionSetting(doc,"luciaGlutes",0);
+    const float damping = MotionSetting(doc,"luciaDamping",.5f);
+    const bool secondary = chest > 0 || glutes > 0;
+    if (clothed || secondary)
         for (size_t i = 0; i < meshes.size(); ++i)
         {
             auto& m = meshes[i];
             const auto& mesh = asset.GetMesh(i);
             auto& prim = m["primitives"][0];
+            if (IsBodySurface(mesh) && !mesh.MorphTargets.empty() &&
+                mesh.MorphTargets.front().Name == "Humanoid.Contact" && prim.contains("targets"))
+            {
+                if (mesh.MorphTargets.size() == 1 && secondary)
+                {
+                    const auto zero = prim["targets"][0];
+                    for (int j = 0; j < 3; ++j)
+                        prim["targets"].push_back(zero);
+                    m["extras"]["targetNames"] = {"Humanoid.Contact","Humanoid.Chest","Humanoid.Glutes","Humanoid.Damping"};
+                }
+                if (prim["targets"].size() == 4 && m["extras"]["targetNames"][1] == "Humanoid.Chest")
+                    m["weights"] = {1.f,chest,glutes,damping};
+                continue;
+            }
             if (!IsBodySurface(mesh) || SurfaceToken(mesh.Name).starts_with("face") ||
                 prim.contains("targets") || prim.contains("extensions") || m.contains("weights") ||
                 (m.contains("extras") && (!m["extras"].is_object() || m["extras"].contains("targetNames"))))
@@ -296,6 +326,13 @@ inline void PrepareOutfit(CharacterDocument& doc)
             const auto count = model["accessors"].at(position).at("count").get<size_t>();
             if (count != mesh.Vertices.size())
                 continue;
+            if (secondary)
+            {
+                addTargets(prim,count,4);
+                m["extras"]["targetNames"] = {"Humanoid.Contact","Humanoid.Chest","Humanoid.Glutes","Humanoid.Damping"};
+                m["weights"] = {1.f,chest,glutes,damping};
+                continue;
+            }
             addTargets(prim,count,1);
             m["extras"]["targetNames"] = {"Humanoid.Contact"};
             m["weights"] = {1.f};

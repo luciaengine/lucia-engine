@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string_view>
 #include <vector>
+#include <type_traits>
 
 namespace GameEngine::Humanoid
 {
@@ -332,13 +333,28 @@ public:
                 const auto p = Sample(strand, edit, t);
                 const float width = (m_Brows ? .018f : .092f) * (1.f - .92f * t * t * t);
                 const float freedom = m_Brows ? 0.f : t * t * strand.Flexibility * (1.f - p.Contact);
-                auto pose = [&](float side) {
-                    const auto shift = glm::vec3(side * 7.f, 1.1f * std::abs(side), side) * freedom;
+                auto pose = [&](glm::vec3 direction) {
+                    const auto shift = direction * freedom;
                     return j ? m_Contact.Resolve(p.Rest - edit.Comb * (t*t), p.Rest + shift, width + .08f) : p.Rest;
                 };
                 if (ribbonRoots)
                     ribbonRoots->insert(ribbonRoots->end(),2,m_Points[strand.Begin].Vertex);
-                emit(j == 0, width, pose(0), pose(-1), pose(1), edit.Tint);
+                const auto rest = pose(glm::vec3(0));
+                const auto left = pose({-7,1.1f,-1}), right = pose({7,1.1f,1});
+                if constexpr (std::is_invocable_v<Emit,bool,float,glm::vec3,glm::vec3,glm::vec3,uint32_t,
+                                                  std::array<glm::vec3,4>>)
+                {
+                    // Let loose tips settle toward the root axis. A vertical
+                    // lock already at full extension must not stretch.
+                    const auto towardRoot = Sample(strand,edit,0).Rest - rest;
+                    const float sag = std::min(5.f,glm::length(towardRoot)+towardRoot.y);
+                    const std::array<glm::vec3,4> extra{
+                        pose({towardRoot.x*.25f,-sag,towardRoot.z*.25f}),pose({0,5,0}),
+                        pose({0,1,-7}),pose({0,1,7})};
+                    emit(j == 0,width,rest,left,right,edit.Tint,extra);
+                }
+                else
+                    emit(j == 0,width,rest,left,right,edit.Tint);
             }
         }
     }

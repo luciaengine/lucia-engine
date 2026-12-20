@@ -3,7 +3,7 @@
 // Pose-space compression adapted from Humanoit src/posing/clearance.js (MIT).
 // (c) 2026 Avetis Zakharyan and Humanoit contributors. See ../Licenses/Humanoit.txt.
 // Imported meshes use skin influences instead of fixed DNA vertex landmarks.
-#include "ClothFolds.h"
+#include "BodyMotion.h"
 
 namespace GameEngine::Humanoid
 {
@@ -171,7 +171,7 @@ public:
     bool Loaded() const { return m_Channel[0].Weight > 0 || m_Channel[1].Weight > 0; }
 
     void Apply(const ClothFolds& pose, const Mesh& mesh, std::span<const float> palette,
-               Vector<Vertex>& out, std::vector<Point>& support) const
+               Vector<Vertex>& out, std::vector<Point>& support, const BodyMotion* motion = nullptr) const
     {
         out = mesh.Vertices;
         support.resize(out.size());
@@ -183,7 +183,7 @@ public:
             const Point p(skin*glm::vec4(rest,1));
             // Keep the draped silhouette over soft tissue. The shoe and
             // shin need their shared channel before the drape is computed.
-            support[i] = Separate(pose,influence.Joint,p,-1);
+            support[i] = Separate(pose,influence.Joint,motion ? p+motion->Offset(rest) : p,-1);
             auto delta = Compress(pose,influence,support[i])-p;
             float clearance = 0;
             // Where both panels share a seam, lifting either panel can

@@ -53,6 +53,9 @@ class HairSystem : public ECS::ISystem
         bool Warned = false, ActiveFace = false, ActiveCloth = false, ActiveContact = false;
         FlatMap<uint64,LiveCloth> Garments;
         ClothRig Rig;
+        BodyMotion Motion;
+        Mathematics::WorldPosition LastPosition{};
+        bool Tracking = false;
         ClothContacts Contacts;
         uint64 RigStamp = 0;
         uint64 Stamp = 0, Generation = 0;
@@ -106,7 +109,9 @@ class HairSystem : public ECS::ISystem
                     if (layer < 0 || layer > 4 || id < 0 || id > 4 || !(weights.weights[weights.weightCount-1] > 0))
                         return;
                 }
-                else if (targets.size() == 1 && name == "Humanoid.Contact" && IsBodySurface(mesh))
+                else if (IsBodySurface(mesh) && targets.front().Name == "Humanoid.Contact" &&
+                         (targets.size() == 1 || (targets.size() == 4 && targets[1].Name == "Humanoid.Chest" &&
+                          targets[2].Name == "Humanoid.Glutes" && name == "Humanoid.Damping")))
                     id = layer = skin;
                 else if (targets.size() < 2 || !targets.front().Name.starts_with("Humanoid.DNA."))
                     return;
@@ -180,6 +185,7 @@ class HairSystem : public ECS::ISystem
             auto& contacts = state.Contacts;
             contacts.BeginFrame(pool,outfit.Playback);
             std::vector<glm::vec3> support;
+            const BodyMotion* motion = nullptr;
             for (auto& surface : outfit.Parts)
             {
                 if (surface.Id == face)
@@ -192,6 +198,20 @@ class HairSystem : public ECS::ISystem
                 {
                     const auto& model = *static_cast<const ModelAsset*>(surface.Owner.get());
                     contacts.Folds = state.Rig.Pose(outfit.Palette);
+                    if (surface.Id == skin && surface.Weights->weightCount == 4)
+                    {
+                        const auto& transform = *surface.Pose;
+                        const float scale = glm::length(transform.Basis[0]);
+                        const auto d = transform.Position-state.LastPosition;
+                        glm::vec3 travel(0);
+                        if (state.Tracking && scale > .00001f)
+                            travel = glm::transpose(glm::mat3(transform.Basis))*glm::vec3(d.x,d.y,d.z)/(scale*scale);
+                        const auto* values = surface.Weights->weights;
+                        state.Motion.Step(contacts.Folds,travel,delta,values[1],values[2],values[3]);
+                        state.LastPosition = transform.Position;
+                        state.Tracking = true;
+                        motion = &state.Motion;
+                    }
                     bool attached = surface.Id == skin;
                     size_t bodyCount = 0;
                     for (const auto& part : model.GetMeshes())
@@ -220,7 +240,7 @@ class HairSystem : public ECS::ISystem
                         std::span<const glm::vec3> contact;
                         if (!part.MorphTargets.empty() && part.MorphTargets.front().Name == "Humanoid.Contact")
                         {
-                            contacts.Relief.Apply(contacts.Folds,part,outfit.Palette,vertices,support);
+                            contacts.Relief.Apply(contacts.Folds,part,outfit.Palette,vertices,support,motion);
                             contact = support;
                             compressed = &part;
                         }
@@ -233,7 +253,7 @@ class HairSystem : public ECS::ISystem
                 if (surface.Id == skin)
                 {
                     if (compressed != &mesh)
-                        contacts.Relief.Apply(contacts.Folds,mesh,outfit.Palette,vertices,support);
+                        contacts.Relief.Apply(contacts.Folds,mesh,outfit.Palette,vertices,support,motion);
                     SurfaceNormals(mesh,vertices);
                 }
                 else
@@ -347,12 +367,13 @@ public:
         world.Query<ECS::Read<MeshRenderer>, ECS::Read<MorphTargetWeights>, ECS::Read<WorldTransform>>()
             .Each([&](ECS::EntityHandle entity, const MeshRenderer& renderer, const MorphTargetWeights& weights,
                       const WorldTransform& pose) {
-                if (weights.weightCount != HairChannels::Count)
+                if (weights.weightCount != HairChannels::Count && weights.weightCount != HairChannels::LegacyCount)
                     return;
                 const auto guid = renderer.modelAssetGuid.ToGuid();
                 auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(guid);
                 auto* model = dynamic_cast<ModelAsset*>(asset.get());
                 if (!model || renderer.meshId >= model->GetMeshCount() ||
+                    model->GetMesh(renderer.meshId).MorphTargets.size() != weights.weightCount ||
                     !HairChannels::Matches(model->GetMesh(renderer.meshId).MorphTargets))
                     return;
                 FollowMaterial(weights);
@@ -360,32 +381,56 @@ public:
                 const auto scale = glm::length(pose.Basis[0]);
                 if (!(scale > .00001f))
                     return;
-                const auto right = pose.Basis[0] / scale;
+                // A skinned head can turn or bob while its entity stands still.
+                // Track a pinned root through the animated palette in that case.
+                auto basis = glm::mat3(pose.Basis) / scale;
+                auto position = pose.Position;
+                const auto& mesh = model->GetMesh(renderer.meshId);
+                const auto* skeleton = world.GetComponent<SkeletonRef>(entity);
+                if (skeleton && skeleton->runtimeId && mesh.IsSkinned() && !mesh.Vertices.empty())
+                {
+                    auto* runtime = Engine::Renderer::SkeletonStore::Instance().GetRuntime(skeleton->runtimeId);
+                    if (runtime)
+                    {
+                        runtime->CpuPoseRequested = true;
+                        const auto skin = ClothSkin(mesh,0,runtime->CompactSkinMatrices);
+                        const auto root = glm::make_vec3(mesh.Vertices[0].Position);
+                        const auto offset = glm::mat3(pose.Basis)*glm::vec3(skin*glm::vec4(root,1));
+                        position = position+Mathematics::Vector3(offset);
+                        basis *= glm::mat3(skin);
+                        for (int i = 0; i < 3; ++i)
+                            basis[i] = glm::normalize(basis[i]);
+                    }
+                }
+                const auto right = basis[0];
                 if (!state.Stamp || state.Model != guid)
                 {
                     state = {};
                     state.Model = guid;
-                    state.Position = pose.Position;
+                    state.Position = position;
                     state.Right = right;
                 }
-                const auto d = pose.Position - state.Position;
+                const auto d = position - state.Position;
                 const float lateral = (d.x * right.x + d.y * right.y + d.z * right.z) / scale;
                 const float turn = std::atan2(glm::cross(state.Right, right).y, glm::dot(state.Right, right));
                 state.Right = right;
-                state.Position = pose.Position;
+                state.Position = position;
                 state.Stamp = m_Frame;
                 float next[HairChannels::Count];
-                std::copy_n(weights.weights, HairChannels::Count, next);
+                std::copy_n(weights.weights, weights.weightCount, next);
                 // Default GLB import mirrors X. Project world movement and air
                 // velocity back into the authored lateral axis.
-                const auto air = wind.SampleNow(pose.Position);
+                const auto air = wind.SampleNow(position);
                 const float along = air.x * right.x + air.y * right.y + air.z * right.z;
                 next[HairChannels::Wind] -= along / 28.f;
-                if (state.Dynamics.Step(next, delta, -lateral, -turn))
+                const auto local = glm::transpose(basis);
+                const auto movement = local * glm::vec3(d.x,d.y,d.z) / scale;
+                const auto breeze = local * glm::vec3(air.x,air.y,air.z) / 28.f;
+                if (state.Dynamics.Step(next, delta, -lateral, -turn, movement.y, movement.z,
+                                        breeze.y, breeze.z, weights.weightCount))
                 {
                     auto* write = world.GetComponentForWrite<MorphTargetWeights>(entity);
-                    write->weights[HairChannels::Left] = next[HairChannels::Left];
-                    write->weights[HairChannels::Right] = next[HairChannels::Right];
+                    std::copy(next+HairChannels::Left,next+weights.weightCount,write->weights+HairChannels::Left);
                     ++write->version;
                 }
             });

@@ -2605,7 +2605,20 @@ void HumanoidPanel::AddDynamics(UIElement& fields)
 {
     auto& section = Section(fields, "Dynamics");
     if (!m_Starter)
-        return Caption(section, "Choose a starter preset to bake breathing and hair motion.");
+    {
+        if (m_View.Face || !m_Document.Model.contains("skins"))
+            return Caption(section, "Load a skinned body for body motion. Adjust hair physics under Hair.");
+        Caption(section, "Save to Assets to simulate in the scene and at runtime.");
+        auto setting = [&](const char* label, const char* key, float fallback) {
+            Control(section,label,MotionSetting(m_Document,key,fallback),[this,key](float value) {
+                m_Document.Model["asset"]["extras"][key] = value;
+            },0,1,"Dynamics");
+        };
+        setting("Breast motion","luciaChest",0);
+        setting("Glute motion","luciaGlutes",0);
+        setting("Damping","luciaDamping",.5f);
+        return;
+    }
     Caption(section, "Bake movement into the Idle clip when saving.");
     Control(section, "Breathing", m_Settings.Lift * 100.f, [this](float v) { m_Settings.Lift = v / 100.f; }, 0, 3);
     Control(section, "Hair sway", m_Settings.Sway, [this](float v) { m_Settings.Sway = v; }, 0, 25);

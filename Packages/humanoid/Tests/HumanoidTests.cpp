@@ -2917,6 +2917,78 @@ TEST(Humanoid, ReusedOutfitDropsOldLayersAndRechecksMovingFaceBounds)
     EXPECT_TRUE(crossed);
 }
 
+TEST(Humanoid, SecondaryMotionIsBoundedRegionSpecificAndResetsOnTeleport)
+{
+    BodyMotion motion;
+    ClothFolds pose;
+    pose.Scale = pose.HipScale = 1;
+    pose.Center = pose.Shoulders[0].Rest = pose.Shoulders[1].Rest = {0,1.5,0};
+    pose.Hip = pose.Left.Thigh.Posed = pose.Right.Thigh.Posed = {0,1,0};
+    const glm::vec3 chest(.085f,1.385f,.135f), hip(-.085f,.935f,-.105f);
+    motion.Step(pose,{},1.f/60,1,.5f,.5f);
+    EXPECT_EQ(motion.Offset(chest),glm::vec3(0));
+    pose.Center.y += .02;
+    motion.Step(pose,{},1.f/60,1,.5f,.5f);
+    EXPECT_LT(motion.Offset(chest).y,0.f);
+    EXPECT_EQ(motion.Offset(hip),glm::vec3(0));
+    motion.Step(pose,{0,.06f,0},1.f/60,1,.5f,.5f);
+    EXPECT_LT(motion.Offset(hip).y,0.f);
+    EXPECT_LE(glm::length(motion.Offset(hip)),.00901f);
+    EXPECT_EQ(motion.Offset({.25f,1,0}),glm::vec3(0));
+    for (int i = 0; i < 120; ++i)
+        motion.Step(pose,{},1.f/60,1,.5f,.5f);
+    EXPECT_LT(glm::length(motion.Offset(hip)),.00001f);
+    motion.Step(pose,{1,0,0},1.f/60,1,.5f,.5f);
+    EXPECT_EQ(motion.Offset(chest),glm::vec3(0));
+    EXPECT_EQ(motion.Offset(hip),glm::vec3(0));
+}
+
+TEST(Humanoid, HairSettlesAndReactsToLiftAndForwardTravel)
+{
+    HairDynamics hair;
+    float weights[HairChannels::Count]{0,.4f,.45f};
+    for (int i = 0; i < 120; ++i)
+        hair.Step(weights,1.f/60,0,0);
+    EXPECT_GT(weights[HairChannels::Down],.1f);
+    hair.Step(weights,1.f/60,0,0,0,.03f);
+    EXPECT_GT(weights[HairChannels::Back],0);
+    for (int i = 0; i < 120; ++i)
+        hair.Step(weights,1.f/60,0,0,0,0,1,1);
+    EXPECT_GT(weights[HairChannels::Up],0);
+    EXPECT_GT(weights[HairChannels::Forward],0);
+    float sum = 0;
+    for (size_t i = HairChannels::Left; i < HairChannels::Count; ++i)
+        sum += weights[i];
+    EXPECT_LE(sum,1.00001f);
+    float legacy[6]{1,.4f,.45f,0,0,77};
+    HairDynamics old;
+    old.Step(legacy,1.f/60,0,0,0,0,0,0,5);
+    EXPECT_GT(legacy[4],0);
+    EXPECT_EQ(legacy[5],77);
+}
+
+TEST(Humanoid, BodyMotionAddsPrivateControlsOnceAndPreservesAnimation)
+{
+    auto doc = MakeStarterRig();
+    auto& body = doc.Model["meshes"][0];
+    body["name"] = "Body";
+    body.erase("weights");
+    body.erase("extras");
+    body["primitives"][0].erase("targets");
+    const auto original = doc.Model["animations"];
+    doc.Model["asset"]["extras"]["luciaChest"] = .6f;
+    doc.Model["asset"]["extras"]["luciaGlutes"] = .3f;
+    PrepareOutfit(doc);
+    ASSERT_EQ(body["primitives"][0]["targets"].size(),4u);
+    EXPECT_EQ(body["extras"]["targetNames"][2],"Humanoid.Glutes");
+    EXPECT_FLOAT_EQ(body["weights"][1].get<float>(),.6f);
+    EXPECT_FLOAT_EQ(body["weights"][2].get<float>(),.3f);
+    const auto bytes = doc.Encode();
+    PrepareOutfit(doc);
+    EXPECT_EQ(bytes,doc.Encode());
+    EXPECT_EQ(doc.Model["animations"],original);
+}
+
 TEST(Humanoid, ParallelBodyProjectionRetainsSupportAndFaceOrderAcrossSpatialSplits)
 {
     JobSystem::WorkStealingThreadPool pool(3);
