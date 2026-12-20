@@ -34,6 +34,8 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <random>
+#include <set>
 #include <vector>
 
 namespace GameEngine::Editor
@@ -53,8 +55,13 @@ enum class BrushMode
     Paint,
     Wear,
     Erase,
-    Auto
+    Auto,
+    Resize,
+    Replace,
+    Randomize
 };
+constexpr std::array kActionNames{"Paint moss", "Wear moss", "Erase moss", "Auto place moss and wear",
+                                  "Resize moss", "Replace moss", "Randomize moss"};
 struct MossPreset
 {
     const char* Name;
@@ -154,6 +161,12 @@ class MossBrush final : public ISceneTool, public IGizmo
             return "Drag over existing moss to thin it.";
         case BrushMode::Erase:
             return "Drag over patches to erase them.";
+        case BrushMode::Resize:
+            return "Drag to set existing patch radii to the brush radius.";
+        case BrushMode::Replace:
+            return "Drag to replace existing patches with the selected species.";
+        case BrushMode::Randomize:
+            return "Drag to choose a different random species for each patch.";
         case BrushMode::Auto:
             return "Click a surface to grow patches and wear exposed areas.";
         }
@@ -170,6 +183,9 @@ class MossBrush final : public ISceneTool, public IGizmo
         case Input::kKeyCode_2: m_Settings->Mode = BrushMode::Wear; break;
         case Input::kKeyCode_3: m_Settings->Mode = BrushMode::Erase; break;
         case Input::kKeyCode_4: m_Settings->Mode = BrushMode::Auto; break;
+        case Input::kKeyCode_5: m_Settings->Mode = BrushMode::Resize; break;
+        case Input::kKeyCode_6: m_Settings->Mode = BrushMode::Replace; break;
+        case Input::kKeyCode_7: m_Settings->Mode = BrushMode::Randomize; break;
         case Input::kKeyCode_LeftBracket: m_Settings->Radius = std::max(kMinRadius, m_Settings->Radius / 1.25f); break;
         case Input::kKeyCode_RightBracket: m_Settings->Radius = std::min(kMaxRadius, m_Settings->Radius * 1.25f); break;
         default: return false;
@@ -230,18 +246,18 @@ class MossBrush final : public ISceneTool, public IGizmo
             auto* undo = m_View.GetUndoRedoService();
             if (!undo || m_StrokeSurface.IsValid())
                 return;
-            if (m_Settings->Mode == BrushMode::Paint || m_Settings->Mode == BrushMode::Auto)
+            const auto mode = m_Settings->Mode;
+            if (mode == BrushMode::Randomize)
             {
-                const auto& preset = kPresets[m_Settings->Preset];
-                m_Texture = InstallBrushAsset(std::filesystem::path("Textures/Moss") / preset.File);
-                m_Model = InstallBrushAsset(std::filesystem::path("Models/Moss") / (std::string(preset.Name) + ".glb"));
-                if (m_Texture.IsNull() || m_Model.IsNull())
-                    return;
-                m_BrushTextures[m_Settings->Preset] = m_Texture;
+                for (size_t i = 0; i < kPresets.size(); ++i)
+                    if (!PreparePreset(i))
+                        return;
             }
+            else if ((mode == BrushMode::Paint || mode == BrushMode::Auto || mode == BrushMode::Replace) &&
+                     !PreparePreset(m_Settings->Preset))
+                return;
             m_StrokeSurface = m_Hover->Entity;
-            undo->BeginCompound(m_Settings->Mode == BrushMode::Auto ? "Auto place moss and wear" : m_Settings->Mode == BrushMode::Erase ? "Erase moss" : m_Settings->Mode == BrushMode::Wear ? "Wear moss"
-                                                                                                                                       : "Paint moss");
+            undo->BeginCompound(kActionNames[static_cast<size_t>(mode)]);
             m_Last.reset();
         }
         if (!m_StrokeSurface.IsValid() || event.phase == PointerPhase::Up)
@@ -254,13 +270,20 @@ class MossBrush final : public ISceneTool, public IGizmo
         m_Last = hit.Point;
         if (m_Settings->Mode == BrushMode::Auto)
             AutoPlace(hit);
-        else if (m_Settings->Mode == BrushMode::Wear || m_Settings->Mode == BrushMode::Erase)
-            Wear(hit, m_Settings->Radius, 0.45f);
+        else if (m_Settings->Mode != BrushMode::Paint)
+            EditPatches(hit, m_Settings->Radius, 0.45f);
         else
             Paint(hit, m_Settings->Radius, 0.95f);
     }
 
   private:
+    bool PreparePreset(size_t index)
+    {
+        const auto& preset = kPresets[index];
+        m_BrushTextures[index] = InstallBrushAsset(std::filesystem::path("Textures/Moss") / preset.File);
+        m_Models[index] = InstallBrushAsset(std::filesystem::path("Models/Moss") / (std::string(preset.Name) + ".glb"));
+        return !m_BrushTextures[index].IsNull() && !m_Models[index].IsNull();
+    }
     bool IsBrushTexture(const GUID& texture) const
     {
         return !texture.IsNull() && std::find(m_BrushTextures.begin(), m_BrushTextures.end(), texture) != m_BrushTextures.end();
@@ -270,6 +293,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         if (m_StrokeSurface.IsValid())
             m_View.GetUndoRedoService()->EndCompound();
         m_StrokeSurface = {};
+        m_Edited.clear();
         m_Last.reset();
     }
     void Paint(const Scene::PickHit& hit, float radius, float opacity)
@@ -301,7 +325,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         local.Position = Components::LocalPositionUnder(*parent, hit.Point);
         local.Basis = Mathematics::Matrix3x3(glm::inverse(parent->Basis.GetGLM()) * basis);
         DecalProjector decal;
-        decal.Texture.Guid = m_Texture;
+        decal.Texture.Guid = m_BrushTextures[m_Settings->Preset];
         decal.Opacity = opacity;
         if (m_Settings->Preset == 0)
             decal.Tint = ColorLinear{0.49f, 0.77f, 0.23f, 1};
@@ -309,9 +333,46 @@ class MossBrush final : public ISceneTool, public IGizmo
         decal.Intensity = 3.0f;
         decal.AngleFade = true;
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
-                                                                                hit.Entity, local, decal, m_Model));
+                                                                                hit.Entity, local, decal, m_Models[m_Settings->Preset]));
     }
-    void Wear(const Scene::PickHit& hit, float radius, float factor)
+    bool ChangePatch(ECS::World& world, ECS::EntityHandle entity)
+    {
+        const auto mode = m_Settings->Mode;
+        if (mode == BrushMode::Resize)
+        {
+            auto local = *world.GetComponent<Components::Transform>(entity);
+            const auto& pose = *world.GetComponent<Components::WorldTransform>(entity);
+            const float diameter = glm::length(pose.Basis.GetGLM()[0]);
+            if (diameter <= 0.00001f || std::abs(diameter - 2 * m_Settings->Radius) < 0.00001f)
+                return false;
+            local.Basis.GetGLM() *= (2 * m_Settings->Radius / diameter);
+            world.AddComponentImmediate(entity, local);
+            return true;
+        }
+        auto decal = *world.GetComponent<DecalProjector>(entity);
+        size_t index = m_Settings->Preset;
+        if (mode == BrushMode::Randomize)
+        {
+            const size_t current = std::find(m_BrushTextures.begin(), m_BrushTextures.end(), decal.Texture.Guid) - m_BrushTextures.begin();
+            index = (current + std::uniform_int_distribution<size_t>(1, kPresets.size() - 1)(m_Random)) % kPresets.size();
+        }
+        const auto* existing = world.GetComponent<Components::MeshRenderer>(entity);
+        if (existing && existing->modelAssetGuid.Guid == m_Models[index] && decal.Texture.Guid == m_BrushTextures[index])
+            return false;
+        Components::MeshRenderer mesh = existing ? *existing : Components::MeshRenderer{};
+        if (!existing)
+            mesh.shadowCasting = Components::ShadowCasting::Off;
+        mesh.modelAssetGuid.Guid = m_Models[index];
+        mesh.meshGpuHandleId = 0;
+        decal.Texture.Guid = m_BrushTextures[index];
+        decal.Tint = index == 0 ? ColorLinear{0.49f, 0.77f, 0.23f, 1} : ColorLinear{1, 1, 1, 1};
+        decal.ModulateSurface = true;
+        decal.Intensity = 3.0f;
+        world.AddComponentImmediate(entity, decal);
+        world.AddComponentImmediate(entity, mesh);
+        return true;
+    }
+    void EditPatches(const Scene::PickHit& hit, float radius, float factor)
     {
         auto& world = m_View.GetWorld();
         std::vector<ECS::EntityHandle> affected;
@@ -320,13 +381,22 @@ class MossBrush final : public ISceneTool, public IGizmo
                       const Components::WorldTransform& pose)
                   {
                 if (parent.Entity == hit.Entity && IsBrushTexture(decal.Texture.Guid) &&
-                    (decal.Opacity > 0.0f || m_Settings->Mode == BrushMode::Erase) &&
+                    (decal.Opacity > 0.0f || (m_Settings->Mode != BrushMode::Wear && m_Settings->Mode != BrushMode::Auto)) &&
                     (pose.Position - hit.Point).Length() <= radius) affected.push_back(entity); });
         if (m_Settings->Mode == BrushMode::Erase)
         {
             if (!affected.empty())
                 m_View.GetUndoRedoService()->Execute(std::make_unique<DeleteEntitiesCommand>(
                     "Erase moss", &world, m_View.GetChangeNotifications(), std::move(affected)));
+            return;
+        }
+        const auto mode = m_Settings->Mode;
+        if (mode == BrushMode::Resize || mode == BrushMode::Replace || mode == BrushMode::Randomize)
+        {
+            for (auto entity : affected)
+                if (world.HasComponent<Components::Transform>(entity) && m_Edited.insert(entity).second)
+                    CommitEntityComponentsEdit(world, entity, m_View.GetUndoRedoService(), m_View.GetChangeNotifications(),
+                                               kActionNames[static_cast<size_t>(mode)], [&] { return ChangePatch(world, entity); });
             return;
         }
         const bool automatic = m_Settings->Mode == BrushMode::Auto;
@@ -347,9 +417,9 @@ class MossBrush final : public ISceneTool, public IGizmo
                     // Compress along the local growth axis and keep the footprint rooted. The small
                     // remaining thickness keeps a fully worn projector invertible for undo.
                     flattened.Basis.GetGLM()[1] *= std::max(0.01f, worn.Opacity) / std::max(0.01f, decal->Opacity);
-                    world.SetComponentDirect(entity, flattened);
+                    world.AddComponentImmediate(entity, flattened);
                 }
-                world.SetComponentDirect(entity, worn);
+                world.AddComponentImmediate(entity, worn);
                 return true; });
     }
     void AutoPlace(const Scene::PickHit& center)
@@ -378,7 +448,7 @@ class MossBrush final : public ISceneTool, public IGizmo
             if (coverage > 0.34f)
                 Paint(hit.Best, radius * 0.26f, coverage);
             else
-                Wear(hit.Best, radius * 0.28f, 0.34f - coverage);
+                EditPatches(hit.Best, radius * 0.28f, 0.34f - coverage);
         }
     }
 
@@ -388,8 +458,9 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::optional<Scene::PickHit> m_Hover;
     std::optional<WorldPosition> m_Last;
     ECS::EntityHandle m_StrokeSurface{};
-    GUID m_Texture{};
-    GUID m_Model{};
+    std::set<ECS::EntityHandle> m_Edited;
+    std::mt19937 m_Random{std::random_device{}()};
+    std::array<GUID, kPresets.size()> m_Models{};
     std::array<GUID, kPresets.size()> m_BrushTextures{};
 };
 } // namespace
@@ -453,7 +524,7 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
             }
             settings->Preset = index;
         });
-        mode->SetOptionsFromLabels({"Paint (1)", "Wear (2)", "Erase (3)", "Auto (4)"});
+        mode->SetOptionsFromLabels({"Paint (1)", "Wear (2)", "Erase (3)", "Auto (4)", "Resize (5)", "Replace (6)", "Randomize (7)"});
         seed->SetOptionsFromLabels({"1", "2", "3", "4"});
         mode->SetOnValueChanged([mode, settings, showSeed](const std::string&)
                                 {

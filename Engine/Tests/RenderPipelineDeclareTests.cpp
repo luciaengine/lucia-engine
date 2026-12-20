@@ -20051,11 +20051,11 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithDecalProjectorAsksForItsDrawPipeli
 
     decal.ModulateSurface = true;
     world.SetComponentDirect(decalEntity, decal);
+    world.ProcessCommands();
     const auto surface = RunPausedNodeView(setup);
     ASSERT_TRUE(surface);
     EXPECT_GT(surface->HeldAtDeclare, active->HeldAtDeclare);
     EXPECT_EQ(surface->Blocking, 0u);
-
 }
 
 // A live view with an active planar reflection plane asks for its composite, visibility, demand, and blur
