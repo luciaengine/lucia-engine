@@ -14,6 +14,7 @@
 #include "Types/FlatMap.h"
 #include "Types/ScopedSubscription.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -228,7 +229,8 @@ class SceneAccelerationStructureService
 
     struct RtInstanceMaterialGPU
     {
-        Mathematics::Vector4 AlbedoRoughness{0.65f, 0.65f, 0.65f, 0.5f};
+        Mathematics::Vector3 Albedo{0.65f, 0.65f, 0.65f};
+        uint32_t TransmissionArgb = 0u; // Linear tint and weight, zero for opaque surfaces.
         Mathematics::Vector4 EmissiveMetallic{0.0f, 0.0f, 0.0f, 0.0f};
     };
     static_assert(sizeof(RtInstanceMaterialGPU) == 32u,

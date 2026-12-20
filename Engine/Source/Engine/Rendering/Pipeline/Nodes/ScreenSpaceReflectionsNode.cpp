@@ -750,11 +750,12 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                     p.Read(tlasRG);
                 p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
                 p.Read(normalRoughness, RenderGraph::RGTextureRead::SampledCompute);
+                p.Read(specularRadiance, RenderGraph::RGTextureRead::SampledCompute);
                 p.Read(input, RenderGraph::RGTextureRead::SampledCompute);
                 p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
                 p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
             },
-            [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes,
+            [this, depth, normalRoughness, input, specularRadiance, radiance, hitData, tlasSlot, matBuf, matBytes,
              viewParams, exposure, rtPc, gx, gy](
                 RenderGraph::RGContext& ctx)
             {
@@ -797,6 +798,9 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                 device->UpdateStorageBufferBinding(set, 8u, exposure.Buffer, exposure.Offset, exposure.Size);
                 device->UpdateCombinedImageSamplers(set, 9u, std::vector<Rendering::TextureHandle>{m_BlueNoiseTexture},
                                                     std::vector<Rendering::SamplerHandle>{m_PointSampler});
+                device->UpdateCombinedImageSamplers(
+                    set, 10u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(specularRadiance)},
+                    std::vector<Rendering::SamplerHandle>{m_PointSampler});
 
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->SetPushConstants(rtPc);
@@ -1205,6 +1209,7 @@ void ScreenSpaceReflectionsNode::LoadShaders(IDevice* device)
                 mk(7u, DescriptorType::UniformBuffer, "ViewParams"),
                 mk(8u, DescriptorType::StorageBuffer, "uExposure"),
                 mk(9u, DescriptorType::CombinedImageSampler, "uBlueNoise"),
+                mk(10u, DescriptorType::CombinedImageSampler, "uSpecularRadiance"),
             };
             m_RtReflSet0.layout = set0;
             ComputePipelineDesc rtDesc{};
