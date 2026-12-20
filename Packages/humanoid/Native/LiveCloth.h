@@ -8,6 +8,7 @@
 #include "Assets/ModelAsset.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
+#include <bit>
 
 namespace GameEngine::Humanoid
 {
@@ -59,6 +60,19 @@ public:
     }
     ClothContacts() : LayerContact(.006f) {}
 
+    // Keep storage across frames, never the contacts or fitted pose.
+    void BeginFrame(JobSystem::WorkStealingThreadPool* pool, bool playback)
+    {
+        Clear();
+        m_Junctions.clear();
+        Body.Clear();
+        Body.Pool = pool;
+        Folds = {};
+        Relief = {};
+        Layer = 0;
+        FittedPlayback = playback;
+    }
+
     static uint64 SeamKey(glm::vec3 bind)
     {
         const auto key = glm::ivec3(glm::round(bind*100000.f))+1048576;
@@ -86,12 +100,65 @@ class LiveCloth
     std::vector<glm::mat3> m_Inverse;
     std::vector<float> m_Free, m_Count;
     std::vector<Point> m_Delta, m_FaceDelta;
-    std::vector<unsigned char> m_Moved;
+    // Sparse passes must still process triangles in index order: adjacent
+    // faces share corrections and the layer line search is sequential.
+    std::vector<std::vector<uint32>> m_Incident;
+    std::vector<uint64> m_FacesToCheck;
+    std::vector<unsigned char> m_Touched;
+    std::vector<uint32> m_Changed, m_ActiveFaces;
+    std::vector<LayerContact::Candidates> m_BodyFaces, m_LayerFaces;
+
+    void MarkFaces(uint32 vertex)
+    {
+        for (auto face : m_Incident[vertex])
+            m_FacesToCheck[face/64] |= uint64(1) << (face%64);
+    }
+
+    template<class Visitor>
+    void VisitMarked(Visitor visit)
+    {
+        for (size_t i = 0; i < m_FacesToCheck.size(); ++i)
+        {
+            auto bits = m_FacesToCheck[i];
+            m_FacesToCheck[i] = 0;
+            while (bits)
+            {
+                visit(64*i + std::countr_zero(bits));
+                bits &= bits-1;
+            }
+        }
+    }
     std::vector<ClothBody::Anchor> m_Anchors;
     bool m_Playback = false;
     size_t m_BodyVertices = 0;
     struct Edge { uint32 A, B; float Length; };
     std::vector<Edge> m_Edges, m_ContactEdges;
+    std::vector<uint32> m_ConstraintOrder;
+
+    // Preserve each vertex's original sequence of writes. Edges at the
+    // same depth are independent, breaking long chains of adjacent loads.
+    void OrderConstraints()
+    {
+        std::vector<size_t> depth(m_Free.size());
+        std::vector<size_t> offsets;
+        m_ConstraintOrder.resize(m_Edges.size());
+        for (size_t i = 0; i < m_Edges.size(); ++i)
+        {
+            const auto& edge = m_Edges[i];
+            const auto level = std::max(depth[edge.A],depth[edge.B]);
+            depth[edge.A] = depth[edge.B] = level+1;
+            if (level == offsets.size())
+                offsets.push_back(0);
+            ++offsets[level];
+            m_ConstraintOrder[i] = static_cast<uint32>(level);
+        }
+        for (size_t i = 1; i < offsets.size(); ++i)
+            offsets[i] += offsets[i-1];
+        std::vector<uint32> order(m_Edges.size());
+        for (size_t i = m_Edges.size(); i > 0; --i)
+            order[--offsets[m_ConstraintOrder[i-1]]] = static_cast<uint32>(i-1);
+        m_ConstraintOrder.swap(order);
+    }
 
     std::vector<std::pair<size_t,size_t>> m_Seams;
     ClothBody::Lattice m_Lattice;
@@ -168,24 +235,49 @@ class LiveCloth
     // pinch the fabric for one frame without imparting a kick on release.
     void ClearFaces(const Mesh& mesh, const ClothContacts& contacts)
     {
-        m_Moved.resize(m_Resolved.size());
+        if (m_Incident.empty())
+        {
+            m_Touched.resize(m_Resolved.size());
+            m_Incident.resize(m_Resolved.size());
+            m_FacesToCheck.resize((mesh.Indices.size()/3+63)/64);
+            for (size_t i = 0; i < mesh.Indices.size()/3*3; ++i)
+                m_Incident[mesh.Indices[i]].push_back(static_cast<uint32>(i/3));
+        }
+        std::fill(m_FacesToCheck.begin(),m_FacesToCheck.end(),0);
+        std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
         m_FaceDelta.resize(mesh.Indices.size()/3);
         for (auto [a,b] : m_Seams)
             m_Resolved[b] = m_Resolved[a];
         const bool slide = contacts.Layer > 0;
+        m_BodyFaces.resize(m_FaceDelta.size());
+        for (auto& entry : m_BodyFaces)
+            entry.Valid = false;
+        if (slide)
+        {
+            m_LayerFaces.resize(m_FaceDelta.size());
+            for (auto& entry : m_LayerFaces)
+                entry.Valid = false;
+        }
         for (int pass = 0; pass < (slide ? 64 : 20); ++pass)
         {
-            bool changed = false;
-            std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
+            m_Changed.clear();
+            const auto touch = [&](uint32 v) {
+                if (!m_Touched[v])
+                {
+                    m_Touched[v] = 1;
+                    m_Unsmoothed[v] = Point(0);
+                    m_Changed.push_back(v);
+                }
+            };
             const auto resolve = [&](size_t face) {
                 const size_t t = face*3+2;
                 const auto a = mesh.Indices[t-2], b = mesh.Indices[t-1], c = mesh.Indices[t];
-                if (pass && !m_Moved[a] && !m_Moved[b] && !m_Moved[c])
-                    return Point(0);
-                auto d = contacts.Body.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f);
+                auto d = contacts.Body.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f,
+                                                      pass ? &m_BodyFaces[face] : nullptr);
                 const bool onBody = d != Point(0);
                 if (!onBody && contacts.Layer > 0)
-                    d = contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f);
+                    d = contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f,
+                                                pass ? &m_LayerFaces[face] : nullptr);
                 if (d == Point(0))
                     return Point(0);
                 const auto normal = contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
@@ -212,66 +304,99 @@ class LiveCloth
                 }
                 return d;
             };
-            // Only the first pass visits every triangle. Later passes
-            // usually touch a few folds, so avoid a barrier on each pass.
-            if (!pass)
-                contacts.Body.QueryPoints(m_FaceDelta.size(),[&](size_t face) {
+            // Share only the independent contact tests. Collect in mesh
+            // order so tied corrections and the layer line search agree
+            // with a single-threaded solve.
+            m_ActiveFaces.clear();
+            if (pass)
+                VisitMarked([&](size_t face) { m_ActiveFaces.push_back(static_cast<uint32>(face)); });
+            const auto count = pass ? m_ActiveFaces.size() : m_FaceDelta.size();
+            const auto faceAt = [&](size_t i) { return pass ? size_t(m_ActiveFaces[i]) : i; };
+            JobSystem::ParallelFor(contacts.Body.Pool,count,[&](size_t begin, size_t end) {
+                for (size_t i = begin; i < end; ++i)
+                {
+                    const auto face = faceAt(i);
                     m_FaceDelta[face] = resolve(face);
-                });
-            for (size_t face = 0; face < m_FaceDelta.size(); ++face)
+                }
+            },64,{.Helpers = 5});
+            for (size_t i = 0; i < count; ++i)
             {
-                const auto d = pass ? resolve(face) : m_FaceDelta[face];
+                const auto face = faceAt(i);
+                const auto d = m_FaceDelta[face];
                 if (d == Point(0))
                     continue;
                 const size_t t = face*3;
                 const auto a = mesh.Indices[t], b = mesh.Indices[t+1], c = mesh.Indices[t+2];
-                changed = true;
                 for (auto v : {a,b,c})
+                {
+                    touch(v);
                     if (glm::dot(d,d) > glm::dot(m_Delta[v],m_Delta[v]))
                         m_Delta[v] = d;
+                }
             }
-            if (!changed)
+            if (m_Changed.empty())
                 return;
-            std::fill(m_Unsmoothed.begin(),m_Unsmoothed.end(),Point(0));
-            for (const auto& edge : m_Edges)
-            {
-                m_Unsmoothed[edge.A] += m_Delta[edge.B];
-                m_Unsmoothed[edge.B] += m_Delta[edge.A];
-            }
-            for (size_t i = 0; i < m_Resolved.size(); ++i)
-            {
-                const auto d = glm::mix(m_Delta[i],m_Unsmoothed[i]/std::max(1.f,m_Count[i]),.5f);
-                m_Delta[i] = d;
-            }
-            if (contacts.Layer > 0)
-                for (size_t t = 2; t < mesh.Indices.size(); t+=3)
+
+            // Diffusion reaches one edge beyond each corrected vertex.
+            // Every omitted edge would add zero to both endpoints.
+            for (auto v : m_Changed)
+                MarkFaces(v);
+            VisitMarked([&](size_t face) {
+                for (size_t i = 3*face; i < 3*face+3; ++i)
                 {
-                    const auto a = mesh.Indices[t-2], b = mesh.Indices[t-1], c = mesh.Indices[t];
+                    const auto& edge = m_Edges[i];
+                    touch(edge.A);
+                    touch(edge.B);
+                    m_Unsmoothed[edge.A] += m_Delta[edge.B];
+                    m_Unsmoothed[edge.B] += m_Delta[edge.A];
+                }
+            });
+            for (auto i : m_Changed)
+            {
+                m_Delta[i] = glm::mix(m_Delta[i],m_Unsmoothed[i]/std::max(1.f,m_Count[i]),.5f);
+                if (slide && m_Delta[i] != Point(0))
+                    MarkFaces(i);
+            }
+            if (slide)
+                VisitMarked([&](size_t face) {
+                    const size_t t = face*3;
+                    const auto a = mesh.Indices[t], b = mesh.Indices[t+1], c = mesh.Indices[t+2];
                     if (m_Delta[a] == Point(0) && m_Delta[b] == Point(0) && m_Delta[c] == Point(0))
-                        continue;
+                        return;
                     // Take the largest safe fraction of the correction so a
                     // tight outer layer can still move away from the skin.
                     for (int step = 0; step < 5; ++step)
                     {
                         if (contacts.FaceCorrection(m_Resolved[a]+m_Delta[a],m_Resolved[b]+m_Delta[b],
-                                                    m_Resolved[c]+m_Delta[c],.001f) == Point(0))
+                                                    m_Resolved[c]+m_Delta[c],.001f,&m_LayerFaces[face]) == Point(0))
                             break;
-                        if (!step && contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f) != Point(0))
+                        if (!step && contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f,&m_LayerFaces[face]) != Point(0))
                             break;
                         for (auto v : {a,b,c})
                             m_Delta[v] *= step == 4 ? 0.f : .5f;
                     }
-                }
-            // Resolve duplicate UV vertices together before the final weld.
+                });
             for (auto [a,b] : m_Seams)
                 if (glm::dot(m_Delta[b],m_Delta[b]) > glm::dot(m_Delta[a],m_Delta[a]))
+                {
+                    touch(static_cast<uint32>(a));
                     m_Delta[a] = m_Delta[b];
+                }
             for (auto [a,b] : m_Seams)
-                m_Delta[b] = m_Delta[a];
-            for (size_t i = 0; i < m_Resolved.size(); ++i)
+                if (m_Touched[a])
+                {
+                    touch(static_cast<uint32>(b));
+                    m_Delta[b] = m_Delta[a];
+                }
+            for (auto i : m_Changed)
             {
-                m_Moved[i] = m_Delta[i] != Point(0);
-                m_Resolved[i] += m_Delta[i];
+                if (m_Delta[i] != Point(0))
+                {
+                    m_Resolved[i] += m_Delta[i];
+                    MarkFaces(i);
+                }
+                m_Delta[i] = Point(0);
+                m_Touched[i] = 0;
             }
         }
     }
@@ -308,11 +433,25 @@ class LiveCloth
 public:
     bool Bound(size_t vertices, size_t bodyVertices) const
     {
-        return m_Playback && !m_Anchors.empty() && m_Anchors.size() == vertices && m_BodyVertices == bodyVertices;
+        return Attached(vertices,bodyVertices,true);
+    }
+
+    bool Attached(size_t vertices, size_t bodyVertices, bool playback) const
+    {
+        return m_Playback == playback && !m_Anchors.empty() && m_Anchors.size() == vertices && m_BodyVertices == bodyVertices;
     }
 
     void Step(const Mesh& mesh,std::span<const float> palette,float dt,Point wind,float stiffness,
               float damping,int id,ClothContacts& contacts,Vector<Vertex>& out)
+    {
+        const bool initial = Prepare(mesh,palette,dt,wind,stiffness,damping,id,contacts.Layer,contacts,out);
+        Finish(mesh,stiffness,id,initial,contacts,out);
+    }
+
+    // Attachment and integration read the body but no other garment.
+    bool Prepare(const Mesh& mesh, std::span<const float> palette, float dt, Point wind,
+                 float stiffness, float damping, int id, int layer,
+                 const ClothContacts& contacts, Vector<Vertex>& out)
     {
         if (m_Playback != contacts.FittedPlayback || m_Bind.size() != mesh.Vertices.size() ||
             m_BodyVertices != contacts.Body.VertexCount())
@@ -321,6 +460,7 @@ public:
             m_BodyVertices = contacts.Body.VertexCount();
             m_Playback = contacts.FittedPlayback;
             Init(mesh);
+            OrderConstraints();
         }
         const auto n = m_Bind.size();
         out = mesh.Vertices;
@@ -361,7 +501,7 @@ public:
             {
                 const Point fittedTarget = bound ? m_Unsmoothed[i] :
                     contacts.Folds.Apply(mesh,i,id,m_Bind[i],Point(skin*glm::vec4(m_FittedRest[i],1)));
-                target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],fittedTarget,.006f+.009f*contacts.Layer);
+                target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],fittedTarget,.006f+.009f*layer);
             }
             if (fitted && !initial)
             {
@@ -391,7 +531,6 @@ public:
         const int steps = std::clamp(int(std::ceil(dt*90)),1,3);
         const float h = dt/steps;
         const auto load = glm::clamp(wind,Point(-24),Point(24))*1.6f+Point(0,-9.81f,0);
-        constexpr float gap = .0035f;
         // The fitted target is fixed across all constraint iterations.
         // Keep the original edge lengths for unbound simulation.
         if (fitted && !m_Playback)
@@ -407,8 +546,9 @@ public:
                 m_Current[i] = glm::mix(m_Target[i],q,m_Free[i]*(1.f-.12f*stiffness));
             }
             for (int iteration = 0; iteration < (m_Playback ? 1 : 4); ++iteration)
-                for (auto [a,b,length] : m_Edges)
+                for (auto index : m_ConstraintOrder)
                 {
+                    const auto [a,b,length] = m_Edges[index];
                     auto d = m_Current[b]-m_Current[a];
                     float l = glm::length(d), w = m_Free[a]+m_Free[b];
                     if (l < .000001f || w < .00001f)
@@ -421,6 +561,31 @@ public:
                     m_Current[b] -= d*m_Free[b];
                 }
         }
+        if (conform && m_Playback)
+            return initial;
+        constexpr float gap = .0035f;
+        ClothFoldContact folds;
+        for (size_t i = 0; i < n; ++i)
+        {
+            auto& p = m_Current[i];
+            auto offset = p-m_Target[i];
+            const float limit = (fitted ? gap*(1.f+3.f*(1.f-stiffness)) : .09f)*m_Free[i];
+            if (glm::length(offset) > limit)
+                p = m_Target[i]+glm::normalize(offset)*limit;
+            p = folds.Resolve(m_Bind[i],p,gap);
+        }
+        return initial;
+    }
+
+    // Resolve against inner garments in layer order, then publish the
+    // welded surface for the next garment.
+    void Finish(const Mesh& mesh, float stiffness, int id, bool initial,
+                ClothContacts& contacts, Vector<Vertex>& out, bool publish = true)
+    {
+        constexpr float gap = .0035f;
+        const auto n = m_Bind.size();
+        const bool conform = mesh.IsSkinned() && !contacts.Body.Empty();
+        const bool fitted = conform || (mesh.IsSkinned() && (id == 1 || id == 3));
         if (conform && m_Playback)
         {
             // The spring moves relative to its fitted triangle. Limit inward
@@ -444,15 +609,9 @@ public:
             SurfaceNormals(mesh,out);
             return;
         }
-        ClothFoldContact folds;
         for (size_t i = 0; i < n; ++i)
         {
             auto& p = m_Current[i];
-            auto offset = p-m_Target[i];
-            const float limit = (fitted ? gap*(1.f+3.f*(1.f-stiffness)) : .09f)*m_Free[i];
-            if (glm::length(offset) > limit)
-                p = m_Target[i]+glm::normalize(offset)*limit;
-            p = folds.Resolve(m_Bind[i],p,gap);
             if (conform && m_Anchors[i].Influence > 0)
                 continue;
             p = initial && !fitted ? contacts.Resolve(id,p,gap) : contacts.Sweep(id,m_Start[i],p,gap);
@@ -473,7 +632,7 @@ public:
                 m_Current[b] += d;
             }
         }
-        contacts.Prepare();
+        contacts.Prepare(contacts.Body.Pool);
         contacts.Body.QueryPoints(n,[&](size_t i) {
             auto& p = m_Current[i];
             const auto offset = p-m_Target[i];
@@ -542,16 +701,20 @@ public:
             const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
             std::copy_n(glm::value_ptr(joined),3,out[i].Position);
         }
-        for (size_t i = 2; i < mesh.Indices.size(); i+=3)
+        if (publish)
         {
-            const auto a = mesh.Indices[i-2], b = mesh.Indices[i-1], c = mesh.Indices[i];
-            if (conform)
-                contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],
-                                   m_Resolved[a],m_Resolved[b],m_Resolved[c],
-                                   contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
-                                   contacts.Body.Outward(m_Anchors[c]));
-            else
-                contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],m_Start[a],m_Start[b],m_Start[c]);
+            contacts.ReserveAdditional(mesh.Indices.size()/3);
+            for (size_t i = 2; i < mesh.Indices.size(); i+=3)
+            {
+                const auto a = mesh.Indices[i-2], b = mesh.Indices[i-1], c = mesh.Indices[i];
+                if (conform)
+                    contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],
+                                       m_Resolved[a],m_Resolved[b],m_Resolved[c],
+                                       contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
+                                       contacts.Body.Outward(m_Anchors[c]));
+                else
+                    contacts.AddMoving(id,m_Resolved[a],m_Resolved[b],m_Resolved[c],m_Start[a],m_Start[b],m_Start[c]);
+            }
         }
         SurfaceNormals(mesh,out);
     }

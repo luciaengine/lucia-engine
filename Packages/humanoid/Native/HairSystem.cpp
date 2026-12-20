@@ -53,6 +53,7 @@ class HairSystem : public ECS::ISystem
         bool Warned = false, ActiveFace = false, ActiveCloth = false, ActiveContact = false;
         FlatMap<uint64,LiveCloth> Garments;
         ClothRig Rig;
+        ClothContacts Contacts;
         uint64 RigStamp = 0;
         uint64 Stamp = 0, Generation = 0;
     };
@@ -77,6 +78,8 @@ class HairSystem : public ECS::ISystem
             GUID Model;
             glm::vec3 Wind{};
             Vector<Vertex> Output{};
+            LiveCloth* Garment = nullptr;
+            bool Initial = false;
         };
         std::vector<Surface> surfaces;
         world.Query<ECS::Read<MeshRenderer>,ECS::Read<MorphTargetWeights>,ECS::Read<WorldTransform>,
@@ -174,16 +177,14 @@ class HairSystem : public ECS::ISystem
         JobSystem::ParallelFor(pool,outfits.size(),[&](size_t index) {
             const auto& outfit = outfits[index];
             auto& state = *outfit.State;
-            ClothContacts contacts;
-            contacts.Body.Pool = pool;
-            contacts.FittedPlayback = outfit.Playback;
+            auto& contacts = state.Contacts;
+            contacts.BeginFrame(pool,outfit.Playback);
             std::vector<glm::vec3> support;
             for (auto& surface : outfit.Parts)
             {
                 if (surface.Id == face)
                     continue;
                 const auto& mesh = *surface.Source;
-                const auto& weights = *surface.Weights;
                 auto& vertices = surface.Output;
                 contacts.Layer = surface.Layer;
                 const Mesh* compressed = nullptr;
@@ -191,7 +192,7 @@ class HairSystem : public ECS::ISystem
                 {
                     const auto& model = *static_cast<const ModelAsset*>(surface.Owner.get());
                     contacts.Folds = state.Rig.Pose(outfit.Palette);
-                    bool samplesOnly = outfit.Playback;
+                    bool attached = surface.Id == skin;
                     size_t bodyCount = 0;
                     for (const auto& part : model.GetMeshes())
                         if (IsBodySurface(part))
@@ -207,8 +208,8 @@ class HairSystem : public ECS::ISystem
                             pants |= other.Id == 3;
                             shoes |= other.Id == 0;
                             const auto* cloth = state.Garments.Find(other.Entity.Bits());
-                            if (!cloth || !cloth->Bound(other.Source->Vertices.size(),bodyCount))
-                                samplesOnly = false;
+                            if (!cloth || !cloth->Attached(other.Source->Vertices.size(),bodyCount,outfit.Playback))
+                                attached = false;
                         }
                         contacts.Relief.Pose(contacts.Folds,top,pants,shoes);
                     }
@@ -223,10 +224,10 @@ class HairSystem : public ECS::ISystem
                             contact = support;
                             compressed = &part;
                         }
-                        if (samplesOnly)
+                        if (attached && outfit.Playback)
                             contacts.Body.AddSamples(part,outfit.Palette,contact);
                         else
-                            contacts.Body.Add(part,outfit.Palette,contact);
+                            contacts.Body.Add(part,outfit.Palette,contact,!attached);
                     }
                 }
                 if (surface.Id == skin)
@@ -236,14 +237,42 @@ class HairSystem : public ECS::ISystem
                     SurfaceNormals(mesh,vertices);
                 }
                 else
-                {
-                    const auto* w = weights.weights+weights.weightCount-4;
-                    if (!std::isfinite(w[0]+w[1]+w[2]))
-                        continue;
-                    auto& cloth = state.Garments.GetOrInsert(surface.Entity.Bits());
-                    cloth.Step(mesh,outfit.Palette,delta,surface.Wind+glm::vec3(w[2],0,0),
-                               std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),surface.Id,contacts,vertices);
-                }
+                    state.Garments.GetOrInsert(surface.Entity.Bits());
+            }
+            // Resolve all handles after insertions so a growing flat map
+            // cannot move the garments while their jobs run.
+            bool binding = false;
+            size_t remaining = 0;
+            for (auto& surface : outfit.Parts)
+            {
+                if (surface.Id < 0)
+                    continue;
+                const auto* w = surface.Weights->weights+surface.Weights->weightCount-4;
+                if (!std::isfinite(w[0]+w[1]+w[2]))
+                    continue;
+                surface.Garment = state.Garments.Find(surface.Entity.Bits());
+                ++remaining;
+                binding |= !surface.Garment->Attached(surface.Source->Vertices.size(),
+                                                       contacts.Body.VertexCount(),outfit.Playback);
+            }
+            contacts.Body.PrepareSurfaces(binding);
+            JobSystem::ParallelFor(pool,outfit.Parts.size(),[&](size_t part) {
+                auto& surface = outfit.Parts[part];
+                if (!surface.Garment)
+                    return;
+                const auto* w = surface.Weights->weights+surface.Weights->weightCount-4;
+                surface.Initial = surface.Garment->Prepare(*surface.Source,outfit.Palette,delta,
+                    surface.Wind+glm::vec3(w[2],0,0),std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),
+                    surface.Id,surface.Layer,contacts,surface.Output);
+            });
+            for (auto& surface : outfit.Parts)
+            {
+                if (!surface.Garment)
+                    continue;
+                const auto* w = surface.Weights->weights+surface.Weights->weightCount-4;
+                contacts.Layer = surface.Layer;
+                surface.Garment->Finish(*surface.Source,std::clamp(w[0],.05f,1.f),surface.Id,
+                                         surface.Initial,contacts,surface.Output,--remaining != 0);
             }
         });
         for (auto& surface : surfaces)

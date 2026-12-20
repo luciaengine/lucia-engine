@@ -179,10 +179,23 @@ private:
     }
 
 public:
-    void Add(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {})
+    void Clear()
+    {
+        m_Samples.clear();
+        m_Faces.clear();
+        m_Rest.Clear();
+        m_Pose.Clear();
+    }
+
+    void Add(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {},
+             bool buildRest = true)
     {
         const auto base = static_cast<uint32>(m_Samples.size());
         Append(mesh,palette,contact);
+        m_Pose.ReserveAdditional(mesh.Indices.size()/3);
+        if (buildRest)
+            m_Rest.ReserveAdditional(mesh.Indices.size()/3);
+        m_Faces.reserve(m_Faces.size()+mesh.Indices.size()/3);
         // Use the mesh winding consistently across folded or split normals.
         // Mirrored imports can reverse every triangle relative to the skin.
         float orientation = 0;
@@ -199,8 +212,9 @@ public:
             const auto& a = m_Samples[face.x];
             const auto& b = m_Samples[face.y];
             const auto& c = m_Samples[face.z];
-            m_Rest.AddMoving(static_cast<int>(m_Faces.size()),a.Rest,b.Rest,c.Rest,
-                             a.Rest,b.Rest,c.Rest,glm::cross(b.Rest-a.Rest,c.Rest-a.Rest)*(orientation < 0 ? -1.f : 1.f));
+            if (buildRest)
+                m_Rest.AddMoving(static_cast<int>(m_Faces.size()),a.Rest,b.Rest,c.Rest,
+                                 a.Rest,b.Rest,c.Rest,glm::cross(b.Rest-a.Rest,c.Rest-a.Rest)*(orientation < 0 ? -1.f : 1.f));
             m_Pose.AddMoving(static_cast<int>(m_Faces.size()),a.Posed,b.Posed,c.Posed,
                              a.Posed,b.Posed,c.Posed,glm::cross(b.Posed-a.Posed,c.Posed-a.Posed)*(orientation < 0 ? -1.f : 1.f));
             m_Faces.push_back(face);
@@ -219,6 +233,13 @@ public:
             for (size_t i = begin; i < end; ++i)
                 query(i);
         },128,{.Helpers = 7});
+    }
+
+    void PrepareSurfaces(bool binding) const
+    {
+        if (binding)
+            m_Rest.Prepare();
+        m_Pose.Prepare();
     }
 
     void FitRest(std::vector<Point>& points) const { Project(m_Rest,points); }
@@ -419,9 +440,9 @@ public:
         return glm::length(normal) > .001f ? glm::normalize(normal) : Point(0);
     }
 
-    Point FaceCorrection(Point a, Point b, Point c, float gap) const
+    Point FaceCorrection(Point a, Point b, Point c, float gap, LayerContact::Candidates* cache = nullptr) const
     {
-        return m_Pose.FaceCorrection(a,b,c,gap);
+        return m_Pose.FaceCorrection(a,b,c,gap,cache);
     }
 
     // Compress the lining where another limb approaches from outside.

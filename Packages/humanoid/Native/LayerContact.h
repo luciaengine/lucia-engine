@@ -4,9 +4,12 @@
 // See ../Licenses/Humanoit.txt.
 
 #include "Mathematics/Geometry.h"
+#include "JobSystem/ParallelAlgorithms.h"
+#include <bit>
 #include <glm/glm.hpp>
 #include "Types/Types.h"
 #include <vector>
+#include <type_traits>
 #include <algorithm>
 #include <limits>
 #include <span>
@@ -95,8 +98,8 @@ class LayerContact
         size_t Index;
         bool Intersects(glm::vec3 low, glm::vec3 high) const
         {
-            return Low.x <= high.x && High.x >= low.x && Low.y <= high.y &&
-                   High.y >= low.y && Low.z <= high.z && High.z >= low.z;
+            return (Low.x <= high.x) & (High.x >= low.x) & (Low.y <= high.y) &
+                   (High.y >= low.y) & (Low.z <= high.z) & (High.z >= low.z);
         }
     };
     mutable std::vector<Bounds> m_Faces, m_Nodes;
@@ -104,9 +107,20 @@ class LayerContact
     bool m_Projection = false;
     float m_Proximity = .025f;
 
+    // A median split has one full level of leaves and at most one
+    // partial level. Each extra split adds two nodes. Reserve disjoint
+    // preorder ranges so workers never resize or append to a shared tree.
+    static size_t NodeCount(size_t faces)
+    {
+        if (faces <= 8)
+            return 1;
+        const size_t level = std::bit_floor(faces/8);
+        return 2*(level+std::min(level,faces-8*level))-1;
+    }
+
     // Preorder layout. An internal node skips to the end of its subtree
     // on a miss. Leaves reference disjoint ranges of at most eight faces.
-    void Build(size_t first, size_t last, int depth = 0) const
+    size_t Build(size_t first, size_t last, size_t node, JobSystem::WorkStealingThreadPool* pool, int depth = 0) const
     {
         auto box = m_Faces[first];
         for (size_t i = first+1; i < last; ++i)
@@ -114,15 +128,19 @@ class LayerContact
             box.Low = glm::min(box.Low,m_Faces[i].Low);
             box.High = glm::max(box.High,m_Faces[i].High);
         }
-        const auto node = m_Nodes.size();
+        if (m_Projection)
+        {
+            m_Nodes.emplace_back();
+            m_Ends.emplace_back();
+        }
         box.Index = first;
-        m_Nodes.push_back(box);
+        m_Nodes[node] = box;
         if (last-first <= (m_Projection ? 6u : 8u))
         {
-            m_Ends.push_back(last);
-            return;
+            m_Ends[node] = last;
+            return node+1;
         }
-        m_Ends.push_back(0);
+        m_Ends[node] = 0;
         const auto span = glm::dvec3(box.High)-glm::dvec3(box.Low);
         const int axis = span.x >= span.y && span.x >= span.z ? 0 : span.y >= span.z ? 1 : 2;
         size_t mid = first+(last-first)/2;
@@ -144,9 +162,22 @@ class LayerContact
                 [axis](const Bounds& a,const Bounds& b) {
                     return a.Low[axis]+a.High[axis] < b.Low[axis]+b.High[axis];
                 });
-        Build(first,mid,depth+1);
-        Build(mid,last,depth+1);
-        m_Nodes[node].Index = m_Nodes.size();
+        if (!m_Projection && pool && last-first >= 2048 && depth < 3)
+        {
+            const size_t right = node+1+NodeCount(mid-first);
+            JobSystem::ParallelFor(pool,2,[&](size_t child) {
+                if (child)
+                    Build(mid,last,right,pool,depth+1);
+                else
+                    Build(first,mid,node+1,pool,depth+1);
+            });
+            m_Nodes[node].Index = right+NodeCount(last-mid);
+            return m_Nodes[node].Index;
+        }
+        const auto right = Build(first,mid,node+1,nullptr,depth+1);
+        const auto end = Build(mid,last,right,nullptr,depth+1);
+        m_Nodes[node].Index = end;
+        return end;
     }
     mutable std::vector<size_t> m_Ends;
 
@@ -164,7 +195,12 @@ class LayerContact
             }
             for (size_t j = node.Index; j < m_Ends[i]; ++j)
                 if (m_Faces[j].Intersects(low,high))
-                    visitor(m_Triangles[m_Faces[j].Index]);
+                {
+                    if constexpr (std::is_invocable_v<Visitor,size_t>)
+                        visitor(j);
+                    else
+                        visitor(m_Triangles[m_Faces[j].Index]);
+                }
             ++i;
         }
     }
@@ -332,7 +368,11 @@ private:
         }
         for (size_t j = m_Nodes[i].Index; j < m_Ends[i]; ++j)
         {
-            const auto& tri = m_Triangles[m_Faces[j].Index];
+            const auto& face = m_Faces[j];
+            const auto offset = p-glm::clamp(p,glm::dvec3(face.Low),glm::dvec3(face.High));
+            if (glm::dot(offset,offset) > best+1.e-14)
+                continue;
+            const auto& tri = m_Triangles[face.Index];
             const glm::dvec3 a(tri.A), ab = glm::dvec3(tri.B)-a, ac = glm::dvec3(tri.C)-a, r = p-a;
             const double x = glm::dot(ab,r), y = glm::dot(ac,r);
             const double xx = glm::dot(ab,ab), xy = glm::dot(ab,ac), yy = glm::dot(ac,ac);
@@ -379,11 +419,18 @@ private:
 
 public:
     // Finish lazy construction before publishing the surface to query jobs.
-    void Prepare() const
+    void Prepare(JobSystem::WorkStealingThreadPool* pool = nullptr) const
     {
         if (m_Built < m_Faces.size())
         {
-            Build(m_Built,m_Faces.size());
+            const auto first = m_Nodes.size();
+            if (!m_Projection)
+            {
+                const auto end = first+NodeCount(m_Faces.size()-m_Built);
+                m_Nodes.resize(end);
+                m_Ends.resize(end);
+            }
+            Build(m_Built,m_Faces.size(),first,pool);
             m_Built = m_Faces.size();
         }
     }
@@ -431,9 +478,18 @@ public:
         return forward && backward;
     }
 
+    // A fold typically moves less than a millimeter per iteration.
+    // Reuse only the broad phase while the triangle stays in its envelope.
+    struct Candidates
+    {
+        glm::vec3 Low{}, High{};
+        std::vector<size_t> Faces;
+        bool Valid = false;
+    };
+
     // A cloth edge can cut through a ridge even when all three corners
     // are outside the skin. Test both sets of edges in posed space.
-    glm::vec3 FaceCorrection(glm::vec3 a, glm::vec3 b, glm::vec3 c, float gap) const
+    glm::vec3 FaceCorrection(glm::vec3 a, glm::vec3 b, glm::vec3 c, float gap, Candidates* cache = nullptr) const
     {
         using Point = glm::vec3;
         const auto crosses = [](Point p, Point q, Point u, Point v, Point w) {
@@ -448,7 +504,8 @@ public:
         };
         Point correction(0);
         float depth = 0;
-        Visit(glm::min(a,glm::min(b,c)),glm::max(a,glm::max(b,c)),[&](const Triangle& t) {
+        const auto low = glm::min(a,glm::min(b,c)), high = glm::max(a,glm::max(b,c));
+        const auto test = [&](const Triangle& t) {
             const auto n = t.Normal;
             const float da = glm::dot(a-t.A,n), db = glm::dot(b-t.A,n), dc = glm::dot(c-t.A,n);
             const float lift = gap-std::min({da,db,dc});
@@ -460,7 +517,24 @@ public:
                 depth = lift;
                 correction = n*std::min(lift,.004f);
             }
-        });
+        };
+        if (!cache)
+            Visit(low,high,test);
+        else
+        {
+            if (!cache->Valid || glm::any(glm::lessThan(low,cache->Low)) ||
+                glm::any(glm::greaterThan(high,cache->High)))
+            {
+                cache->Valid = true;
+                cache->Low = low-.002f;
+                cache->High = high+.002f;
+                cache->Faces.clear();
+                Visit(cache->Low,cache->High,[&](size_t face) { cache->Faces.push_back(face); });
+            }
+            for (auto face : cache->Faces)
+                if (m_Faces[face].Intersects(low,high))
+                    test(m_Triangles[m_Faces[face].Index]);
+        }
         return correction;
     }
 
@@ -492,6 +566,21 @@ public:
     void Add(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 motion = {})
     {
         AddMoving(id,a,b,c,a-motion,b-motion,c-motion);
+    }
+
+    void Clear()
+    {
+        m_Built = 0;
+        m_Faces.clear();
+        m_Triangles.clear();
+        m_Nodes.clear();
+        m_Ends.clear();
+    }
+
+    void ReserveAdditional(size_t count)
+    {
+        m_Faces.reserve(m_Faces.size()+count);
+        m_Triangles.reserve(m_Triangles.size()+count);
     }
 
     void AddMoving(int id, glm::vec3 a, glm::vec3 b, glm::vec3 c,

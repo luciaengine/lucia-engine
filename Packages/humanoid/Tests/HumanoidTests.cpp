@@ -2863,3 +2863,57 @@ TEST(Humanoid, FittedTrouserLegFollowsAnimatedSkinWhileWindStillMovesFabric)
 }
 
 }
+
+namespace GameEngine::Humanoid
+{
+TEST(Humanoid, ParallelLayerBuildPreservesSerialContactsAcrossUnevenSplits)
+{
+    JobSystem::WorkStealingThreadPool pool(3);
+    LayerContact serial, parallel;
+    for (int count : {2049,4095,8193})
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            const glm::vec3 a((i%64)*.01f,(i/64)*.01f,0);
+            for (auto* surface : {&serial,&parallel})
+                surface->Add(i,a,a+glm::vec3(.01f,0,0),a+glm::vec3(0,.01f,0));
+        }
+        serial.Prepare();
+        parallel.Prepare(&pool);
+        for (int i = 0; i < count; i += 17)
+        {
+            const glm::vec3 p((i%64)*.01f+.002f,(i/64)*.01f+.002f,.003f);
+            glm::vec3 a{}, b{};
+            EXPECT_EQ(serial.Nearest(p,.01f,a),i);
+            EXPECT_EQ(parallel.Nearest(p,.01f,b),i);
+            EXPECT_EQ(a,b);
+        }
+    }
+}
+
+TEST(Humanoid, ReusedOutfitDropsOldLayersAndRechecksMovingFaceBounds)
+{
+    ClothContacts contacts;
+    const glm::vec3 origin(0);
+    contacts.Add(1,{-1,-1,0},{1,-1,0},{0,1,0});
+    contacts.Weld(origin,{1,0,0});
+    contacts.BeginFrame(nullptr,false);
+    EXPECT_EQ(contacts.Weld(origin,origin),origin);
+    glm::vec3 closest;
+    EXPECT_EQ(contacts.Nearest(origin,.01f,closest),-1);
+
+    // Move the panel from a miss through a ridge, then out again. The
+    // cached broad phase must preserve the exact uncached correction.
+    contacts.Add(2,{-1,-1,0},{1,-1,0},{0,1,0});
+    LayerContact::Candidates candidates;
+    bool crossed = false;
+    for (float height : {.02f,.001f,.0001f,0.f,-.001f,-.02f})
+    {
+        const glm::vec3 a(-.05f,0,height-.001f), b(.05f,0,height+.001f), c(0,.05f,height);
+        const auto expected = contacts.FaceCorrection(a,b,c,.001f);
+        EXPECT_EQ(contacts.FaceCorrection(a,b,c,.001f,&candidates),expected);
+        crossed |= expected != origin;
+    }
+    EXPECT_TRUE(crossed);
+}
+}
