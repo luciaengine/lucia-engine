@@ -50008,11 +50008,23 @@ TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard.MeshOnly"));
         EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard"));
 
+        // A primary segment does not scatter height fog until composition.
+        // Bounce pipelines still need it for reflections.
+        settings.Accumulate = true;
+        tracer.RequestPipelinesAhead(settings, {}, true);
+        held.RunAll();
+        EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Opaque.Standard"));
+        EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Analytic.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Analytic.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Glossy.Opaque.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard"));
+
         Engine::Renderer::PathTracingOutdoorDesc outdoor{};
         outdoor.HasWater = true;
         tracer.SetOutdoorOverride(&outdoor);
         tracer.RequestPipelinesAhead(settings);
         held.RunAll();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Opaque.Standard"));
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard"));
     }
     device->Shutdown();

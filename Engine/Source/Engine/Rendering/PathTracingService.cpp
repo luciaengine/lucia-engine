@@ -50,6 +50,21 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
+// The camera segment applies height fog at composition. Reflections still
+// integrate it along the path. Keep the standalone emitter sampler unchanged
+// because it also uses the mesh-only specialization to schedule paired rays.
+struct MeshOnlyStages
+{
+    bool Primary;
+    bool Bounce;
+};
+
+MeshOnlyStages MeshOnlyForView(const PathTracingOutdoorDesc& outdoor, bool hasHeightFog, bool accumulate)
+{
+    const bool meshes = !outdoor.HasTerrain && !outdoor.HasWater;
+    return {meshes && (!hasHeightFog || accumulate), meshes && !hasHeightFog};
+}
+
 // Coarse wavelets on Radeon Vulkan benefit from keeping neighboring taps
 // in cache. Keep ordinary scheduling on devices without a measured profile.
 constexpr bool UseDenoiseStrips(Rendering::GraphicsAPI api, Rendering::GpuVendor vendor)
@@ -2061,15 +2076,20 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         const auto& effectiveOutdoor = m_HasOutdoorOverride ? m_OutdoorOverride : outdoor;
-        const bool meshOnly = !effectiveOutdoor.HasTerrain && !effectiveOutdoor.HasWater && !hasHeightFog;
+        const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
         for (Rendering::ComputePipelineId pid :
              {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfDirectOpaquePipeline, m_WfOpaquePipeline,
-              m_WfAnalyticPipeline, m_WfPrepPipeline,
-              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
+              m_WfAnalyticPipeline})
+        {
+            if (pid.IsValid())
+                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly.Primary));
+        }
+        for (Rendering::ComputePipelineId pid :
+             {m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
               m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
-                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly));
+                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly.Bounce));
         }
     }
     if (!m_SkinnedGeometry && m_MeshRegistry != nullptr)
@@ -3142,13 +3162,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
         // An outdoor override or a supplied fog buffer requires the full intersection
         // and segment lighting code, even when the previous view had neither.
-        const bool meshOnly = !effectiveOutdoor.HasTerrain && !effectiveOutdoor.HasWater && !hasHeightFog;
-        rayGen = MaterialPipeline(rayGen, meshOnly);
+        const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
+        rayGen = MaterialPipeline(rayGen, meshOnly.Primary);
         const bool opaqueDiffuse = opaqueGeometry && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
-        const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly);
+        const auto diffuse =
+            MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly.Bounce);
         const bool opaqueGlossy = opaqueGeometry && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
-        const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly);
-        const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly);
+        const auto glossy =
+            MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly.Bounce);
+        const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly.Bounce);
         for (uint32_t s = 0u; s < spp; ++s)
         {
             // The final bounce can leave bank zero populated. Start each
