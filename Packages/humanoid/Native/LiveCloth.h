@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ClothBody.h"
+#include "ClothFolds.h"
 #include "Assets/ModelAsset.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
@@ -34,6 +35,7 @@ class ClothContacts : public LayerContact
 
 public:
     ClothBody Body;
+    ClothFolds Folds;
     int Layer = 0;
 
     // The swept BVH uses radial normals for starter volumes. On a moving
@@ -299,7 +301,11 @@ public:
         }
         const bool bound = conform && m_Lattice.Follow(contacts.Body,palette,m_Unsmoothed);
         if (bound)
+        {
+            for (auto& vertex : m_Unsmoothed)
+                vertex = contacts.Folds.Lower(vertex);
             contacts.Body.FitPose(m_Unsmoothed);
+        }
         if (!initial)
             m_Start = m_Current;
         for (size_t i = 0; i < n; ++i)
@@ -309,7 +315,8 @@ public:
             m_Skinned[i] = target;
             if (conform)
             {
-                const Point fittedTarget = bound ? m_Unsmoothed[i] : Point(skin*glm::vec4(m_FittedRest[i],1));
+                const Point fittedTarget = bound ? m_Unsmoothed[i] :
+                    contacts.Folds.Lower(Point(skin*glm::vec4(m_FittedRest[i],1)));
                 target = contacts.Body.Fit(m_Anchors[i],m_Bind[i],fittedTarget,.006f+.009f*contacts.Layer);
             }
             if (fitted && !initial)

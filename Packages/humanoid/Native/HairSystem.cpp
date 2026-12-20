@@ -48,6 +48,8 @@ class HairSystem : public ECS::ISystem
         std::unique_ptr<LiveFace> Face;
         bool Warned = false, ActiveFace = false, ActiveCloth = false;
         FlatMap<uint64,LiveCloth> Garments;
+        ClothRig Rig;
+        uint64 RigStamp = 0;
         uint64 Stamp = 0, Generation = 0;
         GUID Model{};
     };
@@ -152,6 +154,16 @@ class HairSystem : public ECS::ISystem
                 if (contacts.Body.Empty())
                 {
                     const auto& model = *static_cast<const ModelAsset*>(surface.Owner.get());
+                    const auto skeletonId = model.GetSkeletonId();
+                    const auto stamp = store.GetSkeletonWriteStamp(skeletonId);
+                    if (stamp != state.RigStamp)
+                    {
+                        state.Rig = {};
+                        if (const auto* skeleton = store.Get(skeletonId))
+                            state.Rig.Bind(*skeleton);
+                        state.RigStamp = stamp;
+                    }
+                    contacts.Folds = state.Rig.Pose(runtime->CompactSkinMatrices);
                     for (const auto& part : model.GetMeshes())
                         if (IsBodySurface(part))
                             contacts.Body.Add(part,runtime->CompactSkinMatrices);
