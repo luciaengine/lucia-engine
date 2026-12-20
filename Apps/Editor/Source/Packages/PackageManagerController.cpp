@@ -2,13 +2,18 @@
 
 #include "Packages/OpenPencilPackageOptions.h"
 #include "Editor/Settings/SettingsStore.h"
+#include "Editor/Registries/EditorMenuRegistry.h"
 
 #include "Assets/Packages/PackageGitSource.h"
 #include "Assets/Packages/PackageManagementActions.h"
 #include "Assets/Packages/PackageMounts.h"
 #include "Assets/Packages/PackageNativeCache.h"
 #include "Assets/Packages/ProjectPackagesManifest.h"
+#include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
+#include "Engine/Build/CancellableShellProcess.h"
+#include "Types/StringUtils.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "Panels/PackageManagerPanel.h"
 #include "Platform/Shell.h"
@@ -47,6 +52,72 @@ std::string ResolvePackagePreviewPath(const std::filesystem::path& packageRoot,
     return PathToUtf8(path);
 }
 
+void FinishThreeExampleImport(const std::filesystem::path& root, const ShellProcessResult& result,
+                              const PackageManagerActions::ImportCompleted& completed)
+{
+    const auto output = TrimWhitespace(result.output);
+    if (result.exitCode != 0)
+    {
+        completed({}, output.empty() ? "Could not start the Three.js importer." : output);
+        return;
+    }
+    PackageAddResult added;
+    std::string error;
+    if (!AddLocalPackageToProject(root, output, added, error))
+        error += " The generated package is in Packages/" + output + ". Use Browse to add it.";
+    completed(added.Name, error);
+}
+
+void StartThreeExampleImport(const std::filesystem::path& root, const std::string& input,
+                             PackageImportMode mode, PackageManagerActions::ImportCompleted completed)
+{
+    const auto python = FindPythonExecutable();
+    if (python.Executable.empty())
+    {
+        completed({}, python.Error);
+        return;
+    }
+    ProjectPackagesManifest manifest;
+    std::string error;
+    if (!TryLoadProjectPackagesManifest(root / "Packages/manifest.json", manifest, error))
+    {
+        completed({}, error);
+        return;
+    }
+    const auto script = ApplicationPaths::GetInstallAssetsRoot() / "Tools/ThreeJs/import_example.py";
+    std::vector<std::string> arguments{"-I", PathToUtf8(script), PathToUtf8(root),
+                                      mode == PackageImportMode::NativeLucia ? "native" : "source", input};
+    for (const auto& dependency : manifest.Dependencies)
+        arguments.push_back(dependency.first);
+    EngineCore::GetInstance().GetJobSystem().EnqueueWork(
+        [root, executable = PathToUtf8(python.Executable), arguments = std::move(arguments), completed] {
+            auto result = RunProcessCaptured(executable, arguments);
+            EngineCore::GetInstance().PostMainThreadTask([root, result = std::move(result), completed] {
+                FinishThreeExampleImport(root, result, completed);
+            });
+        });
+}
+
+void RegisterPackageFeatureMenus(const ResolvedPackage& package,
+                                 const std::function<void(const std::filesystem::path&)>& place,
+                                 std::vector<ScopedSubscription>& menus)
+{
+    if (!place || package.AssetsDir.empty())
+        return;
+    std::error_code error;
+    const auto folder = package.AssetsDir / "Package Features";
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+    {
+        const auto file = it->path();
+        if (LowerCaseExtension(file) != ".prefab" || !it->is_regular_file(error))
+            continue;
+        EditorMenuItemDescriptor menu;
+        menu.Path = std::format("Scene/Add Package Feature/{}/{}", package.Manifest.Name, PathToUtf8(file.stem()));
+        menu.Action = [place, file] { place(file); };
+        menus.push_back(EditorMenuRegistry::Get().RegisterMenuItem(std::move(menu)));
+    }
+}
+
 } // namespace
 
 void PackageManagerController::Initialize(Dependencies deps)
@@ -71,12 +142,16 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
 
     // What each mounted package pointed at when it mounted: the panel compares
     // this against the CURRENT resolution to show re-pin/relocate drift.
+    m_FeatureMenus.clear();
     m_MountedRoots.clear();
     for (const ResolvedPackage& pkg : resolution.MountOrder)
     {
         if (std::find(m_MountedAliases.begin(), m_MountedAliases.end(), pkg.Alias) !=
             m_MountedAliases.end())
+        {
             m_MountedRoots.emplace(pkg.Manifest.Name, pkg.RootDir);
+            RegisterPackageFeatureMenus(pkg, m_Deps.PlacePrefab, m_FeatureMenus);
+        }
     }
 
     // Module set each enabled package carried at open (the module analogue of
@@ -120,6 +195,7 @@ void PackageManagerController::MountForProject(const std::filesystem::path& proj
 
 void PackageManagerController::UnmountAll(Function<void()> onUnmounted)
 {
+    m_FeatureMenus.clear();
     m_NativeModuleErrors.clear();
     if (m_MountedAliases.empty())
     {
@@ -383,6 +459,10 @@ void PackageManagerController::WirePanels()
             return false;
         RefreshResolution();
         return true;
+    };
+    actions.ImportThreeExample = [projectRootOf](const std::string& input, PackageImportMode mode,
+                                                 PackageManagerActions::ImportCompleted completed) {
+        StartThreeExampleImport(projectRootOf(), input, mode, std::move(completed));
     };
     actions.Add = [this, projectRootOf](const std::string& input, std::string& outName,
                                         std::string& outError) {

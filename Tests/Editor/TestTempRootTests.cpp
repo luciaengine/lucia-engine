@@ -53,7 +53,7 @@ constexpr std::chrono::seconds kProbeTimeout{30};
 // How often a test reads whether the probe has started.
 constexpr std::chrono::milliseconds kProbePollInterval{10};
 
-// The temp folder, read by a static initializer of this file. The linker puts this file after the temp root's file.
+// Read the temp folder during static initialization, before GoogleTest starts.
 fs::path ReadTempFolderAtStartup()
 {
     std::error_code error;

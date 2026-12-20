@@ -130,7 +130,9 @@ TEST(ThreeJsRuntimeTests, BrowserShimsAndQuickJsCore)
     {
         FILE* f = std::fopen(helperJs.string().c_str(), "wb");
         ASSERT_NE(f, nullptr);
-        constexpr const char* kHelper = "export function addNumbers(a, b) { return a + b; }\n";
+        constexpr const char* kHelper =
+            "function sum(a, b) { return a + b }\n"
+            "export function addNumbers(a, b) { return sum(a, b); }\n";
         std::fwrite(kHelper, 1, std::strlen(kHelper), f);
         std::fclose(f);
     }
@@ -1730,11 +1732,8 @@ globalThis.__mirrorProbe = () => ({
     groupZ: hullGroup.position.z,
 });
 
-function animate() {
-    requestAnimationFrame(animate);
-    renderer.render(scene, cam);
-}
-animate();
+renderer.setAnimationLoop(() => { throw Error('replaced callback ran'); });
+renderer.setAnimationLoop(() => renderer.render(scene, cam));
 )JS";
         std::fwrite(kScript, 1, std::strlen(kScript), f);
         std::fclose(f);

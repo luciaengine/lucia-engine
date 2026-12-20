@@ -3,6 +3,7 @@
 #include "Packages/OpenPencilPackageOptions.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Checkbox.h"
+#include "UI/Controls/Dropdown.h"
 
 #include "Editor/Settings/AssetPreviewSettings.h"
 #include "UI/Controls/Button.h"
@@ -135,39 +136,26 @@ PackageManagerPanel::~PackageManagerPanel()
     m_ListView->SetSelectionModel(nullptr);
 }
 
-void PackageManagerPanel::BuildLayout()
+void PackageManagerPanel::BuildToolbar(UIElement& root)
 {
-    auto root = std::make_unique<UIElement>();
-    root->AddClass("pkg-root");
-
-    auto search = BuildPanelSearchBar("PackageSearchField", [this](const std::string& query) { SetSearchQuery(query); });
-    m_SearchBar = search.RootPtr;
-    search.RootPtr->SetPlaceholder("Search packages");
-    search.RootPtr->AddClass("pkg-search");
-    root->AddChild(std::move(search.Root));
-    EditorSearchBars::Register(m_SearchBar);
-
-    // Toolbar: global actions — add (text path / git URL), browse, refresh-all.
-    auto toolbar = std::make_unique<UIElement>();
-    toolbar->AddClass("pkg-toolbar");
-
-    auto addField = std::make_unique<TextField>();
-    addField->SetId("PackageAddField");
-    addField->AddClass("pkg-field");
-    addField->AddClass("pkg-add-field");
-    addField->SetTooltip("Package folder path or git URL (git+https://host/repo.git#ref)");
-    m_AddField = addField.get();
-    toolbar->AddChild(std::move(addField));
-
-    auto addButton = MakeActionButton("PackageAddButton", "Add");
-    addButton->SetTooltip("Add the package at this path or git URL (git+https://...#ref)");
-    addButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
-        if (m_AddField)
-            OnAddClicked(m_AddField->GetValue());
+    auto* toolbar = Editor::ControlLayoutLoader::Mount(root, "UI/controls/PackageToolbar/PackageToolbar.uxml");
+    if (!toolbar)
+        return;
+    m_AddField = dynamic_cast<TextField*>(toolbar->FindById(HashStringId("PackageAddField")));
+    auto* mode = dynamic_cast<Dropdown*>(toolbar->FindById(HashStringId("PackageImportMode")));
+    auto* addButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageAddButton")));
+    auto* browseButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageAddBrowseButton")));
+    auto* refreshButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageRefreshButton")));
+    m_RefreshStatusLabel = dynamic_cast<Label*>(toolbar->FindById(HashStringId("PackageRefreshStatus")));
+    if (!m_AddField || !mode || !addButton || !browseButton || !refreshButton)
+        return;
+    m_AddField->SetTooltip("Package folder, Git package spec or Three.js repository URL");
+    mode->SetOptionsFromLabels({"Lucia package", "Three.js → Native Lucia", "Keep Three.js"}, 0);
+    mode->SetTooltip("Choose how to import the repository in the package field");
+    addButton->SetTooltip("Add the package using the selected import mode");
+    addButton->RegisterEventHandler(kEventButtonClick, [this, mode](UIEvent&) {
+        OnAddClicked(m_AddField->GetValue(), static_cast<PackageImportMode>(mode->GetSelectedIndex()));
     });
-    toolbar->AddChild(std::move(addButton));
-
-    auto browseButton = MakeActionButton("PackageAddBrowseButton", "Browse...");
     browseButton->SetTooltip("Add a local package via the folder dialog");
     browseButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
         if (!m_Actions.AddBrowse)
@@ -184,13 +172,6 @@ void PackageManagerPanel::BuildLayout()
             },
             std::string());
     });
-    toolbar->AddChild(std::move(browseButton));
-
-    auto spacer = std::make_unique<UIElement>();
-    spacer->AddClass("pkg-toolbar-spacer");
-    toolbar->AddChild(std::move(spacer));
-
-    auto refreshButton = MakeActionButton("PackageRefreshButton", "Refresh");
     refreshButton->SetTooltip(
         "Re-resolve all packages (git: refill at locked pins; local: re-scan package.json)");
     refreshButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
@@ -207,13 +188,21 @@ void PackageManagerPanel::BuildLayout()
             return true;
         }, "");
     });
-    toolbar->AddChild(std::move(refreshButton));
-    auto refreshStatus = MakeLabel("pkg-refresh-status", "Re-resolved.");
-    refreshStatus->SetId("PackageRefreshStatus");
-    refreshStatus->AddClass("hidden");
-    m_RefreshStatusLabel = refreshStatus.get();
-    toolbar->AddChild(std::move(refreshStatus));
-    root->AddChild(std::move(toolbar));
+}
+
+void PackageManagerPanel::BuildLayout()
+{
+    auto root = std::make_unique<UIElement>();
+    root->AddClass("pkg-root");
+
+    auto search = BuildPanelSearchBar("PackageSearchField", [this](const std::string& query) { SetSearchQuery(query); });
+    m_SearchBar = search.RootPtr;
+    search.RootPtr->SetPlaceholder("Search packages");
+    search.RootPtr->AddClass("pkg-search");
+    root->AddChild(std::move(search.Root));
+    EditorSearchBars::Register(m_SearchBar);
+
+    BuildToolbar(*root);
 
     // Status line: package count / reopen notice.
     auto status = std::make_unique<Label>();
@@ -287,6 +276,7 @@ void PackageManagerPanel::BuildLayout()
 
 void PackageManagerPanel::SetDataSource(SnapshotProvider provider, PackageManagerActions actions)
 {
+    m_ImportPending = std::make_shared<bool>(false);
     m_Provider = std::move(provider);
     m_Actions = std::move(actions);
     RefreshList();
@@ -312,12 +302,37 @@ void PackageManagerPanel::RunAction(const std::function<bool(std::string& outErr
     PostAction([this]() { RefreshList(); });
 }
 
-void PackageManagerPanel::OnAddClicked(const std::string& input)
+void PackageManagerPanel::OnAddClicked(const std::string& input, PackageImportMode mode)
 {
     if (input.empty())
     {
         SetActionStatus("Type a package path or a git URL (git+https://host/repo.git#ref).", true);
         PostAction([this]() { RefreshList(); });
+        return;
+    }
+    if (mode != PackageImportMode::Package)
+    {
+        if (!m_Actions.ImportThreeExample || *m_ImportPending)
+            return;
+        *m_ImportPending = true;
+        SetActionStatus("Importing Three.js example…", false);
+        std::weak_ptr<bool> pending = m_ImportPending;
+        m_Actions.ImportThreeExample(input, mode, [this, pending, input](std::string name, std::string error) {
+            const auto state = pending.lock();
+            if (!state)
+                return;
+            *state = false;
+            if (error.empty())
+            {
+                if (m_AddField && m_AddField->GetValue() == input)
+                    m_AddField->SetValue(std::string());
+                if (m_Actions.Refresh)
+                    m_Actions.Refresh(error);
+            }
+            SetActionStatus(error.empty() ? "Added " + name + ". Reopen the project to use its prefab." : error,
+                            !error.empty());
+            RefreshList();
+        });
         return;
     }
     if (!m_Actions.Add)

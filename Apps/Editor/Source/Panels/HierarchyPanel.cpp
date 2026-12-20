@@ -4834,6 +4834,26 @@ void HierarchyPanel::FinishFileDrop(const std::filesystem::path& assetPath, cons
     }
 }
 
+void HierarchyPanel::PlacePrefabAtRoot(const std::filesystem::path& prefab)
+{
+    if (!m_World || !m_Context || !m_Context->Assets)
+        return;
+    if (m_Undo)
+        m_Undo->CommitPendingEdit();
+    const std::vector<UI::Interaction::ItemId> selectionBefore = GetSelectionItemIds();
+    const UI::Interaction::ItemId anchorBefore = GetSelectionAnchor();
+    Components::Transform at{};
+    at.SetIdentity();
+    const ECS::EntityHandle root = Editor::PrefabService(*m_Context->Assets).Place(*m_World, prefab, at, {});
+    if (!root.IsValid())
+        return;
+    if (m_Provider)
+        m_Provider->Rebuild();
+    m_Tree->RefreshFromProvider();
+    SelectEntity(root);
+    CommitDropStep({root}, selectionBefore, anchorBefore);
+}
+
 void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
 {
     if (m_Undo)
@@ -4853,18 +4873,7 @@ void HierarchyPanel::PerformDrop(const UI::Interaction::DropRequest& request)
 
         if (GetAssetTypeFromExtension(ext) == AssetType::Prefab && m_Context->Assets)
         {
-            const std::vector<UI::Interaction::ItemId> selectionBefore = GetSelectionItemIds();
-            const UI::Interaction::ItemId anchorBefore = GetSelectionAnchor();
-            Components::Transform at{};
-            at.SetIdentity();
-            const ECS::EntityHandle root = Editor::PrefabService(*m_Context->Assets).Place(*m_World, assetPath, at, {});
-            if (!root.IsValid())
-                return;
-            if (m_Provider)
-                m_Provider->Rebuild();
-            m_Tree->RefreshFromProvider();
-            SelectEntity(root);
-            CommitDropStep({root}, selectionBefore, anchorBefore);
+            PlacePrefabAtRoot(assetPath);
             return;
         }
         if (!isTexture && !isModel && !isLensFlare)

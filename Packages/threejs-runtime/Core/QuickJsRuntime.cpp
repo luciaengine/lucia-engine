@@ -2149,7 +2149,7 @@ std::string TransformEsmToFactoryBody(std::string_view src)
                 }
             }
             else if (!afterDot && ident == "export" && braceDepth == 0 && parenDepth == 0 && bracketDepth == 0 &&
-                     stmtBoundary)
+                     templateStack.empty())
             {
                 size_t scan = pos;
                 size_t nls = 0;
