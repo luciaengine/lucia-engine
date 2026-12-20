@@ -139,7 +139,7 @@ public:
             else if (role == 3 && v[1] < .81f)
                 bind = side+(v[1] > .46f ? 4 : 5);
             joints.insert(joints.end(),{uint8(bind),0,0,0});
-            weights.emplace_back(1,0,0,0);
+            weights.emplace_back(1.f,0.f,0.f,0.f);
         }
         if (id == 1 || id == 4)
             ApplyShape(positions,secondary,1);
@@ -216,9 +216,9 @@ public:
                 const float x = p.x/width, z = p.z/depth;
                 normals.push_back(Vector3(x/width,0,z/depth).NormalizeOrZero());
                 primary.push_back(id == 4 ? Vector3(0,-.18f*t,0) : Vector3(.04f*x,0,.03f*z));
-                secondary.emplace_back(.1f*x*t,0,.1f*z*t);
+                secondary.emplace_back(.1f*x*t,0.f,.1f*z*t);
                 joints.insert(joints.end(),{uint8(joint),0,0,0});
-                weights.emplace_back(1,0,0,0);
+                weights.emplace_back(1.f,0.f,0.f,0.f);
             };
             for (size_t i = 2; i < triangles.size(); i += 3)
             {
@@ -277,7 +277,7 @@ public:
                 normals.push_back(Vector3{unit.x / radius.x, unit.y / radius.y, unit.z / radius.z}.NormalizeOrZero());
                 deltas.push_back(shift + Vector3{unit.x * expansion.x, unit.y * expansion.y, unit.z * expansion.z});
                 joints.insert(joints.end(), {static_cast<uint8>(joint), 0, 0, 0});
-                weights.emplace_back(1, 0, 0, 0);
+                weights.emplace_back(1.f, 0.f, 0.f, 0.f);
                 if (ring == kRings)
                     continue;
                 const uint16 a = static_cast<uint16>(ring * kSides + side);
@@ -298,7 +298,7 @@ public:
             for (const auto& point : positions)
             {
                 const float corner = (point.x - center.x) / radius.x;
-                secondary.emplace_back(0, .018f * corner * corner, .005f * corner * corner);
+                secondary.emplace_back(0.f, .018f * corner * corner, .005f * corner * corner);
             }
         }
         else if (name == "Face")
@@ -316,14 +316,14 @@ public:
             for (const auto& point : positions)
             {
                 const float h = (point.y - center.y) / radius.y;
-                secondary.emplace_back((point.x - center.x) * .18f * (1.f + h), 0, (point.z - center.z) * .24f);
+                secondary.emplace_back((point.x - center.x) * .18f * (1.f + h), 0.f, (point.z - center.z) * .24f);
             }
         }
         else if (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint"))
         {
             extra = "Blink";
             for (const auto& point : positions)
-                secondary.emplace_back(0, (1.577f - point.y) * .95f, -.033f);
+                secondary.emplace_back(0.f, (1.577f - point.y) * .95f, -.033f);
         }
         if (extra)
             ApplyShape(positions, secondary, 1);
@@ -363,9 +363,9 @@ public:
                     const auto normal = tangent * std::cos(angle) + outward * std::sin(angle);
                     positions.push_back(center + normal * radius);
                     normals.push_back(normal);
-                    deltas.emplace_back(0, -.055f * t * t, 0);
+                    deltas.emplace_back(0.f, -.055f * t * t, 0.f);
                     joints.insert(joints.end(), {static_cast<uint8>(head), 0, 0, 0});
-                    weights.emplace_back(1, 0, 0, 0);
+                    weights.emplace_back(1.f, 0.f, 0.f, 0.f);
                     if (segment == kSegments)
                         continue;
                     const uint16 a = static_cast<uint16>(base + side);
@@ -411,10 +411,10 @@ public:
                                    (.09f + .012f * std::sin(kPleats * angle)) * z};
                 positions.emplace_back(width * x, .895f - .28f * t, depth * z);
                 normals.push_back(Vector3::Cross(along, down).NormalizeOrZero());
-                length.emplace_back(0, -.18f * t, 0);
-                flare.emplace_back(.1f * x * t, 0, .1f * z * t);
+                length.emplace_back(0.f, -.18f * t, 0.f);
+                flare.emplace_back(.1f * x * t, 0.f, .1f * z * t);
                 joints.insert(joints.end(), {static_cast<uint8>(joint), 0, 0, 0});
-                weights.emplace_back(1, 0, 0, 0);
+                weights.emplace_back(1.f, 0.f, 0.f, 0.f);
                 if (ring == kRings)
                     continue;
                 const uint16 a = static_cast<uint16>(ring * kSides + side);
