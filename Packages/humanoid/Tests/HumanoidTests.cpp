@@ -1944,6 +1944,51 @@ TEST(Humanoid, AnonymousShellUsesBodyCoverageAndLeavesDistantObjectsAlone)
     EXPECT_TRUE(classify(.1f,1.6f,0).empty());
 }
 
+TEST(Humanoid, OuterPanelSlidesAlongSkinWhenAnOpposingFoldCrossesItsEdge)
+{
+    Mesh body, garment;
+    auto vertex = [](Mesh& mesh,float x,float y,float z) {
+        Vertex v{};
+        v.Position[0] = x;
+        v.Position[1] = y;
+        v.Position[2] = z;
+        v.Normal[2] = 1.f;
+        mesh.Vertices.push_back(v);
+        mesh.Skinned = true;
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    };
+    // A flat panel rests on the XY plane. An approaching vertical
+    // fold touches only its outer edge, between the corner samples.
+    vertex(body,-.2f,-.2f,0);
+    vertex(body,.2f,-.2f,0);
+    vertex(body,0,.3f,0);
+    vertex(body,.043f,-.02f,.01f);
+    vertex(body,.043f,0,.02f);
+    vertex(body,.043f,.02f,.01f);
+    for (size_t i = 3; i < 6; ++i)
+    {
+        body.Vertices[i].Normal[0] = -1;
+        body.Vertices[i].Normal[2] = 0;
+    }
+    body.Indices = {0,1,2,3,4,5};
+    vertex(garment,-.05f,0,0);
+    vertex(garment,.05f,-.05f,0);
+    vertex(garment,.05f,.05f,0);
+    garment.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts contacts;
+    contacts.Layer = 1;
+    contacts.Body.Add(body,{});
+    Vector<Vertex> out;
+    cloth.Step(garment,{},.016f,{},.95f,.4f,1,contacts,out);
+    for (const auto& v : out)
+    {
+        EXPECT_LT(v.Position[0],.043f);
+        EXPECT_GT(v.Position[2],.01f);
+    }
+}
+
 TEST(Humanoid, SkinRidgeBetweenClothCornersClearsTheWholeFace)
 {
     Mesh body, garment;

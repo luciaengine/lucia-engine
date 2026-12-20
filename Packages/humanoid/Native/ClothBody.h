@@ -165,7 +165,10 @@ public:
     }
 
     void FitRest(std::vector<Point>& points) const { Project(m_Rest,points); }
-    void FitPose(std::vector<Point>& points) const { Project(m_Pose,points); }
+    void FitPose(std::vector<Point>& points, double clearance = .002) const
+    {
+        Project(m_Pose,points,clearance);
+    }
 private:
     // Project the neighborhood of a deep fold as a single patch.
     static void Project(const LayerContact& surface, std::vector<Point>& points, double clearance = .002)

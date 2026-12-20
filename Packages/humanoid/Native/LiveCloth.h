@@ -1,5 +1,8 @@
 #pragma once
 
+// Drape reprojection and contact sliding adapted from Humanoit tailored.js
+// and scripts/cloth-bake/pullover.py (MIT), (c) 2026 Avetis Zakharyan and
+// Humanoit contributors. See ../Licenses/Humanoit.txt.
 #include "ClothBody.h"
 #include "ClothFolds.h"
 #include "Assets/ModelAsset.h"
@@ -164,7 +167,8 @@ class LiveCloth
         m_Moved.resize(m_Resolved.size());
         for (auto [a,b] : m_Seams)
             m_Resolved[b] = m_Resolved[a];
-        for (int pass = 0; pass < 20; ++pass)
+        const bool slide = contacts.Layer > 0;
+        for (int pass = 0; pass < (slide ? 64 : 20); ++pass)
         {
             bool changed = false;
             std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
@@ -185,9 +189,21 @@ class LiveCloth
                 // Keep the inner layer on its original side of the skin.
                 if (onBody && glm::dot(d,normal) < glm::length(d))
                 {
-                    if (contacts.Layer > 0 || glm::length(normal) < .25f)
+                    if (glm::length(normal) < .25f)
                         continue;
-                    d = glm::normalize(normal)*.003f;
+                    if (slide)
+                    {
+                        // Remove the inward component at a loaded contact.
+                        // Small steps let a fold turn along its supporting skin.
+                        const auto outward = glm::normalize(normal);
+                        d -= outward*std::min(0.f,glm::dot(outward,d));
+                        const float length = glm::length(d);
+                        if (length < 1.e-8f)
+                            continue;
+                        d *= std::min(1.f,.0007f/length);
+                    }
+                    else
+                        d = glm::normalize(normal)*.003f;
                 }
                 changed = true;
                 for (auto v : {a,b,c})
@@ -332,6 +348,9 @@ public:
         {
             m_Unsmoothed = m_Target;
             SmoothFit(contacts.Body);
+            // Smoothing displaces the projected cut. Restore the fabric
+            // clearance before transporting both samples to the new target.
+            contacts.Body.FitPose(m_Target,contacts.Layer == 0 ? .002 : .006);
             if (!initial)
                 for (size_t i = 0; i < n; ++i)
                 {
