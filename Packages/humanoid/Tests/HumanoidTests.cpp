@@ -2917,3 +2917,36 @@ TEST(Humanoid, ReusedOutfitDropsOldLayersAndRechecksMovingFaceBounds)
     EXPECT_TRUE(crossed);
 }
 }
+
+TEST(Humanoid, ParallelBodyProjectionRetainsSupportAndFaceOrderAcrossSpatialSplits)
+{
+    JobSystem::WorkStealingThreadPool pool(3);
+    LayerContact serial(.025f,true), parallel(.025f,true);
+    for (int count : {8193,2049})
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            const glm::vec3 a((i%73)*.01f,(i/73)*.01f,(i%7)*.001f);
+            for (auto* surface : {&serial,&parallel})
+                surface->Add(i,a,a+glm::vec3(.01f,0,0),a+glm::vec3(0,.01f,0));
+        }
+        serial.Prepare();
+        parallel.Prepare(&pool);
+        for (int i = 0; i < count; i += 13)
+        {
+            const glm::vec3 p((i%73)*.01f+.002f,(i/73)*.01f+.002f,.003f);
+            glm::dvec3 n{}, m{};
+            double x = 0, y = 0;
+            LayerContact::Binding a{}, b{};
+            ASSERT_TRUE(serial.Support(p,.032,n,x,&a));
+            ASSERT_TRUE(parallel.Support(p,.032,m,y,&b));
+            EXPECT_EQ(a.Face,b.Face);
+            EXPECT_EQ(a.Weights,b.Weights);
+            EXPECT_EQ(n,m);
+            EXPECT_EQ(x,y);
+            const auto q = p+glm::vec3(0,.01f,-.01f);
+            const auto r = p+glm::vec3(.01f,0,.01f);
+            EXPECT_EQ(serial.FaceCorrection(p,q,r,.001f),parallel.FaceCorrection(p,q,r,.001f));
+        }
+    }
+}

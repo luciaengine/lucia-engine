@@ -228,7 +228,7 @@ public:
     {
         // The lattice fallback can enter smoothing without a prior FitPose.
         // No worker may trigger lazy construction on the shared pose.
-        m_Pose.Prepare();
+        m_Pose.Prepare(Pool);
         JobSystem::ParallelFor(Pool,count,[&](size_t begin, size_t end) {
             for (size_t i = begin; i < end; ++i)
                 query(i);
@@ -239,7 +239,7 @@ public:
     {
         if (binding)
             m_Rest.Prepare();
-        m_Pose.Prepare();
+        m_Pose.Prepare(Pool);
     }
 
     void FitRest(std::vector<Point>& points) const { Project(m_Rest,points); }
@@ -279,30 +279,35 @@ private:
         for (const auto& support : deepSupports)
             if (support.Lift > 0)
                 supports[key(cell(support.P))].push_back(support);
-        const auto& grid = supports;
+        // A deep support affects only its own cell and 26 neighbors.
+        // Index those cells once per support bucket in the same x,y,z
+        // order as a per-vertex search to preserve accumulation ties.
+        FastHashMap<int,std::vector<std::span<const Support>>> neighborhoods;
+        if (!supports.empty())
+            for (int x = -1; x <= 1; ++x)
+                for (int y = -1; y <= 1; ++y)
+                    for (int z = -1; z <= 1; ++z)
+                        for (const auto& [source,bucket] : supports)
+                            neighborhoods[source-key({x,y,z})].emplace_back(bucket);
+        const auto& grid = neighborhoods;
         if (!grid.empty())
             QueryPoints(points.size(),[&](size_t i) {
                 const glm::dvec3 p(points[i]);
-                const auto center = cell(p);
+                const auto found = grid.find(key(cell(p)));
+                if (found == grid.end())
+                    return;
                 glm::dvec3 normal(0);
                 double lift = 0;
-                for (int x = -1; x <= 1; ++x)
-                    for (int y = -1; y <= 1; ++y)
-                        for (int z = -1; z <= 1; ++z)
-                        {
-                            const auto found = grid.find(key(center+glm::ivec3(x,y,z)));
-                            if (found == grid.end())
-                                continue;
-                            for (const auto& support : found->second)
-                            {
-                                const auto d = support.P-p;
-                                const double height = support.Lift*(1-glm::dot(d,d)/(reach*reach));
-                                if (height <= 0)
-                                    continue;
-                                normal += support.N*(height*height*support.Lift);
-                                lift = std::max(lift,height);
-                            }
-                        }
+                for (const auto bucket : found->second)
+                    for (const auto& support : bucket)
+                    {
+                        const auto d = support.P-p;
+                        const double height = support.Lift*(1-glm::dot(d,d)/(reach*reach));
+                        if (height <= 0)
+                            continue;
+                        normal += support.N*(height*height*support.Lift);
+                        lift = std::max(lift,height);
+                    }
                 if (glm::length(normal) == 0.)
                     return;
                 auto candidate = p+normal*(lift/glm::length(normal));

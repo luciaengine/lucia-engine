@@ -128,11 +128,6 @@ class LayerContact
             box.Low = glm::min(box.Low,m_Faces[i].Low);
             box.High = glm::max(box.High,m_Faces[i].High);
         }
-        if (m_Projection)
-        {
-            m_Nodes.emplace_back();
-            m_Ends.emplace_back();
-        }
         box.Index = first;
         m_Nodes[node] = box;
         if (last-first <= (m_Projection ? 6u : 8u))
@@ -162,17 +157,30 @@ class LayerContact
                 [axis](const Bounds& a,const Bounds& b) {
                     return a.Low[axis]+a.High[axis] < b.Low[axis]+b.High[axis];
                 });
-        if (!m_Projection && pool && last-first >= 2048 && depth < 3)
+        if (pool && last-first >= 2048 && depth < 3 && mid-first > 6)
         {
-            const size_t right = node+1+NodeCount(mid-first);
+            // A spatial split has no predictable node count. A binary
+            // tree over n faces has at most 2n-1 nodes, even if skewed.
+            const size_t right = node+1+(m_Projection ? 2*(mid-first)-1 : NodeCount(mid-first));
+            size_t leftEnd = 0, end = 0;
             JobSystem::ParallelFor(pool,2,[&](size_t child) {
                 if (child)
-                    Build(mid,last,right,pool,depth+1);
+                    end = Build(mid,last,right,pool,depth+1);
                 else
-                    Build(first,mid,node+1,pool,depth+1);
+                    leftEnd = Build(first,mid,node+1,pool,depth+1);
             });
-            m_Nodes[node].Index = right+NodeCount(last-mid);
-            return m_Nodes[node].Index;
+            if (leftEnd < right)
+            {
+                // Both stackless traversal and nearest-first descent
+                // skip the unused tail of the left subtree.
+                constexpr float limit = std::numeric_limits<float>::max();
+                m_Nodes[leftEnd] = {glm::vec3(limit),glm::vec3(-limit),right};
+                m_Ends[leftEnd] = 0;
+                if (!m_Ends[node+1])
+                    m_Nodes[node+1].Index = right;
+            }
+            m_Nodes[node].Index = end;
+            return end;
         }
         const auto right = Build(first,mid,node+1,nullptr,depth+1);
         const auto end = Build(mid,last,right,nullptr,depth+1);
@@ -424,13 +432,13 @@ public:
         if (m_Built < m_Faces.size())
         {
             const auto first = m_Nodes.size();
-            if (!m_Projection)
-            {
-                const auto end = first+NodeCount(m_Faces.size()-m_Built);
-                m_Nodes.resize(end);
-                m_Ends.resize(end);
-            }
-            Build(m_Built,m_Faces.size(),first,pool);
+            const auto count = m_Faces.size()-m_Built;
+            const auto capacity = first+(m_Projection ? 2*count-1 : NodeCount(count));
+            m_Nodes.resize(capacity);
+            m_Ends.resize(capacity);
+            const auto end = Build(m_Built,m_Faces.size(),first,pool);
+            m_Nodes.resize(end);
+            m_Ends.resize(end);
             m_Built = m_Faces.size();
         }
     }

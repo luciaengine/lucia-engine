@@ -318,7 +318,7 @@ class LiveCloth
                     const auto face = faceAt(i);
                     m_FaceDelta[face] = resolve(face);
                 }
-            },64,{.Helpers = 5});
+            },32,{.Helpers = 6});
             for (size_t i = 0; i < count; ++i)
             {
                 const auto face = faceAt(i);
@@ -485,15 +485,15 @@ public:
         const bool bound = conform && m_Lattice.Follow(contacts.Body,palette,m_Unsmoothed);
         if (bound)
         {
-            for (size_t i = 0; i < n; ++i)
+            contacts.Body.QueryPoints(n,[&](size_t i) {
                 m_Unsmoothed[i] = contacts.Folds.Apply(mesh,i,id,m_Bind[i],m_Unsmoothed[i]);
+            });
             if (!m_Playback)
                 contacts.Body.FitPose(m_Unsmoothed);
         }
         if (!initial)
             m_Start = m_Current;
-        for (size_t i = 0; i < n; ++i)
-        {
+        contacts.Body.QueryPoints(n,[&](size_t i) {
             const auto skin = ClothSkin(mesh,i,palette);
             Point target(skin*glm::vec4(m_Bind[i],1));
             m_Skinned[i] = target;
@@ -511,7 +511,7 @@ public:
             }
             m_Inverse[i] = glm::inverse(glm::mat3(skin));
             m_Target[i] = target;
-        }
+        });
         if (conform && !m_Playback)
         {
             m_Unsmoothed = m_Target;
