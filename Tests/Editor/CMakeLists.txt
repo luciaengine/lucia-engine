@@ -1523,6 +1523,7 @@ set(EDITOR_TEST_SOURCES
     MarkupsPanelHeaderTests.cpp
     InspectorEntityHeaderLayoutTests.cpp
     AssetFieldThumbnailTests.cpp
+    MossDistributionTests.cpp
     TerrainHeightmapExtractionTests.cpp
     EditorPreferencesEnvironment.cpp
     GraphPreviewAtlasPreparationTests.cpp
