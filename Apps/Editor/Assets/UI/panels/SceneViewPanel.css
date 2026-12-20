@@ -779,6 +779,14 @@ button.tool-overlay-icon,
 }
 .moss-brush-title { font-weight: bold; }
 .moss-brush-mode { width: 136px; }
-.moss-brush-slider { width: 82px; }
+.moss-brush-slider { width: 120px; height: 24px; }
+.moss-brush-preview {
+    width: 28px;
+    height: 28px;
+    background-image: url("editor:Textures/Moss/Brush.png");
+    background-size: contain;
+    background-repeat: no-repeat;
+    pointer-events: none;
+}
 .moss-brush-size { min-width: 42px; }
 .moss-brush-seed { width: 46px; }

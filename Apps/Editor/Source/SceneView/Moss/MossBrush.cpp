@@ -22,7 +22,6 @@
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Slider.h"
-#include "UI/EditorIcons.h"
 #include "UndoRedo/EntityComponentsEdit.h"
 #include "UndoRedo/UndoRedoService.h"
 
@@ -131,7 +130,6 @@ class MossBrush final : public ISceneTool, public IGizmo
         if (event.alt || event.button == PointerButton::Right)
             return;
         Scene::PickOptions options;
-        options.RestrictToEntity = m_Target;
         options.WaitForMeshBvh = event.phase == PointerPhase::Down;
         const auto result = Scene::RaycastScene(event.Ray, m_View.GetWorld(), options);
         if (!result.Hit || result.Best.MeshBvhPending)
@@ -143,7 +141,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         if (event.phase == PointerPhase::Down && event.button == PointerButton::Left)
         {
             auto* undo = m_View.GetUndoRedoService();
-            if (!undo || m_Target.IsValid())
+            if (!undo || m_StrokeSurface.IsValid())
                 return;
             auto& engine = EngineCore::GetInstance();
             const auto relative = std::filesystem::path("Textures/Moss/Brush.png");
@@ -162,16 +160,18 @@ class MossBrush final : public ISceneTool, public IGizmo
             m_Texture = registered.Value();
             if (m_Texture.IsNull())
                 return;
-            m_Target = m_Hover->Entity;
+            m_StrokeSurface = m_Hover->Entity;
             undo->BeginCompound(m_Settings->Mode == BrushMode::Auto ? "Auto place moss and wear" : m_Settings->Mode == BrushMode::Wear ? "Wear moss"
                                                                                                                                        : "Paint moss");
             m_Last.reset();
         }
-        if (!m_Target.IsValid() || event.phase == PointerPhase::Up)
+        if (!m_StrokeSurface.IsValid() || event.phase == PointerPhase::Up)
             return;
         const auto& hit = *m_Hover;
-        if (m_Last && ((hit.Point - *m_Last).Length() < m_Settings->Radius * 0.55f || m_Settings->Mode == BrushMode::Auto))
+        if (m_Last && (m_Settings->Mode == BrushMode::Auto ||
+                       (hit.Entity == m_StrokeSurface && (hit.Point - *m_Last).Length() < m_Settings->Radius * 0.55f)))
             return;
+        m_StrokeSurface = hit.Entity;
         m_Last = hit.Point;
         if (m_Settings->Mode == BrushMode::Auto)
             AutoPlace(hit);
@@ -184,9 +184,9 @@ class MossBrush final : public ISceneTool, public IGizmo
   private:
     void FinishStroke()
     {
-        if (m_Target.IsValid())
+        if (m_StrokeSurface.IsValid())
             m_View.GetUndoRedoService()->EndCompound();
-        m_Target = {};
+        m_StrokeSurface = {};
         m_Last.reset();
     }
     void Paint(const Scene::PickHit& hit, float radius, float opacity)
@@ -283,7 +283,7 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::shared_ptr<BrushSettings> m_Settings;
     std::optional<Scene::PickHit> m_Hover;
     std::optional<WorldPosition> m_Last;
-    ECS::EntityHandle m_Target{};
+    ECS::EntityHandle m_StrokeSurface{};
     GUID m_Texture{};
 };
 } // namespace
@@ -338,10 +338,13 @@ void UpdateMossBrushPalette(UIElement& viewport, SceneViewController& view)
                                 { settings->Seed = seed->GetSelectedIndex() + 1; });
         radius->SetMin(0.05f);
         radius->SetMax(5.0f);
-        radius->SetOnValueChanged([settings, size](const float& value)
-                                  {
+        auto updateRadius = [settings, size](const float& value)
+        {
             settings->Radius = value;
-            size->SetText(std::to_string(static_cast<int>(std::lround(100 * value))) + " cm"); });
+            size->SetText(std::to_string(static_cast<int>(std::lround(100 * value))) + " cm");
+        };
+        radius->SetOnValueChanging(updateRadius);
+        radius->SetOnValueChanged(updateRadius);
     }
     const int index = settings->Mode == BrushMode::Auto ? 3 : settings->Mode == BrushMode::Wear ? 2
                                                           : settings->Lichen                    ? 1
@@ -357,7 +360,7 @@ void RegisterMossBrush()
 {
     SceneViewToolStripEntry entry;
     entry.Id = "mossPaint";
-    entry.Icon = EditorIcons::kBrush;
+    entry.Icon = "editor:Textures/Moss/Brush.png";
     entry.Tooltip = "Moss brush. Paint moss and lichen, wear existing patches or place by slope.";
     entry.CreateTool = [](SceneViewController& view)
     { return std::make_unique<MossBrush>(view, std::make_shared<BrushSettings>()); };

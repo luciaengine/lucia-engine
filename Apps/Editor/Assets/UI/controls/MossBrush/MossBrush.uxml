@@ -1,4 +1,5 @@
 <UIElement id="MossBrushPalette" class="moss-brush-palette">
+  <UIElement id="MossBrushPreview" class="moss-brush-preview" />
   <Label text="Moss brush" class="moss-brush-title" />
   <Dropdown id="MossBrushMode" class="moss-brush-mode" />
   <Label text="Radius" />
