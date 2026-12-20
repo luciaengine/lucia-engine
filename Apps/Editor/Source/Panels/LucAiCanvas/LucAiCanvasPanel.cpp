@@ -220,7 +220,7 @@ LucAiCanvasPanel::~LucAiCanvasPanel()
         m_TextResize->Undo.Commit();
     m_ContextMenu.reset();
     if (m_Cancel)
-        m_Cancel->Stop();
+        m_Cancel->store(true);
     if (m_Job.IsValid())
         m_Job.Cancel();
 }
@@ -1953,7 +1953,7 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake)
     m_NextTask = m_Completed = m_Succeeded = 0;
     for (const auto& task : m_Tasks)
         m_TaskStatus.InsertOrAssign(task.NodeId, {"Queued", {}});
-    m_Cancel = std::make_shared<GenerationCancellation>();
+    m_Cancel = std::make_shared<std::atomic<bool>>(false);
     m_ListDirty = true;
     RefreshRunControls();
     StartNextTask();
@@ -1963,7 +1963,7 @@ void LucAiCanvasPanel::StopRun()
 {
     if (!m_Cancel)
         return;
-    m_Cancel->Stop();
+    m_Cancel->store(true);
     const auto& task = m_Tasks[m_NextTask];
     SetStatus(task.Video && !task.LocalVideo ? "Stopping locally. MiniMax may continue generating online…" :
                                                "Stopping generation…");
@@ -1973,7 +1973,7 @@ void LucAiCanvasPanel::StartNextTask()
 {
     while (m_NextTask < m_Tasks.size())
     {
-        if (m_Cancel->Requested.load())
+        if (m_Cancel->load())
             break;
         auto task = m_Tasks[m_NextTask];
         if (!task.UpstreamImageId.empty())
@@ -1992,8 +1992,8 @@ void LucAiCanvasPanel::StartNextTask()
         const auto id = task.NodeId;
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
             if (task.LocalVideo)
-                return GenerateLocalCanvasVideo(task, root, cancel->Requested);
-            return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, cancel->Requested);
+                return GenerateLocalCanvasVideo(task, root, *cancel);
+            return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
         });
         if (!m_Job.IsValid())
         {
@@ -2018,6 +2018,12 @@ void LucAiCanvasPanel::FinishTask()
     if (!m_Job.TryGetResult(result))
         result.Error = "The generation job did not return a result.";
 
+    if (!result.Pending.Id.empty() && !m_Cancel->load())
+    {
+        m_Job = {};
+        m_PendingVideo = std::move(result.Pending);
+        return;
+    }
     if (!result.File.empty())
     {
         if (m_Collaboration)
@@ -2041,7 +2047,7 @@ void LucAiCanvasPanel::FinishTask()
         m_ResultsDirty = true;
     }
     else
-        m_TaskStatus.InsertOrAssign(id, {m_Cancel->Requested.load() ? "Stopped" : "Failed", result.Error});
+        m_TaskStatus.InsertOrAssign(id, {m_Cancel->load() ? "Stopped" : "Failed", result.Error});
 
     ++m_Completed;
     ++m_NextTask;
@@ -2052,9 +2058,10 @@ void LucAiCanvasPanel::FinishTask()
 
 void LucAiCanvasPanel::FinishRun()
 {
-    const bool stopped = m_Cancel->Requested.load();
+    const bool stopped = m_Cancel->load();
     for (; m_NextTask < m_Tasks.size(); ++m_NextTask)
         m_TaskStatus.InsertOrAssign(m_Tasks[m_NextTask].NodeId, {"Stopped", {}});
+    m_PendingVideo = {};
     m_Cancel.reset();
 
     const bool saved = m_Succeeded == 0 || SaveWorkflow();
@@ -2093,6 +2100,20 @@ void LucAiCanvasPanel::Update()
         m_Canvas.Get()->FlushDeferredModelMutation();
     if (m_Job.IsValid() && m_Job.IsDone())
         FinishTask();
+    if (!m_PendingVideo.Id.empty())
+    {
+        if (m_Cancel->load())
+            FinishRun();
+        else if (std::chrono::steady_clock::now() >= m_PendingVideo.NextQuery)
+        {
+            m_Job = m_Channel->Submit([video = std::exchange(m_PendingVideo, PendingVideo{}),
+                                       root = m_ProjectRoot, cancel = m_Cancel]() mutable {
+                return CheckCanvasVideo(std::move(video), root, *cancel);
+            });
+            if (!m_Job.IsValid())
+                FinishTask();
+        }
+    }
     UpdateCollaboration();
     if (m_ListDirty)
         RefreshList();

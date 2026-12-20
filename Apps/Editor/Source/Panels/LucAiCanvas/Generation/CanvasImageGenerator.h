@@ -1,7 +1,7 @@
 #pragma once
 
 #include <atomic>
-#include <semaphore>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -10,10 +10,20 @@ namespace GameEngine::Editor::LucAi
 {
 struct GenerationTask;
 
+// Only the submission job can create a remote task. Subsequent jobs carry
+// its id and the original deadline, never the billable request body.
+struct PendingVideo
+{
+    std::string Id;
+    std::chrono::steady_clock::time_point Deadline{};
+    std::chrono::steady_clock::time_point NextQuery{};
+};
+
 struct GenerationResult
 {
     std::filesystem::path File;
     std::string Error;
+    PendingVideo Pending{};
 };
 
 /// Resolve a project-relative asset path, including any symlinks.
@@ -37,25 +47,13 @@ std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRo
 /// Project-relative cache path for a video received from collaboration.
 std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative);
 
-// A single blocking generation job can be inside an HTTP call or waiting for the
-// next status query. Stop both without polling or submitting a second generation.
-struct GenerationCancellation
-{
-    std::atomic<bool> Requested{false};
-    std::binary_semaphore Wake{0};
-
-    void Stop()
-    {
-        if (!Requested.exchange(true))
-            Wake.release();
-    }
-};
-
 /// Execute on a blocking job channel. The result file is relative to the project.
 GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel);
 GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
-                                     GenerationCancellation& cancellation);
+                                     const std::atomic<bool>& cancel);
+GenerationResult CheckCanvasVideo(PendingVideo video, const std::filesystem::path& projectRoot,
+                                  const std::atomic<bool>& cancel);
 /// Empty when the local backend has an executable and a weights directory.
 std::string LocalVideoConfigurationError();
 GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,

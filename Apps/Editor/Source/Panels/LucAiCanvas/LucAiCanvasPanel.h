@@ -156,7 +156,8 @@ private:
 
     std::unique_ptr<JobSystem::JobChannel> m_Channel;
     JobSystem::TaskHandle m_Job;
-    std::shared_ptr<GenerationCancellation> m_Cancel;
+    std::shared_ptr<std::atomic<bool>> m_Cancel;
+    PendingVideo m_PendingVideo;
     std::vector<GenerationTask> m_Tasks;
     FlatMap<std::string, TaskStatus> m_TaskStatus;
     FlatMap<std::string, std::filesystem::path> m_RunImages;

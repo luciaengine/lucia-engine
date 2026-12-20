@@ -80,9 +80,8 @@ GenerationResult SaveCanvasVideo(std::string_view bytes, const std::filesystem::
 }
 
 GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
-                                     GenerationCancellation& cancellation)
+                                     const std::atomic<bool>& cancel)
 {
-    const auto& cancel = cancellation.Requested;
     const char* key = std::getenv("MINIMAX_API_KEY");
     if (!key || !*key)
         return {{}, "Set MINIMAX_API_KEY in the editor environment to use MiniMax H3."};
@@ -115,43 +114,49 @@ GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::file
     const auto id = JsonString(reply, "task_id");
     if (id.empty())
         return {{}, "MiniMax returned no task ID."};
-    const auto query = kQueryUrl + HttpClient::UrlEncode(std::string(id));
-    const auto deadline = std::chrono::steady_clock::now() + 25min;
-    while (std::chrono::steady_clock::now() < deadline)
-    {
-        if (cancel.load())
-            break;
-        const auto response = HttpClient::Get(query, {{"Authorization", authorization}},
-            {.MaxResponseBytes = kMaxJsonBytes, .Timeout = 30s, .Cancellation = &cancel});
-        if (cancel.load())
-            break;
-        if (response.success)
-        {
-            const auto update = Json::parse(response.body, nullptr, false);
-            const auto taskInfo = update.find("task");
-            if (taskInfo == update.end())
-                return {{}, "MiniMax returned no task status."};
-            const auto status = JsonString(*taskInfo, "status");
-            if (status == "succeeded")
-            {
-                const auto result = taskInfo->find("content");
-                return SaveVideo(result == taskInfo->end() ? std::string_view{} : JsonString(*result, "url"),
-                                 projectRoot, cancel);
-            }
-            if (status == "failed" || status == "cancelled")
-                return {{}, status == "failed" ? "MiniMax could not generate the video. Check the prompt and first frame." :
-                                                 "MiniMax cancelled the video task."};
-            if (status != "queued" && status != "running")
-                return {{}, "MiniMax reported an unknown video task status."};
-        }
-        else if (response.statusCode >= 400 && response.statusCode < 500 && response.statusCode != 429)
-            return {{}, RequestError(response.statusCode)};
+    const auto now = std::chrono::steady_clock::now();
+    return {{}, {}, {std::string(id), now + 25min, now}};
+}
 
-        // Retry status checks without submitting another billable generation.
-        if (cancellation.Wake.try_acquire_until(std::min(deadline, std::chrono::steady_clock::now() + 5s)))
-            break;
+GenerationResult CheckCanvasVideo(PendingVideo video, const std::filesystem::path& projectRoot,
+                                  const std::atomic<bool>& cancel)
+{
+    if (cancel.load())
+        return {{}, "Stopped locally. The MiniMax task may continue online."};
+    if (std::chrono::steady_clock::now() >= video.Deadline)
+        return {{}, "Timed out waiting for MiniMax. Task ID " + video.Id + "."};
+    const char* key = std::getenv("MINIMAX_API_KEY");
+    if (!key || !*key)
+        return {{}, "Set MINIMAX_API_KEY in the editor environment to use MiniMax H3."};
+    const auto authorization = "Bearer " + std::string(key);
+    const auto query = kQueryUrl + HttpClient::UrlEncode(video.Id);
+    const auto response = HttpClient::Get(query, {{"Authorization", authorization}},
+        {.MaxResponseBytes = kMaxJsonBytes, .Timeout = 30s, .Cancellation = &cancel});
+    if (cancel.load())
+        return {{}, "Stopped locally. The MiniMax task may continue online."};
+    if (response.success)
+    {
+        const auto update = Json::parse(response.body, nullptr, false);
+        const auto taskInfo = update.find("task");
+        if (taskInfo == update.end())
+            return {{}, "MiniMax returned no task status."};
+        const auto status = JsonString(*taskInfo, "status");
+        if (status == "succeeded")
+        {
+            const auto result = taskInfo->find("content");
+            return SaveVideo(result == taskInfo->end() ? std::string_view{} : JsonString(*result, "url"),
+                             projectRoot, cancel);
+        }
+        if (status == "failed" || status == "cancelled")
+            return {{}, status == "failed" ? "MiniMax could not generate the video. Check the prompt and first frame." :
+                                             "MiniMax cancelled the video task."};
+        if (status != "queued" && status != "running")
+            return {{}, "MiniMax reported an unknown video task status."};
     }
-    return {{}, cancel.load() ? "Stopped locally. The MiniMax task may continue online." :
-                               "Timed out waiting for MiniMax. Task ID " + std::string(id) + "."};
+    else if (response.statusCode >= 400 && response.statusCode < 500 && response.statusCode != 429)
+        return {{}, RequestError(response.statusCode)};
+
+    video.NextQuery = std::min(video.Deadline, std::chrono::steady_clock::now() + 5s);
+    return {{}, {}, std::move(video)};
 }
 } // namespace GameEngine::Editor::LucAi
