@@ -303,10 +303,14 @@ FlatMap<std::string, FieldT> MakeFieldMap(std::initializer_list<std::pair<const 
     return map;
 }
 
-const FlatMap<std::string, float32 Components::TerrainGrass::*>& FloatFieldMap()
+using GrassFloatMember = float32 Components::TerrainGrass::*;
+using GrassUintMember = uint32 Components::TerrainGrass::*;
+using GrassBoolMember = bool Components::TerrainGrass::*;
+
+const FlatMap<std::string, GrassFloatMember>& FloatFieldMap()
 {
-    static const FlatMap<std::string, float32 Components::TerrainGrass::*> kMap =
-        MakeFieldMap<float32 Components::TerrainGrass::*>({
+    static const FlatMap<std::string, GrassFloatMember> kMap =
+        MakeFieldMap<GrassFloatMember>({
         {"bladespersquaremeter", &Components::TerrainGrass::BladesPerSquareMeter},
         {"densitybladespersquaremeter", &Components::TerrainGrass::BladesPerSquareMeter},
         {"density", &Components::TerrainGrass::BladesPerSquareMeter},
@@ -357,10 +361,10 @@ const FlatMap<std::string, float32 Components::TerrainGrass::*>& FloatFieldMap()
     return kMap;
 }
 
-const FlatMap<std::string, uint32 Components::TerrainGrass::*>& UintFieldMap()
+const FlatMap<std::string, GrassUintMember>& UintFieldMap()
 {
-    static const FlatMap<std::string, uint32 Components::TerrainGrass::*> kMap =
-        MakeFieldMap<uint32 Components::TerrainGrass::*>({
+    static const FlatMap<std::string, GrassUintMember> kMap =
+        MakeFieldMap<GrassUintMember>({
             {"bladesegments", &Components::TerrainGrass::BladeSegments},
         {"layerindex", &Components::TerrainGrass::LayerIndex},
         {"atlascolumns", &Components::TerrainGrass::AtlasColumns},
@@ -370,10 +374,10 @@ const FlatMap<std::string, uint32 Components::TerrainGrass::*>& UintFieldMap()
     return kMap;
 }
 
-const FlatMap<std::string, bool Components::TerrainGrass::*>& BoolFieldMap()
+const FlatMap<std::string, GrassBoolMember>& BoolFieldMap()
 {
-    static const FlatMap<std::string, bool Components::TerrainGrass::*> kMap =
-        MakeFieldMap<bool Components::TerrainGrass::*>({
+    static const FlatMap<std::string, GrassBoolMember> kMap =
+        MakeFieldMap<GrassBoolMember>({
         {"texturegrass", &Components::TerrainGrass::TextureGrass},
         {"usesplatrootcolor", &Components::TerrainGrass::UseSplatRootColor},
         {"colorusesplatrootcolor", &Components::TerrainGrass::UseSplatRootColor},
@@ -381,10 +385,10 @@ const FlatMap<std::string, bool Components::TerrainGrass::*>& BoolFieldMap()
     return kMap;
 }
 
-const FlatMap<std::string, uint32 Components::TerrainGrass::*>& ColorFieldMap()
+const FlatMap<std::string, GrassUintMember>& ColorFieldMap()
 {
-    static const FlatMap<std::string, uint32 Components::TerrainGrass::*> kMap =
-        MakeFieldMap<uint32 Components::TerrainGrass::*>({
+    static const FlatMap<std::string, GrassUintMember> kMap =
+        MakeFieldMap<GrassUintMember>({
             {"rootcolor", &Components::TerrainGrass::RootColor},
         {"colorrootcolor", &Components::TerrainGrass::RootColor},
         {"tipcolor", &Components::TerrainGrass::TipColor},

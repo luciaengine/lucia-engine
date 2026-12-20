@@ -36,6 +36,12 @@ endif()
 if(VCPKG_TARGET_IS_APPLE AND VCPKG_TARGET_ARCHITECTURE STREQUAL "x64")
     vcpkg_list(APPEND OPTIONS "-DASTCENC_ISA_SSE41=ON") # use x86_64, not x64_64h
 endif()
+if(VCPKG_TARGET_IS_LINUX)
+    # basisu's SSE kernels refuse a compile that sees the AVX macros, and the
+    # GCC 15 compile on Ubuntu 26.04 defines them. The scalar kernels carry
+    # the encode on Linux.
+    vcpkg_list(APPEND OPTIONS "-DBASISU_SUPPORT_SSE=OFF")
+endif()
 
 vcpkg_check_features(OUT_FEATURE_OPTIONS FEATURE_OPTIONS
     FEATURES

@@ -15,6 +15,7 @@
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Thumbnails/AssetThumbnailHandler.h"
 #include "Thumbnails/IThumbnailProvider.h"
 #include "UI/Controls/TreeView.h"
 #include "UI/UIElement.h"

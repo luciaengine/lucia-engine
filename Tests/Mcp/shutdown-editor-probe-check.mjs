@@ -690,11 +690,12 @@ try {
         const nodeListener = await startFakeEditor({ statePayload: editorStatePayload() });
         const cli = await runCliJson(['shutdown_editor', '--port', String(nodeListener.port)]);
         const errorText = String(cli.envelope?.error ?? cli.stdout);
+        // `ps -o comm=` names the main thread: "node" on macOS, "MainThread" on Linux, where Node names its main thread.
         check('arm 10: live CLI shutdown_editor identifies this node process as not-editor and never sends shutdown',
               cli.code !== 0
                   && cli.envelope?.ok === false
                   && /is not an Editor process/.test(errorText)
-                  && /node/i.test(errorText)
+                  && /node|MainThread/i.test(errorText)
                   && nodeListener.received.length === 0,
               JSON.stringify({ code: cli.code, envelope: cli.envelope, received: nodeListener.received }));
     }

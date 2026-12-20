@@ -594,8 +594,13 @@ TEST_F(SceneResolveFrameTest, OnlyDrainNowWaitsForStandaloneMaterials)
     build.StepBudgeted(world, *m_Services, std::chrono::milliseconds(0));
     EXPECT_LT(std::chrono::steady_clock::now() - start, kAFrameThatWaited) << "the step waited for a material";
     EXPECT_TRUE(build.IsActive());
-    EXPECT_TRUE(m_Gate.WaitForEntered(3)) << "the materials were not all requested at once: "
-                                          << m_Gate.Entered() << " of 3 loads started";
+    const size_t workers = EngineCore::GetInstance().GetJobSystem().GetWorkerCount();
+    const int expectedConcurrent = std::min<int>(3, static_cast<int>(workers > 2 ? workers - 2 : 1));
+    EXPECT_TRUE(m_Gate.WaitForEntered(expectedConcurrent))
+        << "the materials were not requested at once: " << m_Gate.Entered() << " of " << expectedConcurrent
+        << " expected concurrent decodes started";
+    EXPECT_GE(EngineCore::GetInstance().GetAssetManager().GetInFlightLoadCount(), 3u)
+        << "not all 3 standalone materials were queued in flight";
 
     // DrainNow, with the loads still held, waits until they land.
     constexpr auto kHeldFor = std::chrono::milliseconds(200);
@@ -609,6 +614,7 @@ TEST_F(SceneResolveFrameTest, OnlyDrainNowWaitsForStandaloneMaterials)
     releaser.join();
     EXPECT_GE(drained, kHeldFor / 2) << "DrainNow returned before the held loads landed";
     EXPECT_TRUE(build.IsComplete());
+    EXPECT_EQ(m_Gate.Entered(), 3);
     EXPECT_TRUE(MaterialRegistered(first) && MaterialRegistered(second) && MaterialRegistered(third))
         << "DrainNow returned with a material unregistered";
 }

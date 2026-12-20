@@ -139,7 +139,7 @@ MaterialGraphDocument BuildBrickWall(uint32 size, uint32 seed)
     ao.Params.InsertOrAssign("radius", NumVal(10.0f));
     ao.Params.InsertOrAssign("strength", NumVal(1.3f));
 
-    auto& roughInvert = PushNode(doc, 7, "invert", 220.0f, 260.0f);
+    PushNode(doc, 7, "invert", 220.0f, 260.0f);
     auto& roughLevels = PushNode(doc, 8, "levels", 460.0f, 360.0f);
     roughLevels.Params.InsertOrAssign("outLow", NumVal(0.58f));
     roughLevels.Params.InsertOrAssign("outHigh", NumVal(0.94f));
@@ -259,7 +259,7 @@ MaterialGraphDocument BuildBrushedMetal(uint32 size, uint32 seed)
     streak.Params.InsertOrAssign("scaleX", NumVal(1.0f));
     streak.Params.InsertOrAssign("scaleY", NumVal(14.0f));
 
-    auto& streakGray = PushNode(doc, 3, "grayscale", 380.0f, 0.0f);
+    PushNode(doc, 3, "grayscale", 380.0f, 0.0f);
 
     auto& heightLevels = PushNode(doc, 4, "levels", 540.0f, 0.0f);
     heightLevels.Params.InsertOrAssign("inLow", NumVal(0.25f));
@@ -332,7 +332,7 @@ MaterialGraphDocument BuildWoodPlanks(uint32 size, uint32 seed)
     grainStretch.Params.InsertOrAssign("scaleX", NumVal(1.0f));
     grainStretch.Params.InsertOrAssign("scaleY", NumVal(12.0f));
 
-    auto& grainGray = PushNode(doc, 4, "grayscale", 340.0f, 180.0f);
+    PushNode(doc, 4, "grayscale", 340.0f, 180.0f);
 
     auto& combined = PushNode(doc, 5, "blend", 500.0f, 80.0f);
     combined.Params.InsertOrAssign("mode", ChoiceVal("overlay"));
@@ -424,7 +424,7 @@ MaterialGraphDocument BuildMossyStone(uint32 size, uint32 seed)
                      {1.00f, {0.31f, 0.45f, 0.14f, 1.0f}},
                  }));
 
-    auto& albedoMix = PushNode(doc, 7, "mix", 640.0f, 40.0f);
+    PushNode(doc, 7, "mix", 640.0f, 40.0f);
     auto& normal = PushNode(doc, 8, "normal_from_height", 640.0f, 180.0f);
     normal.Params.InsertOrAssign("strength", NumVal(4.2f));
 

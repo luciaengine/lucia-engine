@@ -20,23 +20,23 @@ TEST(TileMapParallax, FactorOneIsWorldLockedIdentity)
 TEST(TileMapParallax, FactorZeroLocksToTheCamera)
 {
     const ParallaxOffset offset = ComputeParallaxOffset(37.0f, -12.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-    EXPECT_FLOAT_EQ(offset.X, 37.0f);
-    EXPECT_FLOAT_EQ(offset.Y, -12.0f);
+    EXPECT_DOUBLE_EQ(offset.X, 37.0);
+    EXPECT_DOUBLE_EQ(offset.Y, -12.0);
 }
 
 TEST(TileMapParallax, HalfFactorTracksHalfTheCameraMotion)
 {
     const ParallaxOffset offset = ComputeParallaxOffset(100.0f, 40.0f, 0.5f, 0.5f, 0.0f, 0.0f);
-    EXPECT_FLOAT_EQ(offset.X, 50.0f);
-    EXPECT_FLOAT_EQ(offset.Y, 20.0f);
+    EXPECT_DOUBLE_EQ(offset.X, 50.0);
+    EXPECT_DOUBLE_EQ(offset.Y, 20.0);
 }
 
 TEST(TileMapParallax, AxesAreIndependent)
 {
     // A layer may scroll horizontally but stay pinned vertically.
     const ParallaxOffset offset = ComputeParallaxOffset(80.0f, 60.0f, 1.0f, 0.0f, 0.0f, 0.0f);
-    EXPECT_EQ(offset.X, 0.0f);
-    EXPECT_FLOAT_EQ(offset.Y, 60.0f);
+    EXPECT_EQ(offset.X, 0.0);
+    EXPECT_DOUBLE_EQ(offset.Y, 60.0);
 }
 
 TEST(TileMapParallax, ScreenShiftIsProportionalToFactor)
@@ -50,8 +50,8 @@ TEST(TileMapParallax, ScreenShiftIsProportionalToFactor)
 
     const auto relativeShift = [](float32 camA, float32 camB, float32 factor)
     {
-        const float32 worldA = ComputeParallaxOffset(camA, 0.0f, factor, 1.0f, 0.0f, 0.0f).X;
-        const float32 worldB = ComputeParallaxOffset(camB, 0.0f, factor, 1.0f, 0.0f, 0.0f).X;
+        const float32 worldA = static_cast<float32>(ComputeParallaxOffset(camA, 0.0f, factor, 1.0f, 0.0f, 0.0f).X);
+        const float32 worldB = static_cast<float32>(ComputeParallaxOffset(camB, 0.0f, factor, 1.0f, 0.0f, 0.0f).X);
         // Position relative to the camera, differenced between the two poses.
         return (worldB - camB) - (worldA - camA);
     };
@@ -77,7 +77,7 @@ TEST(TileMapParallax, QuantizedLayerSitsOnWholeTexelsRelativeToTheCamera)
     {
         const float32 camera = 10.0f + static_cast<float32>(step) * kTexel * 0.37f;
         const float32 relative =
-            ComputeParallaxOffset(camera, 0.0f, kFactor, 1.0f, kTexel, 0.0f).X - camera;
+            static_cast<float32>(ComputeParallaxOffset(camera, 0.0f, kFactor, 1.0f, kTexel, 0.0f).X) - camera;
         const float32 texels = relative / kTexel;
         EXPECT_NEAR(texels, std::round(texels), 1e-3f) << "step " << step;
         if (step > 0)
@@ -91,8 +91,8 @@ TEST(TileMapParallax, FactorAboveOneOvertakesTheCamera)
     // Not clamped: a factor above 1 slides the layer against the camera, which is
     // a usable foreground-rush effect rather than an error to reject.
     const ParallaxOffset offset = ComputeParallaxOffset(10.0f, 10.0f, 2.0f, 1.5f, 0.0f, 0.0f);
-    EXPECT_FLOAT_EQ(offset.X, -10.0f);
-    EXPECT_FLOAT_EQ(offset.Y, -5.0f);
+    EXPECT_DOUBLE_EQ(offset.X, -10.0);
+    EXPECT_DOUBLE_EQ(offset.Y, -5.0);
 }
 
 TEST(TileMapParallax, TexelQuantizationSnapsTheLayerToTheGridRelativeToTheCamera)
@@ -104,8 +104,8 @@ TEST(TileMapParallax, TexelQuantizationSnapsTheLayerToTheGridRelativeToTheCamera
     // from the camera, not between texels.
     const ParallaxOffset offset =
         ComputeParallaxOffset(10.03f, 10.03f, 0.5f, 0.5f, kTexel, kTexel);
-    EXPECT_FLOAT_EQ(offset.X - 10.03f, -5.0f);
-    EXPECT_FLOAT_EQ(offset.Y - 10.03f, -5.0f);
+    EXPECT_DOUBLE_EQ(offset.X - 10.03f, -5.0);
+    EXPECT_DOUBLE_EQ(offset.Y - 10.03f, -5.0);
 }
 
 TEST(TileMapParallax, TexelQuantizationNeverMovesMoreThanHalfATexel)
@@ -119,7 +119,7 @@ TEST(TileMapParallax, TexelQuantizationNeverMovesMoreThanHalfATexel)
         const ParallaxOffset exact = ComputeParallaxOffset(camX, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f);
         EXPECT_LE(std::abs(snapped.X - exact.X), kTexel * 0.5f + 1e-6f) << "step " << step;
         // The layer's distance from the camera is an exact multiple of the texel size.
-        const float32 relativeTexels = (snapped.X - camX) / kTexel;
+        const float32 relativeTexels = static_cast<float32>(snapped.X - camX) / kTexel;
         EXPECT_NEAR(relativeTexels, std::round(relativeTexels), 1e-3f) << "step " << step;
     }
 }
@@ -129,8 +129,8 @@ TEST(TileMapParallax, WorldLockedLayerIsUnmovedByQuantization)
     constexpr float32 kTexel = 1.0f / 16.0f;
     const ParallaxOffset offset =
         ComputeParallaxOffset(123.456f, -78.9f, 1.0f, 1.0f, kTexel, kTexel);
-    EXPECT_FLOAT_EQ(offset.X, 0.0f);
-    EXPECT_FLOAT_EQ(offset.Y, 0.0f);
+    EXPECT_DOUBLE_EQ(offset.X, 0.0);
+    EXPECT_DOUBLE_EQ(offset.Y, 0.0);
 }
 
 TEST(TileMapParallax, LargeCameraKeepsSmallContinuousSlide)

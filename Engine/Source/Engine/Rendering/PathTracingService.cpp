@@ -126,7 +126,7 @@ struct alignas(16) DenoiseParamsUBO
 };
 static_assert(sizeof(DenoiseParamsUBO) == 208, "Must match PtDenoiseParams in path_trace_denoise.comp");
 
-struct alignas(16) WfPushConstants
+struct WfPushConstants
 {
     uint32_t SampleIndex = 0u;
     uint32_t BounceIndex = 0u;

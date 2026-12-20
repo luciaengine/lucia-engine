@@ -41,6 +41,11 @@ namespace JobSystem
 /// alignment covers (asserted below).
 struct QueueAllocationTraits : moodycamel::ConcurrentQueueDefaultTraits
 {
+    // A lane starts with 32 shared blocks plus its workers' blocks. A tokenless
+    // producer can cross the default 32-entry index while a consumer still
+    // holds an earlier block. Reserve the next index size before the first fork.
+    static constexpr std::size_t IMPLICIT_INITIAL_INDEX_SIZE = 64;
+
     static void* malloc(std::size_t size) { return ::operator new(size, std::nothrow); }
     static void free(void* pointer) { ::operator delete(pointer); }
 };

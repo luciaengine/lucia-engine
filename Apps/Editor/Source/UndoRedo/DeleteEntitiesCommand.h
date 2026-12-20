@@ -372,8 +372,6 @@ class DeleteEntitiesCommand final : public IEditorCommand
     // system or for one that never had a body.
     void ReleaseSnapshotPhysicsBodies()
     {
-        auto* physicsWorld = PhysicsECS::PhysicsWorldService::TryGet();
-
         for (auto& snap : m_Snapshots)
         {
             if (!snap.entity.IsValid() || !m_World->IsValid(snap.entity))

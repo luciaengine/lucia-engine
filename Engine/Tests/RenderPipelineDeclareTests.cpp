@@ -20109,7 +20109,7 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithShadowMapAsksForItsComputeAndOverl
         GTEST_SKIP() << "No Vulkan device available";
 
     setup.ConfigureBeforeDeclare =
-        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId viewId, CameraId)
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId, CameraId)
     {
         auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
         CascadedShadowConfig shadowCfg{};

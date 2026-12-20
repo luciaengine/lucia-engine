@@ -30,6 +30,9 @@ layout(push_constant) uniform RtReflectPC {
     vec4 sunDirMaxDist;        // xyz to sun, w = max ray distance
     vec4 sunColorRayBias;      // rgb, a = ray bias
     uint frameIndex;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 } pc;
 
 float HashR(uvec3 p)

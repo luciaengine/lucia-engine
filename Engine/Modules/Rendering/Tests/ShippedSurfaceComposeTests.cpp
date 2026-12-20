@@ -518,14 +518,15 @@ struct GrassComposeOutcome
 // costs early-Z exactly as much as one that is: branching around it buys nothing back. That makes
 // the compiled module — not the GLSL source, and not the runtime branch — the only place a
 // "this variant earns early-Z" claim can be settled.
-constexpr uint32_t kSpvOpKill = 252u;                  // `discard`, SPIR-V <= 1.5
-constexpr uint32_t kSpvOpTerminateInvocation = 4416u;  // `discard`, SPIR-V >= 1.6
+constexpr uint32_t kSpvOpKill = 252u;                       // `discard`, SPIR-V <= 1.5
+constexpr uint32_t kSpvOpTerminateInvocation = 4416u;       // `discard`, SPIR-V >= 1.6
+constexpr uint32_t kSpvOpDemoteToHelperInvocation = 5380u;  // `discard`, SPIR-V 1.6 / Vulkan 1.3
 constexpr uint32_t kSpvDecorationNoContraction = 42u; // a `precise` operation
 
 struct SpvFragmentScan
 {
     bool Valid = false;            // the module parsed as SPIR-V from magic to last instruction
-    bool HasKill = false;          // ... and carried OpKill / OpTerminateInvocation
+    bool HasKill = false;          // ... and carried OpKill / OpTerminateInvocation / OpDemoteToHelperInvocation
     bool HasPrecise = false;       // ... and decorated an operation NoContraction
     std::string Error;
 };
@@ -536,7 +537,7 @@ struct FragmentScanCollector
 
     bool Visit(uint32_t opcode, std::span<const uint32_t> operands)
     {
-        if (opcode == kSpvOpKill || opcode == kSpvOpTerminateInvocation)
+        if (opcode == kSpvOpKill || opcode == kSpvOpTerminateInvocation || opcode == kSpvOpDemoteToHelperInvocation)
             Scan.HasKill = true;
         if (opcode == Spirv::kOpDecorate && operands.size() >= 2u && operands[1] == kSpvDecorationNoContraction)
             Scan.HasPrecise = true;
@@ -761,7 +762,7 @@ TEST(ShippedSurfaceCompose, TerrainGrassOpaqueSurfaceCompilesNoFragmentKill)
     const SpvFragmentScan scan = ScanFragmentModule(out.fsSpv);
     ASSERT_TRUE(scan.Valid) << "could not parse the fragment module: " << scan.Error;
     EXPECT_FALSE(scan.HasKill)
-        << "the GRASS_OPAQUE fragment module still carries OpKill/OpTerminateInvocation, so the "
+        << "the GRASS_OPAQUE fragment module still carries OpKill/OpTerminateInvocation/OpDemoteToHelperInvocation, so the "
            "hardware keeps it on late-Z and the opaque draw mode earns no early-Z";
 }
 

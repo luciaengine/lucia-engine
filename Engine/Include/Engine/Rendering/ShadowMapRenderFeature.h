@@ -1279,14 +1279,17 @@ class ShadowMapRenderFeature : public IRenderFeature
     std::optional<StaticLayerVerifyResult> ResolveStaticLayerVerify(Rendering::ViewId viewId, uint32_t cascadeIndex);
 
     // One depth pass of a cascade's casters into `targetLayer` of `target`: `load` is Clear for the first pass and
-    // Load after a pass that wrote the layer. The last pass of the cascade passes `commitsRender`: it commits at exec.
+    // Load after a pass that wrote the layer. The last pass of the cascade passes `commitsRender` along with
+    // `expectedPhysical` and `scheduledFit`, committing the rendered content fit only if the pass executes.
     Rendering::RenderGraph::RGPass DeclareCascadeDepthPass(Rendering::RenderGraph::RGFrame& frame, RenderServices& rs,
                                                            const FeatureDeclareContext& ctx,
                                                            Rendering::RenderGraph::RGTexture target,
                                                            uint32_t targetLayer, uint32_t cascadeIndex,
                                                            const char* passName, Rendering::RenderGraph::RGLoadOp load,
                                                            DepthOnlyPassParamsRG params,
-                                                           const CascadeRenderInputs& cacheIn, bool commitsRender);
+                                                           const CascadeRenderInputs& cacheIn, bool commitsRender,
+                                                           Rendering::TextureHandle expectedPhysical = {},
+                                                           const CascadeContentFit* scheduledFit = nullptr);
     // The verify mode's reference: every caster of the cascade drawn into a scratch layer, then the live layer and
     // the reference copied into one readback slot of the cascade's rings that ResolveStaticLayerVerify compares.
     void DeclareStaticLayerVerify(Rendering::RenderGraph::RGFrame& frame, RenderServices& rs,

@@ -6283,6 +6283,10 @@ canvas.height = 128;
 
 const renderer = new THREE.WebGLRenderer({ canvas, context: gl, antialias: false });
 renderer.setSize(128, 128, false);
+renderer.debug.onShaderError = (context, program, vertex, fragment) => {
+    throw new Error([context.getProgramInfoLog(program), context.getShaderInfoLog(vertex),
+                     context.getShaderInfoLog(fragment)].join('\n'));
+};
 
 // 1. Real THREE.PMREMGenerator from an emissive yellow room scene (exercises CubeCamera / PMREM cubemap passes).
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -6347,8 +6351,8 @@ const instMat = new THREE.RawShaderMaterial({
         void main() {
             float zCoord = (vInstId == 0) ? 0.25 : 0.75;
             vec4 sampleColor = texture(uVolume, vec3(0.5, 0.5, zCoord));
-            uint packed = packUnorm2x16(sampleColor.rg);
-            vec2 unpacked = unpackUnorm2x16(packed);
+            uint packedColor = packUnorm2x16(sampleColor.rg);
+            vec2 unpacked = unpackUnorm2x16(packedColor);
             fragColor = vec4(unpacked, sampleColor.b, 1.0);
         }
     `,

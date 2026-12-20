@@ -1337,7 +1337,7 @@ TEST(CBTLayout, CbtSurfaceMarchesShearedHeightLawnWithHoistedDerivatives)
 {
 #if defined(CBT_SHADER_SOURCE_DIR)
     const std::filesystem::path surfacePath = std::filesystem::path(CBT_SHADER_SOURCE_DIR) / "cbt_surface.glsl";
-    const std::string src = StripLineComments(SlurpFile(surfacePath));
+    const std::string src = StripLineComments(SlurpFile(surfacePath.string()));
     ASSERT_FALSE(src.empty());
     EXPECT_NE(src.find("terrain_lawn_impostor.glsl"), std::string::npos);
     const std::size_t ddxSite = src.find("lawnTileDdx = dFdx");
