@@ -595,6 +595,7 @@ void main()
             primaryHs, 0u, p, s, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
             sampleTookPrimarySpec, sampleDiff, sampleSpec, tmpQ, b0PureDiffPdf);
 
+#ifndef GE_PT_ANALYTIC_RIS
         // A reflected light moves independently of the refracted receiver.
         // Trace its emission every frame, including when the main path refracts.
         // Glass has no diffuse GI candidate, so its start slot is available.
@@ -623,6 +624,7 @@ void main()
                     stateFlags |= kWfStateSampledGlassLight;
             }
         }
+#endif
 
         if (sampleTookPrimarySpec)
             stateFlags |= kWfStatePrimarySpSpec;

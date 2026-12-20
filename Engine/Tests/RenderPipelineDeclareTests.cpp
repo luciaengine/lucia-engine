@@ -50349,6 +50349,56 @@ TEST(RenderPipelineDeclareTests, WavefrontCarriesTheActiveLobeUntilThePathEnds)
     }
 }
 
+namespace
+{
+struct EmitterAccessCollector
+{
+    FlatSet<uint32_t> SetZero;
+    FlatSet<uint32_t> Emitters;
+    bool Accessed = false;
+
+    bool operator()(uint32_t opcode, std::span<const uint32_t> operands)
+    {
+        constexpr uint32_t kOpAccessChain = 65u;
+        constexpr uint32_t kOpInBoundsAccessChain = 66u;
+        constexpr uint32_t kEmitterBinding = 18u;
+        if (operands.size() < 3u)
+            return true;
+        if (opcode == Rendering::Spirv::kOpDecorate)
+        {
+            if (operands[1] == Rendering::Spirv::kDecorationDescriptorSet && operands[2] == 0u)
+                SetZero.Insert(operands[0]);
+            if (operands[1] == Rendering::Spirv::kDecorationBinding && operands[2] == kEmitterBinding)
+                Emitters.Insert(operands[0]);
+        }
+        if ((opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) &&
+            SetZero.Contains(operands[2]) && Emitters.Contains(operands[2]))
+            Accessed = true;
+        return true;
+    }
+};
+} // namespace
+
+// The analytic variant shares the descriptor layout but has no emissive
+// triangles. Check the compiled array accesses, including indirect helpers.
+TEST(RenderPipelineDeclareTests, AnalyticRayGenerationOmitsEmitterBufferAccess)
+{
+    for (bool analytic : {false, true})
+    {
+        const auto* path = analytic ? "Shaders/path_trace_wf_raygen_analytic.shaderpkg"
+                                    : "Shaders/path_trace_wf_raygen_opaque.shaderpkg";
+        SCOPED_TRACE(path);
+        Rendering::ShaderPackage package{};
+        std::string error;
+        ASSERT_TRUE(Rendering::LoadShaderPkg(path, Rendering::ShaderSourceKind::SpirV, package, &error)) << error;
+        const auto words = Rendering::ReadSpirvWords(package.stageBytes.at("cs"));
+        ASSERT_TRUE(words);
+        EmitterAccessCollector collector;
+        ASSERT_TRUE(Rendering::ForEachSpirvInstruction(*words, collector));
+        EXPECT_EQ(collector.Accessed, !analytic);
+    }
+}
+
 TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
 {
     for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_direct_opaque",
@@ -56067,6 +56117,15 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
             runUpscaleSequence(passNames, rb, 4);
             verifyFiniteNonZero(rb);
             EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+
+            // An area light needs sampled positions even during camera motion.
+            auto area = dirLight;
+            area.type = Components::LightType::Area;
+            rs.SubmitLight(1u, area);
+            runUpscaleSequence(passNames, rb, 3);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+            EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
         }
 
         rs.Shutdown();

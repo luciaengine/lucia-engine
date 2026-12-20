@@ -196,7 +196,12 @@ void WfUnpackRadiance(uvec4 packed, out uint stateFlags, out uint rayFlags, out 
 // geometry for reprojection, lighting reuse or checkerboard filling.
 bool WfNeedsGeometryHistory()
 {
+#ifdef GE_PT_ANALYTIC_RIS
+    // This camera-motion variant always accumulates and denoises.
+    return true;
+#else
     return uFlags.y != 0u || (uFlags.z & 29u) != 0u;
+#endif
 }
 
 // A single path already carries lit radiance. Multiple paths can straddle
