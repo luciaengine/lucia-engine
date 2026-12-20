@@ -46,7 +46,7 @@ class HairSystem : public ECS::ISystem
     struct Character
     {
         std::unique_ptr<LiveFace> Face;
-        bool Warned = false, ActiveFace = false, ActiveCloth = false;
+        bool Warned = false, ActiveFace = false, ActiveCloth = false, ActiveContact = false;
         FlatMap<uint64,LiveCloth> Garments;
         ClothRig Rig;
         uint64 RigStamp = 0;
@@ -55,12 +55,14 @@ class HairSystem : public ECS::ISystem
     };
     FlatMap<Key,Character> m_Characters;
     Vector<Vertex> m_Vertices;
+    std::vector<glm::vec3> m_Support;
 
     void UpdateSurfaces(ECS::World& world,float delta)
     {
         using namespace Components;
         if (!m_Services || !std::isfinite(delta))
             return;
+        constexpr int skin = -2, face = -1;
         struct Surface
         {
             ECS::EntityHandle Entity;
@@ -77,7 +79,7 @@ class HairSystem : public ECS::ISystem
                     ECS::Read<SkeletonRef>>()
             .Each([&](ECS::EntityHandle entity,const MeshRenderer& renderer,const MorphTargetWeights& weights,
                       const WorldTransform& pose,const SkeletonRef& skeleton) {
-                if (!weights.runtimeMeshGpuHandleId || weights.weightCount < 2 || !skeleton.runtimeId)
+                if (!weights.runtimeMeshGpuHandleId || weights.weightCount == 0 || !skeleton.runtimeId)
                     return;
                 const auto guid = renderer.modelAssetGuid.ToGuid();
                 auto asset = EngineCore::GetInstance().GetAssetManager().GetAsset(guid);
@@ -97,7 +99,9 @@ class HairSystem : public ECS::ISystem
                     if (layer < 0 || layer > 4 || id < 0 || id > 4 || !(weights.weights[weights.weightCount-1] > 0))
                         return;
                 }
-                else if (!targets.front().Name.starts_with("Humanoid.DNA."))
+                else if (targets.size() == 1 && name == "Humanoid.Contact" && IsBodySurface(mesh))
+                    id = layer = skin;
+                else if (targets.size() < 2 || !targets.front().Name.starts_with("Humanoid.DNA."))
                     return;
                 surfaces.push_back({entity,skeleton.runtimeId,layer,id,&mesh,asset,&weights,&pose,guid});
             });
@@ -131,7 +135,8 @@ class HairSystem : public ECS::ISystem
             const auto& weights = *surface.Weights;
             const auto& mesh = *surface.Source;
             FollowMaterial(weights);
-            if (surface.Id < 0)
+            const Mesh* compressed = nullptr;
+            if (surface.Id == face)
             {
                 if (!state.Face)
                     state.Face = std::make_unique<LiveFace>();
@@ -164,28 +169,58 @@ class HairSystem : public ECS::ISystem
                         state.RigStamp = stamp;
                     }
                     contacts.Folds = state.Rig.Pose(runtime->CompactSkinMatrices);
+                    if (surface.Id == skin)
+                    {
+                        bool top = false, pants = false, shoes = false;
+                        for (const auto& other : surfaces)
+                            if (other.Runtime == surface.Runtime && other.Model == surface.Model)
+                            {
+                                top |= other.Id == 1;
+                                pants |= other.Id == 3;
+                                shoes |= other.Id == 0;
+                            }
+                        contacts.Relief.Pose(contacts.Folds,top,pants,shoes);
+                    }
                     for (const auto& part : model.GetMeshes())
                         if (IsBodySurface(part))
-                            contacts.Body.Add(part,runtime->CompactSkinMatrices);
+                        {
+                            if (!part.MorphTargets.empty() && part.MorphTargets.front().Name == "Humanoid.Contact")
+                            {
+                                contacts.Relief.Apply(contacts.Folds,part,runtime->CompactSkinMatrices,m_Vertices,m_Support);
+                                contacts.Body.Add(part,runtime->CompactSkinMatrices,m_Support);
+                                compressed = &part;
+                            }
+                            else
+                                contacts.Body.Add(part,runtime->CompactSkinMatrices);
+                        }
                 }
-                const auto& pose = *surface.Pose;
-                const auto air = wind.SampleNow(pose.Position);
-                const auto* w = weights.weights+weights.weightCount-4;
-                if (!std::isfinite(w[0]+w[1]+w[2]))
-                    continue;
-                const auto local = glm::transpose(glm::mat3(pose.Basis))*glm::vec3(air.x,air.y,air.z);
-                auto& cloth = state.Garments.GetOrInsert(surface.Entity.Bits());
-                cloth.Step(mesh,runtime->CompactSkinMatrices,delta,local+glm::vec3(w[2],0,0),
-                           std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),surface.Id,contacts,m_Vertices);
+                if (surface.Id == skin)
+                {
+                    if (compressed != &mesh)
+                        contacts.Relief.Apply(contacts.Folds,mesh,runtime->CompactSkinMatrices,m_Vertices,m_Support);
+                    SurfaceNormals(mesh,m_Vertices);
+                }
+                else
+                {
+                    const auto& pose = *surface.Pose;
+                    const auto air = wind.SampleNow(pose.Position);
+                    const auto* w = weights.weights+weights.weightCount-4;
+                    if (!std::isfinite(w[0]+w[1]+w[2]))
+                        continue;
+                    const auto local = glm::transpose(glm::mat3(pose.Basis))*glm::vec3(air.x,air.y,air.z);
+                    auto& cloth = state.Garments.GetOrInsert(surface.Entity.Bits());
+                    cloth.Step(mesh,runtime->CompactSkinMatrices,delta,local+glm::vec3(w[2],0,0),
+                               std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),surface.Id,contacts,m_Vertices);
+                }
             }
             const Rendering::MeshGPUHandle handle(weights.runtimeMeshGpuHandleId);
             Rendering::MeshGPURegistry::TableScope scope(registry);
             if (!registry.RewriteSubmeshVertices(handle,mesh,m_Vertices))
                 continue;
-            bool& active = surface.Id < 0 ? state.ActiveFace : state.ActiveCloth;
+            bool& active = surface.Id == skin ? state.ActiveContact : surface.Id == face ? state.ActiveFace : state.ActiveCloth;
             if (!active)
                 Logger::Log::Info("Humanoid: first {} vertex upload on skeleton {}",
-                                   surface.Id < 0 ? "live DNA" : "cloth",surface.Runtime);
+                                   surface.Id == skin ? "skin contact" : surface.Id == face ? "live DNA" : "cloth",surface.Runtime);
             active = true;
             if (const auto* entry = registry.Find(handle))
                 if (const auto* bounds = world.GetComponent<LocalBounds>(surface.Entity))

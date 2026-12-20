@@ -90,6 +90,39 @@ inline glm::mat4 ClothSkin(const Mesh& mesh, size_t i, std::span<const float> pa
     return std::abs(glm::determinant(glm::mat3(skin))) > .001f ? skin : glm::mat4(1);
 }
 
+struct SkinInfluence
+{
+    uint32 Joint = ~0u, RunnerUp = ~0u;
+    float Weight = 0, Second = 0;
+
+    static SkinInfluence At(const Mesh& mesh, size_t i)
+    {
+        SkinInfluence result;
+        const auto accumulate = [&](const auto& joints, const auto& weights) {
+            for (size_t j = 4*i; j < 4*i+4; ++j)
+            {
+                if (weights[j] > result.Weight)
+                {
+                    result.Second = result.Weight;
+                    result.RunnerUp = result.Joint;
+                    result.Weight = weights[j];
+                    result.Joint = joints[j];
+                }
+                else if (weights[j] > result.Second)
+                {
+                    result.Second = weights[j];
+                    result.RunnerUp = joints[j];
+                }
+            }
+        };
+        if (mesh.IsSkinned())
+            accumulate(mesh.Joints0,mesh.Weights0);
+        if (mesh.HasSkinning1())
+            accumulate(mesh.Joints1,mesh.Weights1);
+        return result;
+    }
+};
+
 // A stable point on the skin under the garment. Binding in the rest pose
 // keeps a passing hand from taking ownership of a sleeve or trouser leg.
 class ClothBody
@@ -115,7 +148,7 @@ public:
     bool Empty() const { return m_Faces.empty(); }
     size_t VertexCount() const { return m_Samples.size(); }
 
-    void Add(const Mesh& mesh, std::span<const float> palette)
+    void Add(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {})
     {
         const auto base = static_cast<uint32>(m_Samples.size());
         for (size_t i = 0; i < mesh.Vertices.size(); ++i)
@@ -124,21 +157,11 @@ public:
             const Point p = glm::make_vec3(v.Position), n = glm::make_vec3(v.Normal);
             const auto skin = ClothSkin(mesh,i,palette);
             m_Samples.push_back({p,n,Point(skin*glm::vec4(p,1)),glm::mat3(skin)*n});
-            if (mesh.IsSkinned())
-            {
-                float best = 0;
-                const auto dominant = [&](const auto& joints, const auto& weights) {
-                    for (size_t j = 4*i; j < 4*i+4; ++j)
-                        if (weights[j] > best)
-                        {
-                            best = weights[j];
-                            m_Samples.back().Joint = joints[j];
-                        }
-                };
-                dominant(mesh.Joints0,mesh.Weights0);
-                if (mesh.HasSkinning1())
-                    dominant(mesh.Joints1,mesh.Weights1);
-            }
+            const auto influence = SkinInfluence::At(mesh,i);
+            if (influence.Weight > 0)
+                m_Samples.back().Joint = influence.Joint;
+            if (contact.size() == mesh.Vertices.size())
+                m_Samples.back().Posed = contact[i];
         }
         // Use the mesh winding consistently across folded or split normals.
         // Mirrored imports can reverse every triangle relative to the skin.

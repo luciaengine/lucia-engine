@@ -77,6 +77,8 @@ struct ClothFolds
         }
     };
     Leg Left, Right;
+    Joint Shoulders[2], Elbows[2];
+    uint32 Torso[3] = {~0u,~0u,~0u};
     Point Center{}, Up{}, Across{}, Front{};
     double Scale = 0, Drop = 0;
     Point Hip{}, HipAcross{}, Lift{};
@@ -138,6 +140,7 @@ class ClothRig
     using Point = glm::dvec3;
     using Bone = Animation::HumanBone;
     using Joint = ClothFolds::Joint;
+    uint32 m_UpperSpine[2] = {~0u,~0u};
     Joint m_Left, m_Right, m_LeftElbow, m_RightElbow, m_Neck, m_Chest, m_Hip, m_Spine;
     ClothFolds::Leg m_LeftLeg, m_RightLeg;
 
@@ -154,6 +157,10 @@ public:
                 continue;
             const Joint joint{i,glm::make_vec3(rig.BindPose.data()+16*bone+12)};
             const auto& name = rig.BoneNames[bone];
+            if (name == "spine_04")
+                m_UpperSpine[0] = i;
+            if (name == "spine_05")
+                m_UpperSpine[1] = i;
             if (name == "calf_twist_01_l")
                 m_LeftLeg.Twist = joint;
             else if (name == "calf_twist_01_r")
@@ -230,6 +237,13 @@ public:
         if (left.Valid() && right.Valid() && neck.Valid() && chest.Valid() && a.Valid() && b.Valid())
         {
             const auto axis = left.Posed-right.Posed;
+            folds.Shoulders[0] = left;
+            folds.Shoulders[1] = right;
+            folds.Elbows[0] = a;
+            folds.Elbows[1] = b;
+            folds.Torso[0] = chest.Index;
+            folds.Torso[1] = m_UpperSpine[0];
+            folds.Torso[2] = m_UpperSpine[1];
             folds.Center = (left.Posed+right.Posed)*.5;
             folds.Scale = glm::length(axis)/.33;
             folds.Up = direction(neck.Posed-chest.Posed);

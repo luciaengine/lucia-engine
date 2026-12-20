@@ -1804,6 +1804,90 @@ TEST(Humanoid, ImportedOutfitPreservesBodyAnimationAndAuthoredMorphs)
     EXPECT_EQ(loaded.Encode(),bytes);
 }
 
+TEST(Humanoid, ImportedOutfitReservesPrivateSkinWithoutCuttingTriangles)
+{
+    auto doc = MakeStarterRig();
+    auto& meshes = doc.Model["meshes"];
+    meshes[0]["name"] = "Body";
+    meshes[1]["name"] = "Jeans";
+    for (size_t i : {0,1})
+    {
+        meshes[i].erase("weights");
+        meshes[i].erase("extras");
+        meshes[i]["primitives"][0].erase("targets");
+    }
+    const auto original = doc;
+    PrepareOutfit(doc);
+    EXPECT_EQ(meshes[0]["primitives"][0]["indices"],original.Model["meshes"][0]["primitives"][0]["indices"]);
+    EXPECT_EQ(meshes[0]["primitives"][0]["attributes"],original.Model["meshes"][0]["primitives"][0]["attributes"]);
+    EXPECT_EQ(doc.Model["animations"],original.Model["animations"]);
+    ASSERT_TRUE(meshes[0].contains("extras"));
+    EXPECT_EQ(meshes[0]["extras"]["targetNames"][0],"Humanoid.Contact");
+    const auto bytes = doc.Encode();
+    PrepareOutfit(doc);
+    EXPECT_EQ(bytes,doc.Encode());
+}
+
+TEST(Humanoid, FootAndOpposingShinShareClearanceOnlyWhenLoaded)
+{
+    ClothFolds pose;
+    pose.Left.Foot = {0,{}, {.04,.3,-.08}};
+    pose.Left.Toe = {1,{}, {.04,.3,.08}};
+    pose.Right.Knee = {2,{}, {-.04,.5,0}};
+    pose.Right.Foot = {3,{}, {-.04,.1,0}};
+    ContactRelief relief;
+    relief.Pose(pose,false,true,false);
+    EXPECT_FALSE(relief.Loaded());
+    relief.Pose(pose,false,true,true);
+    ASSERT_TRUE(relief.Loaded());
+    const glm::vec3 foot(-.005f,.3f,0), shin(.005f,.3f,0);
+    const auto shoe = relief.Separate(pose,0,foot,0);
+    const auto cuff = relief.Separate(pose,2,shin,3);
+    EXPECT_LT(cuff.x,shoe.x);
+    EXPECT_GT(relief.Separate(pose,0,foot,-1).x,shoe.x);
+    EXPECT_LT(relief.Separate(pose,2,shin,-1).x,cuff.x);
+    EXPECT_EQ(relief.Separate(pose,4,foot,0),foot);
+    pose.Left.Foot.Posed.x = pose.Left.Toe.Posed.x = .18;
+    relief.Pose(pose,false,true,true);
+    EXPECT_FALSE(relief.Loaded());
+    EXPECT_EQ(relief.Separate(pose,0,foot,0),foot);
+}
+
+TEST(Humanoid, UnderarmPressureFadesAtAJointAndReleasesWithTheSleeve)
+{
+    ClothFolds pose;
+    pose.Scale = 1;
+    pose.Across = {1,0,0};
+    pose.Up = {0,1,0};
+    pose.Shoulders[0] = {0,{}, {.16,1.4,0}};
+    pose.Elbows[0] = {1,{}, {.16,1.1,0}};
+    Mesh mesh;
+    mesh.Skinned = true;
+    for (float weight : {1.f,.5f})
+    {
+        Vertex v{};
+        v.Position[0] = .11f;
+        v.Position[1] = 1.25f;
+        mesh.Vertices.push_back(v);
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,1,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{weight,1-weight,0,0});
+    }
+    ContactRelief relief;
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Pose(pose,true,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    ASSERT_EQ(out.size(),2u);
+    EXPECT_GT(out[0].Position[0],.11f);
+    EXPECT_LT(out[0].Position[0],.16f);
+    EXPECT_FLOAT_EQ(out[1].Position[0],.11f);
+    EXPECT_FLOAT_EQ(mesh.Vertices[0].Position[0],.11f);
+    EXPECT_FLOAT_EQ(support[0].x,.11f);
+    relief.Pose(pose,false,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(out[0].Position[0],.11f);
+}
+
 TEST(Humanoid, OnlyEmbeddedClosedGarmentEndsOpen)
 {
     Mesh body, garment;

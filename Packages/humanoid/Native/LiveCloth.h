@@ -4,7 +4,7 @@
 // and scripts/cloth-bake/pullover.py (MIT), (c) 2026 Avetis Zakharyan and
 // Humanoit contributors. See ../Licenses/Humanoit.txt.
 #include "ClothBody.h"
-#include "ClothFolds.h"
+#include "ContactRelief.h"
 #include "Assets/ModelAsset.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <span>
@@ -39,6 +39,7 @@ class ClothContacts : public LayerContact
 public:
     ClothBody Body;
     ClothFolds Folds;
+    ContactRelief Relief;
     int Layer = 0;
 
     // The swept BVH uses radial normals for starter volumes. On a moving
@@ -479,6 +480,8 @@ public:
         {
             auto& p = m_Resolved[i];
             p = contacts.Weld(m_Bind[i],p);
+            if (conform && contacts.Relief.Loaded())
+                p = contacts.Relief.Separate(contacts.Folds,SkinInfluence::At(mesh,i).Joint,p,id);
             if (!conform)
                 m_Current[i] = p;
             const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
