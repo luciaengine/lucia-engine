@@ -476,6 +476,23 @@ void LucAiCanvasPanel::BindLayout()
         canvas->SetNodeFactory([this] {
             return std::make_unique<LucAiGraphNode>(BoardLayout(GetOwnerManager()), m_ProjectRoot,
                 [this](const std::string& id, const std::string& value) { EditNodePrompt(id, value); },
+                [this](const std::string& id, const std::string& value) {
+                    PostSafeAction([this, id, value] {
+                        auto* active = m_Canvas.Get();
+                        if (!active || m_Cancel || m_BoardReadOnly)
+                            return;
+                        const auto& selected = active->GetSelectedNodeIds();
+                        Edit("Change automatic upscaling", [&] {
+                            for (auto& node : m_Graph.Nodes)
+                            {
+                                if (IsGenerator(node) && (node.Id == id || (selected.contains(id) && selected.contains(node.Id))))
+                                    node.Parameters[kAutoUpscale] = value;
+                            }
+                            OnGraphChanged();
+                            active->RefreshBoundNodeValues();
+                        });
+                    });
+                },
                 [this](const std::string& id, const std::string& file) {
                     PostSafeAction([this, id, file] { SelectNodeTake(id, file); });
                 },
@@ -920,6 +937,7 @@ void LucAiCanvasPanel::ImportBoard(const std::filesystem::path& file)
     const auto message = ImportCanvasBoard(file, m_ProjectRoot, imported);
     if (!message.empty())
     {
+        edit.Commit();
         SetStatus(message);
         return;
     }
@@ -2391,6 +2409,7 @@ void LucAiCanvasPanel::StartUpscale(const std::string& id, size_t preset)
         return;
     GenerationTask task;
     task.NodeId = id;
+    task.OriginalTake = OutputParameter(*source);
     task.Reference = TaskOutput(*source);
     if (task.Reference.empty())
         return;
@@ -2487,7 +2506,8 @@ void LucAiCanvasPanel::StartNextTask()
 
 void LucAiCanvasPanel::FinishTask()
 {
-    const auto& id = m_Tasks[m_NextTask].NodeId;
+    const auto& task = m_Tasks[m_NextTask];
+    const auto id = task.NodeId;
     GenerationResult result;
     if (!m_Job.TryGetResult(result))
         result.Error = "The generation job did not return a result.";
@@ -2520,7 +2540,7 @@ void LucAiCanvasPanel::FinishTask()
                     m_Graph.Nodes.push_back(std::move(copy));
                 }
                 else
-                    RecordOutputTake(*node, PathToUtf8(result.File));
+                    RecordOutputTake(*node, PathToUtf8(result.File), task.OriginalTake);
                 OnGraphChanged();
                 if (auto* canvas = m_Canvas.Get())
                 {
@@ -2532,6 +2552,19 @@ void LucAiCanvasPanel::FinishTask()
         m_TaskStatus.InsertOrAssign(id, {"Done", PathToUtf8(result.File)});
         ++m_Succeeded;
         m_ResultsDirty = true;
+        // Commit the original before running the optional pass ahead of dependent nodes.
+        if (!task.Upscale && task.Upscaler.Scale > 0 && !m_Cancel->load())
+        {
+            GenerationTask upscale;
+            upscale.NodeId = id;
+            upscale.OriginalTake = PathToUtf8(result.File);
+            upscale.Reference = ResolveCanvasAsset(m_ProjectRoot, result.File);
+            upscale.Video = task.Video;
+            upscale.LocalVideo = task.Video;
+            upscale.Upscale = true;
+            upscale.Upscaler = task.Upscaler;
+            m_Tasks.insert(m_Tasks.begin() + m_NextTask + 1, std::move(upscale));
+        }
     }
     else
         m_TaskStatus.InsertOrAssign(id, {m_Cancel->load() ? "Stopped" : "Failed", result.Error});

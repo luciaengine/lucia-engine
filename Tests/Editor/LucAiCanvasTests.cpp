@@ -70,7 +70,7 @@ TEST(LucAiCanvasTests, PortableGraphRestoresImagesAndTakeSelectionInAnotherProje
     ASSERT_TRUE(FileSystem::ReplaceFileContents(source / "Assets/Reference.png", bytes));
     ASSERT_TRUE(FileSystem::ReplaceFileContents(destination / "Assets/Reference.png", "already here"));
     RecordOutputTake(board.Nodes.front(), "Assets/Reference.png");
-    RecordOutputTake(board.Nodes.front(), "Assets/New.png");
+    RecordOutputTake(board.Nodes.front(), "Assets/New.png", "Assets/Reference.png");
     board.Nodes.front().Parameters[kActiveTake] = "Assets/Reference.png";
     ToggleTakeCheck(board.Nodes.front(), "Assets/Reference.png");
     EXPECT_FALSE(ExportCanvasBoard(board, source, portable).empty());
@@ -89,7 +89,9 @@ TEST(LucAiCanvasTests, PortableGraphRestoresImagesAndTakeSelectionInAnotherProje
     EXPECT_EQ(actual, "already here");
     EXPECT_EQ(OutputParameter(restored.Nodes.front()), file);
     EXPECT_TRUE(TakeChecked(restored.Nodes.front(), file));
-    EXPECT_EQ(OutputTakes(restored.Nodes.front()).size(), 2u);
+    const auto takes = OutputTakes(restored.Nodes.front());
+    ASSERT_EQ(takes.size(), 2u);
+    EXPECT_EQ(ComparedTakes(restored.Nodes.front(), takes), (UpscaleComparison{file, takes.back()}));
     EXPECT_EQ(restored.Links.size(), board.Links.size());
     const auto before = Graph::ToJson(restored);
     ASSERT_TRUE(FileSystem::ReplaceFileContents(portable, "{}"));
@@ -144,6 +146,17 @@ TEST(LucAiCanvasTests, BrokenEmbeddedImageRollsBackFilesAndKeepsDestinationBoard
         EXPECT_TRUE(entry.is_directory() || entry.path() == file);
 }
 
+TEST(LucAiCanvasTests, GeneratedVideosAndSharedPreviewsUseTheAiBoardFolder)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("board-video"));
+    const auto result = SaveCanvasVideo(std::string_view("\0\0\0\014ftypisom", 12), project.Path());
+    ASSERT_TRUE(result.Error.empty()) << result.Error;
+    EXPECT_EQ(result.File.parent_path(), "Assets/AIBoard/Videos");
+    EXPECT_TRUE(std::filesystem::is_regular_file(project.Path() / result.File));
+    const auto preview = std::filesystem::path("Assets/AIBoard/Videos/Shared") / result.File.filename();
+    EXPECT_EQ(SharedVideoPreviewPath(result.File), preview);
+}
+
 TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
 {
     const auto now = std::chrono::steady_clock::now();
@@ -157,6 +170,33 @@ TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
     EXPECT_TRUE(expired.Pending.Id.empty());
     EXPECT_NE(expired.Error.find("Timed out"), std::string::npos);
     EXPECT_NE(expired.Error.find("remote-task"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, PlansTheChosenUpscalerOnlyForConfiguredGenerators)
+{
+    auto graph = Workflow();
+    graph.FindNode("base")->Parameters["autoUpscale"] = "AnimeVideo v3 4×";
+    const auto run = PlanRun(graph);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 3u);
+    EXPECT_EQ(run.Tasks.front().Upscaler.Scale, 4);
+    EXPECT_FALSE(run.Tasks.front().Upscale);
+    EXPECT_EQ(run.Tasks.back().Upscaler.Scale, 0);
+}
+
+TEST(LucAiCanvasTests, ComparesAnUpscaleWithItsSourceEvenAfterAnotherTake)
+{
+    auto node = Generator("base");
+    RecordOutputTake(node, "a.png");
+    RecordOutputTake(node, "b.png");
+    RecordOutputTake(node, "a-large.png", "a.png");
+    RecordOutputTake(node, "c.png");
+    const auto takes = OutputTakes(node);
+    EXPECT_EQ(ComparedTakes(node, takes).Before, "a.png");
+    EXPECT_EQ(ComparedTakes(node, takes).After, "a-large.png");
+    RecordOutputTake(node, "b-large.png", "b.png");
+    node.Parameters[kActiveTake] = "a.png";
+    EXPECT_EQ(ComparedTakes(node, OutputTakes(node)).After, "a-large.png");
 }
 
 TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)

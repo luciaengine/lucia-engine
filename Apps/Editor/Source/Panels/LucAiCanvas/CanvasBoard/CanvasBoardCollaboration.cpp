@@ -67,7 +67,7 @@ bool IsGeneratedMedia(const std::filesystem::path& file)
     const bool image = stem.starts_with("image-") && (extension == ".png" || extension == ".jpg");
     return (video || image) && stem.size() == 38 &&
         stem.substr(6).find_first_not_of("0123456789abcdef") == std::string_view::npos &&
-        file.parent_path() == (video ? "Assets/LucAI/Videos" : "Assets/LucAI/Generated");
+        file.parent_path() == (video ? kCanvasVideoFolder : "Assets/LucAI/Generated");
 }
 
 FlatSet<std::filesystem::path> GeneratedMedia(const Graph::Model& graph)

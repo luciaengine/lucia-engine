@@ -35,7 +35,10 @@ FlatSet<std::string> BoardImages(const Graph::Model& graph)
         if (node.TypeId == kReference || IsGenerator(node))
             add(OutputParameter(node));
         for (const auto& file : OutputTakes(node))
+        {
             add(file);
+            add(Parameter(node, "upscaleSource:" + file));
+        }
     }
     return files;
 }
@@ -44,10 +47,12 @@ bool IsBoardImage(const std::filesystem::path& path, std::span<const uint8_t> by
 {
     const auto format = Image::ReadImageFileFormat(bytes);
     const auto mime = ImageMime(path);
+    // The pixel decoder handles PNG and JPEG. WebP travels in its original RIFF container.
+    if (mime == "image/webp")
+        return format == Image::ImageFileFormat::Webp;
     const auto header = Image::ReadImageHeader(bytes);
     return header.Valid && header.WithinDecoderLimits && ((mime == "image/png" && format == Image::ImageFileFormat::Png) ||
-           (mime == "image/jpeg" && format == Image::ImageFileFormat::Jpeg) ||
-           (mime == "image/webp" && format == Image::ImageFileFormat::Webp));
+           (mime == "image/jpeg" && format == Image::ImageFileFormat::Jpeg));
 }
 
 Replacements ImportedPaths(const Graph::Model& model, const FlatSet<std::string>& files)
@@ -89,11 +94,20 @@ void RemapBoard(Graph::Model& graph, const Replacements& paths)
         if (!IsGenerator(node))
             continue;
         for (const auto& take : OutputTakes(node))
-            if (const auto* moved = paths.Find(take); moved && TakeChecked(node, take))
+        {
+            const auto* moved = paths.Find(take);
+            if (const auto original = Parameter(node, "upscaleSource:" + take); !original.empty())
+            {
+                const auto* before = paths.Find(original);
+                node.Parameters.erase("upscaleSource:" + take);
+                node.Parameters["upscaleSource:" + (moved ? *moved : take)] = before ? *before : original;
+            }
+            if (moved && TakeChecked(node, take))
             {
                 node.Parameters.erase("checked:" + take);
                 node.Parameters["checked:" + *moved] = true;
             }
+        }
         for (const auto* key : {kResult, kActiveTake})
             if (auto field = node.Parameters.find(key); field != node.Parameters.end())
                 RemapImage(field->second, paths);

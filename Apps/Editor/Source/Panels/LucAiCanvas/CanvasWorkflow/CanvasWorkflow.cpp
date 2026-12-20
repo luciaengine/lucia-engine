@@ -211,13 +211,32 @@ std::vector<std::string> OutputTakes(const Graph::Node& node)
     return takes;
 }
 
-void RecordOutputTake(Graph::Node& node, const std::string& file)
+UpscaleComparison ComparedTakes(const Graph::Node& node, const std::vector<std::string>& takes)
+{
+    const auto active = OutputParameter(node);
+    UpscaleComparison latest;
+    for (auto it = takes.rbegin(); it != takes.rend(); ++it)
+    {
+        const auto source = Parameter(node, "upscaleSource:" + *it);
+        if (source.empty() || std::find(takes.begin(), it.base() - 1, source) == it.base() - 1)
+            continue;
+        if (*it == active || source == active)
+            return {source, *it};
+        if (latest.After.empty())
+            latest = {source, *it};
+    }
+    return latest;
+}
+
+void RecordOutputTake(Graph::Node& node, const std::string& file, const std::string& original)
 {
     const auto previous = Parameter(node, kResult);
     if (file.empty() || file == previous)
         return;
     if (!previous.empty())
         node.Parameters[kTakes].AsList().emplace_back(previous);
+    if (!original.empty())
+        node.Parameters["upscaleSource:" + file] = original;
     node.Parameters[kResult] = file;
     node.Parameters.erase(kActiveTake);
 }
@@ -384,6 +403,12 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
         GenerationTask task;
         task.NodeId = node.Id;
         task.Video = node.TypeId == kGenerateVideo;
+        const auto upscale = Parameter(node, kAutoUpscale);
+        for (const auto& preset : kUpscalers)
+        {
+            if (upscale == preset.Label)
+                task.Upscaler = preset;
+        }
         if (sources.Prompt)
             task.Prompt = Parameter(*sources.Prompt, kText);
         if (TrimWhitespaceView(task.Prompt).empty())
