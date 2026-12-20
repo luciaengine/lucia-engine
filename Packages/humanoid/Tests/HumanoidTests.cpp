@@ -1,4 +1,5 @@
 #include "ImportedPanels.h"
+#include "ImportedOutfit.h"
 #include "../Native/LiveCloth.h"
 #include "Engine/Rendering/AnimationSampling.h"
 #include "ECSModules/Rendering/ClipStore.h"
@@ -1732,6 +1733,409 @@ TEST(Humanoid, ImportedStitchRejectsAnEdgePairThatFlattensBothTriangles)
     auto& library = doc.Model["asset"]["extras"]["garmentGeometry"];
     library["Scarf"]["stitches"] = {{0,3,false,0},{1,4,false,0}};
     EXPECT_FALSE(ImportedPanels(library).Valid);
+}
+
+TEST(Humanoid, OuterFabricClearsOverlappingFastenerInSkinDirection)
+{
+    ClothContacts contacts;
+    const glm::vec3 outward(0,0,1);
+    for (float z : {-.002f,.011f})
+    {
+        const glm::vec3 a(-.05f,.1f,z), b(.05f,.1f,z), c(0,.2f,z);
+        contacts.AddMoving(0,a,b,c,a,b,c,outward);
+    }
+    const auto p = contacts.ClearLayer({0,.15f,0},outward,.004f);
+    EXPECT_NEAR(p.z,.015f,.00001f);
+    EXPECT_EQ(contacts.ClearLayer(p,outward,.004f),p);
+    EXPECT_EQ(contacts.ClearLayer(p,-outward,.004f),p);
+}
+
+TEST(Humanoid, ClothFollowsBothSetsOfSkinWeights)
+{
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(1);
+    mesh.Joints0 = {0,0,0,0};
+    mesh.Joints1 = {1,0,0,0};
+    mesh.Weights0 = {.6f,0,0,0};
+    mesh.Weights1 = {.4f,0,0,0};
+    glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
+    bones[1][3][0] = .25f;
+    const auto skin = ClothSkin(mesh,0,{glm::value_ptr(bones[0]),32});
+    EXPECT_FLOAT_EQ(skin[3][0],.1f);
+    EXPECT_FLOAT_EQ(skin[0][0],1.f);
+}
+
+TEST(Humanoid, GarmentRolesSurviveAssetAndLodSuffixes)
+{
+    EXPECT_EQ(ImportedGarment("SK_Female_Jacket_LOD0.001"),"21");
+    EXPECT_EQ(ImportedGarment("custom-denim-jeans.002"),"03");
+    EXPECT_EQ(ImportedGarment("JacketButtons"),"");
+    EXPECT_EQ(ImportedGarment("Teeth"),"");
+    EXPECT_EQ(GarmentLabel("Outfit_Jeans_Belt"),"03");
+    EXPECT_EQ(GarmentLabel("Slacks_Belt_LOD0.001"),"03");
+    EXPECT_EQ(GarmentLabel("Turtleneck_Blazer"),"21");
+    EXPECT_EQ(GarmentLabel("Leather_Belt"),"22");
+}
+
+TEST(Humanoid, ImportedOutfitPreservesBodyAnimationAndAuthoredMorphs)
+{
+    auto doc = MakeStarterRig();
+    auto& meshes = doc.Model["meshes"];
+    ASSERT_GE(meshes.size(),4u);
+    meshes[0]["name"] = "Body";
+    meshes[1]["name"] = "Wardrobe_Jeans";
+    meshes[1].erase("weights");
+    meshes[1].erase("extras");
+    meshes[1]["primitives"][0].erase("targets");
+    const auto original = doc;
+    PrepareOutfit(doc);
+    EXPECT_EQ(meshes[0],original.Model["meshes"][0]);
+    EXPECT_EQ(doc.Model["skins"],original.Model["skins"]);
+    EXPECT_EQ(doc.Model["animations"],original.Model["animations"]);
+    EXPECT_EQ(doc.Binary.compare(8,original.Binary.size()-8,original.Binary,8),0);
+    EXPECT_EQ(meshes[1]["extras"]["targetNames"][3],"Humanoid.Cloth.03");
+    EXPECT_EQ(meshes[1]["primitives"][0]["attributes"],original.Model["meshes"][1]["primitives"][0]["attributes"]);
+    const auto bytes = doc.Encode();
+    CharacterDocument loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.Open(bytes,error)) << error;
+    PrepareOutfit(loaded);
+    EXPECT_EQ(loaded.Encode(),bytes);
+}
+
+TEST(Humanoid, OnlyEmbeddedClosedGarmentEndsOpen)
+{
+    Mesh body, garment;
+    constexpr uint32 sides = 16, rings = 7;
+    for (auto* mesh : {&body,&garment})
+    {
+        const float radius = mesh == &body ? .05f : .06f;
+        const float halfLength = mesh == &body ? .2f : .1f;
+        for (uint32 i = 0; i < sides; ++i)
+        {
+            const float angle = 6.2831853f*i/sides;
+            const auto normal = glm::vec3(std::cos(angle),0,std::sin(angle));
+            for (uint32 ring = 0; ring < rings; ++ring)
+            {
+                Vertex v{};
+                const float y = halfLength*(2.f*ring/(rings-1)-1.f);
+                auto position = normal*radius+glm::vec3(0,y,0);
+                std::copy_n(glm::value_ptr(position),3,v.Position);
+                std::copy_n(glm::value_ptr(normal),3,v.Normal);
+                mesh->Vertices.push_back(v);
+                if (ring+1 == rings)
+                    continue;
+                const auto a = rings*i+ring, b = rings*((i+1)%sides)+ring;
+                mesh->Indices.insert(mesh->Indices.end(),{a,a+1,b,b,a+1,b+1});
+            }
+        }
+    }
+    ClothBody surface;
+    surface.Add(body,{});
+    EXPECT_TRUE(OpenGarmentCaps(garment,surface).empty());
+    for (uint32 rim = 0; rim < 2; ++rim)
+    {
+        Vertex center{};
+        center.Position[1] = rim == 0 ? -.1f : .1f;
+        garment.Vertices.push_back(center);
+        for (uint32 i = 0; i < sides; ++i)
+            garment.Indices.insert(garment.Indices.end(),{rings*i+rim*(rings-1),rings*((i+1)%sides)+rim*(rings-1),rings*sides+rim});
+    }
+    EXPECT_EQ(OpenGarmentCaps(garment,surface).size(),2*sides*(rings-1));
+    for (auto& vertex : garment.Vertices)
+        vertex.Position[0] += 1.f;
+    EXPECT_TRUE(OpenGarmentCaps(garment,surface).empty());
+}
+
+TEST(Humanoid, DeepFoldLiftsSpatialNeighborsOnlyInsideTheShell)
+{
+    Mesh body;
+    for (float z : {-.06f,.06f})
+        for (float y : {-.12f,.12f})
+            for (float x : {-.12f,.12f})
+            {
+                Vertex v{};
+                v.Position[0] = x;
+                v.Position[1] = y;
+                v.Position[2] = z;
+                v.Normal[2] = z > 0 ? 1.f : -1.f;
+                body.Vertices.push_back(v);
+            }
+    body.Indices = {0,2,1,1,2,3,4,5,6,5,7,6};
+    ClothBody surface;
+    surface.Add(body,{});
+    std::vector<glm::vec3> p = {{0,0,.02f},{.005f,0,.045f},{.005f,0,.045f},{.1f,0,.059f}};
+    surface.FitRest(p);
+    EXPECT_NEAR(p[0].z,.062f,.00001f);
+    EXPECT_GT(p[1].z,.064f);
+    EXPECT_EQ(p[1],p[2]);
+    EXPECT_NEAR(p[3].z,.062f,.00001f);
+    body.Indices.resize(6);
+    ClothBody open;
+    open.Add(body,{});
+    std::vector<glm::vec3> outside = {{0,0,.02f}};
+    open.FitRest(outside);
+    EXPECT_FLOAT_EQ(outside[0].z,.02f);
+}
+
+TEST(Humanoid, LooseFoldKeepsPreviousSideBetweenPinnedStitches)
+{
+    const uint32 indices[] = {0,1,2};
+    const float free[] = {0,0,0,1};
+    glm::vec3 previous[] = {{-.1f,-.1f,0},{.1f,-.1f,0},{0,.1f,0},{0,0,.03f}};
+    std::vector<glm::vec3> p(std::begin(previous),std::end(previous));
+    p[3].z = -.001f;
+    LayerContact::SeparateFolds(indices,p,previous,previous,free,.004f);
+    EXPECT_GT(p[3].z,.003f);
+    for (int i = 0; i < 3; ++i)
+        EXPECT_EQ(p[i],previous[i]);
+}
+
+TEST(Humanoid, LooseFoldSeparatesCrossedEdgesAwayFromVertices)
+{
+    const uint32 indices[] = {0,1,2,3,4,5};
+    const float free[] = {0,0,0,1,1,0};
+    glm::vec3 previous[] = {{-.1f,0,0},{.1f,0,0},{0,-.02f,-.1f},
+                            {0,-.1f,.03f},{0,.1f,.03f},{.01f,0,.1f}};
+    std::vector<glm::vec3> p(std::begin(previous),std::end(previous));
+    p[3].z = p[4].z = -.001f;
+    LayerContact::SeparateFolds(indices,p,previous,previous,free,.004f);
+    EXPECT_GT((p[3].z+p[4].z)*.5f,.003f);
+    EXPECT_EQ(p[0],previous[0]);
+    EXPECT_EQ(p[1],previous[1]);
+}
+
+TEST(Humanoid, AnonymousShellUsesBodyCoverageAndLeavesDistantObjectsAlone)
+{
+    Mesh body, piece;
+    body.Indices = {0,1,2,2,1,3};
+    for (float y : {0.f,1.8f})
+        for (float x : {-.3f,.3f})
+        {
+            Vertex v{};
+            v.Position[0] = x;
+            v.Position[1] = y;
+            v.Normal[2] = 1.f;
+            body.Vertices.push_back(v);
+        }
+    ClothBody surface;
+    surface.Add(body,{});
+    piece.Indices = {0,1,2,2,1,3,2,3,4,4,3,5};
+    auto classify = [&](float bottom,float top,float distance) {
+        piece.Vertices.clear();
+        for (float y : {bottom,(top+bottom)*.5f,top})
+            for (float x : {-.1f,.1f})
+            {
+                auto v = body.Vertices.front();
+                v.Position[0] = x;
+                v.Position[1] = y;
+                v.Position[2] = distance;
+                piece.Vertices.push_back(v);
+            }
+        return GarmentShell(piece,surface,0,1.8f);
+    };
+    EXPECT_EQ(classify(.01f,.13f,.01f),"20");
+    EXPECT_EQ(classify(.14f,1.f,.012f),"03");
+    EXPECT_EQ(classify(.98f,1.45f,.008f),"11");
+    EXPECT_EQ(classify(.6f,1.45f,.008f),"14");
+    EXPECT_TRUE(classify(.6f,1.45f,.5f).empty());
+    EXPECT_TRUE(classify(1.48f,1.78f,.01f).empty());
+    EXPECT_TRUE(classify(.1f,1.6f,0).empty());
+}
+
+TEST(Humanoid, SkinRidgeBetweenClothCornersClearsTheWholeFace)
+{
+    Mesh body, garment;
+    auto vertex = [](Mesh& mesh,float x,float y,float z) {
+        Vertex v{};
+        v.Position[0] = x;
+        v.Position[1] = y;
+        v.Position[2] = z;
+        v.Normal[2] = 1.f;
+        mesh.Vertices.push_back(v);
+        mesh.Skinned = true;
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    };
+    for (float y : {0.f,.2f})
+    {
+        vertex(body,-.1f,y,0);
+        vertex(body,-.02f,y,0);
+        vertex(body,0,y,.011f);
+        vertex(body,.02f,y,0);
+        vertex(body,.1f,y,0);
+    }
+    for (uint32 i = 0; i < 4; ++i)
+        body.Indices.insert(body.Indices.end(),{i,i+1,i+5,i+5,i+1,i+6});
+    vertex(garment,-.05f,.04f,0);
+    vertex(garment,.05f,.04f,0);
+    vertex(garment,.05f,.16f,0);
+    garment.Indices = {0,1,2};
+    LiveCloth cloth;
+    ClothContacts contacts;
+    contacts.Body.Add(body,{});
+    Vector<Vertex> out;
+    cloth.Step(garment,{},.016f,{},.95f,.4f,3,contacts,out);
+    for (const auto& v : out)
+        EXPECT_GT(v.Position[2],.011f);
+    EXPECT_FLOAT_EQ(body.Vertices[2].Position[2],.011f);
+}
+
+TEST(Humanoid, OutfitRecognizesClothingOnNamedMaterialAndAnonymousMesh)
+{
+    auto doc = MakeStarterRig();
+    auto& meshes = doc.Model["meshes"];
+    meshes[0]["name"] = "Body";
+    auto& piece = meshes[1];
+    piece["name"] = "Object.007";
+    piece.erase("weights");
+    piece.erase("extras");
+    auto& prim = piece["primitives"][0];
+    prim.erase("targets");
+    prim["material"] = doc.Model["materials"].size();
+    doc.Model["materials"].push_back({{"name","Woven_Trousers_Blue"}});
+    PrepareOutfit(doc);
+    ASSERT_TRUE(piece.contains("extras"));
+    EXPECT_EQ(piece["extras"]["targetNames"][3],"Humanoid.Cloth.03");
+}
+
+TEST(Humanoid, LiningYieldsOnlyToAnApproachingOppositeSurface)
+{
+    Mesh body;
+    for (float z : {0.f,.012f})
+        for (auto xy : {glm::vec2(-.1f,-.1f),glm::vec2(.1f,-.1f),glm::vec2(0,.1f)})
+        {
+            Vertex v{};
+            v.Position[0] = xy.x;
+            v.Position[1] = xy.y;
+            v.Position[2] = z;
+            v.Normal[2] = z == 0 ? 1.f : -1.f;
+            body.Vertices.push_back(v);
+        }
+    body.Indices = {0,1,2};
+    const glm::vec3 lining(0,0,.006f), outward(0,0,1);
+    ClothBody open;
+    open.Add(body,{});
+    EXPECT_EQ(open.Compress(lining,outward),lining);
+    body.Indices.insert(body.Indices.end(),{3,5,4});
+    ClothBody pinched;
+    pinched.Add(body,{});
+    const auto resolved = pinched.Compress(lining,outward);
+    EXPECT_NEAR(resolved.z,.002f,.00001f);
+    EXPECT_EQ(pinched.Compress(resolved,outward),resolved);
+}
+
+TEST(Humanoid, FittedPanelFollowsSkinWhenItsOwnJointIsStationary)
+{
+    Mesh body, panel;
+    for (auto* mesh : {&body,&panel})
+    {
+        mesh->Skinned = true;
+        mesh->Indices = {0,1,2};
+        const uint16 joint = mesh == &body ? 0 : 1;
+        for (int i = 0; i < 3; ++i)
+        {
+            Vertex v{};
+            const float size = mesh == &body ? .2f : .03f;
+            v.Position[0] = (i == 1 ? 2.f : -1.f)*size;
+            v.Position[1] = (i == 2 ? 2.f : -1.f)*size;
+            v.Position[2] = mesh == &body ? 0.f : .045f;
+            v.Normal[2] = 1.f;
+            mesh->Vertices.push_back(v);
+            mesh->Joints0.insert(mesh->Joints0.end(),{joint,0,0,0});
+            mesh->Weights0.insert(mesh->Weights0.end(),{1,0,0,0});
+        }
+    }
+    LiveCloth cloth;
+    for (float move : {0.f,.07f,-.04f})
+    {
+        glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
+        bones[0][3][0] = move;
+        const std::span<const float> palette(glm::value_ptr(bones[0]),32);
+        ClothContacts contacts;
+        contacts.Body.Add(body,palette);
+        Vector<Vertex> out;
+        cloth.Step(panel,palette,.016f,{},.95f,.4f,3,contacts,out);
+        for (size_t i = 0; i < out.size(); ++i)
+            EXPECT_NEAR(out[i].Position[0],panel.Vertices[i].Position[0]+move,.006f);
+    }
+}
+
+TEST(Humanoid, AnimatedBodyPushesThroughTetherForEveryGarmentRole)
+{
+    Mesh body, garment;
+    for (auto* mesh : {&body,&garment})
+    {
+        mesh->Skinned = true;
+        mesh->Indices = {0,1,2};
+        mesh->Vertices.resize(3);
+        for (int i = 0; i < 3; ++i)
+        {
+            auto& v = mesh->Vertices[i];
+            const float size = mesh == &body ? .2f : .03f;
+            v.Position[0] = (i == 1 ? 2.f : -1.f)*size;
+            v.Position[1] = .905f + (i == 2 ? 2.f : -1.f)*size;
+            v.Position[2] = mesh == &body ? .12f : .115f;
+            v.Normal[2] = 1.f;
+            mesh->Joints0.insert(mesh->Joints0.end(),{0,0,0,0});
+            mesh->Weights0.insert(mesh->Weights0.end(),{1,0,0,0});
+        }
+    }
+    for (int id = 0; id <= 4; ++id)
+    {
+        LiveCloth cloth;
+        Vector<Vertex> out;
+        for (float move : {0.f,.04f})
+        {
+            glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
+            bones[0][3][2] = move;
+            for (size_t i = 0; i < 3; ++i)
+                garment.Joints0[4*i] = 1;
+            const std::span<const float> palette(glm::value_ptr(bones[0]),32);
+            ClothContacts contacts;
+            contacts.Body.Add(body,palette);
+            cloth.Step(garment,palette,1.f/60,{},.9f,.4f,id,contacts,out);
+            ASSERT_EQ(out.size(),3u);
+            for (const auto& v : out)
+                EXPECT_GT(v.Position[2],.122f+move);
+            EXPECT_FLOAT_EQ(body.Vertices[0].Position[2],.12f);
+            EXPECT_FLOAT_EQ(garment.Vertices[0].Position[2],.115f);
+        }
+    }
+}
+
+TEST(Humanoid, FittedTrouserLegFollowsAnimatedSkinWhileWindStillMovesFabric)
+{
+    Mesh mesh;
+    mesh.Vertices.resize(3);
+    const glm::vec3 points[] = {{.13f,.24f,.105f},{.16f,.24f,.105f},{.13f,.52f,.105f}};
+    mesh.Indices = {0,1,2};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        std::copy_n(glm::value_ptr(points[i]),3,mesh.Vertices[i].Position);
+        mesh.Joints0.insert(mesh.Joints0.end(),{0,0,0,0});
+        mesh.Weights0.insert(mesh.Weights0.end(),{1,0,0,0});
+    }
+    mesh.Skinned = true;
+    ASSERT_TRUE(mesh.IsSkinned());
+    LiveCloth cloth;
+    Vector<Vertex> out;
+    float movement = 0;
+    for (int frame = 0; frame < 12; ++frame)
+    {
+        glm::mat4 pose(1.f);
+        pose[3][0] = .25f*std::sin(float(frame));
+        ClothContacts contacts;
+        cloth.Step(mesh,{glm::value_ptr(pose),16},1.f/30,{2,0,0},.93f,.36f,3,contacts,out);
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const float distance = glm::distance(points[i],glm::make_vec3(out[i].Position));
+            ASSERT_LT(distance,.006f);
+            movement = std::max(movement,distance);
+        }
+    }
+    EXPECT_GT(movement,.0001f);
 }
 
 }
