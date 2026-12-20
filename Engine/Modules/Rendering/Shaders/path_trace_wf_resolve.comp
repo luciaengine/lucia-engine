@@ -119,18 +119,23 @@ void WfWriteHdr(ivec2 p, vec2 curFullUv, float gDepth, vec3 sceneLin, float sky)
 
 void main()
 {
+    // PathTracingService selects compact history only for consecutive native
+    // camera-only frames with one sample, denoising and no checkerboard.
+    // The general pipeline also handles the first frame of a turn or stop.
+    uint motionFlags = kPtMotionHistory != 0u ? 1u : uFlags.w;
+    bool checkerboard = kPtMotionHistory == 0u && (uFlags.z & 16u) != 0u;
     bool inBounds = (gl_GlobalInvocationID.x < uDims.x && gl_GlobalInvocationID.y < uDims.y);
     uint lid = gl_LocalInvocationIndex;
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     uint pxIdx = inBounds ? (uint(p.y) * uDims.x + uint(p.x)) : 0u;
-    uint spp = max(1u, uTraceCfg.y);
+    uint spp = kPtMotionHistory != 0u ? 1u : max(1u, uTraceCfg.y);
     bool useRestirGi = ((uFlags.z & 8u) != 0u);
     uint prevW = max(1u, uPrevDims.x);
     uint prevH = max(1u, uPrevDims.y);
 
     // Uniform across the workgroup. Nothing downstream needs demodulated
     // lighting, material guides or history for these single-sample frames.
-    if (WfDirectHdr())
+    if (kPtMotionHistory == 0u && WfDirectHdr())
     {
         if (inBounds)
         {
@@ -160,14 +165,14 @@ void main()
     float receiver = 0.0;
     bool traceThisPixel = false;
     bool hasPrimary = false;
-    bool movingTransmission = uFlags.w == 1u && spp == 1u && (uFlags.z & 16u) == 0u;
+    bool movingTransmission = motionFlags == 1u && spp == 1u && !checkerboard;
     if (inBounds)
     {
         vec4 prevHitAndFlags = ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)];
         gPrevHitPos = prevHitAndFlags.xyz;
         stateFlags = floatBitsToUint(prevHitAndFlags.w);
         traceThisPixel = (stateFlags & kWfStateTracePixel) != 0u;
-        hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u);
+        hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, checkerboard);
         if (hasPrimary)
         {
             frameDiff = ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb;
@@ -316,7 +321,7 @@ void main()
                 if (uFlags.x == 0u && uFlags.y != 0u)
                 {
                     int prevIdx = -1;
-                    if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
+                    if ((motionFlags & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                     {
                         prevIdx = int(pxIdx);
                     }
@@ -496,7 +501,7 @@ void main()
     }
 
     // Uniform across the group, including out-of-bounds lanes.
-    if (uFlags.y != 0u && (uFlags.w & 3u) != 0u)
+    if (uFlags.y != 0u && (motionFlags & 3u) != 0u)
         PtPublishMotionTile(lid, useRestirGi, traceThisPixel, gHitPos, gDepth,
                             gNormal, gSpecRough, frameDiff, frameSpec);
 
@@ -515,9 +520,9 @@ void main()
     float outSpecGrad = 0.0;
     bool cbHadHistory = false;
 
-    bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
+    bool sameResStatic = ((motionFlags & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
     bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
-    if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
+    if (history && sameResStatic && traceThisPixel && spp == 1u && !checkerboard &&
         (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx].Surface.w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
         PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
@@ -537,7 +542,7 @@ void main()
             // receiver tint. Return to radiance when motion stops. The receiver
             // changing beneath a smooth interface is not a silhouette.
             vec3 coverageTint = gSpecAlbedo;
-            if (gIsGlass && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
+            if (gIsGlass && traceThisPixel && spp == 1u && !checkerboard &&
                 ge_ptPrevGuide[pxIdx].Material.HitAndRoughness.x <= kGlassMotionHit)
                 coverageTint = PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb;
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
@@ -560,7 +565,7 @@ void main()
             }
             else
             {
-                if ((uFlags.z & 16u) == 0u)
+                if (!checkerboard)
                 {
                     ge_ptReservoirs[pxIdx] = ge_ptPrevReservoirs[pxIdx];
                     if (useRestirGi)
@@ -607,7 +612,7 @@ void main()
                     vec2 prevPx = prevUv * vec2(prevW, prevH) - vec2(0.5);
                     // Preserve the validated direct and indirect candidates on a
                     // deferred pixel. Its next traced path re-evaluates visibility.
-                    if (!traceThisPixel && (uFlags.z & 16u) == 0u)
+                    if (!traceThisPixel && !checkerboard)
                     {
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
@@ -710,7 +715,7 @@ void main()
             // Use the surface as the fallback when the transmitted image is unknown.
             vec3 expectedNormal = gNormal;
             bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
-                                uFlags.y != 0u && uFlags.w == 1u;
+                                uFlags.y != 0u && motionFlags == 1u;
             if (parallaxW > 0.05 || glassHistory)
             {
                 float imageDistance = gBounce1Dist;
@@ -729,7 +734,7 @@ void main()
                     }
                 }
                 if (!gIsGlass && !surfaceMovedSelf && glossy && gBounce1Dist > 0.0 &&
-                    uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
+                    motionFlags == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
                 {
                     float kx = WfConvexCurvature(pxIdx, 2u, gHitPos, gNormal, gDepth);
@@ -874,14 +879,14 @@ void main()
                 // Keep its average only with strong support from the same material.
                 // The angular cap still cuts history on turns and at silhouettes.
                 bool mirror = !gIsGlass && gSpecRough < 0.06 && gBounce1Dist > 0.0;
-                bool transmission = gIsGlass && uFlags.w == 1u && spp == 1u &&
+                bool transmission = gIsGlass && motionFlags == 1u && spp == 1u &&
                                     !surfaceMovedSelf && totalSpecW >= 0.9;
                 // Only damp single-path fluctuations after the curved image
                 // has passed both curvature checks and the history gather.
                 bool stableSpecular = ((mirror || convexReflection) && totalSpecW >= 0.85) || transmission;
                 // Reprojected matte lighting stays valid on turns. Require a
                 // full footprint so newly revealed pixels and edges react quickly.
-                bool stableMatte = uFlags.w == 1u && !surfaceMovedSelf && gSpecRough >= 0.8 &&
+                bool stableMatte = motionFlags == 1u && !surfaceMovedSelf && gSpecRough >= 0.8 &&
                                    any(greaterThan(gDiffAlbedo, vec3(0.041))) &&
                                    min(totalDiffW, totalSpecW) >= 0.97 && histDiffCount >= 7.0;
                 float historyLimit = mirror || transmission ? 32.0 : 16.0;
@@ -910,7 +915,7 @@ void main()
                 float boxMeanDLum = 0.0;
                 float boxMeanSLum = 0.0;
                 // Deferred matte pixels have no fresh center sample for the clamp.
-                if (!stableRough && (uFlags.w & 3u) != 0u && (traceThisPixel || (uFlags.z & 16u) != 0u))
+                if (!stableRough && (motionFlags & 3u) != 0u && (traceThisPixel || checkerboard))
                 {
                     // A single Fresnel sample may switch paths. A fully supported
                     // transmission should retain its mean across such a switch.
@@ -1004,7 +1009,7 @@ void main()
     // A disocclusion loses screen history, but the same matte receiver may
     // have been lit in another view. Keep the current visibility sample.
     // Glass and glossy paths always need their own view-dependent history.
-    if (history && uFlags.w == 1u && outDiffCount == 1.0 && (uFlags.z & 20u) == 4u &&
+    if (history && motionFlags == 1u && outDiffCount == 1.0 && (uFlags.z & 20u) == 4u &&
         (stateFlags & (kWfStateSurfaceReuse | kWfStateSurfaceUpdate | kWfStateMatteReceiver)) != 0u)
     {
         uint key = PtSurfaceKey(gHitPos, gNormal);
@@ -1056,7 +1061,7 @@ void main()
         }
     }
 
-    if ((uFlags.z & 16u) != 0u)
+    if (checkerboard)
     {
         // Finish GI and motion reads before repurposing the tile for fill.
         barrier();
@@ -1151,7 +1156,7 @@ void main()
         outDiffGrad = outSpecGrad = -1.0 - sky;
         outDiffCount = outSpecCount = 1.0;
     }
-    if ((uFlags.z & 1u) == 0u)
+    if (kPtMotionHistory == 0u && (uFlags.z & 1u) == 0u)
     {
         vec3 sceneLin = outDiffMean * gDiffAlbedo + outSpecMean * gSpecAlbedo;
         WfWriteHdr(p, curFullUv, gDepth, sceneLin, max(0.0, -outDiffGrad - 1.0));

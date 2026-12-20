@@ -49354,7 +49354,7 @@ TEST(RenderPipelineDeclareTests, SingleSampleHdrPreservesMissDepthWithoutMateria
     EXPECT_NE(ray.find("if (s == 0u && !directHdr)"), std::string::npos);
     EXPECT_NE(ray.find("directHdr ? gDepth : gHitPos.y"), std::string::npos);
     EXPECT_NE(common.find("ge_wfState[WfIndex(pixel, field)].rgb = result;"), std::string::npos);
-    const auto fast = resolve.find("if (WfDirectHdr())");
+    const auto fast = resolve.find("if (kPtMotionHistory == 0u && WfDirectHdr())");
     ASSERT_LT(fast, resolve.find("vec4 cg0 ="));
     EXPECT_LT(resolve.find("diffuse.w, diffuse.rgb + specular, 0.0", fast), resolve.find("vec4 cg0 ="));
     EXPECT_NE(resolve.find("textureLod(uSourceHdr, curFullUv, 0.0)"), std::string::npos);
@@ -49391,7 +49391,7 @@ TEST(RenderPipelineDeclareTests, StandaloneFramesSkipUnusedGeometryHistory)
     EXPECT_LT(ray.find("kWfSampleDiff", guard), ray.find("\n    }", guard));
     EXPECT_LT(ray.find("kWfSampleSpec", guard), ray.find("\n    }", guard));
     EXPECT_NE(resolve.find("if (WfNeedsGeometryHistory())\n                gBounce1Dist = ge_wfState"), std::string::npos);
-    EXPECT_NE(resolve.find("if (uFlags.y != 0u && (uFlags.w & 3u) != 0u)\n        PtPublishMotionTile"), std::string::npos);
+    EXPECT_NE(resolve.find("if (uFlags.y != 0u && (motionFlags & 3u) != 0u)\n        PtPublishMotionTile"), std::string::npos);
 }
 
 TEST(RenderPipelineDeclareTests, RoughDielectricsEvaluateBothLobesOnOneCosineRay)
@@ -50050,6 +50050,17 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, CompactResolveSpecializesOnlyContinuousCameraMotion)
+{
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    EXPECT_NE(resolve.find("uint motionFlags = kPtMotionHistory != 0u ? 1u : uFlags.w;"), std::string::npos);
+    EXPECT_NE(resolve.find("uint spp = kPtMotionHistory != 0u ? 1u : max(1u, uTraceCfg.y);"), std::string::npos);
+    EXPECT_NE(resolve.find("bool checkerboard = kPtMotionHistory == 0u && (uFlags.z & 16u) != 0u;"), std::string::npos);
+    EXPECT_NE(resolve.find("bool sameResStatic = ((motionFlags & 3u) == 0u)"), std::string::npos);
+    EXPECT_NE(resolve.find("if (checkerboard)"), std::string::npos);
+    EXPECT_NE(resolve.find("if (kPtMotionHistory == 0u && (uFlags.z & 1u) == 0u)"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, StationaryMatteWarmupEndsBeforeDeferredRefinement)
 {
     const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
@@ -50404,7 +50415,7 @@ TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
     ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
     ASSERT_FALSE(resolve.empty());
     EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
-    EXPECT_NE(resolve.find("hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u)"),
+    EXPECT_NE(resolve.find("hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, checkerboard)"),
               std::string::npos) << "deferred matte pixels have no current hit lanes";
     EXPECT_NE(resolve.find("gHitPos = hasPrimary && WfNeedsGeometryHistory() ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
               std::string::npos);
