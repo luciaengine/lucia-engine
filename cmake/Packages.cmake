@@ -98,6 +98,10 @@ function(ge_stage_packages target_name)
     foreach(_kind IN LISTS GESTAGE_KINDS)
         ge_engine_package_prebuilts_target(${_kind} _prebuilts_target)
         add_dependencies(${target_name} ${_prebuilts_target})
+        # The target dependency orders the build. Ninja and Make also need
+        # the module files to trigger POST_BUILD after a package-only change.
+        set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS
+            "$<TARGET_GENEX_EVAL:${_prebuilts_target},$<TARGET_PROPERTY:${_prebuilts_target},GE_PREBUILT_FILES>>")
         list(APPEND _prebuilt_roots
             "$<JOIN:$<TARGET_PROPERTY:${_prebuilts_target},GE_PREBUILT_ROOTS>,$<COMMA>>")
     endforeach()
@@ -258,6 +262,7 @@ function(ge_add_engine_package_module target_name)
     set_property(GLOBAL PROPERTY "GE_ENGINE_PACKAGE_PREBUILT_ROOT_KIND_${_gepkg_root}" "${GEPKG_KIND}")
     ge_engine_package_prebuilts_target(${GEPKG_KIND} _gepkg_prebuilts_target)
     add_dependencies(${_gepkg_prebuilts_target} ${target_name})
+    set_property(TARGET ${_gepkg_prebuilts_target} APPEND PROPERTY GE_PREBUILT_FILES "$<TARGET_FILE:${target_name}>")
     set_property(TARGET ${_gepkg_prebuilts_target} APPEND PROPERTY GE_PREBUILT_ROOTS "${_gepkg_root}")
 
     # Record for the marker pass (pkg-relative prebuilt subdir, module kind,

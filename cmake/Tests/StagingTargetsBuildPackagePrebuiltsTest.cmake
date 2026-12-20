@@ -1,7 +1,7 @@
 # A host builds the prebuilt package modules it stages and no others: the Player every runtime-kind
 # module and no editor-kind one nor the Editor SDK, the Editor every module. Reads the Ninja graph.
 #   -DNINJA=<ninja> -DBUILD_DIR=<build tree> -DMODULES_FILE=<module list> -DEDITOR_SDK_FILE=<file name>
-foreach(_arg NINJA BUILD_DIR MODULES_FILE EDITOR_SDK_FILE)
+foreach(_arg NINJA BUILD_DIR MODULES_FILE EDITOR_SDK_FILE PLAYER_FILE EDITOR_FILE RUNTIME_MODULE)
     if(NOT DEFINED ${_arg})
         message(FATAL_ERROR "StagingTargetsBuildPackagePrebuiltsTest.cmake: ${_arg} is required")
     endif()
@@ -51,6 +51,19 @@ function(ge_read_target_build target roots_var builds_sdk_var)
     set(${roots_var} "${_dest_roots}" PARENT_SCOPE)
     set(${builds_sdk_var} ${_builds_sdk} PARENT_SCOPE)
 endfunction()
+
+# An order-only dependency builds the new module but leaves the host
+# untouched, skipping the POST_BUILD copy. Query the actual link inputs.
+file(RELATIVE_PATH _module "${BUILD_DIR}" "${RUNTIME_MODULE}")
+foreach(_host IN ITEMS "${PLAYER_FILE}" "${EDITOR_FILE}")
+    file(RELATIVE_PATH _binary "${BUILD_DIR}" "${_host}")
+    execute_process(COMMAND "${NINJA}" -C "${BUILD_DIR}" -t query "${_binary}"
+                    OUTPUT_VARIABLE _query COMMAND_ERROR_IS_FATAL ANY)
+    string(FIND "${_query}" "    | ${_module}\n" _dependency)
+    if(_dependency EQUAL -1)
+        message(FATAL_ERROR "${_binary} does not restage after a change to ${_module}")
+    endif()
+endforeach()
 
 set(_failures "")
 ge_read_target_build(Player _player_roots _player_builds_sdk)

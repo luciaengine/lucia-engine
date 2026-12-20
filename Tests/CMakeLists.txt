@@ -427,6 +427,9 @@ if(CMAKE_GENERATOR MATCHES "Ninja" AND TARGET Player AND TARGET Editor AND _ge_p
             -DBUILD_DIR=${CMAKE_BINARY_DIR}
             -DMODULES_FILE=${_ge_prebuilt_modules_file}
             -DEDITOR_SDK_FILE=$<TARGET_FILE_NAME:EditorSDK>
+            -DPLAYER_FILE=$<TARGET_FILE:Player>
+            -DEDITOR_FILE=$<TARGET_FILE:Editor>
+            -DRUNTIME_MODULE=$<TARGET_FILE:GePkgModule_HumanoidHair>
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StagingTargetsBuildPackagePrebuiltsTest.cmake)
 endif()
 
