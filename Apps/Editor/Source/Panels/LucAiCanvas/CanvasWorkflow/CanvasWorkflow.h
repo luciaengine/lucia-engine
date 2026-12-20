@@ -60,6 +60,7 @@ struct GenerationTask
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
     bool Upscale = false;
+    int Steps = 30;
 };
 
 struct CanvasRun
@@ -76,8 +77,13 @@ struct LocalVideoFraming
     int ContentHeight;
     int Left;
     int Top;
-    bool KeepBlackBars;
+    int Frames;
 };
+
+inline constexpr char kVideoSteps[] = "steps";
+inline constexpr int kMaxLocalSteps = 100;
+int VideoSteps(const Graph::Node& node);
+int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 
 /// Choose a local model canvas and the undistorted region inside it.
 LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);

@@ -89,8 +89,25 @@ LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWi
         sourceHeight = preset->RatioHeight;
     }
     const bool low = task.Resolution == "480P";
-    const int width = low ? preset->Width480 : preset->Width768;
-    const int height = low ? preset->Height480 : preset->Height768;
+    int width = low ? preset->Width480 : preset->Width768;
+    int height = low ? preset->Height480 : preset->Height768;
+    // MLX Serve sends one RGB response, including all frames on the H3 temporal grid.
+    constexpr int pixelBudget = 768 * 1024 * 1024 / 3;
+    const int frames = 5 + ((std::clamp(task.Duration, 4, 48) * 24 - 5 + 16) / 17) * 17;
+    if (task.Resolution == "Max")
+    {
+        const double ratio = static_cast<double>(preset->RatioWidth) / preset->RatioHeight;
+        const int tiles = pixelBudget / frames / (32 * 32);
+        const int rows = std::max(1, static_cast<int>(std::round(std::sqrt(tiles / ratio))));
+        const int columns = std::max(1, static_cast<int>(std::round(std::sqrt(tiles * ratio))));
+        height = 32 * std::min(rows, tiles / columns);
+        width = 32 * std::min(columns, tiles / rows);
+        if (width * height < (columns * (tiles / columns)) * 1024)
+        {
+            width = columns * 32;
+            height = (tiles / columns) * 32;
+        }
+    }
     const int divisor = std::gcd(sourceWidth, sourceHeight);
     const int unitWidth = sourceWidth / divisor;
     const int unitHeight = sourceHeight / divisor;
@@ -104,12 +121,12 @@ LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWi
     const int fittedWidth = std::min(width, even(sourceWidth * fit));
     const int fittedHeight = std::min(height, even(sourceHeight * fit));
 
-    // Keep the model canvas if an exact ratio would discard more than a tenth of the fitted picture.
-    const bool keepBlackBars = exactWidth * exactHeight * 10 < fittedWidth * fittedHeight * 9;
-    const int contentWidth = keepBlackBars ? fittedWidth : exactWidth;
-    const int contentHeight = keepBlackBars ? fittedHeight : exactHeight;
+    // Round to the nearest even size when an exact ratio costs too much resolution.
+    const bool useFitted = exactWidth * exactHeight * 10 < fittedWidth * fittedHeight * 9;
+    const int contentWidth = useFitted ? fittedWidth : exactWidth;
+    const int contentHeight = useFitted ? fittedHeight : exactHeight;
     return {width, height, contentWidth, contentHeight,
-            ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, keepBlackBars};
+            ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, frames};
 }
 
 bool IsGenerator(const Graph::Node& node)
@@ -117,11 +134,29 @@ bool IsGenerator(const Graph::Node& node)
     return node.TypeId == kGenerate || node.TypeId == kGenerateVideo;
 }
 
+int LocalDurationLimit(const GenerationTask& task, int sourceWidth, int sourceHeight)
+{
+    auto probe = task;
+    if (probe.Resolution == "Max")
+        probe.Resolution = "480P";
+    const auto canvas = PlanLocalVideoFraming(probe, sourceWidth, sourceHeight);
+    const int capacity = (768 * 1024 * 1024 / 3) / (canvas.CanvasWidth * canvas.CanvasHeight);
+    const int frames = 5 + ((capacity - 5) / 17) * 17;
+    return frames / 24;
+}
+
+int VideoSteps(const Graph::Node& node)
+{
+    const auto steps = ParseInt(Parameter(node, kVideoSteps));
+    return steps && *steps >= 1 && *steps <= kMaxLocalSteps ? static_cast<int>(*steps) : 30;
+}
+
 int VideoDuration(const Graph::Node& node)
 {
     const auto value = Parameter(node, kVideoDuration);
     const auto duration = ParseInt(value);
-    if (!duration || *duration < kMinVideoDuration || *duration > kMaxVideoDuration)
+    const int maximum = Parameter(node, kVideoBackend) == kLocalVideoBackend ? 48 : kMaxVideoDuration;
+    if (!duration || *duration < kMinVideoDuration || *duration > maximum)
         return kDefaultVideoDuration;
     return static_cast<int>(*duration);
 }
@@ -219,6 +254,12 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
             if (std::ranges::find(kVideoResolutions, task.Resolution) == kVideoResolutions.end() ||
                 (task.LocalVideo && task.Resolution == "2K"))
                 task.Resolution = kVideoResolutions.front();
+            if (task.LocalVideo)
+            {
+                if (Parameter(node, kVideoResolution) == "Max")
+                    task.Resolution = "Max";
+                task.Steps = VideoSteps(node);
+            }
             task.Duration = VideoDuration(node);
         }
         else if (task.AspectRatio.empty())

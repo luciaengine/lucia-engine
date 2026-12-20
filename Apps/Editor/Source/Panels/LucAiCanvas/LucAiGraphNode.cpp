@@ -95,6 +95,10 @@ void LucAiGraphNode::BindDetailSlot(const Graph::Node& node, GraphPortDropSlot& 
         BindOutput(node, slot);
 
     slot.AddClass("lucai-node-preview");
+    if (textNode)
+        slot.RemoveClass("lucai-media-preview");
+    else
+        slot.AddClass("lucai-media-preview");
     const float height = RectHeightGraph(node);
     const float width = GraphNodeMetrics::GetNodeWidth(node);
     const float top = (note ? GraphNodeMetrics::kNodeTitleRowHeightGraph : DetailBlockTopGraph(node)) + inset;
@@ -196,7 +200,6 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     if (node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes)
         return;
 
-    const bool video = node.TypeId == kGenerateVideo;
     m_PreviewNodeId = node.Id;
     m_PreviewParameter = imageParameter;
     m_Takes = std::move(takes);
@@ -206,8 +209,8 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         auto preview = m_Layout.Create("NodePicture");
         if (!preview || preview->GetChildren().empty())
             return;
-        if (video)
-            preview->AddClass("lucai-video-matte");
+        const float width = GraphNodeMetrics::GetNodeWidth(node) - 2.0f * GraphNodeMetrics::kNodeBlockInsetGraph;
+        preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
         LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
         BoardLayout::Mount(slot, std::move(preview));
     }
@@ -239,8 +242,6 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         auto tile = m_Layout.Create<Button>("Take");
         if (!tile)
             return;
-        if (video)
-            tile->AddClass("lucai-video-matte");
         tile->SetId("LucAiNodeTake:" + node.Id + ":" + std::to_string(index + 1));
         tile->SetTooltip("Take " + std::to_string(index + 1));
         if (file == imageParameter)

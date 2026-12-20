@@ -167,6 +167,11 @@
               <Dropdown id="LucAiLocalVideoResolution" class="hidden" />
               <Label class="inspector-field-label" text="Duration (seconds)" />
               <Dropdown id="LucAiVideoDuration" />
+              <UIElement id="LucAiLocalOptions" class="lucai-detail-group hidden">
+                <Label id="LucAiDimensions" class="inspector-field-label" />
+                <Label class="inspector-field-label" text="Sampling steps" />
+                <Dropdown id="LucAiSteps" />
+              </UIElement>
               <UIElement id="LucAiVideoRatioGroup" class="lucai-detail-group">
                 <Label class="inspector-field-label" text="Aspect ratio" />
                 <Dropdown id="LucAiVideoRatio" />

@@ -6,4 +6,7 @@
     <TextField id="Title" class="lucai-frame-title" tooltip="Rename frame" />
     <Button id="Remove" class="lucai-frame-action" text="×" tooltip="Remove frame" />
   </UIElement>
+  <UIElement id="Resize" class="lucai-text-resize-corner lucai-frame-grip" tooltip="Drag to resize group">
+    <UIElement class="lucai-text-resize-corner-mark" />
+  </UIElement>
 </UIElement>

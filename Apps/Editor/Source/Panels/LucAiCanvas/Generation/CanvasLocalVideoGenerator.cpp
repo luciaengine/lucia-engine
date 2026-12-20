@@ -242,7 +242,9 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
             return {{}, "Could not read the first-frame dimensions."};
     }
 
-    const auto framing = PlanLocalVideoFraming(task, static_cast<int>(frameHeader.Width), static_cast<int>(frameHeader.Height));
+    auto settings = task;
+    settings.Duration = std::min(task.Duration, LocalDurationLimit(task, frameHeader.Width, frameHeader.Height));
+    const auto framing = PlanLocalVideoFraming(settings, frameHeader.Width, frameHeader.Height);
     const bool needsFraming = framing.ContentWidth != framing.CanvasWidth || framing.ContentHeight != framing.CanvasHeight;
     if (!frame.empty() && needsFraming)
     {
@@ -255,7 +257,7 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
         frame = padded;
     }
 
-    const int frames = 5 + ((task.Duration * 24 - 5 + 16) / 17) * 17;
+    const int frames = framing.Frames;
     constexpr uint64_t maxRawBytes = 768 * 1024 * 1024;
     if (static_cast<uint64_t>(framing.CanvasWidth) * framing.CanvasHeight * frames * 3 > maxRawBytes)
         return {{}, "This clip exceeds MLX Serve’s frame budget. Choose 480P or a shorter duration."};
@@ -266,7 +268,7 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
     const auto prompt = task.Prompt.starts_with('-') ? " " + task.Prompt : task.Prompt;
     launch.Arguments = {PathToUtf8(runtime.Helper), "video", prompt,
         "--model", model, "--size", std::to_string(framing.CanvasWidth) + "x" + std::to_string(framing.CanvasHeight),
-        "--frames", std::to_string(frames), "--seed", std::to_string(std::random_device{}() & 0x7fffffffu),
+        "--steps", std::to_string(task.Steps), "--frames", std::to_string(frames), "--seed", std::to_string(std::random_device{}() & 0x7fffffffu),
         "-o", PathToUtf8(file)};
     if (!frame.empty())
     {
@@ -292,8 +294,6 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
         output = clip.Folder / "framed-take.mp4";
         auto filter = "crop=" + std::to_string(framing.ContentWidth) + ":" + std::to_string(framing.ContentHeight) + ":" +
                       std::to_string(framing.Left) + ":" + std::to_string(framing.Top);
-        if (framing.KeepBlackBars)
-            filter = Join(std::array{filter, BlackPadding(framing)}, ",");
         filter += ",setsar=1";
         if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(file), "-vf", filter,
                 "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "copy",

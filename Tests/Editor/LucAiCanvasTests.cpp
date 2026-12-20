@@ -432,6 +432,28 @@ TEST(LucAiCanvasTests, LocalH3PlansWithoutACloudBackendAndUsesSupportedResolutio
     EXPECT_EQ(run.Tasks[0].Resolution, "768P");
 }
 
+TEST(LucAiCanvasTests, LocalMaxFitsTheRgbBudgetAndUsesTheFrameGrid)
+{
+    GenerationTask task;
+    task.AspectRatio = "16:9";
+    task.Resolution = "768P";
+    EXPECT_EQ(LocalDurationLimit(task), 10);
+    task.Resolution = "Max";
+    EXPECT_EQ(LocalDurationLimit(task), 27);
+    for (const auto ratio : kVideoRatios)
+    {
+        task.AspectRatio = ratio;
+        for (task.Duration = 4; task.Duration <= LocalDurationLimit(task); ++task.Duration)
+        {
+            const auto plan = PlanLocalVideoFraming(task);
+            EXPECT_EQ(plan.CanvasWidth % 32, 0);
+            EXPECT_EQ(plan.CanvasHeight % 32, 0);
+            EXPECT_LE(plan.CanvasWidth * plan.CanvasHeight * plan.Frames, 768 * 1024 * 1024 / 3);
+            EXPECT_GE(plan.Frames, task.Duration * 24);
+        }
+    }
+}
+
 TEST(LucAiCanvasTests, LocalH3KeepsNativeAspectAcrossTheModelGrid)
 {
     GenerationTask task;
@@ -442,23 +464,23 @@ TEST(LucAiCanvasTests, LocalH3KeepsNativeAspectAcrossTheModelGrid)
     EXPECT_EQ(landscape.CanvasHeight, 480);
     EXPECT_EQ(landscape.ContentWidth, 832);
     EXPECT_EQ(landscape.ContentHeight, 468);
-    EXPECT_FALSE(landscape.KeepBlackBars);
+
 
     const auto portrait = PlanLocalVideoFraming(task, 1080, 1920);
     EXPECT_EQ(portrait.ContentWidth, 468);
     EXPECT_EQ(portrait.ContentHeight, 832);
-    EXPECT_FALSE(portrait.KeepBlackBars);
+
 
     const auto requested = PlanLocalVideoFraming(task);
     EXPECT_EQ(requested.ContentWidth * 9, requested.ContentHeight * 16);
 }
 
-TEST(LucAiCanvasTests, LocalH3UsesBarsWhenExactNativePixelsWouldWasteResolution)
+TEST(LucAiCanvasTests, LocalH3RoundsTheContentWithoutRestoringBlackBars)
 {
     GenerationTask task;
     task.Resolution = "480P";
     const auto framing = PlanLocalVideoFraming(task, 1001, 641);
-    EXPECT_TRUE(framing.KeepBlackBars);
+
     EXPECT_EQ(framing.CanvasWidth, 832);
     EXPECT_EQ(framing.CanvasHeight, 480);
     EXPECT_EQ(framing.ContentWidth, 750);

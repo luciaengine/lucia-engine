@@ -292,10 +292,9 @@
 
 .lucai-preview {
     height: 176px;
-    border-width: 1px;
-    border-radius: 6px;
-    border-color: var(--lucai-divider);
-    background-color: var(--lucai-preview-background);
+    border-radius: 5px;
+    overflow: hidden;
+    background-color: transparent;
     background-size: contain;
     background-position: center;
     background-repeat: no-repeat;
@@ -520,8 +519,21 @@
     pointer-events: none;
 }
 
-.lucai-video-matte {
-    background-color: #000000;
+.lucai-frame-grip {
+    pointer-events: auto;
+}
+
+.lucai-node-preview.lucai-media-preview {
+    background-color: transparent;
+}
+
+.lucai-node-main-picture,
+.lucai-node-picture,
+.lucai-node-take,
+.lucai-result-tile {
+    border-radius: 4px;
+    overflow: hidden;
+    background-color: transparent;
 }
 
 .lucai-compare {
