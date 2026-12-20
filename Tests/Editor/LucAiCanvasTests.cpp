@@ -2,6 +2,9 @@
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 
+#include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
+#include "Types/StringUtils.h"
+#include "FileSystem/SharedFileRead.h"
 #include "AssetCore/GUID.h"
 #include "FileSystem/FileSystem.h"
 #include "../TestTempDir.h"
@@ -12,6 +15,8 @@ namespace GameEngine::Editor::LucAi
 {
 namespace
 {
+constexpr char kPngImage[] = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+
 Graph::Node Node(const char* id, const char* type, std::vector<Graph::Port> ports)
 {
     return {.Id = id, .TypeId = type, .Ports = std::move(ports)};
@@ -49,6 +54,97 @@ Graph::Model Workflow()
     return graph;
 }
 } // namespace
+
+TEST(LucAiCanvasTests, PortableGraphRestoresImagesAndTakeSelectionInAnotherProject)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("portable-board"));
+    const auto source = temp.Path() / "source";
+    const auto destination = temp.Path() / "destination";
+    const auto portable = temp.Path() / "LucAiCanvas.graph";
+    std::filesystem::create_directories(source / "Assets");
+    std::filesystem::create_directories(destination / "Assets");
+    auto board = Workflow();
+    const auto png = Base64Decode(kPngImage);
+    ASSERT_TRUE(png);
+    const std::string bytes(png->begin(), png->end());
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(source / "Assets/Reference.png", bytes));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(destination / "Assets/Reference.png", "already here"));
+    RecordOutputTake(board.Nodes.front(), "Assets/Reference.png");
+    RecordOutputTake(board.Nodes.front(), "Assets/New.png", "Assets/Reference.png");
+    board.Nodes.front().Parameters[kActiveTake] = "Assets/Reference.png";
+    ToggleTakeCheck(board.Nodes.front(), "Assets/Reference.png");
+    EXPECT_FALSE(ExportCanvasBoard(board, source, portable).empty());
+    EXPECT_FALSE(std::filesystem::exists(portable));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(source / "Assets/New.png", bytes));
+    ASSERT_EQ(ExportCanvasBoard(board, source, portable), "");
+    std::filesystem::remove_all(source);
+    Graph::Model restored;
+    ASSERT_EQ(ImportCanvasBoard(portable, destination, restored), "");
+    const auto file = Parameter(*restored.FindNode("reference-input"), kFile);
+    EXPECT_NE(file, "Assets/Reference.png");
+    std::string actual;
+    ASSERT_TRUE(ReadFileTextShared(destination / file, actual));
+    EXPECT_EQ(actual, bytes);
+    ASSERT_TRUE(ReadFileTextShared(destination / "Assets/Reference.png", actual));
+    EXPECT_EQ(actual, "already here");
+    EXPECT_EQ(OutputParameter(restored.Nodes.front()), file);
+    EXPECT_TRUE(TakeChecked(restored.Nodes.front(), file));
+    const auto takes = OutputTakes(restored.Nodes.front());
+    ASSERT_EQ(takes.size(), 2u);
+    EXPECT_EQ(ComparedTakes(restored.Nodes.front(), takes), (UpscaleComparison{file, takes.back()}));
+    EXPECT_EQ(restored.Links.size(), board.Links.size());
+    const auto before = Graph::ToJson(restored);
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(portable, "{}"));
+    EXPECT_FALSE(ImportCanvasBoard(portable, destination, restored).empty());
+    EXPECT_EQ(Graph::ToJson(restored), before);
+}
+
+TEST(LucAiCanvasTests, PortableGraphKeepsPinnedReferenceSeparateFromItsCurrentVersion)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("portable-reference"));
+    const auto source = temp.Path() / "source";
+    const auto destination = temp.Path() / "destination";
+    const auto portable = temp.Path() / "board.graph";
+    auto board = Workflow();
+    auto& reference = *board.FindNode("reference-input");
+    reference.Parameters[kReferenceVersion] = std::string(64, 'a');
+    const auto pinned = source / OutputParameter(reference);
+    std::filesystem::create_directories(pinned.parent_path());
+    const auto png = Base64Decode(kPngImage);
+    ASSERT_TRUE(png);
+    const std::string image(png->begin(), png->end());
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(source / Parameter(reference, kFile), image + "current"));
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(pinned, image + "pinned"));
+    ASSERT_EQ(ExportCanvasBoard(board, source, portable), "");
+
+    Graph::Model restored;
+    ASSERT_EQ(ImportCanvasBoard(portable, destination, restored), "");
+    const auto& moved = *restored.FindNode("reference-input");
+    EXPECT_EQ(Parameter(moved, kReferenceVersion), Parameter(reference, kReferenceVersion));
+    std::string bytes;
+    ASSERT_TRUE(ReadFileTextShared(destination / OutputParameter(moved), bytes));
+    EXPECT_EQ(bytes, image + "pinned");
+    ASSERT_TRUE(ReadFileTextShared(destination / Parameter(moved, kFile), bytes));
+    EXPECT_EQ(bytes, image + "current");
+}
+
+TEST(LucAiCanvasTests, BrokenEmbeddedImageRollsBackFilesAndKeepsDestinationBoard)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("portable-rollback"));
+    auto board = Workflow();
+    RecordOutputTake(board.Nodes.front(), "Assets/Z.png");
+    auto& images = board.Extensions["lucAiPortableImagesV1"].AsObject();
+    images["Assets/Reference.png"] = kPngImage;
+    images["Assets/Z.png"] = "invalid base64";
+    const auto file = temp.Path() / "broken.graph";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(file, Graph::ToJson(board)));
+    Graph::Model destination;
+    const auto original = Graph::ToJson(destination);
+    EXPECT_FALSE(ImportCanvasBoard(file, temp.Path(), destination).empty());
+    EXPECT_EQ(Graph::ToJson(destination), original);
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(temp.Path()))
+        EXPECT_TRUE(entry.is_directory() || entry.path() == file);
+}
 
 TEST(LucAiCanvasTests, GeneratedVideosAndSharedPreviewsUseTheAiBoardFolder)
 {
