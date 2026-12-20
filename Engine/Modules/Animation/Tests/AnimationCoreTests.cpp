@@ -884,3 +884,16 @@ TEST(AnimationGraphSerializer, BlendSpaceChildIsOwned)
 }
 
 
+
+TEST(AnimationGraphSerializer, MotionMatchingRetainsMotionSource)
+{
+    const auto doc = nlohmann::json::parse(R"({
+        "rootNode":{"type":"MotionMatching","modelGuid":"01234567-89ab-cdef-0123-456789abcdef"}
+    })");
+    auto player = AnimationGraphSerializer::Deserialize(doc);
+    ASSERT_TRUE(player && player->RootNode);
+    const auto saved = AnimationGraphSerializer::Serialize(*player);
+    EXPECT_EQ(saved.at("rootNode").at("type"), "MotionMatching");
+    EXPECT_EQ(GameEngine::GUID(saved.at("rootNode").at("modelGuid").get<std::string>()),
+              GameEngine::GUID("01234567-89ab-cdef-0123-456789abcdef"));
+}

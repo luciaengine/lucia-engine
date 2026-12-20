@@ -13,6 +13,8 @@ namespace GameEngine::Animation
 namespace
 {
     constexpr float kChainLengthEpsilon = 0.0001f;
+    // Keep a small bend at full extension without consuming the foot placement tolerance.
+    constexpr float kReachInset = 0.00005f;
     constexpr float kMinLengthSq = 1e-10f;
 
     // Compute rotation that takes vector 'from' to vector 'to'.
@@ -22,10 +24,6 @@ namespace
         const Mathematics::Vector3& to)
     {
         const float dot = std::clamp(Mathematics::Vector3::Dot(from, to), -1.0f, 1.0f);
-
-        // Nearly identical directions
-        if (dot > 0.9999f)
-            return Mathematics::Quaternion::Identity();
 
         // Nearly opposite directions
         if (dot < -0.9999f)
@@ -39,9 +37,9 @@ namespace
             return Mathematics::Quaternion::FromAxisAngle(perp, Mathematics::Pi);
         }
 
-        Mathematics::Vector3 axis = Mathematics::Vector3::Cross(from, to).Normalize();
-        float angle = std::acos(dot);
-        return Mathematics::Quaternion::FromAxisAngle(axis, angle);
+        // Keep small stance corrections even when the dot product rounds to one.
+        const auto axis = Mathematics::Vector3::Cross(from, to);
+        return Mathematics::Quaternion(1.0f + dot, axis.x, axis.y, axis.z).Normalized();
     }
 
 } // namespace
@@ -105,7 +103,7 @@ void TwoBoneIKNode::SolveTwoBoneIK(
     float targetDist = rootToTarget.Length();
 
     float minReach = std::abs(upperLen - lowerLen) + kChainLengthEpsilon;
-    float maxReach = upperLen + lowerLen - kChainLengthEpsilon;
+    float maxReach = upperLen + lowerLen - kReachInset;
     targetDist = std::clamp(targetDist, minReach, maxReach);
 
     // Direction from root to target
@@ -241,7 +239,7 @@ void TwoBoneIKNode::Evaluate(EvaluationContext& ctx, AnimationPose& outPose)
     float targetDist = rootToTarget.Length();
 
     float minReach = std::abs(upperLen - lowerLen) + kChainLengthEpsilon;
-    float maxReach = upperLen + lowerLen - kChainLengthEpsilon;
+    float maxReach = upperLen + lowerLen - kReachInset;
     targetDist = std::clamp(targetDist, minReach, maxReach);
 
     Mathematics::Vector3 targetDir = rootToTarget.Length() > kChainLengthEpsilon

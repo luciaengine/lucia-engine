@@ -16,6 +16,7 @@
 #include "Animation/Nodes/LayeredBlendNode.h"
 #include "Animation/Nodes/LookAtNode.h"
 #include "Animation/Nodes/MontageSlotNode.h"
+#include "Animation/Nodes/MotionMatchingNode.h"
 #include "Animation/Nodes/StateMachineNode.h"
 #include "Animation/Nodes/TwoBoneIKNode.h"
 
@@ -238,6 +239,11 @@ json AnimationGraphSerializer::SerializeNode(const AnimGraphNode* node)
         if (!bs1d->GetParameterName().empty())
             j["parameter"] = bs1d->GetParameterName();
     }
+    else if (auto* match = dynamic_cast<const MotionMatchingNode*>(node))
+    {
+        j["type"] = "MotionMatching";
+        j["modelGuid"] = match->GetModelGuid().ToString();
+    }
     else if (auto* bs2d = dynamic_cast<const BlendSpace2DNode*>(node))
     {
         j["type"] = kTypeBlendSpace2D;
@@ -452,6 +458,9 @@ std::unique_ptr<AnimGraphNode> AnimationGraphSerializer::DeserializeNode(const j
             node->SetParameterName(j["parameter"].get<std::string>());
         return node;
     }
+
+    if (type == "MotionMatching")
+        return std::make_unique<MotionMatchingNode>(GUID(j.value("modelGuid", "")));
 
     if (type == kTypeBlendSpace2D)
     {
