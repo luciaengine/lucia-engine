@@ -4423,3 +4423,44 @@ TEST_F(MotionMatchingTests, SharedStepHeightCannotPopThePelvisOrAccumulateAcross
         EXPECT_NEAR(previous, 1 + height, .001f);
     }
 }
+
+TEST_F(MotionMatchingTests, InPlaceStrideDoesNotRepeatedlyPinThePassingAnkle)
+{
+    Animation::MotionEnvironment environment;
+    Context.Environment = &environment;
+    Skeleton.BoneCount = 7;
+    Skeleton.Parent = {-1,0,1,2,0,4,5};
+    Skeleton.BoneNames = {"root","LeftUpperLeg","LeftLowerLeg","LeftFoot",
+                          "RightUpperLeg","RightLowerLeg","RightFoot"};
+    Skeleton.RestTranslation = {0,0,0, -.07f,1,0, 0,-.45f,.12f, 0,-.45f,-.12f,
+                                 .07f,1,0, 0,-.45f,.12f, 0,-.45f,-.12f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0,0,0);
+    auto channels = clip->GetChannels();
+    channels.resize(1);
+    for (int side = 0; side < 2; ++side)
+    {
+        AnimChannel leg{};
+        leg.path = AnimPath::Translation;
+        leg.boneIndex = side ? 4 : 1;
+        for (int key = 0; key <= 4; ++key)
+        {
+            AnimKeyframe frame{};
+            frame.time = .25f*key;
+            frame.translation[0] = side ? .07f : -.07f;
+            frame.translation[1] = key == (side ? 1 : 3) ? 1.12f : 1.f;
+            frame.translation[2] = (side ? -1.f : 1.f)*(.25f-.25f*std::min(key,4-key));
+            leg.keys.push_back(frame);
+        }
+        channels.push_back(leg);
+    }
+    clip->SetChannelsAndDurationForTest(channels,1);
+    Matching->AddClip(clip);
+    for (int frame = 0; frame < 24; ++frame)
+    {
+        Tick(1,1);
+        const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose,Skeleton.Parent);
+        for (int hip : {1,4})
+            EXPECT_NEAR(world.Positions[hip+2].z,world.Positions[hip].z,.001f);
+    }
+}

@@ -59,6 +59,7 @@ struct Motion
     std::array<float, kFootCount> Floor{};
     bool Jump = false;
     bool Loop = false;
+    bool InPlaceStride = false;
     Sample Start;
     Sample End;
 };
@@ -356,6 +357,8 @@ void Database::Index(const SkeletonData& skeleton, Motion& motion, size_t index)
     // Estimate intent for in-place cycles from planted feet without synthesizing root keys.
     const Vector3 travelDelta = end.Root - start.Root;
     const bool inPlace = std::hypot(travelDelta.x, travelDelta.z) < 0.08f;
+    motion.InPlaceStride = inPlace && motion.Loop &&
+                           std::hypot(end.PlantedTravel.x, end.PlantedTravel.z) > 0.15f;
     if (inPlace && motion.Pelvis != kMissing)
     {
         motion.Pelvis = kMissing;
@@ -426,6 +429,7 @@ struct MotionMatchingNode::State
     std::vector<Vector3> Velocity;
     float LastStep = 0;
     float Age = 0;
+    Mathematics::WorldPosition LastPosition{};
     float SupportHeight = 0;
     uint32 SupportParent = kMissing;
     struct Contact
@@ -495,6 +499,11 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
     }
     const Quaternion rotation = environment ? environment->Rotation : Quaternion::Identity();
     const auto position = environment ? environment->Position : Mathematics::WorldPosition{};
+    // With no actor travel to cancel an in-place stride, a world lock
+    // repeatedly catches and releases the ankle during the same stance.
+    const bool stationaryStride = Active->InPlaceStride &&
+        (!Previous.BoneCount || (position.X == LastPosition.X && position.Z == LastPosition.Z));
+    LastPosition = position;
     const bool extracted = environment && environment->ExtractRoot;
     const Vector3 root = extracted ? (Previous.BoneCount ? pose.Positions[0] - Previous.Positions[0] : Vector3{})
                                    : pose.Positions[0];
@@ -538,6 +547,9 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
             contact.Planted = false;
         if (!contact.Planted && lift <= kPlantHeight)
             contact = {world, true};
+
+        if (stationaryStride && contact.Planted)
+            contact.Anchor = world;
 
         Vector3 delta = contact.Planted ? contact.Anchor - world : Vector3{};
         // Fade out a strained lock before the reach limit releases it.
