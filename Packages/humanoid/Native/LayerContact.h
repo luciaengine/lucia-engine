@@ -323,9 +323,9 @@ private:
             const auto& tri = m_Triangles[m_Faces[j].Index];
             const glm::dvec3 a(tri.A), ab = glm::dvec3(tri.B)-a, ac = glm::dvec3(tri.C)-a, r = p-a;
             const double x = glm::dot(ab,r), y = glm::dot(ac,r);
-            const double xy = glm::dot(ab,ac);
-            const double bx = x-glm::dot(ab,ab), by = y-xy;
-            const double cx = x-xy, cy = y-glm::dot(ac,ac);
+            const double xx = glm::dot(ab,ab), xy = glm::dot(ab,ac), yy = glm::dot(ac,ac);
+            const double bx = x-xx, by = y-xy;
+            const double cx = x-xy, cy = y-yy;
             const double wa = bx*cy-cx*by, wb = cx*y-x*cy, wc = x*by-bx*y;
             double u = 0, v = 0;
             if (x > 0 || y > 0)
@@ -335,9 +335,9 @@ private:
                 else if (cy >= 0 && cx <= cy)
                     v = 1;
                 else if (wc <= 0 && x >= 0 && bx <= 0)
-                    u = x/(x-bx);
+                    u = x/xx;
                 else if (wb <= 0 && y >= 0 && cy <= 0)
-                    v = y/(y-cy);
+                    v = y/yy;
                 else if (wa <= 0 && by >= bx && cx >= cy)
                 {
                     v = (by-bx)/((by-bx)+(cx-cy));

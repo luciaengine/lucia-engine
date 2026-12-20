@@ -42,12 +42,12 @@ inline std::string ImportedGarment(std::string_view name)
 {
     const auto token = SurfaceToken(name);
     if (token == "jeans" || token == "pants" || token == "trousers" || token == "shorts" ||
-        token == "leggings" || token == "tights" || token == "socks")
+        token == "slacks" || token == "leggings" || token == "tights" || token == "socks")
         return "03";
     if (token == "turtleneck" || token == "shirt" || token == "sweater" || token == "top" || token == "hoodie" ||
         token == "blouse" || token == "tshirt" || token == "sweatshirt" || token == "vest")
         return "11";
-    if (token == "jacket" || token == "coat")
+    if (token == "jacket" || token == "coat" || token == "blazer" || token == "croppedjacket")
         return "21";
     if (token == "skirt" || token == "dress")
         return "14";
@@ -111,6 +111,16 @@ public:
             const auto skin = ClothSkin(mesh,i,palette);
             m_Samples.push_back({p,n,Point(skin*glm::vec4(p,1)),glm::mat3(skin)*n});
         }
+        // Use the mesh winding consistently across folded or split normals.
+        // Mirrored imports can reverse every triangle relative to the skin.
+        float orientation = 0;
+        for (size_t i = 2; i < mesh.Indices.size(); i+=3)
+        {
+            const auto& a = m_Samples[base+mesh.Indices[i-2]];
+            const auto& b = m_Samples[base+mesh.Indices[i-1]];
+            const auto& c = m_Samples[base+mesh.Indices[i]];
+            orientation += glm::dot(glm::cross(b.Rest-a.Rest,c.Rest-a.Rest),a.Normal+b.Normal+c.Normal);
+        }
         for (size_t i = 2; i < mesh.Indices.size(); i+=3)
         {
             const auto face = glm::uvec3(mesh.Indices[i-2],mesh.Indices[i-1],mesh.Indices[i])+base;
@@ -118,7 +128,7 @@ public:
             const auto& b = m_Samples[face.y];
             const auto& c = m_Samples[face.z];
             m_Rest.AddMoving(static_cast<int>(m_Faces.size()),a.Rest,b.Rest,c.Rest,
-                             a.Rest,b.Rest,c.Rest,a.Normal+b.Normal+c.Normal);
+                             a.Rest,b.Rest,c.Rest,glm::cross(b.Rest-a.Rest,c.Rest-a.Rest)*(orientation < 0 ? -1.f : 1.f));
             m_Pose.AddMoving(static_cast<int>(m_Faces.size()),a.Posed,b.Posed,c.Posed,
                              a.Posed,b.Posed,c.Posed,a.Direction+b.Direction+c.Direction);
             m_Faces.push_back(face);

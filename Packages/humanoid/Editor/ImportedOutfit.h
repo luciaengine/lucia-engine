@@ -110,16 +110,21 @@ inline Vector<uint32> OpenGarmentCaps(const Mesh& mesh, const ClothBody& body)
 // clothing description on the material or the node instead.
 inline std::string GarmentLabel(std::string_view label)
 {
+    std::string fallback;
     while (!label.empty())
     {
-        if (const auto role = ImportedGarment(label); !role.empty())
+        const auto role = ImportedGarment(label);
+        // A combined lower garment with a belt still has two moving legs.
+        if (role == "22")
+            fallback = role;
+        else if (!role.empty())
             return role;
         const auto end = label.find_last_of("_ -.");
         if (end == std::string_view::npos)
             break;
         label = label.substr(0,end);
     }
-    return {};
+    return fallback;
 }
 
 // For anonymous pieces require distributed contact with the torso or

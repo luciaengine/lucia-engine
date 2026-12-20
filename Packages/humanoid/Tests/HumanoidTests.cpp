@@ -1772,6 +1772,10 @@ TEST(Humanoid, GarmentRolesSurviveAssetAndLodSuffixes)
     EXPECT_EQ(ImportedGarment("custom-denim-jeans.002"),"03");
     EXPECT_EQ(ImportedGarment("JacketButtons"),"");
     EXPECT_EQ(ImportedGarment("Teeth"),"");
+    EXPECT_EQ(GarmentLabel("Outfit_Jeans_Belt"),"03");
+    EXPECT_EQ(GarmentLabel("Slacks_Belt_LOD0.001"),"03");
+    EXPECT_EQ(GarmentLabel("Turtleneck_Blazer"),"21");
+    EXPECT_EQ(GarmentLabel("Leather_Belt"),"22");
 }
 
 TEST(Humanoid, ImportedOutfitPreservesBodyAnimationAndAuthoredMorphs)
