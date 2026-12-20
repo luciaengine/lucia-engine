@@ -5210,28 +5210,12 @@ bool EditorApplication::Initialize()
                         // Load play fullscreen preference from cached prefs.
                         cachedPrefs.TryGetBool("ui.playFullscreen", m_PlayFullscreenOnEnter);
 
-                        toolbarCb.onSessionClicked = [this]() {
-                            if (m_SceneCollaboration.IsStarted())
-                            {
-                                m_SceneCollaboration.Stop();
-                                Editor::ShowSceneViewNotice("Collaboration session ended");
-                            }
-                            else if (m_SceneCollaboration.Start(EngineCore::GetInstance().GetWorkspaceRoot()))
-                            {
-                                Editor::ShowSceneViewNotice("Starting collaboration session");
-                            }
-                            else if (EngineCore::GetInstance().GetWorkspaceRoot().empty())
-                            {
-                                Editor::ShowSceneViewNotice("Open a project before starting a session");
-                            }
+                        toolbarCb.onSessionClicked = [this, rootEl] {
+                            if (m_SceneCollaboration.IsStarted()) m_SceneCollaboration.RequestEnd();
+                            else m_SceneCollaboration.RequestStart(*rootEl);
                         };
-                        toolbarCb.onInviteClicked = [this]() {
-                            const auto link = m_SceneCollaboration.InviteLink();
-                            if (link.empty())
-                                return;
-                            Platform::SetClipboardText(link.c_str());
-                            Editor::ShowSceneViewNotice("Invite link copied");
-                        };
+                        toolbarCb.onInviteClicked = [this, rootEl] { m_SceneCollaboration.RequestInvite(*rootEl); };
+                        toolbarCb.onParticipantsClicked = [this, rootEl] { m_SceneCollaboration.ShowParticipants(*rootEl); };
                         toolbarCb.onSaveSceneClicked = [this](int mods) {
                             const bool saveAs = ((mods & Input::kModShift) != 0);
                             m_DeferredPreUiActions.EnqueueUnique(
@@ -6895,6 +6879,7 @@ void EditorApplication::Update(float64 deltaTime)
     if (m_TopToolbar)
     {
         m_TopToolbar->SetSessionStarted(m_SceneCollaboration.IsStarted());
+        m_TopToolbar->SetParticipants(m_SceneCollaboration.ParticipantCount(), m_SceneCollaboration.IsHost());
         m_TopToolbar->SetInviteAvailable(m_SceneCollaboration.CanInvite());
     }
     if (auto notice = m_SceneCollaboration.TakeNotice(); !notice.empty())

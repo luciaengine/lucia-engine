@@ -6,35 +6,34 @@ path and viewport mode to see each other's cursor. A cursor represents the
 pointer's position within that viewport. It does not represent a picked world
 position.
 
-Click **Start Session** in the toolbar. If a hosted relay is configured, the
-editor connects to that room. Otherwise it starts a private loopback relay with
-a random invite token and a free port. Click **Invite** when it becomes
-available. Local invites work on the same computer. Click **End Session** to
-stop the local relay. For local sessions, install Node.js or set
-`LUCIA_COLLAB_NODE` to the Node executable.
+Click **Start Session** and select the permissions for this room. Only **AI Board**
+is checked initially. Scene View cursors, the scene edit journal, room chat, and calls
+have independent checkboxes. With all five unchecked, only participant presence is shared.
+The editor connects after confirmation. A new local session requires Node.js
+(or `LUCIA_COLLAB_NODE`) and accepts connections only on this computer.
 
-To run a relay independently, start it on loopback with a random invite token:
+**Invite** creates a single-use link valid for five minutes. Select the permissions
+for this guest. Check **Allow editing shared content** for an editor, or leave
+it unchecked for a viewer. The relay checks these grants on each request.
+Share the link privately. In another editor, copy the link, open **Start Session**,
+enter a display name, choose the permissions to use and click **Join with copied invite**.
+The browser companion uses the same invite for chat and calls. Each client needs its own invite.
 
-```sh
-export LUCIA_COLLAB_ROOM=studio
-export LUCIA_COLLAB_TOKEN="$(openssl rand -hex 32)"
-export LUCIA_COLLAB_STATE=/absolute/path/to/private-room-state
-node Tools/SceneCollaboration/relay.mjs
-```
+**Participants** shows who is connected, including people with no Scene View cursor.
+The host can remove a guest there. A removed guest needs another invite.
+**Leave Session** disconnects a guest. **End Session** closes the room and
+invalidates outstanding invites and active guest sessions.
 
-For other machines, serve the relay through a private HTTPS endpoint. Give the
-invite privately. Once your editor connects, click **Invite** in the top toolbar
-to copy a link that only asks guests for their display name. The link grants room
-access. Use a separate relay and token for each project.
-Keep the token out of project files. Run the Editor with these environment
-variables to show collaboration cursors:
-
-```sh
-export LUCIA_COLLAB_RELAY=http://127.0.0.1:8746
-export LUCIA_COLLAB_ROOM=studio
-export LUCIA_COLLAB_NAME="Alice"
-# Set LUCIA_COLLAB_TOKEN to the room's invite token.
-```
+For use across computers, run the relay bound to loopback behind a private
+HTTPS reverse proxy. Set `LUCIA_COLLAB_HOST_TOKEN` to a new, randomly generated
+secret of at least 32 bytes on the relay and the host editor. Never reuse an
+old room token distributed to guests. Set `LUCIA_COLLAB_ROOM` to the room name,
+`LUCIA_COLLAB_RELAY` to the HTTPS URL in the host editor and
+`LUCIA_COLLAB_NAME` to its display name. Optionally set `LUCIA_COLLAB_STATE`
+on the relay to a private directory for persisted content. Start the server with
+`node Tools/SceneCollaboration/relay.mjs`. For an editor configured to join as a
+guest, `LUCIA_COLLAB_TOKEN` accepts a single-use invite token. Keep credentials
+outside project files. Use a separate relay, host credential and state directory per project.
 
 Open the relay URL in the Web panel or a browser for chat. For voice and video,
 use a browser with WebRTC and media permissions. Join the room, pick a
@@ -51,7 +50,10 @@ Scene cameras and selections are not shared by this preview.
 ## AI Board
 
 Open the same project in each editor and connect both editors to its room.
-Open **AI Board** to join the shared board. The toolbar shows when the board is
+Open **AI Board** and select **Shared** to join the room’s board.
+**Private** opens the existing project graph. Switching to Shared keeps private nodes,
+prompts, and references off the relay. The local shared canvas is available offline and persists across local hosting sessions.
+Boards from other rooms have separate local files. The toolbar shows when the board is
 live. Use the same relay version as the editor.
 
 Changes to nodes, wires, frames, prompts, and takes propagate through the room.

@@ -304,6 +304,9 @@ void EditorTopToolbar::WireControls(UIElement* rootEl, Platform::Window* window,
         m_SessionButton->RegisterEventHandler(kEventButtonClick, [fn = cb.onSessionClicked](UIEvent&) { fn(); });
     }
 
+    m_ParticipantsButton = dynamic_cast<Button*>(rootEl->FindById("TopToolbarParticipants"_sid));
+    if (m_ParticipantsButton && cb.onParticipantsClicked)
+        m_ParticipantsButton->RegisterEventHandler(kEventButtonClick, [fn = cb.onParticipantsClicked](UIEvent&) { fn(); });
     m_InviteButton = dynamic_cast<Button*>(rootEl->FindById(HashStringId("TopToolbarInvite")));
     if (m_InviteButton && cb.onInviteClicked)
     {
@@ -674,6 +677,17 @@ void EditorTopToolbar::SetSessionStarted(bool started)
     m_SessionStarted = started;
     if (m_SessionButton)
         m_SessionButton->SetText(started ? "End Session" : "Start Session");
+}
+
+void EditorTopToolbar::SetParticipants(size_t others, bool host)
+{
+    if (!m_ParticipantsButton || !m_SessionButton) return;
+    ApplyHiddenClass(m_ParticipantsButton, !m_SessionStarted);
+    if (!m_SessionStarted) return;
+    const auto text = "Participants (" + std::to_string(others + 1) + ")";
+    if (m_ParticipantsButton->GetText() != text) m_ParticipantsButton->SetText(text);
+    const char* action = host ? "End Session" : "Leave Session";
+    if (m_SessionButton->GetText() != action) m_SessionButton->SetText(action);
 }
 
 void EditorTopToolbar::SetInviteAvailable(bool available)

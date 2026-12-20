@@ -26,6 +26,8 @@ const referenceVersionPattern = /^[a-f0-9]{64}$/u;
 const originalPrefix = 'original-';
 const mediaQuota = 2 * 1024 * 1024 * 1024;
 const mediaNamePattern = /^(?:image-[a-f0-9]{32}\.(?:png|jpg)|video-[a-f0-9]{32}\.mp4|reference-[a-f0-9]{64}\.(?:png|jpe?g|webp))$/u;
+const permissionNames = ["board", "cursors", "edits", "chat", "calls"];
+const inviteLifetimeMs = 5 * 60_000;
 const sessionTimeoutMs = 20_000;
 const presenceTimeoutMs = 2_000;
 const roomPattern = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -102,7 +104,17 @@ function keyOf(change) {
 
 function roomState(directory, name) {
   const file = directory ? resolve(directory, name + '.jsonl') : null;
-  const room = { file, peers: new Map(), chat: [], nextChat: 1, changes: [], revisions: new Map() };
+  const idFile = directory ? resolve(directory, name + '.board-id') : null;
+  let boardId;
+  if (idFile) {
+    try { boardId = readFileSync(idFile, 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  if (!boardId) {
+    boardId = randomBytes(16).toString('hex');
+    if (idFile) writeFileSync(idFile, boardId, { mode: 0o600, flag: 'wx' });
+  }
+  const room = { file, boardId, peers: new Map(), chat: [], nextChat: 1, changes: [], revisions: new Map() };
   if (!file) return room;
   try {
     for (const line of readFileSync(file, 'utf8').split('\n')) {
@@ -323,25 +335,29 @@ function expire(room, now) {
   for (const [session, peer] of room.peers) {
     if (now - peer.lastSeen > sessionTimeoutMs) room.peers.delete(session);
   }
+  for (const [session, peer] of room.peers) {
+    if (peer.owner && !room.peers.has(peer.owner)) room.peers.delete(session);
+  }
 }
 
-function makePeer(room, data, now) {
+function makePeer(room, data, now, role, permissions, owner) {
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   requireValid(boundedString(name, 48) && !/[\u0000-\u001f\u007f]/u.test(name), 'Display name required');
   if (room.peers.size >= maxPeers) throw new RequestError(429, 'Room is full');
   const session = randomBytes(24).toString('base64url');
-  const peer = { id: randomBytes(12).toString('base64url'), name, cursor: null,
+  const peer = { role, permissions, owner, id: randomBytes(12).toString('base64url'), name, cursor: null,
     sequence: -1, lastSeen: now, cursorAt: 0, callable: data.callable === true, messages: [], nextSignal: 1 };
   room.peers.set(session, peer);
-  return { session, id: peer.id };
+  return { session, id: peer.id, role, permissions, boardId: room.boardId };
 }
 
 function listPeers(room, self, now) {
   return Array.from(room.peers.values(), peer => ({
     id: peer.id,
     name: peer.name,
-    callable: peer.callable,
-    cursor: peer !== self && now - peer.cursorAt <= presenceTimeoutMs ? peer.cursor : null,
+    role: peer.role,
+    callable: self.permissions.includes("calls") && peer.permissions.includes("calls") && peer.callable,
+    cursor: self.permissions.includes("cursors") && peer !== self && now - peer.cursorAt <= presenceTimeoutMs ? peer.cursor : null,
   }));
 }
 
@@ -366,6 +382,7 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
   if (directory) mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (!roomPattern.test(roomName)) throw new Error('Invalid relay room name');
   let room;
+  const invites = new Map();
   const server = createServer({ requestTimeout: 8_000, headersTimeout: 4_000 }, async (request, response) => {
     const send = (status, body) => {
       response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -380,22 +397,64 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
         return response.end(readFileSync(asset[1]));
       }
       if (request.method !== 'POST') throw new RequestError(405, 'Use POST');
-      if (!authMatches(request.headers.authorization, 'Bearer ' + token)) throw new RequestError(401, 'Invalid room token');
+      const credential = request.headers.authorization?.match(/^Bearer ([^ ]+)$/u)?.[1];
+      if (!credential) throw new RequestError(401, 'Room access required');
       const [, api, roomsSegment, requestedRoom, operation, ...rest] = (request.url || '').split('/');
       if (api !== 'v1' || roomsSegment !== 'rooms' || rest.length || requestedRoom !== roomName ||
-          !['join', 'sync', 'leave', 'chat', 'signal', 'edit', 'board', 'boardAsset'].includes(operation)) {
+          !['join', 'sync', 'leave', 'chat', 'signal', 'edit', 'board', 'boardAsset', 'invite', 'remove', 'close'].includes(operation)) {
         throw new RequestError(404, 'Unknown room endpoint');
       }
+      const ownerJoin = operation === 'join' && authMatches(credential, token);
+      const authorized = () => operation === 'join'
+        ? ownerJoin || ((invites.get(credential)?.expires ?? 0) > clock() && room?.peers.has(invites.get(credential).owner))
+        : room?.peers.has(credential);
+      if (room) expire(room, clock());
+      if (!authorized()) throw new RequestError(401, 'Session or invitation is no longer valid');
       const data = await readJson(request, ['board', 'boardAsset'].includes(operation) ? boardLimit + 4096 : requestLimit);
       const now = clock();
-      if (!room) {
-        if (operation !== 'join') throw new RequestError(401, 'Join the room again');
-        room = roomState(directory, roomName);
-      }
+      room ??= roomState(directory, roomName);
       expire(room, now);
-      if (operation === 'join') return send(200, makePeer(room, data, now));
-      const peer = room.peers.get(data.session);
-      if (!peer) throw new RequestError(401, 'Join the room again');
+      for (const [key, invitation] of invites) {
+        if (invitation.expires <= now || !room.peers.has(invitation.owner)) invites.delete(key);
+      }
+      if (!authorized()) throw new RequestError(401, 'Session or invitation is no longer valid');
+      if (operation === 'join') {
+        const grant = invites.get(credential);
+        const requested = data.permissions ?? (ownerJoin ? ['board'] : grant.permissions);
+        requireValid(Array.isArray(requested) && requested.every(item => permissionNames.includes(item)), 'Invalid permissions');
+        const permissions = permissionNames.filter(item => requested.includes(item) && (ownerJoin || grant.permissions.includes(item)));
+        const joined = makePeer(room, data, now, ownerJoin ? 'host' : grant.role, permissions, grant?.owner);
+        if (!ownerJoin) invites.delete(credential);
+        return send(200, joined);
+      }
+      if (data.session !== credential) throw new RequestError(401, 'Session mismatch');
+      const peer = room.peers.get(credential);
+      if (['invite', 'remove', 'close'].includes(operation) && peer.role !== 'host')
+        throw new RequestError(403, 'Host access required');
+      if (operation === 'invite') {
+        requireValid(['viewer', 'editor'].includes(data.role), 'Choose guest access');
+        if (invites.size >= 32) throw new RequestError(429, 'Too many outstanding invites');
+        const ticket = randomBytes(32).toString('base64url');
+        const permissions = data.permissions ?? peer.permissions;
+        requireValid(Array.isArray(permissions) && permissions.every(item => peer.permissions.includes(item)), 'Invalid invite permissions');
+        invites.set(ticket, { role: data.role, permissions, owner: credential, expires: now + inviteLifetimeMs });
+        return send(200, { ticket });
+      }
+      if (operation === 'remove') {
+        const target = Array.from(room.peers).find(([, member]) => member.id === data.id && member.role !== 'host');
+        if (!target) throw new RequestError(404, 'Participant is no longer available');
+        room.peers.delete(target[0]);
+        return send(200, {});
+      }
+      if (operation === 'close') {
+        room.peers.clear();
+        invites.clear();
+        return send(200, {});
+      }
+      const required = { board: 'board', boardAsset: 'board', edit: 'edits', chat: 'chat', signal: 'calls' }[operation];
+      if (required && !peer.permissions.includes(required)) throw new RequestError(403, 'Sharing is disabled');
+      if (peer.role === 'viewer' && (operation === 'edit' || (operation === 'board' && data.graph !== undefined) ||
+          (operation === 'boardAsset' && data.bytes !== undefined))) throw new RequestError(403, 'Editing is disabled');
       peer.lastSeen = now;
       if (operation === 'board') {
         const { status, board } = exchangeBoard(room, data, directory, roomName);
@@ -410,7 +469,7 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       if (operation === 'sync') {
         requireValid(Number.isSafeInteger(data.sequence) && data.sequence >= 0, 'Invalid presence sequence');
         if (data.sequence > peer.sequence) {
-          peer.cursor = cursorFrom(data.cursor);
+          peer.cursor = peer.permissions.includes("cursors") ? cursorFrom(data.cursor) : null;
           peer.cursorAt = now;
           peer.sequence = data.sequence;
         }
@@ -421,8 +480,8 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
         peer.messages = peer.messages.filter(signal => signal.number > afterSignal);
         const signals = peer.messages.slice(0, 8);
         return send(200, { peers: listPeers(room, peer, now), signals,
-          chat: room.chat.filter(line => line.number > afterChat),
-          edits: room.changes.slice(Math.max(0, afterEdit), Math.max(0, afterEdit) + 16) });
+          chat: peer.permissions.includes("chat") ? room.chat.filter(line => line.number > afterChat) : [],
+          edits: peer.permissions.includes("edits") ? room.changes.slice(Math.max(0, afterEdit), Math.max(0, afterEdit) + 16) : [] });
       }
       if (operation === 'chat') {
         const text = typeof data.text === 'string' ? data.text.trim() : '';
@@ -434,7 +493,7 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       }
       if (operation === 'signal') {
         const target = Array.from(room.peers.values()).find(member => member.id === data.to && member !== peer);
-        requireValid(target?.callable && peer.callable && data.signal && ['description', 'candidate', 'hangup'].includes(data.signal.kind) &&
+        requireValid(target?.permissions.includes("calls") && target.callable && peer.callable && data.signal && ['description', 'candidate', 'hangup'].includes(data.signal.kind) &&
           identifierPattern.test(data.signal.call || '') &&
           JSON.stringify(data.signal).length <= 24_000, 'Invalid call signal');
         if (target.messages.length >= 64) throw new RequestError(429, 'Peer is not receiving signals');
@@ -464,9 +523,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     throw new Error('The editor process ID is required');
   }
   const port = managed ? 0 : Number(process.env.LUCIA_COLLAB_PORT || 8746);
-  const host = managed ? '127.0.0.1' : (process.env.LUCIA_COLLAB_HOST || '127.0.0.1');
+  const host = '127.0.0.1';
   const roomName = managed ? 'scene' : (process.env.LUCIA_COLLAB_ROOM || 'scene');
-  const token = managed ? randomBytes(32).toString('base64url') : process.env.LUCIA_COLLAB_TOKEN;
+  const token = managed ? randomBytes(32).toString('base64url') : process.env.LUCIA_COLLAB_HOST_TOKEN;
   const relay = createCollaborationRelay({
     token,
     roomName,
