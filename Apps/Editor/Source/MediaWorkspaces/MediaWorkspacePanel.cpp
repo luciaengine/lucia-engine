@@ -352,12 +352,13 @@ static std::vector<float> PackNativeOcclusion(const std::vector<Mathematics::Rec
 
 namespace
 {
-std::filesystem::path s_EditroomImport;
+std::vector<std::string> s_EditroomImport;
 }
 
-void MediaWorkspacePanel::OpenInEditroom(const std::filesystem::path& file)
+void MediaWorkspacePanel::OpenInEditroom(const std::vector<std::filesystem::path>& files)
 {
-    s_EditroomImport = file;
+    for (const auto& file : files)
+        s_EditroomImport.push_back(PathToUtf8(file));
     EditorPanelRegistry::Get().OpenPanel("Editroom");
 }
 
@@ -370,7 +371,7 @@ void MediaWorkspacePanel::UpdateEditroomImport()
     }
     else if (!s_EditroomImport.empty())
     {
-        const auto file = PathToUtf8(s_EditroomImport);
+        const auto paths = std::move(s_EditroomImport);
         s_EditroomImport.clear();
         const auto document = RunDocumentCommand({{"operation", "inspect"}});
         if (!document.contains("documentId"))
@@ -381,7 +382,7 @@ void MediaWorkspacePanel::UpdateEditroomImport()
         m_ImportRequest = GUID::Generate().ToCompactString();
         result = RunDocumentCommand({{"operation", "run_tool"}, {"tool", "import_media"},
                                      {"documentId", document.at("documentId")}, {"bridgeRequestId", m_ImportRequest},
-                                     {"arguments", {{"paths", nlohmann::json::array({file})}}}});
+                                     {"arguments", {{"paths", paths}}}});
     }
     else
         return;

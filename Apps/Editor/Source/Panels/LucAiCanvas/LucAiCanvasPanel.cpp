@@ -470,6 +470,19 @@ void LucAiCanvasPanel::BindLayout()
                 [this](const std::string& id, const std::string& file) {
                     PostSafeAction([this, id, file] { SelectNodeTake(id, file); });
                 },
+                [this](const std::string& id, const std::string& file) {
+                    PostSafeAction([this, id, file] {
+                        auto* node = m_Graph.FindNode(id);
+                        if (!node || m_Cancel)
+                            return;
+                        Edit("Check take for Editroom", [&] {
+                            ToggleTakeCheck(*node, file);
+                            if (auto* active = m_Canvas.Get())
+                                active->RefreshBoundNodeValues();
+                            OnGraphChanged();
+                        });
+                    });
+                },
                 [this](const std::string& id) {
                     PostSafeAction([this, id] {
                         const auto* node = m_Graph.FindNode(id);
@@ -616,7 +629,7 @@ void LucAiCanvasPanel::BindLayout()
 #if !defined(__EMSCRIPTEN__)
     bind("LucAiEditroom"_sid, [this] {
         if (const auto file = SelectedOutput(); !file.empty())
-            MediaWorkspacePanel::OpenInEditroom(file);
+            MediaWorkspacePanel::OpenInEditroom({file});
     });
 #endif
     bind("LucAiPlay"_sid, [this] { PlayPreview(false, false); });
@@ -881,6 +894,35 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
         };
         grip->RegisterEventHandler(kEventMouseUp, finish);
         grip->RegisterEventHandler(kEventMouseCancel, finish);
+    }
+    if (auto* send = frame->FindById<Button>("Send"_sid).Get())
+    {
+        send->SetId("LucAiSendFrame:" + id);
+#if !defined(__EMSCRIPTEN__)
+        EditorPanelDescriptor descriptor;
+        Show(send, EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor));
+        send->SetOnClick([this, id](UIEvent&) {
+            PostSafeAction([this, id] {
+                std::vector<std::filesystem::path> paths;
+                for (const auto& file : CheckedGroupTakes(m_Graph, id))
+                {
+                    const auto path = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file));
+                    if (path.empty())
+                    {
+                        SetStatus("A checked take is missing. Restore or uncheck it before importing.");
+                        return;
+                    }
+                    paths.push_back(path);
+                }
+                if (paths.empty())
+                    SetStatus("Check one or more take thumbnails in this group first.");
+                else if (SaveWorkflow())
+                    MediaWorkspacePanel::OpenInEditroom(paths);
+            });
+        });
+#else
+        Show(send, false);
+#endif
     }
     if (auto* render = frame->FindById<Button>("Render"_sid).Get())
     {
@@ -1210,7 +1252,7 @@ void LucAiCanvasPanel::OpenCreateMenu(Mathematics::Vector2 position, const std::
             EditorPanelDescriptor descriptor;
             if (EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor))
                 items.push_back({"Open in Editroom", "editor:Icons/film.svg", "--menu-icon-teal"_sid,
-                    [file] { MediaWorkspacePanel::OpenInEditroom(file); }});
+                    [file] { MediaWorkspacePanel::OpenInEditroom({file}); }});
             items.push_back({});
         }
     }

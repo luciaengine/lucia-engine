@@ -102,6 +102,26 @@ TEST(LucAiCanvasTests, StripAndAutoRestoreManualPositionsAfterReload)
     EXPECT_EQ(saved.FindNode("base")->PositionY, 0.0f);
 }
 
+TEST(LucAiCanvasTests, CheckedGroupTakesPersistIndependentlyOfPreviewAndOtherGroups)
+{
+    auto graph = Workflow();
+    auto& node = graph.Nodes.front();
+    node.Parameters[kFrame] = "story";
+    RecordOutputTake(node, "a.mp4");
+    ToggleTakeCheck(node, "a.mp4");
+    RecordOutputTake(node, "b.mp4");
+    auto& other = graph.Nodes.back();
+    other.Parameters[kFrame] = "elsewhere";
+    RecordOutputTake(other, "c.mp4");
+    ToggleTakeCheck(other, "c.mp4");
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    EXPECT_EQ(OutputParameter(saved.Nodes.front()), "b.mp4");
+    EXPECT_EQ(CheckedGroupTakes(saved, "story"), std::vector<std::string>{"a.mp4"});
+    ToggleTakeCheck(saved.Nodes.front(), "a.mp4");
+    EXPECT_TRUE(CheckedGroupTakes(saved, "story").empty());
+}
+
 TEST(LucAiCanvasTests, GroupRenderOnlyQueuesVideosInTheRequestedFrame)
 {
     auto graph = Workflow();

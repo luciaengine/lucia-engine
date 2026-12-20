@@ -103,6 +103,9 @@ std::string OutputParameter(const Graph::Node& node);
 std::vector<std::string> OutputTakes(const Graph::Node& node);
 void RecordOutputTake(Graph::Node& node, const std::string& file);
 /// A selected run uses its upstream node’s saved result as a reference.
+bool TakeChecked(const Graph::Node& node, const std::string& file);
+void ToggleTakeCheck(Graph::Node& node, const std::string& file);
+std::vector<std::string> CheckedGroupTakes(const Graph::Model& graph, const std::string& frame);
 CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame);
 CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput = {});
 } // namespace GameEngine::Editor::LucAi

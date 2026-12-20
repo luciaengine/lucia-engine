@@ -306,6 +306,35 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
     }
 }
 
+bool TakeChecked(const Graph::Node& node, const std::string& file)
+{
+    return node.Parameters.GetBool("checked:" + file);
+}
+
+void ToggleTakeCheck(Graph::Node& node, const std::string& file)
+{
+    if (TakeChecked(node, file))
+        node.Parameters.erase("checked:" + file);
+    else
+        node.Parameters["checked:" + file] = true;
+}
+
+std::vector<std::string> CheckedGroupTakes(const Graph::Model& graph, const std::string& frame)
+{
+    std::vector<std::string> files;
+    for (const auto& node : graph.Nodes)
+    {
+        if (frame.empty() || !IsGenerator(node) || Parameter(node, kFrame) != frame)
+            continue;
+        for (const auto& file : OutputTakes(node))
+        {
+            if (TakeChecked(node, file) && std::ranges::find(files, file) == files.end())
+                files.push_back(file);
+        }
+    }
+    return files;
+}
+
 CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame)
 {
     CanvasRun batch;

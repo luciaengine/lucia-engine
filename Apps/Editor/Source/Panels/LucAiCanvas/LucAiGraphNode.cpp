@@ -38,10 +38,10 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 }
 } // namespace
 
-LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
+LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake, NodeEdit checkTake,
                                GenerateTake generateTake, TextResize resizeText)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
-      m_SelectTake(std::move(selectTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
+      m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
 {
 }
 
@@ -197,12 +197,19 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
 {
     const auto imageParameter = OutputParameter(node);
     auto takes = OutputTakes(node);
-    if (node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes)
+    std::vector<std::string> checked;
+    for (const auto& file : takes)
+    {
+        if (TakeChecked(node, file))
+            checked.push_back(file);
+    }
+    if (node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
         return;
 
     m_PreviewNodeId = node.Id;
     m_PreviewParameter = imageParameter;
     m_Takes = std::move(takes);
+    m_Checked = std::move(checked);
     slot.RemoveAllChildren();
     if (!imageParameter.empty())
     {
@@ -243,6 +250,19 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (!tile)
             return;
         tile->SetId("LucAiNodeTake:" + node.Id + ":" + std::to_string(index + 1));
+        if (auto* check = tile->FindById<Button>("Check"_sid).Get())
+        {
+            check->SetId("LucAiCheckTake:" + node.Id + ":" + std::to_string(index + 1));
+            if (TakeChecked(node, file))
+            {
+                check->SetText("✓");
+                check->AddClass("lucai-checked");
+            }
+            check->SetOnClick([this, id = node.Id, file](UIEvent& event) {
+                event.Stop();
+                m_CheckTake(id, file);
+            });
+        }
         tile->SetTooltip("Take " + std::to_string(index + 1));
         if (file == imageParameter)
             tile->AddClass("lucai-result-selected");

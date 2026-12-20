@@ -693,3 +693,24 @@
 .lucai-frame-action.lucai-render-group {
     width: 108px;
 }
+
+.lucai-take-check {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 16px;
+    min-width: 16px;
+    height: 16px;
+    min-height: 16px;
+    padding: 0;
+    background-color: rgba(15, 16, 20, 0.8);
+    border-width: 1px;
+    border-color: var(--lucai-divider);
+    border-radius: 3px;
+    pointer-events: auto;
+}
+
+.lucai-take-check.lucai-checked {
+    background-color: var(--lucai-accent);
+    color: #141414;
+}
