@@ -2210,7 +2210,9 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     int32_t effectiveH = height;
 
     config.ProjectRoot = projectRoot;
-    config.AutoExecuteStandaloneWebGL = false;
+    // Without a render-graph callback nobody consumes the recorded frame.
+    // Real editor viewports keep their pending frame until the next render tick.
+    config.AutoExecuteStandaloneWebGL = m_RenderGraphTick == 0;
     config.StartPaused = !activelyPlaying;
     config.Viewport.DevicePixelRatio = devicePixelRatio;
     config.Viewport.EnableHardwareAudio = true;
@@ -2938,6 +2940,14 @@ void ThreeJsEditorPlugin::OnEditorUpdate()
             m_Host.GetSceneViewCamera(0, currentSnap);
         m_LastSceneViewCamera = currentSnap;
         m_HasLastSceneViewCamera = true;
+    }
+
+    // A hidden viewport skips TickRenderGraph. Keep one complete frame for its
+    // return instead of appending every hidden tick to the same command list.
+    if (!m_Session->SceneMirror().UsesNativePresentation() && m_Session->WebGLRenderer().HasRecordedPasses())
+    {
+        m_HasLastUpdate = false;
+        return;
     }
 
     if (inPlayMode && isPaused)

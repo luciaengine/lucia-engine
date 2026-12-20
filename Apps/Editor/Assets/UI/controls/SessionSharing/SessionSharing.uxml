@@ -1,0 +1,10 @@
+<UIElement id="SessionSharing" class="modal-content-column">
+  <TextField id="SessionDisplayName" placeholder="Display name" />
+  <Checkbox id="board" text="AI Board (shared board only)" checked="true" />
+  <Label class="modal-message-detail" text="Includes prompts, reference images, and previews." />
+  <Checkbox id="cursors" text="Scene View cursors" />
+  <Checkbox id="edits" text="Scene edit journal" />
+  <Checkbox id="chat" text="Room chat" />
+  <Checkbox id="calls" text="Voice and video calls" />
+  <Button id="SessionJoinInvite" class="secondary" text="Join with copied invite" />
+</UIElement>

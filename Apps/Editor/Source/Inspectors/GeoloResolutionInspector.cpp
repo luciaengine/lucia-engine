@@ -1,4 +1,6 @@
 #include "Inspectors/MeshRendererInspector.h"
+#include "SceneView/Moss/MossTufts.h"
+#include "SceneView/Moss/MossBakeQueue.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/LodAssetSettings.h"
@@ -18,7 +20,7 @@
 #include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "UndoRedo/EntityComponentsEdit.h"
-#include "UndoRedo/UndoRedoService.h"
+#include "UndoRedo/CompoundScope.h"
 
 #include <algorithm>
 #include <array>
@@ -82,6 +84,7 @@ void Regenerate(const InspectorContext& ctx, int target)
     auto* world = ctx.GetWorld ? ctx.GetWorld() : nullptr;
     if (!world || !world->IsValid(ctx.Entity))
         return;
+    Editor::SettleMossBakes(world->GetWorldId(), true);
     const auto* renderer = world->GetComponent<Components::MeshRenderer>(ctx.Entity);
     if (!renderer)
         return;
@@ -92,7 +95,7 @@ void Regenerate(const InspectorContext& ctx, int target)
     const auto assets = engine.GetResolvedAssetRoot();
     const auto materials = ApplicationPaths::GetInstallAssetsRoot() / "Tools/ThreeJs/GeoloJS";
     const auto original = ModelPath(kGranite);
-    nlohmann::json request{{"assets", PathToUtf8(assets)}, {"original", PathToUtf8(original)}, {"materials", PathToUtf8(materials)}, {"from", source}, {"to", target}};
+    nlohmann::json request{{"assets", PathToUtf8(assets)}, {"original", PathToUtf8(original)}, {"materials", PathToUtf8(materials)}, {"from", source}, {"to", target}, {"instanceData", true}};
     auto& patches = request["patches"] = nlohmann::json::array();
     std::vector<Placement> changes;
     auto collectPatch = [&](ECS::EntityHandle entity, const Components::Parent& parent, const Components::Transform& pose, const Components::DecalProjector& decal)
@@ -163,8 +166,7 @@ void Regenerate(const InspectorContext& ctx, int target)
             changes[i].Model = registerModel(p.at("model").get<std::string>());
     }
     const char* label = "Change boulder resolution";
-    if (ctx.Undo)
-        ctx.Undo->BeginCompound(label);
+    const Editor::CompoundScope compound(ctx.Undo, label);
     auto assign = [&](ECS::EntityHandle entity, const GUID& guid, const Mathematics::WorldPosition* pos)
     {
         auto apply = [&]
@@ -190,10 +192,17 @@ void Regenerate(const InspectorContext& ctx, int target)
         Editor::CommitEntityComponentsEdit(*world, entity, ctx.Undo, ctx.ChangeNotifications, label, apply);
     };
     assign(ctx.Entity, model, nullptr);
-    for (const auto& item : changes)
+    for (size_t i = 0; i < changes.size(); ++i)
+    {
+        const auto& item = changes[i];
         assign(item.Entity, item.Model, &item.Position);
-    if (ctx.Undo)
-        ctx.Undo->EndCompound();
+        if (outputs[i].contains("tufts"))
+        {
+            auto edit = Editor::MakeMossTuftEdit(*world, item.Entity, assets / "Models/Moss/Surfaces", outputs[i].at("tufts"), ctx.ChangeNotifications);
+            if (ctx.Undo) ctx.Undo->Execute(std::move(edit));
+            else edit->Do();
+        }
+    }
 }
 } // namespace
 

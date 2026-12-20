@@ -214,7 +214,8 @@ class NetworkSession
     uint32 m_NextPeerId = 2u;
     uint64 m_NextNetId = 1ull;
     uint32 m_Tick = 0u;
-    uint32 m_LatestSnapshotSequence = 0u;
+    uint32 m_NewestSnapshotSequence = 0u;
+    uint32 m_CompletedSnapshotSequence = 0u;
     float64 m_TickAccumulatorSeconds = 0.0;
     uint64 m_SnapshotPacketsSent = 0ull;
     uint64 m_EntitiesDeltaCulled = 0ull;

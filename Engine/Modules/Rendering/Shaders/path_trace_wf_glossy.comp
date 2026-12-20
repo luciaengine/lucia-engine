@@ -218,10 +218,6 @@ void main()
     }
 
     if (useRadianceCache && (stateFlags & kWfStateHasB1Cache) != 0u && (stateFlags & kWfStateTermByCache) == 0u)
-    {
-        vec3 endSum = sampleDiff + sampleSpec;
-        PtRadCacheInsert(ge_wfState[WfIndex(pxIdx, kWfCachePos)].xyz, ge_wfState[WfIndex(pxIdx, kWfCacheNorm)].xyz,
-                         (endSum - ge_wfState[WfIndex(pxIdx, kWfCacheStart)].xyz) / max(ge_wfState[WfIndex(pxIdx, kWfCacheTp)].rgb, vec3(1e-4)));
-    }
+        WfInsertCachedRadiance(pxIdx, sampleDiff + sampleSpec);
     WfFinishSample(pxIdx, sampleTookPrimarySpec, sampleDiff, sampleSpec);
 }

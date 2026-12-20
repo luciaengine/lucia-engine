@@ -4,8 +4,10 @@
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/Interaction/DropTarget.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 #include <nlohmann/json_fwd.hpp>
 
 namespace GameEngine::Editor
@@ -13,6 +15,7 @@ namespace GameEngine::Editor
 class MediaWorkspacePanel final : public AssetBoundDockPanel, public UI::Interaction::IDropTarget
 {
   public:
+    static void OpenInEditroom(const std::vector<std::filesystem::path>& files);
     static constexpr const char* kLayoutAssetPath = "UI/panels/MediaWorkspaces/MediaWorkspacePanel.uxml";
     static constexpr const char* kStyleAssetPath = "UI/panels/MediaWorkspaces/MediaWorkspacePanel.css";
 
@@ -43,6 +46,8 @@ class MediaWorkspacePanel final : public AssetBoundDockPanel, public UI::Interac
     enum class DropPhase { Validate, Preview, Commit };
     bool RouteProjectFileDrop(const UI::Interaction::DragPayload& payload, DropPhase phase) const;
 
+    void UpdateEditroomImport();
+    std::string m_ImportRequest;
     std::string m_Name;
     std::string m_PackageId;
     std::unique_ptr<Workspace> m_Workspace;

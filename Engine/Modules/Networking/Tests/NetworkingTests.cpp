@@ -11,6 +11,7 @@
 #include "PlatformProviders/SteamProvider.h"
 #include "PlatformServices/PlatformServicesTypes.h"
 #include "Types/FlatMap.h"
+#include "Types/LittleEndianWriter.h"
 
 #include <gtest/gtest.h>
 
@@ -1155,6 +1156,42 @@ TEST(NetworkSessionTest, LargeSnapshotReplicatesEveryChangedEntity)
             ASSERT_EQ(received->CustomState.back(), static_cast<uint8>(id));
         }
     }
+}
+
+TEST(NetworkSessionTest, SplitSnapshotRetainsItsFirstPartAcrossAnOlderDatagram)
+{
+    auto host = CreateLoopbackTransport();
+    ASSERT_TRUE(host->Listen(0));
+    NetworkSession client;
+    NetworkSessionConfig config{};
+    config.ConnectAddress = "loopback://127.0.0.1:" + std::to_string(host->BoundPort());
+    ASSERT_TRUE(client.Connect(config));
+    NetEvent connection;
+    ASSERT_TRUE(host->Poll(connection));
+    ASSERT_EQ(connection.Type, NetEventType::Connected);
+
+    constexpr uint8 kPart = 10;
+    constexpr uint8 kFinal = 20;
+    auto position = [](uint8 kind, uint32 sequence, uint64 entity, float x) {
+        std::vector<uint8> packet{kind};
+        LittleEndianWriter writer(packet);
+        writer.Write<uint32>(sequence);
+        writer.Write<uint32>(1); // One entity with a position delta.
+        writer.Write<uint64>(entity);
+        writer.Write<uint8>(1);
+        writer.WriteFloat32(x);
+        writer.WriteFloat32(0);
+        writer.WriteFloat32(0);
+        return packet;
+    };
+    ASSERT_TRUE(host->Send(connection.Connection, 0, position(kPart, 2, 1, 2)));
+    ASSERT_TRUE(host->SendDatagram(connection.Connection, position(kFinal, 1, 1, 1)));
+    ASSERT_TRUE(host->Send(connection.Connection, 0, position(kFinal, 2, 2, 3)));
+    client.StepNetworkTick();
+    ASSERT_NE(client.FindEntity(1), nullptr);
+    ASSERT_NE(client.FindEntity(2), nullptr);
+    EXPECT_FLOAT_EQ(client.FindEntity(1)->Position.x, 2);
+    EXPECT_FLOAT_EQ(client.FindEntity(2)->Position.x, 3);
 }
 
 TEST(NetworkSessionTest, MultipleSnapshotsWithinOneTickStayDistinct)

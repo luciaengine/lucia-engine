@@ -52,6 +52,7 @@ class EditorTopToolbar final : public UIElement
         std::function<std::vector<PanelMenuEntry>()> getPanelMenuEntries;
         std::function<void(const std::string& panelId)> onPanelMenuEntryClicked;
         std::function<void()> onUniversalSearchClicked;
+        std::function<void()> onParticipantsClicked;
         std::function<void()> onInviteClicked;
         std::function<void()> onSessionClicked;
         std::function<void()> onSettingsClicked;
@@ -130,6 +131,7 @@ class EditorTopToolbar final : public UIElement
     /// Show or hide the unsaved-changes indicator on the save button.
     void SetSaveDirty(bool dirty);
     void SetInviteAvailable(bool available);
+    void SetParticipants(size_t others, bool host);
     void SetSessionStarted(bool started);
 
     /// Cached button pointers (may be null if not yet wired or not found).
@@ -152,6 +154,7 @@ class EditorTopToolbar final : public UIElement
     bool m_AssetLoadFailed = false;
     Button* m_FullscreenButton = nullptr;
     Button* m_SaveButton = nullptr;
+    Button* m_ParticipantsButton = nullptr;
     Button* m_InviteButton = nullptr;
     Button* m_SessionButton = nullptr;
     bool m_SessionStarted = false;

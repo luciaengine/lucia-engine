@@ -4112,6 +4112,26 @@ TEST_F(MotionMatchingTests, FacingSelectsTheTurningClipEvenAtRest)
     EXPECT_NEAR(Pose.Rotations[0].Rotate(Mathematics::Vector3(0, 0, 1)).x, std::sin(0.5f), 0.001f);
 }
 
+TEST_F(MotionMatchingTests, IgnoresNanDurationWithoutResettingPlaybackOrDuplicatingTheIndex)
+{
+    auto walk = LocomotionClip(1, 0, 0);
+    auto invalid = LocomotionClip(2, 0, 0);
+    invalid->SetChannelsAndDurationForTest(invalid->GetChannels(), std::numeric_limits<float>::quiet_NaN());
+    Matching->AddClip(walk);
+    Matching->AddClip(invalid);
+    Animation::MotionMatchingNode peer(GUID{});
+    peer.AddClip(walk);
+    peer.AddClip(invalid);
+
+    Tick(1, 8);
+    ASSERT_EQ(Pose.BoneCount, 2u);
+    EXPECT_NEAR(Pose.Positions[0].z, 0.4f, 0.001f);
+    const auto references = walk.use_count();
+    Animation::AnimationPose other;
+    peer.Evaluate(Context, other);
+    EXPECT_EQ(walk.use_count(), references);
+}
+
 TEST_F(MotionMatchingTests, SharesFramesButNotPlaybackAndReplacesEditedData)
 {
     auto clip = LocomotionClip(1, 0, 0);
@@ -4371,7 +4391,25 @@ TEST_F(MotionMatchingTests, SideStepDoesNotPullThePlantedFootThroughTheSwingLeg)
     }
     clip->SetChannelsAndDurationForTest({clip->GetChannels().front(),lift},1);
     Matching->AddClip(clip);
-    Tick(0,6);
+    // All frames have the same stationary trajectory, so matching may start
+    // anywhere in the cycle. Observe a plant and the following swing before
+    // stepping sideways. Two one-second cycles cover any initial phase.
+    bool planted = false;
+    bool swinging = false;
+    for (int frame = 0; frame < 40; ++frame)
+    {
+        Tick(0, 1);
+        const auto before = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+        const float liftHeight = before.Positions[6].y - before.Positions[3].y;
+        if (liftHeight <= .025f)
+            planted = true;
+        if (planted && liftHeight >= .10f)
+        {
+            swinging = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(swinging);
     environment.Position.X = -.12;
     Tick(0,1);
     const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose,Skeleton.Parent);

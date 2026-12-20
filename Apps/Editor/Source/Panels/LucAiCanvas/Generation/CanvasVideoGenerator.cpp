@@ -23,7 +23,6 @@ using Json = nlohmann::json;
 
 constexpr auto kCreateUrl = "https://api.minimax.io/v2/video_generation";
 constexpr auto kQueryUrl = "https://api.minimax.io/v2/query/video_generation/";
-constexpr auto kVideoFolder = "Assets/LucAI/Videos";
 constexpr size_t kMaxFrameBytes = 30'000'000;
 constexpr size_t kMaxJsonBytes = 256 * 1024;
 constexpr size_t kMaxVideoBytes = 128 * 1024 * 1024;
@@ -69,13 +68,13 @@ GenerationResult SaveCanvasVideo(std::string_view bytes, const std::filesystem::
     if (bytes.size() < 12 || bytes.substr(4, 4) != "ftyp")
         return {{}, "The video backend returned an unreadable MP4."};
 
-    const auto relative = std::filesystem::path(kVideoFolder) / ("video-" + GUID::Generate().ToCompactString() + ".mp4");
+    const auto relative = std::filesystem::path(kCanvasVideoFolder) / ("video-" + GUID::Generate().ToCompactString() + ".mp4");
     const auto file = ResolveCanvasAsset(root, relative);
     std::error_code error;
     if (!file.empty())
         std::filesystem::create_directories(file.parent_path(), error);
     if (file.empty() || error || !FileSystem::ReplaceFileContents(file, bytes))
-        return {{}, "Could not write to Assets/LucAI/Videos. Check project permissions."};
+        return {{}, std::string("Could not write to ") + kCanvasVideoFolder + ". Check project permissions."};
     return {relative, {}};
 }
 

@@ -132,7 +132,7 @@ std::filesystem::path ResolveCanvasReference(const std::filesystem::path& projec
 
 std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative)
 {
-    if (relative.parent_path() != "Assets/LucAI/Videos" || LowerCaseExtension(relative) != ".mp4")
+    if (relative.parent_path() != kCanvasVideoFolder || LowerCaseExtension(relative) != ".mp4")
         return {};
     return relative.parent_path() / "Shared" / relative.filename();
 }

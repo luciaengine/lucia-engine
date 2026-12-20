@@ -139,8 +139,14 @@ layout(std430, set = 0, binding = 15) buffer PTMomentsBuffer
 
 #ifdef GE_PT_WF_RESOLVE
 layout(constant_id = 1) const uint kPtMotionHistory = 0u;
+layout(constant_id = 3) const uint kPtOpaqueVisibility = 0u;
 #else
 const uint kPtMotionHistory = 0u;
+#ifdef GE_PT_OPAQUE_GEOMETRY
+const uint kPtOpaqueVisibility = 1u;
+#else
+const uint kPtOpaqueVisibility = 0u;
+#endif
 #endif
 
 // Read and write formats can differ on the first frame of a turn or a stop.
@@ -675,8 +681,6 @@ bool PtRadCacheQueryLevel(vec3 posWS, vec3 geomN, int level, out vec3 outRad, ou
             }
             return false;
         }
-        if (kr.x == 0u)
-            return false;
     }
     return false;
 }
@@ -727,27 +731,22 @@ bool PtRadCacheQuery(vec3 posWS, vec3 geomN, out vec3 outRad, out uint outCount)
 // Surface snapshots live much longer than path guiding entries. Give
 // colliding receivers more slots without changing the guiding table.
 const uint kSurfaceProbes = 6u;
+#include "path_trace_cache_slot.glsl"
 
 void PtInsertLighting(uint base, uint slot0, uint tag, vec3 clampedRad)
 {
-    for (uint probe = 0u; probe < (base == kRadCacheEntries ? kSurfaceProbes : 2u); ++probe)
+    uint slot = PtClaimCacheSlot(base, slot0, tag, base == kRadCacheEntries ? kSurfaceProbes : 2u);
+    if (slot == 0xffffffffu)
+        return;
+    if (ge_ptRadCache[slot].FrameCountMeta.x < 256u)
     {
-        uint slot = base + ((slot0 + probe) & kRadCacheMask);
-        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
-        if (existing == 0u || existing == tag)
-        {
-            if (ge_ptRadCache[slot].FrameCountMeta.x < 256u)
-            {
-                vec3 q = clampedRad * 1024.0;
-                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
-                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
-                atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
-                atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
-            }
-            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
-            return;
-        }
+        vec3 q = clampedRad * 1024.0;
+        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.y, uint(q.r + 0.5));
+        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.z, uint(q.g + 0.5));
+        atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.w, uint(q.b + 0.5));
+        atomicAdd(ge_ptRadCache[slot].FrameCountMeta.x, 1u);
     }
+    ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
 }
 
 void PtRadCacheInsertLevel(vec3 posWS, vec3 geomN, int level, vec3 clampedRad)
@@ -791,21 +790,15 @@ void PtRadCacheSplatGuideLevel(vec3 posWS, vec3 geomN, int level, vec3 dirWS, ve
     if (q == 0u)
         return;
 
-    for (uint probe = 0u; probe < 2u; ++probe)
+    uint slot = PtClaimCacheSlot(0u, slot0, tag, 2u);
+    if (slot == 0xffffffffu)
+        return;
+    if (ge_ptRadCache[slot].FrameCountMeta.w < 4096u)
     {
-        uint slot = (slot0 + probe) & kRadCacheMask;
-        uint existing = atomicCompSwap(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u, tag);
-        if (existing == 0u || existing == tag)
-        {
-            if (ge_ptRadCache[slot].FrameCountMeta.w < 4096u)
-            {
-                atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
-                atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
-            }
-            ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
-            return;
-        }
+        atomicAdd(ge_ptRadCache[slot].GuideBins[bin], q);
+        atomicAdd(ge_ptRadCache[slot].FrameCountMeta.w, 1u);
     }
+    ge_ptRadCache[slot].FrameCountMeta.y = uCacheIndex;
 }
 
 void PtRadCacheSplatGuide(vec3 posWS, vec3 geomN, vec3 dirWS, vec3 radLin, float samplePdf)
@@ -837,8 +830,6 @@ bool PtFindRadCacheSlotForLevel(vec3 posWS, vec3 geomN, int level, out uint outS
             outNFace = nFace;
             return true;
         }
-        if (existing == 0u)
-            return false;
     }
     return false;
 }
@@ -1151,22 +1142,25 @@ bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist)
     if (uDims.z > 0u)
     {
         rayQueryEXT srq;
-#ifdef GE_PT_OPAQUE_GEOMETRY
-        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                              0xFFu, origin, 0.002, dir, maxDist);
-        rayQueryProceedEXT(srq);
-#else
-        rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
-                              0xFFu, origin, 0.002, dir, maxDist);
-        while (rayQueryProceedEXT(srq))
+        if (kPtOpaqueVisibility != 0u)
         {
-            if (rayQueryGetIntersectionTypeEXT(srq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)
+            rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                                  0xFFu, origin, 0.002, dir, maxDist);
+            rayQueryProceedEXT(srq);
+        }
+        else
+        {
+            rayQueryInitializeEXT(srq, uTlas, gl_RayFlagsTerminateOnFirstHitEXT,
+                                  0xFFu, origin, 0.002, dir, maxDist);
+            while (rayQueryProceedEXT(srq))
             {
-                if (TestAlphaCutoutCandidate(srq))
-                    rayQueryConfirmIntersectionEXT(srq);
+                if (rayQueryGetIntersectionTypeEXT(srq, false) == gl_RayQueryCandidateIntersectionTriangleEXT)
+                {
+                    if (TestAlphaCutoutCandidate(srq))
+                        rayQueryConfirmIntersectionEXT(srq);
+                }
             }
         }
-#endif
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
     }
@@ -1479,6 +1473,9 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
     if (key == kInvalidLightKey)
         return 0.0;
 
+    // PathTracingService selects analytic RIS only for fixed-position
+    // lights with no area lights or emissive triangles.
+#ifndef GE_PT_ANALYTIC_RIS
     if ((key & kEmissiveLightBit) != 0u)
     {
         uint triIdx = key & ~kEmissiveLightBit;
@@ -1487,6 +1484,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         float areaLum, pdfNee;
         return PtEmitterSample(triIdx, surfUv, hitPos, surf, V, outDir, outMaxDist, outDiff, outSpec, areaLum, pdfNee);
     }
+#endif
 
     if (key >= uDims.w)
         return 0.0;
@@ -1497,6 +1495,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
     if (type == 3u)
         return 0.0;
 
+#ifndef GE_PT_ANALYTIC_RIS
     if (type == 4u)
     {
         vec3 lightPos = ge_ptLights[key].PosAndRange.xyz;
@@ -1541,6 +1540,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         outMaxDist = dist - 0.005;
         return Luminance(outDiff + outSpec);
     }
+#endif
 
     vec3 L;
     float maxDist = 10000.0;
@@ -2217,6 +2217,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
         }
     }
 
+#ifndef GE_PT_ANALYTIC_RIS
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
         // A half-period shift preserves the distribution of each draw. Average
@@ -2289,6 +2290,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
             }
         }
     }
+#endif
 }
 
 bool PtSampleGuidedDiffuse(
@@ -3051,6 +3053,24 @@ bool PtReuseDiffuseBounce(GE_HitSurface hit, uint bounce, bool specular, uint pi
         return false;
 
     return PtRefreshPhase(pixel) != ((uTraceCfg.z >> 2u) & 3u);
+}
+
+// The first diffuse bounce has its own refresh phase above. At later
+// bounces the refresh lane always traces, so it needs no cache probes.
+bool PtTryCachedBounce(GE_HitSurface hit, uint bounce, uint sampleIndex, uint pixel,
+                       bool reuseDiffuse, out vec3 radiance)
+{
+    if (!(hit.TransWeight <= 0.01 && hit.Surf.Roughness >= 0.35 && hit.EmissivePeak <= 0.05))
+        return false;
+    if (!reuseDiffuse && (bounce < 2u ||
+        ((PtRefreshPhase(pixel) + uTraceCfg.z + bounce + sampleIndex) & 3u) == 0u))
+        return false;
+
+    uint count;
+    if (!PtRadCacheQuery(hit.HitPos, hit.GeomN, radiance, count))
+        return false;
+    bool forceExtStop = uTraceCfg.x == 2u && uFlags.y != 0u;
+    return reuseDiffuse ? count >= 32u : (count >= 6u || forceExtStop);
 }
 
 // A fixed 10 cm footprint keeps the same address across camera distances.

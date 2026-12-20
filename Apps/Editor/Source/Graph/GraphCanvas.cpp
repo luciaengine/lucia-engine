@@ -2895,7 +2895,7 @@ void GraphCanvas::BuildStraightRoutes(float canvasX, float canvasY,
 
 std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX, float canvasY) const
 {
-    if (!m_Model || m_Model->Links.empty())
+    if (HasClass("graph-hide-wires") || !m_Model || m_Model->Links.empty())
         return {};
     constexpr uint32_t kCurveSegments = 24;
     constexpr float kHitThreshold = 10.f; /* pixels */
@@ -3014,7 +3014,7 @@ bool GraphCanvas::FindHitLinkEndpoint(float screenX, float screenY, float canvas
 {
     outLinkId.clear();
     outNearSource = false;
-    if (!m_Model || m_Model->Links.empty())
+    if (HasClass("graph-hide-wires") || !m_Model || m_Model->Links.empty())
         return false;
 
     constexpr float kEndpointHitThresholdPx = 18.f;
@@ -4744,7 +4744,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     };
 
     // Per-link screen coords for track-offset computation
-    const size_t numLinks = m_Model->Links.size();
+    const size_t numLinks = HasClass("graph-hide-wires") ? 0 : m_Model->Links.size();
     std::vector<float> segSx0(numLinks), segSy0(numLinks), segSx1(numLinks), segSy1(numLinks);
 
     for (size_t li = 0; li < numLinks; ++li)
@@ -4769,7 +4769,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     }
 
     std::vector<GraphRouting::Route> routes;
-    if (m_UseStraightLines)
+    if (numLinks && m_UseStraightLines)
         BuildStraightRoutes(canvasX, canvasY, routes);
 
     /* Wires attached to a selected node stand out from the rest: "bright" lifts

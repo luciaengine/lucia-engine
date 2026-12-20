@@ -1,8 +1,11 @@
 #pragma once
 
 #include "Graph/GraphModel.h"
+#include "Mathematics/Vector2.h"
 
 #include <array>
+#include <functional>
+#include <utility>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -32,6 +35,7 @@ inline constexpr char kNote[] = "note";
 inline constexpr char kAsset[] = "asset";
 inline constexpr char kFrame[] = "frame";
 inline constexpr char kFrames[] = "frames";
+inline constexpr char kAutoUpscale[] = "autoUpscale";
 inline constexpr char kTakes[] = "takes";
 inline constexpr char kDefaultRatio[] = "1:1";
 
@@ -48,6 +52,21 @@ inline constexpr int kMinVideoDuration = 4;
 inline constexpr int kDefaultVideoDuration = 5;
 inline constexpr int kMaxVideoDuration = 15;
 
+struct UpscalePreset
+{
+    const char* Label;
+    const char* Model;
+    int Scale;
+};
+
+inline constexpr std::array<UpscalePreset, 5> kUpscalers{{
+    {"Lanczos 2×", "", 2},
+    {"AnimeVideo v3 2×", "realesr-animevideov3", 2},
+    {"AnimeVideo v3 3×", "realesr-animevideov3", 3},
+    {"AnimeVideo v3 4×", "realesr-animevideov3", 4},
+    {"Real-ESRGAN Anime 4×", "realesrgan-x4plus-anime", 4},
+}};
+
 struct GenerationTask
 {
     std::string NodeId;
@@ -59,6 +78,10 @@ struct GenerationTask
     bool LocalVideo = false;
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
+    bool Upscale = false;
+    UpscalePreset Upscaler{"", "", 0};
+    std::string OriginalTake;
+    int Steps = 30;
 };
 
 struct CanvasRun
@@ -75,8 +98,17 @@ struct LocalVideoFraming
     int ContentHeight;
     int Left;
     int Top;
-    bool KeepBlackBars;
+    int Frames;
 };
+
+inline constexpr char kVideoSteps[] = "steps";
+inline constexpr int kMaxLocalSteps = 100;
+inline constexpr char kBoardLayout[] = "boardLayout";
+using NodeMeasure = std::function<Mathematics::Vector2(const Graph::Node&)>;
+void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure);
+
+int VideoSteps(const Graph::Node& node);
+int LocalDurationLimit(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
 
 /// Choose a local model canvas and the undistorted region inside it.
 LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
@@ -88,7 +120,18 @@ float TextAreaHeight(const Graph::Node& node);
 std::string OutputParameter(const Graph::Node& node);
 /// Historical takes in chronological order, followed by the current result.
 std::vector<std::string> OutputTakes(const Graph::Node& node);
-void RecordOutputTake(Graph::Node& node, const std::string& file);
+void RecordOutputTake(Graph::Node& node, const std::string& file, const std::string& original = {});
+struct UpscaleComparison
+{
+    std::string Before;
+    std::string After;
+    bool operator==(const UpscaleComparison&) const = default;
+};
+UpscaleComparison ComparedTakes(const Graph::Node& node, const std::vector<std::string>& takes);
 /// A selected run uses its upstream node’s saved result as a reference.
+bool TakeChecked(const Graph::Node& node, const std::string& file);
+void ToggleTakeCheck(Graph::Node& node, const std::string& file);
+std::vector<std::string> CheckedGroupTakes(const Graph::Model& graph, const std::string& frame);
+CanvasRun PlanGroupVideos(const Graph::Model& graph, const std::string& frame);
 CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput = {});
 } // namespace GameEngine::Editor::LucAi

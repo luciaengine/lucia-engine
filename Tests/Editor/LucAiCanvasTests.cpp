@@ -50,6 +50,17 @@ Graph::Model Workflow()
 }
 } // namespace
 
+TEST(LucAiCanvasTests, GeneratedVideosAndSharedPreviewsUseTheAiBoardFolder)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("board-video"));
+    const auto result = SaveCanvasVideo(std::string_view("\0\0\0\014ftypisom", 12), project.Path());
+    ASSERT_TRUE(result.Error.empty()) << result.Error;
+    EXPECT_EQ(result.File.parent_path(), "Assets/AIBoard/Videos");
+    EXPECT_TRUE(std::filesystem::is_regular_file(project.Path() / result.File));
+    const auto preview = std::filesystem::path("Assets/AIBoard/Videos/Shared") / result.File.filename();
+    EXPECT_EQ(SharedVideoPreviewPath(result.File), preview);
+}
+
 TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
 {
     const auto now = std::chrono::steady_clock::now();
@@ -63,6 +74,33 @@ TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
     EXPECT_TRUE(expired.Pending.Id.empty());
     EXPECT_NE(expired.Error.find("Timed out"), std::string::npos);
     EXPECT_NE(expired.Error.find("remote-task"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, PlansTheChosenUpscalerOnlyForConfiguredGenerators)
+{
+    auto graph = Workflow();
+    graph.FindNode("base")->Parameters["autoUpscale"] = "AnimeVideo v3 4×";
+    const auto run = PlanRun(graph);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 3u);
+    EXPECT_EQ(run.Tasks.front().Upscaler.Scale, 4);
+    EXPECT_FALSE(run.Tasks.front().Upscale);
+    EXPECT_EQ(run.Tasks.back().Upscaler.Scale, 0);
+}
+
+TEST(LucAiCanvasTests, ComparesAnUpscaleWithItsSourceEvenAfterAnotherTake)
+{
+    auto node = Generator("base");
+    RecordOutputTake(node, "a.png");
+    RecordOutputTake(node, "b.png");
+    RecordOutputTake(node, "a-large.png", "a.png");
+    RecordOutputTake(node, "c.png");
+    const auto takes = OutputTakes(node);
+    EXPECT_EQ(ComparedTakes(node, takes).Before, "a.png");
+    EXPECT_EQ(ComparedTakes(node, takes).After, "a-large.png");
+    RecordOutputTake(node, "b-large.png", "b.png");
+    node.Parameters[kActiveTake] = "a.png";
+    EXPECT_EQ(ComparedTakes(node, OutputTakes(node)).After, "a-large.png");
 }
 
 TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)
@@ -83,6 +121,75 @@ TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)
     EXPECT_EQ(run.Tasks[2].NodeId, "variant-b");
     EXPECT_EQ(run.Tasks[2].AspectRatio, kDefaultRatio);
     EXPECT_EQ(run.Tasks[2].UpstreamImageId, "base");
+}
+
+TEST(LucAiCanvasTests, StripAndAutoRestoreManualPositionsAfterReload)
+{
+    auto graph = Workflow();
+    graph.Nodes.front().PositionX = -41.0f;
+    const auto measure = [](const Graph::Node&) { return Mathematics::Vector2{300.0f, 190.0f}; };
+    ArrangeBoard(graph, "Strip", measure);
+    EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.FindNode("base")->PositionY);
+    EXPECT_EQ(graph.Nodes.front().PositionY, graph.FindNode("base")->PositionY);
+    EXPECT_LT(graph.Nodes.front().PositionX, graph.FindNode("base")->PositionX);
+    ArrangeBoard(graph, "Auto", measure);
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    ArrangeBoard(saved, "Custom", measure);
+    EXPECT_EQ(saved.Nodes.front().PositionX, -41.0f);
+    EXPECT_EQ(saved.FindNode("base")->PositionY, 0.0f);
+}
+
+TEST(LucAiCanvasTests, CheckedGroupTakesPersistIndependentlyOfPreviewAndOtherGroups)
+{
+    auto graph = Workflow();
+    auto& node = graph.Nodes.front();
+    node.Parameters[kFrame] = "story";
+    RecordOutputTake(node, "a.mp4");
+    ToggleTakeCheck(node, "a.mp4");
+    RecordOutputTake(node, "b.mp4");
+    auto& other = graph.Nodes.back();
+    other.Parameters[kFrame] = "elsewhere";
+    RecordOutputTake(other, "c.mp4");
+    ToggleTakeCheck(other, "c.mp4");
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    EXPECT_EQ(OutputParameter(saved.Nodes.front()), "b.mp4");
+    EXPECT_EQ(CheckedGroupTakes(saved, "story"), std::vector<std::string>{"a.mp4"});
+    ToggleTakeCheck(saved.Nodes.front(), "a.mp4");
+    EXPECT_TRUE(CheckedGroupTakes(saved, "story").empty());
+}
+
+TEST(LucAiCanvasTests, StripContinuesAcrossGroupsWithUnequalInputs)
+{
+    auto graph = Workflow();
+    graph.Nodes.front().Parameters[kFrame] = "one";
+    graph.Nodes.back().Parameters[kFrame] = "two";
+    graph.FindNode("prompt-input")->Parameters[kFrame] = "one";
+    graph.Extensions["frameWidth:one"] = 900.0f;
+    ArrangeBoard(graph, "Strip", [](const Graph::Node&) { return Mathematics::Vector2{300.0f, 190.0f}; });
+    EXPECT_EQ(graph.Nodes.front().PositionY, graph.Nodes.back().PositionY);
+    EXPECT_GT(graph.Nodes.back().PositionX, graph.Nodes.front().PositionX + 900.0f);
+    EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.Nodes.front().PositionY);
+}
+
+TEST(LucAiCanvasTests, GroupRenderOnlyQueuesVideosInTheRequestedFrame)
+{
+    auto graph = Workflow();
+    for (const auto* id : {"first", "second", "outside"})
+    {
+        auto video = Generator(id);
+        video.TypeId = kGenerateVideo;
+        video.Parameters[kFrame] = std::string_view(id) == "outside" ? "other" : "story";
+        graph.Nodes.push_back(std::move(video));
+        graph.Links.push_back({std::string("input-") + id, "prompt-input", kPromptPort, id, kPromptPort, {}});
+    }
+    const auto run = PlanGroupVideos(graph, "story");
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 2u);
+    EXPECT_EQ(run.Tasks.front().NodeId, "first");
+    EXPECT_EQ(run.Tasks.back().NodeId, "second");
+    EXPECT_FALSE(PlanGroupVideos(graph, "missing").Error.empty());
 }
 
 TEST(LucAiCanvasTests, PlansMiniMaxVideoAfterTheImageThatSuppliesItsFirstFrame)
@@ -191,6 +298,16 @@ TEST(LucAiCanvasTests, ResolvesOnlyPathsInsideProjectAssets)
     EXPECT_TRUE(ResolveCanvasAsset(root, root / "Assets/Reference.png").empty());
     EXPECT_TRUE(ResolveCanvasAsset(root, "Assets/../Private/Reference.png").empty());
     EXPECT_TRUE(ResolveCanvasAsset(root, ".Editor/LucAiCanvas.graph").empty());
+}
+
+TEST(LucAiCanvasTests, CancelledUpscaleDoesNotLaunchAnEncoderOrWriteAnOutput)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("cancel-upscale"));
+    GenerationTask task;
+    task.Upscale = true;
+    const auto result = UpscaleCanvasMedia(task, project.Path(), std::atomic<bool>{true});
+    EXPECT_TRUE(result.File.empty());
+    EXPECT_EQ(result.Error, "Stopped.");
 }
 
 TEST(LucAiCanvasTests, OpensAndPlansWithAnImageReceivedFromTheRoom)
@@ -422,6 +539,28 @@ TEST(LucAiCanvasTests, LocalH3PlansWithoutACloudBackendAndUsesSupportedResolutio
     EXPECT_EQ(run.Tasks[0].Resolution, "768P");
 }
 
+TEST(LucAiCanvasTests, LocalMaxFitsTheRgbBudgetAndUsesTheFrameGrid)
+{
+    GenerationTask task;
+    task.AspectRatio = "16:9";
+    task.Resolution = "768P";
+    EXPECT_EQ(LocalDurationLimit(task), 10);
+    task.Resolution = "Max";
+    EXPECT_EQ(LocalDurationLimit(task), 27);
+    for (const auto ratio : kVideoRatios)
+    {
+        task.AspectRatio = ratio;
+        for (task.Duration = 4; task.Duration <= LocalDurationLimit(task); ++task.Duration)
+        {
+            const auto plan = PlanLocalVideoFraming(task);
+            EXPECT_EQ(plan.CanvasWidth % 32, 0);
+            EXPECT_EQ(plan.CanvasHeight % 32, 0);
+            EXPECT_LE(plan.CanvasWidth * plan.CanvasHeight * plan.Frames, 768 * 1024 * 1024 / 3);
+            EXPECT_GE(plan.Frames, task.Duration * 24);
+        }
+    }
+}
+
 TEST(LucAiCanvasTests, LocalH3KeepsNativeAspectAcrossTheModelGrid)
 {
     GenerationTask task;
@@ -432,23 +571,23 @@ TEST(LucAiCanvasTests, LocalH3KeepsNativeAspectAcrossTheModelGrid)
     EXPECT_EQ(landscape.CanvasHeight, 480);
     EXPECT_EQ(landscape.ContentWidth, 832);
     EXPECT_EQ(landscape.ContentHeight, 468);
-    EXPECT_FALSE(landscape.KeepBlackBars);
+
 
     const auto portrait = PlanLocalVideoFraming(task, 1080, 1920);
     EXPECT_EQ(portrait.ContentWidth, 468);
     EXPECT_EQ(portrait.ContentHeight, 832);
-    EXPECT_FALSE(portrait.KeepBlackBars);
+
 
     const auto requested = PlanLocalVideoFraming(task);
     EXPECT_EQ(requested.ContentWidth * 9, requested.ContentHeight * 16);
 }
 
-TEST(LucAiCanvasTests, LocalH3UsesBarsWhenExactNativePixelsWouldWasteResolution)
+TEST(LucAiCanvasTests, LocalH3RoundsTheContentWithoutRestoringBlackBars)
 {
     GenerationTask task;
     task.Resolution = "480P";
     const auto framing = PlanLocalVideoFraming(task, 1001, 641);
-    EXPECT_TRUE(framing.KeepBlackBars);
+
     EXPECT_EQ(framing.CanvasWidth, 832);
     EXPECT_EQ(framing.CanvasHeight, 480);
     EXPECT_EQ(framing.ContentWidth, 750);

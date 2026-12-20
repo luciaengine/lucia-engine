@@ -94,7 +94,10 @@ void main()
     // the previous receiver and hit using their exact previous depth, then
     // reflect that hit about the previous receiver plane. Merely adding the
     // hit's screen velocity has the wrong direction for a tilted mirror.
-    if (receiverProjectionValid && hit.z > 0.0)
+    // Hardware hits outside the view have distance but no screen endpoint.
+    // A half-float UV near the edge can also round up to one.
+    if (receiverProjectionValid && hit.z > 0.0 && all(greaterThanEqual(hit.xy, vec2(0.0))) &&
+        all(lessThan(hit.xy, vec2(1.0))))
     {
         float hitDepth = textureLod(uDepth, hit.xy, 0.0).r;
         vec3 hitVS = GE_ViewPosition(hit.xy, hitDepth);

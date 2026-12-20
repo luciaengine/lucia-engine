@@ -7,6 +7,14 @@
 
 layout(push_constant) uniform SssrParams
 {
+#ifdef GE_SSSR_RT
+    vec4 sunDirMaxDist;
+    vec4 sunColorRayBias;
+    float roughnessCutoff;
+    float sssrEdgeFade;
+    uint frameIndex;
+    uint polishedOnly;
+#else
     float sssrIntensity;
     float sssrMaxDistance;
     float sssrThickness;
@@ -19,6 +27,7 @@ layout(push_constant) uniform SssrParams
     int multiBounce;     // 1 = hits sample last frame's composited color
     uint hasPlanarMask;  // planar-owned pixels bypass SSR composition
     uint polishedOnly;   // use the forward environment for rough surfaces
+#endif
     // The camera's viewport inside the render target, in target UV: origin in
     // .xy, extent in .zw. A letterboxed view rasterizes the world into a
     // sub-rectangle of a full-size target, so a target UV is NOT an NDC of the
@@ -71,6 +80,17 @@ vec2 GE_ProjectView(vec3 positionVS, out float rawDepth)
 //   .rg = octahedral view-space normal, .b = perceptual roughness, .a = planar reflection coverage.
 // The composite uses the forward pass's separate specular response.
 vec3 GE_DecodeNormalVS(vec4 normalRoughness) { return GE_OctDecode(normalRoughness.rg); }
+
+// Match the forward shading quad in view space, including odd viewport edges.
+float GE_SssrNormalVariance(sampler2D surface, ivec2 pixel, ivec2 size, vec3 normal)
+{
+    ivec2 x = min(pixel ^ ivec2(1, 0), size - 1);
+    ivec2 y = min(pixel ^ ivec2(0, 1), size - 1);
+    vec3 dx = GE_DecodeNormalVS(texelFetch(surface, x, 0)) - normal;
+    vec3 dy = GE_DecodeNormalVS(texelFetch(surface, y, 0)) - normal;
+    return dot(dx, dx) + dot(dy, dy);
+}
+
 float GE_Roughness(vec4 normalRoughness) { return normalRoughness.b; }
 
 // Reverse-Z: the far plane is 0, so a raw depth at or below this is sky or an

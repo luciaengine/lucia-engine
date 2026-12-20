@@ -26,7 +26,6 @@ public:
     ~CanvasBoardCollaboration();
     void Update(const std::filesystem::path& project, const SceneCollaborationSession::BoardConnection& connection,
                 const Graph::Model& current, bool stable, const Apply& apply, const MediaReady& mediaReady);
-    void Pause();
     void ShareGeneratedTake(const std::filesystem::path& path);
     void ShareReference(const std::filesystem::path& path);
     struct ReferenceVersion
@@ -98,7 +97,7 @@ private:
     JobSystem::TaskHandle m_ReferenceJob;
     std::shared_ptr<std::atomic<bool>> m_Cancel;
     std::string m_Endpoint;
-    std::string m_Key;
+    std::string m_BoardId;
     std::string m_Session;
     std::string m_Shared;
     std::string m_Sent;

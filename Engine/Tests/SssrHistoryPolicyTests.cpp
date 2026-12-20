@@ -179,3 +179,21 @@ TEST(SssrHistoryPolicy, ReflectedMotionFollowsTheMirrorPlane)
     EXPECT_NEAR(moved.x - reflected.x, 0.0f, 1e-5f);
     EXPECT_NEAR(moved.y - reflected.y, -1.0f, 1e-5f);
 }
+
+TEST(SssrHistoryPolicy, HardwareRayKeepsMaterialVarianceAndRejectsNormalSeams)
+{
+    // A material with alpha 0.01 widened to alpha 0.0225 by geometric AA.
+    constexpr float alpha = 0.15f * 0.15f;
+    EXPECT_NEAR(GE_SssrRayAlpha(0.15f, alpha * alpha - 0.0001f), 0.01f, 1e-6f);
+    EXPECT_FLOAT_EQ(GE_SssrRayAlpha(0.15f, 0.0f), alpha);
+    EXPECT_FLOAT_EQ(GE_SssrRayAlpha(0.15f, 0.5f), alpha);
+    EXPECT_FLOAT_EQ(GE_SssrRayAlpha(0.5f, 0.02f), 0.25f);
+}
+
+TEST(SssrHistoryPolicy, OnlyDensePolishedHardwareRaysNarrowTheGather)
+{
+    EXPECT_FLOAT_EQ(GE_SssrPolishedWeight(0.001f, 1.0f, true), 1.0f);
+    EXPECT_FLOAT_EQ(GE_SssrPolishedWeight(0.001f, 0.96f, true), 0.0f);
+    EXPECT_FLOAT_EQ(GE_SssrPolishedWeight(0.001f, 1.0f, false), 0.0f);
+    EXPECT_FLOAT_EQ(GE_SssrPolishedWeight(0.04f, 1.0f, true), 0.0f);
+}

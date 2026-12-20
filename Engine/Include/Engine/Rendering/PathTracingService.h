@@ -112,6 +112,7 @@ class PathTracingService
     void ResetAccumulation();
 
     bool CanDeclarePass() const;
+    bool ReplacesOpaqueColor(const Rendering::RenderGraph::RGFrame& frame, uint32_t viewId) const;
     void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,
                                const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
@@ -177,6 +178,7 @@ class PathTracingService
         Mathematics::Vector3 PrevCameraPos{};
         bool HasPrevCamera = false;
         bool PrevCompactColor = false;
+        Rendering::RenderGraph::RGFrameStamp OpaqueColorReplacement;
         uint64_t LastSceneHash = 0;
         uint64_t LastCameraHash = 0;
         uint64_t LastInstanceHash = 0;
@@ -249,8 +251,9 @@ class PathTracingService
     void RebuildEmissiveTriangles(const std::vector<Rendering::GPUInstance>& instances,
                                   const MaterialSystem* materials);
     void RebuildMaterialFlags(const MaterialSystem* materials);
-    ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
-    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
+    ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height,
+                                   uint32_t denoisePasses, bool& outResized);
+    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool useRadianceCache);
     bool AllWavefrontPipelinesReady() const;
     Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const;
 
@@ -333,6 +336,7 @@ class PathTracingService
     Rendering::DescriptorSetLayoutDesc m_WfDeltaSet0Layout{};
     Rendering::ComputePipelineId m_WfResolvePipeline{};
     Rendering::ComputePipelineId m_MotionResolvePipeline{};
+    Rendering::ComputePipelineId m_OpaqueMotionResolvePipeline{};
     Rendering::ComputePipelineId m_CompactDenoisePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfResolveMeta;
     Rendering::DescriptorSetLayoutDesc m_WfResolveSet0Layout{};

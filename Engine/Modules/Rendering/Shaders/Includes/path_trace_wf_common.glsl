@@ -79,7 +79,7 @@ bool WfNeedsPathState(bool traced, float depth, uint spp, bool checkerboard)
     return checkerboard || (traced && (depth > 0.0 || spp > 1u));
 }
 
-// A pixel uses thirteen vec4 values across five regions. Keep frequently
+// A pixel uses nine vec4 values plus two when training the radiance cache. Keep frequently
 // accessed fields together without loading bounce data for deferred hits.
 const uint kWfSampleDiff = 0u; // rgb = sampleDiff, w = gBounce1Dist
 const uint kWfSampleSpec = 1u; // rgb = sampleSpec, w = first primary hit x
@@ -90,10 +90,8 @@ const uint kWfB0StartDiff = 5u; // xyz = initial diffuse or glass light, w = dif
 const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = glass IOR or zero
 const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
 const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero
-const uint kWfCachePos = 9u; // xyz = b1CachePos, w = 0
-const uint kWfCacheNorm = 10u; // xyz = b1CacheNorm, w = 0
-const uint kWfCacheTp = 11u; // xyz = b1CacheTp, w = 0
-const uint kWfCacheStart = 12u; // xyz = b1CacheStartSum, w = 0
+const uint kWfCacheTp = 9u; // xyz = b1CacheTp, w = unused
+const uint kWfCacheStart = 10u; // xyz = b1CacheStartSum, w = unused
 
 // A direct HDR frame never stores history. Its companion ray can use
 // these slots without touching the ongoing path in ge_wfRays.
@@ -113,9 +111,9 @@ uint WfIndex(uint pixel, uint field)
         return (pixels + pixel) * 2u + (field - kWfFrameDiff);
     if (field == kWfPrevHitAndFlags)
         return pixels * 4u + pixel;
-    if (field < kWfCachePos)
+    if (field < kWfCacheTp)
         return pixels * kWfB0StartDiff + pixel * 4u + (field - kWfB0StartDiff);
-    return pixels * kWfCachePos + pixel * 4u + (field - kWfCachePos);
+    return pixels * kWfCacheTp + pixel * 2u + (field - kWfCacheTp);
 }
 
 struct GE_PTWfRay
@@ -150,6 +148,17 @@ layout(std430, set = 0, binding = 33) buffer PTWfStateBuffer
 {
     vec4 ge_wfState[];
 };
+
+// Cache training starts on a diffuse first hit. Its guide already holds
+// the exact position and normal. Later glass receivers only update w.
+void WfInsertCachedRadiance(uint pixel, vec3 endSum)
+{
+    vec3 start = ge_wfState[WfIndex(pixel, kWfCacheStart)].xyz;
+    vec3 throughput = ge_wfState[WfIndex(pixel, kWfCacheTp)].xyz;
+    PtRadCacheInsert(ge_wfState[WfIndex(pixel, kWfB1Pos)].xyz,
+                     ge_wfState[WfIndex(pixel, kWfB1Norm)].xyz,
+                     (endSum - start) / max(throughput, vec3(1e-4)));
+}
 
 // Keep the exact jittered sample position across bounces without expanding
 // the per-pixel wavefront state. Bounce kernels accumulate into the RGB lanes only.
@@ -196,7 +205,12 @@ void WfUnpackRadiance(uvec4 packed, out uint stateFlags, out uint rayFlags, out 
 // geometry for reprojection, lighting reuse or checkerboard filling.
 bool WfNeedsGeometryHistory()
 {
+#ifdef GE_PT_ANALYTIC_RIS
+    // The analytic variant always accumulates and denoises.
+    return true;
+#else
     return uFlags.y != 0u || (uFlags.z & 29u) != 0u;
+#endif
 }
 
 // A single path already carries lit radiance. Multiple paths can straddle
