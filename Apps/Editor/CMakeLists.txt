@@ -585,6 +585,7 @@ set(EDITOR_SOURCES
 	Source/Graph/GraphCanvas.cpp
 	Source/Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.cpp
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
+	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp

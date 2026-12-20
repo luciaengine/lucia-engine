@@ -1567,6 +1567,7 @@ add_executable(LucAiCanvasTests
 	LucAiCanvasTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp

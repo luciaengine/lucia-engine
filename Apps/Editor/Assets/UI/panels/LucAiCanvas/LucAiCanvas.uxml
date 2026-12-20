@@ -47,6 +47,8 @@
       <Button id="LucAiFit" class="small secondary icon-button lucai-toolbar-button" tooltip="Frame all nodes">
         <UIElement class="lucai-icon lucai-icon-frame" />
       </Button>
+      <Button id="LucAiImport" class="small secondary lucai-toolbar-button" text="Import" tooltip="Open a board file and restore its images" />
+      <Button id="LucAiExport" class="small secondary lucai-toolbar-button" text="Export" tooltip="Save this board and its images as one .graph file" />
       <Button id="LucAiSave" class="small secondary icon-button lucai-toolbar-button" tooltip="Save workflow">
         <UIElement class="lucai-icon lucai-icon-save" />
       </Button>

@@ -6,6 +6,14 @@ path and viewport mode to see each other's cursor. A cursor represents the
 pointer's position within that viewport. It does not represent a picked world
 position.
 
+To move an AI Board between computers, open the Private or Shared board and click
+**Export**. Send the resulting `LucAiCanvas.graph` to the other computer. In its
+AI Board, click **Import**, choose the file and confirm which board to replace.
+Undo restores the previous board. Export includes reference images, pinned
+reference versions, and generated image takes in PNG, JPEG, or WebP format.
+Videos and other project assets retain their project-relative links. A portable
+file can be up to 256 MiB. File transfer works offline.
+
 Click **Start Session** and select the permissions for this room. Only **AI Board**
 is checked initially. Scene View cursors, the scene edit journal, room chat, and calls
 have independent checkboxes. With all five unchecked, only participant presence is shared.
