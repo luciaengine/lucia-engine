@@ -32,3 +32,9 @@ lichen plates. The editor uses Node.js during authoring and saves the result as
 ordinary GLB assets under `Assets/Models/Moss/Surfaces`. Keep those assets with
 the scene. Saved scenes render without Node.js. Terrain and other receivers
 without a CPU mesh use the projected brush.
+
+## Change the resolution of a granite boulder
+
+Select one native GeoloJS granite boulder in the Hierarchy and open **Mesh Renderer → Rock resolution**. The segmented generator ranges from 8 to 128 segments per chart edge. At 32 segments it generates 12,288 triangles. At 128 it generates 196,608. The segmented generator evaluates a different rock form from the original imported mesh, even with the same seed.
+
+Changing resolution fits existing surface-painted moss to the new rock. The choice applies to the selected instance and saves with the scene. Choose **Original** to return to the imported mesh, or use **Undo** to reverse the last change, including the paint placement. Node.js is required when generating a variant. Saved variants render as ordinary model assets.

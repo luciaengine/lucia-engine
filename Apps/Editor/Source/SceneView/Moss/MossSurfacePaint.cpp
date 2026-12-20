@@ -85,19 +85,40 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     std::sort(dabs.begin(), dabs.end(), [](const Dab& a, const Dab& b)
               { return a.Entity < b.Entity; });
     nlohmann::json request;
-    auto& positions = request["position"] = nlohmann::json::array();
-    for (const auto& vertex : mesh->Vertices)
+    const auto assetsRoot = engine.GetResolvedAssetRoot();
+    const auto modelPath = model ? assets.ResolveAssetPath(model->GetPath()) : std::filesystem::path{};
+    std::error_code ec;
+    const bool generatedRock = !modelPath.empty() && std::filesystem::equivalent(
+        modelPath.parent_path(), assetsRoot / "Models/GeoloJS/Generated", ec);
+    if (generatedRock)
     {
-        const auto p = host->Basis.GetGLM() * glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
-        positions.push_back(p.x);
-        positions.push_back(p.y);
-        positions.push_back(p.z);
+        request["assets"] = PathToUtf8(assetsRoot);
+        request["current"] = PathToUtf8(modelPath);
+        AssetMetadata original{};
+        if (!assets.GetRegistry().TryGetAssetMetadata(GUID{"5723f483-8ede-468c-a295-bb217e01d620"}, original))
+            return;
+        request["original"] = PathToUtf8(assets.ResolveAssetPath(original.Path));
+        auto& basis = request["hostBasis"] = nlohmann::json::array();
+        for (int i = 0; i < 3; ++i)
+            for (int j = 0; j < 3; ++j)
+                basis.push_back(host->Basis.GetGLM()[i][j]);
     }
-    auto indices = mesh->Indices;
-    if (glm::determinant(host->Basis.GetGLM()) < 0)
-        for (size_t i = 0; i + 2 < indices.size(); i += 3)
-            std::swap(indices[i + 1], indices[i + 2]);
-    request["indices"] = std::move(indices);
+    else
+    {
+        auto& positions = request["position"] = nlohmann::json::array();
+        for (const auto& vertex : mesh->Vertices)
+        {
+            const auto p = host->Basis.GetGLM() * glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
+            positions.push_back(p.x);
+            positions.push_back(p.y);
+            positions.push_back(p.z);
+        }
+        auto indices = mesh->Indices;
+        if (glm::determinant(host->Basis.GetGLM()) < 0)
+            for (size_t i = 0; i + 2 < indices.size(); i += 3)
+                std::swap(indices[i + 1], indices[i + 2]);
+        request["indices"] = std::move(indices);
+    }
     auto& stamps = request["stamps"] = nlohmann::json::array();
     for (const auto& dab : dabs)
     {
@@ -108,18 +129,22 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
                 columns.push_back(basis[i][j]);
-        const Mathematics::Vector3 normal = Mathematics::Vector3(basis[1]).Normalize();
-        Scene::PickOptions options;
-        options.RestrictToEntity = receiver;
-        options.MaxDistance = .008f;
-        const auto pick = Scene::RaycastScene({dab.Pose.Position + normal * .004f, normal * -1.0f}, world, options);
-        if (pick.Hit && pick.Best.TriangleIndex < mesh->Indices.size() / 3)
-            stamp["face"] = pick.Best.TriangleIndex;
+        if (!generatedRock)
+        {
+            const Mathematics::Vector3 normal = Mathematics::Vector3(basis[1]).Normalize();
+            Scene::PickOptions options;
+            options.RestrictToEntity = receiver;
+            options.MaxDistance = .008f;
+            const auto pick = Scene::RaycastScene({dab.Pose.Position + normal * .004f, normal * -1.0f}, world, options);
+            if (pick.Hit && pick.Best.TriangleIndex < mesh->Indices.size() / 3)
+                stamp["face"] = pick.Best.TriangleIndex;
+        }
         stamps.push_back(std::move(stamp));
     }
 
     const auto directory = engine.GetResolvedAssetRoot() / "Models/Moss/Surfaces";
-    const auto script = ApplicationPaths::GetInstallAssetsRoot().parent_path() / "Tools/StandaloneThree/moss/paint.mjs";
+    const auto script = ApplicationPaths::GetInstallAssetsRoot().parent_path() / "Tools/StandaloneThree" /
+                        (generatedRock ? "geolo/paint.mjs" : "moss/paint.mjs");
     const BakeRequest scratch{std::filesystem::temp_directory_path() / ("lucia-moss-" + GUID::Generate().ToString() + ".json")};
     {
         std::ofstream out(scratch.Path, std::ios::binary);
