@@ -483,7 +483,11 @@ TEST(SceneViewToolbarLayoutTests, MossBrushBottomToolbarHasADraggableRadiusTrack
     auto* viewport = panel->FindById("SceneViewViewportHost"_sid);
     auto* top = panel->FindById("SceneViewToolbar"_sid);
     ASSERT_TRUE(toolbar && viewport && top);
-    EXPECT_NE(top->FindById("PinnedSceneTools"_sid), nullptr);
+    auto* pinned = top->FindById("PinnedSceneTools"_sid);
+    ASSERT_NE(pinned, nullptr);
+    EXPECT_TRUE(pinned->HasClass("sceneview-toolbar-right"));
+    ASSERT_NE(top->FindById("GridToggle"_sid), nullptr);
+    EXPECT_EQ(top->FindById("GridToggle"_sid)->GetParent(), pinned);
     EXPECT_TRUE(toolbar->HasClass("hidden"));
     auto* slider = brush->FindById("MossBrushRadius"_sid);
     ASSERT_NE(slider, nullptr);

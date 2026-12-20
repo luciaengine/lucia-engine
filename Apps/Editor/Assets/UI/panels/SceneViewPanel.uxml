@@ -11,8 +11,7 @@
       <Button id="InlineMeasureBtn" class="scene-tool-btn ruler-tool-icon" />
     </UIElement>
     <SceneViewLayersField id="SceneViewLayersFilter" />
-    <UIElement class="sceneview-toolbar-buttons sceneview-toolbar-right">
-      <UIElement id="PinnedSceneTools" class="sceneview-toolbar-buttons" />
+    <UIElement id="PinnedSceneTools" class="sceneview-toolbar-buttons sceneview-toolbar-right">
       <Button id="ToolbarSpacer1" class="toolbar-spacer-btn" />
       <Button id="CameraSettingsBtn" class="small secondary icon-button camera-settings-icon" />
       <Button id="RenderStagesToggle" class="small secondary icon-button render-stages-icon" />
