@@ -19,6 +19,222 @@
 
 namespace GameEngine::Humanoid
 {
+namespace
+{
+struct LoopFixture : GlbBuilder
+{
+    LoopFixture()
+    {
+        auto source = MakeStarterRig();
+        m_Data = source.Binary.substr(8);
+        m_Model = std::move(source.Model);
+        m_Model["asset"].erase("extras");
+        m_Model["animations"] = nlohmann::json::array();
+    }
+
+    void Clip(const char* name, bool duplicate = false)
+    {
+        using Json = nlohmann::json;
+        std::vector<float> times, angles, positions;
+        for (int i = 0; i <= 20; ++i)
+        {
+            times.push_back(i * .05f);
+            const float phase = duplicate && i >= 19 ? 0.f : float(i) * .06f;
+            angles.insert(angles.end(), {0.f, std::sin(phase), 0.f, std::cos(phase)});
+            positions.insert(positions.end(), {float(i), 0.f, 0.f});
+        }
+        const int time = Buffer(times, "SCALAR", 5126);
+        m_Model["accessors"][time]["min"] = {0.f};
+        m_Model["accessors"][time]["max"] = {1.f};
+        Json clip;
+        clip["name"] = name;
+        clip["samplers"].push_back({{"input", time}, {"output", Buffer(angles, "VEC4", 5126, 4)}});
+        clip["channels"].push_back({{"sampler", 0}, {"target", {{"node", 1}, {"path", "rotation"}}}});
+        if (!duplicate)
+        {
+            clip["samplers"].push_back({{"input", time}, {"output", Buffer(positions, "VEC3", 5126, 3)}});
+            clip["channels"].push_back({{"sampler", 1}, {"target", {{"node", 0}, {"path", "translation"}}}});
+        }
+        m_Model["animations"].push_back(std::move(clip));
+    }
+
+    using GlbBuilder::FinishGlb;
+};
+
+std::vector<float> Stream(const CharacterDocument& doc, size_t index)
+{
+    const auto& accessor = doc.Model.at("accessors").at(index);
+    const auto& view = doc.Model.at("bufferViews").at(accessor.at("bufferView").get<size_t>());
+    std::vector<float> values(view.at("byteLength").get<size_t>() / sizeof(float));
+    std::memcpy(values.data(), doc.Binary.data() + 8 + view.value("byteOffset", 0u), values.size() * sizeof(float));
+    return values;
+}
+}
+
+TEST(Humanoid, ImportedCyclesCloseWithoutChangingSharedOneShotsOrRootTravel)
+{
+    LoopFixture fixture;
+    fixture.Clip("WalkJog");
+    fixture.Clip("Sprint_Loop");
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    auto traveling = clips[0];
+    traveling["channels"][0]["target"]["node"] = 0;
+    auto shot = clips[0];
+    shot["name"] = "RunningAttack";
+    clips.push_back(shot);
+    auto optOut = clips[1];
+    optOut["extras"]["loop"] = false;
+    clips.push_back(optOut);
+    clips.push_back(traveling);
+    CharacterDocument imported;
+    std::string error;
+    ASSERT_TRUE(imported.Open(doc.Encode(), error)) << error;
+    const auto& result = imported.Model.at("animations");
+    EXPECT_EQ(result[2], shot);
+    EXPECT_EQ(result[3], optOut);
+    EXPECT_EQ(result[4], traveling);
+    EXPECT_EQ(imported.Binary.substr(8, doc.Binary.size() - 8), doc.Binary.substr(8));
+    for (int i : {0, 1})
+    {
+        const auto& samplers = result[i].at("samplers");
+        EXPECT_EQ(samplers[1], clips[i]["samplers"][1]);
+        const auto keys = Stream(imported, samplers[0].at("output"));
+        ASSERT_EQ(keys.size(), 84u);
+        EXPECT_NEAR(keys[1], keys[81], .00001f);
+        EXPECT_NEAR(keys[3], keys[83], .00001f);
+        EXPECT_FLOAT_EQ(keys[41], std::sin(.6f));
+        for (size_t j = 0; j < keys.size(); j += 4)
+            EXPECT_NEAR(std::hypot(keys[j + 1], keys[j + 3]), 1.f, .00001f);
+    }
+    CharacterDocument reopened;
+    ASSERT_TRUE(reopened.Open(imported.Encode(), error)) << error;
+    EXPECT_EQ(reopened.Encode(), imported.Encode());
+}
+
+TEST(Humanoid, DuplicateLoopTailShortensOnlyTheClosedCycle)
+{
+    LoopFixture fixture;
+    fixture.Clip("Run", true);
+    auto doc = fixture.FinishGlb();
+    CharacterDocument imported;
+    std::string error;
+    ASSERT_TRUE(imported.Open(doc.Encode(), error)) << error;
+    const auto& sampler = imported.Model.at("animations")[0].at("samplers")[0];
+    const auto times = Stream(imported, sampler.at("input"));
+    ASSERT_EQ(times.size(), 20u);
+    EXPECT_FLOAT_EQ(times.back(), .95f);
+    EXPECT_EQ(Stream(imported, sampler.at("output")).size(), 80u);
+}
+
+TEST(Humanoid, ImportedCycleSoftensAnInternalFacingResetWithoutAffectingRootTravel)
+{
+    LoopFixture fixture;
+    fixture.Clip("Walk_Run");
+    auto doc = fixture.FinishGlb();
+    const auto& sampler = doc.Model.at("animations")[0].at("samplers")[0];
+    const auto index = sampler.at("output").get<size_t>();
+    const auto view = doc.Model.at("accessors")[index].at("bufferView").get<size_t>();
+    const auto offset = doc.Model.at("bufferViews")[view].at("byteOffset").get<size_t>();
+    auto keys = Stream(doc, index);
+    for (size_t i = 0; i <= 20; ++i)
+    {
+        const float angle = i < 10 ? -1.f : 1.f;
+        keys[i*4+1] = std::sin(angle);
+        keys[i*4+3] = std::cos(angle);
+    }
+    std::memcpy(doc.Binary.data() + 8 + offset, keys.data(), keys.size() * sizeof(float));
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& samplers = result.Model.at("animations")[0].at("samplers");
+    const auto fixed = Stream(result, samplers[0].at("output"));
+    for (size_t i = 4; i < fixed.size(); i += 4)
+        EXPECT_GT(std::abs(fixed[i+1]*fixed[i-3] + fixed[i+3]*fixed[i-1]), .95f);
+    EXPECT_EQ(samplers[1], doc.Model.at("animations")[0].at("samplers")[1]);
+}
+
+TEST(Humanoid, ImportedRepeatedPoseBetweenMovingFramesKeepsTheOriginalClock)
+{
+    LoopFixture fixture;
+    fixture.Clip("Jog");
+    auto doc = fixture.FinishGlb();
+    auto& clip = doc.Model["animations"][0];
+    clip["channels"].erase(1);
+    clip["samplers"].erase(1);
+    const auto index = clip["samplers"][0]["output"].get<size_t>();
+    const auto view = doc.Model["accessors"][index]["bufferView"].get<size_t>();
+    const auto offset = doc.Model["bufferViews"][view]["byteOffset"].get<size_t>();
+    auto keys = Stream(doc, index);
+    for (size_t i = 0; i <= 20; ++i)
+    {
+        const float angle = .4f * std::sin(float(i == 10 ? 9 : i) * .314159265f);
+        keys[i*4+1] = std::sin(angle);
+        keys[i*4+3] = std::cos(angle);
+    }
+    std::memcpy(doc.Binary.data() + 8 + offset, keys.data(), keys.size() * sizeof(float));
+    for (size_t node = 2; node <= 5; ++node)
+    {
+        auto sampler = clip["samplers"][0];
+        clip["samplers"].push_back(sampler);
+        clip["channels"].push_back({{"sampler", node - 1}, {"target", {{"node", node}, {"path", "rotation"}}}});
+    }
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& sampler = result.Model.at("animations")[0].at("samplers")[0];
+    EXPECT_EQ(sampler.at("input"), clip["samplers"][0]["input"]);
+    const auto fixed = Stream(result, sampler.at("output"));
+    EXPECT_GT(fixed[37], fixed[41]);
+    EXPECT_GT(fixed[41], fixed[45]);
+    EXPECT_FLOAT_EQ(fixed[33], keys[33]);
+}
+
+TEST(Humanoid, ImportedLoopPolicyRespectsClipIntentAndNonlinearKeys)
+{
+    LoopFixture fixture;
+    fixture.Clip("TrunkOpen");
+    fixture.Clip("Take 002");
+    fixture.Clip("Idle");
+    fixture.Clip("Walk");
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    clips[1]["extras"]["loop"] = true;
+    clips[2]["samplers"][0]["interpolation"] = "STEP";
+    clips[3]["samplers"][0]["interpolation"] = "CUBICSPLINE";
+    auto& output = clips[3]["samplers"][0]["output"];
+    auto keys = Stream(doc, output);
+    std::vector<float> cubic;
+    for (size_t i = 0; i < keys.size(); i += 4)
+    {
+        cubic.insert(cubic.end(), {0.f, .2f, 0.f, 0.f});
+        cubic.insert(cubic.end(), keys.begin() + i, keys.begin() + i + 4);
+        cubic.insert(cubic.end(), {0.f, .4f, 0.f, 0.f});
+    }
+    const size_t bytes = cubic.size() * sizeof(float);
+    auto& views = doc.Model["bufferViews"];
+    views.push_back({{"buffer", 0}, {"byteOffset", doc.Binary.size() - 8}, {"byteLength", bytes}});
+    doc.Binary.append(reinterpret_cast<const char*>(cubic.data()), bytes);
+    const auto length = static_cast<uint32>(doc.Binary.size() - 8);
+    std::memcpy(doc.Binary.data(), &length, sizeof(length));
+    doc.Model["buffers"][0]["byteLength"] = length;
+    auto& accessor = doc.Model["accessors"][output.get<size_t>()];
+    accessor["bufferView"] = views.size() - 1;
+    accessor["count"] = cubic.size() / 4;
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    EXPECT_EQ(imported[0], clips[0]);
+    EXPECT_NE(imported[1], clips[1]);
+    EXPECT_EQ(imported[2], clips[2]);
+    const auto fixed = Stream(result, imported[3].at("samplers")[0].at("output"));
+    ASSERT_EQ(fixed.size(), cubic.size());
+    EXPECT_NEAR(fixed[5], fixed[fixed.size() - 7], .00001f);
+    EXPECT_FLOAT_EQ(fixed[9], fixed[fixed.size() - 11]);
+}
+
 TEST(Humanoid, StarterImportsWithSkinClipAndEditableWeights)
 {
     auto source = MakeStarterRig();
