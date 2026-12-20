@@ -384,7 +384,7 @@ void Database::Index(const SkeletonData& skeleton, Motion& motion, size_t index)
             Vector3 origin;
             Quaternion alignment;
             if (laps)
-                ComposeLaps(start, end, laps, alignment, origin);
+                ComposeLaps(start, end, static_cast<double>(laps), alignment, origin);
             Vector3 travel = inverse.Rotate(origin + alignment.Rotate(future.Root) - sample.Root);
             const Quaternion turn = inverse * alignment * future.Facing;
             if (inPlace)
