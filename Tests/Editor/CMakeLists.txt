@@ -161,18 +161,6 @@ set(EDITOR_TEST_SOURCES
 	# the engine's SceneRaycast provides the raycast.
 	SplineDrapeTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/SplineTool/SplineDrapePolylines.cpp
-	# Shared module suites exercise the runtime implementation through Engine.
-	# Editor controller/integration tests retain the Placement forwarding headers.
-	${CMAKE_SOURCE_DIR}/Engine/Modules/SplineLayout/Tests/TileLayoutTests.cpp
-	# Per-station variation over that same API: the jitter/dropout/end-taper knobs
-	# and their determinism contract, plus the golden that pins the DEFAULT layout
-	# to what it was before the knobs existed.
-	${CMAKE_SOURCE_DIR}/Engine/Modules/SplineLayout/Tests/SplineStationJitterTests.cpp
-	${CMAKE_SOURCE_DIR}/Engine/Modules/SplineLayout/Tests/SeamShearTests.cpp
-	${CMAKE_SOURCE_DIR}/Engine/Modules/SplineLayout/Tests/CenterlineSamplingTests.cpp
-	# Fence layout: per-run station walk, bisector corner yaw, closed-loop wrap,
-	# variable-length span fill and derived span frames, supplied by Engine.
-	${CMAKE_SOURCE_DIR}/Engine/Modules/SplineLayout/Tests/FenceLayoutTests.cpp
 	# Recipe contract: pool selection hash goldens, active-prefix/hole rules,
 	# and the every-field equality guard (header-only — no extra TU).
 	SplinePlacementRecipeTests.cpp
@@ -1525,7 +1513,6 @@ set(EDITOR_TEST_SOURCES
     ScenePickTerrainInclusionTests.cpp
     MeshPickingPendingBvhTests.cpp
     GraphSelectionHistoryTests.cpp
-    MeshBvhDiskFormatTests.cpp
     OwnerRegisteredCommandTests.cpp
     PlacementGroundGapTests.cpp
     PolyhavenThumbnailTests.cpp
@@ -3429,106 +3416,33 @@ if(TARGET EditorTests)
 	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 	)
 
-	# Focused aliases to make it easy to run a specific suite via CTest:
-	#   ctest -R EditorTests.PlayModeChangeReview -C <Config>
-	add_test(NAME EditorTests.PlayModeChangeReview
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=PlayModeChangeReviewTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
+	# Full CTest runs already execute these cases through their owning suites.
+	# Configure with -DGE_EDITOR_FOCUSED_TEST_ALIASES=ON for ctest -R EditorTests.<name>.
+	option(GE_EDITOR_FOCUSED_TEST_ALIASES "Register focused editor test aliases for local selection" OFF)
+	if(GE_EDITOR_FOCUSED_TEST_ALIASES)
+	    function(ge_editor_test_alias name target filter)
+	        add_test(NAME EditorTests.${name}
+	            COMMAND "${CMAKE_COMMAND}"
+	                -DTEST_EXE=$<TARGET_FILE:${target}>
+	                -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:${target}>
+	                -DTEST_ARGS=--gtest_filter=${filter}
+	                -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake")
+	    endfunction()
 
-	add_test(NAME EditorTests.SceneViewFraming
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=SceneViewFramingTests.*:SceneViewPerspectiveFraming.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.SceneViewTransformTool
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=SceneViewTransformToolTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.UndoRedoService
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=UndoRedoServiceTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.SkeletonRuntimeUndo
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=SkeletonRuntimeUndoTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.InspectorSimulationRefresh
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=InspectorSimulationRefreshTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.MeshBvhDiskFormat
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=MeshBvhDiskFormatTest.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.SceneBackupRecovery
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=SceneBackupRecoveryTests.*:SceneBackupZonePayloadFlushTests.*:PlanetHeightLayerSaveTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.SaveBlockedDuringPlay
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=SaveBlockedDuringPlayTests.*:SaveBlockedDuringPlayWiring.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.SettingsStore
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=SettingsStoreTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	# Spline recipe geometry the editor still holds: the fence layout solver, the
-	# placement and fence recipe contracts and the span override remap. The builders'
-	# suites are SplineRecipesTests.
-	add_test(NAME EditorTests.SplineRecipes
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=FenceLayout.*:FenceSpanOverrideRemap.*:SplinePointEdits.*:SplineFenceRecipe.*:SplinePlacementRecipe.*:SplinePoolSelection.*:TileLayout.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
-
-	add_test(NAME EditorTests.CancellableShellProcess
-	  COMMAND "${CMAKE_COMMAND}"
-	    -DTEST_EXE=$<TARGET_FILE:EditorTests>
-	    -DTEST_WORKING_DIR=$<TARGET_FILE_DIR:EditorTests>
-	    -DTEST_ARGS=--gtest_filter=CancellableShellProcessTests.*:RunProcessCapturedTests.*
-	    -P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
-	)
+	    ge_editor_test_alias(PlayModeChangeReview EditorTests "PlayModeChangeReviewTests.*")
+	    ge_editor_test_alias(SceneViewFraming EditorTests "SceneViewFramingTests.*:SceneViewPerspectiveFraming.*")
+	    ge_editor_test_alias(SceneViewTransformTool EditorTests "SceneViewTransformToolTests.*")
+	    ge_editor_test_alias(UndoRedoService EditorTests "UndoRedoServiceTests.*")
+	    ge_editor_test_alias(SkeletonRuntimeUndo EditorTests "SkeletonRuntimeUndoTests.*")
+	    ge_editor_test_alias(InspectorSimulationRefresh EditorTests "InspectorSimulationRefreshTests.*")
+	    ge_editor_test_alias(MeshBvhDiskFormat SceneRaycastTests "MeshBvhDiskFormatTest.*")
+	    ge_editor_test_alias(SceneBackupRecovery EditorTests "SceneBackupRecoveryTests.*:SceneBackupZonePayloadFlushTests.*:PlanetHeightLayerSaveTests.*")
+	    ge_editor_test_alias(SaveBlockedDuringPlay EditorTests "SaveBlockedDuringPlayTests.*:SaveBlockedDuringPlayWiring.*")
+	    ge_editor_test_alias(SettingsStore EditorTests "SettingsStoreTests.*")
+	    ge_editor_test_alias(SplineRecipes.Layout SplineLayoutTests "FenceLayout.*:TileLayout.*")
+	    ge_editor_test_alias(SplineRecipes EditorTests "FenceSpanOverrideRemap.*:SplinePointEdits.*:SplineFenceRecipe.*:SplinePlacementRecipe.*:SplinePoolSelection.*")
+	    ge_editor_test_alias(CancellableShellProcess EditorTests "CancellableShellProcessTests.*:RunProcessCapturedTests.*")
+	endif()
 
 	# The stall report test runs alone in its own process. In EditorTests whole an
 	# earlier watchdog test does the first DbgHelp start, so a slow first start does not show.
