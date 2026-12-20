@@ -189,15 +189,14 @@ geometry.setAttribute('position', new THREE.BufferAttribute(stone.positions, 3))
 geometry.setIndex(Array.from(stone.indices));
 geometry.computeVertexNormals();
 const scene = new THREE.Scene();
-const normals = geometry.getAttribute('normal');
-const colors = new Float32Array(normals.count * 3);
-for (let i = 0; i < normals.count; ++i) {
-    const light = 0.55 + 0.4 * normals.getY(i) + 0.1 * normals.getX(i);
-    colors.set([light * 0.56, light * 0.52, light * 0.48], 3 * i);
-}
-geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-const rock = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({vertexColors: true}));
+const rock = new THREE.Mesh(geometry,
+    new THREE.MeshStandardMaterial({color: 0x91877c, roughness: 0.93, metalness: 0}));
 scene.add(rock);
+scene.background = new THREE.Color(0x46525b);
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const sun = new THREE.DirectionalLight(0xfff1d8, 2.4);
+sun.position.set(3, 5, 2);
+scene.add(sun);
 const renderer = new THREE.WebGLRenderer();
 document.body.appendChild(renderer.domElement);
 renderer.setSize(window.innerWidth, window.innerHeight);
