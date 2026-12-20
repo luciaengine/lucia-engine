@@ -303,3 +303,38 @@ TEST(FileWatcherRenamePairingTest, PollingDoesNotPairARecycledIdentityWithANewTi
     }
 #endif
 }
+
+namespace GameEngine
+{
+struct AssetManagerTestAccess
+{
+    static void SaveShader(AssetManager& assets, const std::filesystem::path& path, const char* text)
+    {
+        WriteTextFile(path, text);
+        FileChangeEvent change{};
+        change.Path = path;
+        change.Type = FileChangeType::Modified;
+        assets.ApplyFileChange(change);
+    }
+};
+}
+
+TEST_F(AssetMetaMaintenanceTest, SameShaderBytesDoNotScheduleAnotherReload)
+{
+    const auto path = root / "surface.glsl";
+    int edits = 0;
+    const auto handle = assetManager->GetEventDispatcher().AddCallback([&path, &edits](const AssetEvent& event)
+    {
+        if (event.EventType == AssetEventType::AssetModified && event.AssetPath == path.string())
+            ++edits;
+    });
+    AssetManagerTestAccess::SaveShader(*assetManager, path, "float a = 1.;");
+    EXPECT_EQ(edits, 1);
+    AssetManagerTestAccess::SaveShader(*assetManager, path, "float a = 1.;");
+    EXPECT_EQ(edits, 1);
+    AssetManagerTestAccess::SaveShader(*assetManager, path, "float a = 2.;");
+    EXPECT_EQ(edits, 2);
+    AssetManagerTestAccess::SaveShader(*assetManager, path, "float a = 1.;");
+    EXPECT_EQ(edits, 3);
+    assetManager->GetEventDispatcher().RemoveCallback(handle);
+}
