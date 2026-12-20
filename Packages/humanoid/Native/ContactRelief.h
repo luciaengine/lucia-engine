@@ -108,7 +108,7 @@ class ContactRelief
             // so the two sides of the fold stay joined as the arm swings.
             const float influence = !arm && torso(skin.RunnerUp) ? 1.f :
                 glm::smoothstep(.05f,.4f,skin.Weight-skin.Second);
-            const float pressure = lowered*glm::smoothstep(.065f,.115f,h)*
+            const float pressure = lowered*glm::smoothstep(.065f,.11f,h)*
                 (1-glm::smoothstep(.19f,.265f,h))*(1-glm::smoothstep(.07f,.105f,distance))*influence;
             const auto radial = inward/(distance+1.e-6f);
             // Retain a core around the bone even in a thin sleeve.
