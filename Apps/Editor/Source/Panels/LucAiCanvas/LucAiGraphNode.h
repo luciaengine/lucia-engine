@@ -47,6 +47,7 @@ private:
     bool m_ResizeWidth = false;
     std::string m_PreviewNodeId;
     std::string m_PreviewParameter;
+    float m_VideoAspect = 0.0f;
     std::vector<std::string> m_Takes;
     std::string m_AutoUpscale;
     UpscaleComparison m_Comparison;

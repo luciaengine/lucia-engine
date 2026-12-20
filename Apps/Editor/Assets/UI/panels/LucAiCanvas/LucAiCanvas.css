@@ -466,6 +466,17 @@
     pointer-events: none;
 }
 
+.lucai-video-frame {
+    width: 100%;
+    flex-basis: auto;
+    flex-shrink: 0;
+    flex-grow: 0;
+}
+
+.lucai-video-picture {
+    background-size: 100% auto;
+}
+
 .lucai-node-take-row {
     flex-direction: row;
     flex-grow: 42;

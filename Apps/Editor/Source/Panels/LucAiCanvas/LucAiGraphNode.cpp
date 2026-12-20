@@ -67,7 +67,7 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
     const float previewHeight = OutputParameter(node).empty() ? 0.0f :
-        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / kPreviewAspect;
+        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / (node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : kPreviewAspect);
     float takeHeight = 0.0f;
     if (IsGenerator(node))
     {
@@ -234,12 +234,14 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     }
     const auto preset = Parameter(node, kAutoUpscale);
     const auto comparison = ComparedTakes(node, takes);
-    if (preset == m_AutoUpscale && comparison == m_Comparison &&
+    const float videoAspect = node.TypeId == kGenerateVideo ? VideoPreviewAspect(node) : 0.0f;
+    if (videoAspect == m_VideoAspect && preset == m_AutoUpscale && comparison == m_Comparison &&
         node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
         return;
 
     m_PreviewNodeId = node.Id;
     m_PreviewParameter = imageParameter;
+    m_VideoAspect = videoAspect;
     m_AutoUpscale = preset;
     m_Comparison = comparison;
     m_Takes = std::move(takes);
@@ -251,7 +253,14 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (!preview || preview->GetChildren().empty())
             return;
         const float width = GraphNodeMetrics::GetNodeWidth(node) - 2.0f * GraphNodeMetrics::kNodeBlockInsetGraph;
-        preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
+        if (videoAspect > 0.0f)
+        {
+            preview->AddClass("lucai-video-frame");
+            preview->Style().Set(Style::AspectRatio, videoAspect);
+            preview->GetChildren().front()->AddClass("lucai-video-picture");
+        }
+        else
+            preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
         LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
         BoardLayout::Mount(slot, std::move(preview));
     }

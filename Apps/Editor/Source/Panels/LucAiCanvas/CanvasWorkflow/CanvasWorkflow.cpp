@@ -130,6 +130,14 @@ LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWi
             ((width - contentWidth) / 2) & ~1, ((height - contentHeight) / 2) & ~1, frames};
 }
 
+float VideoPreviewAspect(const Graph::Node& node)
+{
+    const auto ratio = Parameter(node, kRatio);
+    const auto it = std::ranges::find(kLocalVideoPresets, ratio, &VideoPreset::Ratio);
+    const auto& preset = it == kLocalVideoPresets.end() ? kLocalVideoPresets.front() : *it;
+    return static_cast<float>(preset.RatioWidth) / preset.RatioHeight;
+}
+
 bool IsGenerator(const Graph::Node& node)
 {
     return node.TypeId == kGenerate || node.TypeId == kGenerateVideo;
