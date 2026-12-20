@@ -29,6 +29,14 @@ class GeoloJsGitImportTests(unittest.TestCase):
                     primitive = gltf["meshes"][0]["primitives"][0]
                     self.assertEqual(gltf["accessors"][primitive["indices"]]["count"], 960)
                     self.assertIn("NORMAL", primitive["attributes"])
+                    self.assertIn("TEXCOORD_0", primitive["attributes"])
+                    material = gltf["materials"][primitive["material"]]
+                    pbr = material["pbrMetallicRoughness"]
+                    maps = (pbr["baseColorTexture"], material["normalTexture"], pbr["metallicRoughnessTexture"])
+                    self.assertEqual(len({entry["index"] for entry in maps}), 3)
+                    for entry in maps:
+                        image = gltf["images"][gltf["textures"][entry["index"]]["source"]]
+                        self.assertGreater(gltf["bufferViews"][image["bufferView"]]["byteLength"], 0)
                 else:
                     self.assertIn(f"Packages/{name}/boulder.mjs", prefab)
                     self.assertTrue((package / "Source/src/piece.js").is_file())

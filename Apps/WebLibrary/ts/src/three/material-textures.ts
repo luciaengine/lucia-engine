@@ -65,7 +65,7 @@ export function slotBindingsOf(material: ThreeMaterial, unlit: boolean, textures
         const roughnessMap = material.roughnessMap ?? null;
         const metalnessMap = material.metalnessMap ?? null;
         if (roughnessMap && roughnessMap === metalnessMap) {
-            bind(TextureSlot.MetallicRoughness, roughnessMap, () => textures.handle(roughnessMap, TextureUsage.Color));
+            bind(TextureSlot.MetallicRoughness, roughnessMap, () => textures.handle(roughnessMap, TextureUsage.Color, true));
         } else {
             bind(TextureSlot.MetallicRoughness, roughnessMap ?? metalnessMap,
                 () => textures.metallicRoughnessHandle(roughnessMap, metalnessMap));
@@ -76,7 +76,7 @@ export function slotBindingsOf(material: ThreeMaterial, unlit: boolean, textures
     bind(TextureSlot.Emissive, emissiveMap, () => textures.handle(emissiveMap!, TextureUsage.Color));
 
     const aoMap = material.aoMap ?? null;
-    bind(TextureSlot.Occlusion, aoMap, () => textures.handle(aoMap!, TextureUsage.Color));
+    bind(TextureSlot.Occlusion, aoMap, () => textures.handle(aoMap!, TextureUsage.Color, true));
     if (aoMap && aoMap.channel !== 0) warn('aoMap reads UV set 0; a second UV set is not supported');
     if (aoMap && material.aoMapIntensity !== undefined && material.aoMapIntensity !== 1) {
         warn('aoMapIntensity other than 1 is not supported; the occlusion map draws at full strength');

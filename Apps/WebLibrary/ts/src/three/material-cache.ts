@@ -132,8 +132,12 @@ export class MaterialCache {
     }
 
     private warnUnsupported(material: ThreeMaterial): void {
-        if (!kStandardTypes.has(material.type)) {
-            this.warnOnce(`${material.type} is not supported yet; it draws as a MeshStandardMaterial of its color`);
+        if (!kStandardTypes.has(material.type) && !this.m_Entries.has(material)) {
+            const names = Object.entries(material.uniforms ?? {})
+                .filter(([, uniform]) => (uniform.value as { isTexture?: boolean } | null)?.isTexture)
+                .map(([name]) => name);
+            const missing = names.length ? `. Unmapped texture uniforms: ${names.join(', ')}` : '';
+            this.warnOnce(`${material.type} draws as a MeshStandardMaterial of its color${missing}`);
         }
         for (const part of unsupportedPartsOf(material)) this.warnOnce(`${material.type}: ${part}`);
     }

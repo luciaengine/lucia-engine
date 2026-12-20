@@ -151,12 +151,14 @@ export class TextureCache {
     }
 
     /** The engine texture of `texture` read as `usage`; 0 while it has no pixels. */
-    handle(texture: ThreeTexture, usage: TextureUsage): number {
+    handle(texture: ThreeTexture, usage: TextureUsage, linear = false): number {
         // A PMREMGenerator result has no engine target: the environment takes its source (pmrem-sources.ts).
         if (texture.isRenderTargetTexture && texture.mapping !== kThreeCubeUVMapping) return this.m_RenderTargets.handle(texture);
-        return this.upload(`${texture.id}/${usage}`, {
+        // An ORM atlas needs all channels unchanged, even if it is also a color map.
+        const srgb = !linear && usage === TextureUsage.Color && texture.colorSpace === kSrgbColorSpace;
+        return this.upload(`${texture.id}/${usage}/${srgb}`, {
             sources: [texture],
-            srgb: usage === TextureUsage.Color && texture.colorSpace === kSrgbColorSpace,
+            srgb,
             usage,
             mips: readsMips(texture),
             pixels: () => texturePixelsOf(texture),
