@@ -207,16 +207,19 @@ TEST(RayTracingFeaturesTests, RtaoAndRtReflectionsPipelinesCompileOnRayQueryDevi
             MakeBinding(0u, Rendering::DescriptorType::AccelerationStructure, "uTlas"),
             MakeBinding(1u, Rendering::DescriptorType::CombinedImageSampler, "uDepth"),
             MakeBinding(2u, Rendering::DescriptorType::CombinedImageSampler, "uNormalRoughness"),
-            MakeBinding(3u, Rendering::DescriptorType::CombinedImageSampler, "uEnvFallback"),
+            MakeBinding(3u, Rendering::DescriptorType::CombinedImageSampler, "uSceneColor"),
             MakeBinding(4u, Rendering::DescriptorType::StorageImage, "uRadianceOut"),
             MakeBinding(5u, Rendering::DescriptorType::StorageImage, "uHitDataOut"),
             makeStorage(6u, "RtMaterialTable"),
+            MakeBinding(7u, Rendering::DescriptorType::UniformBuffer, "ViewParams"),
+            makeStorage(8u, "uExposure"),
+            MakeBinding(9u, Rendering::DescriptorType::CombinedImageSampler, "uBlueNoise"),
         };
 
         Rendering::ComputePipelineDesc cd{};
         cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(rtReflSpv);
         cd.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(set0));
-        cd.PushConstants.Size = 116u;
+        cd.PushConstants.Size = 64u;
         cd.PushConstants.StageMask = Rendering::kShaderStageCompute;
         cd.DebugName = "RTReflections.Trace";
 
