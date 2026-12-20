@@ -578,6 +578,14 @@ set(EDITOR_SOURCES
 	Source/Graph/BlendSpace1DEditor.cpp
 	Source/Graph/BlendSpace2DEditor.cpp
 	Source/Graph/GraphCanvas.cpp
+	Source/Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.cpp
+	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
+	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
+	Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
+	Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
+	Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
+	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
+	Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
 	Source/Graph/GraphRouteSolver.cpp
 	Source/Graph/GraphNode/GraphNode.cpp
 	Source/Graph/GraphNode/GraphNodeIcons.cpp
@@ -2070,6 +2078,12 @@ ge_add_engine_package_module(GePkgModule_AiAssistantEditor
 	PACKAGE ai-assistant
 	MODULE_NAME AiAssistant.Editor
 	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor
+	KIND editor
+	PREBUILT_SUBDIR Binaries/Editor)
+ge_add_engine_package_module(GePkgModule_HumanoidEditor
+	PACKAGE humanoid
+	MODULE_NAME Humanoid.Editor
+	SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/humanoid/Editor
 	KIND editor
 	PREBUILT_SUBDIR Binaries/Editor)
 ge_add_engine_package_module(GePkgModule_TripoStudioEditor

@@ -1,0 +1,276 @@
+#include "CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
+
+#include "AssetCore/GUID.h"
+#include "Engine/Build/CancellableShellProcess.h"
+#include "FileSystem/SharedFileRead.h"
+#include "Image/ImageHeader.h"
+#include "Platform/HttpClient.h"
+#include "Platform/Process.h"
+#include "Types/ByteBuffer.h"
+#include "Types/ParseNumber.h"
+#include "Types/PathUtils.h"
+#include "Types/StringUtils.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <limits>
+#include <random>
+#include <nlohmann/json.hpp>
+
+namespace GameEngine::Editor::LucAi
+{
+namespace
+{
+using namespace std::chrono_literals;
+using Json = nlohmann::json;
+
+struct LocalRuntime
+{
+    std::filesystem::path Node;
+    std::filesystem::path Helper;
+    std::filesystem::path FFmpeg;
+    std::string Address;
+    std::string Error;
+};
+
+#if defined(__APPLE__) && defined(__aarch64__)
+std::filesystem::path FindLocalProgram(std::string_view name)
+{
+    const std::array edits{Platform::EnvironmentEdit{"PATH", PathWithPackageManagerFolders()}};
+    const auto programs = Platform::FindPrograms(name, Platform::PathFolders(edits));
+    return programs.empty() ? std::filesystem::path{} : programs.front().Path;
+}
+
+bool IsLoopbackAddress(std::string_view address)
+{
+    constexpr auto prefix = std::string_view("http://127.0.0.1:");
+    if (!address.starts_with(prefix))
+        return false;
+    address.remove_prefix(prefix.size());
+    const auto port = ParseUnsigned(address);
+    return port && *port > 0 && *port <= 65535;
+}
+#endif
+
+LocalRuntime ReadRuntime()
+{
+    LocalRuntime runtime;
+#if defined(__APPLE__) && defined(__aarch64__)
+    const char* configuredAddress = std::getenv("MLX_SERVE_URL");
+    runtime.Address = configuredAddress && *configuredAddress ? configuredAddress : "http://127.0.0.1:11234";
+    if (!runtime.Address.empty() && runtime.Address.back() == '/')
+        runtime.Address.pop_back();
+    if (!IsLoopbackAddress(runtime.Address))
+    {
+        runtime.Error = "Set MLX_SERVE_URL to the local MLX Serve address (http://127.0.0.1:port).";
+        return runtime;
+    }
+    const char* helper = std::getenv("LUCIA_MLX_SERVE_HELPER");
+    runtime.Helper = helper && *helper ? PathFromUtf8(helper) :
+        std::filesystem::path("/Applications/MLX-Serve.app/Contents/Resources/agent-skills/mlx-serve/gen.mjs");
+    std::error_code error;
+    if (!runtime.Helper.is_absolute() || !std::filesystem::is_regular_file(runtime.Helper, error))
+        runtime.Error = "Install MLX Serve or set LUCIA_MLX_SERVE_HELPER to its gen.mjs helper.";
+    else
+    {
+        runtime.Node = FindLocalProgram("node");
+        runtime.FFmpeg = FindLocalProgram("ffmpeg");
+        if (runtime.Node.empty() || runtime.FFmpeg.empty())
+            runtime.Error = "Local MiniMax H3 needs Node.js and FFmpeg.";
+    }
+#else
+    runtime.Error = "The local MiniMax H3 backend requires Apple Silicon.";
+#endif
+    return runtime;
+}
+
+std::string FindH3Model(const Json& models)
+{
+    if (!models.is_object())
+        return {};
+    const auto list = models.find("data");
+    if (list == models.end() || !list->is_array())
+        return {};
+    const char* configuredModel = std::getenv("LUCIA_H3_MLX_MODEL");
+    std::string candidate;
+    for (const auto& model : *list)
+    {
+        if (!model.is_object() || !model.contains("id") || !model["id"].is_string())
+            continue;
+        const auto id = model["id"].get<std::string>();
+        const auto name = ToLowerAscii(id);
+        const auto state = model.value("state", std::string{});
+        const auto capabilities = model.find("capabilities");
+        if (state == "remote" || capabilities == model.end() || !capabilities->is_array() ||
+            std::ranges::find(*capabilities, Json("video")) == capabilities->end() ||
+            name.find("minimax-h3") == std::string::npos || name.find("fl2va") == std::string::npos)
+            continue;
+        if (configuredModel && *configuredModel && id != configuredModel)
+            continue;
+        if (state == "ready")
+            return id;
+        if (candidate.empty())
+            candidate = id;
+    }
+    return candidate;
+}
+
+bool RunFilter(const LocalRuntime& runtime, std::vector<std::string> arguments, const std::atomic<bool>& cancel)
+{
+    ProcessLaunch launch;
+    launch.Executable = PathToUtf8(runtime.FFmpeg);
+    launch.Arguments = std::move(arguments);
+    CancellableShellProcess process;
+    const auto result = process.Run(launch, [&cancel] { return cancel.load(); }, {});
+    return result.exitCode == 0 && !result.cancelled && !cancel.load();
+}
+
+std::string BlackPadding(const LocalVideoFraming& framing)
+{
+    return "pad=" + std::to_string(framing.CanvasWidth) + ":" + std::to_string(framing.CanvasHeight) + ":" +
+        std::to_string(framing.Left) + ":" + std::to_string(framing.Top) + ":color=black";
+}
+
+struct TemporaryClip
+{
+    std::filesystem::path Folder;
+    ~TemporaryClip()
+    {
+        std::error_code error;
+        if (!Folder.empty())
+            std::filesystem::remove_all(Folder, error);
+    }
+};
+} // namespace
+
+std::string LocalVideoConfigurationError()
+{
+    return ReadRuntime().Error;
+}
+
+GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
+                                          const std::atomic<bool>& cancel)
+{
+    if (cancel.load())
+        return {{}, "Stopped."};
+    const auto runtime = ReadRuntime();
+    if (!runtime.Error.empty())
+        return {{}, runtime.Error};
+
+    std::unordered_map<std::string, std::string> headers;
+    if (const char* key = std::getenv("MLX_SERVE_API_KEY"); key && *key)
+        headers.emplace("Authorization", "Bearer " + std::string(key));
+    const auto available = HttpClient::Get(runtime.Address + "/v1/models", headers,
+        {.MaxResponseBytes = 512 * 1024, .Timeout = 5s, .Cancellation = &cancel});
+    if (cancel.load())
+        return {{}, "Stopped."};
+    if (!available.success)
+        return {{}, "Could not connect to MLX Serve. Start it and check MLX_SERVE_URL."};
+    std::string model;
+    try
+    {
+        model = FindH3Model(Json::parse(available.body, nullptr, false));
+    }
+    catch (const Json::exception&)
+    {
+        return {{}, "MLX Serve returned an invalid model list."};
+    }
+    if (model.empty())
+        return {{}, "No local MiniMax H3 FL2VA video model is available in MLX Serve."};
+
+    std::error_code error;
+    const auto temp = std::filesystem::temp_directory_path(error);
+    if (error || temp.empty())
+        return {{}, "Could not open the system temporary folder for local video generation."};
+    const auto folder = temp / ("lucia-h3-" + GUID::Generate().ToCompactString());
+    if (!std::filesystem::create_directory(folder, error) || error)
+        return {{}, "Could not create the temporary folder for local video generation."};
+    const TemporaryClip clip{folder};
+    std::filesystem::path frame;
+    Image::ImageHeader frameHeader;
+    if (!task.Reference.empty())
+    {
+        const auto reference = ResolveCanvasReference(projectRoot, task.Reference);
+        if (reference.empty() || ImageMime(reference).empty())
+            return {{}, "Choose a readable PNG, JPEG, or WebP for the first frame."};
+        frame = clip.Folder / "first-frame.png";
+        // Apply the image's orientation before reading its display dimensions.
+        if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(reference), "-frames:v", "1",
+                "-update", "1", PathToUtf8(frame)}, cancel))
+            return {{}, cancel.load() ? "Stopped." : "Could not read the first-frame image."};
+        frameHeader = Image::ReadImageHeader(frame);
+        if (!frameHeader.Valid || !frameHeader.WithinDecoderLimits ||
+            frameHeader.Width > static_cast<uint32_t>(std::numeric_limits<int>::max()) ||
+            frameHeader.Height > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+            return {{}, "Could not read the first-frame dimensions."};
+    }
+
+    const auto framing = PlanLocalVideoFraming(task, static_cast<int>(frameHeader.Width), static_cast<int>(frameHeader.Height));
+    const bool needsFraming = framing.ContentWidth != framing.CanvasWidth || framing.ContentHeight != framing.CanvasHeight;
+    if (!frame.empty() && needsFraming)
+    {
+        const auto padded = clip.Folder / "padded-frame.png";
+        const auto fit = "scale=" + std::to_string(framing.ContentWidth) + ":" + std::to_string(framing.ContentHeight) +
+            ":force_original_aspect_ratio=decrease:force_divisible_by=2," + BlackPadding(framing) + ",setsar=1";
+        if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(frame), "-vf", fit,
+                "-frames:v", "1", "-update", "1", PathToUtf8(padded)}, cancel))
+            return {{}, cancel.load() ? "Stopped." : "Could not fit the first frame to the model canvas."};
+        frame = padded;
+    }
+
+    const int frames = 5 + ((task.Duration * 24 - 5 + 16) / 17) * 17;
+    constexpr uint64_t maxRawBytes = 768 * 1024 * 1024;
+    if (static_cast<uint64_t>(framing.CanvasWidth) * framing.CanvasHeight * frames * 3 > maxRawBytes)
+        return {{}, "This clip exceeds MLX Serve’s frame budget. Choose 480P or a shorter duration."};
+
+    const auto file = clip.Folder / "take.mp4";
+    ProcessLaunch launch;
+    launch.Executable = PathToUtf8(runtime.Node);
+    const auto prompt = task.Prompt.starts_with('-') ? " " + task.Prompt : task.Prompt;
+    launch.Arguments = {PathToUtf8(runtime.Helper), "video", prompt,
+        "--model", model, "--size", std::to_string(framing.CanvasWidth) + "x" + std::to_string(framing.CanvasHeight),
+        "--frames", std::to_string(frames), "--seed", std::to_string(std::random_device{}() & 0x7fffffffu),
+        "-o", PathToUtf8(file)};
+    if (!frame.empty())
+    {
+        launch.Arguments.emplace_back("--first-frame");
+        launch.Arguments.push_back(PathToUtf8(frame));
+    }
+    launch.Environment.push_back({"MLX_SERVE_URL", runtime.Address});
+    launch.Environment.push_back({"FFMPEG", PathToUtf8(runtime.FFmpeg)});
+    launch.Environment.push_back({"MINIMAX_API_KEY", std::nullopt});
+    launch.Environment.push_back({"GEMINI_API_KEY", std::nullopt});
+    launch.Environment.push_back({"LUCIA_COLLAB_TOKEN", std::nullopt});
+
+    CancellableShellProcess process;
+    const auto result = process.Run(launch, [&cancel] { return cancel.load(); }, {});
+    if (cancel.load() || result.cancelled)
+        return {{}, "Stopped."};
+    if (result.exitCode != 0)
+        return {{}, "MLX Serve could not generate the clip. Check its video job log for details."};
+
+    auto output = file;
+    if (needsFraming)
+    {
+        output = clip.Folder / "framed-take.mp4";
+        auto filter = "crop=" + std::to_string(framing.ContentWidth) + ":" + std::to_string(framing.ContentHeight) + ":" +
+                      std::to_string(framing.Left) + ":" + std::to_string(framing.Top);
+        if (framing.KeepBlackBars)
+            filter = Join(std::array{filter, BlackPadding(framing)}, ",");
+        filter += ",setsar=1";
+        if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(file), "-vf", filter,
+                "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "copy",
+                "-movflags", "+faststart", PathToUtf8(output)}, cancel))
+            return {{}, cancel.load() ? "Stopped." : "Could not apply the video’s native framing."};
+    }
+
+    ByteBuffer bytes;
+    constexpr size_t maxVideoBytes = 128 * 1024 * 1024;
+    if (!ReadFileBytesShared(output, bytes, maxVideoBytes) || bytes.Size() == 0)
+        return {{}, "Local H3 produced no readable video below 128 MiB."};
+    return SaveCanvasVideo({reinterpret_cast<const char*>(bytes.Data()), bytes.Size()}, projectRoot);
+}
+} // namespace GameEngine::Editor::LucAi

@@ -65,6 +65,14 @@ void main()
         return;
     }
     int sampleCount = textureSamples(uDepthMS);
+#if defined(GE_STEAMDECK_BUILD)
+    if (sampleCount == 4)
+    {
+        float depth = GE_DepthAtPixelCenter4(depthSamples4(tile));
+        imageStore(uDepthResolved, tile, vec4(depth, 0.0, 0.0, 0.0));
+        return;
+    }
+#endif
     float depths[kDepthResolveMaxSamples];
     for (int i = 0; i < kDepthResolveMaxSamples; ++i)
         depths[i] = i < sampleCount ? texelFetch(uDepthMS, tile, i).r : 0.0;

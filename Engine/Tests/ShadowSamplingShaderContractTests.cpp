@@ -970,6 +970,25 @@ TEST(ShadowSamplingShaderContract, ForwardSpecializationGatesTransmittanceAndUse
     EXPECT_NE(sampling.find("GE_BTEX_UNIFORM(ge_terrainShadowField.x, GE_TS_CLAMP)"), std::string::npos);
 }
 
+TEST(ShadowSamplingShaderContract, BackFacingLocalLightsSkipShadowWorkOnlyForReflectiveSurfaces)
+{
+    const auto source = ShaderIncludeSource("clustered_lighting.glsl");
+    const auto direction = source.find("L = -lightToFragN;", source.find("uint clusterLightCount"));
+    ASSERT_NE(direction, std::string::npos);
+    const auto shadows = source.find("if (GE_FORWARD_LOCAL_SHADOWS)", direction);
+    ASSERT_NE(shadows, std::string::npos);
+    const auto local = source.substr(direction, shadows - direction);
+    const auto profile = local.find("if (hasIesProfile || hasLightFunction)");
+    EXPECT_LT(profile, local.find("dot(lightToFrag, lp.areaRight.xyz)"));
+    const auto reject = local.find("if (dot(so.normalWS, L) <= 0.0)");
+    ASSERT_NE(reject, std::string::npos);
+    EXPECT_LT(local.find("defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS)"), reject);
+    EXPECT_LT(local.find("!defined(GE_SUBSURFACE_ENABLED)"), reject);
+    EXPECT_LT(local.find("!defined(GE_DIFFUSE_TRANSMISSION_ENABLED)"), reject);
+    EXPECT_LT(local.find("!defined(GE_SURFACE_NORMAL_DISTRIBUTION)"), reject);
+    EXPECT_LT(local.find("continue;", reject), local.find("#endif", reject));
+}
+
 TEST(ShadowSamplingShaderContract, ForwardExplicitLightTapsEnablesPrimaryBackfaceAndConeSkips)
 {
     const std::string clustered = ShaderIncludeSource("clustered_lighting.glsl");

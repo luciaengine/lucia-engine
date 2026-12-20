@@ -1,0 +1,10 @@
+<Button class="lucai-button lucai-reference-row">
+  <UIElement id="Thumbnail" class="lucai-reference-thumbnail">
+    <UIElement class="lucai-icon lucai-icon-image" />
+  </UIElement>
+  <UIElement class="lucai-reference-caption">
+    <Label id="Name" class="lucai-task-name" />
+    <Label id="Author" class="inspector-field-label" />
+    <Label id="Date" class="inspector-field-label" />
+  </UIElement>
+</Button>

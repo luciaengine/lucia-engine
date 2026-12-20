@@ -669,17 +669,30 @@ vec3 GE_AccumulateClusteredLighting(
         vec3 lightToFragN = lightToFrag / max(dist, 1e-6);
         L = -lightToFragN;
 
+#if defined(GE_FORWARD_EXPLICIT_LIGHT_TAPS) && !defined(GE_DIFFUSE_TRANSMISSION_ENABLED) \
+    && !defined(GE_SUBSURFACE_ENABLED) && !defined(GE_SURFACE_NORMAL_DISTRIBUTION) \
+    && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_USER_CUSTOM_LIGHTING) && !defined(GE_CLEARCOAT_ENABLED)
+        // The entire reflection response is scaled by max(N.L, 0). Reject
+        // before profile and shadow reads only when no back lighting is possible.
+        if (dot(so.normalWS, L) <= 0.0)
+            continue;
+#endif
+
         // Distance attenuation with imported FBX decay metadata.
-        float distNorm = dist / range;
         attenuation = GE_LocalLightAttenuation(dist, range, max(lp.areaParams.z, 0.0), lp.areaUp.w);
 
         vec3 localLightDirection = vec3(0.0);
-        bool hasIesProfile = false;
-        if (lightType == 1u || lightType == 2u)
+        bool punctual = lightType == 1u || lightType == 2u;
+        bool hasIesProfile = punctual && GE_HasLightProfile(lp.shadowSlots.w);
+#ifdef GE_PROJECT_LIGHT_FUNCTIONS
+        bool hasLightFunction = punctual && !hasIesProfile && lp.shadowSlots.z > 0;
+#else
+        const bool hasLightFunction = false;
+#endif
+        if (hasIesProfile || hasLightFunction)
         {
             localLightDirection = vec3(dot(lightToFrag, lp.areaRight.xyz), dot(lightToFrag, lp.areaUp.xyz),
                                        dot(lightToFrag, lp.dirIntensity.xyz));
-            hasIesProfile = GE_HasLightProfile(lp.shadowSlots.w);
         }
 
         // Spot cone attenuation (type 2). Cosines of inner/outer angles are
@@ -707,7 +720,7 @@ vec3 GE_AccumulateClusteredLighting(
         }
 
 #ifdef GE_PROJECT_LIGHT_FUNCTIONS
-        if (!hasIesProfile && lp.shadowSlots.z > 0 && attenuation > 0.0 && (lightType == 1u || lightType == 2u))
+        if (hasLightFunction)
         {
             vec3 local = localLightDirection;
             vec2 uv;

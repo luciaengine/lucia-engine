@@ -111,6 +111,7 @@ uint32 SkeletonStore::CreateRuntime(uint32 skeletonId)
     if (jointCount > 0)
         InitIdentityPalette(entry.State, jointCount);
     entry.State.Source = {};
+    entry.State.CpuPoseRequested = false;
     entry.Generation.store(generation, std::memory_order_release);
     entry.RefCount.store(1, std::memory_order_relaxed);
     // Publish SkeletonId AFTER state is initialized so readers see valid data.

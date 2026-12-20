@@ -173,12 +173,14 @@ public:
 
     void SetPanZoom(float panX, float panY, float zoom);
     void GetPanZoom(float& panX, float& panY, float& zoom) const;
+    Mathematics::Vector2 WindowToGraphPosition(Mathematics::Vector2 position) const;
     /** Set pan/zoom so all nodes fit in the visible canvas (e.g. after opening a graph). */
     void FrameNodesToFit();
 
     std::string GetSelectedNodeId() const;
     const std::unordered_set<std::string>& GetSelectedNodeIds() const { return m_SelectedNodeIds; }
     void SetSelectedNodeId(const std::string& id);
+    void SetSelectedNodeIds(const std::vector<std::string>& ids);
     bool IsNodeSelected(const std::string& nodeId) const { return m_SelectedNodeIds.count(nodeId) != 0; }
 
     using OnSelectionChangedFn = std::function<void(const std::string& nodeId)>;
@@ -192,19 +194,44 @@ public:
     using OnRequestContextMenuFn = std::function<void(float screenX, float screenY, bool onNode, const std::string& nodeId)>;
     void SetOnRequestContextMenu(OnRequestContextMenuFn fn) { m_OnRequestContextMenu = std::move(fn); }
 
-    using OnRequestWireDropMenuFn = std::function<void(float screenX, float screenY,
-                                                       const std::string& anchorNodeId,
-                                                       const std::string& anchorPortId,
-                                                       bool fromInputPort)>;
+    /** The held pin and the window-space point where the wire was released. */
+    struct WireDrop
+    {
+        Mathematics::Vector2 Position;
+        std::string NodeId;
+        std::string PortId;
+        bool FromInput = false;
+    };
+
+    /** A node type and the first compatible port from its palette definition. */
+    struct WireDropChoice
+    {
+        std::string TypeId;
+        std::string PortId;
+        std::string DisplayName;
+        std::string Category;
+        std::string IconStem;
+    };
+
+    using OnRequestWireDropMenuFn = std::function<void(const WireDrop&)>;
     void SetOnRequestWireDropMenu(OnRequestWireDropMenuFn fn) { m_OnRequestWireDropMenu = std::move(fn); }
+    std::vector<WireDropChoice> GetWireDropChoices(const WireDrop& drop) const;
+    void AddNodeFromWireDrop(const WireDrop& drop, const WireDropChoice& choice);
 
     using OnGraphChangedFn = std::function<void()>;
+    /// Use globally unique IDs for new canvas objects in a shared document.
+    void SetIdGenerator(std::function<std::string()> generate) { m_GenerateId = std::move(generate); }
     void SetOnGraphChanged(OnGraphChangedFn fn) { m_OnGraphChanged = std::move(fn); }
 
     /** Wrap a mutation in an undoable scope (name + lambda). If not set, mutation runs without undo. */
     using UndoScopeFn = std::function<void(const std::string& actionName, std::function<void()> mutate)>;
     void SetUndoScope(UndoScopeFn fn) { m_UndoScope = std::move(fn); }
     /** Called when a node drag starts (so the host can begin an interactive undo edit). */
+    /** Reposition existing canvas decorations when node or viewport geometry changes. */
+    void SetOnGeometryChanged(std::function<void()> fn) { m_OnGeometryChanged = std::move(fn); }
+    /** Place a decoration in its parent's coordinates, using the node drag path for pure moves. */
+    static void SetDecorationRect(UIElement& element, const Mathematics::Rect& rect);
+
     void SetOnNodeDragStarted(std::function<void()> fn) { m_OnNodeDragStarted = std::move(fn); }
     /** Called when a node drag ends (so the host can commit the interactive edit). */
     void SetOnNodeDragEnded(std::function<void()> fn) { m_OnNodeDragEnded = std::move(fn); }
@@ -278,6 +305,7 @@ public:
     void SpikeSpawnDummyNodes(int count);
 
 private:
+    void RequestWireDrop(float x, float y);
     void RegisterEventHandlers();
     void UnregisterEventHandlers();
     void EnsureNodeChrome();
@@ -387,6 +415,9 @@ private:
                               float srcPortBias, float tgtPortBias,
                               std::vector<Mathematics::Vector2>& outPoints) const;
 
+    std::string NewNodeId() const;
+    std::string NewLinkId() const;
+    std::function<std::string()> m_GenerateId;
     Graph::Model* m_Model = nullptr;
     float m_PanX = 0.f;
     float m_PanY = 0.f;
@@ -475,6 +506,7 @@ private:
     std::string m_LiveEditNodeId;
     Graph::GraphObject m_LiveEditParams;
     bool m_HasLiveEdit = false;
+    std::function<void()> m_OnGeometryChanged;
     std::function<void()> m_OnNodeDragStarted;
     std::function<void()> m_OnNodeDragEnded;
     std::function<void(const std::string& nodeId)> m_OnNodeDoubleClicked;

@@ -761,8 +761,16 @@
 	color: #e0e0e0;
 	font-size: var(--ui_font_size_base);
 	font-family: var(--ui_font_family);
-	text-align: center;
 	cursor: pointer;
+}
+
+.node-graph-palette-node-button .button-text {
+	flex-shrink: 1;
+	min-width: 0;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .node-graph-palette .node-graph-palette-node-button:hover {

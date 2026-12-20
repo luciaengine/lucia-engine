@@ -75,7 +75,7 @@ float ReadDepthClamped(ivec2 coord, ivec2 dims)
     return ge_dnGuide[idx].Surface.w;
 }
 
-// Zero selects the general pipeline. IDs 1..3 select native motion scales.
+// Zero selects the general pipeline. IDs 1..3 select motion scales.
 // ID 4 ends the two-pass mode at stride two with the adaptive final pass.
 const uint kAdaptiveMotionPass = 4u;
 layout(constant_id = 0) const uint kMotionPass = 0u;
@@ -117,8 +117,7 @@ shared vec4 tileColor[2u * kTileSize];
 // The wider diffuse kernel also needs the full 12x12 tile on its last pass.
 uint DenoiseBorder()
 {
-    // Native motion pipelines never request the wide subresolution kernel.
-    if (kMotionPass == 0u && uDims.w != 0u)
+    if (DenoiseFlags().y != 0u && uDims.w != 0u)
         return 2u;
     return DenoiseFlags().x == 0u && DenoiseFlags().w != 0u ? 1u : 2u;
 }
@@ -694,7 +693,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     bool mature = DenoiseFlags().x != 0u && histLen >= 80.0 && history.y == 0.0 &&
                   ge_dnGuide[pxIdx].Material.HitAndRoughness.y >= 0.8;
     // Remove low-frequency blotches without widening the glossy lobe.
-    bool wideDiffuse = kMotionPass == 0u && uDims.w != 0u && !isSpecular;
+    bool wideDiffuse = DenoiseFlags().y != 0u && uDims.w != 0u && !isSpecular;
     int radius = wideDiffuse ? 2 : (moving || mature) ? 1 : 2;
     for (int dy = -radius; dy <= radius; ++dy)
     {
@@ -719,30 +718,30 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
                 continue;
 
             float kW = kWavelet[abs(dx)] * kWavelet[abs(dy)];
-            if (wideDiffuse)
-                kW = wCenter * exp(-0.15 * float(dx * dx + dy * dy));
             vec4 qIn = tiled ? tileColor[uint(tap) + lobe * kTileSize] : DenoiseInput(qIdx, lobe);
             float qLum = Luminance(qIn.rgb);
 
-            float normalDelta = max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05);
+            float normalError = max(0.0, 1.0 - dot(cN, qg0.xyz)) / (isSpecular ? (0.05 * contactTighten) : 0.05);
             float expectedDz = abs(float(dx * stepSize)) * dZx + abs(float(dy * stepSize)) * dZy + 0.015 * cDepth + 0.005;
-            float depthDelta = abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5);
-            float material = length(cAlbedo - qgAl.xyz);
-            // Combine the exponential weights before evaluating exp. The
-            // neural mode supplies its own luminance weight.
-            float distanceSum = normalDelta + depthDelta + material / 0.60;
-            float w = kW * qSpec;
+            float depthError = abs(cDepth - qDepth) / max(1e-4, expectedDz * 2.5);
+            float albedoDelta = length(cAlbedo - qgAl.xyz);
+            // The bilateral weights share the same exponential. Keep the learned
+            // luminance confidence separate on the first neural pass.
+            float error = normalError + depthError + albedoDelta / 0.60;
             if (kCompactInput == 0u && uParams.y > 0.5 && DenoiseFlags().x != 0u)
             {
                 float noise = max(0.02 * (cLum + 0.1), stdDev * sqrt(2.0 / histLen));
                 float delta = abs(cLum - qLum) / max(1e-5, noise * uParams.x);
-                w *= exp(-distanceSum) * PtNeighborConfidence(delta, material);
+                kW *= PtNeighborConfidence(delta, albedoDelta);
             }
             else
+                error += abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL);
+            if (wideDiffuse)
             {
-                float luminanceDelta = abs(cLum - qLum) / (isSpecular ? specSigmaL : sigmaL);
-                w *= exp(-distanceSum - luminanceDelta);
+                kW = wCenter;
+                error += 0.15 * float(dx * dx + dy * dy);
             }
+            float w = kW * exp(-error) * qSpec;
             sumColor += qIn.rgb * w;
             sumVar += qIn.a * w * w;
             sumWeight += w;
@@ -771,7 +770,7 @@ void main()
 {
     ivec2 traceDims = ivec2(uDims.xy);
     ivec2 fullDims = ivec2(max(uvec2(1u), uOutDims.xy));
-    bool adaptiveUpscale = (DenoiseFlags().y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
+    bool adaptiveUpscale = kMotionPass == 0u && (DenoiseFlags().y != 0u) && (uOutDims.x != uOutDims.z || uOutDims.y != uOutDims.w);
 
     if (adaptiveUpscale)
     {
@@ -855,11 +854,12 @@ void main()
     if (kUseFilterStrips != 0u && DenoiseFlags().z != 0u)
         group = FilterGroup();
     ivec2 p = ivec2(group * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy);
-    // Group pixels by their phase modulo the stride. Incomplete blocks keep
-    // ordinary addressing, so dispatch sizes need no extra padding.
+    // Motion dispatches are padded to whole phase blocks. Edge lanes
+    // participate in the shared loads before the bounds check below.
     uvec2 stride = uvec2(DenoiseStride());
     uvec2 block = group / stride * stride;
-    bool tiled = uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy));
+    bool tiled = kMotionPass != 0u ||
+                 (uParams.x > 1e-4 && all(lessThanEqual(block + stride, gl_NumWorkGroups.xy)));
     // In two-pass mode the coarse pass only handles unsettled
     // pixels. Leave all scales enabled for the higher quality settings.
     bool adaptiveFinal = DenoiseFlags().y != 0u && DenoiseFlags().z == 1u;

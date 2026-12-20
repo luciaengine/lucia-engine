@@ -1470,6 +1470,12 @@ option(BUILD_PLAYER "Build the standalone Player runtime" ON)
 
 # The desktop Editor and Player both stage the EZTree and Foil runtime packages.
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
+    ge_add_engine_package_module(GePkgModule_HumanoidHair
+        PACKAGE humanoid
+        MODULE_NAME Humanoid
+        SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/humanoid/Native
+        KIND runtime
+        PREBUILT_SUBDIR Binaries/Runtime)
     ge_add_engine_package_module(GePkgModule_Eztree
         PACKAGE eztree
         MODULE_NAME Eztree

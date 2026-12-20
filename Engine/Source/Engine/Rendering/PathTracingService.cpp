@@ -3350,6 +3350,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         if (!dummyReactiveRG.IsValid() || !reactiveOutRG.IsValid())
             return outputHdr;
 
+        const bool fsrMotion = anyMoved && useSubRes && useDeviceTemporal &&
+                               vb->DeviceUpscaler->RequiresPreparedDepth();
+        const bool specializeMotion = (nativeMotion && (passCount == 2u || passCount == 3u)) ||
+                                      (fsrMotion && passCount == 3u);
         for (uint32_t passIdx = 0; passIdx < passCount; ++passIdx)
         {
             const bool isFirst = !fullNetwork && (passIdx == 0u);
@@ -3366,9 +3370,16 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const size_t outBytes = evenPass ? vb->DenoisePingBytes : vb->DenoisePongBytes;
             const RG::RGTexture passOutTexRG = isFinal ? (useTsrUpscale ? tsrColorInputRG : outputHdr) : dummyOutRG;
             const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
-            const uint32_t dnGx = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            // Complete every wavelet phase block so the motion shader can use
+            // shared memory even at the right and bottom edges.
+            const auto motionSlot = MotionDenoiseSlot(passIdx, passCount);
+            const bool motionTile = specializeMotion && m_MotionDenoisePipelines[motionSlot].IsValid();
+            const uint32_t stride = motionTile ? (1u << passIdx) : 1u;
+            const uint32_t groupsX = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
+            const uint32_t dnGx = (groupsX + stride - 1u) & ~(stride - 1u);
             const uint32_t dnHeight = (isFinal && !useTsrUpscale) ? height : traceH;
-            const uint32_t dnGy = (dnHeight + 7u) / 8u;
+            const uint32_t groupsY = (dnHeight + 7u) / 8u;
+            const uint32_t dnGy = (groupsY + stride - 1u) & ~(stride - 1u);
 
             auto dpUb = frame.AllocUpload<DenoiseParamsUBO>();
             if (!dpUb.Valid())
@@ -3378,8 +3389,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             dp.Dims[1] = traceH;
             dp.Dims[2] = 1u << passIdx;
             // Expand only the last diffuse pass of the three-scale FSR input.
-            const bool wideDiffuse = isFinal && passIdx == 2u && anyMoved && useSubRes && useDeviceTemporal &&
-                                     vb->DeviceUpscaler->RequiresPreparedDepth();
+            const bool wideDiffuse = isFinal && passIdx == 2u && fsrMotion;
             dp.Dims[3] = wideDiffuse ? 1u : 0u;
             dp.Flags[0] = isFirst ? 1u : 0u;
             dp.Flags[1] = isFinal ? 1u : 0u;
@@ -3403,12 +3413,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             auto denoisePipeline = m_DenoisePipeline;
             if (compactColor && isFirst && m_CompactDenoisePipeline.IsValid())
                 denoisePipeline = m_CompactDenoisePipeline;
-            else if (nativeMotion && (passCount == 2u || passCount == 3u))
-            {
-                const auto motion = m_MotionDenoisePipelines[MotionDenoiseSlot(passIdx, passCount)];
-                if (motion.IsValid())
-                    denoisePipeline = motion;
-            }
+            else if (motionTile)
+                denoisePipeline = m_MotionDenoisePipelines[motionSlot];
 
             char dnPassName[kRenderViewNameCapacity];
             FormatIndexedViewName(dnPassName, "PathTracing.Denoise", passIdx, ".View", viewId);

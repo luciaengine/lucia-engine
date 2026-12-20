@@ -111,6 +111,7 @@ TEST_F(PlayerTerrainPatchTest, ScheduledCutKeepsTheOldRoofUntilTheBatchIsDueAndR
         ASSERT_FALSE(Patch.Finished());
         const auto* cover = Engine::FindTerrainRainCover(World);
         ASSERT_NE(cover, nullptr);
+        EXPECT_FALSE(cover->Owners.empty());
         EXPECT_TRUE(cover->Field.Covers({0, -2, 0}));
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -137,6 +138,7 @@ TEST_F(PlayerTerrainPatchTest, ExcavationReplacesTheNativeFloorOnlyInsideThePatc
     ASSERT_TRUE(Patch.Finished());
     const auto* cover = Engine::FindTerrainRainCover(World);
     ASSERT_NE(cover, nullptr);
+    EXPECT_FALSE(cover->Owners.empty());
     EXPECT_FALSE(cover->Stack.IsNull());
     EXPECT_TRUE(cover->Field.Covers({0, -2, 0}));
     EXPECT_FALSE(cover->Field.Covers({0, 3, 0}));
@@ -149,6 +151,7 @@ TEST_F(PlayerTerrainPatchTest, ExcavationReplacesTheNativeFloorOnlyInsideThePatc
     EXPECT_NEAR(Ground(20), 0, 0.001f);
     Patch.Clear(World, Meshes);
     EXPECT_TRUE(cover->Stack.IsNull());
+    EXPECT_TRUE(cover->Owners.empty());
     World.SwapLifecycleEvents();
     modifiers.Update(World, 0.016f);
     EXPECT_NEAR(Ground(0), 0, 0.001f);

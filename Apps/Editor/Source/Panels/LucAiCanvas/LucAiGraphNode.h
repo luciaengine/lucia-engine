@@ -1,0 +1,52 @@
+#pragma once
+
+#include "BoardLayout.h"
+#include "Graph/GraphPortedNode.h"
+#include "Mathematics/Vector2.h"
+
+namespace GameEngine::Editor::LucAi
+{
+enum class TextResizePhase
+{
+    Begin,
+    Preview,
+    Commit,
+    Cancel
+};
+
+class LucAiGraphNode final : public GraphPortedNode
+{
+public:
+    using NodeEdit = std::function<void(const std::string& id, const std::string& value)>;
+    using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
+    using GenerateTake = std::function<void(const std::string& id)>;
+    LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
+                   GenerateTake generateTake, TextResize resizeText);
+    void Reset() override;
+    bool DrawsInlinePortEditors(const Graph::Node& node) const override;
+    float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
+
+protected:
+    void BindDetailSlot(const Graph::Node& node, GraphPortDropSlot& slot) override;
+
+private:
+    BoardLayout m_Layout;
+    std::filesystem::path m_ProjectRoot;
+    NodeEdit m_EditPrompt;
+    NodeEdit m_SelectTake;
+    GenerateTake m_GenerateTake;
+    TextResize m_ResizeText;
+    UIElement* m_ResizeGrip = nullptr;
+    UIElement* m_ResizeCorner = nullptr;
+    Mathematics::Vector2 m_ResizeStart;
+    bool m_Resizing = false;
+    bool m_ResizeWidth = false;
+    std::string m_PreviewNodeId;
+    std::string m_PreviewParameter;
+    std::vector<std::string> m_Takes;
+
+    void BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot);
+    void BindResizeGrip(const Graph::Node& node, bool visible);
+    void BindOutput(const Graph::Node& node, GraphPortDropSlot& slot);
+};
+} // namespace GameEngine::Editor::LucAi

@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace GameEngine::ECS
@@ -24,6 +25,15 @@ public:
     std::string TakeNotice();
     bool CanInvite() const;
     std::string InviteLink() const;
+
+    struct BoardConnection
+    {
+        std::string Endpoint;
+        std::string Key;
+        std::string Session;
+    };
+    /// Connection to the board in the current project's authenticated room.
+    std::optional<BoardConnection> GetBoardConnection(const std::filesystem::path& project) const;
 
 private:
     class State;

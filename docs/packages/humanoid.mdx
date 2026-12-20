@@ -1,0 +1,174 @@
+---
+title: Humanoid
+description: Create a skinned character or edit a GLB in the editor and customize its parts from C#.
+---
+
+Enable **Humanoid** in Package Manager and open **Humanoid** from the toolbar. All editing runs locally.
+
+## Create a character
+
+1. Choose **New starter** for a stylized character with a skeleton, a breathing animation and separate clothing, hair and face meshes. **Open GLB** loads your own binary glTF 2.0 model instead. Embed its buffers and textures when exporting.
+2. Adjust the available shape keys. Each slider uses the targets from one mesh. A model without morph targets skips the shape sliders.
+3. Adjust roughness and click the **Color** chip or its value to open the Inspector picker. The package stores the chosen color in linear space and keeps the original alpha. The color factors multiply the base texture. All parts that share the material change together.
+4. Choose **Add to Assets** for an automatically numbered GLB, or **Save as** for a specific filename inside the project's **Assets** folder. Drag the model from Assets into a scene to inspect it. Save the configured hierarchy as a prefab to reuse it.
+5. Reopen the saved GLB to continue editing. Save before starting another character. An animation that keys a weight can override its default during playback.
+
+## Edit a MetaHuman face
+
+For GLB editing, choose **Open GLB**. The DNA actions stay hidden unless Humanoid finds a native provider or a supported local SDK.
+
+On macOS, **Set up DNA** builds a provider on your Mac from a separately licensed RigLogic source installation and the Apple command line tools. The package includes the adapter source, with no character data or SDK binaries. It checks source trees under `~/GitHub/Unreal-5.x` and `/Users/Shared/Epic Games/UE_5.x` for versions 5.6 through 5.9. Only 5.9 has been tested. For another location, set `UE_ROOT` to the installation directory containing `Engine`. Binary-only installations can lack the required source files.
+
+1. Choose **Open DNA** and select an exported binary face file with neutral head, teeth and eye geometry. A character archive needs to be exported first.
+2. Adjust the face, jaw, cheeks, nose, mouth and chin. Use the editor's undo and redo commands. Sliders start at zero for each file.
+3. Choose **Save DNA as** and enter a new filename. The local adapter refits the facial joint positions and sparse expression deltas when saving the edited head across all detail levels. Existing joint orientations, eye anchors, skin weights and driver logic stay in place. Check animations and attachments in your character pipeline before production use.
+
+For `Alex.dna`, place optional preview files beside it. Use `Alex.face.png` for skin, `Alex.IrisL.png`, `Alex.IrisR.png`, `Alex.ScleraL.png` and `Alex.ScleraR.png` for eye color maps, and `Alex.hair.glb` for static hair and brow cards with embedded base color and opacity. Bake transforms into Y-up vertices in meters aligned to the neutral head. The Hair button toggles the cards. These files stay separate. To preview a saved copy with the same materials, supply the matching files under its new name.
+
+The default provider is `~/Library/Application Support/Lucia/Humanoid/FaceDNA.dylib`. For a custom trusted library, set `LUCIA_HUMANOID_DNA_PROVIDER` to its absolute path. It must export `LuciaReadDnaV1` and `LuciaWriteDnaV1` using `Native/DnaProvider.h`. Providers without the optional `LuciaRefitDnaV1` writer save neutral geometry only.
+
+### Preview facial motion and strands
+
+Use **Animation** to pick a facial clip. **Play** loops it. Adjust **Speed** from 0.1× to 2×. Pause or drag **Time** to inspect a pose, switch to **Face** to make shape changes, and use **Reset to neutral** to clear the expression. Saving DNA writes neutral edits only. The animation player requires the local provider with the three V1 player exports. To upgrade an older macOS provider, run `bash Tools/setup-dna.sh <RigLogic-plugin-directory>` from the package and restart the editor.
+
+Place `Alex.faceanim.json` next to `Alex.dna` for custom clips. Each track contains uniformly sampled raw control values. Playback limits interpolated `CTRL_expressions` weights to 0–1 and preserves signed values on other channels. All tracks within a clip must have the same number of samples. The player matches names without regard to case and treats underscores and dots as equivalent. With no library, the player offers a built-in smile and blink.
+
+```json
+[{"name":"Blink","fps":8,"tracks":{"CTRL_expressions.eyeBlinkL":[0,0,1,0,0],"CTRL_expressions.eyeBlinkR":[0,0,1,0,0]}}]
+```
+
+For groom strands, supply `Alex.hair.strands` and optionally `Alex.brows.strands`. Each binary record starts with an unsigned little-endian 16-bit point count followed by that many XYZ triples of little-endian 32-bit floats. Use at least two points per strand, root first, in face space (Y up, centimeters). Use a full scalp groom facing the same direction as the head. Humanoid aligns the crown and temple width on import and places paired brows relative to the eyes. The preview binds the groom to the moving mesh and samples up to 80,000 strands per file. In **Hair**, choose **Use source placement** to compare a prealigned scalp or **Auto fit to head** to fit again. Switching placement restarts the motion settings. Partial hairstyles, hats and rotated or differently scaled grooms can require manual alignment.
+
+Choose **Start simulation** to preview gravity, turning and wind on pinned guides. Drag **Wind** left or right, change **Stiffness** to control bending and **Damping** to settle the motion. **Pause simulation** holds the pose. **Reset motion** restores the resting strands. Contact surfaces around the head, neck and shoulders keep loose hair outside the face. The fit leaves DNA and strand files unchanged. When scalp strands load successfully, they take priority over the GLB hair cards.
+
+### Use fitted hair in a scene
+
+1. Open a DNA head with scalp strands. Fit the groom in **Hair**, then set **Wind**, **Stiffness** and **Damping**.
+2. Choose **Add to Assets**. This creates a separate GLB of the neutral head with the current face edits, textures, brows and up to 3,200 tapered hair ribbons. The GLB contains character geometry and textures. Keep it with the licensed project. **Save DNA as** still saves only the edited rig.
+3. Drag the GLB into Scene View. Use the matching Editor and Player builds with the built-in Humanoid package enabled for desktop playback. An external Editor module alone cannot update the Player’s mesh loader. Select the **Hair** mesh and use the Inspector to adjust motion. Re-export older preview-only grooms once.
+
+The native module uses a spring per placed groom. Scene wind, the local Wind setting, head turns and sideways acceleration move the tips between two constrained poses. Roots stay fixed. The preview uses individual guides. Scene hair uses a reduced range of motion. Contact is fitted to the head proportions, so raised shoulders, bulky clothing and external objects may intersect the hair. A viewer without the package shows the resting mesh.
+
+### Export a facial clip
+
+Select a clip in **Animation**, then enable **Include facial clip** in **Export**. Choose **Export head GLB** for a standalone rigged head, **Add to Assets** for the project, or assemble a body below. Hair is optional. Play the exported animation on the imported rig. The local provider evaluates the edited face during export. Playback uses mesh morphs and requires no DNA provider.
+
+The export includes one clip. It retains up to 64 samples, prioritizing changes in control values on longer clips. Check fast expressions after export. Linear interpolation between samples can differ from evaluating the facial rig directly.
+
+### Play a live DNA rig
+
+1. Set up the provider locally. Save the edited DNA with **Save DNA as**. Use **Animation** to select a clip, then enable **Export → Live DNA**. This switches off **Include facial clip**. Choose **Export head GLB**, **Add to Assets** or **Assemble with body**.
+2. Before starting the editor or Player, set the environment variable `LUCIA_HUMANOID_DNA` to the absolute path of the matching local DNA file. The provider uses the same location as the editor. Set `LUCIA_HUMANOID_DNA_PROVIDER` to override it with an absolute library path. Restart after changing either file.
+3. Enable Humanoid in the project and play the GLB’s animation. The runtime evaluates the raw controls on the local rig. It applies the difference from the neutral pose to the edited face, eyes, teeth and attached brows. The character falls back to its exported rest shape when the provider is unavailable.
+
+Each running application uses one configured DNA file. Match the rig topology to every live instance. Up to 63 controls are stored directly as named animation channels. For larger sets, keep the matching clip in a file named like `Alex.faceanim.json` beside `Alex.dna`. The GLB animates the sample time and the local provider reads the complete tracks by clip name. Use baked playback on machines without these files. The package does not supply or redistribute DNA data or the provider binary.
+
+### Assemble a DNA head and body
+
+1. Open a DNA head and edit the face. Load matching eye textures and a groom if available.
+2. In **Export → Full body**, choose **Assemble with body**. Pick a headless, rigged GLB with embedded resources, a Y-up skeleton in meters, a Head joint and inverse bind matrices. Use the same character and rest pose where possible.
+3. Save a new GLB. Open it in Humanoid to inspect the shoulders and turn the Head joint in Pose. If needed, adjust the three head offsets in centimeters before exporting again.
+
+The assembled file retains the body materials, skeleton and clips. The head follows the head and neck bones. Compatible open shoulder loops on a single skin inherit body positions, normals and skin weights. Different loop counts must be equal or an integer multiple on the head. Other topologies may need manual seam work. Supply an already textured body for matching skin. Keep the editable face project for DNA expressions and recalibration. The assembled GLB includes the edited head and optional baked clip. It omits the DNA solver.
+
+## Scene View tools
+
+Dock **Humanoid** beside **Scene View** in the same window. Selecting Humanoid mounts its preview and bottom toolbar. Select another tab in the same dock to hide them. Toggle **Preview** to hide or restore the character and its toolbar without closing the document. These features require the Editor with package Scene View and color picker support.
+
+- Drag to orbit, right-drag to pan and scroll to zoom. Click the percentage to reset zoom and pan. **View settings → Reset view** also restores the front view and stops rotation. The frame button cycles between automatic framing, head, hands, feet and body. Camera buttons set the viewing direction.
+- Use **Find controls** and click a part to open its panel. **Markers** shows mesh landmarks. Drag the surface to sculpt, hold Shift to adjust depth and use **Mirror** for paired strokes. Choose **Move**, **Smooth** or **Restore** in **View settings**. Smooth softens sculpted displacements. Restore removes smoothing under the brush. Press Escape during a stroke to cancel it. A document holds up to 128 samples. A smoothing drag can use several samples in one undo step. Sculpt export needs uncompressed float position data.
+- **Studio**, **Clay**, **Wire** and **Rig** change the preview. **Play** is available for starter characters and compatible DNA faces. Studio samples embedded base color maps on the first UV set and respects cutout masks for details such as hair cards. Preview lighting is simplified. Check final shading in the regular scene.
+- **References** loads a PNG overlay. **Split** appears once a reference is loaded. It compares the image with the preview. The camera button writes the preview to a new PNG in Assets. In **View settings → Drawing references**, load a front, three-quarter, profile or back view. **Fit silhouette** positions the current drawing over the character using the image background and visible bounds. **Align all views** repeats this for each loaded view. Adjust opacity, scale and position per image. The editable project includes the images. A model export omits them.
+- Use the Editor’s **Undo** and **Redo** commands for character edits. Opening a file or choosing a preset disconnects previous edits from the new character.
+
+## Authoring panels
+
+Choose a category on the left edge of Scene View. Hover over an icon for its name. The selected category appears beside the character name in Humanoid. Drag a slider or its label, or enter a number. The panel edits the asset in memory. The Scene View preview updates during edits.
+
+| Panel | Controls |
+| --- | --- |
+| Presets | Start over with Starter, Alpine, Sunset or Anime. Sunset includes a pleated skirt. |
+| Body | Adjust torso shapes and body materials. |
+| Face | Change face width, jaw, smile, brows, mouth and nose. **Save current** stores facial sliders, exposure, gaze and a local thumbnail. Starter presets also save eye shapes and face material colors. Click a thumbnail to reapply it. **Import face** reads a matching Humanoid preset JSON file. Starter and DNA presets are separate. |
+| Eyes | Drag the gaze dot to aim both eyes. **Idle** animates the dot and **Follow cursor** tracks movement over the preview. **Center gaze** resets both eyes. Export captures the current gaze on starters and textured DNA scene heads. Automatic eye motion runs in the preview. Starters also expose blink, iris and pupil size and material tints. |
+| Hair | Adjust the crown, fringe and back hair and change the hair color. For a DNA head with scalp strands, choose **Comb**, **Trim**, **Tint** or **Restore** and drag over the hair. Choose **Orbit** to rotate again. Save the edits separately with **Save style** and reload them on the same groom. |
+| Hands | Select a side and turn on **Show guide** for the wrist, knuckle and tip. The measurements use the rest pose in millimeters. Choose a finger to set bend, taper, joint width and nail shape. The thumb has spread and nail controls. **Hand surface** adjusts tendons, veins and warmth. |
+| Feet | Select a side and toe. Adjust length, curl and nail shape. The foot camera isolates the bare feet. Hide clothing for bare feet in the visible outfit export. |
+| Style | Choose a square swatch or open the Inspector color picker from the hex value. The blue outline marks the selected color. **Save swatch** adds a color to a shared palette of up to 16 custom colors. Select one and choose **Remove swatch** to delete it. **Illustrated shading** adds outlines and stepped shading. |
+| Clothing | Select a starter garment, toggle preview visibility and adjust fit and color. **Library** adds or removes the pleated skirt and saves or loads a design for the selected garment. **Strain** shows fitted edge length changes from the original mesh. **Contact** estimates the percentage of triangles touching simplified body volumes in the rest pose. Use **Pattern** to change the top, waist, hem and length. Disable **Link panels** to edit the front and back separately. **Stitch to garment** connects a row on the selected piece to a row on another garment. Set both heights and the strength. **Simulation** offers four fabrics and a wind preview. Use **Move up** or **Move down** with a layer gap to adjust spacing. The preview checks for crossings between frames against inner layers and uses simplified body volumes. Older starters share the belt dye with the boots. |
+| Pose | Select a skin, search or page through joints and rotate them in degrees. For starters, choose a pose tile and adjust strength. **Pose correctives** compensates head and foot rotation. Enable **Skeleton** to drag a joint or its twist ring. With **Mirror edits** enabled, hold Shift while dragging to edit one side. Choose **Bind last sculpt to pose** to fade the most recent displacement as the joint rotations move away from the captured pose. Imported skins use **Retarget pose** with recognized joint names and the initial local rotations. Joints stored as matrices are skipped. Animation tracks can override these rotations. |
+| Dynamics | Set breathing lift in centimeters, hair sway in degrees and damping for the starter’s baked motion. |
+| Animation | Rename embedded clips. Select Idle, Nod, Wave or Walk to play a starter motion. Adjust its duration in seconds, scrub with Time or keep the sampled joint rotations as a pose. Use Animator Preview on a placed character for playback. |
+
+Imported models expose their own targets. The panel groups them by target and mesh names. Unrecognized targets appear under Body. Starter motion settings are editable on reopen when the generated binary data is intact.
+
+### Imported animation loops
+
+**Open GLB** checks each embedded animation for cycle names such as Walk, Run and Idle or a repeated motion. Humanoid blends mismatched poses around the loop boundary and repairs isolated facing resets and repeated poses. A redundant final sample can shorten a synchronized clip by one frame. **Save as** or **Add to Assets** writes the corrected keys for both Editor and Player. Reopen the original GLB to apply this to an older import.
+
+Humanoid skips recognized one-shots such as jumps and attacks and preserves directed travel. For ambiguous clips, set the animation’s boolean `extras.loop` to `true` to request correction or `false` to keep the original keys. This controls import only. The Animator still controls playback. Correction supports dense, embedded float tracks with linear or cubic interpolation. Stepped and sparse tracks stay unchanged.
+
+New starters have raised nails. Global nail sliders affect hands and feet together. Individual plate controls are in **Finger shape** and **Toe shape**. **Nail overlaps** counts intersecting bounds between plates. It can flag close neighbors and does not check the skin. Use **Save preset** and **Load preset** to reuse controls. Disable **Include pose** when loading to preserve the current bends and spread.
+
+## Edit a placed character
+
+Select a single mesh part in the hierarchy. In **Morph Target Weights**, drag a label or slider, or enter a number. Double-click the label to reset the weight to its mesh default. Save the scene to keep instance edits. Reopen the GLB in Humanoid to change the defaults for new instances.
+
+Saving a starter bakes the current shape into the mesh. The panel restores your slider values when you reopen it. Scene morphs apply additional changes relative to the saved shape, with zero as the default.
+
+The starter uses separate rigid parts bound to bones. Its pattern and drawing tools depend on that structure. Imported GLBs expose their own materials, skeleton and available shape targets.
+
+### Fit drawings to the starter
+
+In **View settings → Drawing references**, load upright full figures on a transparent or solid background. Keep the upper-left corner clear. Use the same pose and proportions across views. Choose **Fit body** to preserve the joint pose, or **Fit body + pose** to estimate arm and leg angles from the front and back and torso lean from the profile. Both update the editable starter controls. Set **Crown %** and **Floor %** as distances down from the top of each canvas to exclude marks outside the figure. The defaults detect the visible bounds. Turn off **Calibrate views** to preserve the current image placement. Enable **Lower side arms** on the profile for a clearer side view without changing the saved pose. Undo reverses the character edit.
+
+Closed line drawings work best with an unbroken outer contour. For hidden or overlapping limbs, select an elbow, wrist, knee or ankle in the front or back view and click the joint in the image. Run **Fit body + pose** again. The project saves the joint positions.
+
+The fit measures silhouettes at the starter’s anatomical heights. Hair, loose clothing, cropped limbs and foreshortening can bias the estimates. Check the joint rotations and shape sliders afterward. **Align all views** alone changes only the images.
+
+### Cut a custom panel
+
+In **Clothing → Pattern**, choose **Front** or **Back**. Turn off **Link panels** for an asymmetric garment. Choose **Draw cut** and click 3 to 48 corners in order. **Back** removes the last point. **Apply cut** closes and triangulates the outline, wraps it around the selected garment and binds it to the starter. Concave shapes are supported. Crossing edges are rejected. **Edit cut** reopens the outline and **Reset cut** restores the original surface. The garment design and editable GLB retain the cut.
+
+After applying the main cut, use **Add piece** for another outline or **Cut opening** for a hole. Keep openings fully inside the main outline and clear of each other. Choose **Apply cut** after each outline. Each side supports up to 320 corners including the connections used to triangulate holes.
+
+For a custom mesh, choose a layer in **Clothing → Library** and select **Import garment GLB**. Use triangle geometry fitted to the starter in its rest pose in meters. The importer binds the mesh to the starter and uses the layer’s fabric and dye. Save an editable project or GLB to retain imported geometry. A pattern design alone omits the mesh. Choose **Restore draft** to return to the original pattern. Files in the project’s `Assets/Garments` folder also appear in the library.
+
+To join imported pieces, select the source layer and open **Clothing → Pattern**. Pick the target layer, which can be the same garment. Edge numbers follow triangle order. Edges 1, 2 and 3 run around the first triangle, then 4, 5 and 6 around the second. Check the vertex numbers and length. Use **Reverse direction** to connect the first endpoint to the last. Choose **Sew edges**. Joined endpoints share a position and skin binding. A seam that merges two vertices of the same triangle is rejected. Remove seams from the source layer or use Undo. Replacing a layer removes its connections.
+
+A drawn panel replaces the central shell of each layer. Sleeves and trouser legs retain their separate meshes. The drawing area spans one half of the garment. Match endpoints at the left and right edges to join panels. For offsets or different lengths, use **Sew cut edges**. Edge 1 starts at the first corner. Click the source and target names to cycle through drawn panels, openings and extra pieces. The source belongs to the selected layer. The target can belong to any drafted layer, including the same panel for a dart. Select edge numbers, enable **Reverse direction** to connect opposite endpoints, then choose **Sew edges**. The edges meet halfway. A shared corner connects every incident panel. Sewing an edge again replaces its previous pairing. Choose **Unsew** for one join or **Unsew all** for the selected garment. Redrawing a main cut clears that layer’s joins. Imported triangle meshes keep their own connectivity. Choose **Restore draft** before editing seams. Simulation follows vertex travel relative to moving inner triangles and projects contacts outward. The solver also separates folds and checks for initial overlap within 15 cm. Inspect fast motion and narrow edges for remaining intersections.
+
+In **Clothing → Simulation**, choose **Dynamic** to enable **Runtime cloth**, or switch it on separately. Export with **Rigged visible outfit** or **Add to Assets**. With the native module enabled, each character simulates its visible garment meshes using the imported joint weights, local wind and scene wind, gravity, stretch constraints and contacts. The upper portion of each mesh follows the rig. The collision volumes match the starter. The GPU continues to animate the character while the simulation requests a matching joint pose for the next evaluation. Moving garment triangles catch crossings between frames. Check the result in motion, especially near pinned seams and tight folds. Use the same engine build for the editor and Player.
+
+Choose **Simulation → Dynamic → Keep this frame** to pause the loop and turn off runtime motion. **Rebake drape** recalculates the preview with the current fabric and wind. **Export → Rigged visible outfit** stores the last displayed drape on the rig. The editable project keeps the pattern for further adjustments.
+
+## Change appearance in a game
+
+The runtime module provides `Lucia.Humanoid.Character`. Use a writable `MorphTargetWeights` from the mesh entity. Target indices are zero-based within each mesh. The first target on the starter's Face mesh controls its width. The runtime supports up to 64 weights per mesh. Pass finite values and stay within the artist's intended range.
+
+```csharp title="Set the starter face width in a system"
+Lucia.Humanoid.Character.SetMorph(ref faceWeights, 0, 0.6f);
+```
+
+Add an `InstanceColor` component to a part to tint it. Pass normalized sRGB channels. The helper converts them to linear color and sets alpha to one.
+
+```csharp title="Tint a jacket"
+Lucia.Humanoid.Character.SetTint(ref jacketTint, 0.2f, 0.55f, 0.7f);
+```
+
+For interchangeable parts, prepare fitted mesh entities on the same rig. Supply the system's `EntityCommands` and distinct assigned entities in the slot. The selected index enables one entity and disables the rest. Use `-1` to remove every option. Keep the shared skeleton outside the slot.
+
+```csharp title="Select the second hairstyle"
+Lucia.Humanoid.Character.Equip(commands, [shortHair, longHair], 1);
+```
+
+
+## Save a working copy or export a pose
+
+Choose **Export → Save project** for an editable starter or GLB with its view and visibility settings. Use **Open project** to resume from the `.humanoid` file. For a DNA head, **Save face project** writes slider values, groom edits, gaze, camera, exposure and dynamics to JSON. Load the original DNA and matching groom first, then choose **Load face project**. The project stores no source DNA, textures or strands. **Save DNA as** writes a separate edited DNA file.
+
+- **Rigged visible outfit** exports a starter GLB with hidden layers removed. Keep the editable project to recover those layers.
+- **Surface OBJ** captures the current mesh pose and cloth drape. Strand hair is excluded. The cloth preview loop stays in the editor.
+- **Measurements CSV** reports the bounds of visible mesh parts. **Texture maps to Assets** writes available images and material color maps.
+- For an unskinned, upright T-pose with baked transforms, try **Pose → Build rig**. Check the shoulders and hips after binding. The tool estimates joint placement and weights.
+- For compatible joint names, select motions under **Animation rig** and choose **Export selected clips**. The exported GLB replaces the animation list with your selection. Keep the original file if you need its clips.

@@ -15,6 +15,7 @@
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/EnableDot.h"
 #include "UI/Controls/MaskField.h"
+#include "UI/Controls/Mount.h"
 #include "UI/Controls/PopoverArrow.h"
 #include "UI/Controls/ProgressBar.h"
 #include "UI/Controls/ScrollView.h"
@@ -172,6 +173,7 @@ void DefineBuiltInControls()
     RegisterWithFactory<GridView>("gridview", []()
                                   { return std::make_unique<GridView>(); });
 
+    Register<Mount>("mount");
     Register<ScrollView>("scrollview");
     RegisterWithFactory<ListView>("listview", []()
                                   { return std::make_unique<ListView>(); });

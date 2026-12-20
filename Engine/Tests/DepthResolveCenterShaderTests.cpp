@@ -137,7 +137,12 @@ class DepthResolveCenterShaderTest : public ::testing::Test
         m_Device->UnmapBuffer(m_Buffer);
         std::vector<float> out(queries.size());
         for (size_t i = 0; i < queries.size(); ++i)
-            out[i] = slots[i * kSlotsPerQuery + 2u].y;
+        {
+            const auto& result = slots[i * kSlotsPerQuery + 2u];
+            out[i] = result.y;
+            if (queries[i].SampleCount == 4u)
+                EXPECT_EQ(result.z, result.y) << "4x resolve query " << i;
+        }
         return out;
     }
 

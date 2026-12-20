@@ -883,11 +883,13 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
             }
         }
 
-        // Skip CPU sampling, retarget evaluation and palette emit when the GPU writes this character's palette.
+        // A simulation can consume the local pose while the GPU still writes the atlas.
         // Build above still runs: EnsureRigPairUploaded reads its state.
         const bool gpuOwnsAtlas = m_GPUStore && !cpuOnly &&
                                    m_GPUStore->IsRetargetGPUHandled(sref.runtimeId);
-        if (!gpuOwnsAtlas)
+        auto* runtime = skStore.GetRuntime(sref.runtimeId);
+        const bool mirrorPose = runtime && runtime->ConsumeCpuPoseRequest();
+        if (!gpuOwnsAtlas || mirrorPose)
         {
             const auto sampleStart = std::chrono::steady_clock::now();
             const auto clipData = clip->GetRuntimeData();
@@ -934,7 +936,6 @@ void HumanoidRetargetSystem::Update(ECS::World& world, float32 deltaTime)
             stats.CpuEvaluateNanos += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                 std::chrono::steady_clock::now() - evalStart).count());
 
-            auto* runtime = skStore.GetRuntime(sref.runtimeId);
             if (!runtime)
             {
                 if (IsRetargetDiagEnabled() && !entry.DiagEvalLogged)

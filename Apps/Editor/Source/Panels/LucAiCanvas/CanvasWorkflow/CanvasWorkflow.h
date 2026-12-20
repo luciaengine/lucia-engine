@@ -1,0 +1,94 @@
+#pragma once
+
+#include "Graph/GraphModel.h"
+
+#include <array>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace GameEngine::Editor::LucAi
+{
+inline constexpr char kGraphKind[] = "lucai_canvas";
+inline constexpr char kPrompt[] = "Prompt";
+inline constexpr char kReference[] = "ReferenceImage";
+inline constexpr char kGenerate[] = "GenerateImage";
+inline constexpr char kGenerateVideo[] = "GenerateVideo";
+inline constexpr char kPromptPort[] = "prompt";
+inline constexpr char kReferencePort[] = "reference";
+inline constexpr char kImagePort[] = "image";
+inline constexpr char kVideoPort[] = "video";
+inline constexpr char kText[] = "text";
+inline constexpr char kTextHeight[] = "textHeight";
+inline constexpr float kDefaultTextHeight = 88.0f;
+inline constexpr float kMinTextHeight = 48.0f;
+inline constexpr float kMaxTextHeight = 4096.0f;
+inline constexpr char kFile[] = "file";
+inline constexpr char kReferenceVersion[] = "referenceVersion";
+inline constexpr char kRatio[] = "ratio";
+inline constexpr char kResult[] = "result";
+inline constexpr char kActiveTake[] = "activeTake";
+inline constexpr char kNote[] = "note";
+inline constexpr char kAsset[] = "asset";
+inline constexpr char kFrame[] = "frame";
+inline constexpr char kFrames[] = "frames";
+inline constexpr char kTakes[] = "takes";
+inline constexpr char kDefaultRatio[] = "1:1";
+
+inline constexpr char kVideoBackend[] = "videoBackend";
+inline constexpr char kCloudVideoBackend[] = "MiniMax H3 Cloud";
+inline constexpr char kLocalVideoBackend[] = "MiniMax H3 Local";
+inline constexpr char kVideoResolution[] = "resolution";
+inline constexpr char kVideoDuration[] = "duration";
+inline constexpr char kDefaultVideoRatio[] = "16:9";
+inline constexpr std::array<std::string_view, 6> kVideoRatios{
+    kDefaultVideoRatio, "21:9", "4:3", "1:1", "3:4", "9:16"};
+inline constexpr std::array<std::string_view, 3> kVideoResolutions{"768P", "480P", "2K"};
+inline constexpr int kMinVideoDuration = 4;
+inline constexpr int kDefaultVideoDuration = 5;
+inline constexpr int kMaxVideoDuration = 15;
+
+struct GenerationTask
+{
+    std::string NodeId;
+    std::string Prompt;
+    std::filesystem::path Reference;
+    std::string UpstreamImageId;
+    std::string AspectRatio;
+    bool Video = false;
+    bool LocalVideo = false;
+    std::string Resolution;
+    int Duration = kDefaultVideoDuration;
+};
+
+struct CanvasRun
+{
+    std::vector<GenerationTask> Tasks;
+    std::string Error;
+};
+
+struct LocalVideoFraming
+{
+    int CanvasWidth;
+    int CanvasHeight;
+    int ContentWidth;
+    int ContentHeight;
+    int Left;
+    int Top;
+    bool KeepBlackBars;
+};
+
+/// Choose a local model canvas and the undistorted region inside it.
+LocalVideoFraming PlanLocalVideoFraming(const GenerationTask& task, int sourceWidth = 0, int sourceHeight = 0);
+
+bool IsGenerator(const Graph::Node& node);
+int VideoDuration(const Graph::Node& node);
+std::string Parameter(const Graph::Node& node, std::string_view key);
+float TextAreaHeight(const Graph::Node& node);
+std::string OutputParameter(const Graph::Node& node);
+/// Historical takes in chronological order, followed by the current result.
+std::vector<std::string> OutputTakes(const Graph::Node& node);
+void RecordOutputTake(Graph::Node& node, const std::string& file);
+/// A selected run uses its upstream node’s saved result as a reference.
+CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput = {});
+} // namespace GameEngine::Editor::LucAi
