@@ -122,6 +122,19 @@ TEST(LucAiCanvasTests, CheckedGroupTakesPersistIndependentlyOfPreviewAndOtherGro
     EXPECT_TRUE(CheckedGroupTakes(saved, "story").empty());
 }
 
+TEST(LucAiCanvasTests, StripContinuesAcrossGroupsWithUnequalInputs)
+{
+    auto graph = Workflow();
+    graph.Nodes.front().Parameters[kFrame] = "one";
+    graph.Nodes.back().Parameters[kFrame] = "two";
+    graph.FindNode("prompt-input")->Parameters[kFrame] = "one";
+    graph.Extensions["frameWidth:one"] = 900.0f;
+    ArrangeBoard(graph, "Strip", [](const Graph::Node&) { return std::pair{300.0f, 190.0f}; });
+    EXPECT_EQ(graph.Nodes.front().PositionY, graph.Nodes.back().PositionY);
+    EXPECT_GT(graph.Nodes.back().PositionX, graph.Nodes.front().PositionX + 900.0f);
+    EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.Nodes.front().PositionY);
+}
+
 TEST(LucAiCanvasTests, GroupRenderOnlyQueuesVideosInTheRequestedFrame)
 {
     auto graph = Workflow();

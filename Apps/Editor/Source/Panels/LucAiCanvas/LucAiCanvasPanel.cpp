@@ -52,6 +52,7 @@ constexpr auto kTitle = "AI Board";
 constexpr auto kLayoutPath = "UI/panels/LucAiCanvas/LucAiCanvas.uxml";
 constexpr auto kStylePath = "UI/panels/LucAiCanvas/LucAiCanvas.css";
 constexpr auto kName = "title";
+constexpr auto kHideWires = "hideWires";
 constexpr auto kShowGrid = "showGrid";
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
@@ -310,6 +311,8 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
         canvas->SetShowGrid(grid);
+        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
+        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !m_Graph.Extensions.GetBool(kHideWires));
         SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", grid);
         canvas->ReconcileStateWithModel();
     }
@@ -576,6 +579,21 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiGroup"_sid, [this] { GroupSelection(); });
     bind("LucAiAddNote"_sid, [this] { SelectView(false); AddNode(kNote); });
     SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kShowGrid));
+    const auto applyWires = [this] {
+        const bool hide = m_Graph.Extensions.GetBool(kHideWires);
+        SetClass(m_Canvas.Get(), "graph-hide-wires", hide);
+        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
+        if (auto* canvas = m_Canvas.Get(); canvas && hide)
+            canvas->SetSelectedLinkId({});
+    };
+    applyWires();
+    bind("LucAiWires"_sid, [this, applyWires] {
+        Edit("Toggle AI Board wires", [this, applyWires] {
+            m_Graph.Extensions[kHideWires] = !m_Graph.Extensions.GetBool(kHideWires);
+            applyWires();
+            OnGraphChanged();
+        });
+    });
     bind("LucAiGrid"_sid, [this] {
         if (auto* canvas = m_Canvas.Get())
         {
@@ -622,9 +640,17 @@ void LucAiCanvasPanel::BindLayout()
     });
     bind("LucAiStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
+    if (auto* field = FindById<Dropdown>("LucAiUpscaler"_sid).Get())
+    {
+        std::vector<std::string> labels;
+        for (const auto& preset : kUpscalers)
+            labels.emplace_back(preset.Label);
+        field->SetOptionsFromLabels(labels, 0);
+    }
     bind("LucAiUpscale"_sid, [this] {
+        auto* field = FindById<Dropdown>("LucAiUpscaler"_sid).Get();
         if (const auto* node = SelectedNode())
-            StartUpscale(node->Id);
+            StartUpscale(node->Id, field ? static_cast<size_t>(field->GetSelectedIndex()) : 0);
     });
 #if !defined(__EMSCRIPTEN__)
     bind("LucAiEditroom"_sid, [this] {
@@ -860,6 +886,52 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
     if (!select || !title || !remove)
         return {};
     frame->SetId(id);
+    if (auto* drag = frame->FindById("Drag"_sid))
+    {
+        drag->SetId("LucAiDragFrame:" + id);
+        drag->RegisterEventHandler(kEventMouseDown, [this, id](UIEvent& e) {
+            auto* canvas = m_Canvas.Get();
+            if (!canvas || m_Cancel || e.Button != 0)
+                return;
+            SelectFrame(id);
+            float x, y, zoom;
+            canvas->GetPanZoom(x, y, zoom);
+            m_FrameMove = FrameMove{id, e.X, e.Y, zoom};
+            if (m_Undo)
+                m_MoveEdit = m_Undo->BeginInteractiveEdit("Move AI Board group", MakeHistoryTarget());
+            e.Capture(e.Target);
+            e.Stop();
+        });
+        drag->RegisterEventHandler(kEventMouseMove, [this, id](UIEvent& e) {
+            auto* canvas = m_Canvas.Get();
+            if (!canvas || !m_FrameMove || m_FrameMove->Id != id)
+                return;
+            auto& move = *m_FrameMove;
+            for (auto& node : m_Graph.Nodes)
+            {
+                if (Parameter(node, kFrame) == id)
+                {
+                    node.PositionX += (e.X - move.X) / move.Zoom;
+                    node.PositionY += (e.Y - move.Y) / move.Zoom;
+                }
+            }
+            move.X = e.X;
+            move.Y = e.Y;
+            canvas->RebuildNodeWidgets();
+            RefreshFrames(false);
+            e.Stop();
+        });
+        const auto finishMove = [this, id](UIEvent& e) {
+            if (!m_FrameMove || m_FrameMove->Id != id)
+                return;
+            m_FrameMove.reset();
+            m_MoveEdit.Commit();
+            OnGraphChanged();
+            e.Stop();
+        };
+        drag->RegisterEventHandler(kEventMouseUp, finishMove);
+        drag->RegisterEventHandler(kEventMouseCancel, finishMove);
+    }
     if (auto* grip = frame->FindById("Resize"_sid))
     {
         grip->SetId("LucAiResizeFrame:" + id);
@@ -1247,8 +1319,11 @@ void LucAiCanvasPanel::OpenCreateMenu(Mathematics::Vector2 position, const std::
         std::error_code error;
         if (!file.empty() && std::filesystem::is_regular_file(file, error))
         {
-            items.push_back({"Upscale 2×", "editor:Icons/expand.svg", "--menu-icon-violet"_sid,
-                [this, nodeId] { StartUpscale(nodeId); }});
+            for (size_t i = 0; i < kUpscalers.size(); ++i)
+            {
+                items.push_back({std::string("Upscale · ") + kUpscalers[i].Label, "editor:Icons/expand.svg",
+                    "--menu-icon-violet"_sid, [this, nodeId, i] { StartUpscale(nodeId, i); }});
+            }
             EditorPanelDescriptor descriptor;
             if (EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor))
                 items.push_back({"Open in Editroom", "editor:Icons/film.svg", "--menu-icon-teal"_sid,
@@ -1333,6 +1408,7 @@ void LucAiCanvasPanel::ApplyView()
     Show(FindById("LucAiGraphHost"_sid), graph);
     Show(FindById("LucAiCompare"_sid), m_Comparing);
     Show(FindById("LucAiGrid"_sid), graph);
+    Show(FindById("LucAiWires"_sid), graph);
     Show(FindById("LucAiFit"_sid), graph);
     Show(FindById("LucAiLayout"_sid), graph);
     Show(FindById("LucAiGroup"_sid), graph);
@@ -1926,6 +2002,7 @@ void LucAiCanvasPanel::RefreshSelection()
 #if !defined(__EMSCRIPTEN__)
     EditorPanelDescriptor descriptor;
     Show(FindById("LucAiEditroom"_sid), !preview.empty() && EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor));
+    Show(FindById("LucAiUpscaler"_sid), node && (reference || generate) && !preview.empty() && !m_Cancel);
     Show(FindById("LucAiUpscale"_sid), node && (node->TypeId == kReference || generate) && !preview.empty() && !m_Cancel);
 #endif
     Show(FindById("LucAiTransport"_sid), video && !preview.empty());
@@ -2171,8 +2248,10 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake, const std::
     QueueTasks(std::move(run.Tasks), selectedOnly, compareTake);
 }
 
-void LucAiCanvasPanel::StartUpscale(const std::string& id)
+void LucAiCanvasPanel::StartUpscale(const std::string& id, size_t preset)
 {
+    if (preset >= kUpscalers.size())
+        return;
     const auto* source = m_Graph.FindNode(id);
     if (!source || m_Cancel || !SaveWorkflow())
         return;
@@ -2184,6 +2263,7 @@ void LucAiCanvasPanel::StartUpscale(const std::string& id)
     task.Video = source->TypeId == kGenerateVideo;
     task.LocalVideo = task.Video;
     task.Upscale = true;
+    task.Upscaler = kUpscalers[preset];
     QueueTasks({task}, true, false);
 }
 
@@ -2263,7 +2343,7 @@ void LucAiCanvasPanel::StartNextTask()
             continue;
         }
         m_TaskStatus.InsertOrAssign(id, {"Running", {}});
-        SetStatus(m_Tasks[m_NextTask].Upscale ? "Upscaling 2×…" : std::string(m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") + std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
+        SetStatus(m_Tasks[m_NextTask].Upscale ? std::string("Upscaling with ") + m_Tasks[m_NextTask].Upscaler.Label + "…" : std::string(m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") + std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
         m_ListDirty = true;
         RefreshRunControls();
         return;
