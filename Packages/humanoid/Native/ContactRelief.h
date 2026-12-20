@@ -94,7 +94,7 @@ class ContactRelief
             if (glm::length(axis) < .001f)
                 continue;
             const auto unit = glm::normalize(axis);
-            const float lowered = glm::smoothstep(.45f,.8f,-glm::dot(unit,Point(pose.Up)));
+            const float lowered = glm::smoothstep(.35f,.60f,-glm::dot(unit,Point(pose.Up)));
             const auto v = (p-Point(shoulder.Posed))/float(pose.Scale);
             const float h = glm::dot(v,unit);
             const auto inward = h*unit-v;
@@ -102,12 +102,15 @@ class ContactRelief
             // Fade to zero at the joint and at evenly weighted stitches
             // so the two sides of the fold stay joined as the arm swings.
             const float influence = !arm && torso(skin.RunnerUp) ? 1.f :
-                glm::smoothstep(0.f,.24f,skin.Weight-skin.Second);
-            const float pressure = lowered*glm::smoothstep(.065f,.108f,h)*
+                glm::smoothstep(.05f,.4f,skin.Weight-skin.Second);
+            const float pressure = lowered*glm::smoothstep(.065f,.12f,h)*
                 (1-glm::smoothstep(.19f,.265f,h))*(1-glm::smoothstep(.07f,.105f,distance))*influence;
             const auto radial = inward/(distance+1.e-6f);
-            const auto direction = arm ? radial*glm::smoothstep(.1f,.8f,glm::dot(radial,normal)) : -.6f*normal;
-            p += direction*(.023f*float(pose.Scale)*pressure);
+            // Retain a core around the bone even in a thin sleeve.
+            const float depth = std::min(.038f,.8f*distance);
+            const auto direction = arm ? radial*(depth*glm::smoothstep(-.15f,.75f,glm::dot(radial,normal)))
+                                       : -.014f*normal;
+            p += direction*(float(pose.Scale)*pressure);
         }
         return p;
     }
