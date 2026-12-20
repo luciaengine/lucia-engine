@@ -4,6 +4,7 @@
 #include "Graph/GraphPort/GraphPortLabels.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace GameEngine {
@@ -449,16 +450,22 @@ inline float NodeEditorStartGraph(const Graph::Node& node, bool drawsInlineEdito
     return InlineEditorStartGraphFor(chars);
 }
 
-/* Every node shares one width, in every kind: a graph reads as a set only
-   when the boxes are the same size, and rows clamp gracefully inside it
-   (value spans keep their minimums, labels ellipsize). 260 covers the
-   common row shapes; extreme labels compress rather than widen. */
+// Nodes default to a uniform width so the port and parameter rows line up.
 inline constexpr float kNodeUniformWidthGraph = 260.f;
+inline constexpr float kMinNodeWidthGraph = 160.f;
+inline constexpr float kMaxNodeWidthGraph = 4080.f;
+inline constexpr char kNodeWidthExtension[] = "editorWidth";
 
 inline float GetNodeWidth(const Graph::Node& node)
 {
-    (void)node;
-    return SnapUpToGrid(kNodeUniformWidthGraph);
+    const auto custom = node.Extensions.find(kNodeWidthExtension);
+    if (custom == node.Extensions.end())
+        return kNodeUniformWidthGraph;
+    const auto width = custom->second.AsFloat(kNodeUniformWidthGraph);
+    if (!std::isfinite(width))
+        return kNodeUniformWidthGraph;
+    return SnapUpToGrid(static_cast<float>(std::clamp(width, static_cast<double>(kMinNodeWidthGraph),
+                                                     static_cast<double>(kMaxNodeWidthGraph))));
 }
 
 } // namespace GraphNodeMetrics

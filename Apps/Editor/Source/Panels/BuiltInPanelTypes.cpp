@@ -153,6 +153,7 @@ constexpr FallbackDockPanel kFallbackDockPanels[] = {
     {EditorPanelIds::ScriptErrors, "ScriptErrorsPanel"},
     {EditorPanelIds::Web, "WebPanel"},
     {EditorPanelIds::NodeGraph, "NodeGraphPanel"},
+    {"LucAiCanvas", "LucAiCanvasPanel"},
     {EditorPanelIds::Build, "BuildPanel"},
     {EditorPanelIds::Mixer, "MixerPanel"},
     {EditorPanelIds::Animation, "AnimationWindowPanel"},

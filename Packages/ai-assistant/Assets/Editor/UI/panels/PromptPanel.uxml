@@ -17,6 +17,7 @@
           <Toggle id="PromptAutoContinue" />
         </UIElement>
       </UIElement>
+      <Button id="PromptOpenCanvas" class="secondary" text="Canvas" />
       <Button id="PromptSettingsToggle" class="icon-button prompt-panel-settings-button" />
     </UIElement>
 

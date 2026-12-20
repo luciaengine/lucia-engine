@@ -1,8 +1,10 @@
 #include "Graph/GraphCanvas.h"
 
 #include "Graph/GraphModel.h"
+#include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Graph/GraphPortedNode.h"
 #include "Mathematics/Vector2.h"
+#include "UI/Internal/LayoutAccess.h"
 #include "UI/ResolvedStyle.h"
 #include "UI/UIManager.h"
 #include "UI/UIPrimitive.h"
@@ -149,6 +151,73 @@ protected:
     UIManager Manager{nullptr};
     GraphCanvas* Canvas = nullptr;
 };
+
+constexpr auto kWireDropTestKind = "wire_drop_test";
+
+void RegisterWireDropTestNodes()
+{
+    using Graph::PortDirection;
+    auto& registry = GraphNodeRegistry::Get();
+    registry.Register(kWireDropTestKind, {.TypeId = "Prompt", .DisplayName = "Prompt", .Category = "Input",
+        .Ports = {{.Id = "prompt", .Direction = PortDirection::Out, .DataType = "prompt"}}});
+    registry.Register(kWireDropTestKind, {.TypeId = "Reference", .DisplayName = "Reference", .Category = "Input",
+        .Ports = {{.Id = "image", .Direction = PortDirection::Out, .DataType = "image"}}});
+    registry.Register(kWireDropTestKind, {.TypeId = "Generate", .DisplayName = "Generate", .Category = "Image",
+        .Ports = {{.Id = "prompt", .Direction = PortDirection::In, .DataType = "prompt"},
+                  {.Id = "reference", .Direction = PortDirection::In, .DataType = "image"},
+                  {.Id = "image", .Direction = PortDirection::Out, .DataType = "image"}}});
+}
+
+TEST_F(GraphCanvasTests, AWireDropCreatesAndConnectsTheOnlyCompatibleNodeAtTheRelease)
+{
+    RegisterWireDropTestNodes();
+    Model.KindId = kWireDropTestKind;
+    Model.Links.clear();
+    Model.Nodes = {GraphNodeRegistry::Get().CreateNode(Model.KindId, "Prompt", "prompt", 0.0f, 0.0f)};
+    Canvas->RebuildNodeWidgets();
+    UILayoutAccess::SetLastLayoutRect(*Canvas, 0.0f, 0.0f, kCanvasWidthPx, kCanvasHeightPx);
+    Canvas->SetPanZoom(20.0f, 10.0f, 1.0f);
+    const GraphCanvas::WireDrop drop{{620.0f, 340.0f}, "prompt", "prompt", false};
+
+    const auto choices = Canvas->GetWireDropChoices(drop);
+    ASSERT_EQ(choices.size(), 1u);
+    EXPECT_EQ(choices.front().TypeId, "Generate");
+    Canvas->AddNodeFromWireDrop(drop, choices.front());
+
+    ASSERT_EQ(Model.Nodes.size(), 2u);
+    ASSERT_EQ(Model.Links.size(), 1u);
+    EXPECT_EQ(Model.Links.front().SourceNodeId, "prompt");
+    EXPECT_EQ(Model.Links.front().TargetNodeId, Model.Nodes.back().Id);
+    EXPECT_EQ(Model.Links.front().TargetPortId, "prompt");
+    EXPECT_EQ(Model.Nodes.back().PositionX, 500.0f);
+    EXPECT_EQ(Model.Nodes.back().PositionY, 300.0f);
+    EXPECT_EQ(Canvas->GetSelectedNodeId(), Model.Nodes.back().Id);
+}
+
+TEST_F(GraphCanvasTests, AnInputWireDropOffersBothImageSourcesAndConnectsTheOneChosen)
+{
+    RegisterWireDropTestNodes();
+    Model.KindId = kWireDropTestKind;
+    Model.Links.clear();
+    Model.Nodes = {GraphNodeRegistry::Get().CreateNode(Model.KindId, "Generate", "output", 500.0f, 300.0f)};
+    Canvas->RebuildNodeWidgets();
+    UILayoutAccess::SetLastLayoutRect(*Canvas, 0.0f, 0.0f, kCanvasWidthPx, kCanvasHeightPx);
+    const GraphCanvas::WireDrop drop{{240.0f, 330.0f}, "output", "reference", true};
+
+    const auto choices = Canvas->GetWireDropChoices(drop);
+    ASSERT_EQ(choices.size(), 2u);
+    EXPECT_NE(std::ranges::find(choices, "Generate", &GraphCanvas::WireDropChoice::TypeId), choices.end());
+    const auto reference = std::ranges::find(choices, "Reference", &GraphCanvas::WireDropChoice::TypeId);
+    ASSERT_NE(reference, choices.end());
+
+    Canvas->AddNodeFromWireDrop(drop, *reference);
+
+    ASSERT_EQ(Model.Links.size(), 1u);
+    EXPECT_EQ(Model.Links.front().SourceNodeId, Model.Nodes.back().Id);
+    EXPECT_EQ(Model.Links.front().SourcePortId, "image");
+    EXPECT_EQ(Model.Links.front().TargetNodeId, "output");
+    EXPECT_EQ(Model.Links.front().TargetPortId, "reference");
+}
 
 TEST_F(GraphCanvasTests, RebuildingTheWidgetsDropsOnlyTheWidgetOfANodeThatLeftTheModel)
 {

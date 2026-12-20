@@ -31,6 +31,7 @@
 #include "UI/ResolvedStyle.h"
 #include "UI/StyleProperties.h"
 #include "Rendering/Geometry/ShapeBuilder.h"
+#include "Rendering/ShaderGraph/SgTypes.h"
 #include "Types/ColorUtils.h"
 #include "Logger/Logger.h"
 #include "Input/InputSystem.h"
@@ -397,22 +398,12 @@ void OffsetLayoutSubtree(UIElement* el, float dx, float dy)
 void ApplyNodeWidgetRect(GraphPortedNode& slot, const Graph::Node& node, float zoom,
                          float nodeHeightGraph)
 {
-    const Mathematics::Rect next{
+    GraphCanvas::SetDecorationRect(slot, {
         node.PositionX * zoom,
         node.PositionY * zoom,
         GetNodeWidth(node) * zoom,
         nodeHeightGraph * zoom
-    };
-    Mathematics::Rect prev{};
-    const bool hadPrev = UI::Layout::TryGetAbsolutePosition(slot, prev);
-    /* Drag-only fast path: pure moves skip layout dirt, and the committed
-       child rects (ring, ports, hosts) are offset right here so the whole
-       widget paints at the new spot this frame. Every other caller goes
-       through SetGraphRect's full layout path. */
-    if (!UI::Layout::SetAbsolutePosition(slot, next, /*positionOnlyFastPath=*/true))
-        return;
-    if (hadPrev && (slot.GetLayoutWidth() > 0.0f || slot.GetLayoutHeight() > 0.0f))
-        OffsetLayoutSubtree(&slot, next.X - prev.X, next.Y - prev.Y);
+    });
 }
 
 void HideTooltip(GraphCanvas* canvas)
@@ -899,6 +890,17 @@ void GraphCanvas::ApplyNodeLayerZoomClass()
     }
 }
 
+void GraphCanvas::SetDecorationRect(UIElement& element, const Mathematics::Rect& rect)
+{
+    Mathematics::Rect previous{};
+    const bool hadPrevious = UI::Layout::TryGetAbsolutePosition(element, previous);
+    const bool pureMove = hadPrevious && previous.Width == rect.Width && previous.Height == rect.Height;
+    if (!UI::Layout::SetAbsolutePosition(element, rect, pureMove))
+        return;
+    if (pureMove && element.GetLayoutWidth() > 0.0f && element.GetLayoutHeight() > 0.0f)
+        OffsetLayoutSubtree(&element, rect.X - previous.X, rect.Y - previous.Y);
+}
+
 void GraphCanvas::SyncNodeLayerTransform()
 {
     if (!m_NodeLayer)
@@ -918,6 +920,8 @@ void GraphCanvas::SyncNodeLayerTransform()
         LayoutSpikeDummyNodes();
         RebuildNodeWidgets();
     }
+    else if (m_OnGeometryChanged)
+        m_OnGeometryChanged();
     m_NodeLayer->MarkDirty(VisualDirty);
 }
 
@@ -1231,6 +1235,8 @@ void GraphCanvas::RebuildNodeWidgets()
     ApplyNodeDropShadows();
     RaiseSelectedNodes();
     UpdateCompatiblePortHighlights();
+    if (m_OnGeometryChanged)
+        m_OnGeometryChanged();
 }
 
 void GraphCanvas::ApplyNodeVisualStates()
@@ -1597,10 +1603,16 @@ std::string GraphCanvas::GetSelectedNodeId() const
 
 void GraphCanvas::SetSelectedNodeId(const std::string& id)
 {
+    if (id.empty())
+        SetSelectedNodeIds({});
+    else
+        SetSelectedNodeIds({id});
+}
+
+void GraphCanvas::SetSelectedNodeIds(std::unordered_set<std::string> ids)
+{
     const bool clearedLink = !m_SelectedLinkId.empty();
-    m_SelectedNodeIds.clear();
-    if (!id.empty())
-        m_SelectedNodeIds.insert(id);
+    m_SelectedNodeIds = std::move(ids);
     if (clearedLink)
         m_SelectedLinkId.clear();
     ApplyNodeVisualStates();
@@ -1620,6 +1632,16 @@ void GraphCanvas::SetSelectedLinkId(const std::string& id)
     MarkDirty(VisualDirty);
     if (m_OnLinkSelected)
         m_OnLinkSelected(m_SelectedLinkId);
+}
+
+std::string GraphCanvas::NewNodeId() const
+{
+    return m_GenerateId ? m_GenerateId() : m_Model->GenerateNodeId();
+}
+
+std::string GraphCanvas::NewLinkId() const
+{
+    return m_GenerateId ? m_GenerateId() : m_Model->GenerateLinkId();
 }
 
 void GraphCanvas::ReconcileStateWithModel()
@@ -1811,6 +1833,13 @@ void GraphCanvas::GetPanZoom(float& panX, float& panY, float& zoom) const
     panX = m_PanX;
     panY = m_PanY;
     zoom = m_Zoom;
+}
+
+Mathematics::Vector2 GraphCanvas::WindowToGraphPosition(Mathematics::Vector2 position) const
+{
+    Mathematics::Vector2 result;
+    ScreenToGraph(position.x, position.y, GetLayoutX(), GetLayoutY(), 0.0f, 0.0f, result.x, result.y);
+    return result;
 }
 
 void GraphCanvas::FrameNodesToFit()
@@ -3160,7 +3189,7 @@ void GraphCanvas::RegisterEventHandlers()
                         auto addLink = [self, sourceNodeId, sourcePortId, targetNodeId, targetPortId]()
                         {
                             Graph::Edge link;
-                            link.Id = self->m_Model->GenerateLinkId();
+                            link.Id = self->NewLinkId();
                             link.SourceNodeId = sourceNodeId;
                             link.SourcePortId = sourcePortId;
                             link.TargetNodeId = targetNodeId;
@@ -3232,7 +3261,7 @@ void GraphCanvas::RegisterEventHandlers()
                             auto addLink = [self, nodeId, portId, tNodeId, tPortId]()
                             {
                                 Graph::Edge link;
-                                link.Id = self->m_Model->GenerateLinkId();
+                                link.Id = self->NewLinkId();
                                 link.SourceNodeId = nodeId;
                                 link.SourcePortId = portId;
                                 link.TargetNodeId = tNodeId;
@@ -3291,7 +3320,7 @@ void GraphCanvas::RegisterEventHandlers()
                         auto addLink = [self, nodeId, portId]()
                         {
                             Graph::Edge link;
-                            link.Id = self->m_Model->GenerateLinkId();
+                            link.Id = self->NewLinkId();
                             link.SourceNodeId = self->m_ConnectionSourceNodeId;
                             link.SourcePortId = self->m_ConnectionSourcePortId;
                             link.TargetNodeId = nodeId;
@@ -3347,17 +3376,8 @@ void GraphCanvas::RegisterEventHandlers()
                        canvas means the same as dragging the wire out and
                        dropping it here, so it opens the wire-drop menu; a press
                        on a node just cancels. */
-                    if (nodeId.empty() && self->m_OnRequestWireDropMenu)
-                    {
-                        if (self->m_DraggingLinkToExistingInput)
-                            self->m_OnRequestWireDropMenu(ev.X, ev.Y,
-                                                          self->m_ConnectionTargetNodeId,
-                                                          self->m_ConnectionTargetPortId, true);
-                        else
-                            self->m_OnRequestWireDropMenu(ev.X, ev.Y,
-                                                          self->m_ConnectionSourceNodeId,
-                                                          self->m_ConnectionSourcePortId, false);
-                    }
+                    if (nodeId.empty())
+                        self->RequestWireDrop(ev.X, ev.Y);
                     self->m_DraggingLink = false;
                     self->m_DraggingLinkToExistingInput = false;
                     self->m_ReroutingLinkId.clear();
@@ -3625,7 +3645,7 @@ void GraphCanvas::RegisterEventHandlers()
                                         [&oldLinkId](const Graph::Edge& l) { return l.Id == oldLinkId; }), links.end());
                                 }
                                 Graph::Edge link;
-                                link.Id = self->m_Model->GenerateLinkId();
+                                link.Id = self->NewLinkId();
                                 link.SourceNodeId = sourceNodeId;
                                 link.SourcePortId = sourcePortId;
                                 link.TargetNodeId = targetNodeId;
@@ -3660,7 +3680,7 @@ void GraphCanvas::RegisterEventHandlers()
                                     [&oldLinkId](const Graph::Edge& l) { return l.Id == oldLinkId; }), links.end());
                             }
                             Graph::Edge link;
-                            link.Id = self->m_Model->GenerateLinkId();
+                            link.Id = self->NewLinkId();
                             link.SourceNodeId = self->m_ConnectionSourceNodeId;
                             link.SourcePortId = self->m_ConnectionSourcePortId;
                             link.TargetNodeId = nid;
@@ -3692,24 +3712,8 @@ void GraphCanvas::RegisterEventHandlers()
                     self->MarkDirty(VisualDirty);
                     return;
                 }
-                if (!connectedLink && droppedInsideCanvas &&
-                    nodeId.empty() && portId.empty() && self->m_OnRequestWireDropMenu)
-                {
-                    if (self->m_DraggingLinkToExistingInput)
-                    {
-                        self->m_OnRequestWireDropMenu(ev.X, ev.Y,
-                                                      self->m_ConnectionTargetNodeId,
-                                                      self->m_ConnectionTargetPortId,
-                                                      true);
-                    }
-                    else
-                    {
-                        self->m_OnRequestWireDropMenu(ev.X, ev.Y,
-                                                      self->m_ConnectionSourceNodeId,
-                                                      self->m_ConnectionSourcePortId,
-                                                      false);
-                    }
-                }
+                if (!connectedLink && droppedInsideCanvas && nodeId.empty() && portId.empty())
+                    self->RequestWireDrop(ev.X, ev.Y);
             }
             if (self->m_DraggingNode)
             {
@@ -3743,6 +3747,8 @@ void GraphCanvas::RegisterEventHandlers()
                                                     self->GetNodeRectHeight(*n));
                         }
                     }
+                    if (self->m_OnGeometryChanged)
+                        self->m_OnGeometryChanged();
                     self->MarkDirty(VisualDirty);
                 }
                 /* Paint the snap this frame. Undo capture, rebind, and any
@@ -4008,6 +4014,8 @@ void GraphCanvas::RegisterEventHandlers()
                                             self->GetNodeRectHeight(*n));
                 }
             }
+            if (self->m_OnGeometryChanged)
+                self->m_OnGeometryChanged();
             self->MarkDirty(VisualDirty);
             ev.Stop();
         }
@@ -4188,7 +4196,7 @@ void GraphCanvas::RegisterEventHandlers()
                 std::vector<std::string> pastedNodeIds;
                 for (Graph::Node& n : temp.Nodes)
                 {
-                    std::string newId = self->m_Model->GenerateNodeId();
+                    std::string newId = self->NewNodeId();
                     oldToNewId[n.Id] = newId;
                     pastedNodeIds.push_back(newId);
                     n.Id = newId;
@@ -4205,7 +4213,7 @@ void GraphCanvas::RegisterEventHandlers()
                     if (sit == oldToNewId.end() || tit == oldToNewId.end())
                         continue;
                     Graph::Edge newLink;
-                    newLink.Id = self->m_Model->GenerateLinkId();
+                    newLink.Id = self->NewLinkId();
                     newLink.SourceNodeId = sit->second;
                     newLink.SourcePortId = l.SourcePortId;
                     newLink.TargetNodeId = tit->second;
@@ -4311,7 +4319,7 @@ void GraphCanvas::AutoConnectInputPort(const std::string& nodeId, const std::str
     auto addLink = [this, srcNodeId = best->NodeId, srcPortId = best->PortId, nodeId, portId]()
     {
         Graph::Edge link;
-        link.Id = m_Model->GenerateLinkId();
+        link.Id = NewLinkId();
         link.SourceNodeId = srcNodeId;
         link.SourcePortId = srcPortId;
         link.TargetNodeId = nodeId;
@@ -4324,6 +4332,107 @@ void GraphCanvas::AutoConnectInputPort(const std::string& nodeId, const std::str
     else
         addLink();
     MarkDirty(VisualDirty);
+}
+
+void GraphCanvas::RequestWireDrop(float x, float y)
+{
+    if (!m_OnRequestWireDropMenu)
+        return;
+
+    const bool fromInput = m_DraggingLinkToExistingInput;
+    m_OnRequestWireDropMenu({Mathematics::Vector2(x, y),
+        fromInput ? m_ConnectionTargetNodeId : m_ConnectionSourceNodeId,
+        fromInput ? m_ConnectionTargetPortId : m_ConnectionSourcePortId, fromInput});
+}
+
+namespace
+{
+bool CanConnectWireDrop(const Graph::Port& held, Graph::PortDirection direction, std::string_view type)
+{
+    if (held.Direction == direction)
+        return false;
+    if (held.Direction == Graph::PortDirection::In)
+        return ShaderGraph::ArePortTypesCompatible(type, held.DataType);
+    return ShaderGraph::ArePortTypesCompatible(held.DataType, type);
+}
+} // namespace
+
+std::vector<GraphCanvas::WireDropChoice> GraphCanvas::GetWireDropChoices(const WireDrop& drop) const
+{
+    const auto* anchor = m_Model ? m_Model->FindNode(drop.NodeId) : nullptr;
+    const auto* held = anchor ? FindPort(*anchor, drop.PortId) : nullptr;
+    if (!held || (held->Direction == Graph::PortDirection::In) != drop.FromInput)
+        return {};
+
+    std::vector<WireDropChoice> choices;
+    const auto& registry = GraphNodeRegistry::Get();
+    for (const auto& category : registry.GetCategories(m_Model->KindId))
+    {
+        for (const auto& meta : registry.GetTypesInCategory(m_Model->KindId, category))
+        {
+            const auto port = std::ranges::find_if(meta.Ports, [held](const NodePortTemplate& candidate) {
+                return CanConnectWireDrop(*held, candidate.Direction, candidate.DataType);
+            });
+            if (port != meta.Ports.end())
+                choices.push_back({meta.TypeId, port->Id, meta.DisplayName, category, meta.IconStem});
+        }
+    }
+    return choices;
+}
+
+void GraphCanvas::AddNodeFromWireDrop(const WireDrop& drop, const WireDropChoice& choice)
+{
+    const auto* anchor = m_Model ? m_Model->FindNode(drop.NodeId) : nullptr;
+    const auto* held = anchor ? FindPort(*anchor, drop.PortId) : nullptr;
+    if (!held || (held->Direction == Graph::PortDirection::In) != drop.FromInput)
+        return;
+
+    float canvasX, canvasY, canvasWidth, canvasHeight;
+    GetHitTestBounds(canvasX, canvasY, canvasWidth, canvasHeight);
+    const auto& position = drop.Position;
+    if (canvasWidth <= 1.f || canvasHeight <= 1.f ||
+        position.x < canvasX || position.y < canvasY ||
+        position.x > canvasX + canvasWidth || position.y > canvasY + canvasHeight)
+        return;
+
+    float graphX, graphY;
+    ScreenToGraph(position.x, position.y, canvasX, canvasY, canvasWidth, canvasHeight, graphX, graphY);
+    graphX -= kNodeWidth * 0.5f;
+    graphY -= kNodeHeight * 0.5f;
+    SnapGraphPosition(graphX, graphY);
+
+    auto& registry = GraphNodeRegistry::Get();
+    if (!registry.Find(m_Model->KindId, choice.TypeId))
+        return;
+    auto node = registry.CreateNode(m_Model->KindId, choice.TypeId, NewNodeId(), graphX, graphY);
+    const auto* port = FindPort(node, choice.PortId);
+    if (!port || !CanConnectWireDrop(*held, port->Direction, port->DataType))
+        return;
+
+    FindNearestNonOverlappingPosition(node, graphX, graphY, {}, node.PositionX, node.PositionY);
+    Graph::Edge link{NewLinkId(), drop.NodeId, held->Id, node.Id, port->Id, {}};
+    if (drop.FromInput)
+    {
+        std::swap(link.SourceNodeId, link.TargetNodeId);
+        std::swap(link.SourcePortId, link.TargetPortId);
+    }
+    auto add = [this, node = std::move(node), link = std::move(link), fromInput = drop.FromInput]() mutable {
+        const auto id = node.Id;
+        m_Model->Nodes.push_back(std::move(node));
+        if (fromInput)
+        {
+            std::erase_if(m_Model->Links, [&link](const Graph::Edge& existing) {
+                return existing.TargetNodeId == link.TargetNodeId && existing.TargetPortId == link.TargetPortId;
+            });
+        }
+        m_Model->Links.push_back(std::move(link));
+        SetSelectedNodeId(id);
+        NotifyGraphChanged();
+    };
+    if (m_UndoScope)
+        m_UndoScope("Add Connected Node", std::move(add));
+    else
+        add();
 }
 
 void GraphCanvas::SetWireDropMenuOpen(bool open)

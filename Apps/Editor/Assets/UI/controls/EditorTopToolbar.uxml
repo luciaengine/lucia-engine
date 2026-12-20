@@ -32,6 +32,7 @@
       <Button id="TopToolbarCenter1" class="toolbar-accent-blue toolbar-accent small secondary icon-button fullscreen-icon toolbar-outline-icon" />
       <Button id="TopToolbarUndoHistory" class="toolbar-accent-violet toolbar-accent small secondary icon-button undo-icon toolbar-outline-icon" />
       <Button id="TopToolbarNodeGraph" class="toolbar-accent-teal toolbar-accent small secondary icon-button node-icon toolbar-outline-icon" />
+      <Button id="TopToolbarPanel.LucAiCanvas" class="toolbar-accent-violet toolbar-accent small secondary icon-button ai-board-icon toolbar-outline-icon" />
       <Button id="TopToolbarAnimation" class="toolbar-accent-orange toolbar-accent small secondary icon-button alarm-icon toolbar-outline-icon" />
       <Button id="TopToolbarTimeline" class="toolbar-accent-gold toolbar-accent small secondary icon-button film-icon toolbar-outline-icon" />
       <Button id="TopToolbarVisualProfiler" class="toolbar-accent-teal toolbar-accent small secondary icon-button pulse-icon toolbar-outline-icon" />

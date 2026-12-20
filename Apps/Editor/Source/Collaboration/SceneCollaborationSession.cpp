@@ -389,7 +389,7 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
     if (!m_State || project.empty())
         return;
     auto& state = *m_State;
-    if (state.InitialProject.empty() && !scene.empty())
+    if (state.InitialProject.empty())
         state.InitialProject = project;
     if (!state.InitialProject.empty() && project != state.InitialProject)
     {
@@ -442,6 +442,14 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
     else
         state.Send("sync", {{"session", state.Session}, {"sequence", ++state.Sequence},
             {"cursor", std::move(cursor)}, {"cursorOnly", true}});
+}
+
+std::optional<SceneCollaborationSession::BoardConnection> SceneCollaborationSession::GetBoardConnection(
+    const std::filesystem::path& project) const
+{
+    if (!m_State || m_State->InitialProject != project || m_State->Session.empty())
+        return std::nullopt;
+    return BoardConnection{m_State->Config.Endpoint, m_State->Config.Key, m_State->Session};
 }
 
 bool SceneCollaborationSession::CanInvite() const

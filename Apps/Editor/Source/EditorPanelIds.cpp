@@ -28,7 +28,7 @@ const char* DefaultPanelLeafAnchor(std::string_view panelId)
 
     if (panelId == SceneView || panelId == GameView ||
         panelId == Settings || panelId == NodeGraph || panelId == AnimationGraph ||
-        panelId == GameLogicGraph || panelId == Web ||
+        panelId == GameLogicGraph || panelId == "LucAiCanvas" || panelId == Web ||
         panelId == Diff || panelId == UiDemo ||
         panelId == ScriptEditor || panelId == VisualProfiler ||
         panelId == RenderGraph || panelId == Vram)
