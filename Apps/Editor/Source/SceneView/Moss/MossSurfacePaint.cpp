@@ -81,21 +81,30 @@ struct SurfaceBake
         auto* rock = world.GetComponent<Components::MeshRenderer>(Receiver);
         if (!rock || rock->modelAssetGuid.ToGuid() != Rock)
             return;
+        if (active)
+        {
+            // Validate and prepare every replacement before changing the first live patch.
+            for (auto& patch : Patches)
+            {
+                if (patch.Instances)
+                    continue;
+                const auto* mesh = world.GetComponent<Components::MeshRenderer>(patch.Entity);
+                const auto* decal = world.GetComponent<Components::DecalProjector>(patch.Entity);
+                if (!mesh || !decal)
+                    continue;
+                patch.Previous = *mesh;
+                patch.PreviousAlpha = decal->Tint.a;
+                patch.Instances = MakeMossTuftEdit(world, patch.Entity, Directory, patch.Tufts, nullptr);
+            }
+        }
         for (auto& patch : Patches)
         {
-            auto* previous = world.GetComponent<Components::DecalProjector>(patch.Entity);
-            auto* mesh = world.GetComponent<Components::MeshRenderer>(patch.Entity);
-            if (!previous || !mesh)
+            const auto* previous = world.GetComponent<Components::DecalProjector>(patch.Entity);
+            if (!previous || !patch.Instances)
                 continue;
             auto decal = *previous;
             if (active)
             {
-                if (!patch.Instances)
-                {
-                    patch.Previous = *mesh;
-                    patch.PreviousAlpha = decal.Tint.a;
-                    patch.Instances = MakeMossTuftEdit(world, patch.Entity, Directory, patch.Tufts, nullptr);
-                }
                 Components::MeshRenderer surface;
                 surface.shadowCasting = Components::ShadowCasting::Off;
                 surface.modelAssetGuid.Set(patch.Model);
@@ -271,7 +280,7 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         return {};
     }
     const auto process = RunProcessCaptured(PathToUtf8(node->Path), {PathToUtf8(script), PathToUtf8(scratch.Path), PathToUtf8(directory)},
-                                            std::chrono::seconds(15));
+                                            std::chrono::minutes(2));
     if (process.exitCode != 0)
     {
         Logger::Log::Warning("Moss brush: WeedsJS surface bake failed: {}", process.output);
