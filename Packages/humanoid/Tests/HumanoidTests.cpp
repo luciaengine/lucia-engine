@@ -2645,6 +2645,34 @@ TEST(Humanoid, LiningYieldsOnlyToAnApproachingOppositeSurface)
     EXPECT_EQ(pinched.Compress(resolved,outward),resolved);
 }
 
+TEST(Humanoid, ParallelContactMatchesSerialAcrossDeepAndShallowFolds)
+{
+    Mesh body;
+    body.Indices = {0,1,2};
+    for (const auto p : {glm::vec3(-1,-1,0),glm::vec3(1,-1,0),glm::vec3(0,1,0)})
+    {
+        Vertex v{};
+        std::copy_n(glm::value_ptr(p),3,v.Position);
+        v.Normal[2] = 1;
+        body.Vertices.push_back(v);
+    }
+    std::vector<glm::vec3> points;
+    for (int i = 0; i < 1024; ++i)
+        points.emplace_back((i%32-16)*.002f,(i/32-16)*.002f,(i%7-4)*.006f);
+    const auto project = [&](JobSystem::WorkStealingThreadPool* pool) {
+        ClothBody surface;
+        surface.Pool = pool;
+        surface.Add(body,{});
+        auto result = points;
+        surface.FitPose(result);
+        return result;
+    };
+    JobSystem::WorkStealingThreadPool pool(3);
+    const auto serial = project(nullptr);
+    ASSERT_NE(serial,points);
+    EXPECT_EQ(project(&pool),serial);
+}
+
 TEST(Humanoid, FittedPanelFollowsSkinWhenItsOwnJointIsStationary)
 {
     Mesh body, panel;
