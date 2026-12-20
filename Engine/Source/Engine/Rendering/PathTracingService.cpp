@@ -20,6 +20,7 @@
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/RenderOrigin.h"
@@ -664,6 +665,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_CachedRegistry = nullptr;
     m_CachedRegistryRevision = 0;
     m_EmissiveTris.clear();
+    m_SingleBoxEmitter = false;
     m_EmissiveTotalWeight = 0.0f;
     m_EmissiveHash = 0;
     m_MaterialFlags.clear();
@@ -786,6 +788,7 @@ void PathTracingService::TickInactive()
     m_TickSkinnedPrevAddrBytes = 0;
     m_DynamicDeformEpoch = 0;
     m_EmissiveTris.clear();
+    m_SingleBoxEmitter = false;
     m_EmissiveTotalWeight = 0.0f;
     m_EmissiveHash = 0;
     m_MaterialFlags.clear();
@@ -815,6 +818,7 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
                                                   const MaterialSystem* materials)
 {
     m_EmissiveTris.clear();
+    m_SingleBoxEmitter = false;
     m_EmissiveTotalWeight = 0.0f;
     m_EmissiveHash = 0;
     m_MaterialFlags.clear();
@@ -898,6 +902,7 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
                                         m[2] * v.Position[0] + m[6] * v.Position[1] + m[10] * v.Position[2] + m[14]);
         };
 
+        const size_t firstTriangle = m_EmissiveTris.size();
         const bool indexed = !geometry->Indices.empty();
         const size_t count = indexed ? geometry->Indices.size() : geometry->Vertices.size();
         for (size_t i = 0; i + 2 < count && m_EmissiveTris.size() < kMaxEmissiveTris; i += 3)
@@ -938,6 +943,20 @@ void PathTracingService::RebuildEmissiveTriangles(const std::vector<Rendering::G
             m_EmissiveTris.push_back(tri);
             weights.push_back(w);
             totalWeight += w;
+        }
+
+        // Only the built-in box guarantees opposing face pairs in this order.
+        // Mirrored transforms reverse the winding used by the visibility test.
+        if (firstTriangle == 0 && m_EmissiveTris.size() == 12 && count == 36 &&
+            src.AssetGuid == PrimitiveGenerator::CubeGuid() && src.SubmeshIndex == 0)
+        {
+            using Mathematics::Vector3;
+            const Vector3 x{m[0], m[1], m[2]};
+            const Vector3 y{m[4], m[5], m[6]};
+            const Vector3 z{m[8], m[9], m[10]};
+            const Material* mat = materials->FindMaterialByGpuIndex(inst.materialIndex);
+            m_SingleBoxEmitter = mat && mat->GetAlphaMode() == MaterialAlphaMode::Opaque &&
+                                 !MaterialDeformsVertices(*mat) && Vector3::Dot(Vector3::Cross(x, y), z) > 0.0f;
         }
     }
 
@@ -2685,6 +2704,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                               emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f;
     const bool pairEmitter = smallEmitter && !settings.Accumulate && !runDenoise && !useRadianceCache &&
                              !useRestirGi && !useCheckerboard;
+    const bool foldBox = pairEmitter && m_SingleBoxEmitter && emissiveTriCount == 12u;
     const bool directLights = nonAmbientCount + emissiveTriCount < 3u || pairEmitter ||
                               (smallEmitter && cameraMoved && !objectsMoved);
     const bool resolveCoverage = nativeMotion && runDenoise && !useMetalFXDenoised && !neuralDenoise &&
@@ -2699,7 +2719,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                    (canCompactLights && nonAmbientCount >= 8u ? 1024u : 0u) | (directLights ? 2048u : 0u) |
                    (resolveCoverage ? 4096u : 0u) |
                    (compactColor ? 8192u : 0u) | (vb->PrevCompactColor ? 16384u : 0u) |
-                   (pairEmitter ? 32768u : 0u);
+                   (pairEmitter ? 32768u : 0u) | (foldBox ? 65536u : 0u);
     ubo.Flags[3] = (cameraMoved ? 1u : 0u) | (objectsMoved ? 2u : 0u);
     ubo.ExtraCounts[0] = skinnedRowMapCount;
     ubo.ExtraCounts[1] = hasBindless ? services.Textures().DefaultFlatNormalBindlessIndex() + 1u : 0u;

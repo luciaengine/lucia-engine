@@ -387,6 +387,7 @@ class PathTracingService
     const Rendering::MeshGPURegistry* m_CachedRegistry = nullptr;
     uint64_t m_CachedRegistryRevision = 0;
     std::vector<EmissiveTriGPU> m_EmissiveTris;
+    bool m_SingleBoxEmitter = false;
     float m_EmissiveTotalWeight = 0.0f;
     uint64_t m_EmissiveHash = 0;
     std::vector<uint32_t> m_MaterialFlags;
