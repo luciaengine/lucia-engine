@@ -6,6 +6,7 @@
 #define GE_SSSR_RT
 #define GE_EXPOSURE_HISTORY_BINDING 8
 #include "Includes/exposure_history.glsl"
+#include "Includes/masked_bilinear.glsl"
 #include "ScreenSpaceReflections/sssr_common.glsl"
 #include "ScreenSpaceReflections/sssr_sampling.glsl"
 #include "ScreenSpaceReflections/sssr_history_policy.glsl"
@@ -29,6 +30,37 @@ layout(std430, set = 0, binding = 6) readonly buffer RtMaterialTable {
 
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
 
+// A point depth test alone lets the linear color sample pull bright
+// foreground or sky into the reflection across a silhouette.
+bool SampleVisibleHit(vec2 uv, float hitDepth, ivec2 size, out vec3 color)
+{
+    vec2 at = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(at));
+    vec2 blend = fract(at);
+    // Gather at the center of the four texels and use row-major weights.
+    vec2 center = (vec2(base) + 1.0) / vec2(size);
+    vec4 depth = textureGather(uDepth, center, 0).wzxy;
+    bvec4 match = lessThanEqual(abs(depth - hitDepth), 0.01 * depth);
+    // The nearest texel still decides visibility and supplies motion data.
+    int nearest = (blend.x >= 0.5 ? 1 : 0) + (blend.y >= 0.5 ? 2 : 0);
+    if (!match[nearest])
+        return false;
+    if (all(match))
+    {
+        color = textureLod(uSceneColor, uv, 0.0).rgb;
+        return true;
+    }
+
+    vec4 weights = GE_MaskedBilinearWeights(blend, vec4(match));
+    color = vec3(0.0);
+    for (int tap = 0; tap < 4; ++tap)
+    {
+        ivec2 pixel = clamp(base + ivec2(tap & 1, tap >> 1), ivec2(0), size - 1);
+        color += texelFetch(uSceneColor, pixel, 0).rgb * weights[tap];
+    }
+    return true;
+}
+
 void main()
 {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
@@ -36,8 +68,8 @@ void main()
     if (any(greaterThanEqual(px, size)))
         return;
 
-    // Zero confidence leaves the forward probe intact. The scene color at
-    // the receiver contains direct light too and cannot be a miss sample.
+    // Zero means no sample. A traced environment ray has negative alpha until
+    // the prefilter computes how much of the forward probe to retain.
     vec4 radiance = vec4(0.0);
     vec4 hit = vec4(0.0);
     vec4 nr = texelFetch(uNormalRoughness, px, 0);
@@ -76,14 +108,10 @@ void main()
             bool visible = endpoint.z > 0.0 && hitDepth > 0.0 && hitDepth <= 1.0 &&
                 all(greaterThanEqual(hitUv, sssr.viewportRect.xy)) &&
                 all(lessThan(hitUv, sssr.viewportRect.xy + sssr.viewportRect.zw));
-            if (visible)
+            vec3 color;
+            if (visible && SampleVisibleHit(hitUv, hitDepth, size, color))
             {
-                float raw = textureLod(uDepth, hitUv, 0.0).r;
-                visible = raw > 0.0 && abs(raw - hitDepth) <= 0.01 * raw;
-            }
-            if (visible)
-            {
-                radiance = vec4(textureLod(uSceneColor, hitUv, 0.0).rgb, 1.0);
+                radiance = vec4(color, 1.0);
                 hit = vec4(hitUv, t, 1.0);
             }
             else
@@ -117,6 +145,11 @@ void main()
                     hit = vec4(-1.0, -1.0, t, confidence);
                 }
             }
+        }
+        else
+        {
+            radiance.a = -1.0;
+            hit = vec4(-1.0, -1.0, 0.0, 1.0);
         }
     }
     imageStore(uRadianceOut, px, radiance);

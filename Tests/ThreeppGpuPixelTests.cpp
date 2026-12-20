@@ -1325,8 +1325,15 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         depthPixels[2 * kSize + x] = ComputeReverseZDepthAtViewZ(proj, 4.91f);
     std::vector<uint64_t> normalRoughPixels(static_cast<size_t>(kSize) * kSize, glm::packHalf4x16(encodedMirror));
     normalRoughPixels[0u] = glm::packHalf4x16(encodedRough);
-    const std::vector<uint64_t> envPixels(static_cast<size_t>(kSize) * kSize,
-                                          glm::packHalf4x16(glm::vec4(0.02f, 0.18f, 0.08f, 1.0f)));
+    // Reflect down, away from the ceiling. This ray observes the environment.
+    const auto down = Mathematics::OctahedralEncode(Mathematics::Vector3{0.0f, -1.0f, -1.0f}.Normalize());
+    normalRoughPixels[8 * kSize + 7] = glm::packHalf4x16(glm::vec4(down.x, down.y, 0.02f, 0.0f));
+    // A bright receiver borders the dark ceiling. Only ceiling texels can
+    // contribute to its reflection, including the red gradient along row 2.
+    std::vector<uint64_t> envPixels(static_cast<size_t>(kSize) * kSize,
+                                    glm::packHalf4x16(glm::vec4(0.0f, 4.0f, 0.0f, 1.0f)));
+    for (uint32_t x = 0; x < kSize; ++x)
+        envPixels[2 * kSize + x] = glm::packHalf4x16(glm::vec4(float(x) / kSize, 0.18f, 0.08f, 1.0f));
 
     const Rendering::TextureHandle depthTex = UploadTexture2D(
         *device, kSize, kSize, Rendering::TextureFormat::R32_FLOAT, depthPixels.data(),
@@ -1516,6 +1523,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         const Mathematics::Vector4 mirrorHit = UnpackHalf4At(hitPacked, kSize, 8u, 8u);
         const Mathematics::Vector4 fallbackRad = UnpackHalf4At(radPacked, kSize, 0u, 0u);
         EXPECT_NEAR(mirrorRad.w, 1.0f, 0.05f);
+        EXPECT_NEAR(mirrorRad.x, mirrorHit.x - 0.5f / kSize, 0.001f);
         EXPECT_NEAR(mirrorRad.y, 0.18f, 0.001f);
         // Reprojection consumes hit UV, distance and confidence.
         EXPECT_NEAR(mirrorHit.x, 0.55f, 0.05f);
@@ -1523,6 +1531,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         EXPECT_NEAR(mirrorHit.z, 2.18f, 0.1f);
         EXPECT_NEAR(mirrorHit.w, 1.0f, 0.01f);
         EXPECT_FLOAT_EQ(fallbackRad.w, 0.0f);
+        EXPECT_FLOAT_EQ(UnpackHalf4At(radPacked, kSize, 7u, 8u).w, -1.0f);
 
         // A ray from the row above reaches a different part of the ceiling.
         // No matching depth is present there, so it has no screen endpoint.
