@@ -69,11 +69,14 @@ class ImportedLoops : private GlbBuilder
             return false;
         }
 
-        bool Repeats() const
+        enum class CycleEvidence { Inconclusive, Repeating, DifferentEndPose };
+
+        CycleEvidence AssessMotion() const
         {
+            if (Travels())
+                return CycleEvidence::Inconclusive;
+
             // Require a second complete excursion, not just a return to rest.
-            if (Times.size() < 9 || Travels())
-                return false;
             const size_t half = Times.size() / 2;
             float peak = 0, mismatch = 0;
             for (size_t i = 0; i < half; ++i)
@@ -81,7 +84,16 @@ class ImportedLoops : private GlbBuilder
                 peak = std::max(peak, Distance(0, i));
                 mismatch = std::max(mismatch, Distance(i, i + half));
             }
-            return peak > .001f && mismatch < .15f * peak;
+            if (Times.size() >= 9 && peak > .001f && mismatch < .15f * peak)
+                return CycleEvidence::Repeating;
+
+            // An isolated repeating limb cannot establish a cycle if another
+            // joint ends more than halfway through its range from the start.
+            for (size_t i = half; i < Times.size(); ++i)
+                peak = std::max(peak, Distance(0, i));
+            if (peak > .001f && Distance(0, Times.size() - 1) > .5f * peak)
+                return CycleEvidence::DifferentEndPose;
+            return CycleEvidence::Inconclusive;
         }
 
         // A stitched cycle can reset facing inside the clip as well as at
@@ -217,28 +229,68 @@ class ImportedLoops : private GlbBuilder
         }
         const auto name = clip.value("name", "");
         const auto lower = ToLowerAscii(name);
+        // A transition can mention two cycles and contain a repeating limb.
+        // Classify it before either signal can trigger a loop correction.
+        if (lower.find("->") != std::string::npos || lower.find("=>") != std::string::npos ||
+            lower.find("→") != std::string::npos)
+            return false;
+
         std::string words;
-        // Keep "Run" distinct from "Trunk" and split names such as WalkStart.
+        // Split camel case and acronym boundaries such as IdleToRun and IDLEToRun.
         for (size_t i = 0; i < name.size(); ++i)
         {
-            if (i && name[i] != lower[i] && name[i - 1] == lower[i - 1])
+            if (i && name[i] != lower[i] &&
+                (name[i - 1] == lower[i - 1] ||
+                 (i + 1 < name.size() && IsAsciiLetter(name[i + 1]) && name[i + 1] == lower[i + 1])))
                 words.push_back(' ');
-            words.push_back(IsAsciiLetter(name[i]) ? lower[i] : ' ');
+            if (name[i] == '2' && i && i + 1 < name.size() &&
+                !IsAsciiDigit(name[i - 1]) && !IsAsciiDigit(name[i + 1]))
+                words += " 2 ";
+            else
+                words.push_back(IsAsciiLetter(name[i]) ? lower[i] : ' ');
         }
         bool recognized = false;
+        bool previousMotion = false;
+        bool numericLink = false;
         for (const auto word : Split(words, ' '))
         {
+            if (word.empty())
+                continue;
+            if (word == "to")
+                return false;
+            if (word == "2")
+            {
+                numericLink = previousMotion;
+                continue;
+            }
             for (const char* action : {"attack", "jump", "land", "death", "die", "hit", "sit", "stand", "start",
                                        "stop", "end", "enter", "exit", "throw", "punch", "kick", "reload", "oneshot",
                                        "transition", "shot", "rise", "fall", "open", "close", "turn"})
                 if (word.starts_with(action))
                     return false;
-            for (const char* cycle : {"walk", "walking", "run", "running", "jog", "jogging", "sprint", "idle",
-                                      "cycle", "loop", "looping", "swim", "locomotion", "strafe", "breathe",
-                                      "trot", "gallop", "crawl", "walkjog"})
-                recognized |= word == cycle;
+            // Only treat 2 as a connector between motions. Walk_02 and Run_2_Loop
+            // are common ways of numbering takes.
+            previousMotion = false;
+            for (const char* motion : {"walk", "walking", "run", "running", "jog", "jogging", "sprint", "idle",
+                                       "swim", "strafe", "breathe", "trot", "gallop", "crawl", "walkjog"})
+                previousMotion |= word == motion;
+            if (numericLink && previousMotion)
+                return false;
+            numericLink = false;
+            recognized |= previousMotion || word == "cycle" || word == "loop" || word == "looping" ||
+                          word == "locomotion";
         }
-        return recognized || std::ranges::any_of(tracks, &Track::Repeats);
+        if (recognized)
+            return true;
+        bool repeats = false;
+        for (const auto& track : tracks)
+        {
+            const auto motion = track.AssessMotion();
+            if (motion == Track::CycleEvidence::DifferentEndPose)
+                return false;
+            repeats |= motion == Track::CycleEvidence::Repeating;
+        }
+        return repeats;
     }
 
     bool Read(const Json& accessor, size_t components, std::vector<float>& values) const

@@ -112,6 +112,77 @@ TEST(Humanoid, ImportedCyclesCloseWithoutChangingSharedOneShotsOrRootTravel)
     EXPECT_EQ(reopened.Encode(), imported.Encode());
 }
 
+TEST(Humanoid, ImportedTransitionsKeepSourceKeysUnlessExplicitlyLooped)
+{
+    LoopFixture fixture;
+    for (const char* name : {"FP_Walk_F_to_Jog_F_rf", "FP_Jog_F_to_Walk_F_lf", "IdleToRun",
+                             "SWIM-TO-IDLE", "Walk2Run", "Jog -> Walk", "Idle_to_Crouch",
+                             "IDLEToRun", "Jog_2_Walk", "Idle → Run", "Walk=>Run"})
+        fixture.Clip(name);
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    const size_t transitions = clips.size();
+    // A clip can share its streams with a transition and explicitly opt into looping.
+    auto loop = clips[0];
+    loop["extras"]["loop"] = true;
+    clips.push_back(loop);
+    loop.erase("extras");
+    for (const char* name : {"WalkJog", "Walk_02", "Run_Loop_2", "Walk_Together", "Walk_2_Loop"})
+    {
+        loop["name"] = name;
+        clips.push_back(loop);
+    }
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    ASSERT_EQ(imported.size(), clips.size());
+    for (size_t i = 0; i < clips.size(); ++i)
+    {
+        SCOPED_TRACE(clips[i].at("name").get<std::string>());
+        if (i < transitions)
+            EXPECT_EQ(imported[i], clips[i]);
+        else
+            EXPECT_NE(imported[i].at("samplers")[0].at("output"), clips[i].at("samplers")[0].at("output"));
+    }
+    EXPECT_EQ(result.Binary.substr(8, doc.Binary.size() - 8), doc.Binary.substr(8));
+}
+
+TEST(Humanoid, TransitionIntentOverridesARepeatingTrack)
+{
+    LoopFixture fixture;
+    fixture.Clip("Ready_to_Aim");
+    auto doc = fixture.FinishGlb();
+    auto& clips = doc.Model["animations"];
+    auto unnamed = clips[0];
+    unnamed.erase("name");
+    clips.push_back(unnamed);
+    unnamed["channels"].erase(size_t{0});
+    clips.push_back(unnamed);
+    unnamed["name"] = "Ready_to_Aim";
+    clips.push_back(unnamed);
+
+    // The translation repeats twice while the rotation changes throughout the clip.
+    const auto index = clips[0]["samplers"][1]["output"].get<size_t>();
+    const auto view = doc.Model["accessors"][index]["bufferView"].get<size_t>();
+    const auto offset = doc.Model["bufferViews"][view]["byteOffset"].get<size_t>();
+    auto keys = Stream(doc, index);
+    for (size_t i = 0; i < keys.size() / 3; ++i)
+        keys[i * 3] = static_cast<float>(i % 10);
+    keys[keys.size() - 3] = .01f;
+    std::memcpy(doc.Binary.data() + 8 + offset, keys.data(), keys.size() * sizeof(float));
+
+    CharacterDocument result;
+    std::string error;
+    ASSERT_TRUE(result.Open(doc.Encode(), error)) << error;
+    const auto& imported = result.Model.at("animations");
+    EXPECT_EQ(imported[0], clips[0]);
+    EXPECT_EQ(imported[1], clips[1]);
+    EXPECT_NE(imported[2], clips[2]);
+    EXPECT_EQ(imported[3], clips[3]);
+}
+
 TEST(Humanoid, DuplicateLoopTailShortensOnlyTheClosedCycle)
 {
     LoopFixture fixture;
