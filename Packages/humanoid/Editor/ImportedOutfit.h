@@ -197,7 +197,7 @@ inline void PrepareOutfit(CharacterDocument& doc)
     for (size_t i = 0; i < meshes.size(); ++i)
     {
         auto& m = meshes.at(i);
-        const auto& mesh = asset.GetMesh(i);
+        const auto& mesh = asset.GetMesh(static_cast<uint32>(i));
         if (!mesh.IsSkinned() || IsBodySurface(mesh))
             continue;
         auto& prim = m["primitives"][0];

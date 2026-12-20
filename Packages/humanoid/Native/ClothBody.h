@@ -336,7 +336,7 @@ public:
         Point q;
         const int index = m_Rest.Nearest(center,.12f,q);
         if (index < 0)
-            return {1,1};
+            return {1.f,1.f};
         const auto f = m_Faces[index];
         const auto& a = m_Samples[f.x];
         const auto& b = m_Samples[f.y];

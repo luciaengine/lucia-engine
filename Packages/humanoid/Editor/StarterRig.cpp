@@ -121,7 +121,7 @@ public:
             normals.emplace_back(v[3],v[4],v[5]);
             const float t = std::clamp((Tailoring::TopY[id]-v[1])/Tailoring::Height[id],0.f,1.f);
             primary.push_back(id == 4 ? Vector3(0,-.18f*t,0) : Vector3(.04f*v[3],0,.03f*v[5]));
-            secondary.emplace_back(.1f*v[3]*t,0,.1f*v[5]*t);
+            secondary.emplace_back(.1f*v[3]*t,0.f,.1f*v[5]*t);
             // The starter rig is rigid per part. Map sleeves and trouser legs
             // to the corresponding chain, keeping skirts attached to the hips.
             const int role = point.Anchor < 0 ? id : point.Anchor;
