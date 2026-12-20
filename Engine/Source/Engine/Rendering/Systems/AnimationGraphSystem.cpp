@@ -15,12 +15,14 @@
 #include "Animation/Nodes/LayeredBlendNode.h"
 #include "Animation/Nodes/LookAtNode.h"
 #include "Animation/Nodes/MontageSlotNode.h"
+#include "Animation/Nodes/MotionMatchingNode.h"
 #include "Animation/Nodes/StateMachineNode.h"
 #include "Animation/Nodes/TwoBoneIKNode.h"
 #include "AssetCore/Asset.h"
 #include "AssetCore/GUID.h"
 #include "Assets/AnimationGraphAsset.h"
 #include "Assets/AssetManager.h"
+#include "Assets/ModelAsset.h"
 #include "Animation/RootMotion.h"
 #include "Components/Animation/Animator.h"
 #include "Components/Animation/AnimatorRef.h"
@@ -100,6 +102,27 @@ void BindClipPlayers(AnimGraphNode* node, AssetManager& assetManager)
 {
     if (!node)
         return;
+
+    if (auto* match = dynamic_cast<Animation::MotionMatchingNode*>(node))
+    {
+        const GUID& id = match->GetModelGuid();
+        if (id.IsNull())
+            return;
+        auto asset = assetManager.GetAsset(id);
+        if (!asset)
+        {
+            auto pending = assetManager.LoadAssetAsync(id, AssetLoadPriority::High);
+            if (pending.Valid())
+                asset = pending.get();
+        }
+        if (const auto* model = dynamic_cast<const ModelAsset*>(asset.get()))
+        {
+            auto& store = ClipStore::Instance();
+            for (const auto& guid : model->GetEmbeddedClipGuids())
+                match->AddClip(store.Get(store.GetIndexIfPresent(guid)));
+        }
+        return;
+    }
 
     if (auto* clip = dynamic_cast<ClipPlayerNode*>(node))
     {
