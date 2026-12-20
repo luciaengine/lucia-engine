@@ -6448,7 +6448,7 @@ TEST(Physics, APageColliderFollowsTerrainElevationAndHeightScaleEdits)
     const auto* shape = world.GetComponent<Components::HeightFieldColliderShape>(entity);
     ASSERT_NE(transform, nullptr);
     ASSERT_NE(shape, nullptr);
-    EXPECT_FLOAT_EQ(transform->Position.Y, 24.0f);
+    EXPECT_DOUBLE_EQ(transform->Position.Y, 24.0);
     EXPECT_FLOAT_EQ(shape->heightScale, 96.0f);
     EXPECT_EQ(PagedColliderTerrain::CountPageColliders(world), 4);
 }
@@ -9039,11 +9039,11 @@ float32 MeasureBounceHeight(const GameEngine::Physics::PhysicsMaterial& floorMat
     constexpr float32 dt = 1.0f / 60.0f;
     bool hasBounced = false;
     float32 peak = 0.0f;
-    float32 previousY = ball.position.Y;
+    float32 previousY = static_cast<float32>(ball.position.Y);
     for (int32 i = 0; i < 400; ++i)
     {
         world.Step(dt, 1);
-        const float32 y = world.GetBodyTransform(handle).position.Y;
+        const float32 y = static_cast<float32>(world.GetBodyTransform(handle).position.Y);
         if (!hasBounced && y > previousY)
             hasBounced = true; // started rising again => the impact is behind us
         if (hasBounced)
@@ -9113,7 +9113,7 @@ TEST(PhysicsMaterialCombine, FrictionChangesMeasuredSlideDistance)
         constexpr float32 dt = 1.0f / 60.0f;
         for (int32 i = 0; i < 300; ++i)
             world.Step(dt, 1);
-        return world.GetBodyTransform(handle).position.X;
+        return static_cast<float32>(world.GetBodyTransform(handle).position.X);
     };
 
     const float32 icy = slideDistance(0.0f);
@@ -9491,7 +9491,7 @@ float32 MeasureUnmaterialedSlide(bool installPredicate)
     const BodyHandle body = world.CreateBody(crate);
 
     StepFor(world, 240);
-    return world.GetBodyTransform(body).position.X;
+    return static_cast<float32>(world.GetBodyTransform(body).position.X);
 }
 } // namespace
 
@@ -9657,7 +9657,7 @@ GameEngine::float32 MeasureEcsColliderBounceHeight(
     for (int32 i = 0; i < 400; ++i)
     {
         pw.Step(dt, 1);
-        const float32 y = pw.GetBodyTransform(handle).position.Y;
+        const float32 y = static_cast<float32>(pw.GetBodyTransform(handle).position.Y);
         if (!hasBounced && y > previousY)
             hasBounced = true;
         if (hasBounced)
@@ -10109,15 +10109,15 @@ TEST(PhysicsMovingPlatform, AMovedPlatformCarriesADynamicRider)
 
     // Settle first, so what follows measures carrying and not landing.
     StepFor(world, 60);
-    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
-    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
+    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
+    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
     ASSERT_NEAR(world.GetBodyTransform(rider).position.Y, 0.25f, 0.05f);
 
     constexpr float32 kSpeed = 1.0f;
     DriveDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 180); // 3 s
 
-    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
-    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
+    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
+    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     // The rider spends the first fraction of a second being accelerated up to
@@ -10139,14 +10139,14 @@ TEST(PhysicsMovingPlatform, ATeleportedPlatformDoesNotCarryItsRider)
     const BodyHandle rider = MakeRider(world, Vector3(0.0f, 0.30f, 0.0f));
 
     StepFor(world, 60);
-    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
-    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
+    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
+    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
 
     constexpr float32 kSpeed = 1.0f;
     TeleportDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 180);
 
-    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
-    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
+    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
+    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     EXPECT_LT(riderMoved, 0.25f * deckMoved);
@@ -10304,8 +10304,8 @@ TEST(PhysicsMovingPlatform, AOneWayPlatformStillCarriesItsRiderWhileMoving)
     ASSERT_NEAR(world.GetBodyTransform(rider).position.Y, 0.25f, 0.05f);
     ASSERT_GT(ctx.Invocations, 0);
 
-    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
-    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
+    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
+    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
 
     constexpr float32 kSpeed = 1.0f;
     // Sample only once the rider is up to deck speed. Over the first second it
@@ -10316,8 +10316,8 @@ TEST(PhysicsMovingPlatform, AOneWayPlatformStillCarriesItsRiderWhileMoving)
     ctx.Sampling = true;
     DriveDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 120);
 
-    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
-    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
+    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
+    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     EXPECT_GT(riderMoved, 0.9f * deckMoved);
@@ -10363,14 +10363,14 @@ TEST(PhysicsMovingPlatform, ARiderParkedThroughAnEndpointPauseIsPickedUpAgain)
     StepFor(world, 300);
     ASSERT_NEAR(world.GetBodyTransform(rider).position.Y, 0.25f, 0.05f);
 
-    const float32 riderStartX = world.GetBodyTransform(rider).position.X;
-    const float32 deckStartX = world.GetBodyTransform(deck).position.X;
+    const float32 riderStartX = static_cast<float32>(world.GetBodyTransform(rider).position.X);
+    const float32 deckStartX = static_cast<float32>(world.GetBodyTransform(deck).position.X);
 
     constexpr float32 kSpeed = 1.0f;
     DriveDeck(world, deck, Vector3(kSpeed, 0.0f, 0.0f), 180);
 
-    const float32 deckMoved = world.GetBodyTransform(deck).position.X - deckStartX;
-    const float32 riderMoved = world.GetBodyTransform(rider).position.X - riderStartX;
+    const float32 deckMoved = static_cast<float32>(world.GetBodyTransform(deck).position.X) - deckStartX;
+    const float32 riderMoved = static_cast<float32>(world.GetBodyTransform(rider).position.X) - riderStartX;
 
     ASSERT_NEAR(deckMoved, kSpeed * 3.0f, 0.05f);
     EXPECT_GT(riderMoved, 0.9f * deckMoved);
@@ -10675,7 +10675,7 @@ TEST(MovingPlatformSystem, DisablingAMovingPlatformStopsItsBody)
         pw.Step(kTick, 1);
     }
     EXPECT_NEAR(pw.GetBodyTransform(body).position.X, 2.0f, 0.05f);
-    const float stoppedAt = pw.GetBodyTransform(body).position.X;
+    const float stoppedAt = static_cast<float>(pw.GetBodyTransform(body).position.X);
 
     GameEngine::ECS::Entity(&world, platform).SetEnabled<GameEngine::Components::MovingPlatform>(false);
     for (int32 i = 0; i < 60; ++i)
@@ -10730,7 +10730,7 @@ TEST(MovingPlatformSystem, LosingAUsablePathStopsAnAlreadyMovingBody)
         system.Update(world, kTick);
         physics.Step(kTick, 1);
         ASSERT_GT(physics.GetLinearVelocity(body).x, 0.0f);
-        const float stoppedAt = physics.GetBodyTransform(body).position.X;
+        const float stoppedAt = static_cast<float>(physics.GetBodyTransform(body).position.X);
         switch (unavailable)
         {
         case UnavailablePath::RemovedComponent:

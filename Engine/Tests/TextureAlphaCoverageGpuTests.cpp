@@ -4,6 +4,7 @@
 #include "Components/Rendering/Skybox.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/Systems/MaterialMipDemandSystem.h"
 #include "ECSModules/Rendering/Systems/SkyEnvironmentSystem.h"

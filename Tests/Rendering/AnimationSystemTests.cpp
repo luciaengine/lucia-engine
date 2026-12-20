@@ -4391,7 +4391,25 @@ TEST_F(MotionMatchingTests, SideStepDoesNotPullThePlantedFootThroughTheSwingLeg)
     }
     clip->SetChannelsAndDurationForTest({clip->GetChannels().front(),lift},1);
     Matching->AddClip(clip);
-    Tick(0,6);
+    // All frames have the same stationary trajectory, so matching may start
+    // anywhere in the cycle. Observe a plant and the following swing before
+    // stepping sideways. Two one-second cycles cover any initial phase.
+    bool planted = false;
+    bool swinging = false;
+    for (int frame = 0; frame < 40; ++frame)
+    {
+        Tick(0, 1);
+        const auto before = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+        const float liftHeight = before.Positions[6].y - before.Positions[3].y;
+        if (liftHeight <= .025f)
+            planted = true;
+        if (planted && liftHeight >= .10f)
+        {
+            swinging = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(swinging);
     environment.Position.X = -.12;
     Tick(0,1);
     const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose,Skeleton.Parent);

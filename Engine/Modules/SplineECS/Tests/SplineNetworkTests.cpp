@@ -1078,7 +1078,9 @@ const WorldPosition kFarPoint{300000.012, 2.0, 299999.987};
 // A point 300 km out whose frame values are near 500 m, close to the 512 m edge of its sector.
 const WorldPosition kFarSectorEdgePoint{300512.3, 2.0, 300511.7};
 // The bound of a far member's ground scale: the scale reads the basis, not the frame translation.
-constexpr double kFarScaleTolerance = 1.0e-6;
+// Near a ~512 m sector edge, float32 endpoint rounding (2^-14 m) adds up to ~1.22e-6 over a 50 m span
+// under double-precision SegmentIntersectionFractions, so allow 2.0e-6.
+constexpr double kFarScaleTolerance = 2.0e-6;
 
 // Two roads that cross at the far point, one of them placed 600 m on, in the next sector along Z:
 // the node lies on the analytic crossing within 1 mm.

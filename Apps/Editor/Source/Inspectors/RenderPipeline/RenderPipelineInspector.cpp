@@ -2445,7 +2445,6 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
     // Right-click on Passes header: "Add Pass" context menu
     passesFoldoutPtr->RegisterEventHandler(kEventMouseDown,
         [root, pipe, sharedDoc, undo, knownPassTypes, passesFoldoutPtr](UIEvent& e) mutable {
-            nlohmann::json& doc = *sharedDoc;
             if (e.Button != 1)
                 return;
             if (!s_HostWindow)
@@ -2459,7 +2458,6 @@ static void BuildRenderPipelineEditorUI(UIElement* root,
             menu->AddItem(0, "Add Pass...", kCmdAddPass);
             menu->SetItemIcon(kCmdAddPass, EditorIcons::kPlus);
             menu->SetCommandHandler([root, pipe, sharedDoc, undo, knownPassTypes, passesFoldoutPtr](uint32_t cmd) mutable {
-                nlohmann::json& doc = *sharedDoc;
                 if (cmd != kCmdAddPass)
                     return;
                 UIManager* mgr = passesFoldoutPtr->GetOwnerManager();

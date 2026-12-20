@@ -192,11 +192,11 @@ endif()
 	    # Advapi32: the Credential Manager calls of the secret store. Ws2_32: the loopback redirect listener.
 	    target_link_libraries(Platform PRIVATE Shlwapi Dwmapi dwrite ole32 uuid User32 dxgi Advapi32 Ws2_32)
 
-	    # WebView2: the loader's import library and <WebView2.h>, from the webview2 port vcpkg.json
+	    # WebView2: the loader's import library and <WebView2.h>, from the webview2-sdk port vcpkg.json
 	    # declares for Windows. The Windows web view has no build without them.
 	    find_package(unofficial-webview2 CONFIG)
 	    if (NOT TARGET unofficial::webview2::webview2)
-	        message(FATAL_ERROR "The WebView2 SDK (vcpkg port 'webview2', declared in vcpkg.json) was not found. "
+	        message(FATAL_ERROR "The WebView2 SDK (vcpkg port 'webview2-sdk', declared in vcpkg.json) was not found. "
 	                            "Configure with the vcpkg toolchain file (CMAKE_TOOLCHAIN_FILE) so the port installs.")
 	    endif()
 	    find_package(nlohmann_json CONFIG REQUIRED)

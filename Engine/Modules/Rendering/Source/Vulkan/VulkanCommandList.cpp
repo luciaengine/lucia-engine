@@ -788,13 +788,17 @@ void VulkanCommandList::SetPipeline(PipelineHandle pipeline)
                         m_CommandBuffer, VulkanMappings::TranslatePrimitiveTopology(vp->topology));
                 }
             }
+        }
 #ifdef VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME
+        if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
+        {
+            const VulkanPipeline* vp = GetVulkanPipeline(pipeline);
             if (vp && m_Device->SupportsDynamicDepthClamp() && m_Device->GetCmdSetDepthClampEnableEXT())
             {
                 m_Device->GetCmdSetDepthClampEnableEXT()(m_CommandBuffer, vp->depthClampEnable ? VK_TRUE : VK_FALSE);
             }
-#endif
         }
+#endif
 
         // Refined policy: only invalidate descriptor cache if pipeline layout changed
         VkPipelineLayout& lastLayout = (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS) ? m_LastGraphicsLayout : m_LastComputeLayout;

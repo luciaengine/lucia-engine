@@ -70,7 +70,7 @@ Inputs CurrentInputs()
 #endif
 }
 
-std::vector<std::filesystem::path> InstallFolders(std::string_view program, const Inputs& inputs)
+std::vector<std::filesystem::path> InstallFolders([[maybe_unused]] std::string_view program, const Inputs& inputs)
 {
     std::vector<std::filesystem::path> folders;
 #if defined(__APPLE__)

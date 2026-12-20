@@ -6,6 +6,7 @@
 #include "Components/SceneEntityTag.h"
 #include "Core/DeferredActionQueue.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/UnresolvedComponentStore.h"
 #include "ECS/World.h"

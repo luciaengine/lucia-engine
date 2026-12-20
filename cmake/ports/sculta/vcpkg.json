@@ -1,0 +1,7 @@
+{
+  "name": "sculta",
+  "version": "0.4.6",
+  "description": "Pure-Rust polyhedral B-rep modeling engine for AI agents: a pipe-language CLI and an MCP server.",
+  "homepage": "https://github.com/wrong-nebula/sculta",
+  "license": "GPL-3.0-only"
+}

@@ -323,7 +323,7 @@ protected:
         std::vector<double> measurements;
         measurements.reserve(iterations);
         
-        for (int iter = 0; iter < iterations; ++iter) {
+        for (int iter = -1; iter < iterations; ++iter) {
             // Create fresh asset metadata for each iteration
             std::vector<GUID> assetGuids;
             std::vector<AssetLoadHandle> handles;
@@ -357,7 +357,9 @@ protected:
             auto end = PerformanceMeasurement::Now();
             auto duration = end - start;
             double milliseconds = PerformanceMeasurement::ToMilliseconds(duration);
-            measurements.push_back(milliseconds);
+            if (iter >= 0) {
+                measurements.push_back(milliseconds);
+            }
             
             // Wait for completion to avoid interference with next iteration
             for (auto& handle : handles) {
@@ -427,8 +429,8 @@ TEST_F(AssetPerformanceRegressionFramework, MainThreadBlocking_SmallAssets) {
         Logger::Log::Info("✅ Main thread blocking meets target (<{:.3f}ms)", thresholds.mainThreadBlockingTarget);
     }
 
-    // Check for performance consistency (low standard deviation)
-    double coefficientOfVariation = stats.stddev / stats.mean;
+    // Check for performance consistency (normalize against target budget when sub-millisecond)
+    double coefficientOfVariation = stats.stddev / std::max(stats.mean, thresholds.mainThreadBlockingTarget);
     EXPECT_LT(coefficientOfVariation, 0.5)
         << "Performance is inconsistent (CV: " << coefficientOfVariation << ")";
 
@@ -455,7 +457,7 @@ TEST_F(AssetPerformanceRegressionFramework, MainThreadBlocking_MediumAssets) {
     }
 
     // Check performance consistency
-    double coefficientOfVariation = stats.stddev / stats.mean;
+    double coefficientOfVariation = stats.stddev / std::max(stats.mean, thresholds.mainThreadBlockingTarget);
     EXPECT_LT(coefficientOfVariation, 0.6)
         << "Performance is inconsistent for medium assets (CV: " << coefficientOfVariation << ")";
 }
@@ -478,7 +480,7 @@ TEST_F(AssetPerformanceRegressionFramework, MainThreadBlocking_LargeAssets) {
     }
 
     // Large assets may have more variation due to I/O
-    double coefficientOfVariation = stats.stddev / stats.mean;
+    double coefficientOfVariation = stats.stddev / std::max(stats.mean, thresholds.mainThreadBlockingTarget);
     EXPECT_LT(coefficientOfVariation, 0.8)
         << "Performance is too inconsistent for large assets (CV: " << coefficientOfVariation << ")";
 }

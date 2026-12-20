@@ -21,7 +21,7 @@ ge_stage_runtime_dependencies(BindingTestScene)
 # On Windows the scene's runtime staging copies nethost.dll and hostfxr.dll here. Engine loads
 # nethost.dll from this folder when it starts the CLR. The test host must not find hostfxr.dll here.
 add_custom_target(BuildManagedBindingTests ALL
-    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=Platform
+    COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
         "${DOTNET_EXECUTABLE}" build "${testProject}" -c "${GE_MANAGED_TEST_CFG}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${buildOutput}" "${testOutput}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:GameEngine.Native> "${testOutput}"

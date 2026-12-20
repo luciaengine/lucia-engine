@@ -7,6 +7,7 @@
 #include "Components/TileMap/TileMapLayerRef.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
+#include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
 #include "Mathematics/MatrixOps.h"

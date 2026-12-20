@@ -126,7 +126,7 @@ TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingA
     EXPECT_TRUE(shelters.Covers({1.6f, 1.2f, 0}));
     EXPECT_FALSE(shelters.Covers({1.6f, 3.0f, 0}));
     EXPECT_FALSE(shelters.Covers({-1.6f, 1.2f, 0}));
-    const auto check = [](ECS::World& state, float wet, float rust)
+    const auto check = [](ECS::World& state, float wet, float64 rust)
     {
         int outsideCount = 0;
         int shelteredCount = 0;
@@ -139,7 +139,7 @@ TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingA
                 EXPECT_EQ(mesh.materialAssetGuid.Guid, metal);
                 const bool outside = pose.Position.X < 0;
                 EXPECT_FLOAT_EQ(surface.Wetness, outside ? wet : 0);
-                EXPECT_FLOAT_EQ(surface.Rust, outside ? rust : 0);
+                EXPECT_DOUBLE_EQ(surface.Rust, outside ? rust : 0.0);
                 if (outside) ++outsideCount;
                 else ++shelteredCount;
             });
@@ -148,11 +148,11 @@ TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingA
     };
     Engine::WeatherSystem weather;
     weather.Update(world, 8);
-    check(world, 1.0f, 0.4f);
+    check(world, 1.0f, 0.4);
     world.GetComponentForWrite<Components::WeatherManager>(weather.FindManager(world))->Condition =
         Components::WeatherCondition::Clear;
     weather.Update(world, 8);
-    check(world, 0, 0.5f);
+    check(world, 0, 0.5);
     const TestUtils::ScopedTempDir directory(TestUtils::MakeUniqueTempDirectory("gate_weathering"));
     const auto save = directory.Path() / "Gates.scene";
     ASSERT_TRUE(Scene::WriteSceneFile(world, save));
@@ -161,11 +161,11 @@ TEST(WeatherManager, ExposedAndShelteredGatesShareMetalAndKeepRustThroughDryingA
     Engine::Renderer::TransformHierarchySystem loadedTransforms;
     loadedTransforms.Update(loaded, 0);
     weather.Update(loaded, 60);
-    check(loaded, 0, 0.5f);
+    check(loaded, 0, 0.5);
     loaded.GetComponentForWrite<Components::WeatherManager>(weather.FindManager(loaded))->Condition =
         Components::WeatherCondition::Rain;
     weather.Update(loaded, 2);
-    check(loaded, 1, 0.6f);
+    check(loaded, 1, 0.6);
 }
 
 TEST(WeatherManager, SlowOxidationAdvancesEvenOnShortTicks)
