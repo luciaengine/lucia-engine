@@ -703,8 +703,10 @@
 
 .lucai-take-check {
     position: absolute;
-    top: 1px;
-    right: 1px;
+    top: 50%;
+    margin-top: -9px;
+    left: 50%;
+    margin-left: -9px;
     width: 18px;
     height: 18px;
     padding: 0;
