@@ -2,6 +2,7 @@
 
 #include "AssetCore/GUID.h"
 #include "ECS/ECS.h"
+#include "Mathematics/WorldPosition.h"
 #include <span>
 
 namespace GameEngine
@@ -12,7 +13,14 @@ class UIElement;
 
 namespace GameEngine::Editor
 {
-void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures);
+struct MossBrushRegion
+{
+    Mathematics::WorldPosition Center;
+    float Radius;
+};
+
+void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures,
+                     std::span<const MossBrushRegion> regions);
 void RegisterMossBrush();
 void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view);
 } // namespace GameEngine::Editor

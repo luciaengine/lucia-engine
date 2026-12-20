@@ -184,6 +184,8 @@ class SceneDocumentManager
     // fields defaulted to, and the source file is the one copy of it that exists. The refusal
     // happens before any sidecar (.tzone/height layer .gepage/material-library) is touched, so a refused save
     // writes nothing at all.
+    /// Finish generated assets for a manual save, or defer a backup while their jobs run.
+    void SetGeneratedDataBarrier(std::function<bool(uint64_t, bool)> barrier) { m_GeneratedDataBarrier = std::move(barrier); }
     bool Save(DegradedSavePolicy degradedPolicy = DegradedSavePolicy::Refuse);
     // Save to a new path and set it as the document path. Saving a degraded document to a DIFFERENT
     // path is the sanctioned escape (the source survives untouched); targeting the document's own
@@ -319,6 +321,7 @@ class SceneDocumentManager
     void ReconcileHlodForScene(const std::filesystem::path& scenePath,
                                Engine::Renderer::RenderServices& renderServices) const;
 
+    std::function<bool(uint64_t, bool)> m_GeneratedDataBarrier;
     ECS::World* m_World = nullptr; // not owned
     EditorChangeNotifications* m_Notifications = nullptr; // not owned
 

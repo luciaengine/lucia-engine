@@ -918,6 +918,8 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/Vector3Row.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/MeshRendererInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/GeoloResolutionInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Moss/MossTufts.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Moss/MossBakeQueue.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderPipeline/RenderPipelineInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderPipeline/ShadowMapPassFields.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Assets/AssetRelativePath.cpp
