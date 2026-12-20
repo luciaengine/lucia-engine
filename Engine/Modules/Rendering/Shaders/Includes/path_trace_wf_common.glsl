@@ -197,7 +197,7 @@ void WfUnpackRadiance(uvec4 packed, out uint stateFlags, out uint rayFlags, out 
 bool WfNeedsGeometryHistory()
 {
 #ifdef GE_PT_ANALYTIC_RIS
-    // This camera-motion variant always accumulates and denoises.
+    // The analytic variant always accumulates and denoises.
     return true;
 #else
     return uFlags.y != 0u || (uFlags.z & 29u) != 0u;

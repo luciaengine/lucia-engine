@@ -3121,10 +3121,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         const bool opaqueGeometry = m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque);
         const bool directOpaque = direct && opaqueGeometry && m_WfDirectOpaquePipeline.IsValid() && m_WfDirectOpaqueMeta;
         const bool opaque = !direct && opaqueGeometry && m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
-        // A small fixed-position light list fits in a single weighted scan.
-        // Leave the full reservoir path intact for convergence and disocclusions
-        // from scene changes, and when the optional pipeline is unavailable.
-        const bool analytic = opaque && cameraMoved && !objectsMoved && runDenoise && settings.Accumulate &&
+        // A single weighted scan visits every fixed light. Keep it through
+        // camera starts and stops so queued stationary frames do not repeat
+        // the search with temporal and spatial light reservoirs.
+        const bool analytic = opaque && !objectsMoved && runDenoise && settings.Accumulate &&
                               spp == 1u && !useCheckerboard && canCompactLights && emissiveTriCount == 0u &&
                               nonAmbientCount >= 8u && lightCount <= 12u &&
                               m_WfAnalyticPipeline.IsValid() && m_WfAnalyticMeta;

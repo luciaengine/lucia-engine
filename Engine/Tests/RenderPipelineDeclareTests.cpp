@@ -56124,12 +56124,17 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
 
             for (int i = 0; i < 6; ++i)
                 rs.SubmitLight(1u, dirLight);
+            // Hold the view, rotate it and stop. All three frames should use
+            // the same fixed-light estimator when the geometry is unchanged.
+            runUpscaleSequence(passNames, rb, 2);
+            verifyFiniteNonZero(rb);
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
             runUpscaleSequence(passNames, rb, 3);
             verifyFiniteNonZero(rb);
             EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
             runUpscaleSequence(passNames, rb, 4);
             verifyFiniteNonZero(rb);
-            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Opaque.S0."));
+            EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Analytic.S0."));
 
             // An area light needs sampled positions even during camera motion.
             auto area = dirLight;
