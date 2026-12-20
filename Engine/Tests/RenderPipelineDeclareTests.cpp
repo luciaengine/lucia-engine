@@ -50459,6 +50459,19 @@ TEST(RenderPipelineDeclareTests, ReservoirReusesOnlyUvIndependentLightCandidates
     EXPECT_NE(shader.find("qKey == 0u && fixedPdf >= 0.0 ? fixedPdf", other), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, WavefrontResolveSharesSurfaceProjectionWithIndirectLighting)
+{
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto projection = resolve.find("ComputePrevUv(");
+    ASSERT_NE(projection, std::string::npos);
+    EXPECT_EQ(resolve.find("ComputePrevUv(", projection + 1), std::string::npos);
+    EXPECT_LT(resolve.find("history && !sameResStatic && gDepth > 0.0"), projection);
+    EXPECT_LT(projection, resolve.find("if (useRestirGi)"));
+    EXPECT_NE(resolve.find("round(prevUv * vec2(prevW, prevH)"), std::string::npos);
+    EXPECT_NE(resolve.find("vec2 prevPx = prevUv * vec2(prevW, prevH)"), std::string::npos);
+    EXPECT_NE(resolve.find("PtPreviousReflection(specReprojPos,"), std::string::npos);
+}
+
 // A previously empty pixel can still contain an older light sample.
 TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
 {

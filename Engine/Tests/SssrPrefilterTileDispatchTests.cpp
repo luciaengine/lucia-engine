@@ -281,3 +281,26 @@ TEST(SssrPrefilterTileDispatch, PolishedOnlyUsesTheSameFadeAndTraceLimit)
     EXPECT_NE(composite.find("smoothstep(fadeStart, GE_SssrRoughnessLimit(), roughness)"),
               std::string::npos);
 }
+
+TEST(SssrPrefilterTileDispatch, HardwareTraceStillBuildsTilesButSkipsScreenRays)
+{
+    const std::string node = ReadSssrNodeSource();
+    const std::string classify = ReadSssrShaderSource("ScreenSpaceReflections/sssr_classify.comp");
+    const std::string trace = ReadSssrShaderSource("ScreenSpaceReflections/rt_reflections_trace.comp");
+    ASSERT_FALSE(node.empty());
+    ASSERT_FALSE(classify.empty());
+    // An unavailable TLAS must leave the screen march and full list intact.
+    const auto ready = node.find("tlasRes.MaterialTableBuffer.IsValid()");
+    ASSERT_NE(ready, std::string::npos);
+    EXPECT_LT(ready, node.find("settings.SSSRMaxSteps = 0;"));
+    EXPECT_LT(node.find("settings.SSSRMaxSteps = 0;"), node.find("d.PassName(\"ClassifyTiles\")"));
+    EXPECT_NE(classify.find("sssr.sssrMaxSteps == 0"), std::string::npos);
+    const auto stop = classify.find("if (tilesOnly || !reflective)");
+    ASSERT_NE(stop, std::string::npos);
+    EXPECT_LT(classify.find("imageStore(uPrefiltered"), stop);
+    EXPECT_LT(classify.find("atomicAdd(Args.tileCount"), stop);
+    EXPECT_LT(stop, classify.find("atomicAdd(Args.rayCount"));
+    EXPECT_LT(classify.find("if (!tilesOnly)"), classify.find("imageStore(uRadiance"));
+    EXPECT_NE(trace.find("imageStore(uRadianceOut, px, radiance)"), std::string::npos);
+    EXPECT_NE(trace.find("imageStore(uHitDataOut, px, hit)"), std::string::npos);
+}

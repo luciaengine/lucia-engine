@@ -65,6 +65,9 @@ private:
     void OnLayoutReconciled() override;
     void BindLayout();
     void LoadWorkflow();
+    void SwitchBoard(std::string room);
+    std::string m_SharedBoardId;
+    bool m_BoardReadOnly = false;
     bool SaveWorkflow();
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();

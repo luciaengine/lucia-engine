@@ -256,3 +256,11 @@
 .toolbar-colored-icons .button.toolbar-panel-button {
 	background-image-tint: #FFFFFF;
 }
+
+.editor-top-toolbar .ai-board-icon {
+    background-image-saturation: 0;
+}
+
+.toolbar-colored-icons .ai-board-icon {
+    background-image-saturation: 1;
+}

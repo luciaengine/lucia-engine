@@ -356,52 +356,54 @@ void LucAiCanvasPanel::UpdateCollaboration()
 {
     auto* label = FindById<Label>("LucAiCollaborationStatus"_sid).Get();
     auto* original = FindById<Button>("LucAiOriginalVideo"_sid).Get();
-    if (!m_Session || !m_Session->IsStarted() || !m_WorkflowReadable || m_ProjectRoot.empty())
+    const auto connection = m_Session ? m_Session->GetBoardConnection(m_ProjectRoot) : std::nullopt;
+    if (auto* shared = FindById("LucAiSharedBoard"_sid))
+        shared->SetEnabled(!m_Cancel && (connection.has_value() || !m_Session || !m_Session->IsStarted()));
+    if (!m_SharedBoardId.empty() && ((connection && connection->BoardId != m_SharedBoardId) ||
+        (!connection && m_SharedBoardId != "local")) && !m_Cancel)
+        SwitchBoard({});
+    const bool readOnly = !m_SharedBoardId.empty() && connection && !connection->CanEdit;
+    if (readOnly != m_BoardReadOnly)
+    {
+        m_BoardReadOnly = readOnly;
+        RefreshRunControls();
+    }
+    if (m_SharedBoardId.empty() || !connection || connection->BoardId != m_SharedBoardId || !m_WorkflowReadable)
     {
         m_Collaboration.reset();
         Show(label, false);
         Show(original, false);
         return;
     }
-    const auto connection = m_Session->GetBoardConnection(m_ProjectRoot);
-    if (connection)
-    {
-        if (!m_Collaboration)
-            m_Collaboration = std::make_unique<CanvasBoardCollaboration>(EngineCore::GetInstance().GetJobSystem());
-        const auto* selected = SelectedNode();
-        if (selected && selected->TypeId == kReference)
-        {
-            m_Collaboration->InspectReference(PathFromUtf8(Parameter(*selected, kFile)), m_Comparing ?
-                std::vector{ComparedItem(true), ComparedItem(false)} : std::vector<std::string>{});
-        }
-        else
-            m_Collaboration->InspectReference({}, {});
-
-        const auto* manager = GetOwnerManager();
-        const bool stable = !m_Cancel && !m_TextEdit && !m_MoveEdit && !m_TextResize &&
-                            (!manager || !manager->IsMouseCaptured());
-        m_Collaboration->Update(m_ProjectRoot, *connection, m_Graph, stable,
-            [this](Graph::Model model, bool conflict) { return ApplySharedBoard(std::move(model), conflict); },
-            [this] {
-                m_PreviewPath.clear();
-                m_ListDirty = m_ResultsDirty = m_SelectionDirty = true;
-                if (auto* canvas = m_Canvas.Get())
-                    canvas->RebuildNodeWidgets();
-            });
-    }
-    else if (m_Collaboration)
-        m_Collaboration->Pause();
-    if (m_Collaboration)
-    {
-        if (auto notice = m_Collaboration->TakeMediaNotice(); !notice.empty())
-            SetStatus(notice);
-    }
+    if (!m_Collaboration)
+        m_Collaboration = std::make_unique<CanvasBoardCollaboration>(EngineCore::GetInstance().GetJobSystem());
     const auto* selected = SelectedNode();
+    if (selected && selected->TypeId == kReference)
+    {
+        m_Collaboration->InspectReference(PathFromUtf8(Parameter(*selected, kFile)), m_Comparing ?
+            std::vector{ComparedItem(true), ComparedItem(false)} : std::vector<std::string>{});
+    }
+    else
+        m_Collaboration->InspectReference({}, {});
+
+    const auto* manager = GetOwnerManager();
+    const bool stable = !m_Cancel && !m_TextEdit && !m_MoveEdit && !m_TextResize &&
+                        (!manager || !manager->IsMouseCaptured());
+    m_Collaboration->Update(m_ProjectRoot, *connection, m_Graph, stable,
+        [this](Graph::Model model, bool conflict) { return ApplySharedBoard(std::move(model), conflict); },
+        [this] {
+            m_PreviewPath.clear();
+            m_ListDirty = m_ResultsDirty = m_SelectionDirty = true;
+            if (auto* canvas = m_Canvas.Get())
+                canvas->RebuildNodeWidgets();
+        });
+    if (auto notice = m_Collaboration->TakeMediaNotice(); !notice.empty())
+        SetStatus(notice);
     using OriginalAction = CanvasBoardCollaboration::OriginalAction;
-    const auto action = !m_Cancel && connection && m_Collaboration && selected && selected->TypeId == kGenerateVideo ?
+    const auto action = !m_Cancel && selected && selected->TypeId == kGenerateVideo ?
         m_Collaboration->GetOriginalAction(m_ProjectRoot, PathFromUtf8(OutputParameter(*selected))) :
         OriginalAction::None;
-    Show(original, action != OriginalAction::None);
+    Show(original, action != OriginalAction::None && (action != OriginalAction::Share || !m_BoardReadOnly));
     if (original && action != OriginalAction::None)
     {
         const auto* text = action == OriginalAction::Share ? "Share Original" : "Download Original";
@@ -411,7 +413,7 @@ void LucAiCanvasPanel::UpdateCollaboration()
     Show(label, true);
     if (label)
     {
-        const auto status = m_Collaboration ? m_Collaboration->Status() : std::string_view("Connecting AI Board…");
+        const auto status = m_Collaboration->Status();
         if (label->GetText() != status)
             label->SetText(std::string(status));
     }
@@ -419,6 +421,7 @@ void LucAiCanvasPanel::UpdateCollaboration()
 
 void LucAiCanvasPanel::Edit(std::string title, std::function<void()> mutate)
 {
+    if (m_BoardReadOnly) return;
     if (!m_Undo)
     {
         mutate();
@@ -434,6 +437,7 @@ void LucAiCanvasPanel::Edit(std::string title, std::function<void()> mutate)
 
 void LucAiCanvasPanel::EditText(std::string title, std::string key, std::function<void()> mutate)
 {
+    if (m_BoardReadOnly) return;
     const auto* manager = GetOwnerManager();
     const auto focus = manager ? manager->GetFocusedElementId() : std::string{};
     if (!m_Undo || focus.empty())
@@ -606,6 +610,13 @@ void LucAiCanvasPanel::BindLayout()
             });
         }
     });
+    bind("LucAiPrivateBoard"_sid, [this] { SwitchBoard({}); });
+    bind("LucAiSharedBoard"_sid, [this] {
+        if (!m_Session || !m_Session->IsStarted())
+            SwitchBoard("local");
+        else if (const auto connection = m_Session->GetBoardConnection(m_ProjectRoot))
+            SwitchBoard(connection->BoardId);
+    });
     bind("LucAiUndo"_sid, [this] {
         if (m_Undo && !m_Cancel)
             m_Undo->Undo();
@@ -744,11 +755,49 @@ void LucAiCanvasPanel::BindLayout()
     RefreshSelection();
 }
 
+void LucAiCanvasPanel::SwitchBoard(std::string room)
+{
+    if (room == m_SharedBoardId || m_Cancel) return;
+    if (auto* canvas = m_Canvas.Get()) canvas->FlushDeferredModelMutation();
+    m_TextEdit.Commit();
+    m_MoveEdit.Commit();
+    if (m_TextResize) m_TextResize->Undo.Commit();
+    m_TextResize.reset();
+    if (m_Dirty && !SaveWorkflow()) return;
+    m_Collaboration.reset();
+    m_SharedBoardId = std::move(room);
+    m_Dirty = false;
+    m_TaskStatus.Clear();
+    m_RunImages.Clear();
+    m_PreviewPath.clear();
+    m_CompareNodeId.clear();
+    m_CompareTakes.clear();
+    m_FrameMove.reset();
+    m_FrameResize.reset();
+    SelectView(m_ListExpanded);
+    LoadWorkflow();
+    if (auto* canvas = m_Canvas.Get())
+    {
+        canvas->SetSelectedNodeId({});
+        canvas->SetModel(&m_Graph);
+        canvas->ReconcileStateWithModel();
+        canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
+        canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
+        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
+    }
+    SetClass(FindById("LucAiPrivateBoard"_sid), "lucai-view-active", m_SharedBoardId.empty());
+    SetClass(FindById("LucAiSharedBoard"_sid), "lucai-view-active", !m_SharedBoardId.empty());
+    m_FramesDirty = m_SelectionDirty = m_ListDirty = m_ResultsDirty = true;
+}
+
 void LucAiCanvasPanel::LoadWorkflow()
 {
     const auto paths = GetCurrentEditorProjectPaths();
     m_ProjectRoot = paths.projectRoot;
-    m_WorkflowPath = paths.projectEditorRoot / kWorkflowFile;
+    m_WorkflowPath = m_SharedBoardId.empty() ? paths.projectEditorRoot / kWorkflowFile :
+        paths.projectEditorRoot / "SharedBoards" / (m_SharedBoardId + ".graph");
+    m_Graph = {};
+    m_WorkflowReadable = true;
     m_Graph.KindId = kGraphKind;
 
     std::error_code error;
@@ -2146,7 +2195,7 @@ void LucAiCanvasPanel::SetStatus(const std::string& status)
 
 void LucAiCanvasPanel::RefreshHistoryButtons()
 {
-    const bool ready = m_Undo && !m_Cancel;
+    const bool ready = m_Undo && !m_Cancel && !m_BoardReadOnly;
     if (auto* button = FindById("LucAiUndo"_sid))
         button->SetEnabled(ready && m_Undo->CanUndo());
     if (auto* button = FindById("LucAiRedo"_sid))
@@ -2161,9 +2210,9 @@ void LucAiCanvasPanel::RefreshRunControls()
     Show(FindById("LucAiPause"_sid), running && !m_Cancel->load() && (m_PauseQueue || m_NextTask + 1 < m_Tasks.size()));
     if (auto* pause = FindById<Button>("LucAiPause"_sid).Get())
         pause->SetText(m_PauseQueue ? "Resume" : "Pause");
-    Show(FindById("LucAiRun"_sid), !running);
+    Show(FindById("LucAiRun"_sid), !running && !m_BoardReadOnly);
     const auto* selected = SelectedNode();
-    Show(FindById("LucAiRerun"_sid), !running && selected && IsGenerator(*selected));
+    Show(FindById("LucAiRerun"_sid), !running && !m_BoardReadOnly && selected && IsGenerator(*selected));
     const StringId editControls[] = {
         "LucAiGraphHost"_sid, "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
@@ -2174,7 +2223,7 @@ void LucAiCanvasPanel::RefreshRunControls()
     for (const auto id : editControls)
     {
         if (auto* control = FindById(id))
-            control->SetEnabled(!running);
+            control->SetEnabled(!running && !m_BoardReadOnly);
     }
 
     if (auto progress = FindById<ProgressBar>("LucAiProgress"_sid).Get())

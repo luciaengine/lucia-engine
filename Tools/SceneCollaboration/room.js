@@ -32,7 +32,7 @@ let peers = [];
 async function post(state, operation, value) {
   const response = await fetch('/v1/rooms/' + encodeURIComponent(state.room) + '/' + operation, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + state.token },
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (state.session ?? state.token) },
     body: JSON.stringify(value),
     signal: AbortSignal.timeout(5000),
   });
@@ -43,6 +43,7 @@ async function post(state, operation, value) {
 
 function showPeers(next, localId) {
   peers = next;
+  byId('members').textContent = next.map(peer => peer.name + (peer.id === localId ? " (you)" : "")).join(", ");
   const previous = peerPicker.value;
   peerPicker.replaceChildren();
   for (const peer of next) {
@@ -215,6 +216,7 @@ async function leave(tellRelay) {
   clearInvite();
   joinForm.hidden = false;
   sessionPanel.hidden = true;
+  byId('members').textContent = '';
   if (tellRelay && state) {
     await post(state, 'leave', { session: state.session }).catch(() => {});
   }
@@ -229,6 +231,11 @@ joinForm.addEventListener('submit', async event => {
     const options = invite ?? { room: data.get('room'), token: data.get('token') };
     const session = await post(options, 'join', { name: data.get('name'), callable: !!globalThis.RTCPeerConnection });
     connection = { ...options, ...session, sequence: 0, afterChat: 0, afterSignal: 0 };
+    const grants = session.permissions;
+    byId('call').parentElement.firstElementChild.hidden = !grants.includes('calls');
+    byId('call').hidden = !grants.includes('calls');
+    messageForm.hidden = !grants.includes('chat');
+    chat.hidden = !grants.includes('chat');
     clearInvite();
     joinForm.elements.token.value = '';
     joinForm.hidden = true;

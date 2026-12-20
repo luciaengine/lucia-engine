@@ -214,6 +214,7 @@ TEST(RayTracingFeaturesTests, RtaoAndRtReflectionsPipelinesCompileOnRayQueryDevi
             MakeBinding(7u, Rendering::DescriptorType::UniformBuffer, "ViewParams"),
             makeStorage(8u, "uExposure"),
             MakeBinding(9u, Rendering::DescriptorType::CombinedImageSampler, "uBlueNoise"),
+            MakeBinding(10u, Rendering::DescriptorType::CombinedImageSampler, "uSpecularRadiance"),
         };
 
         Rendering::ComputePipelineDesc cd{};

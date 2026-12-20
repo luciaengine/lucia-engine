@@ -522,7 +522,8 @@ void NetworkSession::Stop(const char* reason)
     m_Running = false;
     m_LocalPeerId = 0u;
     m_Tick = 0u;
-    m_LatestSnapshotSequence = 0u;
+    m_NewestSnapshotSequence = 0u;
+    m_CompletedSnapshotSequence = 0u;
     m_TickAccumulatorSeconds = 0.0;
     m_Peers.Clear();
     m_Entities.Clear();
@@ -1144,7 +1145,7 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
         uint32 entityCount = 0u;
         if (!ReadU32(data, cursor, sequence) || !ReadU32(data, cursor, entityCount))
             return;
-        if (sequence <= m_LatestSnapshotSequence)
+        if (sequence < m_NewestSnapshotSequence || sequence <= m_CompletedSnapshotSequence)
             return;
 
         for (uint32 i = 0u; i < entityCount; ++i)
@@ -1184,8 +1185,9 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
             if (rec == &scratch && netId != 0ull)
                 m_Entities.InsertOrAssign(netId, scratch);
         }
+        m_NewestSnapshotSequence = sequence;
         if (dgramType == kDgramSnapshotDelta)
-            m_LatestSnapshotSequence = sequence;
+            m_CompletedSnapshotSequence = sequence;
     }
     else if (dgramType == kDgramClientInputAck && IsHost())
     {
@@ -1426,7 +1428,7 @@ void NetworkSession::SendClientInputAndAck()
 
     std::vector<uint8> dgram;
     WriteU8(dgram, kDgramClientInputAck);
-    WriteU32(dgram, m_LatestSnapshotSequence);
+    WriteU32(dgram, m_CompletedSnapshotSequence);
     const uint8 count = static_cast<uint8>(
         std::min<size_t>(m_LocalInputSendWindow.size(), kMaxRedundantInputFrames));
     WriteU8(dgram, count);

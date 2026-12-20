@@ -21,7 +21,8 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D uRadianceOut;
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D uHitDataOut;
 
 struct RtInstanceMaterialGPU {
-    vec4 albedoRoughness;  // rgb = albedo, a = roughness
+    vec3 albedo;
+    uint transmissionArgb;
     vec4 emissiveMetallic; // rgb = emissive, a = metallic
 };
 layout(std430, set = 0, binding = 6) readonly buffer RtMaterialTable {
@@ -29,6 +30,7 @@ layout(std430, set = 0, binding = 6) readonly buffer RtMaterialTable {
 };
 
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
+layout(set = 0, binding = 10) uniform sampler2D uSpecularRadiance;
 
 // A point depth test alone lets the linear color sample pull bright
 // foreground or sky into the reflection across a silhouette.
@@ -61,6 +63,27 @@ bool SampleVisibleHit(vec2 uv, float hitDepth, ivec2 size, out vec3 color)
     return true;
 }
 
+// Hidden hits have no screen normal. Estimate diffuse illumination with
+// a ray-facing normal and reserve the transmitted share for the next hit.
+vec3 ShadeHiddenHit(RtInstanceMaterialGPU mat, vec3 origin, vec3 direction, float t, float bias,
+                    float transmission)
+{
+    float cosine = max(0.0, dot(-direction, normalize(sssr.sunDirMaxDist.xyz)));
+    vec3 diffuse = mat.albedo * max(0.0, 1.0 - mat.emissiveMetallic.a - transmission);
+    if (cosine > 0.0 && any(greaterThan(diffuse, vec3(0.0))))
+    {
+        rayQueryEXT shadow;
+        vec3 from = origin + direction * max(0.0, t - bias);
+        rayQueryInitializeEXT(shadow, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
+                              0xFFu, from, 0.0001, normalize(sssr.sunDirMaxDist.xyz), 10000.0);
+        rayQueryProceedEXT(shadow);
+        if (rayQueryGetIntersectionTypeEXT(shadow, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+            cosine = 0.0;
+    }
+    vec3 light = mat.emissiveMetallic.rgb + diffuse * sssr.sunColorRayBias.rgb * (cosine / GE_PI);
+    return light * GE_PreExposure();
+}
+
 void main()
 {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
@@ -82,10 +105,13 @@ void main()
         vec3 N = GE_DecodeNormalVS(nr);
         vec3 V = normalize(-receiver);
         vec3 H = N;
-        if (!GE_SssrIsMirrorLobe(roughness))
+        float alpha = roughness * roughness;
+        if (roughness < kSssrCurvatureLimit && !GE_SssrIsMirrorLobe(roughness))
+            alpha = GE_SssrRayAlpha(roughness, GE_SssrNormalVariance(uNormalRoughness, px, size, N));
+        if (!GE_SssrIsMirrorLobe(sqrt(alpha)))
         {
             mat3 basis = TangentFrame(N);
-            H = basis * SampleGGXVNDF(transpose(basis) * V, roughness * roughness,
+            H = basis * SampleGGXVNDF(transpose(basis) * V, alpha,
                                       GE_BlueNoise(uBlueNoise, uvec2(px), sssr.frameIndex));
         }
         vec3 L = reflect(-V, H);
@@ -96,11 +122,28 @@ void main()
         vec3 start = receiver + N * bias;
         vec3 origin = (ge_invViewRel * vec4(start, 1.0)).xyz + ge_renderOrigin.xyz * ge_renderOrigin.w;
         vec3 direction = normalize(mat3(ge_invViewRel) * L);
-        rayQueryEXT rq;
-        rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, 0xFFu, origin, bias, direction, sssr.sunDirMaxDist.w);
-        while (rayQueryProceedEXT(rq)) {}
-        if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+        // A visible endpoint already includes the forward glass pass. For a
+        // hidden pane, trace once more to the opaque background. Both queries
+        // share the origin so the distance budget and reprojection agree.
+        vec3 throughput = vec3(1.0);
+        vec3 front = vec3(0.0);
+        float minT = bias;
+        for (int layer = 0; layer < 2; ++layer)
         {
+            uint mask = layer == 0 ? 0xFFu : 1u;
+            rayQueryEXT rq;
+            rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, mask, origin, minT, direction, sssr.sunDirMaxDist.w);
+            while (rayQueryProceedEXT(rq)) {}
+            if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+            {
+                if (layer == 0)
+                {
+                    radiance.a = -1.0;
+                    hit = vec4(-1.0, -1.0, 0.0, 1.0);
+                }
+                break;
+            }
+
             float t = rayQueryGetIntersectionTEXT(rq, true);
             vec3 endpoint = start + L * t;
             float hitDepth;
@@ -111,45 +154,33 @@ void main()
             vec3 color;
             if (visible && SampleVisibleHit(hitUv, hitDepth, size, color))
             {
-                radiance = vec4(color, 1.0);
+                radiance = vec4(front + throughput * color, 1.0);
                 hit = vec4(hitUv, t, 1.0);
+                break;
             }
-            else
-            {
-                // The TLAS has material data but no hit normals. Estimate the
-                // diffuse response with a ray-facing normal. Using the mirror's
-                // normal here creates unbounded grazing highlights.
-                uint index = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
-                if (index < materials.length())
-                {
-                    RtInstanceMaterialGPU mat = materials[index];
-                    float cosine = max(0.0, dot(-direction, normalize(sssr.sunDirMaxDist.xyz)));
-                    vec3 diffuse = mat.albedoRoughness.rgb * (1.0 - mat.emissiveMetallic.a);
-                    if (cosine > 0.0 && any(greaterThan(diffuse, vec3(0.0))))
-                    {
-                        rayQueryEXT shadow;
-                        vec3 from = origin + direction * max(0.0, t - bias);
-                        rayQueryInitializeEXT(shadow, uTlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT,
-                                              0xFFu, from, 0.0001, normalize(sssr.sunDirMaxDist.xyz), 10000.0);
-                        rayQueryProceedEXT(shadow);
-                        if (rayQueryGetIntersectionTypeEXT(shadow, true) != gl_RayQueryCommittedIntersectionNoneEXT)
-                            cosine = 0.0;
-                    }
-                    vec3 light = mat.emissiveMetallic.rgb + diffuse * sssr.sunColorRayBias.rgb * (cosine / GE_PI);
-                    // Only emission is known directly at a hidden hit. Let the forward
-                    // probe carry the remaining weight for estimated diffuse light.
-                    float confidence = any(greaterThan(mat.emissiveMetallic.rgb, vec3(0.0)))
-                        ? 1.0 : kEnvFallbackConfidence;
-                    radiance = vec4(light * GE_PreExposure(), confidence);
-                    // A hidden endpoint has no motion vector. Keep its virtual distance.
-                    hit = vec4(-1.0, -1.0, t, confidence);
-                }
-            }
-        }
-        else
-        {
-            radiance.a = -1.0;
-            hit = vec4(-1.0, -1.0, 0.0, 1.0);
+
+            uint index = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
+            if (index >= materials.length())
+                break;
+            RtInstanceMaterialGPU mat = materials[index];
+            vec4 transmission = unpackUnorm4x8(mat.transmissionArgb).bgra;
+            vec3 light = ShadeHiddenHit(mat, origin, direction, t, bias, transmission.a);
+            float confidence = any(greaterThan(mat.emissiveMetallic.rgb, vec3(0.0)))
+                ? 1.0 : kEnvFallbackConfidence;
+            radiance = vec4(front + throughput * light, confidence);
+            hit = vec4(-1.0, -1.0, t, confidence);
+            if (layer != 0 || transmission.a == 0.0)
+                break;
+
+            front = light;
+            throughput = transmission.rgb * transmission.a;
+            // The composited probe alone cannot carry the pane's tint. Use
+            // the same pre-exposed incident radiance as screen-space misses.
+            radiance = vec4(front + throughput * texelFetch(uSpecularRadiance, px, 0).rgb, 1.0);
+            hit.w = 1.0;
+            minT = t + bias;
+            if (minT >= sssr.sunDirMaxDist.w)
+                break;
         }
     }
     imageStore(uRadianceOut, px, radiance);

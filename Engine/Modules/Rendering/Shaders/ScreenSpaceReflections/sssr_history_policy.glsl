@@ -21,6 +21,30 @@ bool GE_SssrIsMirrorLobe(float roughness)
     return roughness < 0.06f;
 }
 
+// The forward pass adds normal variance in alpha squared. Adjacent rays already
+// span that variation during reconstruction. Keep the remaining material lobe.
+// Allow for packed normal rounding, but reject jumps across unrelated surfaces.
+const float kSssrCurvatureLimit = 0.24f;
+float GE_SssrRayAlpha(float roughness, float normalVariance)
+{
+    float alpha = roughness * roughness;
+    if (!(normalVariance > 0.0f) || roughness >= kSssrCurvatureLimit)
+        return alpha;
+
+    float variance = alpha * alpha;
+    float ratio = normalVariance / max(variance, 1e-8f);
+    float agreement = 1.0f - smoothstep(1.08f, 1.5f, ratio);
+    float polished = 1.0f - smoothstep(0.16f, kSssrCurvatureLimit, roughness);
+    return sqrt(max(variance - normalVariance * agreement * polished, 0.0f));
+}
+
+float GE_SssrPolishedWeight(float alpha, float coverage, bool hardware)
+{
+    if (!hardware || !(coverage >= 1.0f))
+        return 0.0f;
+    return 1.0f - smoothstep(0.01f, 0.025f, alpha);
+}
+
 // The frame the march start offset reads its blue noise at. A mirror lobe gets
 // spatial noise only, so a still view gives the same hits every frame.
 uint GE_SssrStartOffsetFrame(float roughness, uint frameIndex)

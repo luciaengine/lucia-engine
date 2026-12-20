@@ -3,6 +3,14 @@
 #include "Mathematics/Interpolation.h"
 
 #include "Core/Engine.h"
+#include "Panels/ConfirmActionModal.h"
+#include "UI/ControlLayoutLoader.h"
+#include "UI/Controls/Checkbox.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/TextField.h"
+#include "UI/UIEvents.h"
+#include "Platform/Clipboard.h"
 #include "Editor/EditorPaths.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Platform/Process.h"
@@ -13,6 +21,7 @@
 #include "Types/PathUtils.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -34,6 +43,16 @@ constexpr auto kPresenceInterval = 67ms;
 constexpr auto kRetryInterval = 1s;
 constexpr auto kLocalPresenceTimeout = 2s;
 constexpr std::size_t kMaxPeers = 12;
+constexpr std::array kPermissions{"board", "cursors", "edits", "chat", "calls"};
+
+std::vector<std::string> SelectedPermissions(UIElement& form)
+{
+    std::vector<std::string> selected;
+    for (const auto* name : kPermissions)
+        if (auto* box = form.FindById<Checkbox>(HashStringId(name)).Get(); box && box->IsChecked())
+            selected.emplace_back(name);
+    return selected;
+}
 
 std::string Environment(const char* key)
 {
@@ -139,7 +158,8 @@ std::optional<Configuration> ReadConfiguration()
 {
     auto base = Environment("LUCIA_COLLAB_RELAY");
     const auto room = Environment("LUCIA_COLLAB_ROOM");
-    auto key = Environment("LUCIA_COLLAB_TOKEN");
+    auto key = Environment("LUCIA_COLLAB_HOST_TOKEN");
+    if (key.empty()) key = Environment("LUCIA_COLLAB_TOKEN");
     auto name = Environment("LUCIA_COLLAB_NAME");
     while (!base.empty() && base.back() == '/')
         base.pop_back();
@@ -168,7 +188,8 @@ public:
     {
         const auto shared = Network;
         const std::string endpoint = std::format("{}/{}", Config.Endpoint, operation);
-        const auto key = Config.Key;
+        Operation = operation;
+        const auto key = Session.empty() ? Config.Key : Session;
         const std::string payload = request.dump(-1, ' ', false, Json::error_handler_t::replace);
         Task = Channel.Submit([shared, endpoint, key, payload] {
             auto answer = HttpClient::PostJson(endpoint, {{"Authorization", "Bearer " + key}}, payload,
@@ -192,6 +213,8 @@ public:
         Task = {};
         if (reply->statusCode == 401)
         {
+            Ended = true;
+            Notice = "Session access expired or was removed.";
             Session.clear();
             LocalId.clear();
             Peers.clear();
@@ -200,6 +223,7 @@ public:
         }
         if (reply->statusCode != 200)
         {
+            if (Operation != "sync") Notice = "The relay could not complete the session request.";
             NextPoll = now + kRetryInterval;
             return;
         }
@@ -217,12 +241,43 @@ public:
                 auto id = answer.value("id", std::string{});
                 if (IsRoomIdentifier(session) && IsRoomIdentifier(id))
                 {
+                    BoardId = answer.value("boardId", std::string{});
+                    if (!IsRoomIdentifier(BoardId))
+                    {
+                        Ended = true;
+                        Notice = "This session needs an updated collaboration relay.";
+                        return;
+                    }
+                    Role = answer.at("role").get<std::string>();
+                    Permissions = answer.at("permissions").get<std::vector<std::string>>();
                     Session = std::move(session);
                     LocalId = std::move(id);
                 }
             }
-            else
+            else if (Operation == "invite")
             {
+                const auto ticket = answer.at("ticket").get<std::string>();
+                if (IsRoomIdentifier(ticket))
+                {
+                    const auto link = Config.Relay + "/#room=" + HttpClient::UrlEncode(Config.Room) +
+                                      "&token=" + HttpClient::UrlEncode(ticket);
+                    Platform::SetClipboardText(link.c_str());
+                    Notice = "Invite copied. It works once and expires in 5 minutes.";
+                }
+            }
+            else if (Operation == "close" || Operation == "leave")
+                Ended = true;
+            else if (Operation == "sync")
+            {
+                Members.clear();
+                for (const auto& member : answer.at("peers"))
+                {
+                    auto id = member.at("id").get<std::string>();
+                    auto name = member.at("name").get<std::string>();
+                    const auto role = member.at("role").get<std::string>();
+                    if (id != LocalId && IsRoomIdentifier(id) && name.size() <= 192)
+                        Members.push_back({std::move(id), std::move(name), role});
+                }
                 Peers = ReadPeers(answer, LocalId);
                 LastPresence = now;
             }
@@ -233,6 +288,15 @@ public:
         }
     }
 
+    struct Member { std::string Id, Name, Role; };
+    std::vector<Member> Members;
+    std::vector<std::string> Permissions;
+    bool Allows(std::string_view permission) const { return std::ranges::find(Permissions, permission) != Permissions.end(); }
+    std::string Operation, Role, BoardId, Notice;
+    std::string PendingAction;
+    Json PendingData;
+    bool Ended = false;
+    bool Closing = false;
     Configuration Config;
     JobSystem::JobChannel Channel;
     std::shared_ptr<NetworkState> Network;
@@ -262,7 +326,7 @@ public:
         launch.Executable = FindRelayRuntime();
         launch.Arguments = {PathToUtf8(script), "--editor", std::to_string(Platform::GetCurrentProcessId())};
         // Do not pass a hosted room credential to the owned local relay.
-        launch.Environment = {{"LUCIA_COLLAB_TOKEN", std::nullopt}, {"LUCIA_COLLAB_STATE", std::nullopt}};
+        launch.Environment = {{"LUCIA_COLLAB_HOST_TOKEN", std::nullopt}, {"LUCIA_COLLAB_TOKEN", std::nullopt}, {"LUCIA_COLLAB_STATE", std::nullopt}};
         (void)Channel.Submit([shared, launch = std::move(launch), name = std::move(name)] {
             if (!shared->Cancel.load())
             {
@@ -304,13 +368,14 @@ public:
     Clock::time_point Deadline;
 };
 
-bool SceneCollaborationSession::Start(const std::filesystem::path& project)
+bool SceneCollaborationSession::Start(const std::filesystem::path& project, std::vector<std::string> permissions, std::string name)
 {
     if (IsStarted() || project.empty())
         return false;
-    m_Initialized = true;
+    m_Permissions = std::move(permissions);
     if (auto config = ReadConfiguration())
     {
+        if (!name.empty()) config->Name = name;
         m_State = std::make_unique<State>(std::move(*config));
         m_State->InitialProject = project;
         return true;
@@ -329,7 +394,7 @@ bool SceneCollaborationSession::Start(const std::filesystem::path& project)
         return false;
     }
 
-    auto name = Environment("LUCIA_COLLAB_NAME");
+    if (name.empty()) name = Environment("LUCIA_COLLAB_NAME");
     if (name.empty() || name.size() > 48)
         name = "Host";
     m_LocalRelay = std::make_unique<LocalRelay>(project, script, std::move(name));
@@ -377,12 +442,6 @@ SceneCollaborationSession::~SceneCollaborationSession() = default;
 void SceneCollaborationSession::Update(const std::filesystem::path& project,
                                       const std::filesystem::path& scene, ECS::World* world)
 {
-    if (!m_Initialized)
-    {
-        m_Initialized = true;
-        if (auto config = ReadConfiguration())
-            m_State = std::make_unique<State>(std::move(*config));
-    }
     if (m_LocalRelay && project != m_LocalRelay->Project)
         Stop();
     PollLocalRelay();
@@ -399,8 +458,17 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
 
     const auto now = Clock::now();
     state.Receive(now);
+    if (!state.Notice.empty()) m_Notice = std::exchange(state.Notice, {});
+    if (state.Ended)
+    {
+        Stop();
+        return;
+    }
     if (now - state.LastPresence > kLocalPresenceTimeout)
+    {
+        state.Members.clear();
         state.Peers.clear();
+    }
 
     if (scene != state.ScenePath)
     {
@@ -413,7 +481,7 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
     for (auto* pane : SceneViewportRegistry::GetLive())
     {
         std::vector<CollaborationCursor> markers;
-        if (world && !state.SceneKey.empty() && pane->GetWorld() == world)
+        if (state.Allows("cursors") && world && !state.SceneKey.empty() && pane->GetWorld() == world)
         {
             const auto& view = pane->GetSlot();
             for (const auto& peer : state.Peers)
@@ -438,7 +506,15 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
         return;
     state.NextPoll = now + (state.Session.empty() ? kRetryInterval : kPresenceInterval);
     if (state.Session.empty())
-        state.Send("join", {{"name", state.Config.Name}});
+        state.Send("join", {{"name", state.Config.Name}, {"permissions", m_Permissions}});
+    else if (state.Closing)
+        state.Send(IsHost() ? "close" : "leave", {{"session", state.Session}});
+    else if (!state.PendingAction.empty())
+    {
+        auto operation = std::exchange(state.PendingAction, {});
+        state.PendingData["session"] = state.Session;
+        state.Send(operation.c_str(), state.PendingData);
+    }
     else
         state.Send("sync", {{"session", state.Session}, {"sequence", ++state.Sequence},
             {"cursor", std::move(cursor)}, {"cursorOnly", true}});
@@ -447,24 +523,168 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
 std::optional<SceneCollaborationSession::BoardConnection> SceneCollaborationSession::GetBoardConnection(
     const std::filesystem::path& project) const
 {
-    if (!m_State || m_State->InitialProject != project || m_State->Session.empty())
+    if (!m_State || m_State->InitialProject != project || m_State->Session.empty() || !m_State->Allows("board") || m_State->Closing)
         return std::nullopt;
-    return BoardConnection{m_State->Config.Endpoint, m_State->Config.Key, m_State->Session};
+    return BoardConnection{m_State->Config.Endpoint, m_State->Session, m_LocalRelay ? "local" : m_State->BoardId, m_State->Role != "viewer"};
 }
 
 bool SceneCollaborationSession::CanInvite() const
 {
-    return m_State && !m_State->Session.empty() &&
+    return IsHost() && !m_State->Closing && !m_State->Session.empty() &&
            Clock::now() - m_State->LastPresence <= kLocalPresenceTimeout;
 }
 
-std::string SceneCollaborationSession::InviteLink() const
+bool SceneCollaborationSession::IsHost() const
 {
-    if (!CanInvite())
-        return {};
-    const auto& config = m_State->Config;
-    return config.Relay + "/#room=" + HttpClient::UrlEncode(config.Room) +
-           "&token=" + HttpClient::UrlEncode(config.Key);
+    return m_State && m_State->Role == "host";
+}
+
+size_t SceneCollaborationSession::ParticipantCount() const
+{
+    return m_State ? m_State->Members.size() : 0;
+}
+
+void SceneCollaborationSession::RequestEnd()
+{
+    if (m_LocalRelay || !m_State || m_State->Session.empty())
+    {
+        Stop();
+        m_Notice = "Session ended.";
+        return;
+    }
+    m_State->Closing = true;
+}
+
+void SceneCollaborationSession::RequestStart(UIElement& root)
+{
+    const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
+    if (project.empty())
+    {
+        m_Notice = "Open a project before starting a session.";
+        return;
+    }
+    auto* modal = ConfirmActionModal::FindOrCreate(root, "CollaborationStart");
+    if (!modal) return;
+    auto* content = modal->FindById("confirm-action-content"_sid);
+    if (!content) return;
+    auto* form = content->FindById("SessionSharing"_sid);
+    if (!form)
+    {
+        form = ControlLayoutLoader::Mount(*content, "UI/controls/SessionSharing/SessionSharing.uxml");
+        if (!form) return;
+        if (auto* board = form->FindById<Checkbox>("board"_sid).Get())
+            board->SetChecked(true);
+        if (auto* join = form->FindById<Button>("SessionJoinInvite"_sid).Get())
+            join->RegisterEventHandler(kEventButtonClick, [this, form, modal](UIEvent&) {
+                const auto invite = Platform::GetClipboardText();
+                const auto fragment = invite.find("/#room=");
+                const auto token = invite.find("&token=", fragment);
+                const auto relay = invite.substr(0, fragment);
+                if (fragment == std::string::npos || token == std::string::npos ||
+                    token < fragment + 7 || relay.find_first_of("@?#\\ \r\n\t") != std::string::npos ||
+                    !(relay.starts_with("https://") || relay.starts_with("http://127.0.0.1:")))
+                {
+                    m_Notice = "Copy a collaboration invite link first.";
+                    return;
+                }
+                const auto room = invite.substr(fragment + 7, token - fragment - 7);
+                const auto ticket = invite.substr(token + 7);
+                if (!IsRoomIdentifier(room) || !IsRoomIdentifier(ticket) || ticket.size() < 24)
+                {
+                    m_Notice = "The copied invite is invalid.";
+                    return;
+                }
+                const auto project = EngineCore::GetInstance().GetWorkspaceRoot();
+                if (IsStarted() || project.empty()) return;
+                const auto* field = form->FindById<TextField>("SessionDisplayName"_sid).Get();
+                auto name = field ? field->GetValue() : std::string{};
+                if (name.empty() || name.size() > 48) name = "Guest";
+                m_State = std::make_unique<State>(MakeConfiguration(relay, room, ticket, std::move(name)));
+                m_State->InitialProject = project;
+                m_Permissions = SelectedPermissions(*form);
+                modal->Hide();
+                m_Notice = "Joining collaboration session.";
+            });
+    }
+    modal->SetOnConfirm([this, form, project] {
+        const auto* field = form->FindById<TextField>("SessionDisplayName"_sid).Get();
+        auto name = field ? field->GetValue() : std::string{};
+        if (name.size() > 48) { m_Notice = "Use a display name of 48 bytes or fewer."; return; }
+        if (project == EngineCore::GetInstance().GetWorkspaceRoot() && Start(project, SelectedPermissions(*form), std::move(name)))
+            m_Notice = "Starting collaboration session.";
+    });
+    const auto config = ReadConfiguration();
+    modal->Show("Start collaboration session", config ?
+        "Connect to the configured room. Choose what to share." :
+        "Open a room on this computer. Choose what to share.", "Start Session");
+}
+
+void SceneCollaborationSession::RequestInvite(UIElement& root)
+{
+    if (!CanInvite()) return;
+    auto* modal = ConfirmActionModal::FindOrCreate(root, "CollaborationInvite");
+    if (!modal) return;
+    auto* content = modal->FindById("confirm-action-content"_sid);
+    if (!content) return;
+    auto* form = content->FindById("SessionInviteOptions"_sid);
+    if (!form) form = ControlLayoutLoader::Mount(*content, "UI/controls/SessionSharing/Invite.uxml");
+    if (!form) return;
+    for (const auto* name : kPermissions)
+        if (auto* box = form->FindById<Checkbox>(HashStringId(name)).Get())
+        {
+            box->SetChecked(m_State->Allows(name));
+            box->SetEnabled(m_State->Allows(name));
+        }
+    const auto edit = form->FindById<Checkbox>("SessionAllowEdit"_sid);
+    if (!edit.Get()) return;
+    edit.Get()->SetChecked(false);
+    modal->SetOnConfirm([this, form, edit, session = m_State->Session] {
+        if (!CanInvite() || m_State->Session != session || !edit.Get()) return;
+        m_State->PendingAction = "invite";
+        m_State->PendingData = {{"role", edit.Get()->IsChecked() ? "editor" : "viewer"},
+                                {"permissions", SelectedPermissions(*form)}};
+    });
+    modal->Show("Invite a collaborator", "Share this link privately. One person can use it\nwithin 5 minutes.", "Copy Invite");
+}
+
+void SceneCollaborationSession::ShowParticipants(UIElement& root)
+{
+    if (!m_State) return;
+    auto* modal = ConfirmActionModal::FindOrCreate(root, "CollaborationParticipants");
+    if (!modal) return;
+    std::string names;
+    std::vector<Dropdown::Option> choices;
+    for (const auto& member : m_State->Members)
+    {
+        names += member.Name + " (" + member.Role + ")\n";
+        if (member.Role != "host") choices.push_back({member.Id, member.Name});
+    }
+    auto* content = modal->FindById("confirm-action-content"_sid);
+    if (!content) return;
+    auto* form = content->FindById("SessionParticipantOptions"_sid);
+    if (!form) form = ControlLayoutLoader::Mount(*content, "UI/controls/SessionSharing/Participants.uxml");
+    if (!form) return;
+    const auto pick = form->FindById<Dropdown>("SessionRemoveMember"_sid);
+    if (!pick.Get()) return;
+    if (!IsHost() || choices.empty())
+    {
+        form->AddClass("hidden");
+        modal->SetOnConfirm({});
+        ConfirmActionModal::Notice notice{};
+        notice.Title = "Participants";
+        notice.Message = names.empty() ? "No other participants are connected." : names;
+        notice.DismissLabel = "Done";
+        modal->ShowNotice(notice);
+        return;
+    }
+    form->RemoveClass("hidden");
+    pick.Get()->SetOptions(choices);
+    modal->SetOnConfirm([this, pick, session = m_State->Session] {
+        if (!IsHost() || m_State->Session != session || !pick.Get()) return;
+        m_State->PendingAction = "remove";
+        m_State->PendingData = {{"id", pick.Get()->GetSelectedValue()}};
+    });
+    modal->Show("Participants", names + "Choose a participant to disconnect.", "Remove Participant");
 }
 
 void SceneCollaborationSession::Stop()

@@ -52,7 +52,7 @@ HttpClient::HttpResponse Post(const Connection& connection, const char* operatio
 {
     payload["session"] = connection.Session;
     return HttpClient::PostJson(std::format("{}/{}", connection.Endpoint, operation),
-        {{"Authorization", "Bearer " + connection.Key}}, payload.dump(),
+        {{"Authorization", "Bearer " + connection.Session}}, payload.dump(),
         {.Timeout = 12s, .MaxResponseBytes = kBoardLimit + 4096, .Cancellation = &cancel});
 }
 
@@ -518,7 +518,7 @@ void CanvasBoardCollaboration::UpdateReferences(const std::filesystem::path& pro
         state.CheckAfter = now + 5s;
         return;
     }
-    const auto source = m_LocalReferences.Contains(next) ? ResolveCanvasAsset(project, next) : std::filesystem::path{};
+    const auto source = connection.CanEdit && m_LocalReferences.Contains(next) ? ResolveCanvasAsset(project, next) : std::filesystem::path{};
     const auto baseline = project / ".Editor/AIReferenceSync" / MediaVersion(connection.Endpoint) / cache.filename();
     std::vector<SelectedReferenceVersion> choices;
     const auto queueVersion = [&project, &next, &choices](const std::string& version) {
@@ -588,17 +588,11 @@ void CanvasBoardCollaboration::StartMediaTransfer(const Connection& connection, 
         m_TransferringOriginal = false;
 }
 
-void CanvasBoardCollaboration::Pause()
-{
-    if (!m_Session.empty())
-        m_Status = "AI Board reconnecting…";
-}
-
 void CanvasBoardCollaboration::Update(const std::filesystem::path& project, const Connection& connection,
                                      const Graph::Model& current, bool stable, const Apply& apply,
                                      const MediaReady& mediaReady)
 {
-    if (m_Endpoint != connection.Endpoint || m_Key != connection.Key || m_Session != connection.Session)
+    if (m_Endpoint != connection.Endpoint || m_BoardId != connection.BoardId || m_Session != connection.Session)
     {
         m_Cancel->store(true);
         m_Cancel = std::make_shared<std::atomic<bool>>(false);
@@ -611,7 +605,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         m_MediaRetry.Clear();
         m_NextBoard = m_NextMedia = m_NextReferenceCheck = {};
         m_Status = "Connecting AI Board…";
-        if (m_Endpoint != connection.Endpoint || m_Key != connection.Key)
+        if (m_Endpoint != connection.Endpoint || m_BoardId != connection.BoardId)
         {
             m_Revision = 0;
             m_Ready = false;
@@ -623,7 +617,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
             m_References.Clear();
         }
         m_Endpoint = connection.Endpoint;
-        m_Key = connection.Key;
+        m_BoardId = connection.BoardId;
         m_Session = connection.Session;
     }
 
@@ -725,7 +719,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
     if (stable && !m_BoardJob.IsValid() && now >= m_NextBoard)
     {
         const auto local = SharedGraph(current);
-        m_Sent = m_Ready && local != m_Shared ? local : std::string{};
+        m_Sent = connection.CanEdit && m_Ready && local != m_Shared ? local : std::string{};
         auto request = Json{{"revision", m_Revision}};
         if (!m_Sent.empty())
             request["graph"] = Json::parse(m_Sent);
@@ -745,7 +739,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         const auto request = std::move(*m_OriginalRequest);
         m_OriginalRequest.reset();
         const auto file = ResolveCanvasAsset(project, request.Path);
-        if (!file.empty())
+        if (!file.empty() && (connection.CanEdit || request.Action != OriginalAction::Share))
             StartMediaTransfer(connection, file, request.Path, request.Action == OriginalAction::Share, true);
         return;
     }
@@ -773,7 +767,7 @@ void CanvasBoardCollaboration::Update(const std::filesystem::path& project, cons
         std::error_code error;
         const bool present = std::filesystem::is_regular_file(file, error);
         const auto proxy = SharedVideoPreviewPath(relative);
-        if (present && !m_LocalTakes.Contains(relative))
+        if (present && (!connection.CanEdit || !m_LocalTakes.Contains(relative)))
             continue;
         const auto destination = !present && !proxy.empty() ? ResolveCanvasAsset(project, proxy) : file;
         if (!present && std::filesystem::is_regular_file(destination, error))

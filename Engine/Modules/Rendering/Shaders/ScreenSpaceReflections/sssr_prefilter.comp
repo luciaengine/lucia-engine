@@ -374,6 +374,20 @@ void main()
     // against this fringe. Rounded so the loop bound is exact.
     int radius = int(mix(float(kRadiusNarrow), float(kRadiusAliased), aliasing) + 0.5);
     float neighborAmplitude = mix(kNeighborWeightFloor, 1.0, aliasing);
+
+    // Full hardware coverage resolves fine reflected edges directly. A wider
+    // gather there treats branch silhouettes as noise. Keep the full adaptive
+    // footprint for sparse windows, screen marches and rough materials.
+    bool hardware = sssr.sssrMaxSteps == 0;
+    if (hardware && coverage >= 1.0 && centerRoughness < kSssrCurvatureLimit)
+    {
+        float variance = GE_SssrNormalVariance(uNormalRoughness, pixel, size, centerNormal);
+        float alpha = GE_SssrRayAlpha(centerRoughness, variance);
+        float polished = GE_SssrPolishedWeight(alpha, coverage, hardware);
+        radius = int(mix(float(radius), 1.0, polished) + 0.5);
+        neighborAmplitude = mix(neighborAmplitude, 0.32, polished);
+    }
+
     // Normalises the spatial falloff to the current footprint, so the outermost
     // tap always lands at exp(-1) whatever the radius.
     float reachSq = max(float(radius * radius), 1.0);

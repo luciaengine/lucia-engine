@@ -134,7 +134,7 @@ TEST_F(EditorTopToolbarTest, BudgetFollowsSearchAndOpensItsPanelOnce)
     EXPECT_EQ(ids, (std::vector<std::string>{
         "TopToolbarLeft1", "TopToolbarLeft2", "TopToolbarPackages", "TopToolbarLeft3",
         "TopToolbarTodos", "TopToolbarBookmarks", "TopToolbarBuild", "TopToolbarSettings",
-        "TopToolbarLog", "TopToolbarMixer", "TopToolbarRight1", "TopToolbarHelp",
+        "TopToolbarLog", "TopToolbarMixer", "TopToolbarRight1", "TopToolbarPanel.LucAiCanvas", "TopToolbarHelp",
         "TopToolbarPanel.Assistant", "TopToolbarUniversalSearch", "TopToolbarPanel.PerformanceBudget"}));
 
     auto* budget = dynamic_cast<Button*>(root->FindById(GameEngine::HashStringId("TopToolbarPanel.PerformanceBudget")));
@@ -145,7 +145,7 @@ TEST_F(EditorTopToolbarTest, BudgetFollowsSearchAndOpensItsPanelOnce)
     EXPECT_EQ(opened, (std::vector<std::string>{"PerformanceBudget"}));
 }
 
-TEST_F(EditorTopToolbarTest, AiBoardSitsBesideShaderGraphAndOpensItsPanelOnce)
+TEST_F(EditorTopToolbarTest, AiBoardOpensOnceFromTheLeftToolbar)
 {
     std::ifstream in(GameEngine::TestPaths::ExecutableDirectory() / "Assets/UI/controls/EditorTopToolbar.uxml");
     ASSERT_TRUE(in);
@@ -165,16 +165,10 @@ TEST_F(EditorTopToolbarTest, AiBoardSitsBesideShaderGraphAndOpensItsPanelOnce)
     toolbar.SyncPanelButtons(root.get());
     toolbar.SyncPanelButtons(root.get());
 
-    auto* graph = root->FindById(GameEngine::HashStringId("TopToolbarNodeGraph"));
     auto* board = dynamic_cast<Button*>(root->FindById(GameEngine::HashStringId("TopToolbarPanel.LucAiCanvas")));
-    ASSERT_NE(graph, nullptr);
     ASSERT_NE(board, nullptr);
-    ASSERT_EQ(board->GetParent(), graph->GetParent());
-    const auto& buttons = graph->GetParent()->GetChildren();
-    auto graphPosition = std::ranges::find_if(buttons, [graph](const auto& button) { return button.get() == graph; });
-    ASSERT_NE(graphPosition, buttons.end());
-    ASSERT_NE(std::next(graphPosition), buttons.end());
-    EXPECT_EQ(std::next(graphPosition)->get(), board);
+    ASSERT_NE(board->GetParent(), nullptr);
+    EXPECT_TRUE(board->GetParent()->HasClass("toolbar-icons-left"));
     EXPECT_EQ(board->GetTooltip(), "AI Board");
     EXPECT_TRUE(board->HasClass("ai-board-icon"));
     EXPECT_FALSE(board->HasClass("hidden"));

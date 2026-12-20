@@ -17,6 +17,7 @@
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
+#include "Types/ColorUtils.h"
 #include "Types/FlatSet.h"
 #include "Types/StringId.h"
 
@@ -801,7 +802,8 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
 
     constexpr float kMaxSaneWorldUnits = 1.0e6f;
     const StringId kBaseColorId = HashStringId("baseColor");
-    const StringId kRoughnessId = HashStringId("roughness");
+    const StringId kTransmissionColorId = HashStringId("transmissionColor");
+    const StringId kTransmissionWeightId = HashStringId("transmissionWeight");
     const StringId kMetallicId = HashStringId("metallic");
     const StringId kEmissiveId = HashStringId("emissive");
     const StringId kLuminanceId = HashStringId("emissionLuminance");
@@ -828,16 +830,13 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
         for (uint32_t r = 0u; r < 3u; ++r)
             for (uint32_t c = 0u; c < 4u; ++c)
                 dst.Transform[r * 4u + c] = elem[c * 4u + r];
-        dst.CustomIndexAndMask = (rowIdx & 0x00FFFFFFu) | (0xFFu << 24);
         dst.SbtOffsetAndFlags =
             (Rendering::kTlasInstanceFlagTriangleFacingCullDisable | Rendering::kTlasInstanceFlagForceOpaque) << 24;
         dst.BlasAddress = blasAddress;
-        tlasInstances.push_back(dst);
 
         RtInstanceMaterialGPU matRow{};
         Mathematics::Vector4 baseColor(0.65f, 0.65f, 0.65f, 1.0f);
         Mathematics::Vector3 emissive(0.0f, 0.0f, 0.0f);
-        float roughness = 0.5f;
         float metallic = 0.0f;
         if (materials && inst.materialIndex != Rendering::kTombstoneIndex)
         {
@@ -854,15 +853,28 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
                     const auto emission = ComputeDDGIEmissive(tint, mat->GetFloat(kLuminanceId, 0.0f));
                     emissive = Mathematics::Vector3{emission.Color.r, emission.Color.g, emission.Color.b};
                 }
-                roughness = mat->GetFloat(kRoughnessId, roughness);
                 metallic = mat->GetFloat(kMetallicId, metallic);
+                if (Rendering::HasKeyword(mat->GetVariantKey().materialKeywords,
+                                          Rendering::MaterialKeyword::Transmission))
+                {
+                    Mathematics::Vector3 tint{1.0f, 1.0f, 1.0f};
+                    mat->GetVector(kTransmissionColorId, &tint.x, 3);
+                    const float weight = Math::Clamp01(mat->GetFloat(kTransmissionWeightId, 1.0f)) *
+                                         (1.0f - Math::Clamp01(metallic));
+                    if (weight > 0.0f)
+                        matRow.TransmissionArgb = ColorUtils::PackArgbRounded(tint.x, tint.y, tint.z, weight);
+                }
             }
         }
-        matRow.AlbedoRoughness = Mathematics::Vector4{
+        // The first ray and AO see both masks. A continuation through a thin
+        // dielectric requests bit zero to avoid hitting its back surface.
+        const uint32_t mask = (matRow.TransmissionArgb >> 24) != 0u ? 2u : 0xFFu;
+        dst.CustomIndexAndMask = (rowIdx & 0x00FFFFFFu) | (mask << 24);
+        tlasInstances.push_back(dst);
+        matRow.Albedo = Mathematics::Vector3{
             std::max(0.0f, baseColor.x * inst.custom0.x),
             std::max(0.0f, baseColor.y * inst.custom0.y),
             std::max(0.0f, baseColor.z * inst.custom0.z),
-            std::clamp(roughness, 0.04f, 1.0f),
         };
         matRow.EmissiveMetallic = Mathematics::Vector4{
             std::max(0.0f, emissive.x),
