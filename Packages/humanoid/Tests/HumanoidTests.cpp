@@ -2916,7 +2916,6 @@ TEST(Humanoid, ReusedOutfitDropsOldLayersAndRechecksMovingFaceBounds)
     }
     EXPECT_TRUE(crossed);
 }
-}
 
 TEST(Humanoid, ParallelBodyProjectionRetainsSupportAndFaceOrderAcrossSpatialSplits)
 {
@@ -2949,4 +2948,5 @@ TEST(Humanoid, ParallelBodyProjectionRetainsSupportAndFaceOrderAcrossSpatialSpli
             EXPECT_EQ(serial.FaceCorrection(p,q,r,.001f),parallel.FaceCorrection(p,q,r,.001f));
         }
     }
+}
 }
