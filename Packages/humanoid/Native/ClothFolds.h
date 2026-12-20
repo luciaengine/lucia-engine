@@ -153,9 +153,23 @@ public:
         for (uint32 i = 0; i < rig.PaletteJointCount(); ++i)
         {
             const size_t bone = rig.HasJointTable() ? rig.JointNodes[i] : i;
-            if (bone >= rig.BoneNames.size() || bone >= rig.BindPose.size()/16)
+            if (bone >= rig.BoneNames.size())
                 continue;
-            const Joint joint{i,glm::make_vec3(rig.BindPose.data()+16*bone+12)};
+            // The glTF loader fills inverse binds by node and leaves the
+            // forward bind buffer zeroed. Recover model-space joint centers.
+            glm::mat4 bind(0);
+            if (bone < rig.BindPose.size()/16)
+                bind = glm::make_mat4(rig.BindPose.data()+16*bone);
+            if (bind[3][3] == 0)
+            {
+                if (bone >= rig.InverseBind.size()/16)
+                    continue;
+                const auto inverse = glm::make_mat4(rig.InverseBind.data()+16*bone);
+                if (glm::determinant(inverse) == 0)
+                    continue;
+                bind = glm::inverse(inverse);
+            }
+            const Joint joint{i,glm::vec3(bind[3])};
             const auto& name = rig.BoneNames[bone];
             if (name == "spine_04")
                 m_UpperSpine[0] = i;

@@ -2171,6 +2171,22 @@ TEST(Humanoid, ImportedHoodieLowersFoldsOnlyWithBothArmsDown)
     EXPECT_EQ(binding.Pose(palette).Lower(left),left);
 }
 
+TEST(Humanoid, ImportedJointRecoversRestPositionFromGltfInverseBind)
+{
+    Animation::SkeletonData rig;
+    rig.BoneNames = {"foot_l"};
+    rig.BoneCount = 1;
+    rig.BindPose.resize(16,0.f);
+    glm::mat4 inverse(1);
+    inverse[3][1] = -.12f;
+    rig.InverseBind.assign(glm::value_ptr(inverse),glm::value_ptr(inverse)+16);
+    const glm::mat4 identity(1);
+    ClothRig binding;
+    binding.Bind(rig);
+    const auto pose = binding.Pose({glm::value_ptr(identity),16});
+    EXPECT_NEAR(pose.Left.Foot.Posed.y,.12,.00001);
+}
+
 TEST(Humanoid, ImportedShoeAndCuffFollowTheirOwnJoints)
 {
     Animation::SkeletonData rig;
