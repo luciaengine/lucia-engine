@@ -192,14 +192,10 @@ public:
                 return Joint{};
             const glm::dmat4 matrix = glm::make_mat4(palette.data()+16*joint.Index);
             joint.Posed = Point(matrix*glm::dvec4(joint.Rest,1));
-            glm::dmat3 basis(matrix);
+            const glm::dmat3 basis(matrix);
             for (int i = 0; i < 3; ++i)
-            {
                 if (!(glm::length(basis[i]) > .00001))
                     return Joint{};
-                if (std::abs(glm::length(basis[i])-1.) > .00001)
-                    basis[i] = glm::normalize(basis[i]);
-            }
             joint.Rotation = ClothRotation(basis);
             return joint;
         };
