@@ -681,6 +681,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfRayGenPipeline = {};
     m_StandardPipelines.Clear();
     m_WfDirectPipeline = {};
+    m_WfDirectOpaquePipeline = {};
     m_WfOpaquePipeline = {};
     m_WfAnalyticPipeline = {};
     m_WfPrepPipeline = {};
@@ -698,6 +699,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_CacheDecayMeta.reset();
     m_WfRayGenMeta.reset();
     m_WfDirectMeta.reset();
+    m_WfDirectOpaqueMeta.reset();
     m_WfOpaqueMeta.reset();
     m_WfAnalyticMeta.reset();
     m_WfPrepMeta.reset();
@@ -710,6 +712,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_CacheDecaySet0Layout = {};
     m_WfRayGenSet0Layout = {};
     m_WfDirectSet0Layout = {};
+    m_WfDirectOpaqueSet0Layout = {};
     m_WfOpaqueSet0Layout = {};
     m_WfAnalyticSet0Layout = {};
     m_WfPrepSet0Layout = {};
@@ -1116,6 +1119,8 @@ void PathTracingService::LoadShaders()
                 m_WfRayGenSet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen_direct.shaderpkg", "PathTracing.WF.RayGen.Direct",
                 m_WfDirectPipeline, m_WfDirectMeta, m_WfDirectSet0Layout);
+    loadCompute("Shaders/path_trace_wf_raygen_direct_opaque.shaderpkg", "PathTracing.WF.RayGen.Direct.Opaque",
+                m_WfDirectOpaquePipeline, m_WfDirectOpaqueMeta, m_WfDirectOpaqueSet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen_opaque.shaderpkg", "PathTracing.WF.RayGen.Opaque",
                 m_WfOpaquePipeline, m_WfOpaqueMeta, m_WfOpaqueSet0Layout);
     loadCompute("Shaders/path_trace_wf_raygen_analytic.shaderpkg", "PathTracing.WF.RayGen.Analytic",
@@ -1134,7 +1139,8 @@ void PathTracingService::LoadShaders()
                 m_WfDeltaSet0Layout);
     // Keep the full pipeline available for material edits. The specialization
     // shares its shader and layouts, including every texture binding.
-    for (const auto full : {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline,
+    for (const auto full : {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfDirectOpaquePipeline, m_WfOpaquePipeline,
+                            m_WfAnalyticPipeline,
                             m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
                             m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline})
     {
@@ -2014,7 +2020,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         for (Rendering::ComputePipelineId pid :
-             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfOpaquePipeline, m_WfAnalyticPipeline, m_WfPrepPipeline,
+             {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfDirectOpaquePipeline, m_WfOpaquePipeline,
+              m_WfAnalyticPipeline, m_WfPrepPipeline,
               m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
               m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
@@ -3042,8 +3049,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
         // A scheduled rebuild may be culled. Both the last committed TLAS and
         // any replacement must permit skipping triangle candidate callbacks.
-        const bool opaque = !direct && m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque) &&
-                            m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
+        const bool opaqueGeometry = m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque);
+        const bool directOpaque = direct && opaqueGeometry && m_WfDirectOpaquePipeline.IsValid() && m_WfDirectOpaqueMeta;
+        const bool opaque = !direct && opaqueGeometry && m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
         // A small fixed-position light list fits in a single weighted scan.
         // Leave the full reservoir path intact for convergence and disocclusions
         // from scene changes, and when the optional pipeline is unavailable.
@@ -3069,6 +3077,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             rayGenLayout = &m_WfOpaqueSet0Layout;
             rayGenName = "PathTracing.WF.RayGen.Opaque.S";
         }
+        else if (directOpaque)
+        {
+            rayGen = m_WfDirectOpaquePipeline;
+            rayGenMeta = m_WfDirectOpaqueMeta.get();
+            rayGenLayout = &m_WfDirectOpaqueSet0Layout;
+            rayGenName = "PathTracing.WF.RayGen.Direct.Opaque.S";
+        }
         else if (direct)
         {
             rayGen = m_WfDirectPipeline;
@@ -3077,9 +3092,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             rayGenName = "PathTracing.WF.RayGen.Direct.S";
         }
         rayGen = MaterialPipeline(rayGen);
-        const bool opaqueDiffuse = opaque && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
+        const bool opaqueDiffuse = opaqueGeometry && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
         const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline);
-        const bool opaqueGlossy = opaque && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
+        const bool opaqueGlossy = opaqueGeometry && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
         const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline);
         const auto delta = MaterialPipeline(m_WfDeltaPipeline);
         for (uint32_t s = 0u; s < spp; ++s)

@@ -303,6 +303,9 @@ class PathTracingService
     Rendering::ComputePipelineId m_WfDirectPipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfDirectMeta;
     Rendering::DescriptorSetLayoutDesc m_WfDirectSet0Layout{};
+    Rendering::ComputePipelineId m_WfDirectOpaquePipeline{};
+    std::unique_ptr<Rendering::ShaderMeta> m_WfDirectOpaqueMeta;
+    Rendering::DescriptorSetLayoutDesc m_WfDirectOpaqueSet0Layout{};
     Rendering::ComputePipelineId m_WfOpaquePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_WfOpaqueMeta;
     Rendering::DescriptorSetLayoutDesc m_WfOpaqueSet0Layout{};

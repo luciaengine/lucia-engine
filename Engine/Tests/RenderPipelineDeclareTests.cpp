@@ -44996,7 +44996,7 @@ TEST(RenderPipelineDeclareTests, TemporalSuperResolutionUpscalesWithReactiveAnti
     device->DestroyTexture(colorTex);
 }
 
-TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCutoutMask)
+static void CheckPathTracingCutoutMask(bool direct)
 {
     namespace fs = std::filesystem;
     auto device = CreateRayQueryDevice();
@@ -45173,11 +45173,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         sun.color[2] = 1.0f;
         sun.castsLight = 1u;
         sun.castsShadows = 0u;
-        // Exercise general ray generation with a masked instance in the TLAS.
-        sun.intensity /= 3.0f;
-        rs.SubmitLight(1u, sun);
-        rs.SubmitLight(1u, sun);
-        rs.SubmitLight(1u, sun);
+        // A masked instance requires candidate testing with either lighting path.
+        const int lightCount = direct ? 1 : 3;
+        sun.intensity /= static_cast<float>(lightCount);
+        for (int i = 0; i < lightCount; ++i)
+            rs.SubmitLight(1u, sun);
 
         rs.Materials().BeginFrame();
         rs.Materials().FinalizeFrameBuffers();
@@ -45250,10 +45250,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
                     const auto outHdr =
                         ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
                     frame.MarkOutput(outHdr);
-                    bool generalRayGen = false;
+                    const char* expected = direct ? "PathTracing.WF.RayGen.Direct.S" : "PathTracing.WF.RayGen.S";
+                    bool found = false;
                     for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
-                        generalRayGen |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.RayGen.S");
-                    EXPECT_TRUE(generalRayGen);
+                    {
+                        const std::string_view name(frame.Graph().PassName(pass));
+                        found |= name.starts_with(expected);
+                        EXPECT_FALSE(name.starts_with("PathTracing.WF.Diff.Opaque"));
+                        EXPECT_FALSE(name.starts_with("PathTracing.WF.Gloss.Opaque"));
+                    }
+                    EXPECT_TRUE(found);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTexMask.Readback");
                 }
                 frame.Execute();
@@ -45305,6 +45311,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         EXPECT_GT(cutoutSolid[1], cutoutSolid[2] * 2.0f);
     }
     device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCutoutMask)
+{
+    CheckPathTracingCutoutMask(false);
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceDirectLightingPreservesAlphaCutouts)
+{
+    CheckPathTracingCutoutMask(true);
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmissiveMis)
@@ -49460,8 +49476,9 @@ TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
 
 TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
 {
-    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
-                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_direct_opaque",
+                             "path_trace_wf_raygen_opaque", "path_trace_wf_raygen_analytic",
+                             "path_trace_wf_diffuse", "path_trace_wf_glossy",
                              "path_trace_wf_diffuse_opaque", "path_trace_wf_glossy_opaque", "path_trace_wf_delta",
                              "path_trace_wf_resolve"})
     {
@@ -49483,8 +49500,9 @@ TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
 // Every wavefront hit stage must accept the same material specialization.
 TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
 {
-    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
-                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_direct_opaque",
+                             "path_trace_wf_raygen_opaque", "path_trace_wf_raygen_analytic",
+                             "path_trace_wf_diffuse", "path_trace_wf_glossy",
                              "path_trace_wf_diffuse_opaque", "path_trace_wf_glossy_opaque", "path_trace_wf_delta"})
     {
         SCOPED_TRACE(name);
@@ -55015,7 +55033,9 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"), nativeSupported);
                 EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise0.View"));
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Denoise1.View"), !nativeSupported);
-                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.S0."));
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.Opaque.S0."));
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.Diff.Opaque"));
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.Gloss.Opaque"));
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Predict.View"), nativeSupported);
                 if (nativeSupported)
                 {
