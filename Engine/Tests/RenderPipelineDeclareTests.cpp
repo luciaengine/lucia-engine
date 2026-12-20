@@ -49407,6 +49407,24 @@ TEST(RenderPipelineDeclareTests, GlossyReflectionsUseTheSameCurvatureAndHistoryC
     EXPECT_NE(resolve.find("bool sharedFootprint = !gIsGlass && !glossy"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, PairedMotionFilterKeepsIndependentLobeWeightsAndVariance)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto start = shader.find("void FilterRoughPair(");
+    ASSERT_NE(start, std::string::npos);
+    const auto pair = shader.substr(start, shader.find("\n}", start) - start);
+    EXPECT_NE(pair.find("diffTap.rgb * weight.x"), std::string::npos);
+    EXPECT_NE(pair.find("specTap.rgb * weight.y"), std::string::npos);
+    EXPECT_NE(pair.find("vec2(diffTap.a, specTap.a) * weight * weight"), std::string::npos);
+    EXPECT_NE(pair.find("sumVariance.x / (sum.x * sum.x)"), std::string::npos);
+    EXPECT_NE(pair.find("sumVariance.y / (sum.y * sum.y)"), std::string::npos);
+
+    // Glass, sharp reflections and mixed coverage need the individual filters.
+    EXPECT_NE(shader.find("cSpecRough >= 0.22 && cg1.w >= 0.0"), std::string::npos);
+    EXPECT_NE(shader.find("greaterThanEqual(diffHistory, vec2(minCount, 0.0))"), std::string::npos);
+    EXPECT_NE(shader.find("greaterThanEqual(specHistory, vec2(minCount, 0.0))"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
 {
     const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");

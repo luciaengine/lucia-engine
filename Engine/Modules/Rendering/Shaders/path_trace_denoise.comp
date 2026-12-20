@@ -392,6 +392,80 @@ vec3 FilterMixedDiffuse(ivec2 p, ivec2 dims, vec3 center, float depth)
     return sum / weight;
 }
 
+const float kWavelet[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
+
+float SpecularContact(float hitDistance, float depth)
+{
+    return hitDistance > 1e-4 ? mix(0.35, 1.0, smoothstep(0.05, 1.5, hitDistance / max(0.25, depth))) : 1.0;
+}
+
+// Both rough lobes use the same 3x3 footprint during motion. Visit each
+// surface once, keeping the material, contact and radiance weights independent.
+// The first pass reads the shared tile. The final pass reads strided pixels.
+void FilterRoughPair(ivec2 p, ivec2 dims, vec4 surface, vec2 depthSlope, vec4 diffuse, vec4 specular,
+                     vec2 diffHistory, vec2 specHistory,
+                     vec2 variance, inout vec4 diffResult, inout vec4 specResult)
+{
+    vec2 history = max(vec2(1.0), vec2(diffHistory.x, specHistory.x));
+    if (kCompactInput != 0u)
+    {
+        diffResult.rgb = SuppressIsolatedFireflies(p, dims, diffResult.rgb, surface.xyz, surface.w, diffuse.rgb, 0u, diffuse.w, false, 0.0, true);
+        specResult.rgb = SuppressIsolatedFireflies(p, dims, specResult.rgb, surface.xyz, surface.w, specular.rgb, 1u, specular.w, true, 0.0, true);
+    }
+    vec2 lum = vec2(Luminance(diffResult.rgb), Luminance(specResult.rgb));
+    vec2 boost = mix(vec2(2.2), vec2(1.0), clamp((history - 1.0) / 6.0, 0.0, 1.0));
+    vec2 gradient = 1.0 + clamp(vec2(diffHistory.y, specHistory.y), 0.0, 1.0) * 0.65;
+    float contact = SpecularContact(diffuse.w, surface.w);
+    vec2 sigma = max(vec2(0.05), (2.2 * sqrt(max(variance, vec2(0))) + 0.16 * (lum + 0.1)) * uParams.x * boost * gradient);
+    sigma.y = max(0.04, sigma.y * contact);
+
+    vec2 sum = vec2(kWavelet[0] * kWavelet[0]);
+    vec3 diffSum = diffResult.rgb * sum.x;
+    vec3 specSum = specResult.rgb * sum.y;
+    vec2 sumVariance = variance * (sum * sum);
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            if (x == 0 && y == 0)
+                continue;
+            ivec2 delta = ivec2(x, y) * int(DenoiseStride());
+            ivec2 q = p + delta;
+            if (any(greaterThanEqual(uvec2(q), uvec2(dims))))
+                continue;
+            uint qIdx = uint(q.y * dims.x + q.x);
+            uint tap = uint(DenoiseTap(x, y));
+            vec4 depthNormal = kCompactInput != 0u ? tileDepth[tap] : ge_dnGuide[qIdx].Surface;
+            if (depthNormal.w <= 0.0)
+                continue;
+            vec4 diffGuide = kCompactInput != 0u ? tileAlbedo[tap] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 0u);
+            vec4 specGuide = kCompactInput != 0u ? tileAlbedo[tap + kTileSize] : PtMaterialLobe(ge_dnGuide[qIdx].Material, 1u);
+            vec2 valid = vec2(float(any(greaterThan(diffGuide.rgb, vec3(1e-4)))), smoothstep(0.10, 0.24, specGuide.w));
+            if (valid.y <= 1e-3)
+                valid.y = 0.0;
+            vec4 diffTap = kCompactInput != 0u ? tileColor[tap] : DenoiseInput(qIdx, 0u);
+            vec4 specTap = kCompactInput != 0u ? tileColor[tap + kTileSize] : DenoiseInput(qIdx, 1u);
+            if (valid.x == 0.0)
+                diffTap = vec4(0.0);
+            if (valid.y == 0.0)
+                specTap = vec4(0.0);
+            vec2 normal = max(0.0, 1.0 - dot(surface.xyz, depthNormal.xyz)) / vec2(0.05, 0.05 * contact);
+            float expected = abs(float(delta.x)) * depthSlope.x + abs(float(delta.y)) * depthSlope.y + 0.015 * surface.w + 0.005;
+            float depth = abs(surface.w - depthNormal.w) / max(1e-4, expected * 2.5);
+            vec2 material = vec2(length(diffuse.rgb - diffGuide.rgb), length(specular.rgb - specGuide.rgb));
+            vec2 distanceSum = normal + depth + material / 0.60;
+            vec2 luminanceDelta = abs(lum - vec2(Luminance(diffTap.rgb), Luminance(specTap.rgb))) / sigma;
+            vec2 weight = kWavelet[abs(x)] * kWavelet[abs(y)] * valid * exp(-distanceSum - luminanceDelta);
+            diffSum += diffTap.rgb * weight.x;
+            specSum += specTap.rgb * weight.y;
+            sum += weight;
+            sumVariance += vec2(diffTap.a, specTap.a) * weight * weight;
+        }
+    }
+    diffResult = vec4(diffSum / sum.x, sumVariance.x / (sum.x * sum.x));
+    specResult = vec4(specSum / sum.y, sumVariance.y / (sum.y * sum.y));
+}
+
 vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint lobe, vec3 cN, float cDepth, float dZx, float dZy,
                 vec3 cAlbedo, float cRough, bool isSpecular, vec3 cColor, float cVar, float specHitMeta)
 {
@@ -432,9 +506,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
     float disocBoost = mix(2.2, 1.0, clamp((histLen - 1.0) / 6.0, 0.0, 1.0));
     float gradBoost = 1.0 + clamp(history.y, 0.0, 1.0) * 0.65;
     float specHitT = max(0.0, specHitMeta);
-    float contactTighten = (isSpecular && specHitT > 1e-4)
-        ? mix(0.35, 1.0, smoothstep(0.05, 1.5, specHitT / max(0.25, cDepth)))
-        : 1.0;
+    float contactTighten = isSpecular ? SpecularContact(specHitT, cDepth) : 1.0;
     float stdDev = sqrt(max(cVar, 0.0));
     float sigmaL = max(0.05, (2.2 * stdDev + 0.16 * (cLum + 0.1)) * uParams.x * disocBoost * staticTaper * gradBoost);
     float specSigmaL = max(0.04, sigmaL * contactTighten);
@@ -612,9 +684,8 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
         return vec4(filtered, outVar);
     }
 
-    const float kKernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
     int stepSize = int(DenoiseStride());
-    float wCenter = kKernel[0] * kKernel[0];
+    float wCenter = kWavelet[0] * kWavelet[0];
     vec3 sumColor = cColor * wCenter;
     float sumWeight = wCenter;
     float sumVar = cVar * wCenter * wCenter;
@@ -647,7 +718,7 @@ vec4 FilterLobe(bool moving, bool tiled, ivec2 p, ivec2 dims, uint pxIdx, uint l
             if (qSpec <= 1e-3)
                 continue;
 
-            float kW = kKernel[abs(dx)] * kKernel[abs(dy)];
+            float kW = kWavelet[abs(dx)] * kWavelet[abs(dy)];
             if (wideDiffuse)
                 kW = wCenter * exp(-0.15 * float(dx * dx + dy * dy));
             vec4 qIn = tiled ? tileColor[uint(tap) + lobe * kTileSize] : DenoiseInput(qIdx, lobe);
@@ -872,7 +943,18 @@ void main()
         // even when the wavelet itself has a wider stride.
         vec2 variance = DenoiseFlags().z == 0u ? vec2(diffRes.a, specRes.a) : FilteredVariance3x3(p, dims);
         bool filterSpecular = DenoiseFlags().x != 0u || DenoiseFlags().y == 0u || cSpecRough >= 0.12;
-        if (DenoiseFlags().w != 0u)
+        // Preserve the single-lobe paths for mixed coverage, transmission,
+        // zero-albedo surfaces and first-pass spatial variance estimation.
+        vec2 diffHistory = DenoiseHistory(pxIdx, 0u);
+        vec2 specHistory = DenoiseHistory(pxIdx, 1u);
+        bool paired = (kCompactInput != 0u && tiled) || kMotionPass == kAdaptiveMotionPass;
+        float minCount = kCompactInput != 0u ? 4.0 : 0.0;
+        if (paired && uParams.x > 1e-4 && cSpecRough >= 0.22 && cg1.w >= 0.0 &&
+            any(greaterThan(cDiffAlbedo, vec3(1e-4))) && any(greaterThan(cSpecAlbedo, vec3(1e-4))) &&
+            all(greaterThanEqual(diffHistory, vec2(minCount, 0.0))) &&
+            all(greaterThanEqual(specHistory, vec2(minCount, 0.0))))
+            FilterRoughPair(p, dims, cg0, vec2(dZx, dZy), cg1, cg2, diffHistory, specHistory, variance, diffRes, specRes);
+        else if (DenoiseFlags().w != 0u)
         {
             diffRes = FilterLobe(true, tiled, p, dims, pxIdx, 0u, cN, cDepth, dZx, dZy, cDiffAlbedo, cDiffRough, false, diffRes.rgb, variance.x, cg1.w);
             if (filterSpecular)
