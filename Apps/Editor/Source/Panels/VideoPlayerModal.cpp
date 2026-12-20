@@ -257,10 +257,14 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
         if (m_Open)
             Close();
         m_OnClose = {};
+        ResetFrameTextureBinding();
         m_VideoPath = path;
         m_Player.Load(path);
         if (!m_Player.IsLoaded())
+        {
+            m_VideoPath.clear();
             return;
+        }
         m_Player.SetLoop(false);
         m_Player.Play();
         m_Open = m_Inline = true;
@@ -278,7 +282,8 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
     if (fullscreen)
     {
         ReleasePreview();
-        m_Title = std::filesystem::path(path).filename().string();
+        const auto separator = path.find_last_of("/\\");
+        m_Title = path.substr(separator == std::string::npos ? 0 : separator + 1);
         if (m_TitleLabel)
             m_TitleLabel->SetText(m_Title);
         AddClass("visible");

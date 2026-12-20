@@ -45,6 +45,8 @@ class MediaWorkspacePanel final : public AssetBoundDockPanel, public UI::Interac
     enum class DropPhase { Validate, Preview, Commit };
     bool RouteProjectFileDrop(const UI::Interaction::DragPayload& payload, DropPhase phase) const;
 
+    void UpdateEditroomImport();
+    std::string m_ImportRequest;
     std::string m_Name;
     std::string m_PackageId;
     std::unique_ptr<Workspace> m_Workspace;

@@ -1,6 +1,7 @@
 #include "MediaWorkspacePanel.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 
+#include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Core/ApplicationPaths.h"
@@ -360,6 +361,37 @@ void MediaWorkspacePanel::OpenInEditroom(const std::filesystem::path& file)
     EditorPanelRegistry::Get().OpenPanel("Editroom");
 }
 
+void MediaWorkspacePanel::UpdateEditroomImport()
+{
+    nlohmann::json result;
+    if (!m_ImportRequest.empty())
+    {
+        result = RunDocumentCommand({{"operation", "poll"}, {"bridgeRequestId", m_ImportRequest}});
+    }
+    else if (!s_EditroomImport.empty())
+    {
+        const auto file = PathToUtf8(s_EditroomImport);
+        s_EditroomImport.clear();
+        const auto document = RunDocumentCommand({{"operation", "inspect"}});
+        if (!document.contains("documentId"))
+        {
+            SetStatus(document.value("error", "Open an Editroom sequence to import media."));
+            return;
+        }
+        m_ImportRequest = GUID::Generate().ToCompactString();
+        result = RunDocumentCommand({{"operation", "run_tool"}, {"tool", "import_media"},
+                                     {"documentId", document.at("documentId")}, {"bridgeRequestId", m_ImportRequest},
+                                     {"arguments", {{"paths", nlohmann::json::array({file})}}}});
+    }
+    else
+        return;
+
+    if (result.value("pending", false))
+        return;
+    m_ImportRequest.clear();
+    SetStatus(result.value("error", ""));
+}
+
 void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
 {
     if (m_Mounted && IsLayoutBound() && host.Window && !m_LoadAttempted)
@@ -391,15 +423,8 @@ void MediaWorkspacePanel::SyncHost(const NativePanelHost& host)
     m_Workspace->PlaceView(m_Workspace->View, mustYield ? nullptr : host.Window,
                            panel.X * m_HostScale, panel.Y * m_HostScale,
                            panel.Width * m_HostScale, panel.Height * m_HostScale);
-    if (m_PackageId == "editroom" && !mustYield && host.Window && !s_EditroomImport.empty())
-    {
-        const auto files = nlohmann::json::array({PathToUtf8(s_EditroomImport)}).dump();
-        s_EditroomImport.clear();
-        if (!m_Workspace->DropProjectFiles ||
-            !m_Workspace->DropProjectFiles(m_Workspace->View, files.c_str(), panel.Width * m_HostScale * 0.15,
-                                           panel.Height * m_HostScale * 0.35, 1))
-            SetStatus("Editroom could not import the selected file.");
-    }
+    if (m_PackageId == "editroom" && !mustYield && host.Window)
+        UpdateEditroomImport();
     if (m_Workspace->SetViewOcclusion)
         m_Workspace->SetViewOcclusion(m_Workspace->View, occlusion.data(), static_cast<uint32_t>(occlusion.size() / 4));
     if (m_Workspace->SetViewInputOcclusion)
