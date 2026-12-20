@@ -50074,6 +50074,43 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, WavefrontCoverageKeepsEveryTapAndTheFirstCoveredSkyRay)
+{
+    const auto primary = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    EXPECT_NE(primary.find("WfCoverageMask(edge, 0.0)"), std::string::npos);
+    EXPECT_NE(primary.find("uint(findLSB(mask))"), std::string::npos);
+    EXPECT_NE(primary.find("(8u - uint(bitCount(mask))) << kWfSkyShift"), std::string::npos);
+    const auto mask = resolve.find("WfCoverageMask(signedMid != 0.0, signedMid)");
+    ASSERT_NE(mask, std::string::npos);
+    EXPECT_LT(mask, resolve.find("if (!inBounds)"));
+    EXPECT_NE(resolve.find("min(3u, coverage)"), std::string::npos);
+
+    // Every packed edge, including the last in a full tile, must recover its
+    // own taps in order even when neighboring pixels have opposite coverage.
+    for (unsigned taps : {4u, 8u})
+    {
+        const unsigned batch = 32u / taps;
+        for (unsigned pattern = 0; pattern < (1u << taps); ++pattern)
+        {
+            unsigned bits[32]{};
+            for (unsigned lane = 0; lane < 32; ++lane)
+                for (unsigned round = 0; round < taps; ++round)
+                {
+                    const unsigned slot = round * batch + lane / taps;
+                    bits[lane] |= (((pattern ^ slot) >> (lane % taps)) & 1u) << round;
+                }
+            for (unsigned slot = 0; slot < 32; ++slot)
+            {
+                unsigned mask = 0;
+                for (unsigned tap = 0; tap < taps; ++tap)
+                    mask |= ((bits[(slot % batch) * taps + tap] >> (slot / batch)) & 1u) << tap;
+                EXPECT_EQ(mask, (pattern ^ slot) & ((1u << taps) - 1u));
+            }
+        }
+    }
+}
+
 TEST(RenderPipelineDeclareTests, OpaqueMotionResolveKeepsCutoutVisibilityForTheGeneralPipeline)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
