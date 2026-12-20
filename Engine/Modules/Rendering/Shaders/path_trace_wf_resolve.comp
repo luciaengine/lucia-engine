@@ -285,6 +285,14 @@ void main()
         }
     }
 
+    // GI selects the nearest texel and reconstruction gathers the surrounding
+    // four. Both start at the same previous surface, even with motion vectors.
+    bool sameResStatic = ((motionFlags & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
+    bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
+    vec2 prevUv;
+    bool hasPrevUv = history && !sameResStatic && gDepth > 0.0 &&
+                     ComputePrevUv(curFullUv, gPrevHitPos, prevUv);
+
     if (useRestirGi)
     {
         bool b1Valid = ((stateFlags & kWfStateB1Valid) != 0u);
@@ -319,22 +327,16 @@ void main()
                 float wSumGi = targetPdf0 * s0GiW;
                 float mGi = 1.0;
 
-                if (uFlags.x == 0u && uFlags.y != 0u)
+                if (history)
                 {
                     int prevIdx = -1;
-                    if ((motionFlags & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
-                    {
+                    if (sameResStatic)
                         prevIdx = int(pxIdx);
-                    }
-                    else
+                    else if (hasPrevUv)
                     {
-                        vec2 prevUv;
-                        if (ComputePrevUv(curFullUv, gPrevHitPos, prevUv))
-                        {
-                            ivec2 pp = clamp(ivec2(round(prevUv * vec2(prevW, prevH) - vec2(0.5))),
-                                             ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
-                            prevIdx = pp.y * int(prevW) + pp.x;
-                        }
+                        ivec2 pp = clamp(ivec2(round(prevUv * vec2(prevW, prevH) - vec2(0.5))),
+                                         ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
+                        prevIdx = pp.y * int(prevW) + pp.x;
                     }
                     if (prevIdx >= 0)
                     {
@@ -521,8 +523,6 @@ void main()
     float outSpecGrad = 0.0;
     bool cbHadHistory = false;
 
-    bool sameResStatic = ((motionFlags & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
-    bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
     if (history && sameResStatic && traceThisPixel && spp == 1u && !checkerboard &&
         (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx].Surface.w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
@@ -604,106 +604,101 @@ void main()
             // of the valid diffuse taps before checking each lobe for mixed coverage.
             bool glossy = gSpecRough < 0.22;
             bool sharedFootprint = !gIsGlass && !glossy && parallaxW <= 0.05;
-            vec2 prevUv;
-            bool hasPrevUv = ComputePrevUv(curFullUv, gPrevHitPos, prevUv);
             if (hasPrevUv)
             {
-                if (prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0)
+                vec2 prevPx = prevUv * vec2(prevW, prevH) - vec2(0.5);
+                // Preserve the validated direct and indirect candidates on a
+                // deferred pixel. Its next traced path re-evaluates visibility.
+                if (!traceThisPixel && !checkerboard)
                 {
-                    vec2 prevPx = prevUv * vec2(prevW, prevH) - vec2(0.5);
-                    // Preserve the validated direct and indirect candidates on a
-                    // deferred pixel. Its next traced path re-evaluates visibility.
-                    if (!traceThisPixel && !checkerboard)
-                    {
-                        uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
-                        uint sourceIdx = source.y * prevW + source.x;
-                        GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.SampleAndCounts.y += kPtDeferredFrame;
-                        ge_ptReservoirs[pxIdx] = retained;
-                        if (useRestirGi)
-                            outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
-                    }
-                    ivec2 basePx = ivec2(floor(prevPx));
-                    vec2 frac = fract(prevPx);
-                    float bWeights[4] = float[4](
-                        (1.0 - frac.x) * (1.0 - frac.y),
-                        frac.x * (1.0 - frac.y),
-                        (1.0 - frac.x) * frac.y,
-                        frac.x * frac.y
-                    );
-                    ivec2 bOffsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
-                    float depthTol = max(0.06 * expectedPrevSurfDepth, 0.05);
+                    uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
+                    uint sourceIdx = source.y * prevW + source.x;
+                    GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
+                    retained.SampleAndCounts.y += kPtDeferredFrame;
+                    ge_ptReservoirs[pxIdx] = retained;
+                    if (useRestirGi)
+                        outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
+                }
+                ivec2 basePx = ivec2(floor(prevPx));
+                vec2 frac = fract(prevPx);
+                float bWeights[4] = float[4](
+                    (1.0 - frac.x) * (1.0 - frac.y),
+                    frac.x * (1.0 - frac.y),
+                    (1.0 - frac.x) * frac.y,
+                    frac.x * frac.y
+                );
+                ivec2 bOffsets[4] = ivec2[4](ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
+                float depthTol = max(0.06 * expectedPrevSurfDepth, 0.05);
 
-                    for (int ti = 0; ti < 4; ++ti)
-                    {
-                        ivec2 q = basePx + bOffsets[ti];
-                        // Bound the load address only. Outside taps still contribute zero weight.
-                        ivec2 bounded = clamp(q, ivec2(0), ivec2(prevW, prevH) - 1);
-                        uint qIdx = uint(bounded.y) * prevW + uint(bounded.x);
-                        // Issue both history reads alongside the guides. Select each
-                        // contribution separately so a rejected lobe cannot leak NaNs.
-                        vec4 paD = PtPreviousColor(qIdx, 0u);
-                        vec4 paS = PtPreviousColor(qIdx, 1u);
-                        vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                        vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                        vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
-                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
-                        vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
-                        float normalDot = dot(gNormal, pg0.xyz);
-                        float roughDelta = abs(gSpecRough - pg2.w);
-                        bool valid = all(equal(q, bounded)) && pg0.w > 0.0 && normalDot > 0.88 &&
-                                     abs(expectedPrevSurfDepth - pg0.w) <= depthTol &&
-                                     (gHasGbufferProxy || length(gDiffAlbedo - pg1.xyz) < 0.35) &&
-                                     roughDelta < 0.25;
-                        float w = bWeights[ti];
-                        bool spec = valid && sharedFootprint && w > 1e-5 && normalDot > 0.90 &&
-                                    roughDelta < 0.18 && pmS.w >= 0.0;
-                        bool diff = valid && pmD.w >= 0.0;
-                        histSpecRgb += spec ? paS.rgb * w : vec3(0.0);
-                        histSpecCount += spec ? paS.a * w : 0.0;
-                        histSpecMom += spec ? pmS.xy * w : vec2(0.0);
-                        totalSpecW += spec ? w : 0.0;
-                        histDiffRgb += diff ? paD.rgb * w : vec3(0.0);
-                        histDiffCount += diff ? paD.a * w : 0.0;
-                        histDiffMom += diff ? pmD.xy * w : vec2(0.0);
-                        totalDiffW += diff ? w : 0.0;
-                    }
+                for (int ti = 0; ti < 4; ++ti)
+                {
+                    ivec2 q = basePx + bOffsets[ti];
+                    // Bound the load address only. Outside taps still contribute zero weight.
+                    ivec2 bounded = clamp(q, ivec2(0), ivec2(prevW, prevH) - 1);
+                    uint qIdx = uint(bounded.y) * prevW + uint(bounded.x);
+                    // Issue both history reads alongside the guides. Select each
+                    // contribution separately so a rejected lobe cannot leak NaNs.
+                    vec4 paD = PtPreviousColor(qIdx, 0u);
+                    vec4 paS = PtPreviousColor(qIdx, 1u);
+                    vec4 pmD = PtPreviousMoments(qIdx, 0u);
+                    vec4 pmS = PtPreviousMoments(qIdx, 1u);
+                    vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                    vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                    vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
+                    float normalDot = dot(gNormal, pg0.xyz);
+                    float roughDelta = abs(gSpecRough - pg2.w);
+                    bool valid = all(equal(q, bounded)) && pg0.w > 0.0 && normalDot > 0.88 &&
+                                 abs(expectedPrevSurfDepth - pg0.w) <= depthTol &&
+                                 (gHasGbufferProxy || length(gDiffAlbedo - pg1.xyz) < 0.35) &&
+                                 roughDelta < 0.25;
+                    float w = bWeights[ti];
+                    bool spec = valid && sharedFootprint && w > 1e-5 && normalDot > 0.90 &&
+                                roughDelta < 0.18 && pmS.w >= 0.0;
+                    bool diff = valid && pmD.w >= 0.0;
+                    histSpecRgb += spec ? paS.rgb * w : vec3(0.0);
+                    histSpecCount += spec ? paS.a * w : 0.0;
+                    histSpecMom += spec ? pmS.xy * w : vec2(0.0);
+                    totalSpecW += spec ? w : 0.0;
+                    histDiffRgb += diff ? paD.rgb * w : vec3(0.0);
+                    histDiffCount += diff ? paD.a * w : 0.0;
+                    histDiffMom += diff ? pmD.xy * w : vec2(0.0);
+                    totalDiffW += diff ? w : 0.0;
+                }
 
-                    if (totalDiffW <= 1e-4)
+                if (totalDiffW <= 1e-4)
+                {
+                    ivec2 centerPx = clamp(ivec2(round(prevPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
+                    float wideTol = max(0.08 * expectedPrevSurfDepth, 0.08);
+                    for (int dy = -1; dy <= 1; ++dy)
                     {
-                        ivec2 centerPx = clamp(ivec2(round(prevPx)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
-                        float wideTol = max(0.08 * expectedPrevSurfDepth, 0.08);
-                        for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
                         {
-                            for (int dx = -1; dx <= 1; ++dx)
-                            {
-                                ivec2 q = centerPx + ivec2(dx, dy);
-                                if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
-                                    continue;
-                                uint qIdx = uint(q.y) * prevW + uint(q.x);
-                                vec4 paD = PtPreviousColor(qIdx, 0u);
-                                vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                                vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
-                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
-                                vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
-                                bool reject = pg0.w <= 0.0 ||
-                                    dot(gNormal, pg0.xyz) <= 0.88 ||
-                                    abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
-                                    (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                                    abs(gSpecRough - pg2.w) >= 0.25 || pmD.w < 0.0;
-                                histDiffRgb += reject ? vec3(0.0) : paD.rgb;
-                                histDiffCount += reject ? 0.0 : paD.a;
-                                histDiffMom += reject ? vec2(0.0) : pmD.xy;
-                                totalDiffW += reject ? 0.0 : 1.0;
-                            }
+                            ivec2 q = centerPx + ivec2(dx, dy);
+                            if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
+                                continue;
+                            uint qIdx = uint(q.y) * prevW + uint(q.x);
+                            vec4 paD = PtPreviousColor(qIdx, 0u);
+                            vec4 pmD = PtPreviousMoments(qIdx, 0u);
+                            vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                            vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                            vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
+                            bool reject = pg0.w <= 0.0 ||
+                                dot(gNormal, pg0.xyz) <= 0.88 ||
+                                abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
+                                (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
+                                abs(gSpecRough - pg2.w) >= 0.25 || pmD.w < 0.0;
+                            histDiffRgb += reject ? vec3(0.0) : paD.rgb;
+                            histDiffCount += reject ? 0.0 : paD.a;
+                            histDiffMom += reject ? vec2(0.0) : pmD.xy;
+                            totalDiffW += reject ? 0.0 : 1.0;
                         }
-                        if (totalDiffW > 1e-4)
-                        {
-                            histDiffRgb /= totalDiffW;
-                            histDiffCount = min(histDiffCount / totalDiffW, 4.0);
-                            histDiffMom /= totalDiffW;
-                            totalDiffW = 1.0;
-                        }
+                    }
+                    if (totalDiffW > 1e-4)
+                    {
+                        histDiffRgb /= totalDiffW;
+                        histDiffCount = min(histDiffCount / totalDiffW, 4.0);
+                        histDiffMom /= totalDiffW;
+                        totalDiffW = 1.0;
                     }
                 }
             }
@@ -772,8 +767,7 @@ void main()
                 specPrevUv = prevUv;
             }
 
-            if ((!sharedFootprint || totalSpecW <= 1e-4) && hasSpecUv &&
-                specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0)
+            if ((!sharedFootprint || totalSpecW <= 1e-4) && hasSpecUv)
             {
                 vec2 sPx = specPrevUv * vec2(prevW, prevH) - vec2(0.5);
                 ivec2 sBase = ivec2(floor(sPx));
