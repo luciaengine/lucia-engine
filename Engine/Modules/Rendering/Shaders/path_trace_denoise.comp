@@ -32,7 +32,7 @@ layout(std430, set = 0, binding = 3) writeonly buffer PtDenoiseOut { uvec4 ge_dn
 layout(set = 0, binding = 4) uniform sampler2D uSourceHdr;
 // binding = 5 declared by exposure_history.glsl (uExposure)
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D uOutputHdr;
-layout(std430, set = 0, binding = 7) readonly buffer PtMoments     { vec4 ge_dnMoments[]; };
+layout(std430, set = 0, binding = 7) readonly buffer PtMoments     { uvec4 ge_dnMoments[]; };
 layout(set = 0, binding = 8, r8) uniform writeonly image2D uReactiveMask;
 
 layout(std140, set = 0, binding = 9) uniform HeightFogParamsBlock
@@ -93,7 +93,9 @@ uvec4 DenoiseFlags()
 
 vec2 DenoiseHistory(uint pixel, uint lobe)
 {
-    vec4 meta = ge_dnMoments[pixel];
+    if (kCompactInput != 0u || uParams.w > 1.5)
+        return unpackHalf2x16(ge_dnMoments[pixel][lobe]);
+    vec4 meta = uintBitsToFloat(ge_dnMoments[pixel]);
     return lobe == 0u ? meta.xy : meta.zw;
 }
 
@@ -173,10 +175,9 @@ vec4 DenoiseInput(uint pixel, uint lobe)
         // center and neighbor weights, just like subsequent wavelet scales.
         vec3 color;
         if (kCompactInput != 0u || uParams.w > 1.5)
-            color = PtMotionRgb(ge_dnIn[pixel], lobe);
-        else
-            color = uintBitsToFloat(ge_dnIn[pixel * 2u + lobe].rgb);
-        vec4 moments = ge_dnMoments[uDims.x * uDims.y + pixel];
+            return vec4(PtMotionRgb(ge_dnIn[pixel], lobe), PtMotionVariance(ge_dnMoments[pixel][2u + lobe]));
+        color = uintBitsToFloat(ge_dnIn[pixel * 2u + lobe].rgb);
+        vec4 moments = uintBitsToFloat(ge_dnMoments[uDims.x * uDims.y + pixel]);
         vec2 m = lobe == 0u ? moments.xy : moments.zw;
         return vec4(color, max(0.0, m.y - m.x * m.x));
     }

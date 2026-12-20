@@ -52734,9 +52734,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         }
                         EXPECT_GT(validIndirect, 0u);
                         EXPECT_GT(covered, 0u);
-                        std::vector<float> metadata(kHistoryPixels * 4u);
+                        std::vector<uint32_t> metadata(kHistoryPixels * 4u);
                         std::vector<uint32_t> colors(kHistoryPixels * 4u);
-                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(uint32_t)));
                         ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(uint32_t)));
                         // Each moving lobe stores two 21-bit channels plus a split blue channel.
                         size_t visible = 0;
@@ -52754,7 +52754,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                 if (value > 0.01f)
                                     ++visible;
                             }
-                            ASSERT_GE(metadata[2u * lobe], 1.0f);
+                            const size_t base = (lobe / 2u) * 4u + lobe % 2u;
+                            const uint32_t packed = metadata[base + 2u];
+                            const float mean = std::bit_cast<float>((packed & 0x3ffffu) << 13u);
+                            const float variance = std::bit_cast<float>((packed >> 18u) << 17u);
+                            ASSERT_TRUE(std::isfinite(mean));
+                            ASSERT_TRUE(std::isfinite(variance));
+                            const float count = Mathematics::HalfToFloat(static_cast<uint16_t>(metadata[base]));
+                            ASSERT_TRUE(std::isfinite(count));
+                            ASSERT_GE(count, 1.0f);
                         }
                         EXPECT_GT(visible, kHistoryPixels);
                         // B1Pos.w identifies the opaque receiver, even where the white floor
@@ -52777,7 +52785,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                     firstNormal = normal;
                                 ++receivers;
                                 const auto pixel = (137u + y) * 256u + x;
-                                longestTransmission = std::max(longestTransmission, metadata[4u * pixel + 2u]);
+                                const auto count = static_cast<uint16_t>(metadata[4u * pixel + 1u]);
+                                longestTransmission = std::max(longestTransmission, Mathematics::HalfToFloat(count));
                                 if (normal != firstNormal)
                                     ++differentNormals;
                             }
@@ -52794,12 +52803,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                     }
                     if (executed == 221)
                     {
-                        std::vector<float> moments(kEdgePixels * 4u);
-                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, moments.data(), moments.size() * sizeof(float)));
+                        // Hardware reconstruction uses a single full-precision pass.
+                        bool twoPass = false;
+                        for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                            twoPass |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.Denoise1.View");
+                        std::vector<uint32_t> moments(kEdgePixels * 4u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, moments.data(), moments.size() * sizeof(uint32_t)));
                         uint32_t covered = 0;
                         for (uint32_t x = 12; x < 52; ++x)
                         {
-                            const float marker = moments[(6u * 64u + x) * 4u + 1u];
+                            const size_t index = (6u * 64u + x) * 4u;
+                            const float marker = twoPass ? Mathematics::HalfToFloat(static_cast<uint16_t>(moments[index] >> 16u))
+                                                         : std::bit_cast<float>(moments[index + 1u]);
                             if (marker < -1.0f && marker > -2.0f)
                                 ++covered;
                         }

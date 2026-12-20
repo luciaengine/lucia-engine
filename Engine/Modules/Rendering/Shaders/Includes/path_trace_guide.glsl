@@ -50,4 +50,25 @@ vec3 PtMotionRgb(uvec4 record, uint lobe)
     return uintBitsToFloat(uvec3(bits & 0x1fffffu, blue) << 10u);
 }
 
+// Keep the full exponent for both nonnegative quantities. Store variance
+// directly so rounding the mean cannot turn a constant signal into noise.
+uint PtPackStatistics(vec2 moments)
+{
+    float variance = max(0.0, moments.y - moments.x * moments.x);
+    uint mean = min(floatBitsToUint(max(0.0, moments.x)) + 4096u, 0x7f7fffffu);
+    uint spread = min(floatBitsToUint(variance) + 65536u, 0x7f7fffffu);
+    return (mean >> 13u) | ((spread >> 17u) << 18u);
+}
+
+float PtMotionVariance(uint packedStats)
+{
+    return uintBitsToFloat((packedStats >> 18u) << 17u);
+}
+
+vec2 PtMotionMoments(uint packedStats)
+{
+    float mean = uintBitsToFloat((packedStats & 0x3ffffu) << 13u);
+    return vec2(mean, mean * mean + PtMotionVariance(packedStats));
+}
+
 #endif

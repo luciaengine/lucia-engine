@@ -128,12 +128,12 @@ layout(std430, set = 0, binding = 13) readonly buffer PTPrevGuideBuffer
 
 layout(std430, set = 0, binding = 14) readonly buffer PTPrevMomentsBuffer
 {
-    vec4 ge_ptPrevMoments[];
+    uvec4 ge_ptPrevMoments[];
 };
 
 layout(std430, set = 0, binding = 15) buffer PTMomentsBuffer
 {
-    vec4 ge_ptMoments[];
+    uvec4 ge_ptMoments[];
 };
 
 #ifdef GE_PT_WF_RESOLVE
@@ -143,11 +143,11 @@ const uint kPtMotionHistory = 0u;
 #endif
 
 // Read and write formats can differ on the first frame of a turn or a stop.
-// The moments buffer already holds both exact sample counts.
+// The moments buffer already holds both sample counts.
 vec4 PtPreviousColor(uint pixel, uint lobe)
 {
     if (kPtMotionHistory != 0u || (uFlags.z & 16384u) != 0u)
-        return vec4(PtMotionRgb(ge_ptPrevAccum[pixel], lobe), ge_ptPrevMoments[pixel][2u * lobe]);
+        return vec4(PtMotionRgb(ge_ptPrevAccum[pixel], lobe), unpackHalf2x16(ge_ptPrevMoments[pixel][lobe]).x);
     return uintBitsToFloat(ge_ptPrevAccum[pixel * 2u + lobe]);
 }
 
@@ -166,15 +166,25 @@ void PtStoreColor(uint pixel, vec4 diffuse, vec4 specular)
 // coarse filters can skip the plane of first and second luminance moments.
 vec4 PtPreviousMoments(uint pixel, uint lobe)
 {
-    vec4 meta = ge_ptPrevMoments[pixel];
-    vec4 values = ge_ptPrevMoments[uPrevDims.x * uPrevDims.y + pixel];
+    uvec4 data = ge_ptPrevMoments[pixel];
+    if (kPtMotionHistory != 0u || (uFlags.z & 16384u) != 0u)
+        return vec4(PtMotionMoments(data[2u + lobe]), unpackHalf2x16(data[lobe]));
+    vec4 meta = uintBitsToFloat(data);
+    vec4 values = uintBitsToFloat(ge_ptPrevMoments[uPrevDims.x * uPrevDims.y + pixel]);
     return lobe == 0u ? vec4(values.xy, meta.xy) : vec4(values.zw, meta.zw);
 }
 
 void PtStoreMoments(uint pixel, vec4 diffuse, vec4 specular)
 {
-    ge_ptMoments[pixel] = vec4(diffuse.zw, specular.zw);
-    ge_ptMoments[uDims.x * uDims.y + pixel] = vec4(diffuse.xy, specular.xy);
+    if (kPtMotionHistory != 0u || (uFlags.z & 8192u) != 0u)
+    {
+        ge_ptMoments[pixel] = uvec4(packHalf2x16(vec2(min(diffuse.z, 65504.0), diffuse.w)),
+                                    packHalf2x16(vec2(min(specular.z, 65504.0), specular.w)),
+                                    PtPackStatistics(diffuse.xy), PtPackStatistics(specular.xy));
+        return;
+    }
+    ge_ptMoments[pixel] = floatBitsToUint(vec4(diffuse.zw, specular.zw));
+    ge_ptMoments[uDims.x * uDims.y + pixel] = floatBitsToUint(vec4(diffuse.xy, specular.xy));
 }
 
 layout(std430, set = 0, binding = 16) readonly buffer PTSkinnedRowMapBuffer
