@@ -8,6 +8,7 @@
 #include "Input/KeyCodes.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Checkbox.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
@@ -39,10 +40,10 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 }
 } // namespace
 
-LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake, NodeEdit checkTake,
+LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
                                GenerateTake generateTake, TextResize resizeText)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
-      m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
+      m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
 {
 }
 
@@ -67,7 +68,14 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
     const float previewHeight = OutputParameter(node).empty() ? 0.0f :
         (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / kPreviewAspect;
-    const float takeHeight = IsGenerator(node) ? TakeStripHeight(OutputTakes(node).size() + 1) : 0.0f;
+    float takeHeight = 0.0f;
+    if (IsGenerator(node))
+    {
+        const auto takes = OutputTakes(node);
+        takeHeight = TakeStripHeight(takes.size() + 1) + 32.0f;
+        if (!ComparedTakes(node, takes).After.empty())
+            takeHeight += 80.0f;
+    }
     const float contentHeight = previewHeight + takeHeight;
     return contentHeight == 0.0f ? 0.0f : contentHeight + 2.0f * inset;
 }
@@ -194,6 +202,44 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
     field->SetValueWithoutNotify(Parameter(node, kText));
 }
 
+void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot)
+{
+    if (!m_Comparison.After.empty())
+    {
+        auto row = m_Layout.Create("NodeComparison");
+        if (!row)
+            return;
+        auto bind = [&](StringId part, const std::string& file) {
+            if (auto* tile = BoardLayout::Part<Button>(*row, part))
+            {
+                if (file == m_PreviewParameter)
+                    tile->AddClass("lucai-result-selected");
+                tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
+                LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
+            }
+        };
+        bind("Before"_sid, m_Comparison.Before);
+        bind("After"_sid, m_Comparison.After);
+        BoardLayout::Mount(slot, std::move(row));
+    }
+    auto picker = m_Layout.Create<Dropdown>("NodeUpscale");
+    if (!picker)
+        return;
+    picker->SetId("LucAiAutoUpscale:" + node.Id);
+    std::vector<Dropdown::Option> options;
+    options.push_back({.value = "Off", .label = "Upscale · Off"});
+    int selected = 0;
+    for (const auto& preset : kUpscalers)
+    {
+        if (m_AutoUpscale == preset.Label)
+            selected = static_cast<int>(options.size());
+        options.push_back({.value = preset.Label, .label = std::string("Upscale · ") + preset.Label});
+    }
+    picker->SetOptions(options, selected);
+    picker->SetOnValueChanged([this, id = node.Id](const std::string& value) { m_EditUpscale(id, value); });
+    BoardLayout::Mount(slot, std::move(picker));
+}
+
 void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot)
 {
     const auto imageParameter = OutputParameter(node);
@@ -204,11 +250,16 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (TakeChecked(node, file))
             checked.push_back(file);
     }
-    if (node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
+    const auto preset = Parameter(node, kAutoUpscale);
+    const auto comparison = ComparedTakes(node, takes);
+    if (preset == m_AutoUpscale && comparison == m_Comparison &&
+        node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
         return;
 
     m_PreviewNodeId = node.Id;
     m_PreviewParameter = imageParameter;
+    m_AutoUpscale = preset;
+    m_Comparison = comparison;
     m_Takes = std::move(takes);
     m_Checked = std::move(checked);
     slot.RemoveAllChildren();
@@ -225,6 +276,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     if (!IsGenerator(node))
         return;
 
+    BindUpscale(node, slot);
     UIElement* row = nullptr;
     for (size_t index = 0; index <= m_Takes.size(); ++index)
     {

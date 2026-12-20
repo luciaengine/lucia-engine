@@ -34,6 +34,7 @@ inline constexpr char kNote[] = "note";
 inline constexpr char kAsset[] = "asset";
 inline constexpr char kFrame[] = "frame";
 inline constexpr char kFrames[] = "frames";
+inline constexpr char kAutoUpscale[] = "autoUpscale";
 inline constexpr char kTakes[] = "takes";
 inline constexpr char kDefaultRatio[] = "1:1";
 
@@ -77,7 +78,8 @@ struct GenerationTask
     std::string Resolution;
     int Duration = kDefaultVideoDuration;
     bool Upscale = false;
-    UpscalePreset Upscaler = kUpscalers.front();
+    UpscalePreset Upscaler{"", "", 0};
+    std::string OriginalTake;
     int Steps = 30;
 };
 
@@ -117,7 +119,14 @@ float TextAreaHeight(const Graph::Node& node);
 std::string OutputParameter(const Graph::Node& node);
 /// Historical takes in chronological order, followed by the current result.
 std::vector<std::string> OutputTakes(const Graph::Node& node);
-void RecordOutputTake(Graph::Node& node, const std::string& file);
+void RecordOutputTake(Graph::Node& node, const std::string& file, const std::string& original = {});
+struct UpscaleComparison
+{
+    std::string Before;
+    std::string After;
+    bool operator==(const UpscaleComparison&) const = default;
+};
+UpscaleComparison ComparedTakes(const Graph::Node& node, const std::vector<std::string>& takes);
 /// A selected run uses its upstream node’s saved result as a reference.
 bool TakeChecked(const Graph::Node& node, const std::string& file);
 void ToggleTakeCheck(Graph::Node& node, const std::string& file);
