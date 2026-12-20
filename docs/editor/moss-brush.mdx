@@ -24,3 +24,11 @@ In automatic mode, change **Seed** to vary the patch pattern. Drag across adjace
 Each painted patch includes a native mesh of shoots or lichen plates, oriented along the surface normal. Wear compresses this geometry and Erase removes the whole patch. The source mesh stays editable.
 
 Painted patches filter the light already on the surface, preserving its shadows and texture. For a moss patch saved with an earlier editor, enable **Modulate Surface** on its decal projector to use surface lighting.
+
+On a static mesh, releasing a stroke runs the WeedsJS surface brush on connected
+triangles. Overlapping strokes share coverage. The near-detail layer follows the
+surface normals and includes pigment, relief, and species-specific shoots or
+lichen plates. The editor uses Node.js during authoring and saves the result as
+ordinary GLB assets under `Assets/Models/Moss/Surfaces`. Keep those assets with
+the scene. Saved scenes render without Node.js. Terrain and other receivers
+without a CPU mesh use the projected brush.

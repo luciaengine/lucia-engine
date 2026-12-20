@@ -291,7 +291,12 @@ class MossBrush final : public ISceneTool, public IGizmo
     void FinishStroke()
     {
         if (m_StrokeSurface.IsValid())
+        {
+            for (auto receiver : m_Receivers)
+                BakeMossSurface(m_View, receiver, m_BrushTextures);
             m_View.GetUndoRedoService()->EndCompound();
+        }
+        m_Receivers.Clear();
         m_StrokeSurface = {};
         m_Edited.Clear();
         m_Last.reset();
@@ -332,6 +337,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         decal.ModulateSurface = true;
         decal.Intensity = 3.0f;
         decal.AngleFade = true;
+        m_Receivers.Insert(hit.Entity);
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
                                                                                 hit.Entity, local, decal, m_Models[m_Settings->Preset]));
     }
@@ -357,7 +363,8 @@ class MossBrush final : public ISceneTool, public IGizmo
             index = (current + std::uniform_int_distribution<size_t>(1, kPresets.size() - 1)(m_Random)) % kPresets.size();
         }
         const auto* existing = world.GetComponent<Components::MeshRenderer>(entity);
-        if (existing && existing->modelAssetGuid.Guid == m_Models[index] && decal.Texture.Guid == m_BrushTextures[index])
+        if (existing && decal.Texture.Guid == m_BrushTextures[index] &&
+            (decal.Tint.a == 0 || existing->modelAssetGuid.Guid == m_Models[index]))
             return false;
         Components::MeshRenderer mesh = existing ? *existing : Components::MeshRenderer{};
         if (!existing)
@@ -383,9 +390,10 @@ class MossBrush final : public ISceneTool, public IGizmo
                 if (parent.Entity == hit.Entity && IsBrushTexture(decal.Texture.Guid) &&
                     (decal.Opacity > 0.0f || (m_Settings->Mode != BrushMode::Wear && m_Settings->Mode != BrushMode::Auto)) &&
                     (pose.Position - hit.Point).Length() <= radius) affected.push_back(entity); });
+        if (affected.empty()) return;
+        m_Receivers.Insert(hit.Entity);
         if (m_Settings->Mode == BrushMode::Erase)
         {
-            if (!affected.empty())
                 m_View.GetUndoRedoService()->Execute(std::make_unique<DeleteEntitiesCommand>(
                     "Erase moss", &world, m_View.GetChangeNotifications(), std::move(affected)));
             return;
@@ -459,6 +467,7 @@ class MossBrush final : public ISceneTool, public IGizmo
     std::optional<WorldPosition> m_Last;
     ECS::EntityHandle m_StrokeSurface{};
     FlatSet<ECS::EntityHandle> m_Edited;
+    FlatSet<ECS::EntityHandle> m_Receivers;
     std::mt19937 m_Random{std::random_device{}()};
     std::array<GUID, kPresets.size()> m_Models{};
     std::array<GUID, kPresets.size()> m_BrushTextures{};
