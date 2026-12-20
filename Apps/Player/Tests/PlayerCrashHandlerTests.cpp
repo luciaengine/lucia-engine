@@ -60,20 +60,22 @@ std::string ReadLog(const std::filesystem::path& filename)
 }
 }
 
+// A re-executed death-test child inherits the parent test temp root, but generating a unique
+// subdirectory in each process would send the crash record to a different file.
 TEST(PlayerCrashHandlerDeathTest, TerminationWritesTheExceptionBeforeExit)
 {
-    const GameEngine::TestUtils::ScopedTempDir directory(
-        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_player_terminate"));
-    const auto filename = directory.Path() / "Player.log";
+    const auto filename = std::filesystem::temp_directory_path() / "Player-terminate.log";
+    ASSERT_TRUE(GameEngine::TestUtils::ProcessIdOfTempRoot(filename.parent_path().filename().string()));
+    std::filesystem::remove(filename);
     ASSERT_DEATH({ ConfigureChild(filename); TerminateWithException(); }, "");
     EXPECT_NE(ReadLog(filename).find("Unhandled exception at terminate: Player termination test"), std::string::npos);
 }
 
 TEST(PlayerCrashHandlerDeathTest, SignalWritesTheCrashRecordBeforeExit)
 {
-    const GameEngine::TestUtils::ScopedTempDir directory(
-        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_player_signal"));
-    const auto filename = directory.Path() / "Player.log";
+    const auto filename = std::filesystem::temp_directory_path() / "Player-signal.log";
+    ASSERT_TRUE(GameEngine::TestUtils::ProcessIdOfTempRoot(filename.parent_path().filename().string()));
+    std::filesystem::remove(filename);
     ASSERT_DEATH({ ConfigureChild(filename); std::raise(SIGABRT); }, "");
     EXPECT_NE(ReadLog(filename).find("Caught signal:"), std::string::npos);
 }
