@@ -1761,16 +1761,18 @@ TextureHandle TextureService::CreateTextureFromMips(Rendering::TextureFormat for
 GUID TextureService::ResolveTextureRefGuid(const std::string& guidStr,
                                            const std::string& pathStr) const
 {
-    // A non-GUID sentinel ("__embedded:N") or empty string yields Null — there is
-    // no real GUID to redirect-chase or re-derive, so route it to the caller's
-    // embedded/default handling unchanged. Gating Path 2 on a real parsed GUID
-    // also stops a stray "path" companion on an embedded slot from binding a
-    // wrong texture.
-    const GUID parsed = guidStr.empty() ? GUID::Null() : GUID(guidStr);
-    if (parsed.IsNull() || !GameEngine::EngineCore::GetInstance().IsInitialized())
-        return parsed; // null sentinel, or headless/unit test with no registry
+    if (guidStr.empty() || IsEmbeddedTextureRef(guidStr))
+        return GUID::Null();
+
+    const GUID parsed(guidStr);
+    if (!GameEngine::EngineCore::GetInstance().IsInitialized())
+        return parsed;
 
     auto& registry = GameEngine::EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    // Path-only slots carry their source path as the primary reference. Never
+    // register an unknown file or revive a malformed GUID via a stale companion.
+    if (parsed.IsNull())
+        return guidStr == pathStr ? registry.GetAssetGUID(pathStr) : GUID::Null();
 
     // Path 1 — redirect-chase the authored GUID; accept it if it still resolves to
     // a known asset (covers the no-flip case and renames via the redirect table).
