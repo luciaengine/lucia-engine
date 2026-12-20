@@ -4068,3 +4068,45 @@ TEST_F(MotionMatchingTests, RebuildsAfterKeyChangesAndHandlesMissingSkeleton)
     Tick(-2, 1);
     EXPECT_EQ(Pose.BoneCount, 0u);
 }
+
+TEST_F(MotionMatchingTests, ChoosesInteriorFrameOfAClipThatReversesDirection)
+{
+    auto clip = LocomotionClip(0, 0, 0);
+    auto channels = clip->GetChannels();
+    auto& keys = channels.front().keys;
+    keys[1].time = 0.4f;
+    keys[1].translation[2] = -0.8f;
+    keys[2].translation[2] = -0.2f;
+    clip->SetChannelsAndDurationForTest(channels, 1);
+    Matching->AddClip(clip);
+
+    // Starting at frame zero moves backwards. The requested forward path only
+    // occurs at the turn, where the clip has precisely 0.6 seconds left.
+    Tick(1, 1);
+    ASSERT_EQ(Pose.BoneCount, 2u);
+    EXPECT_NEAR(Pose.Positions[0].z, 0.05f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, FacingSelectsTheTurningClipEvenAtRest)
+{
+    auto clip = LocomotionClip(0, 0, 0);
+    auto channels = clip->GetChannels();
+    AnimChannel turn{};
+    turn.path = AnimPath::Rotation;
+    for (float time : {0.0f, 0.5f, 1.0f})
+    {
+        AnimKeyframe key{};
+        key.time = time;
+        key.rotation[1] = std::sin(time * 0.5f);
+        key.rotation[3] = std::cos(time * 0.5f);
+        turn.keys.push_back(key);
+    }
+    channels.push_back(turn);
+    clip->SetChannelsAndDurationForTest(channels, 1);
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Matching->AddClip(clip);
+    Player.SetParameter("TurnRate", 1.0f);
+    Tick(0, 10);
+    ASSERT_EQ(Pose.BoneCount, 2u);
+    EXPECT_NEAR(Pose.Rotations[0].Rotate(Mathematics::Vector3(0, 0, 1)).x, std::sin(0.5f), 0.001f);
+}

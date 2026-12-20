@@ -36,6 +36,8 @@ def main():
            section(cpp, "void KDTree::_build_tree(", "void KDTree::_get_node_indices_recursive"))
     # Remove an unused expression that fails warnings-as-errors.
     cpp = cpp.replace("    data[indices[mid_index] * _point_dim + axis];\n", "")
+    cpp = cpp.replace("void KDTree::_build_tree(const float* data, int point_dimension,",
+                      "void KDTree::_build_tree(const float* data, int,")
     files = {"REVISION": rev + "\n"}
     for name, prefix, code in [
         ("kd_tree.h", "#pragma once\n#include <memory>\n#include <vector>", header),

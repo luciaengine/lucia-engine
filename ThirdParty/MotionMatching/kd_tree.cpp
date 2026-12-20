@@ -24,7 +24,7 @@ int KDTree::search_nn(
     return best_index;
 }
 
-void KDTree::_build_tree(const float* data, int point_dimension, int point_count) {
+void KDTree::_build_tree(const float* data, int, int point_count) {
 
     std::vector<int> indices(point_count);
     std::iota(std::begin(indices), std::end(indices), 0);
