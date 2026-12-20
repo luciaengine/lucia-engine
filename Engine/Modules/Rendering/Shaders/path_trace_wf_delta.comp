@@ -155,7 +155,7 @@ void main()
     // A refracted path can see a light pattern much smaller than a surface
     // cache cell. Trace its remaining bounce at the actual receiver.
     bool reusedReceiver = !isFinalBounce && useRadianceCache && sampleTookPrimarySpec && !isGlass &&
-                          bounce == 1u && PtReuseSpecularReceiver(hs, throughput, sampleSpec);
+                          bounce == 1u && PtReuseSpecularReceiver(hs, pxIdx, throughput, sampleSpec);
     if (!isFinalBounce && !reusedReceiver)
     {
         ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);

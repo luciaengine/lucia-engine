@@ -2878,10 +2878,10 @@ bool PtReadSurfaceAt(GE_HitSurface hit, vec3 point, out vec3 indirect)
     return false;
 }
 
-// Decorrelate primary indirect estimates across a cache cell. Project the
+// Decorrelate primary and reflected indirect estimates across a cache cell. Project the
 // offset onto the surface so a flat receiver stays in its own depth layer.
 // A missed lookup continues the original bounce with its original RNG state.
-bool PtReadPrimarySurface(GE_HitSurface hit, uint pixel, out vec3 indirect)
+bool PtSampleSurfaceIndirect(GE_HitSurface hit, uint pixel, out vec3 indirect)
 {
     vec3 n = hit.Surf.N;
     uint h = PcgHash(pixel ^ (uTraceCfg.z * 0x9e3779b9u));
@@ -2892,13 +2892,13 @@ bool PtReadPrimarySurface(GE_HitSurface hit, uint pixel, out vec3 indirect)
 
 // Keep the exact reflected intersection and its direct light.
 // Only replace the remaining diffuse path when this receiver has been seen.
-bool PtReuseSpecularReceiver(GE_HitSurface hit, vec3 throughput, inout vec3 specular)
+bool PtReuseSpecularReceiver(GE_HitSurface hit, uint pixel, vec3 throughput, inout vec3 specular)
 {
     if (uFlags.w != 1u || uFlags.y == 0u || uTraceCfg.y != 1u || !PtSurfaceReceiver(hit))
         return false;
 
     vec3 indirect;
-    if (!PtReadSurfaceAt(hit, hit.HitPos, indirect))
+    if (!PtSampleSurfaceIndirect(hit, pixel, indirect))
         return false;
 
     specular += throughput * indirect;

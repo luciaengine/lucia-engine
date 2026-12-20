@@ -151,7 +151,7 @@ void main()
     uint nextQ = kWfQueueGlossy;
     bool needNext = false;
     bool reusedReceiver = canContinue && useRadianceCache && sampleTookPrimarySpec && !isGlass && bounce == 1u &&
-                          PtReuseSpecularReceiver(hs, throughput, sampleSpec);
+                          PtReuseSpecularReceiver(hs, pxIdx, throughput, sampleSpec);
     if (canContinue && !reusedReceiver)
     {
         ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);

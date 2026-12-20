@@ -49350,6 +49350,26 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+TEST(RenderPipelineDeclareTests, ReflectionsVaryIndirectSurfaceLookupAcrossPixelsAndFrames)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool PtReuseSpecularReceiver(");
+    ASSERT_NE(start, std::string::npos);
+    const auto receiver = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(receiver.find("PtSampleSurfaceIndirect(hit, pixel, indirect)"), std::string::npos);
+    EXPECT_EQ(receiver.find("PtReadSurfaceAt(hit, hit.HitPos,"), std::string::npos);
+    const auto sample = core.find("bool PtSampleSurfaceIndirect(");
+    ASSERT_NE(sample, std::string::npos);
+    const auto lookup = core.substr(sample, core.find("\n}", sample) - sample);
+    EXPECT_NE(lookup.find("PcgHash(pixel ^ (uTraceCfg.z"), std::string::npos);
+    EXPECT_NE(lookup.find("offset - n * dot(offset, n)"), std::string::npos);
+    for (const auto* stage : {"path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(stage);
+        EXPECT_NE(shader.find("PtReuseSpecularReceiver(hs, pxIdx, throughput, sampleSpec)"), std::string::npos);
+    }
+}
+
 // A rough reflection below the horizon ends a path, but the primary hit
 // still needs the same surface history as a successful specular sample.
 TEST(RenderPipelineDeclareTests, RejectedBounceKeepsMatteReceiverHistory)
