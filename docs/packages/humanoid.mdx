@@ -117,7 +117,7 @@ New starters have raised nails. Global nail sliders affect hands and feet togeth
 Use a model with a compatible skeleton and a set of locomotion clips. Include idle, different walking speeds and turns if the character needs them. Keep unrelated actions in another model. The matcher can select any compatible clip in the source.
 
 1. In Humanoid, choose **Add to Assets**. Place the model in the scene.
-2. In an Animation Graph, add **Pose → Motion Matching**. Assign the model to the node's model field and connect the pose to **Output Pose**.
+2. Install **Motion Matching** in Package Manager and open its **Locomotion** graph, or add **Pose → Motion Matching** to an Animation Graph. Assign the model to the node's model field and connect the pose to **Output Pose**.
 3. Set the character's Animator source to **Graph** and assign the saved graph. In Play mode, drive the graph with these parameters.
 
 | Parameter | Input |
@@ -129,6 +129,12 @@ Use a model with a compatible skeleton and a set of locomotion clips. Include id
 The node indexes embedded clips when it first sees the skeleton. At runtime it compares the requested path and facing over the next 0.6 seconds with the motion of the feet. It can start partway through a clip and smooths changes between poses. Matching does not rewrite the model. **Auto-fix loops** is an independent import option.
 
 Use meter-scale rigs with a Y-up root and recognizable left and right foot names. For in-place animation the node estimates travel from the lower foot. Your controller must move the character. For traveling clips, enable **Root Motion Local** to pass translation to the entity. Avoid applying the same movement twice. A rise of more than 0.25 meters at the root or pelvis followed by a descent below half the rise identifies a jump. Test unusual actions and rigs, since this rule can misclassify them.
+
+Characters using the same clips and compatible skeletons share the search database while their graphs are active. Each character keeps its own playback time and foot contacts. Changing a clip or the rest skeleton rebuilds the affected index.
+
+The node uses two-bone IK to hold a planted ankle in world space until the foot lifts or the target moves out of reach. Use a hip, knee and ankle chain with unit scale. The lock reduces sliding on level ground. It does not find the height of stairs or uneven terrain.
+
+Add physics colliders to obstacles. The matcher checks the next 0.6 seconds of travel against solid colliders, ignoring the character's own body and triggers. Include idle, slower and sidestep clips to give it alternatives. If no clear candidate is found, the node can hold the current pose. A movement controller still needs to handle collisions and route planning, especially when it drives an in-place animation.
 
 ## Edit a placed character
 
