@@ -148,9 +148,21 @@ public:
     bool Empty() const { return m_Faces.empty(); }
     size_t VertexCount() const { return m_Samples.size(); }
 
-    void Add(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {})
+    // Bound outfits only read the animated samples through stable triangle
+    // indices. They need no rest or posed triangle trees on subsequent frames.
+    void AddSamples(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {})
     {
         const auto base = static_cast<uint32>(m_Samples.size());
+        Append(mesh,palette,contact);
+        m_Faces.reserve(m_Faces.size()+mesh.Indices.size()/3);
+        for (size_t i = 2; i < mesh.Indices.size(); i+=3)
+            m_Faces.push_back(glm::uvec3(mesh.Indices[i-2],mesh.Indices[i-1],mesh.Indices[i])+base);
+    }
+
+private:
+    void Append(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact)
+    {
+        m_Samples.reserve(m_Samples.size()+mesh.Vertices.size());
         for (size_t i = 0; i < mesh.Vertices.size(); ++i)
         {
             const auto& v = mesh.Vertices[i];
@@ -163,6 +175,13 @@ public:
             if (contact.size() == mesh.Vertices.size())
                 m_Samples.back().Posed = contact[i];
         }
+    }
+
+public:
+    void Add(const Mesh& mesh, std::span<const float> palette, std::span<const Point> contact = {})
+    {
+        const auto base = static_cast<uint32>(m_Samples.size());
+        Append(mesh,palette,contact);
         // Use the mesh winding consistently across folded or split normals.
         // Mirrored imports can reverse every triangle relative to the skin.
         float orientation = 0;
