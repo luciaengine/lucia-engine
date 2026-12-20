@@ -49343,6 +49343,30 @@ TEST(RenderPipelineDeclareTests, EnvironmentSearchResolvesPairsOfBitsWithoutSkip
     EXPECT_NE(bin.find("(passed.x + passed.y + passed.z) * stride"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, WavefrontCacheSharesFirstBounceGeometry)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    EXPECT_EQ(common.find("kWfCachePos"), std::string::npos);
+    EXPECT_EQ(common.find("kWfCacheNorm"), std::string::npos);
+    EXPECT_NE(common.find("const uint kWfCacheTp = 9u;"), std::string::npos);
+    EXPECT_NE(common.find("const uint kWfCacheStart = 10u;"), std::string::npos);
+    EXPECT_NE(common.find("pixels * kWfCacheTp + pixel * 2u + (field - kWfCacheTp)"), std::string::npos);
+
+    const auto train = diffuse.find("stateFlags |= kWfStateHasB1Cache;");
+    ASSERT_NE(train, std::string::npos);
+    EXPECT_LT(diffuse.find("kWfB1Pos)].xyz = hs.HitPos;"), train);
+    EXPECT_LT(diffuse.find("kWfB1Norm)].xyz = hs.GeomN;"), train);
+    EXPECT_NE(common.find("kWfB1Pos)].xyz"), std::string::npos);
+    EXPECT_NE(common.find("kWfB1Norm)].xyz"), std::string::npos);
+    for (const char* path : {"path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(path);
+        EXPECT_NE(shader.find("WfInsertCachedRadiance(pxIdx,"), std::string::npos);
+        EXPECT_EQ(shader.find("PtRadCacheInsert("), std::string::npos);
+    }
+}
+
 TEST(RenderPipelineDeclareTests, WavefrontFrameLobesAreContiguousAndSeparateFromSampleGuides)
 {
     const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");

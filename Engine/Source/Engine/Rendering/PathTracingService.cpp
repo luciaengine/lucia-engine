@@ -2014,7 +2014,7 @@ bool PathTracingService::AllWavefrontPipelinesReady() const
            m_WfDeltaPipeline.IsValid() && m_WfDeltaMeta && m_WfResolvePipeline.IsValid() && m_WfResolveMeta;
 }
 
-bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height)
+bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool useRadianceCache)
 {
     const size_t totalPx = std::max<size_t>(1u, static_cast<size_t>(width) * static_cast<size_t>(height));
     const uint32_t storageUsage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
@@ -2024,8 +2024,10 @@ bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width,
         return EnsureOwnedBuffer(m_Device, buf, cap, std::max<size_t>(needed, 128u), usage,
                                  Rendering::BufferMemoryUsage::DeviceLocal, Rendering::BufferCreateFlags::None, name);
     };
+    // WfIndex places the two optional cache fields after all first-bounce guides.
+    const size_t stateVectors = useRadianceCache ? 11u : 9u;
     return alloc(vb.WfCountersBuf, vb.WfCountersBytes, 8u * 16u, counterUsage, "PathTracing.WF.Counters") &&
-           alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * 13u * 16u,
+           alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * stateVectors * 16u,
                  storageUsage | static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc), "PathTracing.WF.State") &&
            alloc(vb.WfRayPoolBuf, vb.WfRayPoolBytes, totalPx * 4u * 16u, storageUsage, "PathTracing.WF.RayPool") &&
            alloc(vb.WfQueuesBuf, vb.WfQueuesBytes, totalPx * 6u * sizeof(uint32_t), storageUsage,
@@ -2917,7 +2919,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
     const bool useWavefront =
         settings.WavefrontSorting && AllWavefrontPipelinesReady() && spp <= 4u &&
-        EnsureWavefrontBuffers(*vb, traceW, traceH);
+        EnsureWavefrontBuffers(*vb, traceW, traceH, useRadianceCache);
 
     PtDispatchArgs commonArgs{};
     commonArgs.TraceUbBuf = traceUb.Buffer;
