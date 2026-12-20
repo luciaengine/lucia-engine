@@ -96,14 +96,17 @@ std::unique_ptr<IEditorCommand> MakeMossTuftEdit(ECS::World& world, ECS::EntityH
                 throw std::runtime_error("Cannot register moss tuft mesh");
             model = registered.Value();
         }
-        const auto p = row.at("position").get<std::array<double, 3>>();
-        const auto b = row.at("basis").get<std::array<float, 9>>();
-        const auto c = row.at("color").get<std::array<float, 3>>();
+        const auto& position = row.at("position");
+        const auto& basis = row.at("basis");
+        const auto& color = row.at("color");
+        if (position.size() != 3 || basis.size() != 9 || color.size() != 3)
+            throw std::runtime_error("Invalid moss tuft transform or color");
         Components::Transform pose;
-        pose.Position = {p[0], p[1], p[2]};
-        for (int i = 0; i < 9; ++i)
-            pose.Basis.GetGLM()[i / 3][i % 3] = b[i];
-        edit->After.push_back({{}, pose, {ColorLinear(c[0], c[1], c[2])}, model});
+        pose.Position = {position.at(0).get<double>(), position.at(1).get<double>(), position.at(2).get<double>()};
+        for (size_t index = 0; index < basis.size(); ++index)
+            pose.Basis.GetGLM()[index / 3][index % 3] = basis.at(index).get<float>();
+        const ColorLinear tint(color.at(0).get<float>(), color.at(1).get<float>(), color.at(2).get<float>());
+        edit->After.push_back({{}, pose, {tint}, model});
     }
     return edit;
 }
