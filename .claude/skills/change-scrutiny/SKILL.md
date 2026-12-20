@@ -9,7 +9,17 @@ A change is reviewed twice: once by its author with this pass, once by the revie
 
 ## 1. Inventory the change
 
-From `git diff --stat origin/main...HEAD` and the diff itself, list:
+Choose the actual pull request target. For an open pull request get its branch with `gh pr view --json baseRefName --jq .baseRefName`. Before opening one, use the planned target, including a feature branch for a slice. Fetch the target from its remote and set `base` to that remote-tracking ref. Verify the checked-out head and run from the repository root.
+
+| Scope | Inventory and diff | Scanner option |
+|---|---|---|
+| Local author pass | `git diff "$(git merge-base "$base" HEAD)"` and `git ls-files --others --exclude-standard` | default |
+| Proposed commit | `git diff --cached "$(git merge-base "$base" HEAD)"` | `--staged` |
+| Pull request | `git diff "$base"...HEAD` | `--committed` |
+
+Add `--stat` for the file overview. Read new untracked files separately in the local pass. If local edits mask staged edits, check the index before committing. A pull request review uses the committed scope at the verified head.
+
+From the selected inventory and diff, list:
 
 - every file added, with its owner (the module and the class it holds);
 - every type, function, constant and setting added or made public (a symbol in a public include folder, a `public:` member, a `*ScriptApi.h` declaration, a setting registered, a component field reflected);
@@ -56,36 +66,19 @@ Ask these of every symbol the inventory marked public, and write the answer in t
 
 A public symbol is a promise the engine keeps for every future caller; the smallest promise that serves the named caller is the right one.
 
-## 5. The style pass: the whole of `CodingStyle.md` against the diff
+## 5. Style and evidence
 
-Read the diff against every section of the style guide, not from memory. The ones that bite:
+Read all of [CodingStyle.md](../../../CodingStyle.md) against the diff. Use it as the single source for style rules. Check the surrounding functions and include blocks, including the guide's migration requirements. Apply the licensing and contact-fix rules in `AGENTS.md`.
 
-- **Names.** Functions and types PascalCase; private members `m_PascalCase`; public data members of a plain aggregate PascalCase; locals and parameters camelCase; file-scope statics `s_PascalCase`; constants `kPascalCase` at every scope, a named constant inside a function included. Full words: no `idx`, `tmp`, `cnt`, `mgr`, `ptr`. A boolean reads as a condition (`IsVisible`, `HasParent`). The verb matches the cost and the contract: `Get` returns what is there without side effects, `Find` may fail, `Compute` and `Build` cost something, `Try` returns whether it did.
-- **Files and headers.** One class per file, the file named for it; forward declarations in the header, includes in the `.cpp`; include order own header, module headers, standard library, third-party; quotes for project headers, angle brackets for external ones; `public`, `protected`, `private` in that order; no `using namespace` and no global-scope symbol in a header; everything inside the project's namespaces.
-- **Lambdas.** A short adapter handed to an API. One that grows past a handful of lines, captures `[&]` across unrelated state, is assigned to a local and called once, or is needed twice becomes a named function in the owning file; no function built from nested lambdas.
-- **Enums, literals and types.** `enum class`, with an explicit underlying type where layout matters; fixed-width integers where layout matters; `std::chrono` for time, `std::filesystem` for paths; `nullptr`; no magic number: a `k` constant whose name or comment states the unit.
-- **Control flow and errors.** Early returns over nesting; a hot path straight-line; no exceptions on a hot path, validation and early returns instead; the project's assert macro, never with a side effect inside it.
-- **Concurrency.** Thread affinity and ownership stated on a public API; the job system (`Query::Parallel`, `JobCounter`) over a thread of the change's own; immutability first, then a named synchronization primitive.
-- **Templates and copies.** A public template constrained by a concept or a `requires` clause; a large template body in an `.inl`; move operations for a heavy type, copy semantics deleted or defined on purpose.
-- **Logging and comments.** Nothing verbose on a hot path, warnings and errors only, no enter and exit lines; Doxygen on public APIs; a comment states the invariant, the unit, the convention or the trap as it is now, never history, never what a value used to be, never a word to a reviewer, no author or date stamp; no commented-out code, no vague TODO. Every comment the diff adds or touches is one to three lines of Simplified Technical English (the `writing-simplified-technical-english` skill) and says what the code is, not what changed: a comment that narrates a change, a former value, a removed path or the review that asked for it is deleted; a comment over three lines is cut to its invariant.
-- **Tests.** A test name states the behavior; the file sized like its neighbors; scratch checks not committed.
-- **Third-party licenses.** Any code, shader, or asset copied or adapted from an external repository has an MIT-compatible license verified, its copyright and verbatim notice recorded in `THIRD_PARTY_NOTICES.md` (or a referenced `Licenses/` file), and a concise provenance comment in directly adapted files.
-- **Migrate on contact.** Old-style code in a function the change edits is brought to these rules in the same change. Elsewhere in a touched file, a small item is a contact fix (`AGENTS.md`, Land); a larger one is left alone (that is a sweep, asked for separately).
+Run one scan with the scope from section 1. For a pull request run
 
-Before the line is written, run these over the diff's touched files and paste the result into the pass (the line is a claim; three pull requests in one day carried a false one):
-
-```
-git diff --name-only origin/main...HEAD -- '*.cpp' '*.h' '*.py' '*.cs' > /tmp/touched.txt
-grep -n -E '\b(ln|rel|m|n|rx|idx|tmp|cnt|mgr|ptr|buf|str|val|res|ctx|obj|elem|i|j|k)\b\s*[=;,)]' $(cat /tmp/touched.txt)     # short names (locals in a loop body of three lines are the only allowed exception: say which)
-grep -n -E '\bfloat\s+\w+\[(3|4|9|16)\]|std::array<float,\s*(3|4|9|16)>' $(cat /tmp/touched.txt)              # raw arrays where Vector3, Vector4, Matrix4x4, ColorLinear fit
-grep -n -E '^#include' $(cat /tmp/touched.txt)                                                                     # the order: own header, module headers, standard library, third-party
-grep -n -E '\b(std::thread|std::async|std::jthread|CreateThread|_beginthread)\b' $(cat /tmp/touched.txt)            # a thread of the change's own
-grep -n -E '\[&\]' $(cat /tmp/touched.txt)                                                                        # a lambda capturing everything: a named function instead
-grep -n -E '\bTODO\b|\bFIXME\b' $(cat /tmp/touched.txt)                                                          # vague TODOs
-grep -n -i -E "^\s*(//|\*|#).*\b($(paste -sd'|' Tools/CleanupGate/history_words.txt))\b" $(cat /tmp/touched.txt)   # change narration in comments: the word list of the cleanup gate's history_comment
+```sh
+python3 -I Tools/CleanupGate/scrutiny.py "$base" --committed
 ```
 
-Fix what the pass and the greps find before the pull request opens. A reviewer walks the same list and runs the same greps, and a style item it finds is a should-fix, not taste. The "Reuse and surface" section of the body ends with one line that names what was checked: `Style pass: names, raw arrays, include order, threads, lambdas, comments checked over N files; nothing left`, or the items left with their reason (a layout a boundary pins, a third-party signature). A line that claims nothing left over a diff with a miss is the finding at the top of the review.
+The scanner lists added lines worth checking for short names, raw arrays, include order, threads, reference captures, vague TODOs and history comments. Review each candidate in context. A successful exit means the scan ran. Zero candidates still requires the style review. Keep raw output in the evidence folder. Report the scope, files checked, fixes and justified exceptions in the **Style pass** line under section 8.
+
+On a fold, compare the last verified head with the new head and recheck changed code and affected callers. Reuse a recorded scan only when the committed diff, scanner and rule inputs are identical. Record the base, head and evidence location. Rerun after local edits or when equivalence is uncertain. Reviewers independently check the diff and the author's claims. They may use matching scan output. Keep the build, test and capture requirements in `AGENTS.md`, including its rules for citing earlier green runs.
 
 ## 6. The UI/UX pass: every surface a user sees or operates
 
