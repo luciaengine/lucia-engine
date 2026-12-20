@@ -184,7 +184,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
 
     const uint32_t pixels = width * height;
     NetworkPasses passes{frame, *m_NetworkMeta, m_NetworkSet0Layout, m_NetworkPipeline, m_NetworkWeights,
-                         viewId, {signal, pixels * 32u}, {guide, pixels * 48u}, {}};
+                         viewId, {signal, pixels * 32u}, {guide, pixels * kGuideStride}, {}};
     NetworkParams& params = passes.Params;
     params.Width = width;
     params.Height = height;

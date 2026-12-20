@@ -45,55 +45,12 @@ void PathTracingNode::Declare(RenderPipelineInstance& /*instance*/, const Pipeli
 {
 }
 
-void PathTracingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+namespace
 {
-    const ResolvedPathTracingSettings& pt = ahead.Services.GetWorldPathTracingSettings(ahead.View.worldId);
-    PathTracingService* ptService = ahead.Services.GetPathTracingService();
-    if (!pt.Enabled || !ptService || !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
-        return;
-    ptService->RequestPipelinesAhead(pt);
-}
-
-void PathTracingNode::DeclareForView(ViewDeclare& d)
+PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services)
 {
-    const RenderGraph::RGTexture source = d.ResolveTexture(m_InputKey);
-    if (!source.IsValid())
-        return;
-
-    const ResolvedPathTracingSettings& pt = d.Services.GetWorldPathTracingSettings(d.View.worldId);
-    PathTracingService* ptService = d.Services.GetPathTracingService();
-    if (!pt.Enabled || !ptService || !ptService->CanDeclarePass())
-    {
-        if (pt.Enabled && ptService && d.Services.GetDevice() &&
-            d.Services.GetDevice()->BuildsPipelineRequestsOffCallingThread() &&
-            d.Services.Views().FindCameraData(d.View.cameraId))
-        {
-            ptService->RequestPipelinesAhead(pt);
-        }
-        d.PublishTexture(m_OutputKey, source);
-        return;
-    }
-
-    const RenderGraph::RGTexture output = d.ResolveTexture(m_OutputKey);
-    const PipelineBufferBindingRG exposure = ResolveViewExposureHistory(d);
-    const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId);
-    if (!output.IsValid() || !exposure.IsValid() || !cam)
-    {
-        d.PublishTexture(m_OutputKey, source);
-        return;
-    }
-
-    const RenderGraph::RGTexture sceneDepth =
-        pt.HybridGBufferPrimary ? d.ViewDepthResolved : RenderGraph::RGTexture{};
-    const RenderGraph::RGTexture motionVectors =
-        pt.HybridGBufferPrimary ? m_MotionVectors.Declare(d) : RenderGraph::RGTexture{};
-    const RenderGraph::RGTexture normalRoughness =
-        pt.HybridGBufferPrimary ? d.ResolveTexture(Names::View::NormalRoughnessWritten) : RenderGraph::RGTexture{};
-    const PipelineBufferBindingRG heightFogParams = d.ResolveBuffer(Names::Res::HeightFogParams);
-    const RenderGraph::RGTexture skyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
-
     PathTracingOutdoorDesc outdoorDesc{};
-    if (const auto* terrainFeat = d.Services.GetFeature<TerrainECS::TerrainRenderFeature>())
+    if (const auto* terrainFeat = services.GetFeature<TerrainECS::TerrainRenderFeature>())
     {
         if (const std::optional<TerrainECS::TerrainInstanceInfo> t = terrainFeat->GetDrawnTerrain())
         {
@@ -118,7 +75,7 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
             }
         }
     }
-    if (const auto* oceanFeat = d.Services.GetFeature<Ocean::OceanRenderFeature>();
+    if (const auto* oceanFeat = services.GetFeature<Ocean::OceanRenderFeature>();
         oceanFeat && oceanFeat->HasOcean())
     {
         const Ocean::OceanParamsGPU op = oceanFeat->GetParams();
@@ -134,7 +91,7 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         outdoorDesc.WaterTime = op.Time;
         outdoorDesc.WaterWaveAmplitude = std::clamp(0.05f * op.ChoppyScale, 0.01f, 0.25f);
     }
-    else if (const auto* cbtFeat = d.Services.GetFeature<CBTTerrainECS::CBTRenderFeature>())
+    else if (const auto* cbtFeat = services.GetFeature<CBTTerrainECS::CBTRenderFeature>())
     {
         const CBTTerrainECS::CBTWaterPlane wp = cbtFeat->GetWaterPlane();
         if (wp.HasPlane())
@@ -143,14 +100,76 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
             outdoorDesc.WaterY = wp.SurfaceY;
         }
     }
+    return outdoorDesc;
+}
 
+bool UsesHeightFog(RenderServices& services, const Rendering::ViewDesc& view)
+{
+    // The upload node publishes a buffer even at zero intensity.
+    return services.GetEffectivePostProcessSettings(view.id, view.worldId).HeightFogIntensity > 0.0f;
+}
+} // namespace
+
+void PathTracingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
+{
+    const ResolvedPathTracingSettings& pt = ahead.Services.GetWorldPathTracingSettings(ahead.View.worldId);
+    PathTracingService* ptService = ahead.Services.GetPathTracingService();
+    if (!pt.Enabled || !ptService || !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
+        return;
+    ptService->RequestPipelinesAhead(pt, ResolveOutdoor(ahead.Services), UsesHeightFog(ahead.Services, ahead.View));
+}
+
+void PathTracingNode::DeclareForView(ViewDeclare& d)
+{
+    const RenderGraph::RGTexture source = d.ResolveTexture(m_InputKey);
+    if (!source.IsValid())
+        return;
+
+    const ResolvedPathTracingSettings& pt = d.Services.GetWorldPathTracingSettings(d.View.worldId);
+    PathTracingService* ptService = d.Services.GetPathTracingService();
+    if (!pt.Enabled || !ptService || !ptService->CanDeclarePass())
+    {
+        if (pt.Enabled && ptService && d.Services.GetDevice() &&
+            d.Services.GetDevice()->BuildsPipelineRequestsOffCallingThread() &&
+            d.Services.Views().FindCameraData(d.View.cameraId))
+        {
+            ptService->RequestPipelinesAhead(pt, ResolveOutdoor(d.Services), UsesHeightFog(d.Services, d.View));
+        }
+        d.PublishTexture(m_OutputKey, source);
+        return;
+    }
+
+    const RenderGraph::RGTexture output = d.ResolveTexture(m_OutputKey);
+    const PipelineBufferBindingRG exposure = ResolveViewExposureHistory(d);
+    const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId);
+    if (!output.IsValid() || !exposure.IsValid() || !cam)
+    {
+        d.PublishTexture(m_OutputKey, source);
+        return;
+    }
+
+    const RenderGraph::RGTexture sceneDepth =
+        pt.HybridGBufferPrimary ? d.ViewDepthResolved : RenderGraph::RGTexture{};
+    const RenderGraph::RGTexture motionVectors =
+        pt.HybridGBufferPrimary ? m_MotionVectors.Declare(d) : RenderGraph::RGTexture{};
+    const RenderGraph::RGTexture normalRoughness =
+        pt.HybridGBufferPrimary ? d.ResolveTexture(Names::View::NormalRoughnessWritten) : RenderGraph::RGTexture{};
+    const auto heightFogParams = UsesHeightFog(d.Services, d.View)
+        ? d.ResolveBuffer(Names::Res::HeightFogParams) : PipelineBufferBindingRG{};
+    const RenderGraph::RGTexture skyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
+
+    const auto outdoorDesc = ResolveOutdoor(d.Services);
     RenderGraph::RGTexture reactiveMask{};
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
         d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
         sceneDepth, motionVectors, normalRoughness, &reactiveMask,
         heightFogParams, skyBackdrop, &outdoorDesc, d.ResolveTexture(Names::View::PathTracingAlbedoWritten));
     if (produced.Id == output.Id)
+    {
         d.MarkPreExposed(output);
+        if (pt.Accumulate && reactiveMask.IsValid())
+            d.PublishTexture(Names::View::PathTracingColorWritten, output);
+    }
     d.PublishTexture(m_OutputKey, produced);
     if (reactiveMask.IsValid())
         d.PublishTexture("ReactiveMask", reactiveMask);

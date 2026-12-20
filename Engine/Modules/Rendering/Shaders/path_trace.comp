@@ -48,12 +48,8 @@ void main()
     bool gIsGlass = false;
     bool gHasGbufferProxy = false;
     GE_PTReservoir outReservoir;
-    outReservoir.Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
-    outReservoir.Meta = vec4(0.0);
-    GE_PTGiReservoir outGiReservoir;
-    outGiReservoir.PosAndM = vec4(0.0);
-    outGiReservoir.NormAndW = vec4(0.0);
-    outGiReservoir.RadAndCnt = vec4(0.0);
+    outReservoir = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
+    GE_PTStoredGi outGiReservoir = GE_PTStoredGi(vec4(0.0), uvec4(0u));
 
     bool s0HasGiCandidate = false;
     bool s0HasPrimaryHs = false;
@@ -72,8 +68,7 @@ void main()
 
     for (uint s = 0u; s < spp; ++s)
     {
-        s_WgRes[lid].Info = vec4(uintBitsToFloat(kInvalidLightKey), 0.0, 0.0, 0.0);
-        s_WgRes[lid].Meta = vec4(0.0);
+        s_WgRes[lid] = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
         s_WgPosD[lid] = vec4(0.0, 0.0, 0.0, -1.0);
         s_WgNormR[lid] = vec4(0.0);
         s_WgDiffAl[lid] = vec4(0.0);
@@ -204,6 +199,7 @@ void main()
                 }
                 else
                 {
+                    PtPreparePrimarySampling(primaryHs);
                     if (primaryIsWater)
                         inWaterMedium = (rd.y < 0.0);
                     PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
@@ -241,9 +237,8 @@ void main()
                     if (primaryHs.EmissivePeak > 0.0)
                         sampleSpec += throughput * primaryHs.Emissive;
 
-                    if (traceThisPixel && primaryHs.TransWeight > 0.01)
+                    if (traceThisPixel && primaryHs.TransWeight >= 1.0)
                     {
-                        // Glass refraction/reflection handled cleanly without ReSTIR reservoir
                         hasPrimaryOpaque = true;
                         primaryUseRestir = false;
                     }
@@ -251,15 +246,28 @@ void main()
                     {
                         hasPrimaryOpaque = true;
 
-                        sampleDiff += throughput * PtReceiveFlux(primaryHs, seed);
+                        // Match the opaque branch probability in SampleNextBounceCoordWithDiffPdf.
+                        // Keep interface paths on their original random stream.
+                        bool partial = primaryHs.TransWeight > 0.01;
+                        uint pathSeed = seed;
+                        vec3 directWeight = throughput;
+                        if (partial)
+                        {
+                            directWeight *= 1.0 - primaryHs.TransWeight;
+                            seed = PcgHash(seed ^ 0x747089bdu);
+                        }
+                        else
+                        {
+                            sampleDiff += throughput * PtReceiveFlux(primaryHs, seed);
+                        }
                         uint lCount = uDims.w;
                         vec3 ambientAccum = uAmbient;
                         if (dot(ambientAccum, vec3(1.0)) > 0.0)
-                            sampleDiff += throughput * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
+                            sampleDiff += directWeight * primaryHs.Surf.Albedo * (1.0 - primaryHs.Surf.Metalness) * ambientAccum * (0.25 * primaryHs.AoFactor);
 
-                        EvalEnvNeeMis(primaryHs, throughput, 0u, false, seed, sampleDiff, sampleSpec);
+                        EvalEnvNeeMis(primaryHs, directWeight, 0u, false, seed, sampleDiff, sampleSpec);
 
-                        primaryUseRestir = PtUseLightReservoirs();
+                        primaryUseRestir = !partial && PtUseLightReservoirs();
                         if (primaryUseRestir)
                         {
                             float pAnalytic = (uNonAmbientCount > 0u) ? ((uTraceCfg.w > 0u) ? 0.65 : 1.0) : 0.0;
@@ -311,7 +319,7 @@ void main()
                                 int prevIdx = -1;
                                 if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                                 {
-                                    prevIdx = int(pxIdx);
+                                    prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1;
                                 }
                                 else
                                 {
@@ -321,8 +329,8 @@ void main()
                                     {
                                         ivec2 rp = clamp(ivec2(pUv * vec2(prevW, prevH)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                                         uint rIdx = uint(rp.y) * prevW + uint(rp.x);
-                                        vec4 pg0 = ge_ptPrevGuide[rIdx * 3u + 0u];
-                                        vec4 pg1 = ge_ptPrevGuide[rIdx * 3u + 1u];
+                                        vec4 pg0 = ge_ptPrevGuide[rIdx].Surface;
+                                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[rIdx].Material, 0u);
                                         float expD = length(primaryHs.PrevHitPos - uPrevCameraPos.xyz);
                                         float dTol = max(0.08 * expD, 0.08);
                                         if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
@@ -335,14 +343,14 @@ void main()
                                 if (prevIdx >= 0)
                                 {
                                     GE_PTReservoir prevR = ge_ptPrevReservoirs[uint(prevIdx)];
-                                    uint prevKey = floatBitsToUint(prevR.Info.x);
-                                    float prevM = clamp(prevR.Info.z, 0.0, 20.0);
-                                    float prevWVal = prevR.Info.w;
+                                    uint prevKey = prevR.Key;
+                                    float prevM = clamp(float(prevR.SampleAndCounts.x >> 24u), 0.0, 20.0);
+                                    float prevWVal = prevR.Weight;
                                     if (prevKey != kInvalidLightKey && prevM > 0.0 && prevWVal > 0.0)
                                     {
                                         vec3 pDir, pDf, pSp;
                                         float pDst;
-                                        float prevTargetPdf = EvaluateLightSample(prevKey, prevR.Meta.xy, primaryHs.HitPos, primaryHs.Surf, primaryHs.V,
+                                        float prevTargetPdf = EvaluateLightSample(prevKey, PtLightUv(prevR), primaryHs.HitPos, primaryHs.Surf, primaryHs.V,
                                                                                   pDir, pDst, pDf, pSp);
                                         float wPrev = prevTargetPdf * prevWVal * prevM;
                                         rWSum += wPrev;
@@ -350,7 +358,7 @@ void main()
                                         if (wPrev > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wPrev)
                                         {
                                             rSelKey = prevKey;
-                                            rSelUv = prevR.Meta.xy;
+                                            rSelUv = PtLightUv(prevR);
                                             rSelTargetPdf = prevTargetPdf;
                                         }
                                         curW = (rSelTargetPdf > 0.0 && rM > 0.0) ? (rWSum / (rM * rSelTargetPdf)) : 0.0;
@@ -358,16 +366,17 @@ void main()
                                 }
                             }
 
-                            s_WgRes[lid].Info = vec4(uintBitsToFloat(rSelKey), rWSum, min(rM, 20.0), curW);
-                            s_WgRes[lid].Meta = vec4(rSelUv, 0.0, 0.0);
+                            s_WgRes[lid] = PtLightReservoir(rSelKey, rSelUv, min(rM, 20.0), curW);
                             s_WgPosD[lid] = vec4(primaryHs.HitPos, gDepth);
                             s_WgNormR[lid] = vec4(primaryHs.Surf.N, primaryHs.Surf.Roughness);
                             s_WgDiffAl[lid] = vec4(gDiffAlbedo, 0.0);
                         }
                         else
                         {
-                            EvalExactNee(primaryHs, throughput, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
+                            EvalExactNee(primaryHs, directWeight, 0u, false, 1.0, seed, sampleDiff, sampleSpec);
                         }
+                        if (partial)
+                            seed = pathSeed;
                     }
                 }
             }
@@ -401,21 +410,21 @@ void main()
                         abs(primaryHs.Surf.Roughness - nNormR.w) >= 0.25)
                         continue;
                     GE_PTReservoir qR = s_WgRes[nLid];
-                    uint qKey = floatBitsToUint(qR.Info.x);
-                    float qM = min(qR.Info.z, 10.0);
-                    float qW = qR.Info.w;
+                    uint qKey = qR.Key;
+                    float qM = min(float(qR.SampleAndCounts.x >> 24u), 10.0);
+                    float qW = qR.Weight;
                     if (qKey == kInvalidLightKey || qM <= 0.0 || qW <= 0.0)
                         continue;
                     vec3 qD, qDf, qSp;
                     float qDst;
-                    float qPdf = EvaluateLightSample(qKey, qR.Meta.xy, primaryHs.HitPos, primaryHs.Surf, primaryHs.V, qD, qDst, qDf, qSp);
+                    float qPdf = EvaluateLightSample(qKey, PtLightUv(qR), primaryHs.HitPos, primaryHs.Surf, primaryHs.V, qD, qDst, qDf, qSp);
                     float wQ = qPdf * qW * qM;
                     rWSum += wQ;
                     rM += qM;
                     if (wQ > 0.0 && Rand01(seed) * max(1e-6, rWSum) < wQ)
                     {
                         rSelKey = qKey;
-                        rSelUv = qR.Meta.xy;
+                        rSelUv = PtLightUv(qR);
                         rSelTargetPdf = qPdf;
                     }
                 }
@@ -441,8 +450,7 @@ void main()
                 }
                 if (s + 1u == spp)
                 {
-                    outReservoir.Info = vec4(uintBitsToFloat(rSelKey), rWSum, storedM, curW);
-                    outReservoir.Meta = vec4(rSelUv, 0.0, 0.0);
+                    outReservoir = PtLightReservoir(rSelKey, rSelUv, storedM, curW);
                 }
             }
 
@@ -590,6 +598,7 @@ void main()
                     {
                         float absCosHit = max(abs(dot(hs.GeomN, -rd)), 1e-4);
                         float pdfNeeHit = (Luminance(hs.Emissive) / uScalarParams.w) * (hs.HitT * hs.HitT / absCosHit);
+                        pdfNeeHit *= PtPairEmitterAt(bounce - 1u, sampleTookPrimarySpec) ? 2.0 : 1.0;
                         float wMis = prevBsdfPdf / max(1e-6, prevBsdfPdf + pdfNeeHit);
                         emAdd = throughput * hs.Emissive * wMis;
                     }
@@ -599,7 +608,8 @@ void main()
                         sampleDiff += emAdd;
                 }
 
-                if (hs.TransWeight <= 0.01)
+                const bool isFinalBounce = bounce + 1u >= deltaCap;
+                if (hs.TransWeight <= 0.01 && PtConnectLight(isFinalBounce, gIsGlass))
                 {
                     vec3 ambientAccum = uAmbient;
                     if (dot(ambientAccum, vec3(1.0)) > 0.0)
@@ -621,7 +631,7 @@ void main()
                 needNextBounce = SampleNextBounce(
                     hs, bounce, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                     sampleDiff, sampleSpec);
-                if (needNextBounce && bounce >= 2u)
+                if (needNextBounce && PtUseRoulette(bounce, gIsGlass))
                 {
                     float pRR = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 0.95);
                     if (Rand01(seed) > pRR)
@@ -677,7 +687,7 @@ void main()
                         int prevIdx = -1;
                         if ((uFlags.w & 3u) == 0u && prevW == uDims.x && prevH == uDims.y)
                         {
-                            prevIdx = int(pxIdx);
+                            prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1;
                         }
                         else
                         {
@@ -687,8 +697,8 @@ void main()
                             {
                                 ivec2 rp = clamp(ivec2(pUv * vec2(prevW, prevH)), ivec2(0), ivec2(int(prevW) - 1, int(prevH) - 1));
                                 uint rIdx = uint(rp.y) * prevW + uint(rp.x);
-                                vec4 pg0 = ge_ptPrevGuide[rIdx * 3u + 0u];
-                                vec4 pg1 = ge_ptPrevGuide[rIdx * 3u + 1u];
+                                vec4 pg0 = ge_ptPrevGuide[rIdx].Surface;
+                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[rIdx].Material, 0u);
                                 float expD = length(gPrevHitPos - uPrevCameraPos.xyz);
                                 float dTol = max(0.08 * expD, 0.08);
                                 if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
@@ -698,7 +708,7 @@ void main()
                         }
                         if (prevIdx >= 0)
                         {
-                            GE_PTGiReservoir prevGi = ge_ptPrevGiReservoirs[uint(prevIdx)];
+                            GE_PTGiReservoir prevGi = PtUnpackGi(ge_ptPrevGiReservoirs[uint(prevIdx)]);
                             if (prevGi.RadAndCnt.w > 0.5 && prevGi.PosAndM.w > 0.0 && prevGi.NormAndW.w > 0.0)
                             {
                                 vec3 pVec = prevGi.PosAndM.xyz - primaryHs.HitPos;
@@ -815,12 +825,15 @@ void main()
             // Cap stored confidence only. The estimator includes every merged sample.
             float finalM = min(mSum, 24.0);
             float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (mSum * tPdf)) : 0.0;
-            if (s0GiUsedReuse && finalW > 0.0)
+            // A merge changes the weight even if the original ray wins.
+            // Only a reused sample needs a new visibility ray.
+            if (mSum > 1.0 && finalW > 0.0)
             {
                 vec3 fVec = s0GiPos - s0PrimaryHs.HitPos;
                 float fDist = length(fVec);
                 vec3 fDir = fVec / max(fDist, 1e-4);
-                bool occ = (fDist > 0.008) && TraceShadowRay(s0PrimaryHs.HitPos + s0PrimaryHs.GeomN * 0.003, fDir, fDist - 0.005);
+                bool occ = s0GiUsedReuse && (fDist > 0.008) &&
+                           PtGiOccluded(s0PrimaryHs.HitPos + s0PrimaryHs.GeomN * 0.003, s0GiPos);
                 if (!occ)
                 {
                     float fCos = max(0.0, dot(s0PrimaryHs.Surf.N, fDir));
@@ -835,9 +848,7 @@ void main()
                     finalM = min(finalM, 4.0);
                 }
             }
-            outGiReservoir.PosAndM = vec4(s0GiPos, finalM);
-            outGiReservoir.NormAndW = vec4(s0GiNorm, finalW);
-            outGiReservoir.RadAndCnt = vec4(s0GiRad, 1.0);
+            outGiReservoir = PtPackGi(s0GiPos, finalM, s0GiNorm, finalW, s0GiRad);
         }
     }
 
@@ -847,6 +858,13 @@ void main()
         frameSpec /= float(spp);
         if (gDepth > 0.0 && traceThisPixel)
         {
+            // The glass guide has zero diffuse albedo and a unit specular tint.
+            // Keep the opaque fraction's lighting in the same history as refraction.
+            if (gIsGlass && spp == 1u)
+            {
+                frameSpec += frameDiff;
+                frameDiff = vec3(0.0);
+            }
             // Later samples can hit diffuse geometry behind a glass or emissive first hit.
             if (spp > 1u && any(greaterThan(frameDiff, vec3(0.0))) && all(equal(gDiffAlbedo, vec3(0.0))))
                 gDiffAlbedo = vec3(1.0);
@@ -884,7 +902,7 @@ void main()
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
     bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
     if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx].Surface.w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
         PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
                                outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
@@ -893,17 +911,17 @@ void main()
     {
         if (sameResStatic)
         {
-            vec4 prevDiffA = ge_ptPrevAccum[pxIdx * 2u + 0u];
-            vec4 prevSpecA = ge_ptPrevAccum[pxIdx * 2u + 1u];
+            vec4 prevDiffA = PtPreviousColor(pxIdx, 0u);
+            vec4 prevSpecA = PtPreviousColor(pxIdx, 1u);
             vec4 prevDiffM = PtPreviousMoments(pxIdx, 0u);
             vec4 prevSpecM = PtPreviousMoments(pxIdx, 1u);
             cbHadHistory = true;
 
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
             {
-                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
+                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 0u).rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
-                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, ge_ptPrevGuide[pxIdx * 3u + 2u].rgb,
+                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb,
                                      outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
             }
             else if (traceThisPixel)
@@ -957,7 +975,7 @@ void main()
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
                         GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.Meta.z += 1.0;
+                        retained.SampleAndCounts.y += kPtDeferredFrame;
                         outReservoir = retained;
                         if (useRestirGi)
                             outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
@@ -979,9 +997,9 @@ void main()
                         if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                             continue;
                         uint qIdx = uint(q.y) * prevW + uint(q.x);
-                        vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                        vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                        vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                        vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                        vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                         if (pg0.w <= 0.0 ||
                             dot(gNormal, pg0.xyz) <= 0.88 ||
                             abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
@@ -990,7 +1008,7 @@ void main()
                             continue;
 
                         float w = bWeights[ti];
-                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                        vec4 paD = PtPreviousColor(qIdx, 0u);
                         vec4 pmD = PtPreviousMoments(qIdx, 0u);
                         if (pmD.w < 0.0)
                             continue;
@@ -1012,16 +1030,16 @@ void main()
                                 if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                     continue;
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
-                                vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                                vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                                vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                                vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                                vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                                 if (pg0.w <= 0.0 ||
                                     dot(gNormal, pg0.xyz) <= 0.88 ||
                                     abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
                                     (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
                                     abs(gSpecRough - pg2.w) >= 0.25)
                                     continue;
-                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                                vec4 paD = PtPreviousColor(qIdx, 0u);
                                 vec4 pmD = PtPreviousMoments(qIdx, 0u);
                                 if (pmD.w < 0.0)
                                     continue;
@@ -1088,9 +1106,9 @@ void main()
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                         continue;
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
-                    vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                    vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                    vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                    vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                    vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                    vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                     if (pg0.w <= 0.0 ||
                         dot(gNormal, pg0.xyz) <= 0.90 ||
                         abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
@@ -1101,7 +1119,7 @@ void main()
                                                                 gSpecRough, gBounce1Dist, gIsGlass);
                     if (w <= 1e-5)
                         continue;
-                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                    vec4 paS = PtPreviousColor(qIdx, 1u);
                     vec4 pmS = PtPreviousMoments(qIdx, 1u);
                     if (pmS.w < 0.0)
                         continue;
@@ -1123,14 +1141,14 @@ void main()
                             if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                 continue;
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
-                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                            vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                            vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                             if (pg0.w <= 0.0 ||
                                 dot(gNormal, pg0.xyz) <= 0.88 ||
                                 abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
                                 abs(gSpecRough - pg2.w) >= 0.22)
                                 continue;
-                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 paS = PtPreviousColor(qIdx, 1u);
                             vec4 pmS = PtPreviousMoments(qIdx, 1u);
                             if (pmS.w < 0.0)
                                 continue;
@@ -1318,15 +1336,13 @@ void main()
     if (!inBounds)
         return;
 
-    ge_ptAccum[pxIdx * 2u + 0u] = vec4(outDiffMean, outDiffCount);
-    ge_ptAccum[pxIdx * 2u + 1u] = vec4(outSpecMean, outSpecCount);
+    PtStoreColor(pxIdx, vec4(outDiffMean, outDiffCount), vec4(outSpecMean, outSpecCount));
     PtStoreMoments(pxIdx, vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad),
                    vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad));
 
     float packedHitMeta = gIsGlass ? -1.0 : max(0.0, gBounce1Dist);
-    ge_ptGuide[pxIdx * 3u + 0u] = vec4(gNormal, gDepth);
-    ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-    ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+    ge_ptGuide[pxIdx].Surface = vec4(gNormal, gDepth);
+    ge_ptGuide[pxIdx].Material = PtPackMaterial(gDiffAlbedo, gSpecAlbedo, packedHitMeta, gSpecRough);
     ge_ptReservoirs[pxIdx] = outReservoir;
     ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 

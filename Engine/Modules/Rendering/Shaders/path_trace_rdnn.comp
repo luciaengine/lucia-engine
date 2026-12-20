@@ -2,6 +2,9 @@
 // Adapted from RayEngine Conv3x3.hlsl and Frame.hlsl. Copyright 2026 Tyler Ray
 // and RayEngine contributors. Apache-2.0, see Licenses/RayEngine.
 // Lucia uses tiled FP32 arithmetic, packed FP16 features and GPU light calibration.
+
+#include "Includes/path_trace_guide.glsl"
+
 layout(local_size_x = 64) in;
 
 layout(std140, set = 0, binding = 0) uniform NetworkParams
@@ -15,7 +18,7 @@ layout(std430, set = 0, binding = 1) readonly buffer NetworkWeights { uint model
 layout(std430, set = 0, binding = 2) readonly buffer NetworkFirst { uint first[]; };
 layout(std430, set = 0, binding = 3) readonly buffer NetworkSecond { uint second[]; };
 layout(std430, set = 0, binding = 4) readonly buffer NetworkSignal { vec4 signal[]; };
-layout(std430, set = 0, binding = 5) readonly buffer NetworkGuide { vec4 guide[]; };
+layout(std430, set = 0, binding = 5) readonly buffer NetworkGuide { GE_PTGuide guide[]; };
 layout(std430, set = 0, binding = 6) writeonly buffer NetworkOutput { uint dst[]; };
 
 vec4 ReadFour(uint word, bool skip)
@@ -129,13 +132,13 @@ float Decode(float v)
 
 vec3 Radiance(uint p)
 {
-    return max(vec3(0.0), signal[2u*p].rgb * guide[3u*p+1u].rgb +
-                          signal[2u*p+1u].rgb * guide[3u*p+2u].rgb);
+    return max(vec3(0.0), signal[2u*p].rgb * PtMaterialLobe(guide[p].Material, 0u).rgb +
+                          signal[2u*p+1u].rgb * PtMaterialLobe(guide[p].Material, 1u).rgb);
 }
 
 vec3 Reflectance(uint p)
 {
-    return max(vec3(0.04), guide[3u*p+1u].rgb + guide[3u*p+2u].rgb);
+    return max(vec3(0.04), PtMaterialLobe(guide[p].Material, 0u).rgb + PtMaterialLobe(guide[p].Material, 1u).rgb);
 }
 
 vec3 Prediction(uint p)
@@ -151,13 +154,13 @@ vec3 Prediction(uint p)
     if (any(isnan(result)) || any(isinf(result)))
         return lo;
     ivec2 center = ivec2(p % image.x, p / image.x);
-    float depth = guide[3u*p].w;
+    float depth = guide[p].Surface.w;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
         {
             ivec2 q = clamp(center + ivec2(x, y), ivec2(0), ivec2(image.xy) - 1);
             uint i = uint(q.y) * image.x + uint(q.x);
-            if (abs(guide[3u*i].w - depth) > max(0.01, depth * 0.05))
+            if (abs(guide[i].Surface.w - depth) > max(0.01, depth * 0.05))
                 continue;
             vec3 sampleLight = Radiance(i);
             lo = min(lo, sampleLight);
@@ -173,9 +176,9 @@ void Pack(uint padded)
     uint p = min(y, image.y - 1u) * image.x + min(x, image.x - 1u);
     uint at = padded * 16u;
     vec3 noisy = Radiance(p) * uintBitsToFloat(first[0]) / Reflectance(p);
-    vec3 albedo = clamp(guide[3u*p+1u].rgb, 0.0, 1.0);
-    vec3 spec = clamp(guide[3u*p+2u].rgb, 0.0, 1.0);
-    vec3 normal = guide[3u*p].xyz * 0.5 + 0.5;
+    vec3 albedo = clamp(PtMaterialLobe(guide[p].Material, 0u).rgb, 0.0, 1.0);
+    vec3 spec = clamp(PtMaterialLobe(guide[p].Material, 1u).rgb, 0.0, 1.0);
+    vec3 normal = guide[p].Surface.xyz * 0.5 + 0.5;
     WriteFour(at, vec4(Encode(noisy.r), Encode(noisy.g), Encode(noisy.b), albedo.r));
     WriteFour(at+2u, vec4(albedo.gb, spec.rg));
     WriteFour(at+4u, vec4(spec.b, normal));
@@ -200,7 +203,7 @@ void Reduce(bool finalSum, bool estimate)
                 b[j] += uintBitsToFloat(first[8u*i+j+4u]);
             }
         }
-        else if (guide[3u*i].w > 0.0)
+        else if (guide[i].Surface.w > 0.0)
         {
             a += vec4(Radiance(i), 1.0);
             if (estimate)
