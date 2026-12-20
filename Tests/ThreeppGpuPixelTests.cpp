@@ -1289,6 +1289,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
     // A tinted pane covers the left half, one unit below the emitter.
     // The screen depth there contains neither surface.
     Rendering::TlasInstanceData instances[2]{inst, inst};
+    instances[0].Transform[0] = 0.375f; // Leave sky beyond the edge of the emitter.
     instances[1].Transform[3] = -8.0f;
     instances[1].Transform[7] = -1.0f;
     instances[1].CustomIndexAndMask = (2u << 24) | 1u;
@@ -1383,6 +1384,8 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
             MakeBinding(7u, Rendering::DescriptorType::UniformBuffer, Rendering::kShaderStageCompute, "ViewParams"),
             MakeBinding(8u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "uExposure"),
             MakeBinding(9u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageCompute, "uBlueNoise"),
+            MakeBinding(10u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageCompute,
+                        "uSpecularRadiance"),
         };
         Rendering::ComputePipelineDesc cpd{};
         cpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(compSpv);
@@ -1503,6 +1506,8 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                 dev->UpdateStorageBufferBinding(ds, 8u, exposure.Buffer, exposure.Offset, 16u);
                 dev->UpdateCombinedImageSamplers(ds, 9u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(rgEnv)},
                                                  std::vector<Rendering::SamplerHandle>{pointClamp});
+                dev->UpdateCombinedImageSamplers(ds, 10u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(rgEnv)},
+                                                 std::vector<Rendering::SamplerHandle>{pointClamp});
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->SetPushConstants(pc);
                 ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
@@ -1557,7 +1562,11 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         EXPECT_NEAR(throughGlass.x, 0.25f * 128.0f / 255.0f, 0.002f);
         EXPECT_NEAR(throughGlass.y, 0.90f * 64.0f / 255.0f, 0.002f);
         EXPECT_NEAR(throughGlass.z, 0.10f, 0.002f);
-        EXPECT_GT(UnpackHalf4At(hitPacked, kSize, 4u, 10u).z, 1.4f);
+        EXPECT_GT(UnpackHalf4At(hitPacked, kSize, 4u, 10u).z, 2.5f);
+        // The leftmost ray sees the same pane with only a green probe behind it.
+        const auto tintedSky = UnpackHalf4At(radPacked, kSize, 0u, 10u);
+        EXPECT_NEAR(tintedSky.y, 4.0f * 64.0f / 255.0f, 0.002f);
+        EXPECT_FLOAT_EQ(tintedSky.w, 1.0f);
 
         device->UnmapBuffer(radReadback);
         device->UnmapBuffer(hitReadback);

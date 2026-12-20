@@ -30,6 +30,7 @@ layout(std430, set = 0, binding = 6) readonly buffer RtMaterialTable {
 };
 
 layout(set = 0, binding = 9) uniform sampler2D uBlueNoise;
+layout(set = 0, binding = 10) uniform sampler2D uSpecularRadiance;
 
 // A point depth test alone lets the linear color sample pull bright
 // foreground or sky into the reflection across a silhouette.
@@ -170,11 +171,10 @@ void main()
 
             front = light;
             throughput = transmission.rgb * transmission.a;
-            // If no opaque surface follows, retain the forward probe for
-            // the transmitted fraction instead of replacing it with black.
-            radiance.a *= 1.0 - transmission.a;
-            if (radiance.a == 0.0)
-                radiance.a = -1.0;
+            // The composited probe alone cannot carry the pane's tint. Use
+            // the same pre-exposed incident radiance as screen-space misses.
+            radiance = vec4(front + throughput * texelFetch(uSpecularRadiance, px, 0).rgb, 1.0);
+            hit.w = 1.0;
             minT = t + bias;
             if (minT >= sssr.sunDirMaxDist.w)
                 break;
