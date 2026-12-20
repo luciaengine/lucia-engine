@@ -160,7 +160,7 @@ GenerationResult UpscaleCanvasMedia(const GenerationTask& task, const std::files
     runtime.FFmpeg = FindLocalProgram("ffmpeg");
     if (runtime.FFmpeg.empty())
         return {{}, "Upscaling needs FFmpeg."};
-    const auto relative = std::filesystem::path(task.Video ? "Assets/LucAI/Videos" : "Assets/LucAI/Generated") /
+    const auto relative = std::filesystem::path(task.Video ? kCanvasVideoFolder : "Assets/LucAI/Generated") /
         ("upscale-" + GUID::Generate().ToCompactString() + (task.Video ? ".mp4" : ".png"));
     const auto file = ResolveCanvasAsset(projectRoot, relative);
     std::error_code error;
