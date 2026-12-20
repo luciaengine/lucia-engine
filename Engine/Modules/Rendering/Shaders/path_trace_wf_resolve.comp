@@ -222,6 +222,7 @@ void main()
         }
     }
 
+    bool glassLight = (stateFlags & kWfStateGlassLight) != 0u;
     bool gIsGlass = ((stateFlags & kWfStateIsGlass) != 0u);
     bool gHasGbufferProxy = ((stateFlags & kWfStateGbufferProxy) != 0u);
 
@@ -471,12 +472,14 @@ void main()
         frameSpec /= float(spp);
         if (gDepth > 0.0 && traceThisPixel)
         {
-            // The glass guide has zero diffuse albedo and a unit specular tint.
-            // Keep the opaque fraction's lighting in the same history as refraction.
+            // Keep the opaque fraction with refraction and reserve the
+            // diffuse slot for the independently traced reflection.
             if (gIsGlass && spp == 1u)
             {
                 frameSpec += frameDiff;
                 frameDiff = vec3(0.0);
+                if (glassLight)
+                    frameDiff = ge_wfState[WfIndex(pxIdx, kWfB0StartDiff)].xyz;
             }
             // Later samples can hit diffuse geometry behind a glass or emissive first hit.
             if (spp > 1u && any(greaterThan(frameDiff, vec3(0.0))) && all(equal(gDiffAlbedo, vec3(0.0))))
@@ -927,7 +930,9 @@ void main()
 
                 if (traceThisPixel)
                 {
-                    if (totalDiffW > 1e-4)
+                    // The current ray locates the highlight exactly. Only a
+                    // stationary camera should accumulate its subpixel coverage.
+                    if (totalDiffW > 1e-4 && !glassLight)
                     {
                         PtAccumulateMotionLobe(frameDiff, curDiffLum, histDiffRgb, histDiffCount, histDiffMom, stableMatte,
                                                32.0, false, false, hasBoxStats, boxMeanDLum,

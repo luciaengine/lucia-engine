@@ -50322,6 +50322,34 @@ TEST(RenderPipelineDeclareTests, PrimaryTransmissionLightsOnlyTheOpaqueFraction)
     }
 }
 
+TEST(RenderPipelineDeclareTests, SmoothGlassSeparatesReflectedEmissionFromTransmissionHistory)
+{
+    const auto ray = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto delta = GE::Tests::ReadSssrShaderSource("path_trace_wf_delta.comp");
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto filter = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+
+    // The light ray is independent of the random transmission choice. Only
+    // remove the duplicate emission when that same reflection was sampled.
+    const auto start = ray.find("if (spp == 1u && uFlags.y != 0u && (uFlags.z & 1u) != 0u && !useCheckerboard");
+    ASSERT_NE(start, std::string::npos);
+    const auto light = ray.find("PtTraceClosestHit(origin, reflected,", start);
+    ASSERT_NE(light, std::string::npos);
+    EXPECT_LT(ray.find("primaryHs.Surf.Roughness < 0.05 && primaryHs.FrontFace", start), light);
+    EXPECT_LT(ray.find("stateFlags |= kWfStateGlassLight;", start), light);
+    EXPECT_NE(ray.find("primaryHs.TransWeight * PtInterfaceReflectance(", light), std::string::npos);
+    const auto sampled = ray.find("tmpQ == kWfQueueDelta && prevWasDelta", light);
+    ASSERT_NE(sampled, std::string::npos);
+    EXPECT_NE(ray.find("stateFlags |= kWfStateSampledGlassLight;", sampled), std::string::npos);
+    EXPECT_NE(delta.find("!(bounce == 1u && (stateFlags & kWfStateSampledGlassLight) != 0u)"), std::string::npos);
+
+    const auto slot = resolve.find("frameDiff = ge_wfState[WfIndex(pxIdx, kWfB0StartDiff)].xyz;");
+    ASSERT_NE(slot, std::string::npos);
+    EXPECT_LT(resolve.find("frameSpec += frameDiff;"), slot);
+    EXPECT_NE(resolve.find("if (totalDiffW > 1e-4 && !glassLight)", slot), std::string::npos);
+    EXPECT_NE(filter.find("!isSpecular && specHitMeta < 0.0 && all(equal(cAlbedo, vec3(1.0)))"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, GlassHistoryPreservesPrimaryDiffuseLighting)
 {
     for (const char* shader : {"path_trace.comp", "path_trace_wf_resolve.comp"})
