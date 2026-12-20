@@ -3,6 +3,8 @@
 #include "BoardLayout.h"
 #include "Image/ImageHeader.h"
 #include "Panels/VideoPlayerModal.h"
+#include "Panels/ConfirmActionModal.h"
+#include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
 #include "Platform/SystemMetrics.h"
 #if !defined(__EMSCRIPTEN__)
 #include "MediaWorkspaces/MediaWorkspacePanel.h"
@@ -648,6 +650,8 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiAddReference"_sid, [this] { AddNode(kReference); });
     bind("LucAiAddGenerator"_sid, [this] { AddNode(kGenerate); });
     bind("LucAiAddVideo"_sid, [this] { AddNode(kGenerateVideo); });
+    bind("LucAiExport"_sid, [this] { ExportBoard(); });
+    bind("LucAiImport"_sid, [this] { ChooseBoardToImport(); });
     bind("LucAiSave"_sid, [this] { SaveWorkflow(); });
     bind("LucAiRun"_sid, [this] { StartRun(false); });
     bind("LucAiRerun"_sid, [this] { StartRun(true); });
@@ -862,6 +866,88 @@ bool LucAiCanvasPanel::SaveWorkflow()
     m_Dirty = false;
     SetStatus("Workflow saved.");
     return true;
+}
+
+void LucAiCanvasPanel::ExportBoard()
+{
+    if (!m_WorkflowReadable || m_ProjectRoot.empty())
+        return;
+    auto file = Platform::SaveFile(m_ProjectRoot / kWorkflowFile, "AI Board", "*.graph");
+    if (file.empty())
+        return;
+    if (file.extension().empty())
+        file += ".graph";
+    std::error_code error;
+    const auto destination = std::filesystem::weakly_canonical(file, error);
+    if (error || !RelativePathUnderRoot(destination, GetCurrentEditorProjectPaths().projectEditorRoot).empty())
+    {
+        SetStatus("Choose an export location outside the project's .Editor folder.");
+        return;
+    }
+    m_TextEdit.Commit();
+    if (auto* canvas = m_Canvas.Get())
+    {
+        canvas->FlushDeferredModelMutation();
+        canvas->GetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
+    }
+    const auto message = ExportCanvasBoard(m_Graph, m_ProjectRoot, file);
+    SetStatus(message.empty() ? "Board and images exported to " + PathToUtf8(file) : message);
+}
+
+void LucAiCanvasPanel::ChooseBoardToImport()
+{
+    if (m_Cancel || m_BoardReadOnly || !m_Undo || !m_WorkflowReadable)
+        return;
+    const auto file = Platform::SelectFile(m_ProjectRoot, "AI Board", "*.graph");
+    if (file.empty())
+        return;
+    auto* manager = GetOwnerManager();
+    auto* root = manager ? manager->GetRootElement() : nullptr;
+    auto* modal = root ? ConfirmActionModal::FindOrCreate(*root, "LucAiImportConfirm") : nullptr;
+    if (!modal)
+        return;
+    modal->SetOnConfirm([panel = MakeWeakRef(this), workflow = m_WorkflowPath, file] {
+        if (auto* current = panel.Get(); current && current->m_WorkflowPath == workflow)
+            current->ImportBoard(file);
+    });
+    const std::string target = m_SharedBoardId.empty() ? "Private" : "Shared";
+    modal->Show("Import AI Board", "Replace the " + target + " board with " + PathToUtf8(file.filename()) +
+        "? You can undo this import.", "Import");
+}
+
+void LucAiCanvasPanel::ImportBoard(const std::filesystem::path& file)
+{
+    if (m_Cancel || m_BoardReadOnly || !m_Undo || !m_WorkflowReadable)
+        return;
+    if (auto* canvas = m_Canvas.Get())
+        canvas->FlushDeferredModelMutation();
+    m_TextEdit.Commit();
+    m_MoveEdit.Commit();
+    if (m_TextResize)
+        m_TextResize->Undo.Commit();
+    m_TextResize.reset();
+
+    auto edit = m_Undo->BeginInteractiveEdit("Import AI Board", MakeHistoryTarget());
+    if (!edit)
+    {
+        SetStatus("Finish the current edit before importing a board.");
+        return;
+    }
+    Graph::Model imported;
+    const auto message = ImportCanvasBoard(file, m_ProjectRoot, imported);
+    if (!message.empty())
+    {
+        edit.Commit();
+        SetStatus(message);
+        return;
+    }
+    const auto viewport = imported.Viewport;
+    edit.Preview([this, &imported] { ApplyBoardModel(std::move(imported)); });
+    edit.Commit();
+    if (auto* canvas = m_Canvas.Get())
+        canvas->SetPanZoom(viewport.PanX, viewport.PanY, viewport.Zoom);
+    if (SaveWorkflow())
+        SetStatus("Board imported. Use Undo to restore the previous board.");
 }
 
 void LucAiCanvasPanel::AddNode(const char* type, std::optional<Mathematics::Vector2> position)
@@ -2233,7 +2319,7 @@ void LucAiCanvasPanel::RefreshRunControls()
     const StringId editControls[] = {
         "LucAiGraphHost"_sid, "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
-        "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiAddVideo"_sid,
+        "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
         "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid
     };
