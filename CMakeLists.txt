@@ -632,7 +632,7 @@ if(BUILD_TESTING)
   # runs before the program's own, so it is the first source. The list of GoogleTest programs is for its test.
   include(cmake/BuildsystemTargets.cmake)
   cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL ge_compile_into_test_executables
-    "${CMAKE_SOURCE_DIR}/Tests/TestTempRoot.cpp" FIRST)
+    "${CMAKE_SOURCE_DIR}/Tests/TestTempRoot.cpp" FIRST APPLE_STARTUP_HEADER "${CMAKE_SOURCE_DIR}/Tests/TestTempRootStartup.h")
   cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL ge_write_googletest_programs
     "${CMAKE_SOURCE_DIR}/Tests/TestTempRoot.cpp" "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/Tests/GoogleTestPrograms.txt")
 endif()

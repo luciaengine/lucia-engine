@@ -1,6 +1,10 @@
 // Every test executable compiles this file before its own sources. At the start, the program makes a temp folder of
 // its own, its temp root, and sets the temp variables to it, so two runs never share a temp folder. At the exit, the
 // process that made the root removes it, so a test run leaves nothing in the temp folder of the user.
+#if defined(__APPLE__)
+#include "TestTempRootStartup.h"
+#endif
+
 #include "TestEnvVar.h"
 #include "TestTempDir.h"
 
@@ -143,7 +147,14 @@ class TestTempRoot
 // sorts it by its priority. The objects of a module that links as an OBJECT library can come before it.
 #if defined(__ELF__)
 [[maybe_unused]] const TestTempRoot s_TestTempRoot __attribute__((init_priority(101)));
-#else
+#elif !defined(__APPLE__)
 [[maybe_unused]] const TestTempRoot s_TestTempRoot;
 #endif
 } // namespace
+
+#if defined(__APPLE__)
+void GameEngine::TestUtils::InitializeTestTempRoot()
+{
+    static const TestTempRoot root;
+}
+#endif
