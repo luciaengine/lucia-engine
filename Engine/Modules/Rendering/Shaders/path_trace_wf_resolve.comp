@@ -12,6 +12,7 @@
 
 layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
 
+#define GE_PT_WF_RESOLVE
 #include "Includes/path_trace_core.glsl"
 #include "Includes/path_trace_wf_common.glsl"
 
@@ -30,7 +31,7 @@ void WfConvertGlassHistory(vec3 factor, inout vec4 mean, inout vec4 moments)
 // Reject silhouettes, concave surfaces and inconsistent normal gradients.
 float WfConvexCurvature(uint pixel, uint stride, vec3 hit, vec3 normal, float depth)
 {
-    vec4 guide = ge_ptGuide[(pixel + stride) * 3u];
+    vec4 guide = ge_ptGuide[pixel + stride].Surface;
     if (guide.w <= 0.0 || abs(guide.w - depth) > 0.02 * depth || dot(guide.xyz, normal) < 0.99)
         return 0.0;
     vec3 chord = ge_wfState[WfIndex(pixel + stride, kWfPrevHitAndFlags)].xyz - hit;
@@ -40,6 +41,57 @@ float WfConvexCurvature(uint pixel, uint stride, vec3 hit, vec3 normal, float de
     if (lengthSq < 1e-10 || projected <= 0.0 || projected * projected < 0.9 * lengthSq * dot(bend, bend))
         return 0.0;
     return projected / lengthSq;
+}
+
+// A smooth sphere bends a ray through twice the difference between the
+// incident and refracted angles. Its apparent depth varies with the axis
+// of eye motion. Fall back to the interface for a missing exit or near a focus.
+vec3 WfGlassImage(vec3 hit, vec3 normal, float depth, float radius, float ior,
+                  vec3 exitHit, float receiverDistance, inout vec3 expectedNormal)
+{
+    vec3 center = hit - radius * normal;
+    vec3 incident = normalize(hit - uCameraPos.xyz);
+    float cosine = clamp(-dot(incident, normal), 0.0, 1.0);
+    if (cosine < 0.1 || distance(hit, exitHit) < 0.1 * radius ||
+        abs(distance(exitHit, center) - radius) >= 0.15 * radius)
+        return hit;
+
+    // In the plane of incidence, the focal length is the reciprocal
+    // of the derivative of deflection with respect to the ray's impact parameter.
+    float inside = sqrt(ior * ior - 1.0 + cosine * cosine);
+    float focal = radius * cosine / (2.0 * (1.0 - cosine / inside));
+    float objectDist = receiverDistance + radius * cosine;
+    if (objectDist <= 1.05 * focal)
+        return hit;
+    float tangential = radius * cosine - focal * objectDist / (objectDist - focal);
+
+    // Perpendicular motion rotates the plane itself. Express sin(deflection)
+    // divided by the impact parameter analytically so the center ray stays finite.
+    float sine2 = 1.0 - cosine * cosine;
+    float halfCos = (cosine * inside + sine2) / ior;
+    float sinOverImpact = 2.0 * halfCos * (inside - cosine) / (radius * ior);
+    float cosDeflection = 2.0 * halfCos * halfCos - 1.0;
+    float denom = objectDist * sinOverImpact - cosDeflection;
+    if (denom <= 0.05)
+        return hit;
+    float axial = objectDist * cosDeflection + radius * radius * sine2 * sinOverImpact;
+    float sagittal = radius * cosine - axial / denom;
+    if (min(tangential, sagittal) <= -0.5 * depth)
+        return hit;
+
+    vec3 sideways = cross(normal, incident);
+    vec3 travel = uCameraPos.xyz - uPrevCameraPos.xyz;
+    float shift = (tangential - sagittal) / (depth + sagittal);
+    vec3 extra = sideways * (dot(sideways, travel) * shift / max(sine2, 1e-5));
+    vec3 image = hit + incident * tangential + extra;
+
+    // Intersect the previous ray with the tangent plane to predict the
+    // normal at its entry point. Keep the original silhouette rejection.
+    vec3 previousRay = normalize(image - uPrevCameraPos.xyz);
+    float ndv = dot(normal, previousRay);
+    if (ndv < -0.2)
+        expectedNormal = normalize(normal + (extra + tangential * (incident + previousRay * (cosine / ndv))) / radius);
+    return image;
 }
 
 void main()
@@ -53,9 +105,9 @@ void main()
     uint prevW = max(1u, uPrevDims.x);
     uint prevH = max(1u, uPrevDims.y);
 
-    vec4 cg0 = inBounds ? ge_ptGuide[pxIdx * 3u + 0u] : vec4(0.0, 0.0, 0.0, -1.0);
-    vec4 cg1 = inBounds ? ge_ptGuide[pxIdx * 3u + 1u] : vec4(0.0);
-    vec4 cg2 = inBounds ? ge_ptGuide[pxIdx * 3u + 2u] : vec4(1.0);
+    vec4 cg0 = inBounds ? ge_ptGuide[pxIdx].Surface : vec4(0.0, 0.0, 0.0, -1.0);
+    vec4 cg1 = inBounds ? PtMaterialLobe(ge_ptGuide[pxIdx].Material, 0u) : vec4(0.0);
+    vec4 cg2 = inBounds ? PtMaterialLobe(ge_ptGuide[pxIdx].Material, 1u) : vec4(1.0);
 
     vec3 gNormal = cg0.xyz;
     float gDepth = cg0.w;
@@ -69,13 +121,17 @@ void main()
     float gBounce1Dist = -1.0;
     uint stateFlags = 0u;
     float receiver = 0.0;
+    bool traceThisPixel = false;
+    bool hasPrimary = false;
     bool movingTransmission = uFlags.w == 1u && spp == 1u && (uFlags.z & 16u) == 0u;
     if (inBounds)
     {
         vec4 prevHitAndFlags = ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)];
         gPrevHitPos = prevHitAndFlags.xyz;
         stateFlags = floatBitsToUint(prevHitAndFlags.w);
-        if ((stateFlags & kWfStateTracePixel) != 0u || (uFlags.z & 16u) != 0u)
+        traceThisPixel = (stateFlags & kWfStateTracePixel) != 0u;
+        hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u);
+        if (hasPrimary)
         {
             frameDiff = ge_wfState[WfIndex(pxIdx, kWfFrameDiff)].rgb;
             frameSpec = ge_wfState[WfIndex(pxIdx, kWfFrameSpec)].rgb;
@@ -108,31 +164,36 @@ void main()
                 }
             }
             if (packedTint != 0.0)
-                gSpecAlbedo = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
+            {
+                vec3 tint = max(vec3(0.20), unpackUnorm4x8(floatBitsToUint(packedTint)).rgb);
+                // A receiver colors only the transmitted paths. Near grazing
+                // angles, reflections otherwise inherit its tint at random.
+                // Use Schlick transmission relative to normal incidence for
+                // each interface. Only the reconstruction guide changes.
+                float cosine = abs(dot(gNormal, normalize(gPrevHitPos - uCameraPos.xyz)));
+                float transmission = 1.0 - FresnelSchlick(cosine, vec3(0.0)).x;
+                float grazing = 1.0 - smoothstep(0.20, 0.35, cosine);
+                gSpecAlbedo = mix(tint, vec3(1.0), grazing * (1.0 - transmission * transmission));
+            }
         }
-        else if (gSpecRough <= 0.045 && ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w != 0.0)
+        else if (hasPrimary && gSpecRough <= 0.045 && ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w != 0.0)
         {
             vec3 tint = unpackUnorm4x8(floatBitsToUint(ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w)).rgb;
             gSpecAlbedo = max(vec3(0.04), gSpecAlbedo * max(tint, vec3(0.12)));
         }
     }
 
-    bool traceThisPixel = inBounds && ((stateFlags & kWfStateTracePixel) != 0u);
     bool gIsGlass = ((stateFlags & kWfStateIsGlass) != 0u);
     bool gHasGbufferProxy = ((stateFlags & kWfStateGbufferProxy) != 0u);
 
     vec2 curFullUv = (vec2(p) + vec2(0.5)) / vec2(uDims.xy);
     // Ray generation stores distance from the camera, not from the near plane.
-    // Reuse its exact jittered hit for GI connections and cache deposits.
-    // Deferred matte pixels only store the validated previous position.
-    bool hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u);
+    // Reuse its exact primary hit for GI connections and cache deposits.
+    // Deferred hits and single sky misses only store the previous position.
     vec3 gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos;
 
     // ReSTIR GI spatiotemporal reuse on bounce-1 diffuse indirect radiance
-    GE_PTGiReservoir outGiReservoir;
-    outGiReservoir.PosAndM = vec4(0.0);
-    outGiReservoir.NormAndW = vec4(0.0);
-    outGiReservoir.RadAndCnt = vec4(0.0);
+    GE_PTStoredGi outGiReservoir = GE_PTStoredGi(vec4(0.0), uvec4(0u));
 
     bool s0HasGiCandidate = false;
     vec3 s0AfterTp = vec3(0.0);
@@ -167,13 +228,12 @@ void main()
                 PtRadCacheSplatGuide(gHitPos, gNormal, gDir0, gLin, b0Pdf);
                 if ((stateFlags & kWfStateSurfaceUpdate) != 0u)
                 {
-                    // Deposit only fresh paths, before any temporal or spatial filtering.
-                    vec3 indirect = max(vec3(0.0), ge_wfState[WfIndex(pxIdx, kWfSampleDiff)].rgb - start.rgb) / gDiffAlbedo;
+                    // Cache incident diffuse light independently of the view that sampled it.
+                    float cosine = max(0.0, dot(gNormal, gDir0));
+                    vec3 indirect = gLin * (cosine / (kPi * b0Pdf));
                     uint key = PtSurfaceKey(gHitPos, gNormal);
-                    vec3 direct = start.rgb / gDiffAlbedo;
-                    if (!any(isnan(indirect)) && !any(isinf(indirect)) && !any(isnan(direct)) && !any(isinf(direct)))
-                        PtInsertLighting(kRadCacheEntries, key >> 1u, key, min(indirect, vec3(uScalarParams.y)),
-                                         clamp(direct, vec3(0.0), vec3(uScalarParams.y)));
+                    if (!any(isnan(indirect)) && !any(isinf(indirect)))
+                        PtInsertLighting(kRadCacheEntries, key >> 1u, key, min(indirect, vec3(uScalarParams.y)));
                 }
             }
         }
@@ -232,8 +292,8 @@ void main()
                     }
                     if (prevIdx >= 0)
                     {
-                        vec4 pg0 = ge_ptPrevGuide[uint(prevIdx) * 3u + 0u];
-                        GE_PTGiReservoir prevGi = ge_ptPrevGiReservoirs[uint(prevIdx)];
+                        vec4 pg0 = ge_ptPrevGuide[uint(prevIdx)].Surface;
+                        GE_PTGiReservoir prevGi = PtUnpackGi(ge_ptPrevGiReservoirs[uint(prevIdx)]);
                         float expD = length(gPrevHitPos - uPrevCameraPos.xyz);
                         if (pg0.w > 0.0 && dot(gNormal, pg0.xyz) > 0.90 &&
                             abs(expD - pg0.w) <= max(0.08 * expD, 0.08) &&
@@ -339,12 +399,15 @@ void main()
             // Cap stored confidence only. The estimator includes every merged sample.
             float finalM = min(mSum, 24.0);
             float finalW = (tPdf > 1e-6 && finalM > 0.0) ? (wSum / (mSum * tPdf)) : 0.0;
-            if (s0GiUsedReuse && finalW > 0.0)
+            // A merge changes the weight even if the original ray wins.
+            // Only a reused sample needs a new visibility ray.
+            if (mSum > 1.0 && finalW > 0.0)
             {
                 vec3 fVec = s0GiPos - gHitPos;
                 float fDist = length(fVec);
                 vec3 fDir = fVec / max(fDist, 1e-4);
-                bool occ = (fDist > 0.008) && TraceShadowRay(gHitPos + gNormal * 0.003, fDir, fDist - 0.005);
+                bool occ = s0GiUsedReuse && (fDist > 0.008) &&
+                           PtGiOccluded(gHitPos + gNormal * 0.003, s0GiPos);
                 if (!occ)
                 {
                     float fCos = max(0.0, dot(gNormal, fDir));
@@ -359,9 +422,7 @@ void main()
                     finalM = min(finalM, 4.0);
                 }
             }
-            outGiReservoir.PosAndM = vec4(s0GiPos, finalM);
-            outGiReservoir.NormAndW = vec4(s0GiNorm, finalW);
-            outGiReservoir.RadAndCnt = vec4(s0GiRad, 1.0);
+            outGiReservoir = PtPackGi(s0GiPos, finalM, s0GiNorm, finalW, s0GiRad);
         }
     }
 
@@ -408,7 +469,7 @@ void main()
     bool sameResStatic = ((uFlags.w & 3u) == 0u) && (prevW == uDims.x) && (prevH == uDims.y);
     bool history = inBounds && uFlags.x == 0u && uFlags.y != 0u;
     if (history && sameResStatic && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx * 3u].w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
+        (gDepth <= 0.0 || ge_ptPrevGuide[pxIdx].Surface.w <= 0.0 || PtPreviousMoments(pxIdx, 0u).w < -1.0))
     {
         PtAccumulateSilhouette(pxIdx, gDepth, gNormal, gDiffAlbedo, gSpecAlbedo, outDiffMean, outSpecMean,
                                outDiffCount, outSpecCount, outDiffGrad, outSpecGrad);
@@ -417,8 +478,8 @@ void main()
     {
         if (sameResStatic)
         {
-            vec4 prevDiffA = ge_ptPrevAccum[pxIdx * 2u + 0u];
-            vec4 prevSpecA = ge_ptPrevAccum[pxIdx * 2u + 1u];
+            vec4 prevDiffA = PtPreviousColor(pxIdx, 0u);
+            vec4 prevSpecA = PtPreviousColor(pxIdx, 1u);
             vec4 prevDiffM = PtPreviousMoments(pxIdx, 0u);
             vec4 prevSpecM = PtPreviousMoments(pxIdx, 1u);
             cbHadHistory = true;
@@ -428,13 +489,13 @@ void main()
             // changing beneath a smooth interface is not a silhouette.
             vec3 coverageTint = gSpecAlbedo;
             if (gIsGlass && traceThisPixel && spp == 1u && (uFlags.z & 16u) == 0u &&
-                ge_ptPrevGuide[pxIdx * 3u + 1u].w <= kGlassMotionHit)
-                coverageTint = ge_ptPrevGuide[pxIdx * 3u + 2u].rgb;
+                ge_ptPrevGuide[pxIdx].Material.HitAndRoughness.x <= kGlassMotionHit)
+                coverageTint = PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb;
             if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
             {
-                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, ge_ptPrevGuide[pxIdx * 3u + 1u].rgb,
+                PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 0u).rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);
-                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, ge_ptPrevGuide[pxIdx * 3u + 2u].rgb,
+                PtAccumulateCoverage(frameSpec, gSpecAlbedo, prevSpecA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb,
                                      outSpecMean, outSpecCount, outSpecM1, outSpecM2, outSpecGrad);
             }
             else if (traceThisPixel)
@@ -502,7 +563,7 @@ void main()
                         uvec2 source = min(uvec2(prevUv * vec2(prevW, prevH)), uvec2(prevW, prevH) - 1u);
                         uint sourceIdx = source.y * prevW + source.x;
                         GE_PTReservoir retained = ge_ptPrevReservoirs[sourceIdx];
-                        retained.Meta.z += 1.0;
+                        retained.SampleAndCounts.y += kPtDeferredFrame;
                         ge_ptReservoirs[pxIdx] = retained;
                         if (useRestirGi)
                             outGiReservoir = ge_ptPrevGiReservoirs[sourceIdx];
@@ -526,29 +587,31 @@ void main()
                         uint qIdx = uint(bounded.y) * prevW + uint(bounded.x);
                         // Issue both history reads alongside the guides. Select each
                         // contribution separately so a rejected lobe cannot leak NaNs.
-                        vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
-                        vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                        vec4 paD = PtPreviousColor(qIdx, 0u);
+                        vec4 paS = PtPreviousColor(qIdx, 1u);
                         vec4 pmD = PtPreviousMoments(qIdx, 0u);
                         vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                        vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                        vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                        vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
-                        bool reject = any(notEqual(q, bounded)) || pg0.w <= 0.0 || dot(gNormal, pg0.xyz) <= 0.88 ||
-                            abs(expectedPrevSurfDepth - pg0.w) > depthTol ||
-                            (!gHasGbufferProxy && length(gDiffAlbedo - pg1.xyz) >= 0.35) ||
-                            abs(gSpecRough - pg2.w) >= 0.25;
+                        vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                        vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                        vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
+                        float normalDot = dot(gNormal, pg0.xyz);
+                        float roughDelta = abs(gSpecRough - pg2.w);
+                        bool valid = all(equal(q, bounded)) && pg0.w > 0.0 && normalDot > 0.88 &&
+                                     abs(expectedPrevSurfDepth - pg0.w) <= depthTol &&
+                                     (gHasGbufferProxy || length(gDiffAlbedo - pg1.xyz) < 0.35) &&
+                                     roughDelta < 0.25;
                         float w = bWeights[ti];
-                        bool useSpecular = !reject && sharedFootprint && w > 1e-5 && dot(gNormal, pg0.xyz) > 0.90 &&
-                                           abs(gSpecRough - pg2.w) < 0.18 && pmS.w >= 0.0;
-                        bool useDiffuse = !reject && !(pmD.w < 0.0);
-                        histSpecRgb += useSpecular ? paS.rgb * w : vec3(0.0);
-                        histSpecCount += useSpecular ? paS.a * w : 0.0;
-                        histSpecMom += useSpecular ? pmS.xy * w : vec2(0.0);
-                        totalSpecW += useSpecular ? w : 0.0;
-                        histDiffRgb += useDiffuse ? paD.rgb * w : vec3(0.0);
-                        histDiffCount += useDiffuse ? paD.a * w : 0.0;
-                        histDiffMom += useDiffuse ? pmD.xy * w : vec2(0.0);
-                        totalDiffW += useDiffuse ? w : 0.0;
+                        bool spec = valid && sharedFootprint && w > 1e-5 && normalDot > 0.90 &&
+                                    roughDelta < 0.18 && pmS.w >= 0.0;
+                        bool diff = valid && pmD.w >= 0.0;
+                        histSpecRgb += spec ? paS.rgb * w : vec3(0.0);
+                        histSpecCount += spec ? paS.a * w : 0.0;
+                        histSpecMom += spec ? pmS.xy * w : vec2(0.0);
+                        totalSpecW += spec ? w : 0.0;
+                        histDiffRgb += diff ? paD.rgb * w : vec3(0.0);
+                        histDiffCount += diff ? paD.a * w : 0.0;
+                        histDiffMom += diff ? pmD.xy * w : vec2(0.0);
+                        totalDiffW += diff ? w : 0.0;
                     }
 
                     if (totalDiffW <= 1e-4)
@@ -563,11 +626,11 @@ void main()
                                 if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                     continue;
                                 uint qIdx = uint(q.y) * prevW + uint(q.x);
-                                vec4 paD = ge_ptPrevAccum[qIdx * 2u + 0u];
+                                vec4 paD = PtPreviousColor(qIdx, 0u);
                                 vec4 pmD = PtPreviousMoments(qIdx, 0u);
-                                vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                                vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                                vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                                vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                                vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                                vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                                 bool reject = pg0.w <= 0.0 ||
                                     dot(gNormal, pg0.xyz) <= 0.88 ||
                                     abs(expectedPrevSurfDepth - pg0.w) > wideTol ||
@@ -595,13 +658,27 @@ void main()
             vec2 specPrevUv = vec2(-1.0);
             bool hasSpecUv = false;
             bool convexReflection = false;
-            // The first glass hit is jittered too. Reproject that surface at
-            // pixel centers instead of repeatedly resampling subpixel offsets.
+            // Use the surface as the fallback when the transmitted image is unknown.
+            vec3 expectedNormal = gNormal;
             bool glassHistory = gIsGlass && !surfaceMovedSelf && traceThisPixel && spp == 1u &&
                                 uFlags.y != 0u && uFlags.w == 1u;
             if (parallaxW > 0.05 || glassHistory)
             {
                 float imageDistance = gBounce1Dist;
+                if (glassHistory && receiver < kGlassMotionHit &&
+                    p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
+                {
+                    float kx = WfConvexCurvature(pxIdx, 2u, gHitPos, gNormal, gDepth);
+                    float ky = WfConvexCurvature(pxIdx, 2u * uDims.x, gHitPos, gNormal, gDepth);
+                    float ior = ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)].w;
+                    if (min(kx, ky) > 0.7 * max(kx, ky) && ior > 1.01)
+                    {
+                        float radius = 2.0 / (kx + ky);
+                        vec3 exitHit = ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz;
+                        specReprojPos = WfGlassImage(gHitPos, gNormal, gDepth, radius, ior,
+                                                     exitHit, WfReceiverDistance(receiver), expectedNormal);
+                    }
+                }
                 if (!gIsGlass && !surfaceMovedSelf && glossy && gBounce1Dist > 0.0 &&
                     uFlags.w == 1u && spp == 1u && PtSegmentLighting() &&
                     p.x + 2 < int(uDims.x) && p.y + 2 < int(uDims.y))
@@ -630,7 +707,7 @@ void main()
                 if (vClip.w > 1e-4)
                 {
                     vec2 vNdc = vClip.xy / vClip.w;
-                    specPrevUv = PtReflectionHistoryUv(vNdc, p);
+                    specPrevUv = WfCenteredCoverage() ? vNdc * vec2(0.5, -0.5) + 0.5 : PtReflectionHistoryUv(vNdc, p);
                     hasSpecUv = (specPrevUv.x >= 0.0 && specPrevUv.x <= 1.0 && specPrevUv.y >= 0.0 && specPrevUv.y <= 1.0);
                 }
             }
@@ -662,11 +739,11 @@ void main()
                     if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                         continue;
                     uint qIdx = uint(q.y) * prevW + uint(q.x);
-                    vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                    vec4 paS = PtPreviousColor(qIdx, 1u);
                     vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                    vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                    vec4 pg1 = ge_ptPrevGuide[qIdx * 3u + 1u];
-                    vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                    vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                    vec4 pg1 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 0u);
+                    vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                     if (pg0.w <= 0.0 ||
                         dot(gNormal, pg0.xyz) <= 0.90 ||
                         abs(expectedPrevSurfDepth - pg0.w) > sDepthTol ||
@@ -689,7 +766,7 @@ void main()
                     bool enteringMotion = movingTransmission && glassHistory && pg1.w == kGlassHit &&
                                           distance(sPx, vec2(p)) < 2.0;
                     vec3 testTint = enteringMotion ? pg2.rgb : gSpecAlbedo;
-                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, gNormal, testTint,
+                    float w = sWeights[si] * PtReflectionWeight(pg0, pg1, pg2, expectedNormal, testTint,
                                                                 gSpecRough, gBounce1Dist, gIsGlass);
                     if (w <= 1e-5)
                         continue;
@@ -718,10 +795,10 @@ void main()
                             if (q.x < 0 || q.y < 0 || q.x >= int(prevW) || q.y >= int(prevH))
                                 continue;
                             uint qIdx = uint(q.y) * prevW + uint(q.x);
-                            vec4 paS = ge_ptPrevAccum[qIdx * 2u + 1u];
+                            vec4 paS = PtPreviousColor(qIdx, 1u);
                             vec4 pmS = PtPreviousMoments(qIdx, 1u);
-                            vec4 pg0 = ge_ptPrevGuide[qIdx * 3u + 0u];
-                            vec4 pg2 = ge_ptPrevGuide[qIdx * 3u + 2u];
+                            vec4 pg0 = ge_ptPrevGuide[qIdx].Surface;
+                            vec4 pg2 = PtMaterialLobe(ge_ptPrevGuide[qIdx].Material, 1u);
                             bool reject = pg0.w <= 0.0 ||
                                 dot(gNormal, pg0.xyz) <= 0.88 ||
                                 abs(expectedPrevSurfDepth - pg0.w) > sWideTol ||
@@ -769,8 +846,9 @@ void main()
                 {
                     histSpecRgb /= totalSpecW;
                     histSpecCount /= totalSpecW;
-                    // Sparse support at a reflection boundary must not carry a long trail.
-                    if (glossy)
+                    // Limit sparse reflection taps here. Supported glass has its
+                    // own cap below, after receiver and camera angle validation.
+                    if (glossy && !transmission)
                         histSpecCount = min(histSpecCount, mix(1.0, historyLimit, smoothstep(0.1, 0.85, totalSpecW)));
                     histSpecMom /= totalSpecW;
                 }
@@ -884,39 +962,37 @@ void main()
             uint slot = kRadCacheEntries + (((key >> 1u) + probe) & kRadCacheMask);
             if (ge_ptRadCache[slot].GuideBins[6] != key || ge_ptRadCache[slot].FrameCountMeta.z < 64u)
                 continue;
-            vec3 direct = uintBitsToFloat(uvec3(ge_ptRadCache[slot].GuideBins[3],
-                                               ge_ptRadCache[slot].GuideBins[4],
-                                               ge_ptRadCache[slot].GuideBins[5]));
-            vec3 prior = direct + ge_ptRadCache[slot].MeanAndShortR.rgb;
-            uint counts = ge_ptRadCache[slot].GuideBins[14] == key ? ge_ptRadCache[slot].GuideBins[15] : 0u;
-            bool settled = (counts & 0xffffu) != 0u;
-            if (settled)
+            // Only converged snapshots include direct visibility. A live cell
+            // would give every newly visible pixel the same noisy initial value.
+            if (ge_ptRadCache[slot].GuideBins[14] != key)
+                break;
+            uint counts = ge_ptRadCache[slot].GuideBins[15];
+            if ((counts & 0xffffu) == 0u)
+                break;
+            vec2 r = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[11]);
+            vec2 g = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[12]);
+            vec2 b = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[13]);
+            vec3 prior = vec3(r.x, g.x, b.x);
+            // Only seed the broad lobe if it also lost screen history.
+            if (outSpecCount == 1.0 && gSpecRough >= 0.85 && (counts >> 16u) >= 32u)
             {
-                vec2 r = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[11]);
-                vec2 g = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[12]);
-                vec2 b = unpackHalf2x16(ge_ptRadCache[slot].GuideBins[13]);
-                prior = vec3(r.x, g.x, b.x);
-                // Only seed the broad lobe if it also lost screen history.
-                if (outSpecCount == 1.0 && gSpecRough >= 0.85 && (counts >> 16u) >= 32u)
-                {
-                    vec3 broad = vec3(r.y, g.y, b.y);
-                    float lum = Luminance(broad);
-                    outSpecCount = 12.0;
-                    float a = 1.0 / min(64.0, float(counts >> 16u));
-                    outSpecMean = mix(broad, frameSpec, a);
-                    outSpecM1 = mix(lum, curSpecLum, a);
-                    outSpecM2 = mix(lum * lum, curSpecLum * curSpecLum, a);
-                }
+                vec3 broad = vec3(r.y, g.y, b.y);
+                float lum = Luminance(broad);
+                outSpecCount = 12.0;
+                float a = 1.0 / min(64.0, float(counts >> 16u));
+                outSpecMean = mix(broad, frameSpec, a);
+                outSpecM1 = mix(lum, curSpecLum, a);
+                outSpecM2 = mix(lum * lum, curSpecLum * curSpecLum, a);
             }
             float priorLum = Luminance(prior);
             // The cache can give a reliable initial value, but it cannot
             // establish screen-space convergence for the denoiser.
-            outDiffCount = settled ? 24.0 : 16.0;
-            float priorSamples = settled ? clamp(float(counts & 0xffffu), 24.0, 96.0) : 16.0;
+            outDiffCount = 24.0;
+            float priorSamples = clamp(float(counts & 0xffffu), 24.0, 96.0);
             float alpha = 1.0 / priorSamples;
             // A lone high-energy path on a newly visible surface should not
             // dominate a mature estimate. Keep hue and leave direct edges alone.
-            if (settled && curDiffLum > 0.0 && (counts & 0xffffu) >= 64u)
+            if (curDiffLum > 0.0 && (counts & 0xffffu) >= 64u)
             {
                 float cap = 4.5 * priorLum + 1.5;
                 frameDiff *= min(1.0, cap / curDiffLum);
@@ -1010,23 +1086,83 @@ void main()
     if (!inBounds)
         return;
 
-    ge_ptAccum[pxIdx * 2u + 0u] = vec4(outDiffMean, outDiffCount);
-    ge_ptAccum[pxIdx * 2u + 1u] = vec4(outSpecMean, outSpecCount);
+    uint misses = (stateFlags >> kWfSkyShift) & 7u;
+    if (misses != 0u && gDepth > 0.0)
+    {
+        float sky = float(misses) * 0.125;
+        // Reuse the static silhouette marker. Mixed pixels carry one frame of history.
+        outDiffM1 *= 1.0 - sky;
+        outSpecM1 *= 1.0 - sky;
+        outDiffM2 *= (1.0 - sky) * (1.0 - sky);
+        outSpecM2 *= (1.0 - sky) * (1.0 - sky);
+        outDiffMean *= 1.0 - sky;
+        outSpecMean *= 1.0 - sky;
+        outDiffGrad = outSpecGrad = -1.0 - sky;
+        outDiffCount = outSpecCount = 1.0;
+    }
+    PtStoreColor(pxIdx, vec4(outDiffMean, outDiffCount), vec4(outSpecMean, outSpecCount));
     PtStoreMoments(pxIdx, vec4(outDiffM1, outDiffM2, outDiffCount, outDiffGrad),
                    vec4(outSpecM1, outSpecM2, outSpecCount, outSpecGrad));
 
     float glassMeta = movingTransmission ? min(receiver, kGlassMotionHit) : kGlassHit;
     float packedHitMeta = gIsGlass ? glassMeta : max(0.0, gBounce1Dist);
-    // Ray generation owns the normal and depth. Adjacent pixels read them during reprojection.
-    // A deferred matte hit already has its final guide from ray generation.
-    if (hasPrimary)
+    // Only the stationary silhouette path can turn a sky miss into mixed
+    // coverage. It needs foreground depth for denoising and the next sample.
+    // Motion reprojection reads adjacent guides, so leave those untouched.
+    if (sameResStatic && cg0.w <= 0.0 && gDepth > 0.0)
     {
-        if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)))
-            ge_ptGuide[pxIdx * 3u + 1u] = vec4(gDiffAlbedo, packedHitMeta);
-        if (any(notEqual(gSpecAlbedo, cg2.xyz)))
-            ge_ptGuide[pxIdx * 3u + 2u] = vec4(gSpecAlbedo, gSpecRough);
+        ge_ptGuide[pxIdx].Surface = vec4(gNormal, gDepth);
+        // Ray generation skipped the miss. A positive guide now makes both
+        // slots readable, so invalidate the lighting left by an older frame.
+        ge_ptReservoirs[pxIdx] = PtLightReservoir(kInvalidLightKey, vec2(0.0), 0.0, 0.0);
+        ge_ptGiReservoirs[pxIdx] = GE_PTStoredGi(vec4(0.0), uvec4(0u));
     }
-    ge_ptGiReservoirs[pxIdx] = outGiReservoir;
+    // A deferred matte hit already has its final guide from ray generation.
+    if (hasPrimary || traceThisPixel)
+    {
+        if (packedHitMeta != cg1.w || any(notEqual(gDiffAlbedo, cg1.xyz)) || any(notEqual(gSpecAlbedo, cg2.xyz)))
+            ge_ptGuide[pxIdx].Material = PtPackMaterial(gDiffAlbedo, gSpecAlbedo, packedHitMeta, gSpecRough);
+    }
+
+    // Estimate visibility between the two depth layers only at silhouettes.
+    // The top bits of the two RGB10 words store direction and quarter coverage.
+    if (movingTransmission && misses == 0u && gDepth > 0.0 && WfCenteredCoverage())
+    {
+        const ivec2 delta[4] = ivec2[4](ivec2(-1,0), ivec2(1,0), ivec2(0,-1), ivec2(0,1));
+        uint edgeDirection = 0u;
+        float other = gDepth;
+        for (uint j = 0u; j < 4u; ++j)
+        {
+            ivec2 q = clamp(p + delta[j], ivec2(0), ivec2(uDims.xy) - 1);
+            float d = ge_ptGuide[uint(q.y) * uDims.x + uint(q.x)].Surface.w;
+            if (d > 0.0 && abs(d - gDepth) > abs(other - gDepth))
+            {
+                other = d;
+                edgeDirection = j;
+            }
+        }
+        if (abs(other - gDepth) > 0.08 * gDepth)
+        {
+            const vec2 taps[4] = vec2[4](vec2(1,-3), vec2(-1,3), vec2(3,1), vec2(-3,-1));
+            uint count = 0u;
+            for (int j = 0; j < 4; ++j)
+            {
+                vec2 xy = (curFullUv + taps[j] * 0.125 / vec2(uDims.xy)) * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+                vec4 a = uInvProj * vec4(xy, 1.0, 1.0);
+                vec4 b = uInvProj * vec4(xy, 0.5, 1.0);
+                vec3 origin = (uInvView * vec4(a.xyz / a.w, 1.0)).xyz;
+                vec3 dir = normalize((uInvView * vec4(b.xyz / b.w, 1.0)).xyz - origin);
+                float limit = 0.5 * (gDepth + other) - length(origin - uCameraPos.xyz);
+                if (TraceShadowRay(origin, dir, limit) == (other < gDepth))
+                    ++count;
+            }
+            if (count > 0u)
+                ge_ptGuide[pxIdx].Material.Albedo |= uvec2(edgeDirection, min(3u, count)) << 30u;
+        }
+    }
+    // Use the original ray depth. A mixed silhouette can inherit a foreground depth.
+    if (cg0.w > 0.0)
+        ge_ptGiReservoirs[pxIdx] = outGiReservoir;
 
     if ((uFlags.z & 1u) == 0u)
     {

@@ -150,7 +150,11 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         sceneDepth, motionVectors, normalRoughness, &reactiveMask,
         heightFogParams, skyBackdrop, &outdoorDesc, d.ResolveTexture(Names::View::PathTracingAlbedoWritten));
     if (produced.Id == output.Id)
+    {
         d.MarkPreExposed(output);
+        if (pt.Accumulate && reactiveMask.IsValid())
+            d.PublishTexture(Names::View::PathTracingColorWritten, output);
+    }
     d.PublishTexture(m_OutputKey, produced);
     if (reactiveMask.IsValid())
         d.PublishTexture("ReactiveMask", reactiveMask);

@@ -152,17 +152,20 @@ void main()
 
     uint nextQ = kWfQueueDelta;
     bool needNext = false;
-    // A sharp transmission reaches its first opaque receiver after exiting
-    // the glass. Keep the exact direct sample above and reuse only diffuse GI.
-    bool firstReceiver = (!isGlass && bounce == 1u) || (throughGlass && bounce == 2u);
-    bool reusedReceiver = !isFinalBounce && useRadianceCache && sampleTookPrimarySpec && firstReceiver &&
-                          PtReuseSpecularReceiver(hs, throughput, sampleSpec);
-    if (!isFinalBounce && !reusedReceiver)
+    // A refracted path can see a light pattern much smaller than a surface
+    // cache cell. Trace its remaining bounce at the actual receiver.
+    if (!isFinalBounce)
     {
         ivec2 pixel = ivec2(pxIdx % uDims.x, pxIdx / uDims.x);
+        vec3 incoming = throughput;
         needNext = SampleNextBounceCoord(hs, bounce, pixel, seed, ro, rd, throughput, prevBsdfPdf,
                                          prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                                          sampleDiff, sampleSpec, nextQ);
+        // Surface entries are conditional on sampling the diffuse lobe.
+        // Leave the specular path intact and apply the incoming weight once.
+        if (needNext && nextQ == kWfQueueDiffuse && useRadianceCache && sampleTookPrimarySpec &&
+            !isGlass && bounce == 1u && PtReuseSpecularReceiver(hs, pxIdx, incoming, sampleSpec))
+            needNext = false;
     }
 
     if (needNext && bounce >= 2u)

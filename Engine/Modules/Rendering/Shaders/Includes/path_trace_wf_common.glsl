@@ -5,6 +5,14 @@
 
 #include "octahedral_normal.glsl"
 
+// Four fixed visibility samples resolve the silhouette during native camera
+// motion. Anchor the shading ray and its virtual image to the same center.
+bool WfCenteredCoverage()
+{
+    return (uFlags.z & 4096u) != 0u && uTraceCfg.y == 1u &&
+           (uTerrainTextures.w & 1u) == 0u && uWaterPlane.w <= 0.5 && all(equal(uDims.xy, uPrevDims.zw));
+}
+
 // Glass uses negative hit metadata. A moving transmitted ray can store its
 // receiver in the mantissa of a finite value between -2 and -4. Keep five
 // bits per octahedral axis and the high 13 bits of a positive hit distance.
@@ -48,11 +56,21 @@ const uint kWfStatePrimaryRestir  = 1u << 10;
 const uint kWfStateSurfaceReuse   = 1u << 11;
 const uint kWfStateSurfaceUpdate  = 1u << 12;
 const uint kWfStateMatteReceiver  = 1u << 13;
+// Bits 14..16 count sky misses for a partially covered 8-sample silhouette.
+const uint kWfSkyShift            = 14u;
 
 const uint kWfRayPrimarySpec      = 1u << 0;
 const uint kWfRayPrevWasDelta     = 1u << 1;
 const uint kWfRayInWater          = 1u << 2;
 const uint kWfRayThroughGlass     = 1u << 3;
+
+// A single sky miss contributes no path radiance. Keep the trace bit and
+// guide for coverage. Checkerboard reconstruction needs its proxy record,
+// and multiple samples can straddle the silhouette.
+bool WfNeedsPathState(bool traced, float depth, uint spp, bool checkerboard)
+{
+    return checkerboard || (traced && (depth > 0.0 || spp > 1u));
+}
 
 // A pixel uses thirteen vec4 values across four regions. Keep frequently
 // accessed fields together without loading bounce data for deferred hits.
@@ -62,7 +80,7 @@ const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y
 const uint kWfFrameSpec = 3u; // rgb = frameSpec, w = first primary hit z
 const uint kWfPrevHitAndFlags = 4u; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
 const uint kWfB0StartDiff = 5u; // xyz = b0StartDiff, w = diffuse PDF
-const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = 0
+const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = glass IOR or zero
 const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
 const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero
 const uint kWfCachePos = 9u; // xyz = b1CachePos, w = 0

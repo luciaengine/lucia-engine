@@ -390,6 +390,8 @@ struct DeclareProbeNode final : IRenderPipelineNode
         c.OutputWidth = d.OutputWidth;
         c.PassName = d.PassName();
         c.ResolveFromPipeline = d.ResolveFromPipeline;
+        if (m_Id == "TracedColor")
+            d.PublishTexture(Names::View::PathTracingColorWritten, d.ResolveTexture("HDRSSSR"));
         if (m_Id == "a" && s_ToPublish.IsValid())
             d.PublishTexture("Probe.Tex", s_ToPublish);
         if (m_Id == "b")
@@ -9871,6 +9873,7 @@ struct SssrGateRig
     bool KeepsFrameStream = false;
     // With temporal AA at more than one sample, the blueprint leaves the DepthResolve node out.
     bool OmitsDepthResolve = false;
+    bool PublishTracedColor = false;
 
     bool Init(Rendering::IDevice* device, uint32_t samples, uint32_t samplesB = 0,
               bool letterboxed = false, bool temporalAA = false)
@@ -9946,6 +9949,12 @@ struct SssrGateRig
             addPass("DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})");
         addPass("Sssr", "ScreenSpaceReflections",
                 R"({"id":"Sssr","type":"ScreenSpaceReflections","input":"SceneColor","output":"HDRSSSR"})");
+        if (PublishTracedColor)
+        {
+            if (!Registry.Register("DeclareProbe", [] { return std::make_unique<DeclareProbeNode>(); }, true))
+                return false;
+            addPass("TracedColor", "DeclareProbe", R"({"id":"TracedColor","type":"DeclareProbe"})");
+        }
         if (temporalAA)
             addPass("Taa", "TemporalAA",
                     R"({"id":"Taa","type":"TemporalAA","input":"HDRSSSR","output":"HDRTemporalAA"})");
@@ -10557,10 +10566,16 @@ TEST(RenderPipelineDeclareTests, TemporalAADropsItsHistoryAfterAFrameWithoutTheR
 
 namespace
 {
-// The history mode (uTaa.params2.w) of the native TAA resolve block that the node uploaded this
-// frame for a `width` x `height` view, found in the upload ring below a probe allocation.
-// Empty unless exactly one aligned block carries that extent and valid mode fields.
-std::optional<float> UploadedTaaHistoryClipMode(RenderGraph::RGUploadRing& ring, float width, float height)
+struct TaaSampling
+{
+    float JitterX;
+    float JitterY;
+    float VelocityFalloff;
+    float ClipMode;
+};
+
+// Find the unique native resolve block in the ring from its extent and mode fields.
+std::optional<TaaSampling> UploadedTaaSampling(RenderGraph::RGUploadRing& ring, float width, float height)
 {
     // Float offsets in the block: the extent follows the two matrices, then Params0, Params1, Params2.
     constexpr size_t kExtent = 32;
@@ -10570,7 +10585,7 @@ std::optional<float> UploadedTaaHistoryClipMode(RenderGraph::RGUploadRing& ring,
     const RenderGraph::RGUploadRing::Alloc probe = ring.Allocate(sizeof(float), kUploadAlignment);
     if (!probe.Valid())
         return std::nullopt;
-    std::optional<float> found;
+    std::optional<TaaSampling> found;
     for (uint64_t back = kUploadAlignment; back <= probe.Offset; back += kUploadAlignment)
     {
         const auto* block = reinterpret_cast<const float*>(static_cast<const uint8_t*>(probe.Ptr) - back);
@@ -10584,7 +10599,7 @@ std::optional<float> UploadedTaaHistoryClipMode(RenderGraph::RGUploadRing& ring,
             continue;
         if (found.has_value())
             return std::nullopt;
-        found = clipMode;
+        found = TaaSampling{block[kParams2], block[kParams2 + 1], block[kParams0 + 3], clipMode};
     }
     return found;
 }
@@ -10609,18 +10624,47 @@ TEST(RenderPipelineDeclareTests, TemporalAAResolveClipsTheHistoryWhileAMoverIsIn
     const float width = static_cast<float>(target.width);
     const float height = static_cast<float>(target.height);
     constexpr int kFramesToSettle = 3;
-    constexpr float kNoBlock = 2.0f; // outside the mode range: the upload was not found
     uint64_t frameIndex = 0;
     for (int i = 0; i < kFramesToSettle; ++i)
         rig.NextFrame(device, ++frameIndex);
-    EXPECT_EQ(UploadedTaaHistoryClipMode(rig.Pools->Ring, width, height).value_or(kNoBlock), -1.0f)
+    const auto still = UploadedTaaSampling(rig.Pools->Ring, width, height);
+    ASSERT_TRUE(still.has_value());
+    EXPECT_EQ(still->ClipMode, -1.0f)
         << "a still view with unchanged content certifies its history";
 
     rig.Services.NotifyUnversionedMotion(rig.View);
     rig.NextFrame(device, ++frameIndex);
-    EXPECT_EQ(UploadedTaaHistoryClipMode(rig.Pools->Ring, width, height).value_or(kNoBlock), 1.0f)
+    const auto moving = UploadedTaaSampling(rig.Pools->Ring, width, height);
+    ASSERT_TRUE(moving.has_value());
+    EXPECT_EQ(moving->ClipMode, 1.0f)
         << "a mover in view clips the history";
     rig.Finish(device);
+}
+
+TEST(RenderPipelineDeclareTests, NativeTaaReconstructsTracedColorWithoutRasterJitter)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+    const TextureDesc target = ColorTargetDesc();
+    for (bool traced : {false, true})
+    {
+        SssrGateRig rig;
+        rig.PublishTracedColor = traced;
+        ASSERT_TRUE(rig.Init(device, 1, 0, false, true));
+        rig.KeepsFrameStream = true;
+        rig.NextFrame(device, 1);
+        const auto params = UploadedTaaSampling(rig.Pools->Ring, static_cast<float>(target.width),
+                                                static_cast<float>(target.height));
+        ASSERT_TRUE(params.has_value());
+        const auto* aa = rig.Services.Views().FindViewAntiAliasing(rig.View);
+        ASSERT_NE(aa, nullptr);
+        EXPECT_NE(aa->NdcJitterX, 0.0f);
+        EXPECT_FLOAT_EQ(params->JitterX, traced ? 0.0f : 0.5f * aa->NdcJitterX);
+        EXPECT_FLOAT_EQ(params->JitterY, traced ? 0.0f : -0.5f * aa->NdcJitterY);
+        EXPECT_FLOAT_EQ(params->VelocityFalloff, traced ? 0.20f : 0.01f);
+        rig.Finish(device);
+    }
 }
 
 TEST(RenderPipelineDeclareTests, SssrLetterboxedViewKeepsChainAndMotionSentinel)
@@ -44952,7 +44996,7 @@ TEST(RenderPipelineDeclareTests, TemporalSuperResolutionUpscalesWithReactiveAnti
     device->DestroyTexture(colorTex);
 }
 
-TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCutoutMask)
+static void CheckPathTracingCutoutMask(bool direct)
 {
     namespace fs = std::filesystem;
     auto device = CreateRayQueryDevice();
@@ -45129,11 +45173,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         sun.color[2] = 1.0f;
         sun.castsLight = 1u;
         sun.castsShadows = 0u;
-        // Exercise general ray generation with a masked instance in the TLAS.
-        sun.intensity /= 3.0f;
-        rs.SubmitLight(1u, sun);
-        rs.SubmitLight(1u, sun);
-        rs.SubmitLight(1u, sun);
+        // A masked instance requires candidate testing with either lighting path.
+        const int lightCount = direct ? 1 : 3;
+        sun.intensity /= static_cast<float>(lightCount);
+        for (int i = 0; i < lightCount; ++i)
+            rs.SubmitLight(1u, sun);
 
         rs.Materials().BeginFrame();
         rs.Materials().FinalizeFrameBuffers();
@@ -45206,10 +45250,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
                     const auto outHdr =
                         ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
                     frame.MarkOutput(outHdr);
-                    bool generalRayGen = false;
+                    const char* expected = direct ? "PathTracing.WF.RayGen.Direct.S" : "PathTracing.WF.RayGen.S";
+                    bool found = false;
                     for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
-                        generalRayGen |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.WF.RayGen.S");
-                    EXPECT_TRUE(generalRayGen);
+                    {
+                        const std::string_view name(frame.Graph().PassName(pass));
+                        found |= name.starts_with(expected);
+                        EXPECT_FALSE(name.starts_with("PathTracing.WF.Diff.Opaque"));
+                        EXPECT_FALSE(name.starts_with("PathTracing.WF.Gloss.Opaque"));
+                    }
+                    EXPECT_TRUE(found);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTTexMask.Readback");
                 }
                 frame.Execute();
@@ -45261,6 +45311,16 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCut
         EXPECT_GT(cutoutSolid[1], cutoutSolid[2] * 2.0f);
     }
     device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceSamplesTexturedPbrAndAlphaCutoutMask)
+{
+    CheckPathTracingCutoutMask(false);
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingServiceDirectLightingPreservesAlphaCutouts)
+{
+    CheckPathTracingCutoutMask(true);
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingServiceTracesGlassTransmissionAndEmissiveMis)
@@ -48216,6 +48276,23 @@ TEST(RenderPipelineDeclareTests, ClusterLODVisPipelineTwoPassHzbCullsAndRecovers
     f.Down();
 }
 
+TEST(RenderPipelineDeclareTests, EnvironmentShadowTestPrecedesRadianceLookup)
+{
+    const std::string core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto sample = core.find("bool SampleEnvMap(");
+    const auto nee = core.find("void EvalEnvNeeMis(");
+    ASSERT_NE(sample, std::string::npos);
+    ASSERT_NE(nee, std::string::npos);
+    const auto end = core.find("\n}", sample);
+    ASSERT_NE(end, std::string::npos);
+    EXPECT_GT(core.find("textureLod(uSkyIrradiance", sample), end);
+    const auto visibility = core.find("TraceShadowRay(", nee);
+    const auto radiance = core.find("textureLod(uSkyIrradiance, envDir", nee);
+    ASSERT_NE(radiance, std::string::npos);
+    EXPECT_LT(visibility, radiance);
+    EXPECT_LT(radiance, core.find("\n}", nee));
+}
+
 TEST(RenderPipelineDeclareTests, PathTracingServiceHdriEnvCdfMisAndRandomWalkSubsurface)
 {
     namespace fs = std::filesystem;
@@ -49245,6 +49322,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceReblurSpecularParallaxTsrUpsc
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, PathTracingUsesCorrelatedGgxForDirectAndReflectedLight)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("float GeometrySmith(");
+    ASSERT_NE(start, std::string::npos);
+    const auto smith = core.substr(start, core.find("\n}", start) - start);
+    // GE_V returns G divided by 4 NoV NoL. Recover G for the sampled path throughput.
+    EXPECT_NE(smith.find("4.0 * nDotV * nDotL * GE_V_SmithGGX(nDotV, nDotL, PtGgxAlpha(roughness))"), std::string::npos);
+    EXPECT_NE(core.find("D * GeometrySmith(nDotV, nDotL, s.Roughness)"), std::string::npos);
+    EXPECT_NE(core.find("F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness)"), std::string::npos);
+    EXPECT_NE(core.find("Fc * GeometrySmith(cnDotV, cnDotL, hs.Surf.CoatRough)"), std::string::npos);
+}
+
 // Two translated samples of the same scalar gradient put rough glass
 // microfacets on a diagonal. Use the same 2D sequence as opaque reflections.
 TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamples)
@@ -49260,12 +49350,146 @@ TEST(RenderPipelineDeclareTests, PrimaryMicrofacetsUseDistinctTwoDimensionalSamp
     EXPECT_EQ(primary.find("PtBlueNoise1D(bnCoord, uTraceCfg.z, dimension + 3u)"), std::string_view::npos);
 }
 
+TEST(RenderPipelineDeclareTests, ReflectionsVaryIndirectSurfaceLookupAcrossPixelsAndFrames)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("bool PtReuseSpecularReceiver(");
+    ASSERT_NE(start, std::string::npos);
+    const auto receiver = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(receiver.find("PtSampleSurfaceIndirect(hit, pixel, indirect)"), std::string::npos);
+    EXPECT_EQ(receiver.find("PtReadSurfaceAt(hit, hit.HitPos,"), std::string::npos);
+    const auto sample = core.find("bool PtSampleSurfaceIndirect(");
+    ASSERT_NE(sample, std::string::npos);
+    const auto lookup = core.substr(sample, core.find("\n}", sample) - sample);
+    EXPECT_NE(lookup.find("PcgHash(pixel ^ (uTraceCfg.z"), std::string::npos);
+    EXPECT_NE(lookup.find("offset - n * dot(offset, n)"), std::string::npos);
+    for (const auto* stage : {"path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(stage);
+        EXPECT_NE(shader.find("PtReuseSpecularReceiver(hs, pxIdx,"), std::string::npos);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, IndirectPathsSelectTheLobeBeforeReusingDiffuseLight)
+{
+    // Sampling diffuse unconditionally but dividing by its selection probability
+    // adds energy at every bounce. The diffuse queue needs the same mixture.
+    const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    EXPECT_EQ(diffuse.find("PtSampleDiffuseBounce("), std::string::npos);
+    EXPECT_NE(diffuse.find("SampleNextBounceCoord(hs, bounce,"), std::string::npos);
+    for (const auto* stage : {"path_trace_wf_glossy.comp", "path_trace_wf_delta.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(stage);
+        const auto incoming = shader.find("vec3 incoming = throughput;");
+        const auto sample = shader.find("needNext = SampleNextBounceCoord(");
+        const auto gate = shader.find("needNext && nextQ == kWfQueueDiffuse");
+        const auto reuse = shader.find("PtReuseSpecularReceiver(hs, pxIdx, incoming, sampleSpec)");
+        ASSERT_NE(reuse, std::string::npos) << stage;
+        EXPECT_LT(incoming, sample) << stage;
+        EXPECT_LT(sample, gate) << stage;
+        EXPECT_LT(gate, reuse) << stage;
+    }
+}
+
+TEST(RenderPipelineDeclareTests, SurfaceLightingAppliesTheCurrentReceiverResponse)
+{
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto primary = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    // Deposit incident light with the direction PDF, then apply the current
+    // material and lobe probability. Ambient occlusion affects primary hits only.
+    EXPECT_NE(resolve.find("gLin * (cosine / (kPi * b0Pdf))"), std::string::npos);
+    EXPECT_NE(core.find("(1.0 - hit.Fv) * hit.Surf.Albedo * (1.0 - hit.Surf.Metalness)"), std::string::npos);
+    EXPECT_NE(core.find("MeanAndShortR.rgb * diffuse / max(hit.DiffProb, 1e-4)"), std::string::npos);
+    EXPECT_NE(primary.find("sampleDiff += indirect * mix(1.0, primaryHs.AoFactor, 0.75)"), std::string::npos);
+}
+
+// A rough reflection below the horizon ends a path, but the primary hit
+// still needs the same surface history as a successful specular sample.
+TEST(RenderPipelineDeclareTests, RejectedBounceKeepsMatteReceiverHistory)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const auto sample = raygen.find("SampleNextBounceCoordWithDiffPdf(");
+    ASSERT_NE(sample, std::string::npos);
+    const auto receiver = raygen.find("PtSurfaceReceiver(primaryHs)", sample);
+    ASSERT_NE(receiver, std::string::npos);
+    const std::string_view gate(raygen.data() + sample, receiver - sample);
+    EXPECT_EQ(gate.find("needNextBounce && useRadianceCache"), std::string_view::npos);
+    EXPECT_NE(gate.find("effectiveMaxBounces > 1u && useRadianceCache"), std::string_view::npos);
+    const auto rejected = raygen.find("if (!needNextBounce || sampleTookPrimarySpec)", receiver);
+    const auto mark = raygen.find("stateFlags |= kWfStateMatteReceiver", receiver);
+    EXPECT_LT(rejected, mark);
+    EXPECT_LT(mark, raygen.find("else if", receiver));
+}
+
+// Glass does not publish the mirror hit distance. Its image must be
+// reprojected from the transmitted receiver even when that distance is -1.
+TEST(RenderPipelineDeclareTests, GlassHistoryUsesTransmittedReceiverDistance)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto write = raygen.find("ge_wfState[WfIndex(pxIdx, kWfB0AfterTp)] =");
+    ASSERT_NE(write, std::string::npos);
+    EXPECT_LT(raygen.find("primaryHs.Ior", write), raygen.find(';', write));
+    const auto glass = resolve.find("if (glassHistory && receiver < kGlassMotionHit");
+    ASSERT_NE(glass, std::string::npos);
+    const auto mirror = resolve.find("if (!gIsGlass", glass);
+    ASSERT_NE(mirror, std::string::npos);
+    const std::string_view lens(resolve.data() + glass, mirror - glass);
+    EXPECT_EQ(lens.find("gBounce1Dist"), std::string_view::npos);
+    EXPECT_NE(lens.find("WfReceiverDistance(receiver)"), std::string_view::npos);
+    EXPECT_NE(lens.find("kWfB0AfterTp)].w"), std::string_view::npos);
+    EXPECT_NE(lens.find("specReprojPos ="), std::string_view::npos);
+}
+
+TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
+        auto* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService tracer(scene, rs.GetGPUScene());
+        GameEngine::Testing::HeldPipelineBuilds held(*device);
+        Engine::Renderer::ResolvedPathTracingSettings settings{};
+        settings.Enabled = true;
+        settings.DenoiseIterations = 2;
+        tracer.RequestPipelinesAhead(settings);
+        held.RunAll();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.Motion"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise.MotionAdaptive"));
+    }
+    device->Shutdown();
+}
+
 TEST(RenderPipelineDeclareTests, GlossyReflectionsUseTheSameCurvatureAndHistoryCutoff)
 {
     const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
     ASSERT_NE(resolve.find("bool glossy = gSpecRough < 0.22;"), std::string::npos);
     EXPECT_NE(resolve.find("!surfaceMovedSelf && glossy && gBounce1Dist > 0.0"), std::string::npos);
     EXPECT_NE(resolve.find("bool sharedFootprint = !gIsGlass && !glossy"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, PairedMotionFilterKeepsIndependentLobeWeightsAndVariance)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto start = shader.find("void FilterRoughPair(");
+    ASSERT_NE(start, std::string::npos);
+    const auto pair = shader.substr(start, shader.find("\n}", start) - start);
+    EXPECT_NE(pair.find("diffTap.rgb * weight.x"), std::string::npos);
+    EXPECT_NE(pair.find("specTap.rgb * weight.y"), std::string::npos);
+    EXPECT_NE(pair.find("vec2(diffTap.a, specTap.a) * weight * weight"), std::string::npos);
+    EXPECT_NE(pair.find("sumVariance.x / (sum.x * sum.x)"), std::string::npos);
+    EXPECT_NE(pair.find("sumVariance.y / (sum.y * sum.y)"), std::string::npos);
+
+    // Glass, sharp reflections and mixed coverage need the individual filters.
+    EXPECT_NE(shader.find("cSpecRough >= 0.22 && cg1.w >= 0.0"), std::string::npos);
+    EXPECT_NE(shader.find("greaterThanEqual(diffHistory, vec2(minCount, 0.0))"), std::string::npos);
+    EXPECT_NE(shader.find("greaterThanEqual(specHistory, vec2(minCount, 0.0))"), std::string::npos);
 }
 
 TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
@@ -49277,7 +49501,25 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("bool tiled = kMotionPass != 0u ||"), std::string::npos);
     EXPECT_NE(border.find("DenoiseFlags().y != 0u && uDims.w != 0u"), std::string::npos);
     EXPECT_NE(shader.find("bool wideDiffuse = DenoiseFlags().y != 0u && uDims.w != 0u && !isSpecular;"), std::string::npos);
+    EXPECT_NE(shader.find("kCompactInput == 0u && uParams.y > 0.5"), std::string::npos);
+    EXPECT_NE(shader.find("kMotionPass == kAdaptiveMotionPass || uParams.w > 0.5"), std::string::npos);
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
+}
+
+// A newly revealed receiver has no screen history. The live cache contains
+// indirect samples only. Only a settled snapshot can seed both lighting terms.
+TEST(RenderPipelineDeclareTests, MovingMatteHistoryRequiresASettledSurfaceSnapshot)
+{
+    const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const auto start = resolve.find("outDiffCount == 1.0 && (uFlags.z & 20u)");
+    ASSERT_NE(start, std::string::npos);
+    const auto end = resolve.find("outDiffMean = mix(prior", start);
+    ASSERT_NE(end, std::string::npos);
+    const auto seed = resolve.substr(start, end - start);
+    EXPECT_EQ(seed.find("MeanAndShortR"), std::string::npos);
+    EXPECT_NE(seed.find("GuideBins[14]"), std::string::npos);
+    EXPECT_NE(seed.find("GuideBins[15]"), std::string::npos);
+    EXPECT_NE(seed.find("unpackHalf2x16"), std::string::npos);
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingCombinesBilateralWeights)
@@ -49332,8 +49574,9 @@ TEST(RenderPipelineDeclareTests, PathTracingDenoisePackageExposesMotionPass)
 
 TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
 {
-    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
-                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_direct_opaque",
+                             "path_trace_wf_raygen_opaque", "path_trace_wf_raygen_analytic",
+                             "path_trace_wf_diffuse", "path_trace_wf_glossy",
                              "path_trace_wf_diffuse_opaque", "path_trace_wf_glossy_opaque", "path_trace_wf_delta",
                              "path_trace_wf_resolve"})
     {
@@ -49355,8 +49598,9 @@ TEST(RenderPipelineDeclareTests, WavefrontStatePackagesShareVectorStride)
 // Every wavefront hit stage must accept the same material specialization.
 TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
 {
-    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_opaque",
-                             "path_trace_wf_raygen_analytic", "path_trace_wf_diffuse", "path_trace_wf_glossy",
+    for (const char* name : {"path_trace_wf_raygen", "path_trace_wf_raygen_direct", "path_trace_wf_raygen_direct_opaque",
+                             "path_trace_wf_raygen_opaque", "path_trace_wf_raygen_analytic",
+                             "path_trace_wf_diffuse", "path_trace_wf_glossy",
                              "path_trace_wf_diffuse_opaque", "path_trace_wf_glossy_opaque", "path_trace_wf_delta"})
     {
         SCOPED_TRACE(name);
@@ -49368,6 +49612,113 @@ TEST(RenderPipelineDeclareTests, WavefrontHitPackagesExposeTheMaterialMask)
     }
 }
 
+// A previously empty pixel can still contain an older light sample.
+TEST(RenderPipelineDeclareTests, SkyDepthInvalidatesBothLightingReservoirs)
+{
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    const std::string fallback = GE::Tests::ReadSssrShaderSource("path_trace.comp");
+    const auto writeLight = raygen.find("ge_ptReservoirs[pxIdx] = outRes");
+    ASSERT_NE(writeLight, std::string::npos);
+    EXPECT_LT(raygen.find("if (gDepth > 0.0 && (traceThisPixel || useCheckerboard))"), writeLight);
+    EXPECT_LT(resolve.find("if (cg0.w > 0.0)"), resolve.find("ge_ptGiReservoirs[pxIdx] = outGiReservoir"));
+    const std::string checked = "prevIdx = ge_ptPrevGuide[pxIdx].Surface.w > 0.0 ? int(pxIdx) : -1";
+    const auto direct = fallback.find(checked);
+    ASSERT_NE(direct, std::string::npos);
+    EXPECT_LT(direct, fallback.find("GE_PTReservoir prevR ="));
+    const auto indirect = fallback.find(checked, direct + 1);
+    ASSERT_NE(indirect, std::string::npos);
+    EXPECT_LT(indirect, fallback.find("GE_PTGiReservoir prevGi ="));
+}
+
+// Accumulation alpha counts samples. Feeding it to the wavelet as variance
+// would make constant neighbors look noisier with every frame.
+TEST(RenderPipelineDeclareTests, DenoiseNeighborVarianceUsesLuminanceMoments)
+{
+    const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto input = shader.find("vec4 DenoiseInput(");
+    ASSERT_NE(input, std::string::npos);
+    const auto planes = shader.find("if (CompactDenoise())", input);
+    ASSERT_NE(planes, std::string::npos);
+    const auto raw = shader.substr(input, planes - input);
+    EXPECT_EQ(raw.find("return ge_dnIn[pixel * 2u + lobe]"), std::string::npos);
+    EXPECT_NE(raw.find("ge_dnMoments["), std::string::npos);
+    EXPECT_NE(raw.find("moments.xy : moments.zw"), std::string::npos);
+    EXPECT_NE(raw.find("max(0.0, m.y - m.x * m.x)"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, DenoiseStopsAfterValidatedNeighborProvesPeakIsSupported)
+{
+    const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto start = shader.find("vec3 SuppressIsolatedFireflies(");
+    ASSERT_NE(start, std::string::npos);
+    const auto body = shader.substr(start, shader.find("\n}", start) - start);
+    const auto early = body.find("if (!smoothSpec && cLum <= 1.8 * qLum + 0.25)");
+    ASSERT_NE(early, std::string::npos);
+    EXPECT_LT(body.find("abs(cDepth - qg0.w) > depthTol"), early);
+    EXPECT_LT(body.find("length(cAlbedo - qgAl.xyz) >= 0.35"), early);
+    EXPECT_LT(body.find("return cColor;", early), body.find("sumLum += qLum"));
+    EXPECT_NE(body.find("1.8 * max1 + 0.25"), std::string::npos);
+}
+
+TEST(RenderPipelineDeclareTests, FinalDenoiseReturnsBackgroundBeforeMaterialLoads)
+{
+    const std::string shader = GE::Tests::ReadSssrShaderSource("path_trace_denoise.comp");
+    const auto sky = shader.find("if (DenoiseFlags().y != 0u && cg0.w <= 0.0)");
+    ASSERT_NE(sky, std::string::npos);
+    const auto material = shader.find("vec4 cg1 = tiled ?");
+    ASSERT_NE(material, std::string::npos);
+    EXPECT_LT(shader.find("imageStore(uOutputHdr, p, textureLod(uSourceHdr", sky), material);
+    EXPECT_LT(shader.find("imageStore(uReactiveMask, p, vec4(0.0))", sky), material);
+    EXPECT_LT(shader.find("return;", sky), material);
+}
+
+// A single sky miss has no bounce record. The trace bit is still required
+// for silhouette coverage, and a later sample can hit a different surface.
+TEST(RenderPipelineDeclareTests, WavefrontSkyMissKeepsCoverageWithoutBounceState)
+{
+    const std::string common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
+    EXPECT_NE(common.find("checkerboard || (traced && (depth > 0.0 || spp > 1u))"), std::string::npos);
+    const auto skip = raygen.find("if (!WfNeedsPathState(traceThisPixel, gDepth, spp, useCheckerboard))");
+    ASSERT_NE(skip, std::string::npos);
+    EXPECT_LT(raygen.find("kWfPrevHitAndFlags)] ="), skip);
+    EXPECT_LT(skip, raygen.find("kWfFrameDiff)] ="));
+    const auto gate = resolve.find("if (hasPrimary)");
+    EXPECT_LT(gate, resolve.find("kWfFrameDiff)]"));
+    EXPECT_LT(gate, resolve.find("kWfSampleDiff)]"));
+    EXPECT_NE(resolve.find("sameResStatic && traceThisPixel && spp == 1u"), std::string::npos);
+}
+
+// Merging changes the reservoir weight even when the fresh path wins.
+// Only a reused path needs to reconnect to a different surface point.
+TEST(RenderPipelineDeclareTests, MergedIndirectLightingWeightsTheOriginalWinner)
+{
+    for (const char* file : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto weight = shader.find("float finalW =");
+        ASSERT_NE(weight, std::string::npos);
+        const auto replace = shader.find("vec3 giRepl =", weight);
+        ASSERT_NE(replace, std::string::npos);
+        const auto merge = shader.substr(weight, replace - weight);
+        EXPECT_NE(merge.find("if (mSum > 1.0 && finalW > 0.0)"), std::string::npos);
+        EXPECT_NE(merge.find("bool occ = s0GiUsedReuse &&"), std::string::npos);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, SurfaceRefreshTracesTheFirstDiffuseBounce)
+{
+    const auto shader = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    const auto gate = shader.find("bool reuseDiffuse =");
+    ASSERT_NE(gate, std::string::npos);
+    const auto reuse = shader.find("PtReuseDiffuseBounce(", gate);
+    ASSERT_NE(reuse, std::string::npos);
+    EXPECT_LT(shader.find("(stateFlags & kWfStateSurfaceUpdate) == 0u", gate), reuse);
+}
+
 // The guide depth starts at the eye, while a primary ray starts on the
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
@@ -49377,12 +49728,34 @@ TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
     ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
     ASSERT_FALSE(resolve.empty());
     EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
-    EXPECT_NE(resolve.find("hasPrimary = inBounds && (traceThisPixel || (uFlags.z & 16u) != 0u)"),
+    EXPECT_NE(resolve.find("hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, (uFlags.z & 16u) != 0u)"),
               std::string::npos) << "deferred matte pixels have no current hit lanes";
     EXPECT_NE(resolve.find("gHitPos = hasPrimary ? WfPrimaryHit(pxIdx) : gPrevHitPos"),
               std::string::npos);
     EXPECT_NE(resolve.find("PtSurfaceKey(gHitPos, gNormal)"), std::string::npos);
-    EXPECT_NE(resolve.find("TraceShadowRay(gHitPos + gNormal"), std::string::npos);
+    EXPECT_NE(resolve.find("PtGiOccluded(gHitPos + gNormal"), std::string::npos);
+}
+
+// A normal offset changes both the direction and the distance of the
+// connection. A parallel ray can cross a grazing sender before its endpoint.
+TEST(RenderPipelineDeclareTests, GiVisibilityTargetsTheSenderFromTheOffsetOrigin)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto begin = core.find("bool PtGiOccluded(");
+    ASSERT_NE(begin, std::string::npos);
+    const auto segment = core.substr(begin, core.find('}', begin) - begin);
+    EXPECT_NE(segment.find("vec3 delta = sender - origin;"), std::string::npos);
+    EXPECT_NE(segment.find("float distanceToSender = length(delta);"), std::string::npos);
+    EXPECT_NE(segment.find("TraceShadowRay(origin, delta / distanceToSender, distanceToSender - 0.005)"),
+              std::string::npos);
+    for (const char* file : {"path_trace.comp", "path_trace_wf_resolve.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        const auto call = shader.find("PtGiOccluded(");
+        ASSERT_NE(call, std::string::npos);
+        EXPECT_NE(shader.substr(call, shader.find(';', call) - call).find(", s0GiPos)"), std::string::npos);
+    }
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingProtectsSharedNeighborsAcrossResolvePhases)
@@ -52229,6 +52602,20 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         ViewReadbackResult frame24{};
         ViewReadbackResult frame64{};
         ViewReadbackResult frame68{};
+        constexpr size_t kEdgePixels = 64u * 64u;
+        // At z = -10 the front ceiling edge crosses row 6. Supply the
+        // corresponding reverse-Z sky boundary for the final moving frames.
+        auto depthDesc = ColorTargetDesc();
+        depthDesc.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+        depthDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        const TextureHandle edgeDepth = device->CreateTexture(depthDesc);
+        ASSERT_TRUE(edgeDepth.IsValid());
+        std::vector<float> depths(kEdgePixels, 0.01f);
+        std::fill_n(depths.begin(), 7u * 64u, 0.0f);
+        UploadTexture2D(device.get(), edgeDepth, depths.data(), 64u, 64u, 64u * sizeof(float), "PTSC.Depth");
+
+        uint32_t mixedPixels = 0;
+        uint32_t missingDepth = 0;
         ViewReadbackResult silhouette32{};
         ViewReadbackResult silhouette36{};
         std::array<ViewReadbackResult, 8> startup{};
@@ -52237,7 +52624,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         const auto roomCamera = cam;
         uint64_t frameIndex = 1;
         int executed = 0;
-        for (int iter = 0; iter < 201 && executed < 185; ++iter)
+        for (int iter = 0; iter < 237 && executed < 221; ++iter)
         {
             if (executed == 104)
             {
@@ -52248,7 +52635,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             }
             // Exercise the first full-resolution frames on both sides of
             // camera motion. The ball moves less than one pixel in total.
-            if (executed >= 168 && executed < 184)
+            if (executed >= 168 && executed < 216)
             {
                 const float x = 0.00015f * static_cast<float>(executed - 167);
                 cam.view = Mathematics::MakeLookAtLH(
@@ -52260,19 +52647,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cam = ::GameEngine::Tests::TestCameraWithEye(cam);
                 rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
             }
-            if (executed == 68)
+            const bool movingEdge = executed >= 217;
+            if (executed == 68 || movingEdge)
             {
                 // Step outside the box so its top edge alternates between a
                 // foreground hit and a bright background under subpixel jitter.
+                const float offset = movingEdge ? 0.01f * static_cast<float>(executed - 217) : 0.0f;
                 cam.view = Mathematics::MakeLookAtLH(
-                    Mathematics::Vector3(0.0f, 1.5f, -10.0f), Mathematics::Vector3(0.0f, 1.5f, 0.0f),
+                    Mathematics::Vector3(offset, 1.5f, -10.0f), Mathematics::Vector3(offset, 1.5f, 0.0f),
                     Mathematics::Vector3(0.0f, 1.0f, 0.0f));
                 cam.viewRel = cam.view;
                 cam.viewProj = cam.viewProjRel = proj * cam.view;
+                cam.cameraPos.x = offset;
                 cam.cameraPos.z = -10.0f;
                 cam = ::GameEngine::Tests::TestCameraWithEye(cam);
                 rs.Views().SetCameraData(camId, cam, {0.1f, 100.0f});
-                ptService.ResetAccumulation();
+                if (!movingEdge || executed == 217)
+                    ptService.ResetAccumulation();
             }
             rs.Materials().BeginFrame();
             rs.Materials().FinalizeFrameBuffers();
@@ -52285,7 +52676,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
 
             std::shared_ptr<RGReadbackTicket> ticket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> momentsTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> guideTicket;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> colorTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> lightTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> giTicket;
+            std::shared_ptr<Rendering::RGBufferReadbackTicket> denoiseTicket;
             constexpr size_t kHistoryPixels = 256u * 256u;
             std::shared_ptr<Rendering::RGBufferReadbackTicket> receiverTicket;
             // The four-vector bounce records follow the sample and previous-hit regions.
@@ -52296,7 +52691,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
             if (ptService.CanDeclarePass())
             {
                 TextureDesc hdrDesc = ColorTargetDesc();
-                if (executed >= 104)
+                if (executed >= 104 && !movingEdge)
                     hdrDesc.width = hdrDesc.height = 256;
                 hdrDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
                 hdrDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
@@ -52338,25 +52733,67 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 cfg.DenoiseStrength = 1.0f;
                 cfg.AdaptiveResolution = false;
                 cfg.DenoiseIterations = executed >= 104 ? 2 : 3;
+                // Exercise both native passes during the glass sweep, even on MetalFX devices.
+                cfg.TemporalUpscale = executed < 104 || movingEdge;
                 cfg.RadianceCache = true;
                 cfg.RestirGi = true;
                 cfg.WavefrontSorting = true;
-                cfg.HybridGBufferPrimary = false;
+                cfg.HybridGBufferPrimary = movingEdge;
                 cfg.RadianceClamp = executed >= 104 ? 16.0f : 32.0f;
                 cfg.SkyIntensity = 1.0f;
 
-                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg);
-                if (executed == 183)
+                RenderGraph::RGTexture depth{};
+                if (movingEdge)
+                    depth = frame.ImportExternalTexture("PTSC.EdgeDepth", edgeDepth, ResourceState::ShaderResource,
+                                                        TextureFormat::R32_FLOAT);
+                const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg, depth);
+                if (executed == 220)
                 {
                     char name[kRenderViewNameCapacity];
-                    // Both slots have been populated at this resolution. Compare
-                    // the metadata plane to the sample counts in the same slot.
+                    FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
+                    momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kEdgePixels * 4u * sizeof(float), "PTSC.MovingCoverage");
+                }
+                if (executed == 103)
+                {
+                    // Both slots have converged on the exterior view. Check the
+                    // coverage marker and foreground depth from the same slot.
+                    char name[kRenderViewNameCapacity];
+                    FormatViewName(name, "PathTracing.Accum0.View", viewId, "");
+                    colorTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kEdgePixels * 8u * sizeof(float), "PTSC.StaticAccum");
+                    FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
+                    momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kEdgePixels * 4u * sizeof(float), "PTSC.EdgeMoments");
+                    FormatViewName(name, "PathTracing.Guide0.View", viewId, "");
+                    guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kEdgePixels * 8u * sizeof(float), "PTSC.EdgeGuide");
+                }
+                if (executed == 215)
+                {
+                    char name[kRenderViewNameCapacity];
+                    // Both history slots now contain native motion samples.
+                    FormatViewName(name, "PathTracing.GiRes0.View", viewId, "");
+                    giTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                       kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.IndirectHistory");
+                    FormatViewName(name, "PathTracing.Res0.View", viewId, "");
+                    const auto lightHistory = frame.FindBuffer(name);
+                    ASSERT_TRUE(lightHistory.IsValid());
+                    const size_t lightBytes = kHistoryPixels * 4u * sizeof(uint32_t);
+                    EXPECT_EQ(frame.Graph().ResourceDesc(lightHistory.Id).SizeBytes, lightBytes);
+                    lightTicket = RequestBufferReadbackRG(device.get(), frame, lightHistory, 0u, lightBytes, "PTSC.LightHistory");
+                    FormatViewName(name, "PathTracing.DenoisePing.View", viewId, "");
+                    denoiseTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                            kHistoryPixels * 4u * sizeof(uint32_t), "PTSC.Denoise");
+                    FormatViewName(name, "PathTracing.Guide0.View", viewId, "");
+                    guideTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
+                                                          kHistoryPixels * 8u * sizeof(uint32_t), "PTSC.EdgeCoverage");
                     FormatViewName(name, "PathTracing.Mom0.View", viewId, "");
                     momentsTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
                                                             kHistoryPixels * 4u * sizeof(float), "PTSC.Moments");
                     FormatViewName(name, "PathTracing.Accum0.View", viewId, "");
                     colorTicket = RequestBufferReadbackRG(device.get(), frame, frame.FindBuffer(name), 0u,
-                                                          kHistoryPixels * 8u * sizeof(float), "PTSC.Accum");
+                                                          kHistoryPixels * 4u * sizeof(uint32_t), "PTSC.Accum");
                     FormatViewName(name, "PathTracing.WF.State.View", viewId, "");
                     const auto state = frame.FindBuffer(name);
                     if (state.IsValid())
@@ -52376,21 +52813,173 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (ticket->TryGet(rb))
                 {
                     ++executed;
-                    if (executed == 184)
+                    if (executed == 104)
                     {
-                        std::vector<float> metadata(kHistoryPixels * 4u);
-                        std::vector<float> colors(kHistoryPixels * 8u);
-                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
+                        std::vector<float> metadata(kEdgePixels * 4u);
+                        std::vector<float> colors(kEdgePixels * 8u);
                         ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(float)));
-                        for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
+                        std::vector<float> guides(kEdgePixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(float)));
+                        ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(float)));
+                        for (size_t pixel = 0; pixel < kEdgePixels; ++pixel)
                         {
+                            // Stationary history retains full precision and both counts.
                             ASSERT_EQ(metadata[4u * pixel], colors[8u * pixel + 3u]) << pixel;
                             ASSERT_EQ(metadata[4u * pixel + 2u], colors[8u * pixel + 7u]) << pixel;
+                            // Each surface has two RGB10 colors followed by hit metadata and roughness.
+                            if (guides[pixel * 8u + 3u] > 0.0f)
+                            {
+                                for (size_t channel = 4; channel <= 5; ++channel)
+                                    ASSERT_LE(std::bit_cast<uint32_t>(guides[pixel * 8u + channel]), 0x3fffffffu);
+                                ASSERT_GE(guides[pixel * 8u + 7u], 0.0f);
+                                ASSERT_LE(guides[pixel * 8u + 7u], 1.0f);
+                            }
+                            if (metadata[pixel * 4u + 1u] >= -1.0f)
+                                continue;
+                            ++mixedPixels;
+                            if (!(guides[pixel * 8u + 3u] > 0.0f))
+                                ++missingDepth;
                         }
+                        EXPECT_GT(mixedPixels, 0u);
+                        EXPECT_EQ(missingDepth, 0u);
+                    }
+                    if (executed == 216)
+                    {
+                        std::vector<uint32_t> lights(kHistoryPixels * 4u);
+                        std::vector<uint32_t> indirect(kHistoryPixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(giTicket, indirect.data(), indirect.size() * sizeof(uint32_t)));
+                        std::vector<uint32_t> denoised(kHistoryPixels * 4u);
+                        ASSERT_TRUE(CopyResolvedReadback(lightTicket, lights.data(), lights.size() * sizeof(uint32_t)));
+                        ASSERT_TRUE(CopyResolvedReadback(denoiseTicket, denoised.data(), denoised.size() * sizeof(uint32_t)));
+                        // Reject a misread exponent or a missing color plane.
+                        size_t lit = 0;
+                        float peak = 0.0f;
+                        for (const uint32_t pair : denoised)
+                        {
+                            for (const uint32_t bits : {pair & 65535u, pair >> 16u})
+                            {
+                                const float value = std::bit_cast<float>(bits << 15u);
+                                ASSERT_TRUE(std::isfinite(value));
+                                peak = std::max(peak, value);
+                                if (value > 0.01f)
+                                    ++lit;
+                            }
+                        }
+                        EXPECT_LT(peak, 1.0e8f);
+                        EXPECT_GT(lit, kHistoryPixels);
+                        // Motion coverage must point across an actual depth discontinuity.
+                        std::vector<uint32_t> guides(kHistoryPixels * 8u);
+                        ASSERT_TRUE(CopyResolvedReadback(guideTicket, guides.data(), guides.size() * sizeof(uint32_t)));
+                        // The camera is level in X. Opposite pixel centers on
+                        // the unobstructed floor must have the same ray length
+                        // when separate coverage samples resolve silhouettes.
+                        for (size_t x = 56u; x < 96u; ++x)
+                        {
+                            const size_t row = 240u * 256u;
+                            const float left = std::bit_cast<float>(guides[(row + x) * 8u + 3u]);
+                            const float right = std::bit_cast<float>(guides[(row + 255u - x) * 8u + 3u]);
+                            ASSERT_GT(left, 0.0f);
+                            ASSERT_NEAR(left, right, 1.0e-4f);
+                        }
+                        size_t covered = 0;
+                        size_t validIndirect = 0;
+                        for (size_t pixel = 0; pixel < kHistoryPixels; ++pixel)
+                        {
+                            const float depth = std::bit_cast<float>(guides[pixel * 8u + 3u]);
+                            if (depth > 0.0f)
+                            {
+                                const uint32_t meta = indirect[pixel * 8u + 7u];
+                                ASSERT_LE(meta >> 26u, 24u);
+                                ASSERT_LE(meta & 8191u, 8190u);
+                                ASSERT_LE((meta >> 13u) & 8191u, 8190u);
+                                if (meta != 0u)
+                                {
+                                    ASSERT_GT(meta >> 26u, 0u);
+                                    ++validIndirect;
+                                    for (size_t field = 0; field < 7; ++field)
+                                        ASSERT_TRUE(std::isfinite(std::bit_cast<float>(indirect[pixel * 8u + field])));
+                                }
+                                // U carries the candidate count, V the age. The low 24 bits are the sample.
+                                ASSERT_LE(lights[pixel * 4u + 2u] >> 24u, 20u);
+                                ASSERT_LE(lights[pixel * 4u + 3u] >> 24u, 95u);
+                            }
+                            if (depth <= 0.0f || (guides[pixel * 8u + 5u] >> 30u) == 0u)
+                                continue;
+                            const uint32_t direction = guides[pixel * 8u + 4u] >> 30u;
+                            constexpr int offsets[] = {-1, 1, -256, 256};
+                            const int adjacent = static_cast<int>(pixel) + offsets[direction];
+                            ASSERT_GE(adjacent, 0);
+                            ASSERT_LT(static_cast<size_t>(adjacent), kHistoryPixels);
+                            if (direction < 2u)
+                                ASSERT_EQ(static_cast<size_t>(adjacent) / 256u, pixel / 256u);
+                            const float other = std::bit_cast<float>(guides[static_cast<size_t>(adjacent) * 8u + 3u]);
+                            ASSERT_GT(other, 0.0f);
+                            ASSERT_GT(std::abs(other - depth), 0.08f * depth);
+                            ++covered;
+                        }
+                        EXPECT_GT(validIndirect, 0u);
+                        EXPECT_GT(covered, 0u);
+                        std::vector<uint32_t> metadata(kHistoryPixels * 4u);
+                        std::vector<uint32_t> colors(kHistoryPixels * 4u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, metadata.data(), metadata.size() * sizeof(uint32_t)));
+                        ASSERT_TRUE(CopyResolvedReadback(colorTicket, colors.data(), colors.size() * sizeof(uint32_t)));
+                        // Each moving lobe stores two 21-bit channels plus a split blue channel.
+                        size_t visible = 0;
+                        for (size_t lobe = 0; lobe < kHistoryPixels * 2u; ++lobe)
+                        {
+                            const uint32_t first = colors[lobe * 2u];
+                            const uint32_t second = colors[lobe * 2u + 1u];
+                            ASSERT_EQ(second >> 31u, 0u);
+                            const uint32_t blue = (first >> 21u) | ((second >> 21u) << 11u);
+                            for (const uint32_t bits : {first & 0x1fffffu, second & 0x1fffffu, blue})
+                            {
+                                const float value = std::bit_cast<float>(bits << 10u);
+                                ASSERT_TRUE(std::isfinite(value));
+                                ASSERT_LT(value, 1.0e8f);
+                                if (value > 0.01f)
+                                    ++visible;
+                            }
+                            const size_t base = (lobe / 2u) * 4u + lobe % 2u;
+                            const uint32_t packed = metadata[base + 2u];
+                            const float mean = std::bit_cast<float>((packed & 0x3ffffu) << 13u);
+                            const float variance = std::bit_cast<float>((packed >> 18u) << 17u);
+                            ASSERT_TRUE(std::isfinite(mean));
+                            ASSERT_TRUE(std::isfinite(variance));
+                            const float count = Mathematics::HalfToFloat(static_cast<uint16_t>(metadata[base]));
+                            ASSERT_TRUE(std::isfinite(count));
+                            ASSERT_GE(count, 1.0f);
+                        }
+                        EXPECT_GT(visible, kHistoryPixels);
                         // B1Pos.w identifies the opaque receiver, even where the white floor
                         // and the white back wall have the same tint through moving glass.
                         std::vector<uint32_t> state(kGuideRows * kRowWords);
                         ASSERT_TRUE(CopyResolvedReadback(receiverTicket, state.data(), state.size() * sizeof(uint32_t)));
+                        // Compare the actual receiver tint with the RGB10 reconstruction guide.
+                        // Grazing reflections should depend less on the receiver, while
+                        // center rays should retain its color to within packing precision.
+                        uint32_t neutralized = 0;
+                        uint32_t unchanged = 0;
+                        for (uint32_t y = 0; y < kGuideRows; ++y)
+                        {
+                            for (uint32_t x = 64; x < 192; ++x)
+                            {
+                                const auto base = y * kRowWords + x * kBounceWords;
+                                if (std::bit_cast<float>(state[base + 11u]) >= -2.0f)
+                                    continue;
+                                const auto pixel = (137u + y) * 256u + x;
+                                const auto tint = state[base + 15u];
+                                const auto guide = guides[pixel * 8u + 5u];
+                                const float red = std::max(0.20f, static_cast<float>(tint & 255u) / 255.0f);
+                                const float change = static_cast<float>(guide & 1023u) / 1023.0f - red;
+                                if ((x < 88u || x >= 168u) && change > 0.04f)
+                                    ++neutralized;
+                                if (x >= 116u && x < 140u && y >= 20u && y < 44u && std::abs(change) < 0.001f)
+                                    ++unchanged;
+                            }
+                        }
+                        EXPECT_GT(neutralized, 10u);
+                        EXPECT_GT(unchanged, 200u);
+                        float longestTransmission = 0.0f;
                         uint32_t receivers = 0;
                         uint32_t firstNormal = 0;
                         uint32_t differentNormals = 0;
@@ -52405,14 +52994,41 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                                 if (receivers == 0u)
                                     firstNormal = normal;
                                 ++receivers;
+                                const auto pixel = (137u + y) * 256u + x;
+                                const auto count = static_cast<uint16_t>(metadata[4u * pixel + 1u]);
+                                longestTransmission = std::max(longestTransmission, Mathematics::HalfToFloat(count));
                                 if (normal != firstNormal)
                                     ++differentNormals;
                             }
                         }
                         ::testing::Test::RecordProperty("GlassReceivers", static_cast<int>(receivers));
                         ::testing::Test::RecordProperty("OtherReceiverNormals", static_cast<int>(differentNormals));
+                        // Supported transmission can retain 47 previous samples plus the current one.
+                        // A mirror's 32-sample cap must not truncate that history first.
+                        ::testing::Test::RecordProperty("LongestTransmission", static_cast<int>(longestTransmission));
+                        EXPECT_GT(longestTransmission, 33.0f);
+                        EXPECT_LE(longestTransmission, 48.0f);
                         EXPECT_GT(receivers, 1500u);
                         EXPECT_GT(differentNormals, 400u);
+                    }
+                    if (executed == 221)
+                    {
+                        // Hardware reconstruction uses a single full-precision pass.
+                        bool twoPass = false;
+                        for (RenderGraph::RGPassId pass = 0; pass < frame.Graph().PassCount(); ++pass)
+                            twoPass |= std::string_view(frame.Graph().PassName(pass)).starts_with("PathTracing.Denoise1.View");
+                        std::vector<uint32_t> moments(kEdgePixels * 4u);
+                        ASSERT_TRUE(CopyResolvedReadback(momentsTicket, moments.data(), moments.size() * sizeof(uint32_t)));
+                        uint32_t covered = 0;
+                        for (uint32_t x = 12; x < 52; ++x)
+                        {
+                            const size_t index = (6u * 64u + x) * 4u;
+                            const float marker = twoPass ? Mathematics::HalfToFloat(static_cast<uint16_t>(moments[index] >> 16u))
+                                                         : std::bit_cast<float>(moments[index + 1u]);
+                            if (marker < -1.0f && marker > -2.0f)
+                                ++covered;
+                        }
+                        EXPECT_EQ(covered, 40u);
                     }
                     if (executed == 20)
                         frame20 = rb;
@@ -52432,9 +53048,9 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                         settled = rb;
                     else if (executed == 169)
                         firstMove = rb;
-                    else if (executed == 184)
+                    else if (executed == 216)
                         lastMove = rb;
-                    else if (executed == 185)
+                    else if (executed == 217)
                         firstStop = rb;
                 }
             }
@@ -52445,7 +53061,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
         }
         Logger::Log::Flush();
 
-        ASSERT_EQ(executed, 185);
+        device->DestroyTexture(edgeDepth);
+        ASSERT_EQ(executed, 221);
         ASSERT_EQ(frame64.width, 64u);
         ASSERT_EQ(frame68.width, 64u);
         ASSERT_EQ(frame20.width, 64u);
@@ -54514,7 +55131,9 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"), nativeSupported);
                 EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.Denoise0.View"));
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Denoise1.View"), !nativeSupported);
-                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.S0."));
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.RayGen.Direct.Opaque.S0."));
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.Diff.Opaque"));
+                EXPECT_TRUE(hasPassPrefix(passNames, "PathTracing.WF.Gloss.Opaque"));
                 EXPECT_EQ(hasPassPrefix(passNames, "PathTracing.Predict.View"), nativeSupported);
                 if (nativeSupported)
                 {
