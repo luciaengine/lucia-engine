@@ -103,6 +103,9 @@ public:
     // Returns true if the command was handled.
     bool HandleCommand(std::uint32_t cmd);
 
+    /// Adds an instance at the scene origin and records one undo step.
+    void PlacePrefabAtRoot(const std::filesystem::path& prefab);
+
     // UI tweak: control the TreeView row height (pixels).
     void SetTreeRowHeight(float px);
     float GetTreeRowHeight() const;

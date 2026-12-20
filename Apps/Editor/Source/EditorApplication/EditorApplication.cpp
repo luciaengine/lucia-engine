@@ -168,6 +168,7 @@
 #include "Thumbnails/SpriteFramesThumbnailHandler.h"
 #include "Thumbnails/TileThumbnailHandler.h"
 #include "TileMap/TileMapEditorIntegration.h"
+#include "SceneView/Moss/MossBrush.h"
 #include "Panels/AssetsPanel.h"
 #include "Panels/TodoPanel.h"
 #include "Panels/BookmarksPanel.h"
@@ -2801,6 +2802,12 @@ bool EditorApplication::Initialize()
         // subscriptions are in place when watching begins.
         {
             Editor::PackageManagerController::Dependencies packageDeps;
+            packageDeps.PlacePrefab = [this](const std::filesystem::path& path) {
+                if (IsPlayModeBlockingSceneWrites())
+                    return;
+                if (auto* panel = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
+                    panel->PlacePrefabAtRoot(path);
+            };
             packageDeps.GetPackageManagerPanels = [this]()
             {
                 std::vector<PackageManagerPanel*> panels;
@@ -5573,6 +5580,7 @@ bool EditorApplication::Initialize()
             tileMap.UI = main ? main->ui.get() : nullptr;
             m_TileMapEditor = std::make_unique<Editor::TileMapEditorIntegration>();
             m_TileMapEditor->Attach(tileMap);
+            Editor::RegisterMossBrush();
         }
         if (m_EditorToolbar)
             m_EditorToolbar->Refresh();

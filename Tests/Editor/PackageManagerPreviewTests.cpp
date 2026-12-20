@@ -11,13 +11,14 @@
 #include "Image/ImageHeader.h"
 #include "InspectorLayoutFixture.h"
 #include "Types/StringId.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/TextField.h"
 #include "UI/ResolvedStyle.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
 #include "UI/UIStyle.h"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,7 @@
 #include <string_view>
 
 #include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
 
 namespace GameEngine::Editor
 {
@@ -107,6 +109,34 @@ bool ReadSvgViewBoxSize(const std::filesystem::path& path, double& outWidth, dou
     if (!(vals >> minX >> minY >> outWidth >> outHeight))
         return false;
     return outWidth > 0.0 && outHeight > 0.0;
+}
+
+TEST(PackageManagerPreviewTests, AddUsesSelectedThreeJsModeAndKeepsInputOnImportFailure)
+{
+    using namespace GameEngine;
+    PackageManagerPanel panel;
+    PackageManagerActions actions;
+    std::vector<PackageImportMode> submitted;
+    const std::string url = "https://github.com/example/water";
+    actions.ImportThreeExample = [&submitted, &url](const std::string& value, PackageImportMode mode,
+                                                    PackageManagerActions::ImportCompleted completed) {
+        EXPECT_EQ(value, url);
+        submitted.push_back(mode);
+        completed({}, "Unsupported entry");
+    };
+    panel.SetDataSource([] { return PackageManagerSnapshot{}; }, std::move(actions));
+    auto* field = dynamic_cast<TextField*>(panel.FindById("PackageAddField"_sid));
+    auto* mode = dynamic_cast<Dropdown*>(panel.FindById("PackageImportMode"_sid));
+    auto* add = dynamic_cast<Button*>(panel.FindById("PackageAddButton"_sid));
+    ASSERT_TRUE(field && mode && add);
+    field->SetValue(url);
+    for (const int index : {1, 2})
+    {
+        mode->SetSelectedIndex(index);
+        add->TriggerClick();
+        EXPECT_EQ(field->GetValue(), url);
+    }
+    EXPECT_EQ(submitted, (std::vector{PackageImportMode::NativeLucia, PackageImportMode::KeepThreeJs}));
 }
 
 TEST(PackageManagerPreviewTests, DetailScreenshotCoversItsSixteenByTenFrameAtWideAndNarrowWidths)

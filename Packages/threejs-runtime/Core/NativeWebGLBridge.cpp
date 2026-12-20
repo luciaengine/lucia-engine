@@ -1079,6 +1079,7 @@ const char* kWebGLShimScript = R"JS(
         constructor(params = {}) {
             this.domElement = params.canvas || global.document.createElement('canvas');
             this.autoClear = true;
+            this._animationFrame = null;
             this.shadowMap = { enabled: false, autoUpdate: true, needsUpdate: false };
             this.extensions = { has: () => true };
             this.capabilities = {
@@ -1138,7 +1139,18 @@ const char* kWebGLShimScript = R"JS(
         setScissorTest(enable) { this._scissorTest = Boolean(enable); }
         setRenderTarget(rt) { this._renderTarget = rt || null; }
         getRenderTarget() { return this._renderTarget; }
-        dispose() {}
+        setAnimationLoop(callback) {
+            if (this._animationFrame !== null)
+                global.cancelAnimationFrame(this._animationFrame);
+            this._animationFrame = null;
+            if (typeof callback !== 'function') return;
+            const frame = time => {
+                this._animationFrame = global.requestAnimationFrame(frame);
+                callback(time);
+            };
+            this._animationFrame = global.requestAnimationFrame(frame);
+        }
+        dispose() { this.setAnimationLoop(null); }
 
         render(objectOrScene, camera) {
             if (!objectOrScene || !camera) return;

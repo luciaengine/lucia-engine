@@ -1,6 +1,10 @@
 // Every test executable compiles this file before its own sources. At the start, the program makes a temp folder of
 // its own, its temp root, and sets the temp variables to it, so two runs never share a temp folder. At the exit, the
 // process that made the root removes it, so a test run leaves nothing in the temp folder of the user.
+#if defined(__APPLE__)
+#include "TestTempRootStartup.h"
+#endif
+
 #include "TestEnvVar.h"
 #include "TestTempDir.h"
 
@@ -139,11 +143,18 @@ class TestTempRoot
     std::uint64_t m_OwnerProcessId = 0;
 };
 
-// It runs before the initializers of the program's own files: the linker puts this file before them, and ELF also
-// sorts it by its priority. The objects of a module that links as an OBJECT library can come before it.
+// ELF uses initializer priority. MSVC uses the library group above. Apple test sources install the root
+// through TestTempRootStartup.h before their own initializers run.
 #if defined(__ELF__)
 [[maybe_unused]] const TestTempRoot s_TestTempRoot __attribute__((init_priority(101)));
-#else
+#elif !defined(__APPLE__)
 [[maybe_unused]] const TestTempRoot s_TestTempRoot;
 #endif
 } // namespace
+
+#if defined(__APPLE__)
+void GameEngine::TestStartup::InitializeTestTempRoot()
+{
+    static const TestTempRoot root;
+}
+#endif

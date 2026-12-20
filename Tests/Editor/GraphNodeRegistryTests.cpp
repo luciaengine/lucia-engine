@@ -226,7 +226,7 @@ TEST(GraphNodeRegistryTests, AnimationRegisteredTypesAreFindableByKindId)
 {
     GraphNodeRegistry& registry = GraphNodeRegistry::Get();
     const char* kTypes[] = {
-        "ClipPlayer", "Blend2", "BlendSpace1D", "BlendSpace2D", "StateMachine",
+        "MotionMatching", "ClipPlayer", "Blend2", "BlendSpace1D", "BlendSpace2D", "StateMachine",
         "State", "Entry",
         "LayeredBlend", "AdditiveBlend", "TwoBoneIK", "FABRIK", "LookAt", "MontageSlot",
         "OutputPose"};

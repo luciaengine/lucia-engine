@@ -13,6 +13,8 @@ namespace GameEngine::Animation
 namespace
 {
     constexpr float kChainLengthEpsilon = 0.0001f;
+    // Keep a small bend at full extension without consuming the foot placement tolerance.
+    constexpr float kReachInset = 0.00005f;
     constexpr float kMinLengthSq = 1e-10f;
 
     // Compute rotation that takes vector 'from' to vector 'to'.
@@ -22,10 +24,6 @@ namespace
         const Mathematics::Vector3& to)
     {
         const float dot = std::clamp(Mathematics::Vector3::Dot(from, to), -1.0f, 1.0f);
-
-        // Nearly identical directions
-        if (dot > 0.9999f)
-            return Mathematics::Quaternion::Identity();
 
         // Nearly opposite directions
         if (dot < -0.9999f)
@@ -39,9 +37,9 @@ namespace
             return Mathematics::Quaternion::FromAxisAngle(perp, Mathematics::Pi);
         }
 
-        Mathematics::Vector3 axis = Mathematics::Vector3::Cross(from, to).Normalize();
-        float angle = std::acos(dot);
-        return Mathematics::Quaternion::FromAxisAngle(axis, angle);
+        // Keep small stance corrections even when the dot product rounds to one.
+        const auto axis = Mathematics::Vector3::Cross(from, to);
+        return Mathematics::Quaternion(1.0f + dot, axis.x, axis.y, axis.z).Normalized();
     }
 
 } // namespace
@@ -105,7 +103,7 @@ void TwoBoneIKNode::SolveTwoBoneIK(
     float targetDist = rootToTarget.Length();
 
     float minReach = std::abs(upperLen - lowerLen) + kChainLengthEpsilon;
-    float maxReach = upperLen + lowerLen - kChainLengthEpsilon;
+    float maxReach = upperLen + lowerLen - kReachInset;
     targetDist = std::clamp(targetDist, minReach, maxReach);
 
     // Direction from root to target
@@ -119,13 +117,19 @@ void TwoBoneIKNode::SolveTwoBoneIK(
     cosRootAngle = std::clamp(cosRootAngle, -1.0f, 1.0f);
     float rootAngle = std::acos(cosRootAngle);
 
-    // Pick a bend direction perpendicular to the chain axis. Without an
-    // explicit pole target, prefer the existing mid bone's offset from the
-    // straight root-to-target line so the bend direction is stable.
-    Mathematics::Vector3 chainDir = targetDir;
-    Mathematics::Vector3 rootToCurrentMid = midPos - rootPos;
-    Mathematics::Vector3 midOffPlane = rootToCurrentMid -
-        chainDir * Mathematics::Vector3::Dot(rootToCurrentMid, chainDir);
+    // Measure the bend against the authored chain before moving the tip.
+    // A planted foot can cross a nearly straight leg and reverse the bend
+    // if the current knee is projected directly onto the new target axis.
+    const auto chainDir = targetDir;
+    auto pole = midPos - rootPos;
+    const auto axis = tipPos - rootPos;
+    if (axis.LengthSquared() > kMinLengthSq)
+    {
+        const auto offset = pole - axis * (Mathematics::Vector3::Dot(pole, axis) / axis.LengthSquared());
+        if (offset.LengthSquared() > kMinLengthSq)
+            pole = offset;
+    }
+    const auto midOffPlane = pole - chainDir * Mathematics::Vector3::Dot(pole, chainDir);
 
     Mathematics::Vector3 bendDir;
     if (Mathematics::Vector3::Dot(midOffPlane, midOffPlane) > kMinLengthSq)
@@ -241,7 +245,7 @@ void TwoBoneIKNode::Evaluate(EvaluationContext& ctx, AnimationPose& outPose)
     float targetDist = rootToTarget.Length();
 
     float minReach = std::abs(upperLen - lowerLen) + kChainLengthEpsilon;
-    float maxReach = upperLen + lowerLen - kChainLengthEpsilon;
+    float maxReach = upperLen + lowerLen - kReachInset;
     targetDist = std::clamp(targetDist, minReach, maxReach);
 
     Mathematics::Vector3 targetDir = rootToTarget.Length() > kChainLengthEpsilon

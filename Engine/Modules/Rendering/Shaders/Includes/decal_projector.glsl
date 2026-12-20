@@ -56,5 +56,9 @@ void main()
     }
     if (depth <= 0.0 || h.w <= 0.0 || any(greaterThan(abs(local), vec3(0.5))))
         discard;
-    oColor = vec4(ink.rgb * GE_PreExposure(), clamp(ink.a, 0.0, 1.0));
+    float opacity = clamp(ink.a, 0.0, 1.0);
+    if (projector.maskOptions.z > 0.5)
+        oColor = vec4(mix(vec3(1.0), clamp(ink.rgb, 0.0, 1.0), opacity), opacity);
+    else
+        oColor = vec4(ink.rgb * GE_PreExposure(), opacity);
 }

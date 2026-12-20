@@ -112,7 +112,7 @@ void main()
         ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w = uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25)));
     }
 
-    if (hs.EmissivePeak > 0.0)
+    if (hs.EmissivePeak > 0.0 && !(bounce == 1u && (stateFlags & kWfStateSampledGlassLight) != 0u))
     {
         vec3 emAdd = vec3(0.0);
         if (prevWasDelta || uTraceCfg.w == 0u || uScalarParams.w <= 1e-6 || prevBsdfPdf <= 0.0)

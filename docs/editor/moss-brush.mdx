@@ -1,0 +1,34 @@
+---
+title: Moss brush
+description: Paint moss and lichen on scene surfaces and apply slope-based growth and wear.
+---
+
+Click the moss thumbnail in the top Scene View toolbar to toggle painting and its bottom toolbar. The toggle shows the currently selected texture even when the toolbar is closed. Choose Cushion, Feather, Star, Gold or Silver from the thumbnail strip and set the radius, then use the left mouse button on a surface.
+
+| Mode | Gesture | Result |
+| --- | --- | --- |
+| Paint | Drag | Places patches of the selected moss or lichen along the stroke. |
+| Wear | Drag over a painted area | Thins existing patches within the brush radius. Repeat to remove their visible coverage. |
+| Erase | Drag | Removes brush patches under the cursor. |
+| Auto | Click | Samples the clicked surface inside the brush circle. Upward-facing areas favor growth, and areas with low coverage wear down. |
+| Resize | Drag over patches | Sets their footprint radius to the slider value and scales their height proportionally. |
+| Replace | Drag over patches | Applies the selected species to the existing pigment and geometry. |
+| Randomize | Drag over patches | Picks a different species once per patch per stroke. |
+
+Resize, Replace and Randomize preserve patch positions, surface attachment and wear. Press **5**, **6** or **7** to select these modes.
+
+With the Scene View focused, press **1** to paint, **2** to wear, **3** to erase or **4** for automatic placement. Use **[** and **]** to shrink or grow the radius. Undo with **Cmd+Z** on macOS or **Ctrl+Z** on Windows and Linux.
+
+In automatic mode, change **Seed** to vary the patch pattern. Drag across adjacent objects to continue painting or wearing their surfaces. A single undo restores the entire stroke across all affected objects. Patches are child decal projectors on the painted object and move with it. Wear affects all five brush textures, regardless of which thumbnail is selected.
+
+Each painted patch includes a native mesh of shoots or lichen plates, oriented along the surface normal. Wear compresses this geometry and Erase removes the whole patch. The source mesh stays editable.
+
+Painted patches filter the light already on the surface, preserving its shadows and texture. For a moss patch saved with an earlier editor, enable **Modulate Surface** on its decal projector to use surface lighting.
+
+On a static mesh, releasing a stroke runs the WeedsJS surface brush on connected
+triangles. Overlapping strokes share coverage. The near-detail layer follows the
+surface normals and includes pigment, relief, and species-specific shoots or
+lichen plates. The editor uses Node.js during authoring and saves the result as
+ordinary GLB assets under `Assets/Models/Moss/Surfaces`. Keep those assets with
+the scene. Saved scenes render without Node.js. Terrain and other receivers
+without a CPU mesh use the projected brush.

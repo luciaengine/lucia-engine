@@ -41,6 +41,7 @@ public:
     ClothFolds Folds;
     ContactRelief Relief;
     int Layer = 0;
+    bool FittedPlayback = false;
 
     // The swept BVH uses radial normals for starter volumes. On a moving
     // arm or leg the outward side instead comes from the attached skin.
@@ -84,9 +85,10 @@ class LiveCloth
     std::vector<Point> m_Current, m_Previous, m_Target, m_Skinned, m_Unsmoothed, m_Resolved, m_FittedRest, m_Bind, m_Start;
     std::vector<glm::mat3> m_Inverse;
     std::vector<float> m_Free, m_Count;
-    std::vector<Point> m_Delta;
+    std::vector<Point> m_Delta, m_FaceDelta;
     std::vector<unsigned char> m_Moved;
     std::vector<ClothBody::Anchor> m_Anchors;
+    bool m_Playback = false;
     size_t m_BodyVertices = 0;
     struct Edge { uint32 A, B; float Length; };
     std::vector<Edge> m_Edges, m_ContactEdges;
@@ -146,8 +148,9 @@ class LiveCloth
         for (int pass = 0; pass < 5; ++pass)
         {
             if (pass == 3)
-                for (auto& p : m_Target)
-                    p = body.Correct(p,.006f);
+                body.QueryPoints(m_Target.size(),[&](size_t i) {
+                    m_Target[i] = body.Correct(m_Target[i],.006f);
+                });
             std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
             for (const auto& edge : m_Edges)
             {
@@ -166,6 +169,7 @@ class LiveCloth
     void ClearFaces(const Mesh& mesh, const ClothContacts& contacts)
     {
         m_Moved.resize(m_Resolved.size());
+        m_FaceDelta.resize(mesh.Indices.size()/3);
         for (auto [a,b] : m_Seams)
             m_Resolved[b] = m_Resolved[a];
         const bool slide = contacts.Layer > 0;
@@ -173,17 +177,17 @@ class LiveCloth
         {
             bool changed = false;
             std::fill(m_Delta.begin(),m_Delta.end(),Point(0));
-            for (size_t t = 2; t < mesh.Indices.size(); t+=3)
-            {
+            const auto resolve = [&](size_t face) {
+                const size_t t = face*3+2;
                 const auto a = mesh.Indices[t-2], b = mesh.Indices[t-1], c = mesh.Indices[t];
                 if (pass && !m_Moved[a] && !m_Moved[b] && !m_Moved[c])
-                    continue;
+                    return Point(0);
                 auto d = contacts.Body.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f);
                 const bool onBody = d != Point(0);
                 if (!onBody && contacts.Layer > 0)
                     d = contacts.FaceCorrection(m_Resolved[a],m_Resolved[b],m_Resolved[c],.001f);
                 if (d == Point(0))
-                    continue;
+                    return Point(0);
                 const auto normal = contacts.Body.Outward(m_Anchors[a])+contacts.Body.Outward(m_Anchors[b])+
                                     contacts.Body.Outward(m_Anchors[c]);
                 // In a knee fold the opposite face can point into the leg.
@@ -191,7 +195,7 @@ class LiveCloth
                 if (onBody && glm::dot(d,normal) < glm::length(d))
                 {
                     if (glm::length(normal) < .25f)
-                        continue;
+                        return Point(0);
                     if (slide)
                     {
                         // Remove the inward component at a loaded contact.
@@ -200,12 +204,27 @@ class LiveCloth
                         d -= outward*std::min(0.f,glm::dot(outward,d));
                         const float length = glm::length(d);
                         if (length < 1.e-8f)
-                            continue;
+                            return Point(0);
                         d *= std::min(1.f,.0007f/length);
                     }
                     else
                         d = glm::normalize(normal)*.003f;
                 }
+                return d;
+            };
+            // Only the first pass visits every triangle. Later passes
+            // usually touch a few folds, so avoid a barrier on each pass.
+            if (!pass)
+                contacts.Body.QueryPoints(m_FaceDelta.size(),[&](size_t face) {
+                    m_FaceDelta[face] = resolve(face);
+                });
+            for (size_t face = 0; face < m_FaceDelta.size(); ++face)
+            {
+                const auto d = pass ? resolve(face) : m_FaceDelta[face];
+                if (d == Point(0))
+                    continue;
+                const size_t t = face*3;
+                const auto a = mesh.Indices[t], b = mesh.Indices[t+1], c = mesh.Indices[t+2];
                 changed = true;
                 for (auto v : {a,b,c})
                     if (glm::dot(d,d) > glm::dot(m_Delta[v],m_Delta[v]))
@@ -287,13 +306,20 @@ class LiveCloth
     }
 
 public:
+    bool Bound(size_t vertices, size_t bodyVertices) const
+    {
+        return m_Playback && !m_Anchors.empty() && m_Anchors.size() == vertices && m_BodyVertices == bodyVertices;
+    }
+
     void Step(const Mesh& mesh,std::span<const float> palette,float dt,Point wind,float stiffness,
               float damping,int id,ClothContacts& contacts,Vector<Vertex>& out)
     {
-        if (m_Bind.size() != mesh.Vertices.size() || m_BodyVertices != contacts.Body.VertexCount())
+        if (m_Playback != contacts.FittedPlayback || m_Bind.size() != mesh.Vertices.size() ||
+            m_BodyVertices != contacts.Body.VertexCount())
         {
             *this = {};
             m_BodyVertices = contacts.Body.VertexCount();
+            m_Playback = contacts.FittedPlayback;
             Init(mesh);
         }
         const auto n = m_Bind.size();
@@ -321,7 +347,8 @@ public:
         {
             for (size_t i = 0; i < n; ++i)
                 m_Unsmoothed[i] = contacts.Folds.Apply(mesh,i,id,m_Bind[i],m_Unsmoothed[i]);
-            contacts.Body.FitPose(m_Unsmoothed);
+            if (!m_Playback)
+                contacts.Body.FitPose(m_Unsmoothed);
         }
         if (!initial)
             m_Start = m_Current;
@@ -345,7 +372,7 @@ public:
             m_Inverse[i] = glm::inverse(glm::mat3(skin));
             m_Target[i] = target;
         }
-        if (conform)
+        if (conform && !m_Playback)
         {
             m_Unsmoothed = m_Target;
             SmoothFit(contacts.Body);
@@ -365,6 +392,11 @@ public:
         const float h = dt/steps;
         const auto load = glm::clamp(wind,Point(-24),Point(24))*1.6f+Point(0,-9.81f,0);
         constexpr float gap = .0035f;
+        // The fitted target is fixed across all constraint iterations.
+        // Keep the original edge lengths for unbound simulation.
+        if (fitted && !m_Playback)
+            for (auto& edge : m_Edges)
+                edge.Length = glm::distance(m_Target[edge.A],m_Target[edge.B]);
         for (int step = 0; step < steps; ++step)
         {
             for (size_t i = 0; i < n; ++i)
@@ -374,7 +406,7 @@ public:
                 m_Previous[i] = p;
                 m_Current[i] = glm::mix(m_Target[i],q,m_Free[i]*(1.f-.12f*stiffness));
             }
-            for (int iteration = 0; iteration < 4; ++iteration)
+            for (int iteration = 0; iteration < (m_Playback ? 1 : 4); ++iteration)
                 for (auto [a,b,length] : m_Edges)
                 {
                     auto d = m_Current[b]-m_Current[a];
@@ -383,11 +415,34 @@ public:
                         continue;
                     // Do not straighten a bent knee by forcing the posed
                     // surface back to its unbent edge lengths.
-                    const float rest = fitted ? glm::distance(m_Target[a],m_Target[b]) : length;
+                    const float rest = fitted && m_Playback ? glm::distance(m_Target[a],m_Target[b]) : length;
                     d *= stiffness*(l-rest)/(l*w);
                     m_Current[a] += d*m_Free[a];
                     m_Current[b] -= d*m_Free[b];
                 }
+        }
+        if (conform && m_Playback)
+        {
+            // The spring moves relative to its fitted triangle. Limit inward
+            // travel along its posed normal, retaining tangential wind motion.
+            for (size_t i = 0; i < n; ++i)
+            {
+                const auto normal = contacts.Body.Outward(m_Anchors[i]);
+                auto offset = m_Current[i]-m_Target[i];
+                const float reach = gap*(1.f+3.f*(1.f-stiffness))*m_Free[i];
+                const float length = glm::length(offset);
+                if (length > reach)
+                    offset *= reach/length;
+                offset -= normal*std::min(0.f,glm::dot(offset,normal)+.001f);
+                m_Current[i] = m_Target[i]+offset;
+                auto p = contacts.Weld(m_Bind[i],m_Current[i]);
+                if (contacts.Relief.Loaded())
+                    p = contacts.Relief.Separate(contacts.Folds,SkinInfluence::At(mesh,i).Joint,p,id);
+                const auto joined = m_Bind[i]+m_Inverse[i]*(p-m_Skinned[i]);
+                std::copy_n(glm::value_ptr(joined),3,out[i].Position);
+            }
+            SurfaceNormals(mesh,out);
+            return;
         }
         ClothFoldContact folds;
         for (size_t i = 0; i < n; ++i)
@@ -418,8 +473,8 @@ public:
                 m_Current[b] += d;
             }
         }
-        for (size_t i = 0; i < n; ++i)
-        {
+        contacts.Prepare();
+        contacts.Body.QueryPoints(n,[&](size_t i) {
             auto& p = m_Current[i];
             const auto offset = p-m_Target[i];
             const float reach = fitted ? gap*(2.f+3.f*(1.f-stiffness)) : .024f+.075f*m_Free[i];
@@ -472,7 +527,7 @@ public:
                         p = contacts.ClearLayer(p,-contacts.Body.Outward(m_Anchors[i]),gap*0.6f);
                 }
             }
-        }
+        });
         m_Resolved = m_Current;
         if (conform)
             ClearFaces(mesh,contacts);

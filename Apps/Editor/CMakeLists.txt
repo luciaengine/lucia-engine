@@ -25,6 +25,8 @@ set(EDITOR_SOURCES
     Source/Panels/TileSetTerrainBitEditor.cpp
     Source/SceneView/TileMapPaintOverlay.cpp
     Source/SceneView/TileMapPaintTool.cpp
+    Source/SceneView/Moss/MossSurfacePaint.cpp
+    Source/SceneView/Moss/MossBrush.cpp
     Source/SceneView/TileMapPaintToolStripEntry.cpp
     Source/Thumbnails/TileMapThumbnailComposite.cpp
     Source/Thumbnails/TileThumbnailHandler.cpp
@@ -2458,7 +2460,8 @@ if(NOT GE_MOBILE)
                     "${_ge_three_export_dest}/node_modules/@recast-navigation/${_ge_three_recast_package}")
         endif()
     endforeach()
-    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_three_dependency_manifests})
+    file(GLOB_RECURSE _ge_moss_tool_files CONFIGURE_DEPENDS "${_ge_three_export_source}/moss/*")
+    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_three_dependency_manifests} ${_ge_moss_tool_files})
     set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS
         "$<TARGET_FILE:SceneSubsetCook>" ${_ge_three_export_files})
     add_custom_command(TARGET Editor POST_BUILD
@@ -2466,6 +2469,7 @@ if(NOT GE_MOBILE)
             "$<TARGET_FILE_DIR:Editor>/$<TARGET_FILE_NAME:SceneSubsetCook>"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_three_export_dest}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_ge_three_export_files} "${_ge_three_export_dest}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_ge_three_export_source}/moss" "${_ge_three_export_dest}/moss"
         ${_ge_three_export_commands}
         COMMENT "Staging the Standalone Three.js exporter"
         VERBATIM)

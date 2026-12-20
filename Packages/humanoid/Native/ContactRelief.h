@@ -18,6 +18,8 @@ class ContactRelief
     };
     Channel m_Channel[2];
     bool m_Top = false, m_Pants = false;
+    Point m_HipCenter{}, m_Across{}, m_Down{};
+    float m_HipWidth = 0;
 
     // Closest points on the sole and opposing shin define a common
     // separating plane. Fade before the ankle where both soles can be
@@ -72,7 +74,7 @@ class ContactRelief
                 const float t = glm::dot(p-hip,axis)/length;
                 const float weight = glm::smoothstep(.02f,.08f,t)*(1-glm::smoothstep(.9f,.99f,t));
                 const auto inward = axis*t-(p-hip);
-                return p+inward*(.005f*weight/(glm::length(inward)+1.e-6f));
+                return p+inward*((.005f+.005f*glm::smoothstep(.4f,.6f,t))*weight/(glm::length(inward)+1.e-6f));
             }
             if (m_Pants && skin.Joint == leg.Knee.Index && leg.Foot.Valid())
             {
@@ -108,13 +110,13 @@ class ContactRelief
             // so the two sides of the fold stay joined as the arm swings.
             const float influence = !arm && torso(skin.RunnerUp) ? 1.f :
                 glm::smoothstep(.05f,.4f,skin.Weight-skin.Second);
-            const float pressure = lowered*glm::smoothstep(.065f,.11f,h)*
-                (1-glm::smoothstep(.19f,.265f,h))*(1-glm::smoothstep(.07f,.105f,distance))*influence;
+            const float pressure = lowered*glm::smoothstep(.045f,.095f,h)*
+                (1-glm::smoothstep(.19f,.265f,h))*(1-glm::smoothstep(.085f,.115f,distance))*influence;
             const auto radial = inward/(distance+1.e-6f);
             // Retain a core around the bone even in a thin sleeve.
-            const float depth = std::min(.038f,.8f*distance);
+            const float depth = std::min(.041f,.83f*distance);
             const auto direction = arm ? radial*(depth*glm::smoothstep(-.15f,.78f,glm::dot(radial,normal)))
-                                       : -.014f*normal;
+                                       : -.018f*normal;
             p += direction*(float(pose.Scale)*pressure);
         }
         return p;
@@ -125,6 +127,22 @@ public:
     {
         m_Top = top;
         m_Pants = pants;
+        m_HipWidth = 0;
+        const auto& left = pose.Left;
+        const auto& right = pose.Right;
+        if (pants && left.Thigh.Valid() && right.Thigh.Valid() && left.Knee.Valid() && right.Knee.Valid())
+        {
+            const Point span(left.Thigh.Rest-right.Thigh.Rest);
+            const float width = glm::length(span);
+            m_HipCenter = Point(left.Thigh.Rest+right.Thigh.Rest)*.5f;
+            const Point down = Point(left.Knee.Rest+right.Knee.Rest)*.5f-m_HipCenter;
+            if (width > .001f && glm::length(down) > width)
+            {
+                m_HipWidth = width;
+                m_Across = span/width;
+                m_Down = glm::normalize(down);
+            }
+        }
         m_Channel[0] = pants && shoes ? Between(pose.Left,pose.Right) : Channel{};
         m_Channel[1] = pants && shoes ? Between(pose.Right,pose.Left) : Channel{};
     }
@@ -166,7 +184,49 @@ public:
             // Keep the draped silhouette over soft tissue. The shoe and
             // shin need their shared channel before the drape is computed.
             support[i] = Separate(pose,influence.Joint,p,-1);
-            const auto delta = Compress(pose,influence,support[i])-p;
+            auto delta = Compress(pose,influence,support[i])-p;
+            float clearance = 0;
+            // Where both panels share a seam, lifting either panel can
+            // push it through the opposite thigh. Give the lining room
+            // along the skin normal, leaving the drape support unchanged.
+            const auto thigh = [&](uint32 joint) {
+                return joint == pose.Left.Thigh.Index || joint == pose.Right.Thigh.Index;
+            };
+            if (m_HipWidth > 0 && influence.Weight > 0 &&
+                (thigh(influence.Joint) || (influence.Second > 0 && thigh(influence.RunnerUp))))
+            {
+                const Point local = (rest-m_HipCenter)/m_HipWidth;
+                const float along = glm::dot(local,m_Down);
+                const float across = std::abs(glm::dot(local,m_Across));
+                const float weight = (1-glm::smoothstep(.30f,.58f,across))*
+                    glm::smoothstep(-.2f,.25f,along)*(1-glm::smoothstep(1.1f,1.65f,along));
+                clearance = .152f*m_HipWidth*weight;
+            }
+            // Mixed torso and clavicle weights do not have a single
+            // radial direction. Follow the normal through the sleeve seam.
+            if (m_Top && pose.Scale > 0 && influence.Weight > 0)
+                for (int side = 0; side < 2; ++side)
+                {
+                    const auto& shoulder = pose.Shoulders[side];
+                    const auto& elbow = pose.Elbows[side];
+                    if (!shoulder.Valid() || !elbow.Valid())
+                        continue;
+                    const float scale = float(pose.Scale);
+                    const float distance = glm::length(rest-Point(shoulder.Rest))/scale;
+                    if (distance >= .235f)
+                        continue;
+                    const Point axis(elbow.Posed-shoulder.Posed);
+                    const float lowered = -glm::dot(axis,Point(pose.Up))/(glm::length(axis)+1.e-6f);
+                    clearance = std::max(clearance,.021f*scale*glm::smoothstep(.35f,.60f,lowered)*
+                        (1-glm::smoothstep(.17f,.235f,distance)));
+                }
+            if (clearance > 0)
+            {
+                const Point normal = glm::mat3(skin)*glm::make_vec3(out[i].Normal);
+                const float length = glm::length(normal);
+                if (length > .001f)
+                    delta -= normal*(clearance/length);
+            }
             if (delta != Point(0))
             {
                 const auto local = rest+glm::inverse(glm::mat3(skin))*delta;

@@ -86,6 +86,10 @@ void VisBufferDecalNode::DeclareForView(ViewDeclare& d)
                 .Each([&](ECS::EntityHandle entity, const Components::DecalProjector& comp,
                           const Components::WorldTransform& transform)
             {
+                // The raster projector already applied this texture to the lit receiver. The
+                // untextured visibility-buffer overlay must not cover it with a flat tint.
+                if (comp.ModulateSurface)
+                    return;
                 float opacity = Math::Clamp01(comp.Opacity) * comp.Tint.a;
                 if (!(opacity > 0.0f))
                     return;

@@ -242,3 +242,37 @@ Lucia Humanoid adapts animated garment binding, projection, hoodie, trouser and 
 [Humanoit](https://github.com/azakhary/humanoit/tree/29ef3b4d429ff6211194d36fe369158e784d0e1c/src).
 Copyright (c) 2026 Avetis Zakharyan and Humanoit contributors.
 [MIT license and copyright notice](Packages/humanoid/Licenses/Humanoit.txt). No upstream character assets are included.
+
+## Motion Matching
+
+The nearest-neighbor search in ThirdParty/MotionMatching is adapted from
+[Guilherme Sousa's godot-motion-matching](https://github.com/GuilhermeGSousa/godot-motion-matching),
+copyright 2024 Guilherme Sousa. See the [MIT license](ThirdParty/MotionMatching/LICENSE.md)
+and [source revision](ThirdParty/MotionMatching/REVISION).
+
+Only the tree build and single-neighbor search are used. The importer removes
+the host-specific packed-array serialization, unused search stub and a discarded
+expression, and wraps the code in a private namespace. The original source stays
+in the upstream checkout. To verify the pinned subset, run
+`python3 Tools/Scripts/import-motion-search.py <upstream-checkout> --check`.
+For a reviewed fix, pass `--revision <commit>` without `--check`, inspect the
+resulting diff and rerun AnimationCoreTests and AnimationSystemTests. Changes
+to the license require a separate review.
+
+## WeedsJS surface tuft models
+
+The five GLBs in the editor's moss brush use the WeedsJS surface tuft generator
+by maxliebscher, copyright 2026. The model metadata identifies the pinned
+upstream source. Each GLB embeds the full notice from the
+[bundled MIT license](Apps/Editor/Assets/Models/Moss/LICENSE.txt).
+
+## GeoloJS
+
+The granite boulder in the Three.js example importer was generated with GeoloJS 0.4.0, copyright 2026 Max Liebscher, under the MIT license. The native package includes the notice. [Upstream](https://github.com/maxliebscher/GeoloJS/tree/d38f4ffe668a8fba8365d0889eda968bedc059d1) · [License](Apps/Editor/Assets/Tools/ThreeJs/GeoloJS/LICENSE.txt) Its embedded base color, tangent-space normal and roughness maps were baked from the same revision’s granite material and MIT granite maps by Max Liebscher. The erosion detail includes the CC0 Rock Pitted Mossy normal and displacement scan photographed by Dimitrios Savva and processed by Rico Cilliers. [GeoloJS asset inventory](https://github.com/maxliebscher/GeoloJS/blob/d38f4ffe668a8fba8365d0889eda968bedc059d1/THIRD_PARTY.md) · [Rock Pitted Mossy](https://polyhaven.com/a/rock_pitted_mossy)
+
+## WeedsJS surface painting
+
+The moss authoring tool runs the surface sampler, brush, biomass field, pigment,
+relief and tuft generator from [WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/61e8996336a2bcd4471cc1c79b4be88d381d1bb6).
+Copyright 2026 maxliebscher. The upstream modules and the adaptation of the
+near surface material use the [MIT license](Tools/Web/StandaloneThree/moss/upstream/LICENSE.txt).

@@ -1,0 +1,21 @@
+---
+title: Import a Three.js example
+description: Add a Git repository as an embedded package and use its features in a Lucia scene.
+---
+
+In **Packages**, paste an HTTPS Git repository URL into the package field. Append a branch, tag or commit after `#` to select a revision. Choose an import mode and click **Add**. Import requires Git and Python 3.9 or later.
+
+| Mode | Result |
+| --- | --- |
+| **Three.js → Native Lucia** | Creates an editable prefab for a recognized feature. WateryJS maps to an Ocean Surface. WeedsJS maps to a terrain patch with editable grass. An example that constructs an UnrealBloomPass with literal strength, radius and threshold values maps to a global bloom volume. These are native equivalents with Lucia's shading and parameter ranges. |
+| **Keep Three.js** | Keeps the repository source and creates a Three.js Scene prefab. The importer downloads Three.js from npm. It uses the lockfile version, an exact dependency version or version 0.170.0 for an example without a declared version. Enable the Three.js Native Runtime package to run the scene. |
+
+Reopen the project. Choose **Scene → Add Package Feature**, then the package and feature. This places an instance at the scene origin. You can also drag its prefab into the Scene View. In native mode, edit the instantiated component in the Inspector.
+
+For example, import `https://github.com/maxliebscher/WateryJS` and choose **three-wateryjs → Water Surface**. For **Keep Three.js**, open the Game View and press **Play** to see the library's procedural water surface. Native Lucia uses the scene's ocean renderer. Neither mode imports the entire demo gallery.
+
+The importer recognizes a renderer module referenced by a root `index.html`, a single inline module with its own renderer, or a repository with one renderer module. Scripts that depend on an external bundler, other npm libraries, or HTML controls can need adaptation. The package records the source URL, resolved commit and import mode in its `package.json`. Check the generated embedded package into the project to share it.
+
+To try vegetation, add `https://github.com/maxliebscher/WeedsJS#61e8996336a2bcd4471cc1c79b4be88d381d1bb6`. Reopen the project and choose **Scene → Add Package Feature → three-weedsjs → Meadow Grass**. Native Lucia adds a grass-covered terrain patch. Keep Three.js calls the original geometry API to grow a meadow stand in Game View. The feature covers the meadow example. The other species and the interactive gallery remain in the upstream project.
+
+Import **GeoloJS** to add **Granite Boulder** under Package Features. Native mode provides a baked granite mesh you can place and paint in Scene View. Keep Three.js generates the boulder with the imported library’s `piece()` function. Edit the seed, size or rock type in `boulder.mjs` to change it.

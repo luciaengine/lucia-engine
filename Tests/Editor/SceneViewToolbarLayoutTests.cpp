@@ -469,3 +469,36 @@ TEST(SceneViewToolbarLayoutTests, HiddenCameraBookmarksKeepsControlsInsideToolba
     }
     EXPECT_NEAR(scene.Toolbar->GetLayoutHeight(), kSingleRowToolbarHeightPx, kTolerancePx);
 }
+
+TEST(SceneViewToolbarLayoutTests, MossBrushBottomToolbarHasADraggableRadiusTrack)
+{
+    const auto panelXml = InspectorLayoutTesting::ReadEditorFile("Assets/UI/panels/SceneViewPanel.uxml");
+    const auto brushXml = InspectorLayoutTesting::ReadEditorFile("Assets/UI/controls/MossBrush/MossBrush.uxml");
+    std::unique_ptr<UIElement> panel;
+    std::unique_ptr<UIElement> brush;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(panelXml, panel));
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(brushXml, brush));
+    ASSERT_TRUE(panel && brush);
+    auto* toolbar = panel->FindById("MossBrushToolbar"_sid);
+    auto* viewport = panel->FindById("SceneViewViewportHost"_sid);
+    auto* top = panel->FindById("SceneViewToolbar"_sid);
+    ASSERT_TRUE(toolbar && viewport && top);
+    EXPECT_NE(top->FindById("PinnedSceneTools"_sid), nullptr);
+    EXPECT_TRUE(toolbar->HasClass("hidden"));
+    auto* slider = brush->FindById("MossBrushRadius"_sid);
+    ASSERT_NE(slider, nullptr);
+    toolbar->AddChild(std::move(brush));
+    toolbar->RemoveClass("hidden");
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ExtraSheets = {"Assets/UI/theme/scene-view.css", "Assets/UI/panels/SceneViewPanel.css"};
+    if (!fixture.Build(std::move(panel)))
+    {
+        if (fixture.Diagnostic == kNoDevice)
+            GTEST_SKIP() << fixture.Diagnostic;
+        FAIL() << fixture.Diagnostic;
+    }
+    EXPECT_GE(slider->GetLayoutHeight(), 20.0f);
+    EXPECT_GE(slider->GetLayoutWidth(), 80.0f);
+    EXPECT_GE(slider->GetLayoutY(), viewport->GetLayoutY() + viewport->GetLayoutHeight() - kTolerancePx);
+}

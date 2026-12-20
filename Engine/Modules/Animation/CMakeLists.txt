@@ -58,6 +58,8 @@ set(ANIMATION_SOURCES
     Source/Nodes/LayeredBlendNode.cpp
     Source/Nodes/LookAtNode.cpp
     Source/Nodes/MontageSlotNode.cpp
+    Source/Nodes/MotionMatchingNode.cpp
+    ${CMAKE_SOURCE_DIR}/ThirdParty/MotionMatching/kd_tree.cpp
     Source/Nodes/RetargetNode.cpp
     Source/Nodes/StateMachineNode.cpp
     Source/Nodes/TwoBoneIKNode.cpp
@@ -66,6 +68,8 @@ set(ANIMATION_SOURCES
     Source/Ops/LookAtOp.cpp
 )
 
+set_source_files_properties(Source/Nodes/MotionMatchingNode.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/ThirdParty/MotionMatching")
 add_library(Animation OBJECT ${ANIMATION_PUBLIC_HEADERS} ${ANIMATION_SOURCES})
 
 set_target_properties(Animation PROPERTIES

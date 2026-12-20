@@ -2,6 +2,7 @@
 #include "LiveCloth.h"
 #include "LiveFace.h"
 #include "Logger/Logger.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Components/Animation/SkeletonRef.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
@@ -23,6 +24,9 @@
 #include "PluginAPI/EnginePlugin.h"
 #include "Types/FlatMap.h"
 #include "WindECS/Systems/SceneWindSystem.h"
+
+#include <cstdlib>
+#include <tuple>
 
 namespace GameEngine::Humanoid
 {
@@ -51,11 +55,9 @@ class HairSystem : public ECS::ISystem
         ClothRig Rig;
         uint64 RigStamp = 0;
         uint64 Stamp = 0, Generation = 0;
-        GUID Model{};
     };
-    FlatMap<Key,Character> m_Characters;
-    Vector<Vertex> m_Vertices;
-    std::vector<glm::vec3> m_Support;
+    using OutfitKey = std::tuple<uint64,uint32,GUID>;
+    FlatMap<OutfitKey,Character> m_Characters;
 
     void UpdateSurfaces(ECS::World& world,float delta)
     {
@@ -73,6 +75,8 @@ class HairSystem : public ECS::ISystem
             const MorphTargetWeights* Weights;
             const WorldTransform* Pose;
             GUID Model;
+            glm::vec3 Wind{};
+            Vector<Vertex> Output{};
         };
         std::vector<Surface> surfaces;
         world.Query<ECS::Read<MeshRenderer>,ECS::Read<MorphTargetWeights>,ECS::Read<WorldTransform>,
@@ -110,112 +114,162 @@ class HairSystem : public ECS::ISystem
         auto& registry = m_Services->GetMeshGPURegistry();
         const auto wind = WindECS::SceneWindQuery(world);
         std::stable_sort(surfaces.begin(),surfaces.end(),[](const Surface& a,const Surface& b) {
-            return std::tie(a.Runtime,a.Layer) < std::tie(b.Runtime,b.Layer);
+            return std::tie(a.Runtime,a.Model,a.Layer) < std::tie(b.Runtime,b.Model,b.Layer);
         });
-        ClothContacts contacts;
-        uint32 previous = 0;
-        GUID previousModel{};
-        for (const auto& surface : surfaces)
+        // Take all ECS, wind and asset reads before forking. No job mutates
+        // another actor's simulated cloth or touches the GPU table.
+        struct Outfit
         {
-            auto& state = m_Characters.GetOrInsert({worldId,surface.Runtime});
-            const auto generation = store.GetRuntimeGeneration(surface.Runtime);
-            if (state.Generation != generation || state.Model != surface.Model)
+            std::span<Surface> Parts;
+            Character* State;
+            std::span<const float> Palette;
+            bool Playback;
+        };
+        std::vector<Outfit> outfits;
+        for (auto& surface : surfaces)
+        {
+            m_Characters.GetOrInsert({worldId,surface.Runtime,surface.Model});
+            FollowMaterial(*surface.Weights);
+            if (surface.Id >= 0)
+            {
+                const auto air = wind.SampleNow(surface.Pose->Position);
+                surface.Wind = glm::transpose(glm::mat3(surface.Pose->Basis))*glm::vec3(air.x,air.y,air.z);
+            }
+        }
+        const auto* quality = std::getenv("LUCIA_HUMANOID_CLOTH");
+        const bool full = quality && std::string_view(quality) == "full";
+        for (size_t first = 0; first < surfaces.size();)
+        {
+            const auto& root = surfaces[first];
+            size_t end = first+1;
+            while (end < surfaces.size() && surfaces[end].Runtime == root.Runtime && surfaces[end].Model == root.Model)
+                ++end;
+            const auto parts = std::span(surfaces).subspan(first,end-first);
+            first = end;
+            auto& state = *m_Characters.Find({worldId,root.Runtime,root.Model});
+            const auto generation = store.GetRuntimeGeneration(root.Runtime);
+            const auto& model = *static_cast<const ModelAsset*>(root.Owner.get());
+            const auto skeletonId = model.GetSkeletonId();
+            const auto stamp = store.GetSkeletonWriteStamp(skeletonId);
+            if (state.Generation != generation || state.RigStamp != stamp)
             {
                 state = {};
                 state.Generation = generation;
-                state.Model = surface.Model;
+                state.RigStamp = stamp;
+                if (const auto* skeleton = store.Get(skeletonId))
+                    state.Rig.Bind(*skeleton);
             }
             state.Stamp = m_Frame;
-            if (previous != surface.Runtime || previousModel != surface.Model)
+            auto* runtime = store.GetRuntime(root.Runtime);
+            if (!runtime)
+                continue;
+            runtime->CpuPoseRequested = true;
+            bool playback = !full && root.Id == skin;
+            for (const auto& part : parts)
+                if (part.Id >= 0 && (!part.Source->IsSkinned() || part.Id == 4))
+                    playback = false;
+            outfits.push_back({parts,&state,runtime->CompactSkinMatrices,playback});
+        }
+        auto* pool = world.GetJobSystem();
+        JobSystem::ParallelFor(pool,outfits.size(),[&](size_t index) {
+            const auto& outfit = outfits[index];
+            auto& state = *outfit.State;
+            ClothContacts contacts;
+            contacts.Body.Pool = pool;
+            contacts.FittedPlayback = outfit.Playback;
+            std::vector<glm::vec3> support;
+            for (auto& surface : outfit.Parts)
             {
-                contacts = {};
-                previous = surface.Runtime;
-                previousModel = surface.Model;
+                if (surface.Id == face)
+                    continue;
+                const auto& mesh = *surface.Source;
+                const auto& weights = *surface.Weights;
+                auto& vertices = surface.Output;
+                contacts.Layer = surface.Layer;
+                const Mesh* compressed = nullptr;
+                if (contacts.Body.Empty())
+                {
+                    const auto& model = *static_cast<const ModelAsset*>(surface.Owner.get());
+                    contacts.Folds = state.Rig.Pose(outfit.Palette);
+                    bool samplesOnly = outfit.Playback;
+                    size_t bodyCount = 0;
+                    for (const auto& part : model.GetMeshes())
+                        if (IsBodySurface(part))
+                            bodyCount += part.Vertices.size();
+                    if (surface.Id == skin)
+                    {
+                        bool top = false, pants = false, shoes = false;
+                        for (const auto& other : outfit.Parts)
+                        {
+                            if (other.Id < 0)
+                                continue;
+                            top |= other.Id == 1;
+                            pants |= other.Id == 3;
+                            shoes |= other.Id == 0;
+                            const auto* cloth = state.Garments.Find(other.Entity.Bits());
+                            if (!cloth || !cloth->Bound(other.Source->Vertices.size(),bodyCount))
+                                samplesOnly = false;
+                        }
+                        contacts.Relief.Pose(contacts.Folds,top,pants,shoes);
+                    }
+                    for (const auto& part : model.GetMeshes())
+                    {
+                        if (!IsBodySurface(part))
+                            continue;
+                        std::span<const glm::vec3> contact;
+                        if (!part.MorphTargets.empty() && part.MorphTargets.front().Name == "Humanoid.Contact")
+                        {
+                            contacts.Relief.Apply(contacts.Folds,part,outfit.Palette,vertices,support);
+                            contact = support;
+                            compressed = &part;
+                        }
+                        if (samplesOnly)
+                            contacts.Body.AddSamples(part,outfit.Palette,contact);
+                        else
+                            contacts.Body.Add(part,outfit.Palette,contact);
+                    }
+                }
+                if (surface.Id == skin)
+                {
+                    if (compressed != &mesh)
+                        contacts.Relief.Apply(contacts.Folds,mesh,outfit.Palette,vertices,support);
+                    SurfaceNormals(mesh,vertices);
+                }
+                else
+                {
+                    const auto* w = weights.weights+weights.weightCount-4;
+                    if (!std::isfinite(w[0]+w[1]+w[2]))
+                        continue;
+                    auto& cloth = state.Garments.GetOrInsert(surface.Entity.Bits());
+                    cloth.Step(mesh,outfit.Palette,delta,surface.Wind+glm::vec3(w[2],0,0),
+                               std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),surface.Id,contacts,vertices);
+                }
             }
+        });
+        for (auto& surface : surfaces)
+        {
+            auto& state = *m_Characters.Find({worldId,surface.Runtime,surface.Model});
             const auto& weights = *surface.Weights;
             const auto& mesh = *surface.Source;
-            FollowMaterial(weights);
-            const Mesh* compressed = nullptr;
+            auto& vertices = surface.Output;
             if (surface.Id == face)
             {
                 if (!state.Face)
                     state.Face = std::make_unique<LiveFace>();
-                if (!state.Face->Apply(mesh,{weights.weights,weights.weightCount},m_Vertices))
+                if (!state.Face->Apply(mesh,{weights.weights,weights.weightCount},vertices))
                 {
                     if (!state.Warned)
                         Logger::Log::Warning("Humanoid: live face unavailable. Check LUCIA_HUMANOID_DNA, local provider and matching control tracks.");
                     state.Warned = true;
                     continue;
                 }
-                SurfaceNormals(mesh,m_Vertices);
+                SurfaceNormals(mesh,vertices);
             }
-            else
-            {
-                auto* runtime = store.GetRuntime(surface.Runtime);
-                if (!runtime)
-                    continue;
-                runtime->CpuPoseRequested = true;
-                contacts.Layer = surface.Layer;
-                if (contacts.Body.Empty())
-                {
-                    const auto& model = *static_cast<const ModelAsset*>(surface.Owner.get());
-                    const auto skeletonId = model.GetSkeletonId();
-                    const auto stamp = store.GetSkeletonWriteStamp(skeletonId);
-                    if (stamp != state.RigStamp)
-                    {
-                        state.Rig = {};
-                        if (const auto* skeleton = store.Get(skeletonId))
-                            state.Rig.Bind(*skeleton);
-                        state.RigStamp = stamp;
-                    }
-                    contacts.Folds = state.Rig.Pose(runtime->CompactSkinMatrices);
-                    if (surface.Id == skin)
-                    {
-                        bool top = false, pants = false, shoes = false;
-                        for (const auto& other : surfaces)
-                            if (other.Runtime == surface.Runtime && other.Model == surface.Model)
-                            {
-                                top |= other.Id == 1;
-                                pants |= other.Id == 3;
-                                shoes |= other.Id == 0;
-                            }
-                        contacts.Relief.Pose(contacts.Folds,top,pants,shoes);
-                    }
-                    for (const auto& part : model.GetMeshes())
-                        if (IsBodySurface(part))
-                        {
-                            if (!part.MorphTargets.empty() && part.MorphTargets.front().Name == "Humanoid.Contact")
-                            {
-                                contacts.Relief.Apply(contacts.Folds,part,runtime->CompactSkinMatrices,m_Vertices,m_Support);
-                                contacts.Body.Add(part,runtime->CompactSkinMatrices,m_Support);
-                                compressed = &part;
-                            }
-                            else
-                                contacts.Body.Add(part,runtime->CompactSkinMatrices);
-                        }
-                }
-                if (surface.Id == skin)
-                {
-                    if (compressed != &mesh)
-                        contacts.Relief.Apply(contacts.Folds,mesh,runtime->CompactSkinMatrices,m_Vertices,m_Support);
-                    SurfaceNormals(mesh,m_Vertices);
-                }
-                else
-                {
-                    const auto& pose = *surface.Pose;
-                    const auto air = wind.SampleNow(pose.Position);
-                    const auto* w = weights.weights+weights.weightCount-4;
-                    if (!std::isfinite(w[0]+w[1]+w[2]))
-                        continue;
-                    const auto local = glm::transpose(glm::mat3(pose.Basis))*glm::vec3(air.x,air.y,air.z);
-                    auto& cloth = state.Garments.GetOrInsert(surface.Entity.Bits());
-                    cloth.Step(mesh,runtime->CompactSkinMatrices,delta,local+glm::vec3(w[2],0,0),
-                               std::clamp(w[0],.05f,1.f),std::clamp(w[1],0.f,.995f),surface.Id,contacts,m_Vertices);
-                }
-            }
+            if (vertices.empty())
+                continue;
             const Rendering::MeshGPUHandle handle(weights.runtimeMeshGpuHandleId);
             Rendering::MeshGPURegistry::TableScope scope(registry);
-            if (!registry.RewriteSubmeshVertices(handle,mesh,m_Vertices))
+            if (!registry.RewriteSubmeshVertices(handle,mesh,vertices))
                 continue;
             bool& active = surface.Id == skin ? state.ActiveContact : surface.Id == face ? state.ActiveFace : state.ActiveCloth;
             if (!active)
@@ -227,8 +281,8 @@ class HairSystem : public ECS::ISystem
                     if (std::memcmp(&bounds->Box,&entry->bounds,sizeof(bounds->Box)) != 0)
                         world.GetComponentForWrite<LocalBounds>(surface.Entity)->Box = entry->bounds;
         }
-        m_Characters.EraseIf([&](const Key& key,const Character& state) {
-            return key.first == worldId && state.Stamp != m_Frame;
+        m_Characters.EraseIf([&](const OutfitKey& key,const Character& state) {
+            return std::get<0>(key) == worldId && state.Stamp != m_Frame;
         });
     }
 

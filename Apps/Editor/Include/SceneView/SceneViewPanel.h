@@ -385,6 +385,7 @@ private:
     ToolOverlayDragState m_ToolOverlayDrag;
     uint32_t m_ToolOverlayRevealGeneration = 0;
     Editor::RegisteredToolStrip m_FloatingToolStrip; // the floating strip's registered entries
+    Editor::RegisteredToolStrip m_PinnedToolStrip;
     Editor::RegisteredToolStrip m_InlineToolStrip;   // the inline mirror's registered entries
 
     // Drag-to-reposition state for the FPS/perf overlay label in the viewport.

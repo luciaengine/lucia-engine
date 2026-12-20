@@ -2215,6 +2215,39 @@ TEST(Humanoid, ImportedOutfitReservesPrivateSkinWithoutCuttingTriangles)
     EXPECT_EQ(bytes,doc.Encode());
 }
 
+TEST(Humanoid, TrouserLiningYieldsAtTheInnerThighWithoutMovingTheDrape)
+{
+    ClothFolds pose;
+    pose.Left.Thigh = {0,{.1,.95,0},{.1,.95,0}};
+    pose.Right.Thigh = {1,{-.1,.95,0},{-.1,.95,0}};
+    pose.Left.Knee = {2,{.1,.5,0},{.1,.5,0}};
+    pose.Right.Knee = {3,{-.1,.5,0},{-.1,.5,0}};
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(2);
+    mesh.Joints0 = {0,0,0,0,0,0,0,0};
+    mesh.Weights0 = {1,0,0,0,1,0,0,0};
+    for (auto& vertex : mesh.Vertices)
+    {
+        vertex.Position[1] = .82f;
+        vertex.Normal[0] = -1;
+    }
+    mesh.Vertices[0].Position[0] = .02f;
+    mesh.Vertices[1].Position[0] = .18f;
+    ContactRelief relief;
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Pose(pose,false,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(out[0].Position[0],.02f);
+    relief.Pose(pose,false,true,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(support[0].x,.02f);
+    EXPECT_GT(out[0].Position[0],.04f);
+    EXPECT_LT(out[0].Position[0],.057f);
+    EXPECT_NEAR(out[1].Position[0],.175f,.0001f);
+}
+
 TEST(Humanoid, FootAndOpposingShinShareClearanceOnlyWhenLoaded)
 {
     ClothFolds pose;
@@ -2251,6 +2284,36 @@ TEST(Humanoid, FootAndOpposingShinShareClearanceOnlyWhenLoaded)
     relief.Pose(pose,false,true,true);
     EXPECT_FALSE(relief.Loaded());
     EXPECT_EQ(relief.Separate(pose,0,foot,0),foot);
+}
+
+TEST(Humanoid, MixedShoulderSeamReleasesAsTheArmLifts)
+{
+    ClothFolds pose;
+    pose.Scale = 1;
+    pose.Up = {0,1,0};
+    pose.Shoulders[0] = {0,{.16,1.4,0},{.16,1.4,0}};
+    pose.Elbows[0] = {1,{.46,1.4,0},{.16,1.1,0}};
+    pose.Torso[0] = 2;
+    Mesh mesh;
+    mesh.Skinned = true;
+    mesh.Vertices.resize(1);
+    mesh.Joints0 = {2,3,0,0};
+    mesh.Weights0 = {.5f,.5f,0,0};
+    auto& vertex = mesh.Vertices.front();
+    vertex.Position[0] = .12f;
+    vertex.Position[1] = 1.32f;
+    vertex.Normal[2] = 1;
+    ContactRelief relief;
+    Vector<Vertex> out;
+    std::vector<glm::vec3> support;
+    relief.Pose(pose,true,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_LT(out[0].Position[2],0);
+    EXPECT_FLOAT_EQ(support[0].z,0);
+    pose.Elbows[0].Posed = pose.Elbows[0].Rest;
+    relief.Pose(pose,true,false,false);
+    relief.Apply(pose,mesh,{},out,support);
+    EXPECT_FLOAT_EQ(out[0].Position[2],0);
 }
 
 TEST(Humanoid, UnderarmPressureFadesAtAJointAndReleasesWithTheSleeve)
@@ -2645,6 +2708,34 @@ TEST(Humanoid, LiningYieldsOnlyToAnApproachingOppositeSurface)
     EXPECT_EQ(pinched.Compress(resolved,outward),resolved);
 }
 
+TEST(Humanoid, ParallelContactMatchesSerialAcrossDeepAndShallowFolds)
+{
+    Mesh body;
+    body.Indices = {0,1,2};
+    for (const auto p : {glm::vec3(-1,-1,0),glm::vec3(1,-1,0),glm::vec3(0,1,0)})
+    {
+        Vertex v{};
+        std::copy_n(glm::value_ptr(p),3,v.Position);
+        v.Normal[2] = 1;
+        body.Vertices.push_back(v);
+    }
+    std::vector<glm::vec3> points;
+    for (int i = 0; i < 1024; ++i)
+        points.emplace_back((i%32-16)*.002f,(i/32-16)*.002f,(i%7-4)*.006f);
+    const auto project = [&](JobSystem::WorkStealingThreadPool* pool) {
+        ClothBody surface;
+        surface.Pool = pool;
+        surface.Add(body,{});
+        auto result = points;
+        surface.FitPose(result);
+        return result;
+    };
+    JobSystem::WorkStealingThreadPool pool(3);
+    const auto serial = project(nullptr);
+    ASSERT_NE(serial,points);
+    EXPECT_EQ(project(&pool),serial);
+}
+
 TEST(Humanoid, FittedPanelFollowsSkinWhenItsOwnJointIsStationary)
 {
     Mesh body, panel;
@@ -2666,18 +2757,32 @@ TEST(Humanoid, FittedPanelFollowsSkinWhenItsOwnJointIsStationary)
             mesh->Weights0.insert(mesh->Weights0.end(),{1,0,0,0});
         }
     }
-    LiveCloth cloth;
-    for (float move : {0.f,.07f,-.04f})
+    for (bool playback : {false,true})
     {
-        glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
-        bones[0][3][0] = move;
-        const std::span<const float> palette(glm::value_ptr(bones[0]),32);
-        ClothContacts contacts;
-        contacts.Body.Add(body,palette);
-        Vector<Vertex> out;
-        cloth.Step(panel,palette,.016f,{},.95f,.4f,3,contacts,out);
-        for (size_t i = 0; i < out.size(); ++i)
-            EXPECT_NEAR(out[i].Position[0],panel.Vertices[i].Position[0]+move,.006f);
+        LiveCloth cloth;
+        for (float move : {0.f,.07f,-.04f})
+        {
+            glm::mat4 bones[] = {glm::mat4(1),glm::mat4(1)};
+            bones[0][3][0] = move;
+            const std::span<const float> palette(glm::value_ptr(bones[0]),32);
+            ClothContacts contacts;
+            contacts.FittedPlayback = playback;
+            if (playback && move != 0)
+            {
+                ASSERT_TRUE(cloth.Bound(panel.Vertices.size(),body.Vertices.size()));
+                EXPECT_FALSE(cloth.Bound(panel.Vertices.size(),body.Vertices.size()+1));
+                contacts.Body.AddSamples(body,palette);
+            }
+            else
+                contacts.Body.Add(body,palette);
+            Vector<Vertex> out;
+            cloth.Step(panel,palette,.016f,{},.95f,.4f,3,contacts,out);
+            for (size_t i = 0; i < out.size(); ++i)
+            {
+                EXPECT_NEAR(out[i].Position[0],panel.Vertices[i].Position[0]+move,.006f);
+                EXPECT_GT(out[i].Position[2],0.f);
+            }
+        }
     }
 }
 

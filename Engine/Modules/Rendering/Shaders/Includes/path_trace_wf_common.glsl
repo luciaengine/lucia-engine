@@ -60,6 +60,8 @@ const uint kWfStateMatteReceiver  = 1u << 13;
 const uint kWfSkyShift            = 14u;
 
 const uint kWfStatePairedDiffuse = 1u << 17;
+const uint kWfStateGlassLight = 1u << 18;
+const uint kWfStateSampledGlassLight = 1u << 19;
 // Only diffuse continuations can submit a companion to the glossy queue.
 // Each queue still holds at most one entry per pixel.
 const uint kWfPairedRay = 0x80000000u;
@@ -84,7 +86,7 @@ const uint kWfSampleSpec = 1u; // rgb = sampleSpec, w = first primary hit x
 const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y or direct HDR depth
 const uint kWfFrameSpec = 3u; // rgb = frameSpec, w = first primary hit z
 const uint kWfPrevHitAndFlags = 4u; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
-const uint kWfB0StartDiff = 5u; // xyz = b0StartDiff, w = diffuse PDF
+const uint kWfB0StartDiff = 5u; // xyz = initial diffuse or glass light, w = diffuse PDF
 const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = glass IOR or zero
 const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
 const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero

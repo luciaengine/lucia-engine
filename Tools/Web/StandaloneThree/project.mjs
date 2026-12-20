@@ -85,7 +85,30 @@ export async function validateProjectContents(path, serverSimulation) {
     }
 }
 
-async function projectMaterial(project, assetRoot, reference) {
+const albedoFormats = new Map([['.png', 'png'], ['.jpg', 'jpeg'], ['.jpeg', 'jpeg']]);
+
+async function projectAlbedo(assetRoot, slot, images) {
+    if (slot == null || slot.guid === '') return undefined;
+    if (typeof slot.path !== 'string' || slot.guid !== undefined || (slot.texCoord ?? 0) !== 0 ||
+        Object.keys(slot).some(key => !['path', 'uvMatrix', 'tiling', 'offset', 'texCoord'].includes(key))) {
+        throw new Error('Albedo needs a path-only image reference and UV channel 0');
+    }
+    const source = await projectFile(assetRoot, slot.path);
+    const type = albedoFormats.get(extname(source).toLowerCase());
+    if (!type) throw new Error('Expected PNG or JPEG albedo: ' + slot.path);
+    if (!images.has(source)) {
+        const bytes = await readFile(source);
+        images.set(source, { index: images.size, url: 'data:image/' + type + ';base64,' + bytes.toString('base64') });
+    }
+
+    // MaterialAsset applies tiling and offset after the two affine rows.
+    const uvMatrix = tuple(slot.uvMatrix ?? [1, 0, 0, 0, 1, 0], 6);
+    if (slot.tiling !== undefined) [uvMatrix[0], uvMatrix[4]] = tuple(slot.tiling, 2);
+    if (slot.offset !== undefined) [uvMatrix[2], uvMatrix[5]] = tuple(slot.offset, 2);
+    return { image: images.get(source).index, uvMatrix };
+}
+
+async function projectMaterial(project, assetRoot, reference, images) {
     if (reference === undefined) return { color: [0.8, 0.8, 0.8], roughness: 0.5, metalness: 0 };
     if (!reference?.path || reference.guid || extname(reference.path) !== '.material') {
         throw new Error('Material needs a path-only .material reference');
@@ -96,21 +119,27 @@ async function projectMaterial(project, assetRoot, reference) {
         'schemaVersion', 'materialName', 'lightingModel', 'alphaMode', 'doubleSided', 'surfaceShader', 'properties', 'textures',
     ]);
     if (Object.keys(mat).some(key => !supportedMaterialKeys.has(key)) ||
-        mat.lightingModel !== 'StandardPBR'  || mat.alphaMode !== 'Opaque' ||
-        mat.surfaceShader !== 'Surfaces/standard_pbr.glsl' || Object.keys(mat.textures ?? {}).length ||
-        Object.keys(mat.properties ?? {}).some(key => !['baseColor', 'roughness', 'metallic'].includes(key))) {
-        throw new Error('Only opaque scalar Standard PBR materials are supported: ' + relative(project, materialFile));
+        mat.lightingModel !== 'StandardPBR' || !['Opaque', 'Mask'].includes(mat.alphaMode) ||
+        mat.surfaceShader !== 'Surfaces/standard_pbr.glsl' ||
+        Object.keys(mat.textures ?? {}).some(key => key !== 'albedoMap' && mat.textures[key] != null) ||
+        (mat.properties?.opacity !== undefined && mat.properties.opacity !== 1) ||
+        Object.keys(mat.properties ?? {}).some(key => !['baseColor', 'roughness', 'metallic', 'alphaCutoff', 'opacity'].includes(key))) {
+        throw new Error('Expected opaque or masked Standard PBR with at most an albedo map: ' + relative(project, materialFile));
     }
     return {
         color: tuple(mat.properties?.baseColor ?? [0.8, 0.8, 0.8, 1], 4, 0, 1).slice(0, 3),
         roughness: number(mat.properties?.roughness ?? 0.5, 0, 1),
         metalness: number(mat.properties?.metallic ?? 0, 0, 1),
         doubleSided: flag(mat.doubleSided ?? false),
+        albedo: await projectAlbedo(assetRoot, mat.textures?.albedoMap, images),
+        alphaTest: mat.alphaMode === 'Mask' ? number(mat.properties?.alphaCutoff ?? 0.5, 0, 1) : 0,
+        opacity: mat.alphaMode === 'Mask' ? (mat.properties?.baseColor?.[3] ?? 1) : 1,
     };
 }
 
 export async function projectScene(catalog, project, assetRoot, sceneFile, serverSimulation) {
     const entities = [];
+    const images = new Map();
     let entry;
     let hostId;
     let cameraId;
@@ -145,7 +174,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 if (!['On', 'Off'].includes(shadows)) throw new Error('Unsupported shadow casting mode');
                 object.mesh = {
                     primitive: m.meshprimitive, castsShadows: shadows === 'On', receivesShadows: flag(m.receiveshadows ?? true),
-                    material: await projectMaterial(project, assetRoot, m.material),
+                    material: await projectMaterial(project, assetRoot, m.material, images),
                 };
             }
 
@@ -196,6 +225,6 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
     }
     if (!entry || !cameraId) throw new Error(sceneFile + ' needs one Three.js entry and one enabled perspective camera');
     const simulation = serverSimulation ? undefined : projectSimulation(catalog, entities, sceneFile);
-    return { entry, scene: { entities, cameraId, hostId, exposure, simulation } };
+    return { entry, scene: { entities, images: Array.from(images.values(), image => image.url), cameraId, hostId, exposure, simulation } };
 }
 
