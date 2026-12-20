@@ -44,5 +44,9 @@ void main()
         float edge = 1.0 - max(abs(centered.x), abs(centered.y));
         ink.a *= smoothstep(0.0, projector.edgeFeatherAngle.x, edge);
     }
-    oColor = vec4(ink.rgb * GE_PreExposure(), clamp(ink.a, 0.0, 1.0));
+    float opacity = clamp(ink.a, 0.0, 1.0);
+    if (projector.maskOptions.z > 0.5)
+        oColor = vec4(mix(vec3(1.0), clamp(ink.rgb, 0.0, 1.0), opacity), opacity);
+    else
+        oColor = vec4(ink.rgb * GE_PreExposure(), opacity);
 }

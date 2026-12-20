@@ -272,6 +272,8 @@ class MossBrush final : public ISceneTool, public IGizmo
         decal.Opacity = opacity;
         if (m_Settings->Preset == 0)
             decal.Tint = ColorLinear{0.49f, 0.77f, 0.23f, 1};
+        decal.ModulateSurface = true;
+        decal.Intensity = 3.0f;
         decal.AngleFade = true;
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
                                                                                 hit.Entity, local, decal));
