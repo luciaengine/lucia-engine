@@ -368,7 +368,7 @@ public:
                     weights.emplace_back(1, 0, 0, 0);
                     if (segment == kSegments)
                         continue;
-                    const uint16 a = base + side;
+                    const uint16 a = static_cast<uint16>(base + side);
                     const uint16 b = base + (side + 1) % kSides;
                     const uint16 c = a + kSides;
                     const uint16 d = b + kSides;
@@ -417,8 +417,8 @@ public:
                 weights.emplace_back(1, 0, 0, 0);
                 if (ring == kRings)
                     continue;
-                const uint16 a = ring * kSides + side;
-                const uint16 b = ring * kSides + (side + 1) % kSides;
+                const uint16 a = static_cast<uint16>(ring * kSides + side);
+                const uint16 b = static_cast<uint16>(ring * kSides + (side + 1) % kSides);
                 const uint16 c = a + kSides;
                 const uint16 d = b + kSides;
                 indices.insert(indices.end(), {a, b, c, b, d, c});

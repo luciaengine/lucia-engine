@@ -246,7 +246,7 @@ TEST(Humanoid, ViewportFitsTheAvailableRectangleAndKeepsPickingCentered)
     ASSERT_TRUE(preview.Load(doc));
     for (const auto& [width, height] : {std::pair{1099, 652}, std::pair{420, 688}})
     {
-        ASSERT_TRUE(preview.Resize(width, height));
+        ASSERT_TRUE(preview.Resize(float(width), float(height)));
         EXPECT_FALSE(preview.Resize(width, height));
         const auto& pixels = preview.Render(doc, {}, "Face");
         EXPECT_EQ(pixels.size(), size_t(width * height * 4));
@@ -1294,7 +1294,7 @@ TEST(Humanoid, TwoLinkDrawingFitDetectsRaisedForearmAndIgnoresStrayMarks)
     const auto& nodes = doc.Model.at("nodes");
     auto find = [&](std::string_view name) {
         for (const auto& node : nodes)
-            if (node.at("name") == name)
+            if (node.at("name").get_ref<const std::string&>() == name)
                 return node.value("rotation",std::array<float,4>{0,0,0,1})[2];
         return 0.f;
     };

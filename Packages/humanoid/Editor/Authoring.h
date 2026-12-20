@@ -473,7 +473,7 @@ public:
             return {};
         output.Surface(m_Model->GetMesh(0), 0, shape, &m_BaseColors.front());
         output.Surface(m_Model->GetMesh(1), 1, shape, nullptr);
-        for (size_t eye = 0; eye < 2; ++eye)
+        for (uint32 eye = 0; eye < 2; ++eye)
         {
             constexpr int size = 512;
             Image::Image8 image;
@@ -485,11 +485,11 @@ public:
                 for (int x = 0; x < size; ++x)
                 {
                     const auto uv = (glm::vec2(x, y) + .5f) / float(size);
-                    const auto offset = (uv - .5f) * 3.6f - glm::vec2(.46f, .32f) * Gaze;
-                    const float radius = glm::length(offset);
+                    const auto irisOffset = (uv - .5f) * 3.6f - glm::vec2(.46f, .32f) * Gaze;
+                    const float radius = glm::length(irisOffset);
                     auto color = Sclera[eye].Valid ? glm::vec3(Surface{&Sclera[eye]}.Sample(uv)) : glm::vec3(218);
                     if (radius < .59f)
-                        color = Iris[eye].Valid ? glm::vec3(Surface{&Iris[eye]}.Sample(.5f + offset / 1.22f)) :
+                        color = Iris[eye].Valid ? glm::vec3(Surface{&Iris[eye]}.Sample(.5f + irisOffset / 1.22f)) :
                                 radius < .25f ? glm::vec3(20) : glm::vec3(89, 61, 43);
                     for (int c = 0; c < 3; ++c)
                         image.Pixels[(y * size + x) * 4 + c] = uint8_t(glm::clamp(color[c], 0.f, 255.f));
@@ -740,7 +740,7 @@ public:
             const auto& points = PreviousCloth[i];
             if (points.empty())
                 continue;
-            const auto& mesh = m_Model->GetMesh(i);
+            const auto& mesh = m_Model->GetMesh(static_cast<uint32>(i));
             if (!mesh.IsSkinned() || mesh.Vertices.size() != points.size())
                 continue;
             auto& primitive = doc.Model["meshes"].at(m_MeshIds.at(i))["primitives"][0];
