@@ -1732,11 +1732,8 @@ globalThis.__mirrorProbe = () => ({
     groupZ: hullGroup.position.z,
 });
 
-function animate() {
-    requestAnimationFrame(animate);
-    renderer.render(scene, cam);
-}
-animate();
+renderer.setAnimationLoop(() => { throw Error('replaced callback ran'); });
+renderer.setAnimationLoop(() => renderer.render(scene, cam));
 )JS";
         std::fwrite(kScript, 1, std::strlen(kScript), f);
         std::fclose(f);
