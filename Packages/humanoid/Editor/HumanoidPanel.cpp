@@ -2664,6 +2664,21 @@ void HumanoidPanel::AddAnimation(UIElement& fields)
     auto& model = m_Document.Model;
     if (!model.contains("animations") || model["animations"].empty())
         return Caption(clips, "This character has no embedded clips.");
+    if (!m_Starter)
+    {
+        auto* row = InspectorUI::AddRow(&clips);
+        InspectorUI::AddLabel(row, "Auto-fix loops");
+        auto* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Document.AutoFixLoops());
+        toggle->SetTooltip("Smooth imported animation loops. Turn off to use the original keys for this character.");
+        toggle->SetOnValueChanged([this](bool enabled) {
+            m_History.Begin(m_Undo, "Toggle Humanoid loop correction");
+            const bool changed = m_Document.SetAutoFixLoops(enabled);
+            m_History.Commit();
+            if (!changed)
+                Status("Could not switch animation keys. Reopen the original GLB.");
+            PostAction([this] { Refresh(); });
+        });
+    }
     auto& animations = model["animations"];
     for (size_t i = 0; i < animations.size(); ++i)
     {
