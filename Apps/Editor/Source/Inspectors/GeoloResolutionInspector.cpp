@@ -143,7 +143,7 @@ void Regenerate(const InspectorContext& ctx, int target)
     auto& registry = engine.GetAssetManager().GetRegistry();
     auto registerModel = [&](const std::string& value)
     {
-        auto path = std::filesystem::u8path(value);
+        auto path = PathFromUtf8(value);
         auto registered = registry.RegisterAssetByPath(path);
         if (!registered.IsOk() || !registry.SetMetaValue(path, LodAssetSettings::kUseGlobalKey, "0") ||
             !registry.SetMetaValue(path, LodAssetSettings::kGenerateKey, "0"))
