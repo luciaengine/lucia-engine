@@ -627,6 +627,9 @@ void RegisterMeshRendererInspector()
             modelFieldContainer->AddChild(std::move(modelField));
         }
 
+        if (extras.empty())
+            AddGeoloResolutionInspector(ctx, mr->modelAssetGuid.ToGuid());
+
         // ---- Editable fields ----
         ECS::World* w = ctx.World; // used only by helpers that take World* parameter
         const ECS::ComponentTypeId rendererType = ECS::GetComponentTypeId<Components::MeshRenderer>();

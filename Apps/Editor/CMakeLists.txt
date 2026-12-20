@@ -366,6 +366,7 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PreservedFieldNotice.cpp
 	Source/Inspectors/InspectorComponent/InspectorComponentSection.cpp
 	Source/Inspectors/MeshRendererInspector.cpp
+	Source/Inspectors/GeoloResolutionInspector.cpp
 	Source/Inspectors/ThreeppFeatureInspectors.cpp
 	Source/Inspectors/ShadowCastingRow.cpp
 	Source/Inspectors/RenderLayers/RenderLayerField.cpp
@@ -2460,7 +2461,7 @@ if(NOT GE_MOBILE)
                     "${_ge_three_export_dest}/node_modules/@recast-navigation/${_ge_three_recast_package}")
         endif()
     endforeach()
-    file(GLOB_RECURSE _ge_moss_tool_files CONFIGURE_DEPENDS "${_ge_three_export_source}/moss/*")
+    file(GLOB_RECURSE _ge_moss_tool_files CONFIGURE_DEPENDS "${_ge_three_export_source}/moss/*" "${_ge_three_export_source}/geolo/*")
     set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_three_dependency_manifests} ${_ge_moss_tool_files})
     set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS
         "$<TARGET_FILE:SceneSubsetCook>" ${_ge_three_export_files})
@@ -2470,6 +2471,7 @@ if(NOT GE_MOBILE)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_three_export_dest}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_ge_three_export_files} "${_ge_three_export_dest}"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_ge_three_export_source}/moss" "${_ge_three_export_dest}/moss"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${_ge_three_export_source}/geolo" "${_ge_three_export_dest}/geolo"
         ${_ge_three_export_commands}
         COMMENT "Staging the Standalone Three.js exporter"
         VERBATIM)
