@@ -1,7 +1,7 @@
 #include "LucAiGraphNode.h"
 
-#include "CanvasImageGenerator.h"
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "Editor/Assets/EditorAssetActions.h"
 #include "Graph/GraphNode/GraphNodeMetrics.h"
 #include "Graph/GraphPort/GraphPortDropSlot.h"
@@ -9,7 +9,6 @@
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/TextArea.h"
-#include "UI/ElementBuilder.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 
 #include <utility>
@@ -39,9 +38,9 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 }
 } // namespace
 
-LucAiGraphNode::LucAiGraphNode(std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
+LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
                                GenerateTake generateTake, TextResize resizeText)
-    : m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
+    : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
       m_SelectTake(std::move(selectTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
 {
 }
@@ -113,13 +112,12 @@ void LucAiGraphNode::BindResizeGrip(const Graph::Node& node, bool visible)
 {
     if (!m_ResizeGrip && visible)
     {
-        auto grip = UI::Element<UIElement>().Class("lucai-text-resize")
-            .Children(UI::Element<UIElement>().Class("lucai-text-resize-mark")).Build();
-        auto corner = UI::Element<UIElement>().Class("lucai-text-resize-corner")
-            .Children(UI::Element<UIElement>().Class("lucai-text-resize-corner-mark")).Build();
-        m_ResizeCorner = corner.get();
-        corner->SetTooltip("Drag to resize width and height");
-        grip->AddChild(std::move(corner));
+        auto grip = m_Layout.Create("NodeResize");
+        if (!grip)
+            return;
+        m_ResizeCorner = grip->FindById("ResizeCorner"_sid);
+        if (!m_ResizeCorner)
+            return;
         grip->SetTooltip("Drag to resize height");
         grip->RegisterEventHandler(kEventMouseDown, [this](UIEvent& event) {
             if (event.Button != Input::kMouseButton_Left || !m_ResizeText(GetModelNodeId(), TextResizePhase::Begin, {}))
@@ -176,14 +174,13 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
         slot.RemoveAllChildren();
         m_PreviewParameter.clear();
         m_Takes.clear();
-        auto prompt = std::make_unique<TextArea>();
-        prompt->AddClass("lucai-node-prompt");
-
+        auto prompt = m_Layout.Create<TextArea>("NodePrompt");
+        if (!prompt)
+            return;
         prompt->SetOnValueChanged([this](const std::string& value) {
             m_EditPrompt(GetModelNodeId(), value);
         });
-        field = prompt.get();
-        slot.AddChild(std::move(prompt));
+        field = BoardLayout::Mount(slot, std::move(prompt));
     }
     const bool note = node.TypeId == kNote;
     field->SetId((note ? "LucAiNote:" : "LucAiNodePrompt:") + node.Id);
@@ -205,13 +202,13 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     slot.RemoveAllChildren();
     if (!imageParameter.empty())
     {
-        auto preview = UI::Element<UIElement>().Class("lucai-node-main-picture").Build();
-        auto picture = UI::Element<UIElement>().Class("lucai-node-picture").Build();
+        auto preview = m_Layout.Create("NodePicture");
+        if (!preview || preview->GetChildren().empty())
+            return;
         if (video)
             preview->AddClass("lucai-video-matte");
-        LoadThumbnailOnAttach(*picture, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
-        preview->AddChild(std::move(picture));
-        slot.AddChild(std::move(preview));
+        LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
+        BoardLayout::Mount(slot, std::move(preview));
     }
     if (!IsGenerator(node))
         return;
@@ -221,23 +218,26 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     {
         if (index % kTakesPerRow == 0)
         {
-            auto next = UI::Element<UIElement>().Class("lucai-node-take-row").Build();
-            row = next.get();
-            slot.AddChild(std::move(next));
+            row = BoardLayout::Mount(slot, m_Layout.Create("TakeRow"));
+            if (!row)
+                return;
         }
         if (index == m_Takes.size())
         {
-            auto add = UI::Element<Button>().Id("LucAiNewTake:" + node.Id)
-                .Class("lucai-node-take", "lucai-new-take")
-                .Children(UI::Element<UIElement>().Class("lucai-icon", "lucai-icon-new-take")).Build();
+            auto add = m_Layout.Create<Button>("NewTake");
+            if (!add)
+                return;
+            add->SetId("LucAiNewTake:" + node.Id);
             add->SetTooltip("Generate new take");
             add->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
-            row->AddChild(std::move(add));
+            BoardLayout::Mount(*row, std::move(add));
             continue;
         }
 
         const auto& file = m_Takes[index];
-        auto tile = UI::Element<Button>().Class("lucai-node-take").Build();
+        auto tile = m_Layout.Create<Button>("Take");
+        if (!tile)
+            return;
         if (video)
             tile->AddClass("lucai-video-matte");
         tile->SetId("LucAiNodeTake:" + node.Id + ":" + std::to_string(index + 1));
@@ -246,7 +246,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             tile->AddClass("lucai-result-selected");
         tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
         LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
-        row->AddChild(std::move(tile));
+        BoardLayout::Mount(*row, std::move(tile));
     }
 }
 } // namespace GameEngine::Editor::LucAi

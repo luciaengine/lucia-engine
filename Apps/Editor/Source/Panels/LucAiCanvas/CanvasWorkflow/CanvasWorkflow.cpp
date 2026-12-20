@@ -1,13 +1,13 @@
 #include "CanvasWorkflow.h"
 
-#include "CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 
 #include "Types/FlatMap.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <numeric>
 #include <utility>
@@ -120,12 +120,10 @@ bool IsGenerator(const Graph::Node& node)
 int VideoDuration(const Graph::Node& node)
 {
     const auto value = Parameter(node, kVideoDuration);
-    int duration = kDefaultVideoDuration;
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), duration);
-    if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
-        duration < kMinVideoDuration || duration > kMaxVideoDuration)
+    const auto duration = ParseInt(value);
+    if (!duration || *duration < kMinVideoDuration || *duration > kMaxVideoDuration)
         return kDefaultVideoDuration;
-    return duration;
+    return static_cast<int>(*duration);
 }
 
 float TextAreaHeight(const Graph::Node& node)
