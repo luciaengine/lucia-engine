@@ -1,7 +1,8 @@
 // Store the upstream relief and detail together as one native, paintable mesh.
 // Each triangle has a small independent texture tile. This also carries coverage
 // on render paths which only consume three channels of vertex color.
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import { Vector3 } from 'three';
 
 function png(width, height, rgba) {
@@ -36,7 +37,57 @@ function png(width, height, rgba) {
 }
 const srgb = (x) =>
     Math.round(255 * Math.min(1, x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
-export function encodePatch(triangles, stamp, surfaceInk) {
+// Copying a chart from the previous bake preserves its texels exactly, including
+// charts that acquire a different owning patch at a stroke boundary.
+export class CoatCharts {
+    constructor() {
+        this.tiles = new Map();
+        this.remainingBytes = 96 * 1024 * 1024;
+    }
+    load(file) {
+        const end = 20 + file.readUInt32LE(12);
+        const doc = JSON.parse(file.subarray(20, end));
+        const keys = doc.asset.extras?.mossCharts;
+        if (!Array.isArray(keys) || !keys.length) return;
+        const channels = doc.images.map(image => {
+            const view = doc.bufferViews[image.bufferView], start = end + 8 + view.byteOffset;
+            const png = file.subarray(start, start + view.byteLength);
+            // The coat writer emits one unfiltered RGBA8 IDAT immediately after IHDR.
+            const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+            const stride = 4 * width + 1;
+            if (width % 32 || height % 32 || stride * height > this.remainingBytes ||
+                png.toString('ascii', 37, 41) !== 'IDAT') return null;
+            const rows = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)), {maxOutputLength: stride * height});
+            if (rows.length !== stride * height || keys.length > width * height / 1024) throw Error('Invalid cached moss atlas');
+            this.remainingBytes -= rows.length;
+            return { rows, width, stride };
+        });
+        if (channels.length !== 3 || channels.some(channel => !channel)) return;
+        keys.forEach((key, index) => this.tiles.set(key, {channels, index}));
+    }
+    copy(key, destination, x, y, width) {
+        const tile = this.tiles.get(key);
+        if (!tile) return false;
+        tile.channels.forEach(({rows, width: sourceWidth, stride}, channel) => {
+            const columns = sourceWidth / 32;
+            const sourceX = tile.index % columns * 32;
+            const sourceY = Math.floor(tile.index / columns) * 32;
+            for (let row = 0; row < 32; ++row) {
+                const start = (sourceY + row) * stride + 1 + 4 * sourceX;
+                rows.copy(destination[channel], 4 * ((y + row) * width + x), start, start + 128);
+            }
+        });
+        return true;
+    }
+}
+function chartKey(vertices) {
+    const values = [];
+    for (const v of vertices)
+        values.push(...v.p.toArray(), ...v.n.toArray(), ...v.print.toArray(), ...v.axis.toArray(), ...v.rgba, v.moisture, v.mass, v.crust);
+    return createHash('sha256').update('WeedsJS coat chart v1').update(Buffer.from(new Float64Array(values).buffer)).digest('hex');
+}
+export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
+    const keys = [];
     const coatCount = triangles.findIndex((triangle) => triangle[0].mass === undefined);
     const coats = coatCount < 0 ? triangles.length : coatCount;
     const coatTile = 32,
@@ -80,6 +131,11 @@ export function encodePatch(triangles, stamp, surfaceInk) {
                 boundsMin[c] = Math.min(boundsMin[c], point.getComponent(c));
                 boundsMax[c] = Math.max(boundsMax[c], point.getComponent(c));
             }
+        }
+        if (coat) {
+            const key = chartKey(vertices);
+            keys.push(key);
+            if (charts?.copy(key, [pixels, normals, roughness], ox, oy, width)) continue;
         }
         const uAxis = new Vector3().subVectors(vertices[1].p, vertices[0].p);
         const vAxis = new Vector3().subVectors(vertices[2].p, vertices[0].p);
@@ -142,7 +198,7 @@ export function encodePatch(triangles, stamp, surfaceInk) {
         mimeType: 'image/png'
     }));
     const json = {
-        asset: { version: '2.0', generator: 'Lucia WeedsJS surface brush' },
+        asset: { version: '2.0', generator: 'Lucia WeedsJS surface brush', ...(keys.length ? { extras: { mossCharts: keys, mossTufts: tufts ?? [] } } : {}) },
         scene: 0,
         scenes: [{ nodes: [0] }],
         nodes: [{ mesh: 0 }],

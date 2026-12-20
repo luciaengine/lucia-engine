@@ -1,6 +1,7 @@
 #include "Mathematics/Interpolation.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/MatrixOps.h"
+#include "Mathematics/Octahedral.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
@@ -8,6 +9,7 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/PassPhase.h"
+#include "Rendering/Core/ViewParamsLayout.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
@@ -177,8 +179,8 @@ static_assert(sizeof(WorldSpaceUIParamsUBO) == 144u,
 
 struct RtInstanceMaterialGPU
 {
-    Mathematics::Vector4 BaseColorMetallic;
-    Mathematics::Vector4 EmissiveRoughness;
+    Mathematics::Vector4 AlbedoRoughness;
+    Mathematics::Vector4 EmissiveMetallic;
 };
 static_assert(sizeof(RtInstanceMaterialGPU) == 32u,
               "Must match RtInstanceMaterialGPU in rt_reflections_trace.comp");
@@ -222,13 +224,15 @@ static_assert(sizeof(RtaoPC) == 96u, "Must match RtaoPC in rtao_trace.comp");
 
 struct RtReflectPC
 {
-    Mathematics::Matrix4x4 InvViewProj;
-    Mathematics::Vector4 CameraPosRoughCutoff;
     Mathematics::Vector4 SunDirMaxDist;
     Mathematics::Vector4 SunColorRayBias;
-    uint32_t FrameIndex = 1u;
+    float RoughnessCutoff;
+    float EdgeFade;
+    uint32_t FrameIndex;
+    uint32_t PolishedOnly;
+    Mathematics::Vector4 ViewportRect;
 };
-static_assert(sizeof(RtReflectPC) == 116u, "Must match RtReflectPC in rt_reflections_trace.comp");
+static_assert(sizeof(RtReflectPC) == 64u, "Must match RtReflectPC in rt_reflections_trace.comp");
 
 Rendering::TextureHandle UploadTexture2D(Rendering::IDevice& device,
                                          uint32_t width,
@@ -1310,14 +1314,26 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
     const float depth5 = ComputeReverseZDepthAtViewZ(proj, 5.0f);
 
     const Mathematics::Vector3 nMirror = Mathematics::Vector3{0.0f, 1.0f, -1.0f}.Normalize();
-    const glm::vec4 encodedMirror(nMirror.x * 0.5f + 0.5f, nMirror.y * 0.5f + 0.5f, nMirror.z * 0.5f + 0.5f, 0.02f);
-    const glm::vec4 encodedRough(nMirror.x * 0.5f + 0.5f, nMirror.y * 0.5f + 0.5f, nMirror.z * 0.5f + 0.5f, 0.90f);
+    // Match the forward pass. Alpha is planar coverage and stays zero on both surfaces.
+    const auto oct = Mathematics::OctahedralEncode(nMirror);
+    const glm::vec4 encodedMirror(oct.x, oct.y, 0.02f, 0.0f);
+    const glm::vec4 encodedRough(oct.x, oct.y, 0.90f, 0.0f);
 
     std::vector<float> depthPixels(static_cast<size_t>(kSize) * kSize, depth5);
+    // The projected ceiling lands in row 2 around z=4.91. Other rows contain the receiver.
+    for (uint32_t x = 0; x < kSize; ++x)
+        depthPixels[2 * kSize + x] = ComputeReverseZDepthAtViewZ(proj, 4.91f);
     std::vector<uint64_t> normalRoughPixels(static_cast<size_t>(kSize) * kSize, glm::packHalf4x16(encodedMirror));
     normalRoughPixels[0u] = glm::packHalf4x16(encodedRough);
-    const std::vector<uint64_t> envPixels(static_cast<size_t>(kSize) * kSize,
-                                          glm::packHalf4x16(glm::vec4(0.02f, 0.04f, 0.08f, 1.0f)));
+    // Reflect down, away from the ceiling. This ray observes the environment.
+    const auto down = Mathematics::OctahedralEncode(Mathematics::Vector3{0.0f, -1.0f, -1.0f}.Normalize());
+    normalRoughPixels[8 * kSize + 7] = glm::packHalf4x16(glm::vec4(down.x, down.y, 0.02f, 0.0f));
+    // A bright receiver borders the dark ceiling. Only ceiling texels can
+    // contribute to its reflection, including the red gradient along row 2.
+    std::vector<uint64_t> envPixels(static_cast<size_t>(kSize) * kSize,
+                                    glm::packHalf4x16(glm::vec4(0.0f, 4.0f, 0.0f, 1.0f)));
+    for (uint32_t x = 0; x < kSize; ++x)
+        envPixels[2 * kSize + x] = glm::packHalf4x16(glm::vec4(float(x) / kSize, 0.18f, 0.08f, 1.0f));
 
     const Rendering::TextureHandle depthTex = UploadTexture2D(
         *device, kSize, kSize, Rendering::TextureFormat::R32_FLOAT, depthPixels.data(),
@@ -1352,11 +1368,14 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
             MakeBinding(2u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageCompute,
                         "uNormalRoughness"),
             MakeBinding(3u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageCompute,
-                        "uEnvFallback", true),
+                        "uSceneColor", true),
             MakeBinding(4u, Rendering::DescriptorType::StorageImage, Rendering::kShaderStageCompute, "uRadianceOut"),
             MakeBinding(5u, Rendering::DescriptorType::StorageImage, Rendering::kShaderStageCompute, "uHitDataOut"),
             MakeBinding(6u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute,
                         "RtMaterialTable"),
+            MakeBinding(7u, Rendering::DescriptorType::UniformBuffer, Rendering::kShaderStageCompute, "ViewParams"),
+            MakeBinding(8u, Rendering::DescriptorType::StorageBuffer, Rendering::kShaderStageCompute, "uExposure"),
+            MakeBinding(9u, Rendering::DescriptorType::CombinedImageSampler, Rendering::kShaderStageCompute, "uBlueNoise"),
         };
         Rendering::ComputePipelineDesc cpd{};
         cpd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(compSpv);
@@ -1369,8 +1388,8 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         const auto matUpload = frame.AllocUpload(sizeof(RtInstanceMaterialGPU), 16u);
         ASSERT_TRUE(matUpload.Valid());
         auto* matRow = static_cast<RtInstanceMaterialGPU*>(matUpload.Ptr);
-        matRow->BaseColorMetallic = Mathematics::Vector4{0.10f, 0.92f, 0.18f, 0.0f};
-        matRow->EmissiveRoughness = Mathematics::Vector4{0.25f, 0.90f, 0.10f, 0.25f};
+        matRow->AlbedoRoughness = Mathematics::Vector4{0.10f, 0.92f, 0.18f, 0.0f};
+        matRow->EmissiveMetallic = Mathematics::Vector4{0.25f, 0.90f, 0.10f, 0.25f};
         Rendering::BufferDesc matBd{};
         matBd.size = sizeof(RtInstanceMaterialGPU);
         matBd.stride = sizeof(RtInstanceMaterialGPU);
@@ -1415,8 +1434,17 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
 
         const Mathematics::Vector3 sunDir = Mathematics::Vector3{0.0f, 1.0f, -1.0f}.Normalize();
         RtReflectPC pc{};
-        pc.InvViewProj = Mathematics::Inverse(proj * view);
-        pc.CameraPosRoughCutoff = Mathematics::Vector4{0.0f, 0.0f, 0.0f, 0.45f};
+        pc.ViewportRect = Mathematics::Vector4{0.0f, 0.0f, 1.0f, 1.0f};
+        pc.RoughnessCutoff = 0.45f;
+        const auto vp = frame.AllocUpload(sizeof(Rendering::ViewParamsUBO), 256u);
+        const auto exposure = frame.AllocUpload(16u, 256u);
+        ASSERT_TRUE(vp.Valid() && exposure.Valid());
+        Rendering::ViewParamsUBO params{};
+        std::memcpy(params.ge_proj, proj.Data(), sizeof(params.ge_proj));
+        std::memcpy(params.ge_invProj, Mathematics::Inverse(proj).Data(), sizeof(params.ge_invProj));
+        std::memcpy(params.ge_invViewRel, Mathematics::Inverse(view).Data(), sizeof(params.ge_invViewRel));
+        std::memcpy(vp.Ptr, &params, sizeof(params));
+        std::memset(exposure.Ptr, 0, 16u);
         pc.SunDirMaxDist = Mathematics::Vector4{sunDir.x, sunDir.y, sunDir.z, 50.0f};
         pc.SunColorRayBias = Mathematics::Vector4{3.0f, 2.5f, 2.0f, 0.01f};
         pc.FrameIndex = 1u;
@@ -1436,14 +1464,14 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                 p.Write(rgRad, RG::RGTextureWrite::Storage);
                 p.Write(rgHit, RG::RGTextureWrite::Storage);
             },
-            [rgDepth, rgNr, rgEnv, rgRad, rgHit, matBuf, tlas, pipeId, dsDesc, pointClamp, linearClamp, pc](
+            [rgDepth, rgNr, rgEnv, rgRad, rgHit, matBuf, tlas, pipeId, dsDesc, pointClamp, linearClamp, pc, vp, exposure](
                 RG::RGContext& ctx)
             {
                 auto* dev = ctx.GetDevice();
                 const auto pipe = ctx.GetOrCreatePipelineVariant(pipeId);
-                ASSERT_TRUE(pipe.IsValid()) << "Media.Raymarch pipeline invalid";
+                ASSERT_TRUE(pipe.IsValid()) << "RtRefl.Trace pipeline invalid";
                 auto ds = dev->CreateDescriptorSet(dsDesc);
-                ASSERT_TRUE(ds.IsValid()) << "Media.Raymarch ds invalid";
+                ASSERT_TRUE(ds.IsValid()) << "RtRefl.Trace ds invalid";
                 Rendering::DescriptorSetUpdate tlasUpd{};
                 tlasUpd.binding = 0u;
                 tlasUpd.type = Rendering::DescriptorType::AccelerationStructure;
@@ -1459,6 +1487,10 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
                 dev->UpdateStorageImageBinding(ds, 5u, ctx.GetTexture(rgHit));
                 dev->UpdateStorageBufferBinding(ds, 6u, ctx.GetBuffer(matBuf), 0u, sizeof(RtInstanceMaterialGPU));
 
+                dev->UpdateBufferBinding(ds, 7u, vp.Buffer, vp.Offset, sizeof(Rendering::ViewParamsUBO));
+                dev->UpdateStorageBufferBinding(ds, 8u, exposure.Buffer, exposure.Offset, 16u);
+                dev->UpdateCombinedImageSamplers(ds, 9u, std::vector<Rendering::TextureHandle>{ctx.GetTexture(rgEnv)},
+                                                 std::vector<Rendering::SamplerHandle>{pointClamp});
                 ctx.Cmd->SetPipeline(pipe);
                 ctx.Cmd->SetPushConstants(pc);
                 ctx.Cmd->BindDescriptorSet(0u, ds, pipe);
@@ -1491,10 +1523,23 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         const Mathematics::Vector4 mirrorHit = UnpackHalf4At(hitPacked, kSize, 8u, 8u);
         const Mathematics::Vector4 fallbackRad = UnpackHalf4At(radPacked, kSize, 0u, 0u);
         EXPECT_NEAR(mirrorRad.w, 1.0f, 0.05f);
-        EXPECT_TRUE(std::isfinite(mirrorRad.y) && mirrorRad.y > mirrorRad.x && mirrorRad.y > mirrorRad.z);
-        EXPECT_GT(mirrorHit.w, 1.0f);
-        EXPECT_NEAR(mirrorHit.y, 2.0f, 0.25f);
-        EXPECT_NEAR(fallbackRad.w, 0.4f, 0.05f);
+        EXPECT_NEAR(mirrorRad.x, mirrorHit.x - 0.5f / kSize, 0.001f);
+        EXPECT_NEAR(mirrorRad.y, 0.18f, 0.001f);
+        // Reprojection consumes hit UV, distance and confidence.
+        EXPECT_NEAR(mirrorHit.x, 0.55f, 0.05f);
+        EXPECT_NEAR(mirrorHit.y, 0.15f, 0.05f);
+        EXPECT_NEAR(mirrorHit.z, 2.18f, 0.1f);
+        EXPECT_NEAR(mirrorHit.w, 1.0f, 0.01f);
+        EXPECT_FLOAT_EQ(fallbackRad.w, 0.0f);
+        EXPECT_FLOAT_EQ(UnpackHalf4At(radPacked, kSize, 7u, 8u).w, -1.0f);
+
+        // A ray from the row above reaches a different part of the ceiling.
+        // No matching depth is present there, so it has no screen endpoint.
+        const auto hiddenHit = UnpackHalf4At(hitPacked, kSize, 8u, 6u);
+        EXPECT_LT(hiddenHit.x, 0.0f);
+        EXPECT_LT(hiddenHit.y, 0.0f);
+        EXPECT_GT(hiddenHit.z, 1.0f);
+        EXPECT_FLOAT_EQ(hiddenHit.w, 1.0f);
 
         device->UnmapBuffer(radReadback);
         device->UnmapBuffer(hitReadback);

@@ -1,1 +1,3 @@
-<Button class="lucai-node-take" />
+<Button class="lucai-node-take">
+  <Checkbox id="Check" class="lucai-take-check" tooltip="Include this take in group imports to Editroom" />
+</Button>

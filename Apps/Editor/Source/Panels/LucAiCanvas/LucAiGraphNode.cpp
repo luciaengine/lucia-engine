@@ -8,6 +8,7 @@
 #include "Input/KeyCodes.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Checkbox.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 
@@ -17,7 +18,7 @@ namespace GameEngine::Editor::LucAi
 {
 namespace
 {
-constexpr float kPreviewHeight = 120.0f;
+constexpr float kPreviewAspect = 16.0f / 9.0f;
 constexpr float kResizeFooterHeight = 16.0f;
 constexpr float kTakeRowHeight = 42.0f;
 constexpr size_t kTakesPerRow = 4;
@@ -38,10 +39,10 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 }
 } // namespace
 
-LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake,
+LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit selectTake, NodeEdit checkTake,
                                GenerateTake generateTake, TextResize resizeText)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
-      m_SelectTake(std::move(selectTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
+      m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText))
 {
 }
 
@@ -64,7 +65,8 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     const float inset = GraphNodeMetrics::kNodeBlockInsetGraph;
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
-    const float previewHeight = OutputParameter(node).empty() ? 0.0f : kPreviewHeight;
+    const float previewHeight = OutputParameter(node).empty() ? 0.0f :
+        (GraphNodeMetrics::GetNodeWidth(node) - 2.0f * inset) / kPreviewAspect;
     const float takeHeight = IsGenerator(node) ? TakeStripHeight(OutputTakes(node).size() + 1) : 0.0f;
     const float contentHeight = previewHeight + takeHeight;
     return contentHeight == 0.0f ? 0.0f : contentHeight + 2.0f * inset;
@@ -94,6 +96,10 @@ void LucAiGraphNode::BindDetailSlot(const Graph::Node& node, GraphPortDropSlot& 
         BindOutput(node, slot);
 
     slot.AddClass("lucai-node-preview");
+    if (textNode)
+        slot.RemoveClass("lucai-media-preview");
+    else
+        slot.AddClass("lucai-media-preview");
     const float height = RectHeightGraph(node);
     const float width = GraphNodeMetrics::GetNodeWidth(node);
     const float top = (note ? GraphNodeMetrics::kNodeTitleRowHeightGraph : DetailBlockTopGraph(node)) + inset;
@@ -192,21 +198,27 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
 {
     const auto imageParameter = OutputParameter(node);
     auto takes = OutputTakes(node);
-    if (node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes)
+    std::vector<std::string> checked;
+    for (const auto& file : takes)
+    {
+        if (TakeChecked(node, file))
+            checked.push_back(file);
+    }
+    if (node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes && checked == m_Checked)
         return;
 
-    const bool video = node.TypeId == kGenerateVideo;
     m_PreviewNodeId = node.Id;
     m_PreviewParameter = imageParameter;
     m_Takes = std::move(takes);
+    m_Checked = std::move(checked);
     slot.RemoveAllChildren();
     if (!imageParameter.empty())
     {
         auto preview = m_Layout.Create("NodePicture");
         if (!preview || preview->GetChildren().empty())
             return;
-        if (video)
-            preview->AddClass("lucai-video-matte");
+        const float width = GraphNodeMetrics::GetNodeWidth(node) - 2.0f * GraphNodeMetrics::kNodeBlockInsetGraph;
+        preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
         LoadThumbnailOnAttach(*preview->GetChildren().front(), ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter)), 256);
         BoardLayout::Mount(slot, std::move(preview));
     }
@@ -238,9 +250,15 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         auto tile = m_Layout.Create<Button>("Take");
         if (!tile)
             return;
-        if (video)
-            tile->AddClass("lucai-video-matte");
         tile->SetId("LucAiNodeTake:" + node.Id + ":" + std::to_string(index + 1));
+        if (auto* check = tile->FindById<Checkbox>("Check"_sid).Get())
+        {
+            check->SetId("LucAiCheckTake:" + node.Id + ":" + std::to_string(index + 1));
+            check->SetChecked(TakeChecked(node, file));
+            check->SetOnValueChanged([this, id = node.Id, file](const bool&) {
+                m_CheckTake(id, file);
+            });
+        }
         tile->SetTooltip("Take " + std::to_string(index + 1));
         if (file == imageParameter)
             tile->AddClass("lucai-result-selected");

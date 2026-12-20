@@ -7,6 +7,7 @@
 #include <cstring>
 #include <utility>
 
+#include "Engine/Rendering/DDGIEmissive.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderOrigin.h"
@@ -803,6 +804,7 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
     const StringId kRoughnessId = HashStringId("roughness");
     const StringId kMetallicId = HashStringId("metallic");
     const StringId kEmissiveId = HashStringId("emissive");
+    const StringId kLuminanceId = HashStringId("emissionLuminance");
 
     for (const Rendering::GPUInstance& inst : instances)
     {
@@ -846,7 +848,12 @@ SceneAccelerationStructureService::DeclareSceneTlasAndMaterialsRG(
                     baseColor = fetchedColor;
                 Mathematics::Vector3 fetchedEmissive;
                 if (mat->GetVector(kEmissiveId, &fetchedEmissive.x, 3))
-                    emissive = fetchedEmissive;
+                {
+                    // The tint defaults to white even on non-emitting materials.
+                    const ColorLinear tint(fetchedEmissive.x, fetchedEmissive.y, fetchedEmissive.z);
+                    const auto emission = ComputeDDGIEmissive(tint, mat->GetFloat(kLuminanceId, 0.0f));
+                    emissive = Mathematics::Vector3{emission.Color.r, emission.Color.g, emission.Color.b};
+                }
                 roughness = mat->GetFloat(kRoughnessId, roughness);
                 metallic = mat->GetFloat(kMetallicId, metallic);
             }

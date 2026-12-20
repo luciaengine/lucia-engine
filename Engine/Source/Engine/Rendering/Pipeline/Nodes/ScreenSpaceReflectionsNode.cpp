@@ -84,16 +84,15 @@ std::optional<uint32_t> SssrFramePin()
 }
 struct RtReflectPushConstantsCPU
 {
-    Mathematics::Matrix4x4 InvViewProj;
-    Mathematics::Vector4 CameraPosRoughCutoff;
     Mathematics::Vector4 SunDirMaxDist;
     Mathematics::Vector4 SunColorRayBias;
-    uint32_t FrameIndex = 0u;
-    uint32_t Pad0 = 0u;
-    uint32_t Pad1 = 0u;
-    uint32_t Pad2 = 0u;
+    float RoughnessCutoff;
+    float EdgeFade;
+    uint32_t FrameIndex;
+    uint32_t PolishedOnly;
+    Mathematics::Vector4 ViewportRect;
 };
-static_assert(sizeof(RtReflectPushConstantsCPU) == 128u,
+static_assert(sizeof(RtReflectPushConstantsCPU) == 64u,
               "Must match RtReflectPC in rt_reflections_trace.comp");
 } // namespace
 
@@ -707,7 +706,7 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
             tlasRes.MaterialTableBuffer.IsValid())
         {
             Mathematics::Vector3 sunToLight{0.4f, 0.8f, 0.4f};
-            Mathematics::Vector3 sunColor{1.0f, 0.96f, 0.90f};
+            Mathematics::Vector3 sunColor{0.0f, 0.0f, 0.0f};
             if (const ExtractedLight* sun =
                     SelectPrimaryDirectional(d.Services.GetWorldLights(d.View.worldId)))
             {
@@ -719,11 +718,10 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
             }
 
             RtReflectPushConstantsCPU rtPc{};
-            rtPc.InvViewProj = Mathematics::Inverse(currentSample.Camera.viewProjRel);
-            rtPc.CameraPosRoughCutoff = Mathematics::Vector4{
-                currentSample.Camera.cameraPos.x, currentSample.Camera.cameraPos.y,
-                currentSample.Camera.cameraPos.z,
-                std::clamp(settings.RtRoughnessCutoff, 0.02f, 1.0f)};
+            rtPc.RoughnessCutoff = std::clamp(settings.RtRoughnessCutoff, 0.02f, 1.0f);
+            rtPc.EdgeFade = settings.SSSREdgeFade;
+            rtPc.PolishedOnly = m_PolishedOnly ? 1u : 0u;
+            rtPc.ViewportRect = Mathematics::Vector4{viewportRect.X, viewportRect.Y, viewportRect.Width, viewportRect.Height};
             rtPc.SunDirMaxDist = Mathematics::Vector4{
                 sunToLight.x, sunToLight.y, sunToLight.z,
                 std::max(settings.RtMaxRayDistance, 1.0f)};
@@ -741,6 +739,7 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                 [&](RenderGraph::RGPassBuilder& p)
                 {
                     p.UsePipeline(m_RtReflPipeline);
+                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
                     if (tlasRG.IsValid())
                         p.Read(tlasRG);
                     p.Read(depth, RenderGraph::RGTextureRead::SampledCompute);
@@ -749,7 +748,8 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                     p.Write(radiance, RenderGraph::RGTextureWrite::Storage);
                     p.Write(hitData, RenderGraph::RGTextureWrite::Storage);
                 },
-                [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes, rtPc, gx, gy](
+                [this, depth, normalRoughness, input, radiance, hitData, tlasSlot, matBuf, matBytes,
+                 viewParams, exposure, rtPc, gx, gy](
                     RenderGraph::RGContext& ctx)
                 {
                     auto* device = ctx.GetDevice();
@@ -787,6 +787,10 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                     device->UpdateStorageImageBinding(set, 4u, radTex);
                     device->UpdateStorageImageBinding(set, 5u, hitTex);
                     device->UpdateStorageBufferBinding(set, 6u, matBuf, 0u, matBytes);
+                    device->UpdateBufferBinding(set, 7u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+                    device->UpdateStorageBufferBinding(set, 8u, exposure.Buffer, exposure.Offset, exposure.Size);
+                    device->UpdateCombinedImageSamplers(set, 9u, std::vector<Rendering::TextureHandle>{m_BlueNoiseTexture},
+                                                        std::vector<Rendering::SamplerHandle>{m_PointSampler});
 
                     ctx.Cmd->SetPipeline(pipe);
                     ctx.Cmd->SetPushConstants(rtPc);
@@ -1191,16 +1195,19 @@ void ScreenSpaceReflectionsNode::LoadShaders(IDevice* device)
                 mk(0u, DescriptorType::AccelerationStructure, "uTlas"),
                 mk(1u, DescriptorType::CombinedImageSampler, "uDepth"),
                 mk(2u, DescriptorType::CombinedImageSampler, "uNormalRoughness"),
-                mk(3u, DescriptorType::CombinedImageSampler, "uEnvFallback"),
+                mk(3u, DescriptorType::CombinedImageSampler, "uSceneColor"),
                 mk(4u, DescriptorType::StorageImage, "uRadianceOut"),
                 mk(5u, DescriptorType::StorageImage, "uHitDataOut"),
                 mk(6u, DescriptorType::StorageBuffer, "RtMaterialTable"),
+                mk(7u, DescriptorType::UniformBuffer, "ViewParams"),
+                mk(8u, DescriptorType::StorageBuffer, "uExposure"),
+                mk(9u, DescriptorType::CombinedImageSampler, "uBlueNoise"),
             };
             m_RtReflSet0.layout = set0;
             ComputePipelineDesc rtDesc{};
             rtDesc.ComputeShader = std::make_shared<const std::vector<uint8_t>>(std::move(reflSpv));
             rtDesc.DescriptorSetLayouts.push_back(device->InternDescriptorSetLayout(set0));
-            rtDesc.PushConstants.Size = 116u;
+            rtDesc.PushConstants.Size = sizeof(RtReflectPushConstantsCPU);
             rtDesc.PushConstants.StageMask = kShaderStageCompute;
             rtDesc.DebugName = "RTReflections.Trace";
             m_RtReflPipeline = device->InternComputePipeline(std::move(rtDesc));

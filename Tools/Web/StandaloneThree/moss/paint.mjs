@@ -1,13 +1,13 @@
 // The connected-surface walker, biomass, relief and tuft placement are upstream
 // WeedsJS. See upstream/LICENSE.txt. This adapter serializes its near tier.
 import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { BufferGeometry, Float32BufferAttribute, Vector3, Matrix3, Matrix4, Box3, MathUtils } from 'three';
 import { createSurfaceField } from './upstream/surface-field.js';
 import { getSurfaceData } from './upstream/surface-geometry.js';
 import { surfacePixels } from './upstream/surface-map.js';
-import { encodePatch } from './surface-glb.mjs';
+import { CoatCharts, encodePatch } from './surface-glb.mjs';
 
 const [requestPath, directory] = process.argv.slice(2);
 const input = JSON.parse(readFileSync(requestPath, 'utf8'));
@@ -40,7 +40,9 @@ try {
     if (!(error instanceof RangeError) || !error.message.includes('Surface sample budget exceeded')) throw error;
     field = createSurfaceField({ ...options, bounds });
 }
+const targets = stamps.filter(s => s.bake !== false);
 for (const s of stamps) {
+    if (s.bake === false && !targets.some(t => t.center.distanceTo(s.center) <= t.radius + s.radius + .18)) continue;
     // Brush history is stored in scene entities. Replay in authored order on one
     // field so two overlapping dabs take the upstream maximum and blend once.
     field.paint(s.center, {
@@ -158,42 +160,61 @@ function closest(p) {
 for (let t = 0; t < index.length; t += 3) {
     const triangle = [coatVertex(index[t]), coatVertex(index[t + 1]), coatVertex(index[t + 2])];
     if (triangle.every((a) => a.mass <= 0.036)) continue;
-    closest(v().add(triangle[0].p).add(triangle[1].p).add(triangle[2].p).divideScalar(3)).triangles.push(
-        triangle
-    );
-}
-for (const batch of tufts) {
-    const { template } = batch;
-    for (let i = 0; i < batch.count; ++i) {
-        const transform = new Matrix4().fromArray(batch.matrix, 16 * i);
-        const owner = closest(v().setFromMatrixPosition(transform)),
-            normal = new Matrix3().getNormalMatrix(transform);
-        const verts = [];
-        for (let j = 0; j < template.position.length; j += 3) {
-            verts.push({
-                p: v().fromArray(template.position, j).applyMatrix4(transform),
-                n: v().fromArray(template.normal, j).applyMatrix3(normal).normalize(),
-                rgba: [0, 1, 2].map((k) => template.color[j + k] * batch.color[i * 3 + k]).concat(1)
-            });
-        }
-        for (let j = 0; j < template.index.length; j += 3)
-            owner.triangles.push([
-                verts[template.index[j]],
-                verts[template.index[j + 1]],
-                verts[template.index[j + 2]]
-            ]);
-    }
+    const owner = closest(v().add(triangle[0].p).add(triangle[1].p).add(triangle[2].p).divideScalar(3));
+    if (owner.bake !== false) owner.triangles.push(triangle);
 }
 mkdirSync(directory, { recursive: true });
-const output = stamps.map((s) => {
-    if (!s.triangles.length) return null;
-    const bytes = encodePatch(s.triangles, s, surfaceInk);
-    const file = createHash('sha256').update(bytes).digest('hex') + '.glb';
+function publish(bytes, prefix = '') {
+    const file = prefix + createHash('sha256').update(bytes).digest('hex') + '.glb';
     if (!existsSync(join(directory, file))) {
         const temporary = join(directory, '.' + file + '.' + process.pid + '.tmp');
         writeFileSync(temporary, bytes);
         renameSync(temporary, join(directory, file));
     }
     return file;
+}
+for (const batch of tufts) {
+    const { template } = batch;
+    let file;
+    for (let i = 0; i < batch.count; ++i) {
+        const matrix = new Matrix4().fromArray(batch.matrix, 16 * i);
+        const center = v().setFromMatrixPosition(matrix);
+        const owner = closest(center);
+        if (owner.bake === false) continue;
+        if (!file) {
+            const vertices = [];
+            for (let j = 0; j < template.position.length; j += 3)
+                vertices.push({
+                    p: v().fromArray(template.position, j),
+                    n: v().fromArray(template.normal, j),
+                    rgba: [...template.color.slice(j, j + 3)].map(x => x / 4).concat(1)
+                });
+            const triangles = [];
+            for (let j = 0; j < template.index.length; j += 3)
+                triangles.push([vertices[template.index[j]], vertices[template.index[j+1]], vertices[template.index[j+2]]]);
+            const identity = { center: v(), inverse: new Matrix3(), toLocalNormal: new Matrix3() };
+            file = publish(encodePatch(triangles, identity, surfaceInk), 'Tuft-');
+        }
+        const instances = owner.tufts ??= [];
+        const basis = new Matrix3().setFromMatrix4(matrix).premultiply(owner.inverse);
+        instances.push({ model: file, position: center.sub(owner.center).applyMatrix3(owner.inverse).toArray(),
+            basis: basis.toArray(), color: [...batch.color.slice(3*i, 3*i+3)].map(x => 4*x) });
+    }
+}
+const charts = new CoatCharts();
+for (const s of targets) {
+    if (!s.previous || s.previous !== basename(s.previous) || !s.previous.endsWith('.glb')) continue;
+    const path = join(directory, s.previous);
+    if (existsSync(path)) {
+        try {
+            charts.load(readFileSync(path));
+        } catch {
+            // Previous charts are a cache. Rebuild them from the authored field.
+        }
+    }
+}
+const output = stamps.map(s => {
+    if (s.bake === false || !s.triangles.length) return null;
+    return publish(encodePatch(s.triangles, s, surfaceInk, s.tufts, charts));
 });
-writeFileSync(requestPath, JSON.stringify(output));
+writeFileSync(requestPath, JSON.stringify(input.instanceData ? output.map((model, i) => ({ model, tufts: stamps[i].tufts ?? [] })) : output));

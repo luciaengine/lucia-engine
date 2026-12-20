@@ -30,7 +30,7 @@
 //    incidence, which is exactly where it has to work.
 //
 // Radiance confidence (.a) is carried through: it weights every tap, so an
-// untraced or missed neighbour contributes nothing, and the filtered alpha the
+// untraced neighbour contributes nothing, and the filtered alpha the
 // temporal hold and the composite key on stays meaningful. FFX has no
 // equivalent channel and its weight expression no slot for one.
 
@@ -321,6 +321,7 @@ void main()
     float localSum = 0.0;
     float localSumSq = 0.0;
     float localWeight = 0.0;
+    float environmentSamples = 0.0;
     for (int y = -kDriveWindow; y <= kDriveWindow; ++y)
     for (int x = -kDriveWindow; x <= kDriveWindow; ++x)
     {
@@ -332,6 +333,7 @@ void main()
         localSum += luminance * valid;
         localSumSq += luminance * luminance * valid;
         localWeight += valid;
+        environmentSamples += float(ba.y < 0.0);
     }
     float localMean = localSum / max(localWeight, 1.0);
     float localMeanSq = localSumSq / max(localWeight, 1.0);
@@ -360,7 +362,11 @@ void main()
     // centre's zero radiance carrying a third of the result. Measuring the
     // tracing lattice directly is also what the roughness threshold this pass
     // used to branch on was standing in for.
-    float coverage = localWeight / kDriveSamples;
+    // A hardware ray reaching the environment is a measured sample. Only
+    // missing rays warrant a wider footprint. A clear window needs no gather.
+    if (environmentSamples == kDriveSamples)
+        return;
+    float coverage = (localWeight + environmentSamples) / kDriveSamples;
     float aliasing = max(variation, 1.0 - coverage);
 
     // Footprint radius, in texels. The narrow end is what this pass already used
@@ -372,7 +378,10 @@ void main()
     // tap always lands at exp(-1) whatever the radius.
     float reachSq = max(float(radius * radius), 1.0);
 
-    float centerWeight = RadianceWeight(avgRadiance, avgLuminance, center.Radiance) *
+    // Keep RGB conditional on a hit. Misses contribute only to the coverage
+    // denominator so the composite retains the probe without adding black.
+    float environmentWeight = float(center.Confidence < 0.0);
+    float centerWeight = center.Confidence < 0.0 ? 0.0 : RadianceWeight(avgRadiance, avgLuminance, center.Radiance) *
                          max(center.Confidence, kCenterConfidenceFloor);
     vec4 sum = vec4(center.Radiance, center.Confidence) * centerWeight;
     float weightSum = centerWeight;
@@ -402,13 +411,20 @@ void main()
             float roughnessTerm = abs(centerRoughness - q.Roughness) * kRoughnessSigma;
             float spatialTerm = float(x * x + y * y) / reachSq;
             float normalWeight = pow(max(dot(centerNormal, q.NormalVS), 0.0), kNormalSigma);
-            float w = exp(-(depthTerm + roughnessTerm + spatialTerm)) * normalWeight *
-                      RadianceWeight(avgRadiance, avgLuminance, q.Radiance) * neighborAmplitude *
+            float spatialWeight = exp(-(depthTerm + roughnessTerm + spatialTerm)) *
+                                  normalWeight * neighborAmplitude;
+            if (q.Confidence < 0.0)
+            {
+                environmentWeight += spatialWeight;
+                continue;
+            }
+            float w = spatialWeight * RadianceWeight(avgRadiance, avgLuminance, q.Radiance) *
                       q.Confidence;
             sum += vec4(q.Radiance, q.Confidence) * w;
             weightSum += w;
         }
     }
 
-    imageStore(uFiltered, pixel, weightSum > kMinWeightSum ? sum / weightSum : vec4(0.0));
+    if (weightSum > kMinWeightSum)
+        imageStore(uFiltered, pixel, vec4(sum.rgb / weightSum, sum.a / (weightSum + environmentWeight)));
 }

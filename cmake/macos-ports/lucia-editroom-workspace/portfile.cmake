@@ -5,9 +5,9 @@ set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO robbietilton/Editroom
-    REF 1ff993be6f063601c35507d25e897d3fec9a9648
-    SHA512 ff7142cc297d15467e4580e7654e7761694cf6b2c90a63a3d41a77ecf3b63547a1ff989192beed021f5f8ac2885ae5a4336597020328d7c981cdf70bbd8e3a5f
-    PATCHES lucia-workspace.patch lucia-workspace-controls.patch lucia-project-file-drop.patch lucia-project-file-preview.patch lucia-foreground-overlays.patch
+    REF d6427de6c4b187e712a49e058fef199cccad85e6
+    SHA512 0787512546eddce9480f7c55e3e117969e64e4b5f791669e8cd9952c42fd6a51de414052e9fa4b26360887dddb2e7e300b841c8e993b9a0d529f40ccedbb05a8
+    PATCHES lucia-workspace.patch
 )
 
 file(COPY_FILE "${CURRENT_INSTALLED_DIR}/share/lucia-media-controls/LuciaMediaControls.swift"
@@ -19,6 +19,8 @@ vcpkg_execute_required_process(
     COMMAND "${XCODEBUILD}" -project Editroom.xcodeproj -scheme Editroom -configuration Release
         -derivedDataPath "${build_path}" -clonedSourcePackagesDirPath "${build_path}/packages"
         -onlyUsePackageVersionsFromResolvedFile -jobs 4 ARCHS=arm64 ONLY_ACTIVE_ARCH=NO
+        "INFOPLIST_KEY_NSSpeechRecognitionUsageDescription=Transcribe your recorded review memos into marker text."
+        "INFOPLIST_KEY_NSMicrophoneUsageDescription=Record voice memos on selected video frames."
         CODE_SIGNING_ALLOWED=NO MACH_O_TYPE=mh_bundle SWIFT_ACTIVE_COMPILATION_CONDITIONS=LUCIA_HOSTED
         "LD_RUNPATH_SEARCH_PATHS=@loader_path/../Frameworks" build
     WORKING_DIRECTORY "${SOURCE_PATH}"

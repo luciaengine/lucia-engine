@@ -21,6 +21,7 @@
       <Button id="LucAiAddVideo" class="small secondary lucai-toolbar-button" text="Generate Video" tooltip="Add a MiniMax H3 video task">
         <UIElement class="lucai-icon lucai-icon-video" />
       </Button>
+      <Dropdown id="LucAiLayout" class="lucai-layout-picker" tooltip="Board layout. Custom restores manual positions." />
       <Button id="LucAiGroup" class="small secondary icon-button lucai-toolbar-button" tooltip="Group the selected nodes in a frame">
         <UIElement class="lucai-icon lucai-icon-group" />
       </Button>
@@ -37,6 +38,7 @@
       <Button id="LucAiRedo" class="small secondary icon-button lucai-toolbar-button" tooltip="Redo">
         <UIElement class="lucai-icon lucai-icon-redo" />
       </Button>
+      <Button id="LucAiWires" class="small secondary lucai-toolbar-button" text="Wires" tooltip="Show or hide connections without disconnecting nodes" />
       <Button id="LucAiGrid" class="small secondary icon-button lucai-toolbar-button" tooltip="Show or hide the canvas grid">
         <UIElement class="lucai-icon lucai-icon-grid" />
       </Button>
@@ -52,7 +54,8 @@
       <Button id="LucAiRun" class="small secondary lucai-toolbar-button lucai-run" text="Run" tooltip="Run all image and video generation tasks">
         <UIElement class="lucai-icon lucai-icon-play" />
       </Button>
-      <Button id="LucAiStop" class="small secondary lucai-toolbar-button lucai-run hidden" text="Stop" tooltip="Stop the active workflow">
+      <Button id="LucAiPause" class="small secondary lucai-toolbar-button hidden" text="Pause" tooltip="Pause the queue after the current task" />
+      <Button id="LucAiStop" class="small secondary lucai-toolbar-button lucai-run hidden" text="Cancel" tooltip="Cancel local work and stop the queue. Submitted cloud jobs may continue.">
         <UIElement class="lucai-icon lucai-icon-stop" />
       </Button>
     </UIElement>
@@ -108,6 +111,16 @@
           <Label id="LucAiSelected" class="inspector-section-subheader" text="Select a task" />
           <UIElement id="LucAiPreviewGroup" class="lucai-detail-group hidden">
             <UIElement id="LucAiPreviewImage" class="lucai-preview" />
+            <UIElement id="LucAiTransport" class="lucai-transport hidden">
+              <Button id="LucAiPlay" class="small secondary" text="Play" />
+              <Button id="LucAiRewind" class="small secondary" text="Restart" />
+              <Button id="LucAiFull" class="small secondary" text="Full screen" />
+            </UIElement>
+            <Dropdown id="LucAiUpscaler" class="hidden" tooltip="Upscaler for a new take. Anime models require Real-ESRGAN." />
+            <UIElement class="lucai-transport">
+              <Button id="LucAiUpscale" class="small secondary hidden" text="Upscale" tooltip="Save a new take with the selected upscaler" />
+              <Button id="LucAiEditroom" class="small secondary hidden" text="Open in Editroom" />
+            </UIElement>
             <Button id="LucAiOpenPreview" class="secondary lucai-inspector-action" text="Open in Asset View">
               <UIElement id="LucAiPreviewIcon" class="button-glyph lucai-icon lucai-icon-image" />
             </Button>
@@ -157,6 +170,11 @@
               <Dropdown id="LucAiLocalVideoResolution" class="hidden" />
               <Label class="inspector-field-label" text="Duration (seconds)" />
               <Dropdown id="LucAiVideoDuration" />
+              <UIElement id="LucAiLocalOptions" class="lucai-detail-group hidden">
+                <Label id="LucAiDimensions" class="inspector-field-label" />
+                <Label class="inspector-field-label" text="Sampling steps" />
+                <Dropdown id="LucAiSteps" />
+              </UIElement>
               <UIElement id="LucAiVideoRatioGroup" class="lucai-detail-group">
                 <Label class="inspector-field-label" text="Aspect ratio" />
                 <Dropdown id="LucAiVideoRatio" />

@@ -50,6 +50,21 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
+// The camera segment applies height fog at composition. Reflections still
+// integrate it along the path. Keep the standalone emitter sampler unchanged
+// because it also uses the mesh-only specialization to schedule paired rays.
+struct MeshOnlyStages
+{
+    bool Primary;
+    bool Bounce;
+};
+
+MeshOnlyStages MeshOnlyForView(const PathTracingOutdoorDesc& outdoor, bool hasHeightFog, bool accumulate)
+{
+    const bool meshes = !outdoor.HasTerrain && !outdoor.HasWater;
+    return {meshes && (!hasHeightFog || accumulate), meshes && !hasHeightFog};
+}
+
 // Coarse wavelets on Radeon Vulkan benefit from keeping neighboring taps
 // in cache. Keep ordinary scheduling on devices without a measured profile.
 constexpr bool UseDenoiseStrips(Rendering::GraphicsAPI api, Rendering::GpuVendor vendor)
@@ -695,6 +710,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_WfDeltaPipeline = {};
     m_WfResolvePipeline = {};
     m_MotionResolvePipeline = {};
+    m_OpaqueMotionResolvePipeline = {};
     m_CompactDenoisePipeline = {};
     m_TraceMeta.reset();
     m_DenoiseMeta.reset();
@@ -1189,6 +1205,9 @@ void PathTracingService::LoadShaders()
             motion.Specialization.emplace().AddConstant(1u, 1u);
             motion.DebugName += ".Motion";
             m_MotionResolvePipeline = m_Device->InternComputePipeline(motion);
+            motion.Specialization->AddConstant(3u, 1u);
+            motion.DebugName += ".Opaque";
+            m_OpaqueMotionResolvePipeline = m_Device->InternComputePipeline(motion);
         }
     }
     loadCompute("Shaders/pt_deform_positions.shaderpkg", "PathTracing.DeformPositions", m_DeformPipeline,
@@ -1959,6 +1978,12 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
         });
 }
 
+bool PathTracingService::ReplacesOpaqueColor(const Rendering::RenderGraph::RGFrame& frame, uint32_t viewId) const
+{
+    const auto* view = m_ViewBuffers.Find(viewId);
+    return view && view->OpaqueColorReplacement.IsFor(frame);
+}
+
 bool PathTracingService::CanDeclarePass() const
 {
     return m_Device && m_Backend && m_SceneAS && m_GpuScene && m_TlasSlot.IsValid() && m_TlasContentValid &&
@@ -2027,6 +2052,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
                     m_Device->RequestComputePipeline(m_CompactDenoisePipeline);
                 if (settings.WavefrontSorting && m_MotionResolvePipeline.IsValid())
                     m_Device->RequestComputePipeline(m_MotionResolvePipeline);
+                if (settings.WavefrontSorting && m_OpaqueMotionResolvePipeline.IsValid())
+                    m_Device->RequestComputePipeline(m_OpaqueMotionResolvePipeline);
             }
             for (uint32_t pass = 0; pass < count; ++pass)
             {
@@ -2049,15 +2076,20 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (settings.WavefrontSorting)
     {
         const auto& effectiveOutdoor = m_HasOutdoorOverride ? m_OutdoorOverride : outdoor;
-        const bool meshOnly = !effectiveOutdoor.HasTerrain && !effectiveOutdoor.HasWater && !hasHeightFog;
+        const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
         for (Rendering::ComputePipelineId pid :
              {m_WfRayGenPipeline, m_WfDirectPipeline, m_WfDirectOpaquePipeline, m_WfOpaquePipeline,
-              m_WfAnalyticPipeline, m_WfPrepPipeline,
-              m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
+              m_WfAnalyticPipeline})
+        {
+            if (pid.IsValid())
+                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly.Primary));
+        }
+        for (Rendering::ComputePipelineId pid :
+             {m_WfPrepPipeline, m_WfDiffusePipeline, m_WfGlossyPipeline, m_WfOpaqueDiffusePipeline,
               m_WfOpaqueGlossyPipeline, m_WfDeltaPipeline, m_WfResolvePipeline})
         {
             if (pid.IsValid())
-                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly));
+                m_Device->RequestComputePipeline(MaterialPipeline(pid, meshOnly.Bounce));
         }
     }
     if (!m_SkinnedGeometry && m_MeshRegistry != nullptr)
@@ -3130,13 +3162,15 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
         // An outdoor override or a supplied fog buffer requires the full intersection
         // and segment lighting code, even when the previous view had neither.
-        const bool meshOnly = !effectiveOutdoor.HasTerrain && !effectiveOutdoor.HasWater && !hasHeightFog;
-        rayGen = MaterialPipeline(rayGen, meshOnly);
+        const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
+        rayGen = MaterialPipeline(rayGen, meshOnly.Primary);
         const bool opaqueDiffuse = opaqueGeometry && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
-        const auto diffuse = MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly);
+        const auto diffuse =
+            MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly.Bounce);
         const bool opaqueGlossy = opaqueGeometry && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
-        const auto glossy = MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly);
-        const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly);
+        const auto glossy =
+            MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly.Bounce);
+        const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly.Bounce);
         for (uint32_t s = 0u; s < spp; ++s)
         {
             // The final bounce can leave bank zero populated. Start each
@@ -3258,8 +3292,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
         // A turn starts from a full-precision history. Only specialize the
         // repeated moving frames where both slots use the compact layout.
-        const auto resolve = compactColor && vb->PrevCompactColor && m_MotionResolvePipeline.IsValid()
-            ? m_MotionResolvePipeline : m_WfResolvePipeline;
+        auto resolve = m_WfResolvePipeline;
+        if (compactColor && vb->PrevCompactColor)
+        {
+            if (opaqueGeometry && m_OpaqueMotionResolvePipeline.IsValid())
+                resolve = m_OpaqueMotionResolvePipeline;
+            else if (m_MotionResolvePipeline.IsValid())
+                resolve = m_MotionResolvePipeline;
+        }
         FormatViewName(passName, "PathTracing.WF.Resolve.View", viewId, "");
         frame.AddComputePass(
             passName, Rendering::PassPhase::kPostProcess,
@@ -3986,6 +4026,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             *outReactiveMask = reactiveOutRG;
         }
     }
+
+    // Publish only after the native resolve succeeded. During scene rebuilds, missing
+    // geometry or fallback frames, the original raster color is still required.
+    if (useWavefront && runDenoise && settings.Accumulate && hasSceneDepth && !useSubRes &&
+        !useCheckerboard && !settings.RasterAlbedoReuse && m_BuiltTlasOpaque && !m_TlasBuildExecuted &&
+        m_ExtraInstances.empty() && m_LastInstanceCount != 0u && m_LastInstanceCount == m_GpuScene->GetInstances().size())
+        vb->OpaqueColorReplacement.Stamp(frame);
 
     vb->HistoryIndex = curSlot;
     vb->PrevCompactColor = compactColor;
