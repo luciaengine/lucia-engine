@@ -1,0 +1,6 @@
+<UIElement class="lucai-text-resize">
+  <UIElement class="lucai-text-resize-mark" />
+  <UIElement id="ResizeCorner" class="lucai-text-resize-corner" tooltip="Drag to resize width and height">
+    <UIElement class="lucai-text-resize-corner-mark" />
+  </UIElement>
+</UIElement>

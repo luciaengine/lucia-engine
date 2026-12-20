@@ -1,5 +1,5 @@
 #include "CanvasImageGenerator.h"
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 
 #include "AssetCore/GUID.h"
 #include "FileSystem/FileSystem.h"
@@ -8,10 +8,9 @@
 #include "Types/Base64.h"
 #include "Types/ByteBuffer.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
-#include <thread>
-#include <unordered_map>
 #include <utility>
 #include <nlohmann/json.hpp>
 
@@ -81,8 +80,9 @@ GenerationResult SaveCanvasVideo(std::string_view bytes, const std::filesystem::
 }
 
 GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
-                                     const std::atomic<bool>& cancel)
+                                     GenerationCancellation& cancellation)
 {
+    const auto& cancel = cancellation.Requested;
     const char* key = std::getenv("MINIMAX_API_KEY");
     if (!key || !*key)
         return {{}, "Set MINIMAX_API_KEY in the editor environment to use MiniMax H3."};
@@ -103,8 +103,8 @@ GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::file
     }
     const Json body{{"model", "MiniMax-H3"}, {"content", std::move(content)}, {"resolution", task.Resolution},
                     {"duration", task.Duration}, {"ratio", hasFirstFrame ? "adaptive" : task.AspectRatio}};
-    const std::unordered_map<std::string, std::string> headers{{"Authorization", "Bearer " + std::string(key)}};
-    const auto created = HttpClient::PostJson(kCreateUrl, headers, body.dump(),
+    const auto authorization = "Bearer " + std::string(key);
+    const auto created = HttpClient::PostJson(kCreateUrl, {{"Authorization", authorization}}, body.dump(),
         {.Timeout = 45s, .MaxResponseBytes = kMaxJsonBytes, .Cancellation = &cancel});
     if (cancel.load())
         return {{}, "Stopped locally. The MiniMax task may continue online."};
@@ -117,9 +117,11 @@ GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::file
         return {{}, "MiniMax returned no task ID."};
     const auto query = kQueryUrl + HttpClient::UrlEncode(std::string(id));
     const auto deadline = std::chrono::steady_clock::now() + 25min;
-    while (!cancel.load() && std::chrono::steady_clock::now() < deadline)
+    while (std::chrono::steady_clock::now() < deadline)
     {
-        const auto response = HttpClient::Get(query, headers,
+        if (cancel.load())
+            break;
+        const auto response = HttpClient::Get(query, {{"Authorization", authorization}},
             {.MaxResponseBytes = kMaxJsonBytes, .Timeout = 30s, .Cancellation = &cancel});
         if (cancel.load())
             break;
@@ -146,8 +148,8 @@ GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::file
             return {{}, RequestError(response.statusCode)};
 
         // Retry status checks without submitting another billable generation.
-        for (auto delay = 0ms; delay < 5s && !cancel.load(); delay += 100ms)
-            std::this_thread::sleep_for(100ms);
+        if (cancellation.Wake.try_acquire_until(std::min(deadline, std::chrono::steady_clock::now() + 5s)))
+            break;
     }
     return {{}, cancel.load() ? "Stopped locally. The MiniMax task may continue online." :
                                "Timed out waiting for MiniMax. Task ID " + std::string(id) + "."};

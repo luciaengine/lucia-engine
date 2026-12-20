@@ -1,0 +1,9 @@
+<UIElement class="lucai-frame">
+  <UIElement class="lucai-frame-header">
+    <Button id="Select" class="lucai-frame-action" tooltip="Select frame members. Drag a selected node to move the frame.">
+      <UIElement class="lucai-icon lucai-icon-group" />
+    </Button>
+    <TextField id="Title" class="lucai-frame-title" tooltip="Rename frame" />
+    <Button id="Remove" class="lucai-frame-action" text="×" tooltip="Remove frame" />
+  </UIElement>
+</UIElement>

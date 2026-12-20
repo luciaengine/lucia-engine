@@ -1,8 +1,9 @@
 #include "LucAiCanvasPanel.h"
 
+#include "BoardLayout.h"
 #include "LucAiGraphNode.h"
-#include "CanvasBoardCollaboration.h"
-#include "CanvasBoardMerge.h"
+#include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.h"
+#include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
 
 #include "AssetCore/GUID.h"
 
@@ -28,7 +29,6 @@
 #include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
-#include "UI/ElementBuilder.h"
 #include "UI/InspectorSection.h"
 #include "UI/UIManager.h"
 #include "UI/UIPlatform.h"
@@ -171,11 +171,9 @@ void ReplacePreview(UIElement& host, const std::filesystem::path& file)
     const auto& show = GetEditorAssetActions().ShowThumbnail;
     if (!show || file.empty())
         return;
-    auto picture = UI::Element<UIElement>().Class("lucai-preview-picture").Build();
-    if (!picture)
+    auto* target = BoardLayout::Mount(host, BoardLayout(host.GetOwnerManager()).Create("PreviewPicture"));
+    if (!target)
         return;
-    auto* target = picture.get();
-    host.AddChild(std::move(picture));
     show(*target, file, 512);
 }
 
@@ -222,7 +220,7 @@ LucAiCanvasPanel::~LucAiCanvasPanel()
         m_TextResize->Undo.Commit();
     m_ContextMenu.reset();
     if (m_Cancel)
-        m_Cancel->store(true);
+        m_Cancel->Stop();
     if (m_Job.IsValid())
         m_Job.Cancel();
 }
@@ -462,7 +460,7 @@ void LucAiCanvasPanel::BindLayout()
     {
         auto canvas = std::make_unique<GraphCanvas>(nullptr);
         canvas->SetNodeFactory([this] {
-            return std::make_unique<LucAiGraphNode>(m_ProjectRoot,
+            return std::make_unique<LucAiGraphNode>(BoardLayout(GetOwnerManager()), m_ProjectRoot,
                 [this](const std::string& id, const std::string& value) { EditNodePrompt(id, value); },
                 [this](const std::string& id, const std::string& file) {
                     PostSafeAction([this, id, file] { SelectNodeTake(id, file); });
@@ -508,15 +506,17 @@ void LucAiCanvasPanel::BindLayout()
         });
         if (initialResult != m_Graph.Nodes.end())
             canvas->SetSelectedNodeId(initialResult->Id);
-        auto frames = UI::Element<UIElement>().Class("lucai-frame-layer").Build();
-        m_FrameLayer = MakeWeakRef(frames.get());
+        const BoardLayout layout(GetOwnerManager());
+        auto frames = layout.Create("FrameLayer");
+        auto outlines = layout.Create("FrameLayer");
+        if (!frames || !outlines)
+            return;
+        outlines->AddClass("lucai-frame-outline-layer");
+        m_FrameLayer = MakeWeakRef(BoardLayout::Mount(*canvas, std::move(frames), true));
+        m_FrameOutlineLayer = MakeWeakRef(BoardLayout::Mount(*canvas, std::move(outlines)));
         m_FramesDirty = true;
-        canvas->InsertChild(0, std::move(frames));
-        auto outlines = UI::Element<UIElement>().Class("lucai-frame-layer", "lucai-frame-outline-layer").Build();
-        m_FrameOutlineLayer = MakeWeakRef(outlines.get());
-        canvas->AddChild(std::move(outlines));
         m_Canvas = MakeWeakRef(canvas.get());
-        host->AddChild(std::move(canvas));
+        BoardLayout::Mount(*host, std::move(canvas));
         RefreshFrames(true);
     }
 
@@ -530,8 +530,8 @@ void LucAiCanvasPanel::BindLayout()
         section->SetId("LucAiTaskSection");
         section->SetShowEnabledToggle(false);
         section->HideOptions();
-        section->GetContentRoot()->AddChild(inspector->TakeChild(settings));
-        inspector->AddChild(std::move(section));
+        BoardLayout::Mount(*section->GetContentRoot(), inspector->TakeChild(settings));
+        BoardLayout::Mount(*inspector, std::move(section));
     }
 
     auto bind = [this](StringId id, auto action) {
@@ -748,13 +748,13 @@ void LucAiCanvasPanel::SelectFrame(const std::string& id)
     if (!canvas || m_Cancel)
         return;
 
-    std::unordered_set<std::string> selected;
+    std::vector<std::string> selected;
     for (const auto& node : m_Graph.Nodes)
     {
         if (Parameter(node, kFrame) == id)
-            selected.insert(node.Id);
+            selected.push_back(node.Id);
     }
-    canvas->SetSelectedNodeIds(std::move(selected));
+    canvas->SetSelectedNodeIds(selected);
     m_SelectionDirty = true;
 }
 
@@ -776,17 +776,19 @@ void LucAiCanvasPanel::RemoveFrame(const std::string& id)
 
 std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, const std::string& name)
 {
-    auto frame = UI::Element<UIElement>().Id(id).Class("lucai-frame").Build();
-    auto header = UI::Element<UIElement>().Class("lucai-frame-header").Build();
-    auto select = UI::Element<Button>().Class("lucai-frame-action")
-        .Children(UI::Element<UIElement>().Class("lucai-icon", "lucai-icon-group")).Build();
+    auto frame = BoardLayout(GetOwnerManager()).Create("Frame");
+    if (!frame)
+        return {};
+    auto* select = frame->FindById<Button>("Select"_sid).Get();
+    auto* title = frame->FindById<TextField>("Title"_sid).Get();
+    auto* remove = frame->FindById<Button>("Remove"_sid).Get();
+    if (!select || !title || !remove)
+        return {};
+    frame->SetId(id);
     select->SetId("LucAiSelectFrame:" + id);
-    select->SetTooltip("Select frame members. Drag a selected node to move the frame.");
     select->SetOnClick([this, id](UIEvent&) { PostSafeAction([this, id] { SelectFrame(id); }); });
-    header->AddChild(std::move(select));
 
-    auto title = UI::Element<TextField>().Id("LucAiFrameTitle:" + id).Class("lucai-frame-title").Build();
-    title->SetTooltip("Rename frame");
+    title->SetId("LucAiFrameTitle:" + id);
     title->SetValueWithoutNotify(name);
     const auto editTitle = [this, id](const std::string& text) {
         if (m_Cancel || m_Graph.Extensions[kFrames].AsObject().GetString(id, "Frame") == text)
@@ -798,15 +800,9 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
     };
     title->SetOnValueChanging(editTitle);
     title->SetOnValueChanged(editTitle);
-    header->AddChild(std::move(title));
 
-    auto remove = UI::Element<Button>().Class("lucai-frame-action").Build();
     remove->SetId("LucAiRemoveFrame:" + id);
-    remove->SetText("×");
-    remove->SetTooltip("Remove frame");
     remove->SetOnClick([this, id](UIEvent&) { PostSafeAction([this, id] { RemoveFrame(id); }); });
-    header->AddChild(std::move(remove));
-    frame->AddChild(std::move(header));
     return frame;
 }
 
@@ -888,9 +884,12 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             if (!reconcile)
                 continue;
             auto widget = MakeFrame(id, frames->GetString(id, "Frame"));
-            frame = widget.get();
-            layer->AddChild(std::move(widget));
-            outlines->AddChild(UI::Element<UIElement>().Id(outlineId).Class("lucai-frame-outline").Build());
+            auto outline = BoardLayout(GetOwnerManager()).Create("FrameOutline");
+            if (!widget || !outline)
+                continue;
+            outline->SetId(outlineId);
+            frame = BoardLayout::Mount(*layer, std::move(widget));
+            BoardLayout::Mount(*outlines, std::move(outline));
         }
         const Mathematics::Rect rectOnCanvas{
             panX + rect.Left * zoom - padding,
@@ -994,7 +993,7 @@ void LucAiCanvasPanel::AddDroppedAssets(const std::vector<std::filesystem::path>
     if (!paths.empty())
     {
         Edit("Add assets to AI Board", [&] {
-            std::unordered_set<std::string> selected;
+            std::vector<std::string> selected;
             for (const auto& path : paths)
             {
                 std::error_code error;
@@ -1005,14 +1004,14 @@ void LucAiCanvasPanel::AddDroppedAssets(const std::vector<std::filesystem::path>
                 node.Parameters[kName] = PathToUtf8(path.filename());
                 node.Parameters[kFile] = PathToUtf8(path);
                 canvas->FindNearestNonOverlappingPosition(node, location.x, location.y, {}, node.PositionX, node.PositionY);
-                selected.insert(node.Id);
+                selected.push_back(node.Id);
                 m_Graph.Nodes.push_back(std::move(node));
                 location.x += kNodeGap;
             }
             if (!selected.empty())
             {
                 canvas->RebuildNodeWidgets();
-                canvas->SetSelectedNodeIds(std::move(selected));
+                canvas->SetSelectedNodeIds(selected);
                 OnGraphChanged();
             }
         });
@@ -1345,22 +1344,24 @@ void LucAiCanvasPanel::RefreshList()
             label = detail.empty() || missingImage ? "Needs input" : "Ready";
         }
         const auto name = NodeName(node);
-        auto copy = UI::Element<UIElement>().Class("lucai-task-copy")
-            .Children(
-                UI::Element<Label>().Class("lucai-task-name").Set(&Label::SetText, name),
-                UI::Element<Label>().Class("lucai-task-state", "inspector-state-pill", TaskStateClass(label))
-                    .Set(&Label::SetText, label));
-        if (m_ListExpanded && !m_Comparing && !detail.empty())
-            copy.Children(UI::Element<Label>().Class("lucai-task-detail").Set(&Label::SetText, detail));
-
-        auto row = UI::Element<Button>()
-            .Id("LucAiTask:" + node.Id)
-            .Class("lucai-button", "lucai-task-row")
-            .Set(&UIElement::SetTooltip, detail.empty() ? name : name + " · " + detail)
-            .Children(UI::Element<UIElement>().Class("lucai-icon", TaskIcon(node)), std::move(copy))
-            .Build();
+        auto row = BoardLayout(GetOwnerManager()).Create<Button>("TaskRow");
         if (!row)
             continue;
+        row->SetId("LucAiTask:" + node.Id);
+        row->SetTooltip(detail.empty() ? name : name + " · " + detail);
+        if (auto* icon = BoardLayout::Part(*row, "Icon"_sid))
+            icon->AddClass(TaskIcon(node));
+        SetLabel(BoardLayout::Part<Label>(*row, "Name"_sid), name);
+        if (auto* state = BoardLayout::Part<Label>(*row, "State"_sid))
+        {
+            state->AddClass(TaskStateClass(label));
+            state->SetText(label);
+        }
+        if (auto* description = BoardLayout::Part<Label>(*row, "Detail"_sid))
+        {
+            description->SetText(detail);
+            Show(description, m_ListExpanded && !m_Comparing && !detail.empty());
+        }
         SetClass(row.get(), "lucai-view-active", selected == &node);
         row->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
         scroll->AddContent(std::move(row));
@@ -1383,16 +1384,15 @@ void LucAiCanvasPanel::RefreshResults()
         const auto image = TaskOutput(node);
         if (image.empty())
             continue;
-        auto button = UI::Element<Button>().Id("LucAiResult:" + node.Id)
-            .Class("lucai-button", "lucai-result-tile")
-            .Set(&UIElement::SetTooltip, NodeName(node))
-            .Build();
+        auto button = BoardLayout(GetOwnerManager()).Create<Button>("Result");
         if (!button)
             continue;
+        button->SetId("LucAiResult:" + node.Id);
+        button->SetTooltip(NodeName(node));
         button->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
         auto* tile = button.get();
         SetClass(tile, "lucai-video-matte", node.TypeId == kGenerateVideo);
-        gallery->AddChild(std::move(button));
+        BoardLayout::Mount(*gallery, std::move(button));
         if (const auto& show = GetEditorAssetActions().ShowThumbnail)
             show(*tile, image, 128);
         hasResults = true;
@@ -1589,26 +1589,27 @@ void LucAiCanvasPanel::RefreshReferenceVersions(const Graph::Node* node)
     {
         const auto& item = versions->Versions[index];
         const auto label = "Version " + std::to_string(index + 1);
-        auto image = UI::Element<UIElement>().Class("lucai-reference-thumbnail").Build();
-        auto* thumbnail = image.get();
-        auto row = UI::Element<Button>().Id("LucAiReferenceThumbnail:" + std::to_string(index + 1))
-            .Class("lucai-button", "lucai-reference-row")
-            .Set(&UIElement::SetTooltip, (multiple ? "Compare " : "") + label + " · " +
-                ReferenceAuthor(item) + " · " + ReferenceDate(item.SavedAt)).Build();
+        auto row = BoardLayout(GetOwnerManager()).Create<Button>("ReferenceRow");
+        if (!row)
+            continue;
+        auto* thumbnail = BoardLayout::Part(*row, "Thumbnail"_sid);
+        if (!thumbnail)
+            continue;
+        row->SetId("LucAiReferenceThumbnail:" + std::to_string(index + 1));
+        row->SetTooltip((multiple ? "Compare " : "") + label + " · " +
+                        ReferenceAuthor(item) + " · " + ReferenceDate(item.SavedAt));
         SetClass(row.get(), "lucai-result-selected", item.Id == active);
-        row->AddChild(std::move(image));
-        row->AddChild(UI::Element<UIElement>().Class("lucai-reference-caption").Children(
-            UI::Element<Label>().Class("lucai-task-name").Set(&Label::SetText,
-                item.Id == active ? label + " · In use" : label),
-            UI::Element<Label>().Class("inspector-field-label").Set(&Label::SetText, ReferenceAuthor(item)),
-            UI::Element<Label>().Class("inspector-field-label").Set(&Label::SetText, ReferenceDate(item.SavedAt, true))).Build());
+        SetLabel(BoardLayout::Part<Label>(*row, "Name"_sid), item.Id == active ? label + " · In use" : label);
+        SetLabel(BoardLayout::Part<Label>(*row, "Author"_sid), ReferenceAuthor(item));
+        SetLabel(BoardLayout::Part<Label>(*row, "Date"_sid), ReferenceDate(item.SavedAt, true));
         row->SetOnClick([this, id = item.Id](UIEvent&) { PostSafeAction([this, id] { OpenComparison(id); }); });
-        gallery->AddChild(std::move(row));
+        BoardLayout::Mount(*gallery, std::move(row));
         const auto path = item.Id == versions->Current ? source : SharedReferenceVersionPath(source, item.Id);
         if (const auto file = ExistingImage(m_ProjectRoot, path); !file.empty() && GetEditorAssetActions().ShowThumbnail)
+        {
+            thumbnail->RemoveAllChildren();
             GetEditorAssetActions().ShowThumbnail(*thumbnail, file, 128);
-        else
-            thumbnail->AddChild(UI::Element<UIElement>().Class("lucai-icon", "lucai-icon-image").Build());
+        }
     }
 }
 
@@ -1952,7 +1953,7 @@ void LucAiCanvasPanel::StartRun(bool selectedOnly, bool compareTake)
     m_NextTask = m_Completed = m_Succeeded = 0;
     for (const auto& task : m_Tasks)
         m_TaskStatus.InsertOrAssign(task.NodeId, {"Queued", {}});
-    m_Cancel = std::make_shared<std::atomic<bool>>(false);
+    m_Cancel = std::make_shared<GenerationCancellation>();
     m_ListDirty = true;
     RefreshRunControls();
     StartNextTask();
@@ -1962,7 +1963,7 @@ void LucAiCanvasPanel::StopRun()
 {
     if (!m_Cancel)
         return;
-    m_Cancel->store(true);
+    m_Cancel->Stop();
     const auto& task = m_Tasks[m_NextTask];
     SetStatus(task.Video && !task.LocalVideo ? "Stopping locally. MiniMax may continue generating online…" :
                                                "Stopping generation…");
@@ -1970,8 +1971,10 @@ void LucAiCanvasPanel::StopRun()
 
 void LucAiCanvasPanel::StartNextTask()
 {
-    while (m_NextTask < m_Tasks.size() && !m_Cancel->load())
+    while (m_NextTask < m_Tasks.size())
     {
+        if (m_Cancel->Requested.load())
+            break;
         auto task = m_Tasks[m_NextTask];
         if (!task.UpstreamImageId.empty())
         {
@@ -1989,8 +1992,8 @@ void LucAiCanvasPanel::StartNextTask()
         const auto id = task.NodeId;
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
             if (task.LocalVideo)
-                return GenerateLocalCanvasVideo(task, root, *cancel);
-            return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
+                return GenerateLocalCanvasVideo(task, root, cancel->Requested);
+            return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, cancel->Requested);
         });
         if (!m_Job.IsValid())
         {
@@ -2038,7 +2041,7 @@ void LucAiCanvasPanel::FinishTask()
         m_ResultsDirty = true;
     }
     else
-        m_TaskStatus.InsertOrAssign(id, {m_Cancel->load() ? "Stopped" : "Failed", result.Error});
+        m_TaskStatus.InsertOrAssign(id, {m_Cancel->Requested.load() ? "Stopped" : "Failed", result.Error});
 
     ++m_Completed;
     ++m_NextTask;
@@ -2049,7 +2052,7 @@ void LucAiCanvasPanel::FinishTask()
 
 void LucAiCanvasPanel::FinishRun()
 {
-    const bool stopped = m_Cancel->load();
+    const bool stopped = m_Cancel->Requested.load();
     for (; m_NextTask < m_Tasks.size(); ++m_NextTask)
         m_TaskStatus.InsertOrAssign(m_Tasks[m_NextTask].NodeId, {"Stopped", {}});
     m_Cancel.reset();

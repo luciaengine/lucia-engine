@@ -1,6 +1,6 @@
-#include "Panels/LucAiCanvas/CanvasImageGenerator.h"
-#include "Panels/LucAiCanvas/CanvasBoardMerge.h"
-#include "Panels/LucAiCanvas/CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 
 #include "AssetCore/GUID.h"
 #include "FileSystem/FileSystem.h"

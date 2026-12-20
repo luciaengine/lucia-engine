@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <semaphore>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -36,11 +37,25 @@ std::filesystem::path ResolveCanvasOutput(const std::filesystem::path& projectRo
 /// Project-relative cache path for a video received from collaboration.
 std::filesystem::path SharedVideoPreviewPath(const std::filesystem::path& relative);
 
+// A single blocking generation job can be inside an HTTP call or waiting for the
+// next status query. Stop both without polling or submitting a second generation.
+struct GenerationCancellation
+{
+    std::atomic<bool> Requested{false};
+    std::binary_semaphore Wake{0};
+
+    void Stop()
+    {
+        if (!Requested.exchange(true))
+            Wake.release();
+    }
+};
+
 /// Execute on a blocking job channel. The result file is relative to the project.
 GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel);
 GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,
-                                     const std::atomic<bool>& cancel);
+                                     GenerationCancellation& cancellation);
 /// Empty when the local backend has an executable and a weights directory.
 std::string LocalVideoConfigurationError();
 GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,

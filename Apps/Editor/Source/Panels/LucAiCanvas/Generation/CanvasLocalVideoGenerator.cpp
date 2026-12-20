@@ -1,5 +1,5 @@
 #include "CanvasImageGenerator.h"
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 
 #include "AssetCore/GUID.h"
 #include "Engine/Build/CancellableShellProcess.h"
@@ -8,11 +8,12 @@
 #include "Platform/HttpClient.h"
 #include "Platform/Process.h"
 #include "Types/ByteBuffer.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
-#include <charconv>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <limits>
@@ -49,9 +50,8 @@ bool IsLoopbackAddress(std::string_view address)
     if (!address.starts_with(prefix))
         return false;
     address.remove_prefix(prefix.size());
-    unsigned port = 0;
-    const auto result = std::from_chars(address.data(), address.data() + address.size(), port);
-    return result.ec == std::errc{} && result.ptr == address.data() + address.size() && port > 0 && port <= 65535;
+    const auto port = ParseUnsigned(address);
+    return port && *port > 0 && *port <= 65535;
 }
 #endif
 
@@ -259,7 +259,7 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
         auto filter = "crop=" + std::to_string(framing.ContentWidth) + ":" + std::to_string(framing.ContentHeight) + ":" +
                       std::to_string(framing.Left) + ":" + std::to_string(framing.Top);
         if (framing.KeepBlackBars)
-            filter += "," + BlackPadding(framing);
+            filter = Join(std::array{filter, BlackPadding(framing)}, ",");
         filter += ",setsar=1";
         if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(file), "-vf", filter,
                 "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", "-c:a", "copy",
