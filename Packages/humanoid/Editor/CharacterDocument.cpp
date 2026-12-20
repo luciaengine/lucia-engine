@@ -1,5 +1,6 @@
 #include "Sculpt.h"
 #include "CharacterDocument.h"
+#include "ImportedLoops.h"
 
 #include "Assets/ModelAsset.h"
 
@@ -66,6 +67,7 @@ bool CharacterDocument::Open(std::string_view bytes, std::string& error)
     }
     Model = std::move(model);
     Binary = bytes.substr(kJsonOffset + length);
+    ImportedLoops::Apply(*this);
     error.clear();
     return true;
 }
