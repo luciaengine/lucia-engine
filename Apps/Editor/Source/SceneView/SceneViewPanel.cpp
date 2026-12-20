@@ -48,6 +48,7 @@
 #include "Components/Rendering/PostProcessVolume.h"
 #include "SceneView/SceneViewToolStrip.h"
 #include "SceneView/SceneViewToolStripRegistry.h"
+#include "SceneView/Moss/MossBrush.h"
 #include "Assets/DownloadPillOverlay.h"
 #include "UI/ViewOverlay/ViewOverlayHost.h"
 #include "Assets/Polyhaven/PolyhavenDownloadManager.h"
@@ -2121,6 +2122,8 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
         return;
 
     UpdateRegisteredToolStripEntries();
+    if (auto* viewport = GetViewportForOverlay())
+        Editor::UpdateMossBrushPalette(*viewport, *m_Controller);
 
     const bool allowSceneTools = !m_MeasureToolEnabled;
     const bool isSelectionTool =

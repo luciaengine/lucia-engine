@@ -149,16 +149,62 @@ renderer.setAnimationLoop(time => {
 """
 
 
+MEADOW_HOST = """import * as THREE from 'three';
+import { createStandGeometry } from './Source/src/geometry.js';
+
+const renderer = new THREE.WebGLRenderer();
+document.body.appendChild(renderer.domElement);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0xa6c9df);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.02, 30);
+camera.position.set(1.7, 1.05, 2.4);
+camera.lookAt(0, 0.2, 0);
+const roots = [];
+for (let row = 0; row < 14; row++) {
+    for (let column = 0; column < 14; column++) {
+        const angle = (row * 14 + column) * 2.39996;
+        roots.push({x: (column - 6.5) * 0.14 + 0.035 * Math.sin(angle),
+                    z: (row - 6.5) * 0.14 + 0.035 * Math.cos(angle), yaw: angle});
+    }
+}
+const grass = new THREE.Mesh(createStandGeometry('meadow', {roots, lod: 'near'}),
+    new THREE.MeshBasicMaterial({color: 0x80ad54, vertexColors: true, side: THREE.DoubleSide}));
+scene.add(grass);
+const soil = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 2.2),
+    new THREE.MeshBasicMaterial({color: 0x544731}));
+soil.rotation.x = -Math.PI / 2;
+soil.position.y = -0.003;
+scene.add(soil);
+renderer.setAnimationLoop(() => renderer.render(scene, camera));
+"""
+
+
 def convert(source, dest, url, commit, mode):
     name = package_name(url)
     water = source / "src/water-surface.js"
-    watery = (read_object(source / "package.json").get("name") == "wateryjs" and water.is_file()
+    manifest = read_object(source / "package.json")
+    geometry = source / "src/geometry.js"
+    meadow = (manifest.get("name") == "weedsjs" and isinstance(manifest.get("exports"), dict)
+              and manifest["exports"].get("./geometry") == "./src/geometry.js" and geometry.is_file()
+              and "export function createStandGeometry(" in geometry.read_text(encoding="utf-8"))
+    watery = (manifest.get("name") == "wateryjs" and water.is_file()
               and "export function createWaterSurface(" in water.read_text(encoding="utf-8"))
     inline = False
     if watery:
         feature = "Water Surface"
         entry = "water.mjs"
         native = "OceanSurface.Enabled = true\n"
+        mapping = "Lucia ocean surface"
+    elif meadow:
+        feature = "Meadow Grass"
+        entry = "meadow.mjs"
+        mapping = "Lucia terrain grass"
+        native = ("Terrain.enabled = true\nTerrain.sizeX = 12\nTerrain.sizeZ = 12\n"
+                  "Terrain.heightScale = 0\nTerrain.samplesPerMeter = 2\nTerrain.renderLayers = [0]\n"
+                  "TerrainGrass.enabled = true\nTerrainGrass.bladesPerSquareMeter = 160\n"
+                  "TerrainGrass.bladeHeight = 0.5\nTerrainGrass.bladeWidth = 0.025\n"
+                  "TerrainGrass.maskThreshold = 0\n")
     else:
         script, code, inline = find_script(source)
         entry = "Source/" + script.as_posix()
@@ -171,22 +217,23 @@ def convert(source, dest, url, commit, mode):
                           + number + r",\s*" + number + r",\s*" + number + r"\s*\)", code)
         if bloom and "postprocessing/UnrealBloomPass.js" in code:
             feature = "Bloom"
+            mapping = "Lucia global bloom volume"
             strength, radius, threshold = bloom.groups()
             native = ("PostProcessVolume.enabled = true\nPostProcessVolume.isGlobal = true\n"
                       f"BloomEffect.enabled = true\nBloomEffect.intensity = {strength}\n"
                       f"BloomEffect.scatter = {radius}\nBloomEffect.threshold = {threshold}\n")
     if mode == "native" and native is None:
         raise ValueError("No native Lucia mapping for this example. Choose Keep Three.js.")
-    mapping = ("Lucia ocean surface" if watery else "Lucia global bloom volume") if mode == "native" else "Three.js scene"
     if mode == "source":
+        mapping = "Three.js scene"
         (dest / ".assetignore").write_text("Source/\nThree/\n", encoding="utf-8")
         install_three(source, dest / "Three")
         shutil.copytree(source, dest / "Source", ignore=shutil.ignore_patterns(".git", "node_modules"))
         if inline:
             with (dest / entry).open("x", encoding="utf-8") as file:
                 file.write(code)
-        if watery:
-            (dest / entry).write_text(WATER_HOST, encoding="utf-8")
+        if watery or meadow:
+            (dest / entry).write_text(WATER_HOST if watery else MEADOW_HOST, encoding="utf-8")
         fields = (f'ThreeJsScene.entryScript = "Packages/{name}/{entry}"\n'
                   f'ThreeJsScene.threeRoot = "Packages/{name}/Three"\n')
     else:

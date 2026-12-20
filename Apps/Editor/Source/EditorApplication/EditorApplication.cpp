@@ -168,6 +168,7 @@
 #include "Thumbnails/SpriteFramesThumbnailHandler.h"
 #include "Thumbnails/TileThumbnailHandler.h"
 #include "TileMap/TileMapEditorIntegration.h"
+#include "SceneView/Moss/MossBrush.h"
 #include "Panels/AssetsPanel.h"
 #include "Panels/TodoPanel.h"
 #include "Panels/BookmarksPanel.h"
@@ -5579,6 +5580,7 @@ bool EditorApplication::Initialize()
             tileMap.UI = main ? main->ui.get() : nullptr;
             m_TileMapEditor = std::make_unique<Editor::TileMapEditorIntegration>();
             m_TileMapEditor->Attach(tileMap);
+            Editor::RegisterMossBrush();
         }
         if (m_EditorToolbar)
             m_EditorToolbar->Refresh();
