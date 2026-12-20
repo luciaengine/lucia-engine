@@ -141,8 +141,10 @@ vec4 SampleCatmullRom(sampler2D tex, vec2 uv)
 // else camera reprojection of the depth-reconstructed position. Also returns
 // the expected previous NDC depth for the disocclusion test (negative = no
 // estimate: mover pixels reproject exactly, skip depth rejection for them).
-vec2 MotionAt(ivec2 p, float depth, out float expectedPrevDepth)
+vec2 MotionAt(ivec2 p, float depth, out float expectedPrevDepth, out bool isMoverMV)
 {
+    vec2 mv = texelFetch(uMV, p, 0).rg;
+    isMoverMV = mv.x < kMVSentinel;
     // The CPU compared unjittered camera bytes and scene epochs. Avoid the
     // far-view matrix roundoff of reconstructing a provably zero velocity.
     if (Taa.uParams2.w < -0.5)
@@ -151,8 +153,7 @@ vec2 MotionAt(ivec2 p, float depth, out float expectedPrevDepth)
         return vec2(0.0);
     }
     expectedPrevDepth = -1.0;
-    vec2 mv = texelFetch(uMV, p, 0).rg;
-    if (mv.x < kMVSentinel)
+    if (isMoverMV)
         return mv;
     vec2 uv = (vec2(p) + 0.5) * Taa.uExtent.zw;
     return GE_CameraMotion(uv, depth, Taa.uInvViewProj, Taa.uPrevViewProj, expectedPrevDepth);
@@ -223,12 +224,13 @@ void main()
     // nonnegative bilinear kernel there, and suppress current-sample unsharp.
     float depthRange = (closestDepth - farthestDepth) / max(closestDepth, 1e-5);
     float interior = 1.0 - smoothstep(0.002, 0.02, depthRange);
-    vec3 current = texture(uSceneColor, uv + Taa.uParams2.xy).rgb;
+    vec3 center = texture(uSceneColor, uv + Taa.uParams2.xy).rgb;
+    vec3 current = center;
     if (interior > 0.0)
         current = mix(current, SampleCatmullRom(uSceneColor, uv + Taa.uParams2.xy).rgb, interior);
     float expectedPrevDepth;
-    vec2 mv = MotionAt(closestPx, closestDepth, expectedPrevDepth);
-    bool isMoverMV = texelFetch(uMV, closestPx, 0).r < kMVSentinel;
+    bool isMoverMV;
+    vec2 mv = MotionAt(closestPx, closestDepth, expectedPrevDepth, isMoverMV);
 
     vec2 prevUv = uv - mv;
     bool offscreen = any(lessThan(prevUv, vec2(0.0))) || any(greaterThan(prevUv, vec2(1.0)));
@@ -237,7 +239,7 @@ void main()
     // and history. Raster-phase bounds otherwise clip a stable history toward
     // each phase of edge coverage, producing flicker even at rest.
     vec3 currYCoCg = RGBToYCoCg(current);
-    vec3 minCurrent = texture(uSceneColor, uv + Taa.uParams2.xy).rgb;
+    vec3 minCurrent = center;
     vec3 maxCurrent = minCurrent;
     vec3 m1 = currYCoCg;
     vec3 m2 = currYCoCg * currYCoCg;
@@ -341,9 +343,7 @@ void main()
         // shimmer). A nearest tap matches the reprojection at static edges (no
         // false reject) while a genuine disocclusion under motion still
         // mismatches (real reject preserved).
-        ivec2 histTexel =
-            ivec2(clamp(prevUv * Taa.uExtent.xy, vec2(0.0), Taa.uExtent.xy - vec2(1.0)));
-        float storedPrevDepth = texelFetch(uHistory, histTexel, 0).a;
+        float storedPrevDepth = footprintHistoryDepth;
         float tolerance = Taa.uParams1.y * max(expectedPrevDepth, storedPrevDepth) + 1e-4;
         if (abs(expectedPrevDepth - storedPrevDepth) > tolerance)
         {
