@@ -401,8 +401,8 @@ TEST(SssrPrefilterFootprint, ScarcityAlsoDrivesTheFootprint)
     const std::string prefilter = ReadSssrShaderSource("ScreenSpaceReflections/sssr_prefilter.comp");
     ASSERT_FALSE(prefilter.empty());
 
-    EXPECT_NE(prefilter.find("float coverage = localWeight / kDriveSamples;"), std::string::npos)
-        << "coverage must come from the same confidence-gated window as the variance";
+    EXPECT_NE(prefilter.find("float coverage = (localWeight + environmentSamples) / kDriveSamples;"), std::string::npos)
+        << "traced environment rays count toward coverage without entering hit variance";
     EXPECT_NE(prefilter.find("max(variation, 1.0 - coverage)"), std::string::npos)
         << "the footprint must widen on scarcity as well as on variance";
 

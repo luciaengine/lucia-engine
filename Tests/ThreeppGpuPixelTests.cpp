@@ -1325,6 +1325,9 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         depthPixels[2 * kSize + x] = ComputeReverseZDepthAtViewZ(proj, 4.91f);
     std::vector<uint64_t> normalRoughPixels(static_cast<size_t>(kSize) * kSize, glm::packHalf4x16(encodedMirror));
     normalRoughPixels[0u] = glm::packHalf4x16(encodedRough);
+    // Reflect down, away from the ceiling. This ray observes the environment.
+    const auto down = Mathematics::OctahedralEncode(Mathematics::Vector3{0.0f, -1.0f, -1.0f}.Normalize());
+    normalRoughPixels[8 * kSize + 7] = glm::packHalf4x16(glm::vec4(down.x, down.y, 0.02f, 0.0f));
     // A bright receiver borders the dark ceiling. Only ceiling texels can
     // contribute to its reflection, including the red gradient along row 2.
     std::vector<uint64_t> envPixels(static_cast<size_t>(kSize) * kSize,
@@ -1528,6 +1531,7 @@ TEST(ThreeppGpuPixelTests, RtReflectionsTraceProducesHitRadianceOnRayQueryDevice
         EXPECT_NEAR(mirrorHit.z, 2.18f, 0.1f);
         EXPECT_NEAR(mirrorHit.w, 1.0f, 0.01f);
         EXPECT_FLOAT_EQ(fallbackRad.w, 0.0f);
+        EXPECT_FLOAT_EQ(UnpackHalf4At(radPacked, kSize, 7u, 8u).w, -1.0f);
 
         // A ray from the row above reaches a different part of the ceiling.
         // No matching depth is present there, so it has no screen endpoint.

@@ -68,8 +68,8 @@ void main()
     if (any(greaterThanEqual(px, size)))
         return;
 
-    // Zero confidence leaves the forward probe intact. The scene color at
-    // the receiver contains direct light too and cannot be a miss sample.
+    // Zero means no sample. A traced environment ray has negative alpha until
+    // the prefilter computes how much of the forward probe to retain.
     vec4 radiance = vec4(0.0);
     vec4 hit = vec4(0.0);
     vec4 nr = texelFetch(uNormalRoughness, px, 0);
@@ -145,6 +145,11 @@ void main()
                     hit = vec4(-1.0, -1.0, t, confidence);
                 }
             }
+        }
+        else
+        {
+            radiance.a = -1.0;
+            hit = vec4(-1.0, -1.0, 0.0, 1.0);
         }
     }
     imageStore(uRadianceOut, px, radiance);
