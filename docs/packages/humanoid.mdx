@@ -132,9 +132,15 @@ Use meter-scale rigs with a Y-up root and recognizable left and right foot names
 
 Characters using the same clips and compatible skeletons share the search database while their graphs are active. Each character keeps its own playback time and foot contacts. Changing a clip or the rest skeleton rebuilds the affected index.
 
-The node uses two-bone IK to hold a planted ankle in world space until the foot lifts or the target moves out of reach. Use a hip, knee and ankle chain with unit scale. The lock reduces sliding on level ground. It does not find the height of stairs or uneven terrain.
+The node uses two-bone IK to hold a planted ankle in world space until the foot lifts or the target moves out of reach. Use a hip, knee and ankle chain with unit scale. For uneven ground, give the walking surface a solid physics collider. Each foot samples up to 26 cm above and below the character's ground level. The ankle follows the surface normal and the hips can drop to reach a lower foothold. The solver ignores triggers, steep walls and the character's own body. It releases the feet during detected jumps. Use a character controller to follow changes in elevation beyond that range.
 
 Add physics colliders to obstacles. The matcher checks the next 0.6 seconds of travel against solid colliders, ignoring the character's own body and triggers. Include idle, slower and sidestep clips to give it alternatives. If no clear candidate is found, the node can hold the current pose. A movement controller still needs to handle collisions and route planning, especially when it drives an in-place animation.
+
+### Pass other walkers
+
+Use **Motion Matching** as the graph's output source on each walker. Give the model traveling clips and enable **Root Motion Local** so the Animator moves the character. The graph takes a snapshot of the walkers before moving them. Each walker checks the next 1.15 seconds for close approaches, tries passing on either side, then slows or yields if it cannot pass. It resumes the requested heading once clear.
+
+This local steering works without a navigation map. It uses a fixed 72 cm separation target for human-sized characters. It cannot change movement imposed by an external controller or supply a route around a dead end. For in-place clips or longer routes, use navigation to steer the controller and feed its velocity into the graph.
 
 ## Edit a placed character
 

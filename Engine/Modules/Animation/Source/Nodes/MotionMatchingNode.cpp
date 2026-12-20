@@ -431,6 +431,8 @@ struct MotionMatchingNode::State
         bool Planted = false;
     };
     std::array<Contact, kFootCount> Feet{};
+    Vector3 Travel;
+    void AvoidCrowd(const MotionEnvironment* frame, AnimationPose& pose, float dt);
     bool Waiting = false;
     Vector3 Origin;
     Quaternion Alignment;
@@ -492,6 +494,17 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
     const Vector3 root = extracted ? (Last.BoneCount ? pose.Positions[0] - Last.Positions[0] : Vector3{})
                                    : pose.Positions[0];
     const Quaternion facing = extracted ? Quaternion::Identity() : pose.Rotations[0];
+    struct Placement
+    {
+        Vector3 Local;
+        Vector3 Correction;
+        Quaternion Tilt;
+        float Weight = 0;
+    };
+    std::array<Placement, kFootCount> placements{};
+    const auto body = rotation * facing;
+    float lower = 0;
+    uint32 pelvis = kMissing;
     for (size_t side = 0; side < Feet.size(); ++side)
     {
         const uint32 foot = Index->Feet[side];
@@ -504,33 +517,156 @@ void MotionMatchingNode::State::LockFeet(const EvaluationContext& ctx, Animation
         if (hip >= knee || hip == 0)
             continue;
         auto& contact = Feet[side];
+        auto& placement = placements[side];
         const Vector3 local = FootPosition(*Skeleton, pose, foot);
+        placement.Local = local;
         const auto world = position + rotation.Rotate(root + facing.Rotate(local));
         const float lift = local.y - Active->Floor[side];
-        // Hysteresis keeps a planted ankle from flickering during a weight transfer.
         constexpr float kPlantHeight = 0.025f;
         constexpr float kReleaseHeight = 0.065f;
         constexpr float kMaxReach = 0.18f;
-        if (!contact.Planted)
-        {
-            if (lift <= kPlantHeight)
-                contact = {world, true};
-            continue;
-        }
-        const Vector3 delta = rotation.Conjugated().Rotate(contact.Anchor - world);
-        if (lift >= kReleaseHeight || delta.LengthSquared() > kMaxReach * kMaxReach)
-        {
+        if (lift >= kReleaseHeight || (contact.Planted && (contact.Anchor - world).LengthSquared() > kMaxReach * kMaxReach))
             contact.Planted = false;
-            continue;
+        if (!contact.Planted && lift <= kPlantHeight)
+            contact = {world, true};
+
+        Vector3 delta = contact.Planted ? contact.Anchor - world : Vector3{};
+        placement.Weight = contact.Planted ? Math::Clamp01((kReleaseHeight - lift) / (kReleaseHeight - kPlantHeight)) : 0;
+
+        // Sample below the locked point, keeping the authored ankle-to-sole
+        // distance. Raised ground also lifts a swinging toe before it plants.
+        auto probe = contact.Planted ? contact.Anchor : world;
+        probe.Y = position.Y;
+        float height = 0;
+        Vector3 normal;
+        if (environment && environment->Ground(probe, height, normal))
+        {
+            delta.y = height;
+            if (height > 0)
+            {
+                if (!contact.Planted)
+                    delta.y = std::max(0.0f, height - std::max(lift, 0.0f));
+                placement.Weight = 1;
+            }
+            if (contact.Planted)
+            {
+                const Vector3 up(0, 1, 0);
+                const Vector3 axis = Vector3::Cross(up, normal);
+                const Quaternion tilt = Quaternion(1 + normal.y, axis.x, axis.y, axis.z).Normalized();
+                placement.Tilt = body.Conjugated() * tilt * body;
+            }
+            // Drop the common parent on downhill steps so a straight leg can
+            // reach the lower surface without stretching or changing root travel.
+            uint32 ancestor = hip;
+            while (parents[ancestor] > 0 && static_cast<uint32>(parents[ancestor]) < ancestor)
+                ancestor = static_cast<uint32>(parents[ancestor]);
+            if (parents[ancestor] == 0 && height * placement.Weight < lower)
+            {
+                pelvis = ancestor;
+                lower = height * placement.Weight;
+            }
         }
-        if (delta.LengthSquared() < 1e-10f)
-            continue;
-        const float weight = Math::Clamp01((kReleaseHeight - lift) / (kReleaseHeight - kPlantHeight));
-        const Vector3 target = pose.Positions[0] + pose.Rotations[0].Rotate(local + facing.Conjugated().Rotate(delta));
-        const Quaternion ankle = pose.Rotations[hip] * pose.Rotations[knee] * pose.Rotations[foot];
-        TwoBoneIKNode::SolveTwoBoneIK(pose, parents, hip, knee, foot, target, weight);
-        pose.Rotations[foot] = (pose.Rotations[hip] * pose.Rotations[knee]).Conjugated() * ankle;
+        placement.Correction = body.Conjugated().Rotate(delta * placement.Weight);
     }
+
+    const Vector3 shift = body.Conjugated().Rotate(Vector3(0, lower, 0));
+    if (pelvis != kMissing)
+        pose.Positions[pelvis] = pose.Positions[pelvis] + shift;
+    for (size_t side = 0; side < Feet.size(); ++side)
+    {
+        const auto& placement = placements[side];
+        const uint32 foot = Index->Feet[side];
+        if (foot >= pose.BoneCount || placement.Weight <= 0)
+            continue;
+        const uint32 knee = static_cast<uint32>(parents[foot]);
+        const uint32 hip = static_cast<uint32>(parents[knee]);
+        Quaternion parentRotation;
+        for (uint32 bone = hip; parents[bone] > 0 && static_cast<uint32>(parents[bone]) < bone;)
+        {
+            bone = static_cast<uint32>(parents[bone]);
+            parentRotation = pose.Rotations[bone] * parentRotation;
+        }
+        const Quaternion ankle = pose.Rotations[hip] * pose.Rotations[knee] * pose.Rotations[foot];
+        const auto tilt = Quaternion::Slerp(Quaternion::Identity(), placement.Tilt, placement.Weight);
+        const auto target = pose.Positions[0] + pose.Rotations[0].Rotate(placement.Local + placement.Correction);
+        if ((placement.Correction - shift).LengthSquared() > 1e-10f)
+            TwoBoneIKNode::SolveTwoBoneIK(pose, parents, hip, knee, foot, target, 1);
+        pose.Rotations[foot] = (pose.Rotations[hip] * pose.Rotations[knee]).Conjugated() *
+                               parentRotation.Conjugated() * tilt * parentRotation * ankle;
+    }
+}
+
+MotionEnvironment::Agent MotionMatchingNode::DescribeAgent(const MotionEnvironment& frame) const
+{
+    MotionEnvironment::Agent agent{frame.Position, frame.Rotation.Rotate(m_State->Travel), frame.Owner};
+    if (!frame.ExtractRoot && m_State->Last.BoneCount)
+        agent.Position = agent.Position + frame.Rotation.Rotate(m_State->Last.Positions[0]);
+    return agent;
+}
+
+void MotionMatchingNode::State::AvoidCrowd(const MotionEnvironment* frame, AnimationPose& pose, float dt)
+{
+    Travel = {};
+    if (!Last.BoneCount || dt <= 0)
+        return;
+
+    const Vector3 step = pose.Positions[0] - Last.Positions[0];
+    Travel = Vector3(step.x, 0, step.z) / dt;
+    if (!frame || frame->Crowd.empty() || Active->Jump || Travel.LengthSquared() < 0.0001f)
+        return;
+
+    const auto origin = frame->ExtractRoot ? frame->Position : frame->Position + frame->Rotation.Rotate(Last.Positions[0]);
+    const Vector3 forward = frame->Rotation.Rotate(Travel);
+    constexpr float kClearance = 0.72f;
+    constexpr float kLookAhead = 1.15f;
+    const auto safe = [&](Vector3 velocity) {
+        for (const auto& peer : frame->Crowd)
+        {
+            if (peer.Owner == frame->Owner)
+                continue;
+            Vector3 separation = peer.Position - origin;
+            if (std::abs(separation.y) > 1.6f)
+                continue;
+            separation.y = 0;
+            Vector3 approach = velocity - peer.Velocity;
+            approach.y = 0;
+            const float closing = Vector3::Dot(separation, approach);
+            if (closing <= 0)
+                continue;
+            const float time = std::min(kLookAhead, closing / std::max(approach.LengthSquared(), 1e-8f));
+            if ((separation - approach * time).LengthSquared() < kClearance * kClearance)
+                return false;
+        }
+        return true;
+    };
+    if (safe(forward))
+        return;
+
+    // Prefer the same local passing side for head-on traffic. Keep the stride
+    // length when possible, then try shorter steps before yielding in place.
+    Vector3 chosen;
+    bool found = false;
+    for (float scale : {1.0f, 0.5f})
+    {
+        for (int turn : {0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6})
+        {
+            const auto yaw = Quaternion::FromAxisAngle(Vector3(0, 1, 0), turn * 0.24f);
+            const auto velocity = yaw.Rotate(forward) * scale;
+            if (!safe(velocity) || frame->Blocked(origin, origin + velocity * (3 * kHorizon)))
+                continue;
+            chosen = frame->Rotation.Conjugated().Rotate(velocity);
+            found = true;
+            break;
+        }
+        if (found)
+            break;
+    }
+    const Vector3 correction = (chosen - Travel) * dt;
+    // Carry the correction through sampling and loop wraps. A one-frame offset
+    // would be paid back by the next extracted root delta.
+    Origin = Origin + correction;
+    pose.Positions[0] = pose.Positions[0] + correction;
+    Travel = chosen;
 }
 
 bool MotionMatchingNode::State::Blocked(const MotionEnvironment* environment, std::span<const float> path) const
@@ -695,6 +831,7 @@ void MotionMatchingNode::State::Advance(const EvaluationContext& ctx, float dt, 
             pose.Rotations[i] = Quaternion::Slerp(Quaternion::Identity(), Offset.Rotations[i], weight) * pose.Rotations[i];
         }
     }
+    AvoidCrowd(ctx.Environment, pose, dt);
     LockFeet(ctx, pose);
     std::swap(Previous, Last);
     Last.CopyFrom(pose);
@@ -741,6 +878,7 @@ void MotionMatchingNode::Evaluate(EvaluationContext& ctx, AnimationPose& outPose
         state.Select(ctx);
     if (state.Waiting)
     {
+        state.Travel = {};
         state.UntilSearch -= dt;
         outPose.CopyFrom(state.Last.BoneCount ? state.Last : state.Index->Rest);
     }

@@ -4190,3 +4190,102 @@ TEST_F(MotionMatchingTests, SelectsAnUnblockedStopAndResumesWhenThePathClears)
     Tick(2, 10);
     EXPECT_GT(Pose.Positions[0].z, stopped + 0.65f);
 }
+
+TEST_F(MotionMatchingTests, FeetFollowRaisedAndSlopingGroundAndReleaseOverGaps)
+{
+    struct Ramp final : Animation::MotionEnvironment
+    {
+        bool Present = true;
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            if (!Present)
+                return false;
+            height = 0.12f;
+            normal = Mathematics::Vector3(0, 0.96f, -0.28f);
+            return true;
+        }
+    } ramp;
+    Context.Environment = &ramp;
+    Skeleton.BoneCount = 4;
+    Skeleton.Parent = {-1, 0, 1, 2};
+    Skeleton.BoneNames = {"root", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"};
+    Skeleton.RestTranslation = {0, 0, 0, 0, 1, 0, 0, -0.45f, 0.16f, 0, -0.45f, -0.16f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Tick(0, 8);
+    auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].y, 0.22f, 0.001f);
+    EXPECT_NEAR(world.Rotations[3].Rotate(Mathematics::Vector3(0, 1, 0)).z, -0.28f, 0.001f);
+    ramp.Present = false;
+    Tick(0, 8);
+    world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].y, 0.10f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, SteersPastOncomingTrafficAndReturnsToForwardTravel)
+{
+    Animation::MotionEnvironment environment;
+    environment.ExtractRoot = true;
+    environment.Owner = 1;
+    environment.Position.X = 10000000;
+    Animation::MotionEnvironment::Agent peer{environment.Position, Mathematics::Vector3(0, 0, -1), 2};
+    peer.Position.Z = 2;
+    environment.Crowd = {&peer, 1};
+    Context.Environment = &environment;
+    Matching->AddClip(LocomotionClip(1, 0, 0));
+    Tick(1, 1);
+    float closest = 3;
+    for (int i = 0; i < 50; ++i)
+    {
+        const auto previous = Pose.Positions[0];
+        Tick(1, 1);
+        environment.Position = environment.Position + (Pose.Positions[0] - previous);
+        peer.Position.Z -= Context.DeltaTime;
+        closest = std::min(closest, (peer.Position - environment.Position).Length());
+    }
+    EXPECT_GT(closest, 0.55f);
+    EXPECT_GT(environment.Position.Z, 2.0);
+    const auto previous = Pose.Positions[0];
+    Tick(1, 1);
+    EXPECT_NEAR(Pose.Positions[0].x, previous.x, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, ReciprocalAvoidanceKeepsBothWalkersMovingOnSeparateSides)
+{
+    Animation::MotionMatchingNode opposite(GUID{});
+    const auto walk = LocomotionClip(1, 0, 0);
+    Matching->AddClip(walk);
+    opposite.AddClip(walk);
+    Animation::MotionEnvironment a, b;
+    a.Owner = 1;
+    b.Owner = 2;
+    a.ExtractRoot = b.ExtractRoot = true;
+    a.Position.Z = -2;
+    b.Position.Z = 2;
+    b.Rotation = Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0, 1, 0), 3.14159265f);
+    Animation::AnimationPose other;
+    Context.Environment = &a;
+    Tick(1, 1);
+    Context.Environment = &b;
+    opposite.Evaluate(Context, other);
+    float closest = 4;
+    for (int i = 0; i < 80; ++i)
+    {
+        const std::array agents{Matching->DescribeAgent(a), opposite.DescribeAgent(b)};
+        a.Crowd = b.Crowd = agents;
+        const auto first = Pose.Positions[0];
+        const auto second = other.Positions[0];
+        Context.Environment = &a;
+        Tick(1, 1);
+        Context.Environment = &b;
+        opposite.Evaluate(Context, other);
+        a.Position = a.Position + (Pose.Positions[0] - first);
+        b.Position = b.Position + b.Rotation.Rotate(other.Positions[0] - second);
+        closest = std::min(closest, (a.Position - b.Position).Length());
+    }
+    EXPECT_GT(closest, 0.6f);
+    EXPECT_GT(a.Position.Z, 1.5);
+    EXPECT_LT(b.Position.Z, -1.5);
+}
