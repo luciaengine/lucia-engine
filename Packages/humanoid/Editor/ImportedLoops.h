@@ -17,6 +17,34 @@ class ImportedLoops : private GlbBuilder
     using Json = nlohmann::json;
     using Quaternion = Mathematics::Quaternion;
 
+    // glTF permits any JSON value in extras. Leave a non-object root intact.
+    static auto& MetadataOwner(auto& model)
+    {
+        if (model.contains("extras") && !model.at("extras").is_object() &&
+            model.contains("asset") && model.at("asset").is_object())
+            return model.at("asset");
+        return model;
+    }
+
+    // Accumulate across moving channels so a single reversing joint at the
+    // top of its swing does not decide the direction of the whole pose.
+    struct Seam
+    {
+        double Range = 0;
+        double Gap = 0;
+        double Incoming = 0;
+        double Outgoing = 0;
+        double Alignment = 0;
+
+        bool Continuous() const
+        {
+            // Require a near return, visible movement on both sides and
+            // directions within 60 degrees. A return to rest is not enough.
+            return Gap < .04 * Range && Incoming > .0025 * Range && Outgoing > .0025 * Range &&
+                   Alignment > .5 * std::sqrt(Incoming * Outgoing);
+        }
+    };
+
     struct Track
     {
         size_t Sampler = 0;
@@ -71,7 +99,38 @@ class ImportedLoops : private GlbBuilder
 
         enum class CycleEvidence { Inconclusive, Repeating, DifferentEndPose };
 
-        CycleEvidence AssessMotion() const
+        void MeasureSeam(Seam& seam, float peak) const
+        {
+            const size_t last = Times.size() - 1;
+            const float span = .05f * (Times.back() - Times.front());
+            // Use elapsed time rather than key indices for unevenly sampled clips.
+            const auto displacement = [&](size_t end, float time, size_t c) {
+                const auto it = std::lower_bound(Times.begin() + 1, Times.end(), time);
+                const size_t b = it - Times.begin();
+                const size_t a = b - 1;
+                const float t = (time - Times[a]) / (Times[b] - Times[a]);
+                const auto value = [&](size_t key) {
+                    const bool flip = Rotation && glm::dot(Orientation(0).GetGLM(), Orientation(key).GetGLM()) < 0.f;
+                    return (flip ? -1.f : 1.f) * Values[Offset(key) + c];
+                };
+                return std::lerp(value(a), value(b), t) - value(end);
+            };
+            const double gap = Distance(0, last);
+            seam.Range += double(peak) * peak;
+            seam.Gap += gap * gap;
+            if (Times.size() < 5)
+                return;
+            for (size_t c = 0; c < Width; ++c)
+            {
+                const double incoming = -displacement(last, Times.back() - span, c);
+                const double outgoing = displacement(0, Times.front() + span, c);
+                seam.Incoming += incoming * incoming;
+                seam.Outgoing += outgoing * outgoing;
+                seam.Alignment += incoming * outgoing;
+            }
+        }
+
+        CycleEvidence AssessMotion(Seam& seam) const
         {
             if (Travels())
                 return CycleEvidence::Inconclusive;
@@ -93,6 +152,8 @@ class ImportedLoops : private GlbBuilder
                 peak = std::max(peak, Distance(0, i));
             if (peak > .001f && Distance(0, Times.size() - 1) > .5f * peak)
                 return CycleEvidence::DifferentEndPose;
+            if (peak > .001f)
+                MeasureSeam(seam, peak);
             return CycleEvidence::Inconclusive;
         }
 
@@ -282,15 +343,16 @@ class ImportedLoops : private GlbBuilder
         }
         if (recognized)
             return true;
+        Seam seam;
         bool repeats = false;
         for (const auto& track : tracks)
         {
-            const auto motion = track.AssessMotion();
+            const auto motion = track.AssessMotion(seam);
             if (motion == Track::CycleEvidence::DifferentEndPose)
                 return false;
             repeats |= motion == Track::CycleEvidence::Repeating;
         }
-        return repeats;
+        return repeats || seam.Continuous();
     }
 
     bool Read(const Json& accessor, size_t components, std::vector<float>& values) const
@@ -369,7 +431,7 @@ class ImportedLoops : private GlbBuilder
         return stalled >= 4 && moving <= 1;
     }
 
-    void Correct(Json& clip)
+    void Correct(Json& clip, size_t clipIndex)
     {
         std::vector<Track> tracks;
         auto& samplers = clip.at("samplers");
@@ -445,6 +507,8 @@ class ImportedLoops : private GlbBuilder
         for (auto& track : tracks)
         {
             auto& sampler = samplers.at(track.Sampler);
+            const auto sourceInput = sampler.at("input");
+            const auto sourceOutput = sampler.at("output");
             if (canTrim)
             {
                 track.Times.pop_back();
@@ -462,6 +526,10 @@ class ImportedLoops : private GlbBuilder
                 continue;
             sampler["output"] = Buffer(track.Values, track.Type.c_str(), 5126,
                                        track.Type == "SCALAR" ? 1 : track.Width);
+            // Keep both streams in the GLB. Undo only needs the JSON bindings,
+            // and switching back never re-samples the already corrected keys.
+            MetadataOwner(m_Model)["extras"]["luciaLoopStreams"].push_back(
+                {clipIndex, track.Sampler, sourceInput, sourceOutput, sampler.at("input"), sampler.at("output")});
             m_Changed = true;
         }
     }
@@ -469,8 +537,71 @@ class ImportedLoops : private GlbBuilder
     bool m_Changed = false;
 
 public:
+    static bool Enabled(const Json& model)
+    {
+        const auto& owner = MetadataOwner(model);
+        const auto extras = owner.find("extras");
+        return extras == owner.end() || !extras->contains("luciaAutoFixLoops") ||
+               extras->at("luciaAutoFixLoops") != false;
+    }
+
+    static bool Switch(CharacterDocument& doc, bool enabled)
+    {
+        const auto& owner = MetadataOwner(doc.Model);
+        if (owner.contains("extras") && !owner.at("extras").is_object())
+            return false;
+        ImportedLoops out;
+        out.m_Model = doc.Model;
+        auto& extras = MetadataOwner(out.m_Model)["extras"];
+        if (extras.contains("luciaLoopStreams"))
+        {
+            out.m_Data = doc.Binary.substr(8);
+            try
+            {
+                const auto& streams = extras.at("luciaLoopStreams");
+                if (!streams.is_array())
+                    return false;
+                for (const auto& pair : streams)
+                {
+                    if (!pair.is_array() || pair.size() != 6)
+                        return false;
+                    auto& clip = out.m_Model.at("animations").at(pair[0].get<size_t>());
+                    auto& sampler = clip.at("samplers").at(pair[1].get<size_t>());
+                    const size_t from = enabled ? 2 : 4;
+                    const size_t to = enabled ? 4 : 2;
+                    if (sampler.at("input") != pair[from] || sampler.at("output") != pair[from + 1])
+                        return false;
+                    sampler["input"] = pair[to];
+                    sampler["output"] = pair[to + 1];
+                    const auto& channels = clip.at("channels");
+                    const auto channel = std::ranges::find_if(channels, [&](const Json& value) {
+                        return value.at("sampler") == pair[1];
+                    });
+                    Track track;
+                    if (channel == channels.end() ||
+                        !out.Load(sampler, channel->at("target").at("path").get<std::string>(), track))
+                        return false;
+                }
+            }
+            catch (const Json::exception&)
+            {
+                return false;
+            }
+        }
+        if (enabled)
+            extras.erase("luciaAutoFixLoops");
+        else
+            extras["luciaAutoFixLoops"] = false;
+        doc.Model = std::move(out.m_Model);
+        return true;
+    }
+
     static void Apply(CharacterDocument& doc)
     {
+        const auto& owner = MetadataOwner(doc.Model);
+        if (owner.contains("extras") && (!owner.at("extras").is_object() ||
+                                         owner.at("extras").contains("luciaLoopStreams")))
+            return;
         if (!doc.Model.contains("buffers") || !doc.Model.at("buffers").is_array() ||
             !doc.Model.contains("animations") || doc.Binary.size() < 8 ||
             doc.Binary.compare(4, 4, "BIN\0", 4) != 0 || doc.Model.at("buffers").size() != 1 ||
@@ -481,8 +612,9 @@ public:
         out.m_Data = doc.Binary.substr(8);
         try
         {
-            for (auto& clip : out.m_Model.at("animations"))
-                out.Correct(clip);
+            auto& clips = out.m_Model.at("animations");
+            for (size_t i = 0; i < clips.size(); ++i)
+                out.Correct(clips.at(i), i);
         }
         catch (const Json::exception&)
         {

@@ -67,9 +67,22 @@ bool CharacterDocument::Open(std::string_view bytes, std::string& error)
     }
     Model = std::move(model);
     Binary = bytes.substr(kJsonOffset + length);
-    ImportedLoops::Apply(*this);
+    if (AutoFixLoops())
+        ImportedLoops::Apply(*this);
     error.clear();
     return true;
+}
+
+bool CharacterDocument::AutoFixLoops() const
+{
+    return ImportedLoops::Enabled(Model);
+}
+
+bool CharacterDocument::SetAutoFixLoops(bool enabled)
+{
+    if (enabled == AutoFixLoops())
+        return true;
+    return ImportedLoops::Switch(*this, enabled);
 }
 
 std::string CharacterDocument::Encode() const
