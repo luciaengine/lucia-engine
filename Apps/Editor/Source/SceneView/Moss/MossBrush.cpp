@@ -288,13 +288,13 @@ class MossBrush final : public ISceneTool, public IGizmo
 };
 } // namespace
 
-void UpdateMossBrushPalette(UIElement& viewport, SceneViewController& view)
+void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
 {
-    auto* palette = viewport.FindById("MossBrushPalette"_sid);
+    auto* palette = toolbar.FindById("MossBrushPalette"_sid);
     if (view.GetActiveRegisteredToolId() != "mossPaint")
     {
-        if (palette)
-            palette->AddClass("hidden");
+        if (!toolbar.HasClass("hidden"))
+            toolbar.AddClass("hidden");
         return;
     }
     auto* tool = dynamic_cast<MossBrush*>(view.GetRegisteredTool("mossPaint"));
@@ -303,10 +303,10 @@ void UpdateMossBrushPalette(UIElement& viewport, SceneViewController& view)
     const auto settings = tool->Settings();
     const bool firstMount = !palette;
     if (firstMount)
-        palette = ControlLayoutLoader::Mount(viewport, "UI/controls/MossBrush/MossBrush.uxml");
+        palette = ControlLayoutLoader::Mount(toolbar, "UI/controls/MossBrush/MossBrush.uxml");
     if (!palette)
         return;
-    palette->RemoveClass("hidden");
+    toolbar.RemoveClass("hidden");
     auto* mode = dynamic_cast<Dropdown*>(palette->FindById("MossBrushMode"_sid));
     auto* radius = dynamic_cast<Slider*>(palette->FindById("MossBrushRadius"_sid));
     auto* size = dynamic_cast<Label*>(palette->FindById("MossBrushSize"_sid));
@@ -360,8 +360,9 @@ void RegisterMossBrush()
 {
     SceneViewToolStripEntry entry;
     entry.Id = "mossPaint";
+    entry.PinToToolbar = true;
     entry.Icon = "editor:Textures/Moss/Brush.png";
-    entry.Tooltip = "Moss brush. Paint moss and lichen, wear existing patches or place by slope.";
+    entry.Tooltip = "Toggle moss painting and its bottom toolbar.";
     entry.CreateTool = [](SceneViewController& view)
     { return std::make_unique<MossBrush>(view, std::make_shared<BrushSettings>()); };
     SceneViewToolStripRegistry::Get().Register(std::move(entry));

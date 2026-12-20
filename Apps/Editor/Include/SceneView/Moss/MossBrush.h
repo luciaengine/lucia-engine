@@ -9,5 +9,5 @@ class UIElement;
 namespace GameEngine::Editor
 {
 void RegisterMossBrush();
-void UpdateMossBrushPalette(UIElement& viewport, SceneViewController& view);
+void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view);
 } // namespace GameEngine::Editor

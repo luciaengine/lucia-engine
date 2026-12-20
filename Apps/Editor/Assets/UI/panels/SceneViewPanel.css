@@ -761,22 +761,6 @@ button.tool-overlay-icon,
     min-height: 0;
 }
 
-.moss-brush-palette {
-    position: absolute;
-    left: 10px;
-    bottom: 34px;
-    max-width: 95%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: 6px;
-    row-gap: 4px;
-    padding: 6px 8px;
-    border-radius: var(--ui_radius_md);
-    border-width: 1px;
-    border-color: var(--ui_color_border);
-    background-color: var(--ui_color_bg_plate);
-}
 .moss-brush-title { font-weight: bold; }
 .moss-brush-mode { width: 136px; }
 .moss-brush-slider { width: 120px; height: 24px; }
