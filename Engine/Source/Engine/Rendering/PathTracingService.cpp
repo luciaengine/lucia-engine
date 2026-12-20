@@ -2101,7 +2101,8 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
 }
 
 PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t viewId, uint32_t width,
-                                                                       uint32_t height, bool& outResized)
+                                                                      uint32_t height, uint32_t denoisePasses,
+                                                                      bool& outResized)
 {
     outResized = false;
     ViewBuffers& vb = m_ViewBuffers.GetOrInsert(viewId);
@@ -2138,10 +2139,20 @@ PathTracingService::ViewBuffers* PathTracingService::EnsureViewBuffers(uint32_t 
             return nullptr;
         }
     }
-    if (!ensureStorage(vb.DenoisePingBuf, vb.DenoisePingBytes, splitBytes, "PathTracing.DenoisePing", resized) ||
-        !ensureStorage(vb.DenoisePongBuf, vb.DenoisePongBytes, splitBytes, "PathTracing.DenoisePong", resized))
+    if (denoisePasses > 0u)
     {
-        return nullptr;
+        // The last pass writes the HDR image. Its unused storage binding
+        // still needs one valid element. Neural inference writes to pong
+        // before the wavelet pass, even with one iteration configured.
+        constexpr size_t elementBytes = 4u * sizeof(uint32_t);
+        const size_t pingBytes = denoisePasses >= 2u ? splitBytes : elementBytes;
+        const size_t pongBytes = denoisePasses >= 3u || m_NetworkPipeline.IsValid() ? splitBytes : elementBytes;
+        bool scratchChanged = false;
+        if (!ensureStorage(vb.DenoisePingBuf, vb.DenoisePingBytes, pingBytes, "PathTracing.DenoisePing", scratchChanged) ||
+            !ensureStorage(vb.DenoisePongBuf, vb.DenoisePongBytes, pongBytes, "PathTracing.DenoisePong", scratchChanged))
+        {
+            return nullptr;
+        }
     }
 
     vb.Width = width;
@@ -2209,8 +2220,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         return sourceHdr;
     }
 
+    const bool runDenoise = settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid() &&
+                            m_DenoiseMeta != nullptr;
+    const uint32_t denoisePasses = runDenoise ? static_cast<uint32_t>(
+        std::clamp(settings.DenoiseIterations, Components::PathTracingEffect::kDenoiseIterationsMin,
+                   static_cast<int32>(kMaxDenoisePasses))) : 0u;
     bool buffersResized = false;
-    ViewBuffers* vb = EnsureViewBuffers(viewId, width, height, buffersResized);
+    ViewBuffers* vb = EnsureViewBuffers(viewId, width, height, denoisePasses, buffersResized);
     if (!vb)
         return sourceHdr;
 
@@ -2430,9 +2446,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const float radianceClamp =
         std::clamp(settings.RadianceClamp, 1.0f, Components::PathTracingEffect::kRadianceClampMax);
     const uint64_t resetGen = m_ResetGeneration.load(std::memory_order_relaxed);
-    const bool runDenoise = settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid() &&
-                            m_DenoiseMeta != nullptr;
-
     const uint32_t ptFeatureBits = (settings.RadianceCache ? 1u : 0u) |
                                    (settings.RestirGi ? 2u : 0u) |
                                    (settings.CheckerboardTracing ? 4u : 0u) |
@@ -2851,7 +2864,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     char curAccumName[kRenderViewNameCapacity], curGuideName[kRenderViewNameCapacity], curMomName[kRenderViewNameCapacity];
     char prevResName[kRenderViewNameCapacity], curResName[kRenderViewNameCapacity];
     char prevGiResName[kRenderViewNameCapacity], curGiResName[kRenderViewNameCapacity];
-    char pingName[kRenderViewNameCapacity], pongName[kRenderViewNameCapacity];
     char passName[kRenderViewNameCapacity], dummyName[kRenderViewNameCapacity];
     FormatViewName(prevAccumName, prevSlot == 0u ? "PathTracing.Accum0.View" : "PathTracing.Accum1.View", viewId, "");
     FormatViewName(prevGuideName, prevSlot == 0u ? "PathTracing.Guide0.View" : "PathTracing.Guide1.View", viewId, "");
@@ -2863,8 +2875,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     FormatViewName(curMomName, curSlot == 0u ? "PathTracing.Mom0.View" : "PathTracing.Mom1.View", viewId, "");
     FormatViewName(curResName, curSlot == 0u ? "PathTracing.Res0.View" : "PathTracing.Res1.View", viewId, "");
     FormatViewName(curGiResName, curSlot == 0u ? "PathTracing.GiRes0.View" : "PathTracing.GiRes1.View", viewId, "");
-    FormatViewName(pingName, "PathTracing.DenoisePing.View", viewId, "");
-    FormatViewName(pongName, "PathTracing.DenoisePong.View", viewId, "");
 
     const RG::RGBuffer prevAccumRG =
         frame.ImportExternalBuffer(prevAccumName, vb->AccumBuf[prevSlot], vb->AccumBytes[prevSlot]);
@@ -2886,8 +2896,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         frame.ImportExternalBuffer(curResName, vb->ReservoirBuf[curSlot], vb->ReservoirBytes[curSlot]);
     const RG::RGBuffer curGiResRG =
         frame.ImportExternalBuffer(curGiResName, vb->GiReservoirBuf[curSlot], vb->GiReservoirBytes[curSlot]);
-    const RG::RGBuffer pingRG = frame.ImportExternalBuffer(pingName, vb->DenoisePingBuf, vb->DenoisePingBytes);
-    const RG::RGBuffer pongRG = frame.ImportExternalBuffer(pongName, vb->DenoisePongBuf, vb->DenoisePongBytes);
     const RG::RGAccelerationStructure tlasRG = frame.ImportAccelerationStructure("PathTracing.TLAS", m_TlasSlot);
 
     RG::RGTexture dummyOutRG{};
@@ -3375,13 +3383,16 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
 
     if (runDenoise)
     {
+        char pingName[kRenderViewNameCapacity], pongName[kRenderViewNameCapacity];
+        FormatViewName(pingName, "PathTracing.DenoisePing.View", viewId, "");
+        FormatViewName(pongName, "PathTracing.DenoisePong.View", viewId, "");
+        const auto pingRG = frame.ImportExternalBuffer(pingName, vb->DenoisePingBuf, vb->DenoisePingBytes);
+        const auto pongRG = frame.ImportExternalBuffer(pongName, vb->DenoisePongBuf, vb->DenoisePongBytes);
         const bool fullNetwork = neuralDenoise && DeclareRayDenoiser(frame, viewId, traceW, traceH, accumRG, guideRG, pongRG);
         // Native motion already has a second, guided reconstruction in MetalFX.
         // Keep the unit-stride pass for reflections and skip the coarse wavelets.
         const bool singlePass = fullNetwork || (nativeMotion && useMetalFXDenoised);
-        const uint32_t passCount = singlePass ? 1u : static_cast<uint32_t>(
-            std::clamp(settings.DenoiseIterations, Components::PathTracingEffect::kDenoiseIterationsMin,
-                       static_cast<int32>(kMaxDenoisePasses)));
+        const uint32_t passCount = singlePass ? 1u : denoisePasses;
         const float denoiseStrength =
             std::clamp(settings.DenoiseStrength, 0.0f, Components::PathTracingEffect::kDenoiseStrengthMax);
 
