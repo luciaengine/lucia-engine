@@ -1,6 +1,6 @@
 #include "CanvasImageGenerator.h"
 
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "AssetCore/GUID.h"
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"

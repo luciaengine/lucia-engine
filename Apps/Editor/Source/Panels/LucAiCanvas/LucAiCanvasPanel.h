@@ -1,7 +1,7 @@
 #pragma once
 
-#include "CanvasImageGenerator.h"
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "Graph/GraphCanvas.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/Interaction/DropTarget.h"
@@ -157,6 +157,7 @@ private:
     std::unique_ptr<JobSystem::JobChannel> m_Channel;
     JobSystem::TaskHandle m_Job;
     std::shared_ptr<std::atomic<bool>> m_Cancel;
+    PendingVideo m_PendingVideo;
     std::vector<GenerationTask> m_Tasks;
     FlatMap<std::string, TaskStatus> m_TaskStatus;
     FlatMap<std::string, std::filesystem::path> m_RunImages;

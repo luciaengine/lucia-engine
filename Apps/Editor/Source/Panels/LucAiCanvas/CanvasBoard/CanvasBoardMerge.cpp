@@ -1,6 +1,6 @@
 #include "CanvasBoardMerge.h"
 
-#include "CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "Types/FlatSet.h"
 
 #include <algorithm>

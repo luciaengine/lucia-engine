@@ -1,0 +1,8 @@
+<Button class="lucai-button lucai-task-row">
+  <UIElement id="Icon" class="lucai-icon" />
+  <UIElement class="lucai-task-copy">
+    <Label id="Name" class="lucai-task-name" />
+    <Label id="State" class="lucai-task-state inspector-state-pill" />
+    <Label id="Detail" class="lucai-task-detail" />
+  </UIElement>
+</Button>

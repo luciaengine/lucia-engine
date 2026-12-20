@@ -1,6 +1,6 @@
-#include "Panels/LucAiCanvas/CanvasImageGenerator.h"
-#include "Panels/LucAiCanvas/CanvasBoardMerge.h"
-#include "Panels/LucAiCanvas/CanvasWorkflow.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 
 #include "AssetCore/GUID.h"
 #include "FileSystem/FileSystem.h"
@@ -49,6 +49,21 @@ Graph::Model Workflow()
     return graph;
 }
 } // namespace
+
+TEST(LucAiCanvasTests, StoppedAndExpiredVideoQueriesEndWithoutAnotherSubmission)
+{
+    const auto now = std::chrono::steady_clock::now();
+    std::atomic<bool> cancel{true};
+    const auto stopped = CheckCanvasVideo({"remote-task", now + std::chrono::minutes(1), now}, {}, cancel);
+    EXPECT_TRUE(stopped.Pending.Id.empty());
+    EXPECT_TRUE(stopped.Error.starts_with("Stopped locally"));
+
+    cancel.store(false);
+    const auto expired = CheckCanvasVideo({"remote-task", now, now}, {}, cancel);
+    EXPECT_TRUE(expired.Pending.Id.empty());
+    EXPECT_NE(expired.Error.find("Timed out"), std::string::npos);
+    EXPECT_NE(expired.Error.find("remote-task"), std::string::npos);
+}
 
 TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)
 {

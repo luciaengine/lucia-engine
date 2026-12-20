@@ -180,7 +180,7 @@ public:
     std::string GetSelectedNodeId() const;
     const std::unordered_set<std::string>& GetSelectedNodeIds() const { return m_SelectedNodeIds; }
     void SetSelectedNodeId(const std::string& id);
-    void SetSelectedNodeIds(std::unordered_set<std::string> ids);
+    void SetSelectedNodeIds(const std::vector<std::string>& ids);
     bool IsNodeSelected(const std::string& nodeId) const { return m_SelectedNodeIds.count(nodeId) != 0; }
 
     using OnSelectionChangedFn = std::function<void(const std::string& nodeId)>;
