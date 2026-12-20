@@ -20,7 +20,7 @@
 #include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "UndoRedo/EntityComponentsEdit.h"
-#include "UndoRedo/UndoRedoService.h"
+#include "UndoRedo/CompoundScope.h"
 
 #include <algorithm>
 #include <array>
@@ -166,8 +166,7 @@ void Regenerate(const InspectorContext& ctx, int target)
             changes[i].Model = registerModel(p.at("model").get<std::string>());
     }
     const char* label = "Change boulder resolution";
-    if (ctx.Undo)
-        ctx.Undo->BeginCompound(label);
+    const Editor::CompoundScope compound(ctx.Undo, label);
     auto assign = [&](ECS::EntityHandle entity, const GUID& guid, const Mathematics::WorldPosition* pos)
     {
         auto apply = [&]
@@ -204,8 +203,6 @@ void Regenerate(const InspectorContext& ctx, int target)
             else edit->Do();
         }
     }
-    if (ctx.Undo)
-        ctx.Undo->EndCompound();
 }
 } // namespace
 
