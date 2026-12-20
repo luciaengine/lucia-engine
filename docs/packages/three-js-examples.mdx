@@ -12,6 +12,6 @@ In **Packages**, paste an HTTPS Git repository URL into the package field. Appen
 
 Reopen the project. Choose **Scene → Add Package Feature**, then the package and feature. This places an instance at the scene origin. You can also drag its prefab into the Scene View. In native mode, edit the instantiated component in the Inspector.
 
-For example, import `https://github.com/maxliebscher/WateryJS` and choose **three-wateryjs → Water Surface**. Keep Three.js runs the library's procedural water surface in its own Three.js scene. Native Lucia uses the scene's ocean renderer. Neither mode imports the entire demo gallery.
+For example, import `https://github.com/maxliebscher/WateryJS` and choose **three-wateryjs → Water Surface**. For **Keep Three.js**, open the Game View and press **Play** to see the library's procedural water surface. Native Lucia uses the scene's ocean renderer. Neither mode imports the entire demo gallery.
 
 The importer recognizes a renderer module referenced by a root `index.html`, a single inline module with its own renderer, or a repository with one renderer module. Scripts that depend on an external bundler, other npm libraries, or HTML controls can need adaptation. The package records the source URL, resolved commit and import mode in its `package.json`. Check the generated embedded package into the project to share it.
