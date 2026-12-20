@@ -395,7 +395,19 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
         for (const auto& preset : kPresets)
             choices.push_back({preset.Name, {}, preset.PictureClass});
         strip->SetChoices(choices, settings->Preset);
-        strip->SetOnSelected([settings](size_t index) { settings->Preset = index; });
+        auto* panel = toolbar.GetParent();
+        auto* toggle = panel ? panel->FindById("PinnedToolStrip.mossPaint"_sid) : nullptr;
+        if (toggle)
+            toggle->AddClass(kPresets[settings->Preset].PictureClass);
+        strip->SetOnSelected([settings, toggleRef = UIElement::MakeWeakRef(toggle)](size_t index)
+        {
+            if (auto* button = toggleRef.Get())
+            {
+                button->RemoveClass(kPresets[settings->Preset].PictureClass);
+                button->AddClass(kPresets[index].PictureClass);
+            }
+            settings->Preset = index;
+        });
         mode->SetOptionsFromLabels({"Paint (1)", "Wear (2)", "Erase (3)", "Auto (4)"});
         seed->SetOptionsFromLabels({"1", "2", "3", "4"});
         mode->SetOnValueChanged([mode, settings, showSeed](const std::string&)
@@ -429,7 +441,7 @@ void RegisterMossBrush()
     SceneViewToolStripEntry entry;
     entry.Id = "mossPaint";
     entry.PinToToolbar = true;
-    entry.Icon = "editor:Textures/Moss/Brush.png";
+    entry.ButtonClass = "moss-tool-toggle";
     entry.Tooltip = "Toggle moss painting and its bottom toolbar.";
     entry.CreateTool = [](SceneViewController& view)
     { return std::make_unique<MossBrush>(view, std::make_shared<BrushSettings>()); };

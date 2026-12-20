@@ -104,7 +104,7 @@ void RegisteredToolStrip::Populate(UIElement& strip, ToolStripPlacement placemen
         button->AddClass("scene-tool-btn");
         if (!entry.ButtonClass.empty())
             button->AddClass(entry.ButtonClass);
-        if (actions.SetIcon)
+        if (actions.SetIcon && !entry.Icon.empty())
             actions.SetIcon(*button, entry.Icon);
         button->SetTooltip(entry.Tooltip);
         if (floating)
