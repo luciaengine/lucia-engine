@@ -1,0 +1,108 @@
+// Adapted from https://github.com/GuilhermeGSousa/godot-motion-matching (MIT, Copyright 2024 Guilherme Sousa). See REVISION and LICENSE.md.
+#include "kd_tree.h"
+#include <algorithm>
+#include <limits>
+#include <numeric>
+
+namespace GameEngine::Animation::MotionSearch
+{
+KDTree::KDTree(const float* data, int point_dimension, int point_count)
+    : _point_dim(point_dimension) {
+
+    _build_tree(data, point_dimension, point_count);
+}
+
+KDTree::~KDTree() = default;
+
+int KDTree::search_nn(
+    const float* pose_data,
+    const float* query,
+    const std::vector<float>& dimension_weigths) const {
+    float best_distance_squared = std::numeric_limits<float>::max();
+    int best_index = -1;
+    _search_nn_recursive(pose_data, query, dimension_weigths, _root.get(), best_distance_squared, best_index, 0);
+    return best_index;
+}
+
+void KDTree::_build_tree(const float* data, int, int point_count) {
+
+    std::vector<int> indices(point_count);
+    std::iota(std::begin(indices), std::end(indices), 0);
+    _root = _build_tree_recursive(data, indices.data(), point_count, 0);
+}
+
+std::unique_ptr<KDTree::TreeNode> KDTree::_build_tree_recursive(const float* data, int* indices, int npoints, int current_depth) {
+
+    if (npoints <= 0) {
+        return nullptr;
+    }
+
+    std::unique_ptr<TreeNode> node = std::make_unique<TreeNode>();
+
+    const int axis = current_depth % _point_dim;
+    node->axis = axis;
+
+    int mid_index = (npoints - 1) / 2;
+    std::nth_element(
+        indices,
+        indices + mid_index,
+        indices + npoints,
+        [this, &data, &axis](int lhs, int rhs) {
+            return data[lhs * _point_dim + axis] < data[rhs * _point_dim + axis];
+        });
+    node->index = indices[mid_index];
+    node->children[0] = _build_tree_recursive(data, indices, mid_index, current_depth + 1);
+    node->children[1] = _build_tree_recursive(data, indices + mid_index + 1, npoints - mid_index - 1, current_depth + 1);
+
+    return node;
+}
+
+void KDTree::_search_nn_recursive(
+    const float* pose_data,
+    const float* query,
+    const std::vector<float>& dimension_weigths,
+    const TreeNode* node,
+    float& best_distance_squared,
+    int& best_index,
+    int depth) const {
+
+    if (!node) {
+        return;
+    }
+
+    float dist_squared = 0.0f;
+    for (int i = 0; i < _point_dim; i++) {
+        float diff = pose_data[node->index * _point_dim + i] - query[i];
+        dist_squared += diff * diff * dimension_weigths[i];
+    }
+
+    if (dist_squared < best_distance_squared) {
+        best_distance_squared = dist_squared;
+        best_index = node->index;
+    }
+    const int axis = depth % _point_dim;
+    const float diff = query[axis] - pose_data[node->index * _point_dim + axis];
+    const TreeNode* near_child = diff < 0 ? node->children[0].get() : node->children[1].get();
+    const TreeNode* far_child = diff < 0 ? node->children[1].get() : node->children[0].get();
+
+    _search_nn_recursive(
+        pose_data,
+        query,
+        dimension_weigths,
+        near_child,
+        best_distance_squared,
+        best_index,
+        depth + 1);
+
+    if (diff * diff * dimension_weigths[axis] < best_distance_squared) {
+        _search_nn_recursive(
+            pose_data,
+            query,
+            dimension_weigths,
+            far_child,
+            best_distance_squared,
+            best_index,
+            depth + 1);
+    }
+}
+}

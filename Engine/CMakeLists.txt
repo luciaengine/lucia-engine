@@ -2836,7 +2836,6 @@ endif()
                 Tests/PlanarCompositeComputeTests.cpp
                 Tests/SssrRefineBudgetTests.cpp
                 Tests/SssrHistoryPolicyTests.cpp
-                Tests/GtaoPackingContractTests.cpp
                 Tests/SssrCompositeWeightTests.cpp
                 Tests/SssrBlueNoiseFrameMaskTests.cpp
                 Tests/SssrPrefilterTileDispatchTests.cpp
@@ -2847,7 +2846,6 @@ endif()
                 Tests/ExposureTests.cpp
                 Tests/AutoExposureComputeTests.cpp
                 Tests/IncidentLightMeterTests.cpp
-                Tests/PostProcessBlendCoverageTests.cpp
                 Tests/VolumetricCloudsNoiseOriginTests.cpp
                 Tests/CloudLayerLatticeComputeTests.cpp
                 Tests/CubeLutReloadTests.cpp
@@ -2859,6 +2857,13 @@ endif()
                 Tests/HzbScreenTraceTests.cpp
                 Tests/VolumetricCloudsWorldCouplingTests.cpp
                 Tests/LensFlareImporterTests.cpp)
+            # Windows also exercises these contracts under the isolation tripwire.
+            # Elsewhere GtaoTests and PostProcessDofControlTests use the same test main.
+            if(WIN32)
+                target_sources(EnginePostProcessTests PRIVATE
+                    Tests/GtaoPackingContractTests.cpp
+                    Tests/PostProcessBlendCoverageTests.cpp)
+            endif()
             target_include_directories(EnginePostProcessTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests) # TestTempDir.h
             # Engine/Source: the private header the cloud tests reach (Engine/Rendering/VolumetricCloudsParamsUBO.h).
             target_include_directories(EnginePostProcessTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source")

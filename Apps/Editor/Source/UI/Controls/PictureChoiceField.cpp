@@ -6,6 +6,7 @@
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Label.h"
 #include "UI/UIEvents.h"
+#include "UI/Registration/ElementRegistration.h"
 
 #include <memory>
 #include <utility>
@@ -15,6 +16,7 @@ namespace GameEngine::EditorUI
 namespace
 {
 
+const auto kFieldRegistration = UIRegistration::Register<PictureChoiceField>("PictureChoiceField");
 constexpr const char* kLayoutAssetPath = "UI/controls/PictureChoiceField/PictureChoiceField.uxml";
 constexpr const char* kStyleAssetPath = "UI/controls/PictureChoiceField/PictureChoiceField.css";
 constexpr const char* kPictureClass = "picture-choice-picture";
@@ -27,12 +29,19 @@ constexpr const char* kSelectedClass = "picture-choice-tile-selected";
 } // namespace
 
 PictureChoiceField::PictureChoiceField(std::vector<Choice> choices, size_t selectedIndex)
-    : m_SelectedIndex(selectedIndex < choices.size() ? selectedIndex : 0)
 {
     AddClass("picture-choice-field");
     RequestSubtreeStyleAssetPath(kStyleAssetPath, "editor");
     // One Tab stop for the group, as for radio buttons; the arrows move the selection.
     SetFocusable(true);
+    SetChoices(choices, selectedIndex);
+}
+
+void PictureChoiceField::SetChoices(const std::vector<Choice>& choices, size_t selectedIndex)
+{
+    m_Tiles.clear();
+    RemoveAllChildren();
+    m_SelectedIndex = selectedIndex < choices.size() ? selectedIndex : 0;
     for (size_t i = 0; i < choices.size(); ++i)
         AddTile(choices[i], i);
     SyncSelectedClasses();

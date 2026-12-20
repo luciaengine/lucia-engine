@@ -11,6 +11,7 @@
 #include "Animation/Nodes/LayeredBlendNode.h"
 #include "Animation/Nodes/LookAtNode.h"
 #include "Animation/Nodes/MontageSlotNode.h"
+#include "Animation/Nodes/MotionMatchingNode.h"
 #include "Animation/Nodes/StateMachineNode.h"
 #include "Animation/Nodes/TwoBoneIKNode.h"
 #include "AssetCore/GUID.h"
@@ -164,7 +165,7 @@ bool CompileStateMotion(const Graph::Node& state, std::unique_ptr<AnimGraphNode>
             ++outputCount;
             output = &node;
         }
-        else if (node.TypeId == kTypeClipPlayer || node.TypeId == kTypeBlendSpace1D)
+        else if (node.TypeId == "MotionMatching" || node.TypeId == kTypeClipPlayer || node.TypeId == kTypeBlendSpace1D)
         {
             ++leafCount;
             leaf = &node;
@@ -445,6 +446,9 @@ std::unique_ptr<AnimGraphNode> CompileNode(const Graph::Model& model,
         return nullptr;
 
     const std::string_view typeId = host->TypeId;
+
+    if (typeId == "MotionMatching")
+        return std::make_unique<Animation::MotionMatchingNode>(GUID(host->Parameters.GetString("modelGuid")));
 
     if (typeId == kTypeClipPlayer)
     {

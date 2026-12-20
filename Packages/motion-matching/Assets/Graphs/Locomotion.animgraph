@@ -1,0 +1,50 @@
+{
+  "kind": "animation",
+  "viewport": {
+    "panX": 40.0,
+    "panY": 20.0,
+    "zoom": 1.0
+  },
+  "nodes": [
+    {
+      "id": "sm",
+      "typeId": "MotionMatching",
+      "positionX": 80.0,
+      "positionY": 140.0,
+      "pins": [
+        {
+          "id": "poseOut",
+          "direction": "out",
+          "dataType": "pose",
+          "displayName": "Pose"
+        }
+      ],
+      "parameters": {
+        "modelGuid": ""
+      }
+    },
+    {
+      "id": "out",
+      "typeId": "OutputPose",
+      "positionX": 420.0,
+      "positionY": 140.0,
+      "pins": [
+        {
+          "id": "pose",
+          "direction": "in",
+          "dataType": "pose",
+          "displayName": "Pose"
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "id": "l0",
+      "sourceNodeId": "sm",
+      "sourcePinId": "poseOut",
+      "targetNodeId": "out",
+      "targetPinId": "pose"
+    }
+  ]
+}

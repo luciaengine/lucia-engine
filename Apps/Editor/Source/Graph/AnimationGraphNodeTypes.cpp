@@ -43,6 +43,7 @@ constexpr NodeIconStemEntry kAnimationNodeIconStems[] = {
     {"LayeredBlend", "blend"},
     {"LookAt", "ik"},
     {"MontageSlot", "slot"},
+    {"MotionMatching", "blendspace"},
     {"OutputPose", "output"},
     {"State", "state"},
     {"StateMachine", "statemachine"},
@@ -62,6 +63,9 @@ void GraphNodeRegistry::RegisterAnimationTypes()
     Graph::GraphTypeRegistry::Get().Register(
         {std::string(Graph::kKindIdAnimation), "Animation", ".animgraph"});
 
+    Register(Graph::kKindIdAnimation,
+             {"MotionMatching", "Motion Matching", "Pose", {PoseOut()},
+              {{.Id = "modelGuid", .Default = Graph::GraphValue::FromGuid(""), .AssetReference = AssetType::Model}}});
     Register(Graph::kKindIdAnimation,
              {"ClipPlayer", "Clip Player", "Pose", {PoseOut()},
               {{.Id = "clipGuid", .Default = Graph::GraphValue::FromGuid(""), .AssetReference = AssetType::Animation},

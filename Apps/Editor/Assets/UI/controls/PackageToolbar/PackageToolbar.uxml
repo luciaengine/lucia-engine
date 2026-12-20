@@ -1,0 +1,9 @@
+<UIElement class="pkg-toolbar">
+  <TextField id="PackageAddField" class="pkg-field pkg-add-field" />
+  <Dropdown class="pkg-import-mode" id="PackageImportMode" />
+  <Button id="PackageAddButton" text="Add" class="small secondary" />
+  <Button id="PackageAddBrowseButton" text="Browse..." class="small secondary" />
+  <UIElement class="pkg-toolbar-spacer" />
+  <Button id="PackageRefreshButton" text="Refresh" class="small secondary" />
+  <Label id="PackageRefreshStatus" text="Re-resolved." class="pkg-refresh-status hidden" />
+</UIElement>

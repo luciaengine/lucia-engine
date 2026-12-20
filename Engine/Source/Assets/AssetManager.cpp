@@ -17,6 +17,7 @@
 #include "Core/CpuProfiler.h"
 #include "FileSystem/FileReadQueue.h"
 #include "FileSystem/FileSystem.h"
+#include "FileSystem/SharedFileRead.h"
 #include "Logger/Logger.h"
 #include "Types/FlatSet.h"
 #include "Types/PathUtils.h"
@@ -480,6 +481,7 @@ void AssetManager::Shutdown()
     {
         std::lock_guard lock(m_WatchedFileChangesMutex);
         m_WatchedFileChanges.clear();
+        m_AnnouncedShaderSources.clear();
     }
 
     m_Registry.SetGuidRemapCallback(nullptr);
@@ -2237,6 +2239,39 @@ void AssetManager::ApplyIgnoreFileChange(const std::filesystem::path& ignoreFile
 
 void AssetManager::AnnounceFileChange(const GUID& guid, const FileChangeEvent& event)
 {
+    const std::string ext = LowerCaseExtension(event.Path);
+    const bool isShaderSource =
+        (ext == ".glsl" || ext == ".hlsl" || ext == ".vert" || ext == ".frag" || ext == ".comp" || ext == ".geom");
+
+    // A folder sync can rewrite every surface when only one changed. Filter before
+    // both pipeline eviction and dependent program reload. Always deliver the first
+    // notice, topology changes and read failures, even with identical timestamps.
+    if (isShaderSource || !event.OldPath.empty())
+    {
+        const auto key = event.Path.string();
+        String bytes;
+        const bool read = isShaderSource && !guid.IsNull() && event.Type == FileChangeType::Modified &&
+                          ReadFileTextShared(event.Path, bytes);
+        std::lock_guard lock(m_WatchedFileChangesMutex);
+        const auto version = GetSourceSetVersion();
+        if (m_ShaderSourceSetVersion != version)
+        {
+            m_AnnouncedShaderSources.clear();
+            m_ShaderSourceSetVersion = version;
+        }
+        if (!event.OldPath.empty())
+            m_AnnouncedShaderSources.erase(event.OldPath.string());
+        if (read)
+        {
+            const auto prior = m_AnnouncedShaderSources.find(key);
+            if (prior != m_AnnouncedShaderSources.end() && prior->second == bytes)
+                return;
+            m_AnnouncedShaderSources[key] = std::move(bytes);
+        }
+        else
+            m_AnnouncedShaderSources.erase(key);
+    }
+
     // Dispatch an event for the changed asset itself (if registered).
     if (!guid.IsNull())
     {
@@ -2298,10 +2333,6 @@ void AssetManager::AnnounceFileChange(const GUID& guid, const FileChangeEvent& e
     // If a shader source file changed, schedule reload of any loaded shader programs that reference it.
     std::vector<GUID> dependentShaderPrograms;
     {
-        const std::string ext = LowerCaseExtension(event.Path);
-        const bool isShaderSource =
-            (ext == ".glsl" || ext == ".hlsl" || ext == ".vert" || ext == ".frag" || ext == ".comp" || ext == ".geom");
-
         if (isShaderSource)
         {
             std::shared_lock<std::shared_mutex> lk(m_LoadedAssetsMutex);

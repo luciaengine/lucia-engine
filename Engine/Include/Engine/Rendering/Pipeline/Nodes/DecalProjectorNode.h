@@ -18,6 +18,7 @@ class DecalProjectorNode final : public IRenderPipelineNode
     struct Program
     {
         Rendering::GraphicsPipelineId Pipeline{};
+        Rendering::GraphicsPipelineId SurfacePipeline{};
         Rendering::DescriptorSetLayoutDesc Layout{};
     };
     static bool PreparePipeline(Rendering::IDevice& device, Program& program, bool multisampled);

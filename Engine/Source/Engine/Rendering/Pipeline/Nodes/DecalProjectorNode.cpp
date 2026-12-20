@@ -61,6 +61,7 @@ struct Draw
     BufferHandle Params;
     uint64 Offset;
     bool Repeat;
+    bool ModulateSurface;
     TextureHandle Texture;
     int32 Order;
     uint64 Entity;
@@ -106,7 +107,7 @@ std::vector<Draw> CollectDraws(ViewDeclare& view, ECS::World& world, const Camer
             params.Tint.g *= intensity;
             params.Tint.b *= intensity;
             params.Tint.a = opacity;
-            params.MaskOptions = {component.AlphaMaskOnly ? 1.0f : 0.0f, maskEnabled ? 1.0f : 0.0f, 0, 0};
+            params.MaskOptions = {component.AlphaMaskOnly ? 1.0f : 0.0f, maskEnabled ? 1.0f : 0.0f, component.ModulateSurface ? 1.0f : 0.0f, 0};
             params.UvTransform = {component.Tiling.x, component.Tiling.y, component.Offset.x, component.Offset.y};
             params.EdgeFeather = Math::Clamp01(component.EdgeFeather);
             params.AngleEnabled = component.AngleFade ? 1.0f : 0.0f;
@@ -122,6 +123,7 @@ std::vector<Draw> CollectDraws(ViewDeclare& view, ECS::World& world, const Camer
             *upload.Ptr = params;
             draw.Params = upload.Buffer;
             draw.Offset = upload.Offset;
+            draw.ModulateSurface = component.ModulateSurface;
             draw.Repeat = component.Tiling != Mathematics::Vector2(1, 1) || component.Offset != Mathematics::Vector2(0, 0);
             draw.Order = component.SortOrder;
             draw.Entity = entity.Bits();
@@ -170,6 +172,7 @@ struct MeshDecalDraw
     bool Skinned = false;
     TextureHandle Texture{};
     bool Repeat = false;
+    bool ModulateSurface = false;
     int32 Order = 0;
     uint64 DecalEntity = 0;
     uint64 TargetEntity = 0;
@@ -343,7 +346,7 @@ std::vector<MeshDecalDraw> CollectMeshDecalDraws(ViewDeclare& view, ECS::World& 
                         std::cos(glm::radians(glm::clamp(component.StartAngle, 0.0f, end)));
                     params.EdgeFeatherAngle.w = std::max(0.0f, std::cos(glm::radians(end)));
                 }
-                params.MaskOptions = {component.AlphaMaskOnly ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+                params.MaskOptions = {component.AlphaMaskOnly ? 1.0f : 0.0f, 0.0f, component.ModulateSurface ? 1.0f : 0.0f, 0.0f};
                 const uint32 paletteOffset = geometry.Skinned ? receiver.PaletteOffset : 0u;
                 params.Palette = glm::uvec4(paletteOffset, 0u, 0u, 0u);
                 params.DecalAxis = glm::vec4(axis.x, axis.y, axis.z, 0.0f);
@@ -356,6 +359,7 @@ std::vector<MeshDecalDraw> CollectMeshDecalDraws(ViewDeclare& view, ECS::World& 
                 draw.PaletteOffset = paletteOffset;
                 draw.Skinned = geometry.Skinned;
                 draw.Texture = texture;
+                draw.ModulateSurface = component.ModulateSurface;
                 draw.Repeat = component.Tiling != Mathematics::Vector2(1, 1) ||
                               component.Offset != Mathematics::Vector2(0, 0);
                 draw.Order = component.SortOrder;
@@ -376,6 +380,16 @@ std::vector<MeshDecalDraw> CollectMeshDecalDraws(ViewDeclare& view, ECS::World& 
     });
     return draws;
 }
+}
+
+// A surface decal supplies a dimensionless color filter. Destination-color blending carries the
+// receiver's existing HDR lighting and shadows through it, in the same exposure as the receiver.
+static GraphicsPipelineId SurfaceDecalPipeline(IDevice& device, PipelineDesc pipeline)
+{
+    auto& blend = pipeline.colorBlendState.attachments[0];
+    blend.srcColorBlendFactor = BlendFactor::DstColor;
+    blend.dstColorBlendFactor = BlendFactor::Zero;
+    return PipelineDescTranslator::InternGraphics(device, pipeline);
 }
 
 bool DecalProjectorNode::PreparePipeline(IDevice& device, Program& program, bool multisampled)
@@ -410,6 +424,7 @@ bool DecalProjectorNode::PreparePipeline(IDevice& device, Program& program, bool
     pipeline.descriptorSetLayouts.push_back(program.Layout);
     pipeline.debugName = "DecalProjector";
     program.Pipeline = PipelineDescTranslator::InternGraphics(device, pipeline);
+    program.SurfacePipeline = SurfaceDecalPipeline(device, pipeline);
     return program.Pipeline.IsValid();
 }
 
@@ -493,6 +508,8 @@ bool DecalProjectorNode::PrepareMeshDecalPipeline(IDevice& device, Program& prog
     pipeline.debugName = mask ? (skinned ? "MeshDecalMaskSkinned" : "MeshDecalMask")
                               : (skinned ? "MeshDecalSkinned" : "MeshDecalStatic");
     program.Pipeline = PipelineDescTranslator::InternGraphics(device, pipeline);
+    if (!mask)
+        program.SurfacePipeline = SurfaceDecalPipeline(device, pipeline);
     return program.Pipeline.IsValid();
 }
 
@@ -649,6 +666,8 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
 
         const auto colorStatic = m_MeshDecalColorStatic;
         const auto colorSkinned = m_MeshDecalColorSkinned;
+        const bool surfaceMesh = std::any_of(meshDraws.begin(), meshDraws.end(),
+                                              [](const MeshDecalDraw& draw) { return draw.ModulateSurface; });
         view.Frame.AddPass(view.PassName("MeshDecalColor").c_str(), PassPhase::kWorldRender,
             [&](RGPassBuilder& pass)
             {
@@ -656,6 +675,12 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
                     pass.UsePipeline(colorStatic.Pipeline);
                 if (paletteAvailable && colorSkinned.Pipeline.IsValid())
                     pass.UsePipeline(colorSkinned.Pipeline);
+                if (surfaceMesh)
+                {
+                    pass.UsePipeline(colorStatic.SurfacePipeline);
+                    if (paletteAvailable)
+                        pass.UsePipeline(colorSkinned.SurfacePipeline);
+                }
                 RGAttachmentOps colorOps{};
                 colorOps.Load = RGLoadOp::Load;
                 colorOps.Store = RGStoreOp::Store;
@@ -668,7 +693,7 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
                 if (paletteGraph.IsValid())
                     pass.Read(paletteGraph, RGBufferRead::Storage);
             },
-            [colorStatic, colorSkinned, paletteAvailable, paletteBuffer, exposure, linear, repeat, viewport,
+            [colorStatic, colorSkinned, surfaceMesh, paletteAvailable, paletteBuffer, exposure, linear, repeat, viewport,
              meshDraws](RGContext& ctx)
             {
                 auto& cmd = *ctx.Cmd;
@@ -677,12 +702,15 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
                     ? ctx.GetOrCreatePipelineVariant(colorStatic.Pipeline) : PipelineHandle{};
                 const PipelineHandle skinnedVariant = paletteAvailable && colorSkinned.Pipeline.IsValid()
                     ? ctx.GetOrCreatePipelineVariant(colorSkinned.Pipeline) : PipelineHandle{};
+                const auto surfaceStatic = surfaceMesh ? ctx.GetOrCreatePipelineVariant(colorStatic.SurfacePipeline) : PipelineHandle{};
+                const auto surfaceSkinned = surfaceMesh && paletteAvailable ? ctx.GetOrCreatePipelineVariant(colorSkinned.SurfacePipeline) : PipelineHandle{};
                 cmd.SetViewport(viewport.X, viewport.Y, viewport.Width, viewport.Height);
                 PipelineHandle current{};
                 for (const MeshDecalDraw& draw : meshDraws)
                 {
                     const bool skinned = draw.Skinned && skinnedVariant.IsValid();
-                    const PipelineHandle variant = skinned ? skinnedVariant : staticVariant;
+                    const PipelineHandle variant = draw.ModulateSurface ? (skinned ? surfaceSkinned : surfaceStatic)
+                                                                       : (skinned ? skinnedVariant : staticVariant);
                     if (!variant.IsValid())
                         continue;
                     if (variant != current)
@@ -740,10 +768,13 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
     const auto resolve = view.ViewResolve;
     const bool resolveColor = desc.SampleCount > 1 && resolve.IsValid() &&
                               view.Frame.Graph().ResourceDesc(resolve.Id).Format == desc.Format;
+    const bool surfaceDraws = std::any_of(draws.begin(), draws.end(), [](const Draw& draw) { return draw.ModulateSurface; });
     const auto passHandle = view.Frame.AddPass(view.PassName().c_str(), PassPhase::kWorldRender,
         [&](RGPassBuilder& pass)
         {
             pass.UsePipeline(program.Pipeline);
+            if (surfaceDraws)
+                pass.UsePipeline(program.SurfacePipeline);
             RGAttachmentOps ops{};
             ops.Load = RGLoadOp::Load;
             ops.Store = RGStoreOp::Store;
@@ -753,18 +784,25 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
             if (maskTexture.IsValid())
                 pass.Read(maskTexture, RGTextureRead::Sampled);
         },
-        [pipeline = program.Pipeline, layout = program.Layout, depth, exposure, maskTexture, point, linear, repeat,
+        [pipeline = program.Pipeline, surface = program.SurfacePipeline, surfaceDraws, layout = program.Layout, depth, exposure, maskTexture, point, linear, repeat,
          viewport, draws = std::move(draws)](RGContext& ctx)
         {
-            const auto variant = ctx.GetOrCreatePipelineVariant(pipeline);
-            if (!variant.IsValid())
-                return;
+            const auto ordinary = ctx.GetOrCreatePipelineVariant(pipeline);
+            const auto modulated = surfaceDraws ? ctx.GetOrCreatePipelineVariant(surface) : PipelineHandle{};
+            PipelineHandle current{};
             auto& cmd = *ctx.Cmd;
             auto& device = *ctx.GetDevice();
-            cmd.SetPipeline(variant);
             cmd.SetViewport(viewport.X, viewport.Y, viewport.Width, viewport.Height);
             for (const Draw& draw : draws)
             {
+                const auto variant = draw.ModulateSurface ? modulated : ordinary;
+                if (!variant.IsValid())
+                    continue;
+                if (current != variant)
+                {
+                    cmd.SetPipeline(variant);
+                    current = variant;
+                }
                 const DescriptorWrite bindings[] = {
                     {.Binding = 0, .Type = DescriptorType::CombinedImageSampler,
                      .Texture = ctx.GetTexture(depth), .Sampler = point},
@@ -809,6 +847,13 @@ void DecalProjectorNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         return;
     (void)PrepareMeshDecalPipelines(*device);
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(Names::View::Color))
+    {
         device->RequestGraphicsPipeline(program.Pipeline, *key);
+        bool hasSurfaceDecals = false;
+        world->Query<ECS::Read<Components::DecalProjector>>().Each(
+            [&](ECS::EntityHandle, const Components::DecalProjector& projector) { hasSurfaceDecals |= projector.ModulateSurface; });
+        if (hasSurfaceDecals)
+            device->RequestGraphicsPipeline(program.SurfacePipeline, *key);
+    }
 }
 }

@@ -1,0 +1,11 @@
+<UIElement id="MossBrushPalette" class="sceneview-toolbar-buttons">
+  <UIElement class="moss-brush-swatches">
+    <PictureChoiceField id="MossBrushSwatches" />
+  </UIElement>
+  <Dropdown id="MossBrushMode" class="moss-brush-mode" />
+  <Label text="Radius" />
+  <Slider id="MossBrushRadius" class="moss-brush-slider" />
+  <Label id="MossBrushSize" class="moss-brush-size" />
+  <Label id="MossBrushSeedCaption" text="Seed" />
+  <Dropdown id="MossBrushSeed" class="moss-brush-seed" />
+</UIElement>

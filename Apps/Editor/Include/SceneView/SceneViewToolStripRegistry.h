@@ -43,6 +43,8 @@ struct SceneViewToolStripEntry
     // Optional: an extra class on the entry's buttons, for a style of its own (an
     // active color).
     std::string ButtonClass;
+    // Keep this toggle in the top toolbar even when other tools use the floating strip.
+    bool PinToToolbar = false;
     // Builds the entry's tool for one Scene View; the view's controller owns it. The
     // controller's undo and change-notification services are set before any tool is
     // built.

@@ -5,7 +5,7 @@ description: The pass every change runs on itself before its pull request opens 
 
 # Change scrutiny
 
-A change is reviewed twice: once by its author with this pass, once by the reviewer with the review rules. The author's pass is the cheaper one, so it runs first and its table goes into the pull request body under "Reuse and surface". The rules it enforces are `CodingStyle.md` (all of it: the Mathematics Types, Existing First and Public Surface sections carry the reuse and surface questions, section 5 below walks the rest) and `CLAUDE.md`'s engineering values, with section 6 asking whether a user understands what the change shows them; this skill is the method, not a second rule set.
+The author checks the final diff and records the result under "Reuse and surface" in the pull request. For maintainer work this pass is sufficient unless the owner or repository rules require another review. Do not start a separate reviewer or visual critic by default. Apply all of `CodingStyle.md` and the engineering values in `CLAUDE.md`. Section 6 covers the user experience.
 
 ## 1. Inventory the change
 
@@ -78,21 +78,22 @@ python3 -I Tools/CleanupGate/scrutiny.py "$base" --committed
 
 The scanner lists added lines worth checking for short names, raw arrays, include order, threads, reference captures, vague TODOs and history comments. Review each candidate in context. A successful exit means the scan ran. Zero candidates still requires the style review. Keep raw output in the evidence folder. Report the scope, files checked, fixes and justified exceptions in the **Style pass** line under section 8.
 
-On a fold, compare the last verified head with the new head and recheck changed code and affected callers. Reuse a recorded scan only when the committed diff, scanner and rule inputs are identical. Record the base, head and evidence location. Rerun after local edits or when equivalence is uncertain. Reviewers independently check the diff and the author's claims. They may use matching scan output. Keep the build, test and capture requirements in `AGENTS.md`, including its rules for citing earlier green runs.
+On a fold, compare the last verified head with the new head and recheck changed code and affected callers. Reuse a recorded scan only when the committed diff, scanner and rule inputs are identical. Record the base, head and evidence location. Rerun after local edits or when equivalence is uncertain. Keep the build, test and capture requirements in `AGENTS.md`, including its rules for citing earlier green runs.
 
 ## 6. The UI/UX pass: every surface a user sees or operates
 
-Run it on every change whose inventory lists a user-facing surface. Answer each line for each surface, in writing, against the change as built; a line answered from memory of the design is not answered. Open the surface in an isolated editor or Player, or read its capture, while you answer.
+Review the task a person needs to complete on each changed surface. Use the running isolated editor or Player, or its recorded captures. Group answers for surfaces with the same interaction and evidence. Name the surfaces covered and record differences in focus, layout, state or behavior separately. Each required state still needs evidence. Link a shared capture once when it clearly shows several surfaces.
 
-- **Understood at first sight.** A user with no explanation knows what the control does and what each option means. The label is a name a user would say, not an engine-internal noun (not "observer" where the meaning is "seen by the eye or a camera"). The unit and the range show where they matter.
-- **The control fits the choice.** A choice among presets is a dropdown, with a thumbnail per preset when they look different; a mode with two values is a toggle or two radio choices; a number with a useful range is a slider with a number box; a list of many is searchable. Four buttons are not a preset picker.
-- **Defaults that work.** The default is what most users want on day one. A dial whose non-default values are all worse is deleted. A setting nobody would reach for in a week does not ship.
-- **Does what a user expects.** Copy gives feedback. Right-click on an item opens a menu with the actions a user expects there. Double-click does the obvious thing, and the tooltip says what it does. Escape cancels. A long item has a detail view. Undo covers every edit.
-- **Consistent with the editor.** The same words, icons, row heights, fonts and spacing as the neighboring panels: the editor's text styles and palette, no new font or color for one panel. A new control is a class in the UI module (or the owning module's UI folder) with a `.uxml` layout and CSS, never a one-off; the typed C++ builder `UI::Element<T>` builds only trees made at run time from data (a tree that is the same every time is a `.uxml` file).
-- **Shown, not described.** A capture of each changed surface at rest and in use (the menu open, the notice visible, the long item selected), with the pose or state on the record line, taken against the Editor UI section of `docs/development/evidence-checklist.mdx`. The visual critics judge the captures for intuitiveness and look, not only for pixels. A surface the owner asked for is shown to her before it merges.
+- **First use.** Check that labels, units, range and feedback make sense without an explanation. A person should be able to find the action and understand what changed.
+- **Control choice.** Choose for the task, number of options, space and input methods. A dropdown works for many presets. A visible swatch strip can make comparison faster. Consider search for long lists and numeric entry for precise adjustments. Check keyboard access, focus visibility and navigation where applicable.
+- **Defaults.** Use a sensible default. Keep an option when a specific workflow benefits, including accessibility, recovery, diagnostics or infrequent expert work. Put specialized options where they are discoverable without crowding the common path. Remove settings that offer no useful tradeoff.
+- **Interaction.** Check the actions the surface supports, including selection, feedback, cancel, undo and recovery from errors. Check long content and constrained layouts where relevant. Report an actual missing action or risk instead of requiring a menu, shortcut or tooltip on every element.
+- **Consistency and improvement.** Reuse the design system and shared controls under `CodingStyle.md` and `.claude/rules/editor-ui.md`. A familiar convention is a starting point. For a different interaction, name the limitation and show the result on the same task, such as fewer steps, clearer focus or less clipping. A reviewer raising an objection should identify a user impact or an applicable requirement. Preference alone does not block a design.
+- **Prototypes.** Explore alternatives in an isolated prototype. Before landing, remove experimental copies and implement the chosen behavior through the owning module. Extend an existing control when possible. A genuinely new interaction may warrant a new reusable control. Verify existing callers when shared behavior changes.
+- **Shown, not described.** A capture of each changed surface at rest and in use (the menu open, the notice visible, the long item selected), with the pose or state on the record line, taken against the Editor UI section of `docs/development/evidence-checklist.mdx`. Use the captures to assess both usability and appearance. A surface the owner asked for is shown to her before it merges.
 - **Text.** American spelling, plain words, no other engine's names, and the thing as it is now.
 
-Fix what the pass finds before the pull request opens. The "Reuse and surface" section ends with a second line after the style pass line: `UI/UX pass: first sight, control fit, defaults, expected behavior, consistency, captures, text checked over N surfaces; nothing left`, or the items left with their reason. A change with no user-facing surface writes `UI/UX pass: no user-facing surface`. A reviewer answers the same lines for a UI change; a line that claims nothing left over a surface with a miss is the finding at the top of the review.
+Resolve defects before opening the pull request. In the **UI/UX pass** line, summarize the tasks checked, link evidence and identify any limitations. For example, “Four material panels share the preset selector. Keyboard selection and undo checked in all four. The narrow inspector has a separate overflow capture.” When nothing visible changes, write `UI/UX pass: no user-facing surface`. Check the summary against the evidence before submitting.
 
 ## 7. Duplicates and the gate
 
@@ -110,4 +111,4 @@ Fix what the pass finds before the pull request opens. The "Reuse and surface" s
 | float heights[16] | field | boundary: the GPU upload struct pins its layout (comment names it) | no | kept, allowlisted |
 ```
 
-A change with nothing public and nothing written from scratch says so in one line, followed by the style pass line and the UI/UX pass line. A reviewer reads this table first; a table that lies is a finding at the top of the review.
+A change with nothing public and nothing written from scratch says so in one line, followed by the style pass line and the UI/UX pass line. Verify the table against the final diff.

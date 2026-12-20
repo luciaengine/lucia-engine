@@ -15,6 +15,8 @@
 #include "Animation/Nodes/Blend2Node.h"
 #include "Animation/Nodes/BlendSpace1DNode.h"
 #include "Animation/Nodes/BlendSpace2DNode.h"
+#include "Animation/Nodes/MotionMatchingNode.h"
+#include "Animation/PoseUtilities.h"
 #include "Animation/Nodes/ClipPlayerNode.h"
 #include "Animation/Nodes/StateMachineNode.h"
 #include "Components/Animation/Animator.h"
@@ -3909,3 +3911,470 @@ TEST(AnimationGraphCompileFromModel, LocomotionSampleAnimGraphCompiles)
     EXPECT_NE(dynamic_cast<const Animation::BlendSpace1DNode*>(sm->GetStates()[1].Node.get()), nullptr);
 }
 
+
+namespace
+{
+SharedPtr<AnimationClip> LocomotionClip(float speed, float height, float foot)
+{
+    AnimChannel root{};
+    root.path = AnimPath::Translation;
+    AnimChannel leg{};
+    leg.path = AnimPath::Translation;
+    leg.boneIndex = 1;
+    for (float time : {0.0f, 0.5f, 1.0f})
+    {
+        AnimKeyframe key{};
+        key.time = time;
+        key.translation[2] = time * speed;
+        key.translation[1] = time == 0.5f ? height : 0;
+        root.keys.push_back(key);
+        key.translation[1] = 0;
+        key.translation[2] = foot;
+        leg.keys.push_back(key);
+    }
+    auto clip = MakeShared<AnimationClip>(GUID::Generate(), std::filesystem::path{});
+    clip->SetChannelsAndDurationForTest({root, leg}, 1.0f);
+    return clip;
+}
+
+struct MotionMatchingTests : testing::Test
+{
+    Animation::SkeletonData Skeleton;
+    Animation::EvaluationContext Context;
+    Animation::AnimationGraphPlayer Player;
+    Animation::AnimationPose Pose;
+    Animation::MotionMatchingNode* Matching = nullptr;
+
+    void SetUp() override
+    {
+        Skeleton.BoneCount = 2;
+        Skeleton.BoneNames = {"root", "LeftFoot"};
+        Skeleton.Parent = {-1, 0};
+        Skeleton.BuildBoneNameLookup();
+        Context.TargetSkeleton = &Skeleton;
+        Context.DeltaTime = 0.05f;
+        Player.RootNode = std::make_unique<Animation::MotionMatchingNode>(GUID{});
+        Matching = static_cast<Animation::MotionMatchingNode*>(Player.RootNode.get());
+    }
+
+    void Tick(float speed, int frames)
+    {
+        Player.SetParameter("VelocityZ", speed);
+        for (int i = 0; i < frames; ++i)
+            Player.Evaluate(Context, Pose);
+    }
+};
+}
+
+TEST_F(MotionMatchingTests, ChoosesClosestStrideAndMaintainsRootAcrossLapsAndStops)
+{
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Matching->AddClip(LocomotionClip(3, 0, 1));
+    Matching->AddClip(LocomotionClip(1, 0, 0.1f));
+    Tick(0, 2);
+    ASSERT_EQ(Pose.BoneCount, 2u);
+    EXPECT_FLOAT_EQ(Pose.Positions[0].z, 0);
+    Tick(1, 24);
+    EXPECT_NEAR(Pose.Positions[0].z, 1.2f, 0.06f);
+    const float walk = Pose.Positions[0].z;
+    Tick(3, 24);
+    EXPECT_NEAR(Pose.Positions[0].z - walk, 3.6f, 0.16f);
+    Tick(0, 8);
+    const float stop = Pose.Positions[0].z;
+    Tick(0, 12);
+    EXPECT_FLOAT_EQ(Pose.Positions[0].z, stop);
+}
+
+TEST_F(MotionMatchingTests, UsesFootContinuityToChooseBetweenEqualTrajectories)
+{
+    Matching->AddClip(LocomotionClip(0, 0, 0.4f));
+    Matching->AddClip(LocomotionClip(2, 0, -0.5f));
+    Matching->AddClip(LocomotionClip(2, 0, 0.45f));
+    Tick(0, 4);
+    Tick(2, 16);
+    EXPECT_NEAR(Pose.Positions[1].z, 0.45f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, JumpRequiresTriggerFinishesOnceAndRespectsPause)
+{
+    Matching->AddClip(LocomotionClip(0, 0.8f, 0));
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Tick(0, 5);
+    EXPECT_FLOAT_EQ(Pose.Positions[0].y, 0);
+    Player.SetParameter("Jump", true);
+    Tick(0, 10);
+    EXPECT_NEAR(Pose.Positions[0].y, 0.8f, 0.001f);
+    Context.DeltaTime = 0;
+    Tick(0, 15);
+    EXPECT_NEAR(Pose.Positions[0].y, 0.8f, 0.001f);
+    Context.DeltaTime = 0.05f;
+    Tick(0, 20);
+    EXPECT_NEAR(Pose.Positions[0].y, 0, 0.001f);
+}
+
+TEST(AnimationGraphCompileFromModel, MotionMatchingBindsImportedModel)
+{
+    const auto doc = nlohmann::json::parse(R"({
+      "kind":"animation",
+      "nodes":[
+        {"id":"match","typeId":"MotionMatching","pins":[{"id":"poseOut","direction":"out","dataType":"pose"}],
+         "parameters":{"modelGuid":"01234567-89ab-cdef-0123-456789abcdef"}},
+        {"id":"out","typeId":"OutputPose","pins":[{"id":"pose","direction":"in","dataType":"pose"}]}],
+      "links":[{"id":"l0","sourceNodeId":"match","sourcePinId":"poseOut","targetNodeId":"out","targetPinId":"pose"}]
+    })");
+    auto player = Engine::Renderer::CompileAuthoringModel(doc);
+    ASSERT_TRUE(player);
+    auto* match = dynamic_cast<Animation::MotionMatchingNode*>(player->RootNode.get());
+    ASSERT_TRUE(match);
+    EXPECT_EQ(match->GetModelGuid(), GUID("01234567-89ab-cdef-0123-456789abcdef"));
+}
+
+TEST_F(MotionMatchingTests, ControllerSpeedAndLargeStepsPreserveMultipleLaps)
+{
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Matching->AddClip(LocomotionClip(2, 0, 0));
+    Context.DeltaTime = 3.25f;
+    Player.SetParameter("Speed", 2.0f);
+    Player.Evaluate(Context, Pose);
+    EXPECT_NEAR(Pose.Positions[0].z, 6.5f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, EmbeddedPelvisTravelIsExtractedOnce)
+{
+    Skeleton.BoneNames[1] = "pelvis";
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    auto channels = clip->GetChannels();
+    channels.resize(1);
+    channels.front().boneIndex = 1;
+    for (auto& key : channels.front().keys)
+        key.translation[2] = key.time * 2;
+    clip->SetChannelsAndDurationForTest(channels, 1.0f);
+    Matching->AddClip(clip);
+    Tick(2, 25);
+    EXPECT_NEAR(Pose.Positions[0].z, 2.5f, 0.001f);
+    EXPECT_NEAR(Pose.Positions[1].z, 0, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, RebuildsAfterKeyChangesAndHandlesMissingSkeleton)
+{
+    auto clip = LocomotionClip(1, 0, 0);
+    Matching->AddClip(clip);
+    Tick(1, 5);
+    EXPECT_NEAR(Pose.Positions[0].z, 0.25f, 0.001f);
+    clip->SetChannelsAndDurationForTest(LocomotionClip(-2, 0, 0)->GetChannels(), 1);
+    Tick(-2, 5);
+    EXPECT_NEAR(Pose.Positions[0].z, -0.5f, 0.001f);
+    Context.TargetSkeleton = nullptr;
+    Tick(-2, 1);
+    EXPECT_EQ(Pose.BoneCount, 0u);
+}
+
+TEST_F(MotionMatchingTests, ChoosesInteriorFrameOfAClipThatReversesDirection)
+{
+    auto clip = LocomotionClip(0, 0, 0);
+    auto channels = clip->GetChannels();
+    auto& keys = channels.front().keys;
+    keys[1].time = 0.4f;
+    keys[1].translation[2] = -0.8f;
+    keys[2].translation[2] = -0.2f;
+    clip->SetChannelsAndDurationForTest(channels, 1);
+    Matching->AddClip(clip);
+
+    // Starting at frame zero moves backwards. The requested forward path only
+    // occurs at the turn, where the clip has precisely 0.6 seconds left.
+    Tick(1, 1);
+    ASSERT_EQ(Pose.BoneCount, 2u);
+    EXPECT_NEAR(Pose.Positions[0].z, 0.05f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, FacingSelectsTheTurningClipEvenAtRest)
+{
+    auto clip = LocomotionClip(0, 0, 0);
+    auto channels = clip->GetChannels();
+    AnimChannel turn{};
+    turn.path = AnimPath::Rotation;
+    for (float time : {0.0f, 0.5f, 1.0f})
+    {
+        AnimKeyframe key{};
+        key.time = time;
+        key.rotation[1] = std::sin(time * 0.5f);
+        key.rotation[3] = std::cos(time * 0.5f);
+        turn.keys.push_back(key);
+    }
+    channels.push_back(turn);
+    clip->SetChannelsAndDurationForTest(channels, 1);
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Matching->AddClip(clip);
+    Player.SetParameter("TurnRate", 1.0f);
+    Tick(0, 10);
+    ASSERT_EQ(Pose.BoneCount, 2u);
+    EXPECT_NEAR(Pose.Rotations[0].Rotate(Mathematics::Vector3(0, 0, 1)).x, std::sin(0.5f), 0.001f);
+}
+
+TEST_F(MotionMatchingTests, SharesFramesButNotPlaybackAndReplacesEditedData)
+{
+    auto clip = LocomotionClip(1, 0, 0);
+    Matching->AddClip(clip);
+    Animation::MotionMatchingNode peer(GUID{});
+    peer.AddClip(clip);
+    // Each live index owns one clip reference in addition to the two graph bindings.
+    const auto bindings = clip.use_count();
+    Tick(1, 8);
+    ASSERT_EQ(clip.use_count(), bindings + 1);
+    Animation::AnimationPose other;
+    peer.Evaluate(Context, other);
+    EXPECT_EQ(clip.use_count(), bindings + 1);
+    EXPECT_NEAR(other.Positions[0].z, 0.05f, 0.001f);
+    EXPECT_NEAR(Pose.Positions[0].z, 0.4f, 0.001f);
+
+    clip->SetChannelsAndDurationForTest(LocomotionClip(2, 0, 0)->GetChannels(), 1);
+    Tick(2, 1);
+    EXPECT_EQ(clip.use_count(), bindings + 2);
+    peer.Evaluate(Context, other);
+    EXPECT_EQ(clip.use_count(), bindings + 1);
+    EXPECT_NEAR(other.Positions[0].z, 0.1f, 0.001f);
+
+    Animation::SkeletonData longer = Skeleton;
+    longer.RestTranslation = {0, 0, 0, 0, 0.3f, 0};
+    Context.TargetSkeleton = &longer;
+    peer.Evaluate(Context, other);
+    EXPECT_EQ(clip.use_count(), bindings + 2);
+}
+
+TEST_F(MotionMatchingTests, HoldsThePlantedAnkleAcrossActorMotionAndReleasesOnTeleport)
+{
+    Skeleton.BoneCount = 4;
+    Skeleton.Parent = {-1, 0, 1, 2};
+    Skeleton.BoneNames = {"root", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"};
+    Skeleton.RestTranslation = {0, 0, 0, 0, 1, 0, 0, -0.45f, 0.16f, 0, -0.45f, -0.16f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Animation::MotionEnvironment environment;
+    Context.Environment = &environment;
+    environment.Position.X = 10000000;
+    Tick(0, 1);
+    environment.Position.X += 0.06;
+    Tick(0, 1);
+    auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].x, -0.06f, 0.001f);
+    EXPECT_NEAR(world.Positions[3].y, 0.1f, 0.001f);
+    environment.Position.X += 2;
+    Tick(0, 1);
+    world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].x, 0, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, SelectsAnUnblockedStopAndResumesWhenThePathClears)
+{
+    struct Wall final : Animation::MotionEnvironment
+    {
+        bool Present = true;
+        bool Blocked(Mathematics::WorldPosition, Mathematics::WorldPosition to) const override
+        {
+            return Present && to.Z >= 1.5;
+        }
+    } wall;
+    Context.Environment = &wall;
+    Matching->AddClip(LocomotionClip(2, 0, 0));
+    Matching->AddClip(LocomotionClip(0, 0, 0));
+    Tick(2, 20);
+    const auto stopped = Pose.Positions[0].z;
+    EXPECT_GT(stopped, 0.1f);
+    EXPECT_LT(stopped, 0.8f);
+    Tick(2, 6);
+    EXPECT_NEAR(Pose.Positions[0].z, stopped, 0.001f);
+    wall.Present = false;
+    Tick(2, 10);
+    EXPECT_GT(Pose.Positions[0].z, stopped + 0.65f);
+}
+
+TEST_F(MotionMatchingTests, FeetFollowRaisedAndSlopingGroundAndReleaseOverGaps)
+{
+    struct Ramp final : Animation::MotionEnvironment
+    {
+        bool Present = true;
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            if (!Present)
+                return false;
+            height = 0.12f;
+            normal = Mathematics::Vector3(0, 0.96f, -0.28f);
+            return true;
+        }
+    } ramp;
+    Context.Environment = &ramp;
+    Skeleton.BoneCount = 4;
+    Skeleton.Parent = {-1, 0, 1, 2};
+    Skeleton.BoneNames = {"root", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"};
+    Skeleton.RestTranslation = {0, 0, 0, 0, 1, 0, 0, -0.45f, 0.16f, 0, -0.45f, -0.16f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Tick(0, 8);
+    auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].y, 0.22f, 0.001f);
+    EXPECT_NEAR(world.Rotations[3].Rotate(Mathematics::Vector3(0, 1, 0)).z, -0.28f, 0.001f);
+    ramp.Present = false;
+    Tick(0, 8);
+    world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[3].y, 0.10f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, SteersPastOncomingTrafficAndReturnsToForwardTravel)
+{
+    Animation::MotionEnvironment environment;
+    environment.ExtractRoot = true;
+    environment.Owner = 1;
+    environment.Position.X = 10000000;
+    Animation::MotionEnvironment::Agent peer{environment.Position, Mathematics::Vector3(0, 0, -1), 2};
+    peer.Position.Z = 2;
+    environment.Crowd = {&peer, 1};
+    Context.Environment = &environment;
+    Matching->AddClip(LocomotionClip(1, 0, 0));
+    Tick(1, 1);
+    float closest = 3;
+    for (int i = 0; i < 50; ++i)
+    {
+        const auto previous = Pose.Positions[0];
+        Tick(1, 1);
+        environment.Position = environment.Position + (Pose.Positions[0] - previous);
+        peer.Position.Z -= Context.DeltaTime;
+        closest = std::min(closest, (peer.Position - environment.Position).Length());
+    }
+    EXPECT_GT(closest, 0.55f);
+    EXPECT_GT(environment.Position.Z, 2.0);
+    const auto previous = Pose.Positions[0];
+    Tick(1, 1);
+    EXPECT_NEAR(Pose.Positions[0].x, previous.x, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, ReciprocalAvoidanceKeepsBothWalkersMovingOnSeparateSides)
+{
+    Animation::MotionMatchingNode opposite(GUID{});
+    const auto walk = LocomotionClip(1, 0, 0);
+    Matching->AddClip(walk);
+    opposite.AddClip(walk);
+    Animation::MotionEnvironment a, b;
+    a.Owner = 1;
+    b.Owner = 2;
+    a.ExtractRoot = b.ExtractRoot = true;
+    a.Position.Z = -2;
+    b.Position.Z = 2;
+    b.Rotation = Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0, 1, 0), 3.14159265f);
+    Animation::AnimationPose other;
+    Context.Environment = &a;
+    Tick(1, 1);
+    Context.Environment = &b;
+    opposite.Evaluate(Context, other);
+    float closest = 4;
+    for (int i = 0; i < 80; ++i)
+    {
+        const std::array agents{Matching->DescribeAgent(a), opposite.DescribeAgent(b)};
+        a.Crowd = b.Crowd = agents;
+        const auto first = Pose.Positions[0];
+        const auto second = other.Positions[0];
+        Context.Environment = &a;
+        Tick(1, 1);
+        Context.Environment = &b;
+        opposite.Evaluate(Context, other);
+        a.Position = a.Position + (Pose.Positions[0] - first);
+        b.Position = b.Position + b.Rotation.Rotate(other.Positions[0] - second);
+        closest = std::min(closest, (a.Position - b.Position).Length());
+    }
+    EXPECT_GT(closest, 0.6f);
+    EXPECT_GT(a.Position.Z, 1.5);
+    EXPECT_LT(b.Position.Z, -1.5);
+}
+
+TEST_F(MotionMatchingTests, KneeKeepsAuthoredBendWhenFootLockCrossesTheLegAxis)
+{
+    struct Curb final : Animation::MotionEnvironment
+    {
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            height = 0.09f;
+            normal = Mathematics::Vector3(0, 1, 0);
+            return true;
+        }
+    } curb;
+    Context.Environment = &curb;
+    Skeleton.BoneCount = 4;
+    Skeleton.Parent = {-1, 0, 1, 2};
+    Skeleton.BoneNames = {"root", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot"};
+    Skeleton.RestTranslation = {0, 0, 0, 0, 1, 0, 0, -0.45f, 0.003f, 0, -0.45f, -0.003f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Tick(0, 1);
+    const auto first = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    curb.Position.Z -= 0.04;
+    Tick(0, 1);
+    const auto second = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_GT(second.Positions[2].z, 0.02f);
+    EXPECT_LT((second.Positions[2] - first.Positions[2]).Length(), 0.05f);
+    EXPECT_NEAR(second.Positions[3].z, 0.04f, 0.001f);
+}
+
+TEST_F(MotionMatchingTests, BothFeetRaiseThePelvisOnAPlatformWithoutChangingRootMotion)
+{
+    struct Platform final : Animation::MotionEnvironment
+    {
+        bool Ground(Mathematics::WorldPosition, float& height, Mathematics::Vector3& normal) const override
+        {
+            height = 0.15f;
+            normal = Mathematics::Vector3(0, 1, 0);
+            return true;
+        }
+    } platform;
+    Context.Environment = &platform;
+    Skeleton.BoneCount = 8;
+    Skeleton.Parent = {-1, 0, 1, 2, 3, 1, 5, 6};
+    Skeleton.BoneNames = {"root", "pelvis", "LeftUpperLeg", "LeftLowerLeg", "LeftFoot",
+                          "RightUpperLeg", "RightLowerLeg", "RightFoot"};
+    Skeleton.RestTranslation = {0,0,0, 0,1,0, -.1f,0,0, 0,-.45f,.04f, 0,-.45f,-.04f,
+                                .1f,0,0, 0,-.45f,.04f, 0,-.45f,-.04f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0, 0, 0);
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front()}, 1);
+    Matching->AddClip(clip);
+    Tick(0, 10);
+    const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose, Skeleton.Parent);
+    EXPECT_NEAR(world.Positions[1].y, 1.15f, 0.001f);
+    EXPECT_NEAR(world.Positions[3].z, 0.04f, 0.001f);
+    EXPECT_NEAR(world.Positions[4].y, 0.25f, 0.001f);
+    EXPECT_FLOAT_EQ(Pose.Positions[0].y, 0);
+}
+
+TEST_F(MotionMatchingTests, SideStepDoesNotPullThePlantedFootThroughTheSwingLeg)
+{
+    Animation::MotionEnvironment environment;
+    Context.Environment = &environment;
+    Skeleton.BoneCount = 7;
+    Skeleton.Parent = {-1,0,1,2,0,4,5};
+    Skeleton.BoneNames = {"root","LeftUpperLeg","LeftLowerLeg","LeftFoot",
+                          "RightUpperLeg","RightLowerLeg","RightFoot"};
+    Skeleton.RestTranslation = {0,0,0, -.07f,1,0, 0,-.45f,.12f, 0,-.45f,-.12f,
+                                 .07f,1,0, 0,-.45f,.12f, 0,-.45f,-.12f};
+    Skeleton.BuildBoneNameLookup();
+    auto clip = LocomotionClip(0,0,0);
+    auto lift = clip->GetChannels().back();
+    lift.boneIndex = 6;
+    for (auto& key : lift.keys)
+    {
+        key.translation[1] = key.time == .5f ? -.25f : -.45f;
+        key.translation[2] = -.12f;
+    }
+    clip->SetChannelsAndDurationForTest({clip->GetChannels().front(),lift},1);
+    Matching->AddClip(clip);
+    Tick(0,6);
+    environment.Position.X = -.12;
+    Tick(0,1);
+    const auto world = Animation::PoseUtilities::ComputeWorldSpace(Pose,Skeleton.Parent);
+    ASSERT_GT(world.Positions[6].y,world.Positions[3].y+.065f);
+    EXPECT_GE(world.Positions[6].x-world.Positions[3].x,.139f);
+}

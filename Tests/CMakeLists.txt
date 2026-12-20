@@ -645,6 +645,8 @@ endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME ThreeJsExampleImport
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/Tests/Editor/test_three_example_import.py)
   add_test(NAME AndroidPlayerPackagingConfiguration
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_SOURCE_DIR}/Tools/Mobile/test_android_packaging_configuration.py)
 endif()

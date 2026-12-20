@@ -130,7 +130,9 @@ TEST(ThreeJsRuntimeTests, BrowserShimsAndQuickJsCore)
     {
         FILE* f = std::fopen(helperJs.string().c_str(), "wb");
         ASSERT_NE(f, nullptr);
-        constexpr const char* kHelper = "export function addNumbers(a, b) { return a + b; }\n";
+        constexpr const char* kHelper =
+            "function sum(a, b) { return a + b }\n"
+            "export function addNumbers(a, b) { return sum(a, b); }\n";
         std::fwrite(kHelper, 1, std::strlen(kHelper), f);
         std::fclose(f);
     }
@@ -1730,11 +1732,8 @@ globalThis.__mirrorProbe = () => ({
     groupZ: hullGroup.position.z,
 });
 
-function animate() {
-    requestAnimationFrame(animate);
-    renderer.render(scene, cam);
-}
-animate();
+renderer.setAnimationLoop(() => { throw Error('replaced callback ran'); });
+renderer.setAnimationLoop(() => renderer.render(scene, cam));
 )JS";
         std::fwrite(kScript, 1, std::strlen(kScript), f);
         std::fclose(f);
@@ -4934,7 +4933,8 @@ TEST(ThreeJsRuntimeTests, HtmlImportMapResolvesExactAndPrefixSpecifiers)
     {
         std::ofstream out(tempDir / "helper.js", std::ios::binary | std::ios::trunc);
         ASSERT_TRUE(out.is_open());
-        out << "export const kHelperMagic = 41;\n";
+        out << "export const readBase = () => { return 40 }\n"
+               "export const increment = 1\n";
     }
     {
         std::ofstream out(tempDir / "pkg" / "math.js", std::ios::binary | std::ios::trunc);
@@ -4961,9 +4961,9 @@ TEST(ThreeJsRuntimeTests, HtmlImportMapResolvesExactAndPrefixSpecifiers)
 </head>
 <body>
   <script type="module">
-    import { kHelperMagic } from 'my-helper';
+    import { readBase, increment } from 'my-helper';
     import { addOne } from '@pkg/math.js';
-    globalThis.__importMapResult = addOne(kHelperMagic);
+    globalThis.__importMapResult = addOne(readBase() + increment);
   </script>
 </body>
 </html>)HTML";

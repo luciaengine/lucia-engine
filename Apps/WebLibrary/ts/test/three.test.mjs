@@ -752,3 +752,43 @@ test('morph targets upload as mirrored offsets and their weights are written whe
     const [relativeMorph] = abi.meshes.get(abi.renderers.get(entity).mesh).morphs;
     nearAll(relativeMorph.positions, Array(4).fill([-1, 0, 0]).flat(), 'a relative target uploads its offsets mirrored');
 });
+
+test('packed surface channels stay linear when the same image supplies sRGB color', async () => {
+    const { abi, renderer } = await startRenderer();
+    const map = dataTexture(1, 1, [72, 131, 196, 255], { colorSpace: THREE.SRGBColorSpace });
+    const { scene, camera } = texturedScene(new THREE.MeshStandardMaterial({
+        map, normalMap: map, aoMap: map, metalnessMap: map, roughnessMap: map,
+    }));
+    renderer.render(scene, camera);
+    const [slots] = abi.slots.values();
+    const image = slot => abi.textures.get(slots[slot].texture);
+    assert.equal(image(0).srgb, 1);
+    assert.equal(image(1).usage, 1);
+    assert.equal(image(2).srgb, 0);
+    assert.equal(image(2).usage, 0);
+    assert.equal(slots[2].texture, slots[4].texture);
+    assert.deepEqual(image(2).rgba, [72, 131, 196, 255]);
+    map.dispose();
+    assert.equal(abi.textures.size, 0);
+});
+
+test('fallback names missing texture uniforms so a custom surface cannot silently lose its scans', async () => {
+    const { renderer } = await startRenderer();
+    const rock = dataTexture(1, 1, [72, 131, 196, 255]);
+    const { scene, camera } = texturedScene(new THREE.ShaderMaterial({
+        uniforms: { cliffScan: { value: rock }, soilScan: { value: rock }, slope: { value: 1 } },
+    }));
+    const warnings = [];
+    const warn = console.warn;
+    console.warn = message => warnings.push(message);
+    try {
+        renderer.render(scene, camera);
+        renderer.render(scene, camera);
+    } finally {
+        console.warn = warn;
+    }
+    const missing = warnings.filter(message => message.includes('cliffScan'));
+    assert.equal(missing.length, 1);
+    assert.match(missing[0], /soilScan/);
+    assert.doesNotMatch(missing[0], /slope/);
+});

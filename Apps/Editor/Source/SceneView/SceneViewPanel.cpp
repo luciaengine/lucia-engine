@@ -48,6 +48,7 @@
 #include "Components/Rendering/PostProcessVolume.h"
 #include "SceneView/SceneViewToolStrip.h"
 #include "SceneView/SceneViewToolStripRegistry.h"
+#include "SceneView/Moss/MossBrush.h"
 #include "Assets/DownloadPillOverlay.h"
 #include "UI/ViewOverlay/ViewOverlayHost.h"
 #include "Assets/Polyhaven/PolyhavenDownloadManager.h"
@@ -704,6 +705,8 @@ void SceneViewPanel::RefreshElementPointers()
     if (m_Toolbar)
     {
         m_Toolbar->SetSceneController(m_Controller);
+        // Register tool buttons before the toolbar restores their saved order.
+        PopulateRegisteredToolStripEntries();
         if (m_OnToolbarReady)
             m_OnToolbarReady(m_Toolbar);
     }
@@ -1815,7 +1818,8 @@ void SceneViewPanel::PrepareToolOverlayReveal()
 
     std::vector<std::string_view> iconPaths(kSceneToolOverlayIconPaths.begin(), kSceneToolOverlayIconPaths.end());
     for (const Editor::SceneViewToolStripEntry& entry : Editor::SceneViewToolStripRegistry::Get().Entries())
-        iconPaths.push_back(EditorIconAssetPath(entry.Icon));
+        if (!entry.PinToToolbar)
+            iconPaths.push_back(EditorIconAssetPath(entry.Icon));
 
     auto gate = std::make_shared<RevealGate>();
     gate->remaining = iconPaths.size();
@@ -2067,6 +2071,8 @@ void SceneViewPanel::PopulateRegisteredToolStripEntries()
     const Editor::SceneViewToolStripRegistry& registry = Editor::SceneViewToolStripRegistry::Get();
     if (UIElement* overlay = FindById("SceneToolOverlay"_sid))
         m_FloatingToolStrip.Populate(*overlay, Editor::ToolStripPlacement::Floating, registry, actions);
+    if (UIElement* pinned = FindById("PinnedSceneTools"_sid))
+        m_PinnedToolStrip.Populate(*pinned, Editor::ToolStripPlacement::Pinned, registry, actions);
     if (UIElement* inlineButtons = FindById("InlineToolButtons"_sid))
         m_InlineToolStrip.Populate(*inlineButtons, Editor::ToolStripPlacement::Inline, registry, actions);
     UpdateRegisteredToolStripEntries();
@@ -2092,6 +2098,7 @@ void SceneViewPanel::UpdateRegisteredToolStripEntries()
     const std::string_view activeId = m_MeasureToolEnabled ? std::string_view() : m_Controller->GetActiveRegisteredToolId();
     m_FloatingToolStrip.SetActiveEntry(activeId);
     m_InlineToolStrip.SetActiveEntry(activeId);
+    m_PinnedToolStrip.SetActiveEntry(activeId);
     RefreshRegisteredToolStrips();
 }
 
@@ -2113,6 +2120,7 @@ void SceneViewPanel::RefreshRegisteredToolStrips()
     // Each strip refreshes only while it shows.
     m_FloatingToolStrip.Refresh(&m_Controller->GetWorld());
     m_InlineToolStrip.Refresh(&m_Controller->GetWorld());
+    m_PinnedToolStrip.Refresh(&m_Controller->GetWorld());
 }
 
 void SceneViewPanel::UpdateToolOverlayModeButtons()
@@ -2121,6 +2129,8 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
         return;
 
     UpdateRegisteredToolStripEntries();
+    if (auto* toolbar = FindById("MossBrushToolbar"_sid))
+        Editor::UpdateMossBrushPalette(*toolbar, *m_Controller);
 
     const bool allowSceneTools = !m_MeasureToolEnabled;
     const bool isSelectionTool =

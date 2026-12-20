@@ -1270,6 +1270,9 @@ private:
     };
     std::vector<WatchedFileChange> m_WatchedFileChanges;
     std::mutex m_WatchedFileChangesMutex;
+    // Last delivered shader source per registered path, guarded by m_WatchedFileChangesMutex.
+    FastHashMap<String, String> m_AnnouncedShaderSources;
+    uint64 m_ShaderSourceSetVersion = 0;
     std::atomic<uint64_t> m_SourceSetVersion{0};
     AssetRegistry m_Registry;
     ParserRegistry m_ParserRegistry;

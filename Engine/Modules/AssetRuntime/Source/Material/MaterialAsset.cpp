@@ -180,12 +180,13 @@ static void ParseTextures(const nlohmann::json& j, MaterialDocument& outDoc,
             reader.SetContext("textures." + k + ".");
             std::string guid;
             reader.Read(obj, "guid", guid);
-            outDoc.textures[k] = guid;
-            // Source-relative path companion (path-hash self-heal). Optional —
-            // a guid-only object form simply omits it.
+
             std::string texPath;
             reader.Read(obj, "path", texPath);
-            if (!texPath.empty())
+            // A missing guid makes the path the primary reference, as in a string slot.
+            // An explicitly empty guid clears the slot even if an old path remains.
+            outDoc.textures[k] = obj.contains("guid") ? guid : texPath;
+            if (!texPath.empty() && !outDoc.textures[k].empty())
                 outDoc.texturePaths[k] = texPath;
             std::array<float, 8> st = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
             if (obj.contains("uvMatrix") && obj["uvMatrix"].is_array() && obj["uvMatrix"].size() >= 6)
@@ -868,8 +869,7 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
                  stIt->second[5] != 1.0f || stIt->second[6] != 0.0f);
             const bool hasTexCoord = stIt != doc.textureTransforms.end() && stIt->second[3] != 0.0f;
 
-            // A path companion is only meaningful alongside a real GUID; never emit
-            // {guid:"", path:...} for a cleared slot — keep its bare null form.
+            // A cleared slot must never retain a stale path.
             auto pIt = doc.texturePaths.find(kv.first);
             const bool hasPath = pIt != doc.texturePaths.end() && !pIt->second.empty() &&
                                  !kv.second.empty();
@@ -884,10 +884,10 @@ nlohmann::json SerializeMaterialDocument(const MaterialDocument& doc)
             }
             else
             {
-                // Object form carries the guid plus optional path companion (for
-                // self-heal across the identity flip) and/or UV transform.
+                // Preserve path-only references without writing a path into the guid field.
                 nlohmann::json obj = nlohmann::json::object();
-                obj["guid"] = kv.second;
+                if (!hasPath || kv.second != pIt->second)
+                    obj["guid"] = kv.second;
                 if (hasPath)
                     obj["path"] = pIt->second;
                 if (hasTexCoord)

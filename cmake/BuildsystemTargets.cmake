@@ -34,13 +34,13 @@ function(ge_is_test_executable target_name out_var)
     endif()
 endfunction()
 
-# ge_compile_into_test_executables(<source> [FIRST])
+# ge_compile_into_test_executables(<source> [FIRST] [APPLE_STARTUP_HEADER <path>])
 #
 # Compiles <source> alone, never in a unity batch, into every test executable, so a direct run and a ctest run behave
 # the same. Defer the call to the end of the top-level directory, so every test target exists. FIRST puts <source>
-# before the target's own sources: the Apple linker runs static initializers in the order of the objects.
+# before the target's own sources. Apple generators can reorder objects at link time.
 function(ge_compile_into_test_executables source)
-    cmake_parse_arguments(PARSE_ARGV 1 _arg "FIRST" "" "")
+    cmake_parse_arguments(PARSE_ARGV 1 _arg "FIRST" "APPLE_STARTUP_HEADER" "")
     ge_collect_buildsystem_targets("${CMAKE_SOURCE_DIR}" _targets)
     set(_count 0)
     foreach(_target IN LISTS _targets)
@@ -51,6 +51,10 @@ function(ge_compile_into_test_executables source)
                 set_property(TARGET ${_target} PROPERTY SOURCES ${source} ${_sources})
             else()
                 target_sources(${_target} PRIVATE ${source})
+            endif()
+            if(APPLE AND _arg_APPLE_STARTUP_HEADER)
+                target_compile_options(${_target} PRIVATE
+                    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-include '${_arg_APPLE_STARTUP_HEADER}'>")
             endif()
             set_source_files_properties(${source} TARGET_DIRECTORY ${_target} PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
             math(EXPR _count "${_count} + 1")

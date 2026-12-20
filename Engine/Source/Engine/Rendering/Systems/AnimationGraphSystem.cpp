@@ -15,17 +15,20 @@
 #include "Animation/Nodes/LayeredBlendNode.h"
 #include "Animation/Nodes/LookAtNode.h"
 #include "Animation/Nodes/MontageSlotNode.h"
+#include "Animation/Nodes/MotionMatchingNode.h"
 #include "Animation/Nodes/StateMachineNode.h"
 #include "Animation/Nodes/TwoBoneIKNode.h"
 #include "AssetCore/Asset.h"
 #include "AssetCore/GUID.h"
 #include "Assets/AnimationGraphAsset.h"
 #include "Assets/AssetManager.h"
+#include "Assets/ModelAsset.h"
 #include "Animation/RootMotion.h"
 #include "Components/Animation/Animator.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/SkeletonRef.h"
 #include "Components/Transform.h"
+#include "PhysicsECS/PhysicsWorldService.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -77,6 +80,77 @@ using Animation::TwoBoneIKNode;
 constexpr float32 kMaxRootMotionSpeed = 20.0f;
 constexpr float32 kMinRootMotionDiscontinuityMeters = 2.0f;
 
+// A swept upright box over each predicted segment. Keep the query in world
+// meters, above the walkable surface and clear of the character's own body.
+struct SceneMotionEnvironment final : Animation::MotionEnvironment
+{
+    const Physics::PhysicsWorld* PhysicsWorld = PhysicsECS::PhysicsWorldService::TryGet();
+    mutable std::vector<Physics::RayCastResult> GroundHits;
+    mutable std::vector<Physics::OverlapResult> Hits;
+
+    void Place(ECS::World& world, ECS::EntityHandle entity, bool extract)
+    {
+        Owner = entity.Bits();
+        ExtractRoot = extract;
+        const auto* local = world.GetComponent<Transform>(entity);
+        const auto* global = world.GetComponent<Components::WorldTransform>(entity);
+        if (global && global->HoldsPose(local != nullptr))
+        {
+            Transform pose;
+            pose.Basis = global->Basis;
+            Rotation = pose.GetRotation();
+            Position = global->Position;
+        }
+        else
+        {
+            Rotation = local ? local->GetRotation() : Mathematics::Quaternion::Identity();
+            Position = local ? local->GetPosition() : Mathematics::WorldPosition{};
+        }
+    }
+
+    bool Ground(Mathematics::WorldPosition point, float& height, Mathematics::Vector3& normal) const override
+    {
+        if (!PhysicsWorld)
+            return false;
+        Physics::RayCastQuery ray;
+        ray.origin = point + Mathematics::Vector3(0, 0.26f, 0);
+        ray.direction = Mathematics::Vector3(0, -1, 0);
+        ray.maxDistance = 0.52f;
+        ray.filter.ignoreSensors = true;
+        if (!PhysicsWorld->RayCastAll(ray, GroundHits))
+            return false;
+        float nearest = ray.maxDistance;
+        bool found = false;
+        for (const auto& hit : GroundHits)
+        {
+            if (hit.userData == Owner || hit.hitNormal.y < 0.7f || hit.distance >= nearest)
+                continue;
+            nearest = hit.distance;
+            height = (hit.hitPoint - point).y;
+            normal = hit.hitNormal;
+            found = true;
+        }
+        return found;
+    }
+
+    bool Blocked(Mathematics::WorldPosition from, Mathematics::WorldPosition to) const override
+    {
+        if (!PhysicsWorld)
+            return false;
+        using Mathematics::Vector3;
+        const Vector3 delta = to - from;
+        constexpr float kRadius = 0.24f;
+        Physics::BoxOverlapQuery query;
+        query.center = from + (delta * 0.5f + Vector3(0, 0.95f, 0));
+        query.halfExtents = Vector3(kRadius, 0.65f, delta.Length() * 0.5f + kRadius);
+        query.rotation = Mathematics::Quaternion::FromAxisAngle(Vector3(0, 1, 0), std::atan2(delta.x, delta.z));
+        query.filter.ignoreSensors = true;
+        if (!PhysicsWorld->BoxOverlap(query, Hits))
+            return false;
+        return std::any_of(Hits.begin(), Hits.end(), [this](const auto& hit) { return hit.userData != Owner; });
+    }
+};
+
 void ApplyRootMotion(ECS::World& world, ECS::EntityHandle rootEntity, const RootMotionDelta& delta)
 {
     auto* transform = world.GetComponentForWrite<Transform>(rootEntity);
@@ -100,6 +174,27 @@ void BindClipPlayers(AnimGraphNode* node, AssetManager& assetManager)
 {
     if (!node)
         return;
+
+    if (auto* match = dynamic_cast<Animation::MotionMatchingNode*>(node))
+    {
+        const GUID& id = match->GetModelGuid();
+        if (id.IsNull())
+            return;
+        auto asset = assetManager.GetAsset(id);
+        if (!asset)
+        {
+            auto pending = assetManager.LoadAssetAsync(id, AssetLoadPriority::High);
+            if (pending.Valid())
+                asset = pending.get();
+        }
+        if (const auto* model = dynamic_cast<const ModelAsset*>(asset.get()))
+        {
+            auto& store = ClipStore::Instance();
+            for (const auto& guid : model->GetEmbeddedClipGuids())
+                match->AddClip(store.Get(store.GetIndexIfPresent(guid)));
+        }
+        return;
+    }
 
     if (auto* clip = dynamic_cast<ClipPlayerNode*>(node))
     {
@@ -307,6 +402,7 @@ void AnimationGraphSystem::Update(ECS::World& world, float32 deltaTime)
 {
     auto& store = AnimationGraphStore::Instance();
     auto& skStore = SkeletonStore::Instance();
+    SceneMotionEnvironment environment;
     m_WrittenRuntimes.clear();
     m_FramePaletteInputs.clear();
     m_FramePoseCount = 0;
@@ -319,6 +415,23 @@ void AnimationGraphSystem::Update(ECS::World& world, float32 deltaTime)
         if (auto* runtime = skStore.GetRuntime(previous.RuntimeId))
             runtime->ExternalPoseActive = false;
     }
+
+    // Freeze positions before any graph extracts motion. Both actors must see the
+    // same starting separation regardless of archetype or evaluation order.
+    std::vector<Animation::MotionEnvironment::Agent> crowd;
+    world.Query<ECS::Read<Animator>>().Each([&](ECS::EntityHandle entity, const Animator& animator) {
+        if (!animator.active || animator.source != AnimatorPlaybackSource::Graph || !animator.graphRuntimeId)
+            return;
+        const auto* player = store.Get(animator.graphRuntimeId);
+        const auto* match = player ? dynamic_cast<const Animation::MotionMatchingNode*>(player->RootNode.get()) : nullptr;
+        if (!match)
+            return;
+        environment.Place(world, entity, animator.rootMotionLocal);
+        auto agent = match->DescribeAgent(environment);
+        agent.Velocity = agent.Velocity * (animator.graphPaused ? 0.0f : std::max(0.0f, animator.speedScale));
+        crowd.push_back(agent);
+    });
+    environment.Crowd = crowd;
 
     world.Query<ECS::Write<Animator>>().Each([&](ECS::EntityHandle rootEntity, Animator& animator) {
         if (!animator.active || animator.source != AnimatorPlaybackSource::Graph)
@@ -382,6 +495,8 @@ void AnimationGraphSystem::Update(ECS::World& world, float32 deltaTime)
 
         StringId triggers[Animator::kPendingGraphParamCapacity] = {};
         const uint32 triggerCount = ApplyPendingParams(animator, *player, triggers);
+        environment.Place(world, rootEntity, animator.rootMotionLocal);
+        ctx.Environment = &environment;
         player->Evaluate(ctx, m_Pose);
         for (uint32 i = 0; i < triggerCount; ++i)
             player->ResetTrigger(triggers[i]);

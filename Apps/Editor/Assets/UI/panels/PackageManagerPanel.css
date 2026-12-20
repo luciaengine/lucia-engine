@@ -61,8 +61,13 @@
     min-width: 0;
 }
 
+.pkg-import-mode {
+    width: 184px;
+    flex: 0 0 184px;
+}
+
 .package-manager-panel .pkg-add-field {
-    flex: 1 1 auto;
+    flex: 1 1 240px;
     min-width: 120px;
 }
 

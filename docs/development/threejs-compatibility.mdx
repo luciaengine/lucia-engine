@@ -47,6 +47,37 @@ three.js is right-handed. The engine is left-handed with +Y up and +Z forward. T
 | Triangle `(a, b, c)` | `(a, c, b)` |
 | Camera orientation | Mirrored, then turned 180 degrees about local Y (a three.js camera looks down its -Z, an engine camera down its +Z) |
 
+## Moving authored content between renderers
+
+Keep one editable source for each mesh and material. Keep import settings and the scene conversion script with the project. Rebuild generated assets in a separate directory and compare them before replacing a live scene. A generated browser bundle is a delivery artifact.
+
+### Check the axes at the file boundary
+
+The glTF importer above mirrors X. The standalone scene exporter reflects Z for entity positions and negates quaternion X and Y. These operations apply at different boundaries. If the project uses the standalone convention for a native scene, rotate Three.js world geometry by 180 degrees around Y before the default glTF import. The two operations together yield `(x, y, -z)`. Apply the same conversion once to roads, plants, instance offsets and light positions. Transform directions without translation.
+
+Test an asymmetric landmark away from both axes. With the standalone convention, a road at `(12, 3, 40)` and a tree at `(16, 3, 40)` must return from a native import at Z = -40 with the tree four units to the right in world X. Check the same pair on export. A matching bounding box for the whole map can hide a mirrored layer.
+
+### Keep texture references portable
+
+A material can identify a texture by its path relative to the asset source before it has an asset database ID. For example, save this slot in a material under the same asset source as the image.
+
+```json
+{
+  "textures": {
+    "albedoMap": { "path": "Textures/Leaves.png", "tiling": [2, 3] }
+  }
+}
+```
+
+Omit `guid` for a path-only reference. A null slot or an explicitly empty GUID clears the binding. For a registered GUID with a path companion, the registered identity wins. Check the saved document after reloading in a fresh project. Confirm that the image decodes and the textured surface appears in a render. An empty binding can pass a missing-file scan.
+
+### Verify what shaders produce
+
+- Expand vertex offsets and instance transforms before writing static geometry. Preserve alpha cutouts, UV transforms and face orientation. Bake procedural leaf coverage into a mask when the destination shader cannot evaluate it. A flat rectangle in place of a branch usually means the discard operation was lost.
+- Identify each packed channel before assigning a texture. Keep color in sRGB and data such as normals and roughness linear. Export lights explicitly when the source shader paints light pools into a road.
+- Compare the same camera, route distance, time of day and viewport. Include an open bend, a tunnel and a bright film frame. Compare decoded film frames with the source separately from the scene lighting.
+- Test uneven display intervals. Interpolate the body and camera from the same fixed-step poses, and reset both on teleports.
+
 ## Scene synchronization
 
 - Each drawn part of a visible mesh (one per geometry group) and each light owns one engine entity. Engine entities are flat: the bridge writes world transforms and does not mirror the three.js hierarchy. The bridge stores the entity in a `WeakMap` keyed by the object. It never adds a property to the application's objects.

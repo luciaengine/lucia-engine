@@ -14,7 +14,7 @@ namespace GameEngine.Scripting
     /// <summary>
     /// Projects an RGBA image through the entity's local unit box onto visible surfaces.
     /// </summary>
-    [StructLayout(LayoutKind.Explicit, Size = 88)]
+    [StructLayout(LayoutKind.Explicit, Size = 92)]
     [BuiltInComponent("GameEngine::Components::DecalProjector")]
     public partial struct DecalProjector : IComponent
     {
@@ -67,5 +67,8 @@ namespace GameEngine.Scripting
 
         [FieldOffset(84)]
         public float Intensity;
+
+        [FieldOffset(88)]
+        public bool ModulateSurface;
     }
 }

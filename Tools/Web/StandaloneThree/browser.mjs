@@ -5,6 +5,24 @@ import createPhysics from 'lucia:local-physics';
 import createNavigation from 'lucia:local-navigation';
 import { setAuthoredTransform } from './scene-values.mjs';
 
+const images = [];
+const albedoMaps = new Map();
+
+function albedoMap(slot) {
+    if (!slot) return null;
+    const key = [slot.image, ...slot.uvMatrix].join(',');
+    if (!albedoMaps.has(key)) {
+        const texture = new THREE.Texture(images[slot.image]);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.matrixAutoUpdate = false;
+        texture.matrix.set(...slot.uvMatrix, 0, 0, 1);
+        texture.needsUpdate = true;
+        albedoMaps.set(key, texture);
+    }
+    return albedoMaps.get(key);
+}
+
 function createMesh(spec) {
     const { primitive, material, castsShadows, receivesShadows } = spec;
     let geometry;
@@ -15,6 +33,9 @@ function createMesh(spec) {
     }
     const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
         color: new THREE.Color(...material.color),
+        map: albedoMap(material.albedo),
+        alphaTest: material.alphaTest ?? 0,
+        opacity: material.opacity ?? 1,
         roughness: material.roughness,
         metalness: material.metalness,
         side: material.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
@@ -102,6 +123,10 @@ function useSimulationLoop(renderer, simulation, drawDefault) {
 }
 
 async function start() {
+    const loader = new THREE.ImageLoader();
+    await Promise.all(data.images.map(async (url, index) => {
+        images[index] = await loader.loadAsync(url);
+    }));
     const scene = new THREE.Scene();
     const entities = new Map(data.entities.map(row => [row.id, createEntity(row)]));
     for (const row of [...data.entities].sort((a, b) => a.order - b.order)) {
