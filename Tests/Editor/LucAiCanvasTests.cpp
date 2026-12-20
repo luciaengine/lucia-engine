@@ -1,0 +1,445 @@
+#include "Panels/LucAiCanvas/CanvasImageGenerator.h"
+#include "Panels/LucAiCanvas/CanvasBoardMerge.h"
+#include "Panels/LucAiCanvas/CanvasWorkflow.h"
+
+#include "AssetCore/GUID.h"
+#include "FileSystem/FileSystem.h"
+#include "../TestTempDir.h"
+
+#include <gtest/gtest.h>
+
+namespace GameEngine::Editor::LucAi
+{
+namespace
+{
+Graph::Node Node(const char* id, const char* type, std::vector<Graph::Port> ports)
+{
+    return {.Id = id, .TypeId = type, .Ports = std::move(ports)};
+}
+
+Graph::Node Generator(const char* id)
+{
+    return Node(id, kGenerate, {{kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+                                {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+                                {kImagePort, Graph::PortDirection::Out, "image", {}, {}}});
+}
+
+Graph::Model Workflow()
+{
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    graph.Nodes = {
+        Generator("variant-a"),
+        Generator("base"),
+        Node("prompt-input", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}}),
+        Node("reference-input", kReference, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}}),
+        Generator("variant-b")
+    };
+    graph.FindNode("prompt-input")->Parameters[kText] = "Paint a weathered metal surface.";
+    graph.FindNode("reference-input")->Parameters[kFile] = "Assets/Reference.png";
+    graph.FindNode("variant-a")->Parameters[kRatio] = "16:9";
+    graph.Links = {
+        {"prompt-base", "prompt-input", kPromptPort, "base", kPromptPort, {}},
+        {"prompt-first", "prompt-input", kPromptPort, "variant-a", kPromptPort, {}},
+        {"prompt-second", "prompt-input", kPromptPort, "variant-b", kPromptPort, {}},
+        {"reference-base", "reference-input", kImagePort, "base", kReferencePort, {}},
+        {"base-first", "base", kImagePort, "variant-a", kReferencePort, {}},
+        {"base-second", "base", kImagePort, "variant-b", kReferencePort, {}}
+    };
+    return graph;
+}
+} // namespace
+
+TEST(LucAiCanvasTests, RunsEveryBranchAfterItsSharedInputOnce)
+{
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(Workflow()), saved));
+
+    const auto run = PlanRun(saved);
+
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 3u);
+    EXPECT_EQ(run.Tasks[0].NodeId, "base");
+    EXPECT_EQ(run.Tasks[0].Reference, "Assets/Reference.png");
+    EXPECT_EQ(run.Tasks[0].Prompt, "Paint a weathered metal surface.");
+    EXPECT_EQ(run.Tasks[1].NodeId, "variant-a");
+    EXPECT_EQ(run.Tasks[1].AspectRatio, "16:9");
+    EXPECT_EQ(run.Tasks[1].UpstreamImageId, "base");
+    EXPECT_EQ(run.Tasks[2].NodeId, "variant-b");
+    EXPECT_EQ(run.Tasks[2].AspectRatio, kDefaultRatio);
+    EXPECT_EQ(run.Tasks[2].UpstreamImageId, "base");
+}
+
+TEST(LucAiCanvasTests, PlansMiniMaxVideoAfterTheImageThatSuppliesItsFirstFrame)
+{
+    auto graph = Workflow();
+    auto video = Node("video", kGenerateVideo, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kVideoPort, Graph::PortDirection::Out, "video", {}, {}}
+    });
+    video.Parameters[kRatio] = "9:16";
+    video.Parameters[kVideoResolution] = "2K";
+    video.Parameters[kVideoDuration] = "12";
+    graph.Nodes.insert(graph.Nodes.begin(), std::move(video));
+    graph.Links.push_back({"prompt-video", "prompt-input", kPromptPort, "video", kPromptPort, {}});
+    graph.Links.push_back({"base-video", "base", kImagePort, "video", kReferencePort, {}});
+    RecordOutputTake(*graph.FindNode("base"), "Assets/FirstFrame.png");
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    const auto run = PlanRun(saved);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 4u);
+    EXPECT_EQ(run.Tasks[0].NodeId, "base");
+    EXPECT_FALSE(run.Tasks[0].Video);
+    EXPECT_EQ(run.Tasks[1].NodeId, "video");
+    EXPECT_TRUE(run.Tasks[1].Video);
+    EXPECT_EQ(run.Tasks[1].UpstreamImageId, "base");
+
+    const auto selected = PlanRun(saved, "video");
+    ASSERT_TRUE(selected.Error.empty()) << selected.Error;
+    ASSERT_EQ(selected.Tasks.size(), 1u);
+    EXPECT_TRUE(selected.Tasks[0].Video);
+    EXPECT_EQ(selected.Tasks[0].Reference, "Assets/FirstFrame.png");
+    EXPECT_EQ(selected.Tasks[0].AspectRatio, "9:16");
+    EXPECT_EQ(selected.Tasks[0].Resolution, "2K");
+    EXPECT_EQ(selected.Tasks[0].Duration, 12);
+
+    saved.Links.push_back({"video-image", "video", kVideoPort, "base", kReferencePort, {}});
+    EXPECT_TRUE(PlanRun(saved).Tasks.empty());
+}
+
+TEST(LucAiCanvasTests, PlansTextToVideoWithSupportedDefaultsAndPreservesVideoTakes)
+{
+    auto graph = Workflow();
+    auto video = Node("video", kGenerateVideo, {});
+    video.Parameters[kRatio] = "2:3";
+    video.Parameters[kVideoResolution] = "1080P";
+    video.Parameters[kVideoDuration] = "99";
+    RecordOutputTake(video, "Assets/First.mp4");
+    RecordOutputTake(video, "Assets/Second.mp4");
+    video.Parameters[kActiveTake] = "Assets/First.mp4";
+    EXPECT_EQ(OutputTakes(video), (std::vector<std::string>{"Assets/First.mp4", "Assets/Second.mp4"}));
+    EXPECT_EQ(OutputParameter(video), "Assets/First.mp4");
+    graph.Nodes.push_back(std::move(video));
+    graph.Links.push_back({"prompt-video", "prompt-input", kPromptPort, "video", kPromptPort, {}});
+
+    const auto run = PlanRun(graph, "video");
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 1u);
+    EXPECT_TRUE(run.Tasks[0].Video);
+    EXPECT_TRUE(run.Tasks[0].Reference.empty());
+    EXPECT_EQ(run.Tasks[0].AspectRatio, "16:9");
+    EXPECT_EQ(run.Tasks[0].Resolution, "768P");
+    EXPECT_EQ(run.Tasks[0].Duration, 5);
+}
+
+TEST(LucAiCanvasTests, RefusesAnImageDependencyCycleWithoutPlanningPartialWork)
+{
+    auto graph = Workflow();
+    graph.Links.erase(graph.Links.begin() + 3);
+    graph.Links.push_back({"loop", "variant-a", kImagePort, "base", kReferencePort, {}});
+
+    const auto run = PlanRun(graph);
+
+    EXPECT_TRUE(run.Tasks.empty());
+    EXPECT_NE(run.Error.find("loop"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, RefusesAmbiguousOrMistypedConnections)
+{
+    auto graph = Workflow();
+    graph.Links.push_back({"duplicate", "reference-input", kImagePort, "variant-a", kReferencePort, {}});
+    EXPECT_TRUE(PlanRun(graph).Tasks.empty());
+
+    graph = Workflow();
+    graph.Links.front().SourcePortId = kImagePort;
+    EXPECT_TRUE(PlanRun(graph).Tasks.empty());
+}
+
+TEST(LucAiCanvasTests, RequiresAWrittenPromptAndAChosenConnectedImage)
+{
+    auto graph = Workflow();
+    graph.FindNode("prompt-input")->Parameters[kText] = " \n  ";
+    EXPECT_NE(PlanRun(graph).Error.find("prompt"), std::string::npos);
+
+    graph = Workflow();
+    graph.FindNode("reference-input")->Parameters[kFile] = "";
+    EXPECT_NE(PlanRun(graph).Error.find("project image"), std::string::npos);
+}
+TEST(LucAiCanvasTests, ResolvesOnlyPathsInsideProjectAssets)
+{
+    const auto root = std::filesystem::temp_directory_path() / GUID::Generate().ToCompactString();
+    const auto reference = ResolveCanvasAsset(root, "Assets/Reference.png");
+    EXPECT_EQ(reference.filename(), "Reference.png");
+    EXPECT_TRUE(ResolveCanvasAsset(root, root / "Assets/Reference.png").empty());
+    EXPECT_TRUE(ResolveCanvasAsset(root, "Assets/../Private/Reference.png").empty());
+    EXPECT_TRUE(ResolveCanvasAsset(root, ".Editor/LucAiCanvas.graph").empty());
+}
+
+TEST(LucAiCanvasTests, OpensAndPlansWithAnImageReceivedFromTheRoom)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("shared-reference"));
+    const std::filesystem::path source = "Assets/Reference.png";
+    auto board = Workflow();
+    const auto run = PlanRun(board);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.front().Reference, source);
+
+    const auto cache = SharedReferencePath(source);
+    EXPECT_EQ(cache, SharedReferencePath("Assets/Folders/../Reference.png"));
+    EXPECT_NE(cache, SharedReferencePath("Assets/Other/Reference.png"));
+    EXPECT_TRUE(SharedReferencePath("Assets/../Private/Reference.png").empty());
+    EXPECT_TRUE(SharedReferencePath("Assets/Clip.mp4").empty());
+    ASSERT_FALSE(cache.empty());
+    const auto cachedFile = project.Path() / cache;
+    std::filesystem::create_directories(cachedFile.parent_path());
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(cachedFile, "room asset"));
+    EXPECT_EQ(ResolveCanvasReference(project.Path(), run.Tasks.front().Reference), cachedFile);
+    EXPECT_EQ(ResolveCanvasOutput(project.Path(), source), cachedFile);
+
+    const auto localFile = project.Path() / source;
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(localFile, "local asset"));
+    EXPECT_EQ(ResolveCanvasReference(project.Path(), source), cachedFile);
+    ASSERT_TRUE(std::filesystem::remove(cachedFile));
+    EXPECT_EQ(ResolveCanvasReference(project.Path(), source), localFile);
+}
+
+TEST(LucAiCanvasTests, SelectedReferenceVersionIsSavedAndUsedForGeneration)
+{
+    auto graph = Workflow();
+    const std::string version(64, 'a');
+    const auto source = graph.FindNode("reference-input");
+    source->Parameters[kReferenceVersion] = version;
+    const auto pinned = SharedReferenceVersionPath("Assets/Reference.png", version);
+    ASSERT_FALSE(pinned.empty());
+    EXPECT_NE(pinned, SharedReferencePath("Assets/Reference.png"));
+    EXPECT_TRUE(SharedReferenceVersionPath("Assets/Reference.png", "../bad").empty());
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    const auto run = PlanRun(saved);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    EXPECT_EQ(run.Tasks.front().Reference, pinned);
+
+    saved.FindNode("reference-input")->Parameters.erase(kReferenceVersion);
+    EXPECT_EQ(PlanRun(saved).Tasks.front().Reference, "Assets/Reference.png");
+}
+
+TEST(LucAiCanvasTests, RerunsOnlyTheSelectionWithItsSavedUpstreamImage)
+{
+    auto graph = Workflow();
+    graph.FindNode("base")->Parameters[kResult] = "Assets/Generated/Base.png";
+    auto unrelated = Generator("unfinished");
+    graph.Nodes.push_back(std::move(unrelated));
+
+    const auto run = PlanRun(graph, "variant-a");
+
+    ASSERT_EQ(run.Tasks.size(), 1u) << run.Error;
+    EXPECT_EQ(run.Tasks[0].NodeId, "variant-a");
+    EXPECT_EQ(run.Tasks[0].AspectRatio, "16:9");
+    EXPECT_EQ(run.Tasks[0].Reference, "Assets/Generated/Base.png");
+    EXPECT_TRUE(run.Tasks[0].UpstreamImageId.empty());
+    EXPECT_FALSE(PlanRun(graph).Error.empty());
+}
+
+TEST(LucAiCanvasTests, TextNodeHeightDefaultsClampsAndSurvivesSaving)
+{
+    auto graph = Workflow();
+    auto& prompt = *graph.FindNode("prompt-input");
+    EXPECT_FLOAT_EQ(TextAreaHeight(prompt), kDefaultTextHeight);
+
+    prompt.Parameters[kTextHeight] = -100.0;
+    EXPECT_FLOAT_EQ(TextAreaHeight(prompt), kMinTextHeight);
+
+    prompt.Parameters[kTextHeight] = 288.0;
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    ASSERT_NE(saved.FindNode("prompt-input"), nullptr);
+    EXPECT_FLOAT_EQ(TextAreaHeight(*saved.FindNode("prompt-input")), 288.0f);
+}
+
+TEST(LucAiCanvasTests, SelectedTakeIsSavedAndUsedWhenRerunningADownstreamTask)
+{
+    auto graph = Workflow();
+    auto& node = *graph.FindNode("base");
+    RecordOutputTake(node, "Assets/First.png");
+    RecordOutputTake(node, "Assets/Second.png");
+    node.Parameters[kActiveTake] = "Assets/First.png";
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    auto& source = *saved.FindNode("base");
+    const auto run = PlanRun(saved, "variant-a");
+    ASSERT_EQ(run.Tasks.size(), 1u) << run.Error;
+    EXPECT_EQ(run.Tasks[0].Reference, "Assets/First.png");
+    EXPECT_EQ(OutputParameter(source), "Assets/First.png");
+    EXPECT_EQ(OutputTakes(source), (std::vector<std::string>{"Assets/First.png", "Assets/Second.png"}));
+
+    RecordOutputTake(source, "Assets/Third.png");
+    EXPECT_EQ(OutputParameter(source), "Assets/Third.png");
+    EXPECT_EQ(OutputTakes(source), (std::vector<std::string>{"Assets/First.png", "Assets/Second.png", "Assets/Third.png"}));
+}
+
+TEST(LucAiCanvasTests, RerunRequiresTheUpstreamResultAndASelectedOutput)
+{
+    const auto graph = Workflow();
+
+    EXPECT_NE(PlanRun(graph, "variant-a").Error.find("upstream"), std::string::npos);
+    EXPECT_NE(PlanRun(graph, "prompt-input").Error.find("Select"), std::string::npos);
+}
+
+TEST(LucAiCanvasTests, NewTakesPreserveThePreviousResultInTheSavedWorkflow)
+{
+    auto graph = Workflow();
+    auto* node = graph.FindNode("variant-a");
+    node->Parameters[kResult] = "Assets/First.png";
+    RecordOutputTake(*node, "Assets/Second.png");
+    RecordOutputTake(*node, "");
+    RecordOutputTake(*node, "Assets/Second.png");
+    RecordOutputTake(*node, "Assets/Third.png");
+
+    Graph::Model saved;
+    ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
+    const auto* reloaded = saved.FindNode("variant-a");
+    ASSERT_NE(reloaded, nullptr);
+    EXPECT_EQ(OutputParameter(*reloaded), "Assets/Third.png");
+    EXPECT_EQ(OutputTakes(*reloaded), (std::vector<std::string>{
+        "Assets/First.png", "Assets/Second.png", "Assets/Third.png"
+    }));
+}
+TEST(LucAiCanvasTests, KeepsBothCollaboratorsTakesAndUndoesOnlyTheLocalTake)
+{
+    auto base = Workflow();
+    RecordOutputTake(*base.FindNode("variant-a"), "Assets/First.png");
+    auto local = base;
+    auto remote = base;
+    RecordOutputTake(*local.FindNode("variant-a"), "Assets/Alice.png");
+    RecordOutputTake(*remote.FindNode("variant-a"), "Assets/Bob.png");
+
+    bool conflict = false;
+    const auto joined = MergeBoardChanges(base, local, remote, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(OutputTakes(*joined.FindNode("variant-a")), (std::vector<std::string>{
+        "Assets/First.png", "Assets/Alice.png", "Assets/Bob.png"
+    }));
+    EXPECT_EQ(OutputParameter(*joined.FindNode("variant-a")), "Assets/Bob.png");
+
+    const auto undone = MergeBoardChanges(local, base, joined, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(OutputTakes(*undone.FindNode("variant-a")), OutputTakes(*remote.FindNode("variant-a")));
+
+    const auto redone = MergeBoardChanges(base, local, undone, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(OutputTakes(*redone.FindNode("variant-a")), OutputTakes(*joined.FindNode("variant-a")));
+}
+
+TEST(LucAiCanvasTests, MergesPeerFieldsAndKeepsThemWhenUndoingALocalEdit)
+{
+    const auto base = Workflow();
+    auto local = base;
+    auto remote = base;
+    local.FindNode("prompt-input")->Parameters[kText] = "Paint ivory.";
+    remote.FindNode("prompt-input")->PositionX = 512.0f;
+    remote.FindNode("variant-a")->Parameters[kRatio] = "1:1";
+    bool conflict = false;
+    auto joined = MergeBoardChanges(base, local, remote, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(Parameter(*joined.FindNode("prompt-input"), kText), "Paint ivory.");
+    EXPECT_EQ(joined.FindNode("prompt-input")->PositionX, 512.0f);
+    EXPECT_EQ(Parameter(*joined.FindNode("variant-a"), kRatio), "1:1");
+
+    auto undo = MergeBoardChanges(local, base, joined, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(Parameter(*undo.FindNode("prompt-input"), kText), Parameter(*base.FindNode("prompt-input"), kText));
+    EXPECT_EQ(undo.FindNode("prompt-input")->PositionX, 512.0f);
+    EXPECT_EQ(Parameter(*undo.FindNode("variant-a"), kRatio), "1:1");
+}
+
+TEST(LucAiCanvasTests, UndoingTheFirstNodeParameterKeepsAPeerParameter)
+{
+    auto before = Workflow();
+    before.Nodes.push_back(Node("note", kNote, {}));
+    auto after = before;
+    after.FindNode("note")->Parameters["title"] = "Lighting";
+    auto shared = after;
+    shared.FindNode("note")->Parameters[kText] = "Softer shadows.";
+
+    bool conflict = false;
+    const auto undone = MergeBoardChanges(after, before, shared, conflict);
+    EXPECT_FALSE(conflict);
+    EXPECT_EQ(Parameter(*undone.FindNode("note"), kText), "Softer shadows.");
+    EXPECT_TRUE(Parameter(*undone.FindNode("note"), "title").empty());
+}
+
+TEST(LucAiCanvasTests, MergesConcurrentNewNodesAndFlagsOverlappingPromptEdits)
+{
+    const auto base = Workflow();
+    auto local = base;
+    auto remote = base;
+    local.Nodes.push_back(Node("alice-note", kNote, {}));
+    remote.Nodes.push_back(Node("bob-note", kNote, {}));
+    local.FindNode("prompt-input")->Parameters[kText] = "Paint ivory.";
+    remote.FindNode("prompt-input")->Parameters[kText] = "Paint teal.";
+    bool conflict = false;
+    auto joined = MergeBoardChanges(base, local, remote, conflict);
+    EXPECT_TRUE(conflict);
+    EXPECT_NE(joined.FindNode("alice-note"), nullptr);
+    EXPECT_NE(joined.FindNode("bob-note"), nullptr);
+    EXPECT_EQ(Parameter(*joined.FindNode("prompt-input"), kText), "Paint teal.");
+}
+
+TEST(LucAiCanvasTests, LocalH3PlansWithoutACloudBackendAndUsesSupportedResolution)
+{
+    auto graph = Workflow();
+    auto local = Node("local-video", kGenerateVideo, {});
+    local.Parameters[kVideoBackend] = kLocalVideoBackend;
+    local.Parameters[kVideoResolution] = "2K";
+    graph.Nodes.push_back(std::move(local));
+    graph.Links.push_back({"prompt-video", "prompt-input", kPromptPort, "local-video", kPromptPort, {}});
+
+    const auto run = PlanRun(graph, "local-video");
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 1u);
+    EXPECT_TRUE(run.Tasks[0].Video);
+    EXPECT_TRUE(run.Tasks[0].LocalVideo);
+    EXPECT_EQ(run.Tasks[0].Resolution, "768P");
+}
+
+TEST(LucAiCanvasTests, LocalH3KeepsNativeAspectAcrossTheModelGrid)
+{
+    GenerationTask task;
+    task.Resolution = "480P";
+    task.AspectRatio = "16:9";
+    const auto landscape = PlanLocalVideoFraming(task, 1920, 1080);
+    EXPECT_EQ(landscape.CanvasWidth, 832);
+    EXPECT_EQ(landscape.CanvasHeight, 480);
+    EXPECT_EQ(landscape.ContentWidth, 832);
+    EXPECT_EQ(landscape.ContentHeight, 468);
+    EXPECT_FALSE(landscape.KeepBlackBars);
+
+    const auto portrait = PlanLocalVideoFraming(task, 1080, 1920);
+    EXPECT_EQ(portrait.ContentWidth, 468);
+    EXPECT_EQ(portrait.ContentHeight, 832);
+    EXPECT_FALSE(portrait.KeepBlackBars);
+
+    const auto requested = PlanLocalVideoFraming(task);
+    EXPECT_EQ(requested.ContentWidth * 9, requested.ContentHeight * 16);
+}
+
+TEST(LucAiCanvasTests, LocalH3UsesBarsWhenExactNativePixelsWouldWasteResolution)
+{
+    GenerationTask task;
+    task.Resolution = "480P";
+    const auto framing = PlanLocalVideoFraming(task, 1001, 641);
+    EXPECT_TRUE(framing.KeepBlackBars);
+    EXPECT_EQ(framing.CanvasWidth, 832);
+    EXPECT_EQ(framing.CanvasHeight, 480);
+    EXPECT_EQ(framing.ContentWidth, 750);
+    EXPECT_EQ(framing.ContentHeight, 480);
+    EXPECT_EQ(framing.Left % 2, 0);
+    EXPECT_NEAR(static_cast<double>(framing.ContentWidth) / framing.ContentHeight, 1001.0 / 641.0, 0.005);
+}
+
+} // namespace GameEngine::Editor::LucAi

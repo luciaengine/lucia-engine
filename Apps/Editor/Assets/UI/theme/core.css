@@ -444,6 +444,13 @@ button.fullscreen-icon.pressed,
 	background-color: transparent !important;
 }
 
+.ai-board-icon {
+	background-image: url("editor:Icons/sparkles.svg");
+	background-repeat: no-repeat;
+	background-position: center;
+	background-size: contain;
+}
+
 .node-icon {
 	background-image: url("editor:Icons/node.svg");
 	background-size: contain;

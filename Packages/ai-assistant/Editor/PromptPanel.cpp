@@ -1,5 +1,7 @@
 // Adapted from Open Engine #102 (MIT, see THIRD_PARTY_NOTICES.md).
 #include "PromptPanel.h"
+
+#include "Editor/Registries/EditorPanelRegistry.h"
 #include "AgentConnectionDropdown.h"
 #include "AgentConversationController.h"
 #include "AgentConversationRow.h"
@@ -246,6 +248,13 @@ void PromptPanel::OnLayoutBound()
     auto findElement = [this](StringId id) { return FindById(id); };
     auto findButton = [this](StringId id) { return dynamic_cast<Button*>(FindById(id)); };
     auto findDropdown = [this](StringId id) { return dynamic_cast<Dropdown*>(FindById(id)); };
+
+    if (auto* canvas = findButton("PromptOpenCanvas"_sid))
+    {
+        canvas->SetOnClick([this](UIEvent&) {
+            PostSafeAction([] { Editor::EditorPanelRegistry::Get().OpenPanel("LucAiCanvas"); });
+        });
+    }
 
     UIElement* providerSettings = findElement("PromptProviderSettings"_sid);
     m_ProviderDropdown = findDropdown("PromptProviderDropdown"_sid);

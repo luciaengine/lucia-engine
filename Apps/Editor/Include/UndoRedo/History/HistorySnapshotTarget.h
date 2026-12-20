@@ -35,6 +35,8 @@ public:
     using TitleFn = std::string (*)(const State& state, const Snapshot& before, const Snapshot& after);
     template <typename State>
     using EqualFn = bool (*)(const State& state, const Snapshot& before, const Snapshot& after);
+    template <typename State>
+    using ReplayFn = bool (*)(const State& state, const Snapshot& expected, const Snapshot& desired);
 
     /// An empty target: it captures nothing, so BeginInteractiveEdit returns an inactive edit.
     HistorySnapshotTarget() = default;
@@ -49,13 +51,17 @@ public:
                           std::type_identity_t<DescribeFn<State>> describe = nullptr,
                           std::type_identity_t<ValidateFn<State>> validate = nullptr,
                           std::type_identity_t<TitleFn<State>> title = nullptr,
-                          std::type_identity_t<EqualFn<State>> equal = nullptr)
+                          std::type_identity_t<EqualFn<State>> equal = nullptr,
+                          std::type_identity_t<ReplayFn<State>> replay = nullptr)
     {
         const auto shared = std::make_shared<const State>(std::move(state));
         if (capture)
             m_Capture = [shared, capture](Snapshot& outSnapshot) { return capture(*shared, outSnapshot); };
         if (apply)
             m_Apply = [shared, apply](const Snapshot& snapshot) { return apply(*shared, snapshot); };
+        if (replay)
+            m_Replay = [shared, replay](const Snapshot& expected, const Snapshot& desired)
+            { return replay(*shared, expected, desired); };
         if (notify)
             m_Notify = [shared, notify](ChangeKind kind) { notify(*shared, kind); };
         if (describe)
@@ -73,6 +79,11 @@ public:
 
     bool Capture(Snapshot& outSnapshot) const { return m_Capture && m_Capture(outSnapshot); }
     bool Apply(const Snapshot& snapshot) const { return m_Apply && m_Apply(snapshot); }
+    /// Replay may check or merge the revision against an independently changed document.
+    bool Replay(const Snapshot& expected, const Snapshot& desired) const
+    {
+        return m_Replay ? m_Replay(expected, desired) : Apply(desired);
+    }
     void Notify(ChangeKind kind) const
     {
         if (m_Notify)
@@ -97,6 +108,7 @@ public:
 private:
     std::function<bool(Snapshot&)> m_Capture;
     std::function<bool(const Snapshot&)> m_Apply;
+    std::function<bool(const Snapshot&, const Snapshot&)> m_Replay;
     std::function<void(ChangeKind)> m_Notify;
     std::function<std::string(const Snapshot&, const Snapshot&)> m_Describe;
     std::function<bool()> m_Validate;
