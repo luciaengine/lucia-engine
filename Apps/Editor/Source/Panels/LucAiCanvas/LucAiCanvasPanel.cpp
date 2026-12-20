@@ -52,6 +52,7 @@ constexpr auto kTitle = "AI Board";
 constexpr auto kLayoutPath = "UI/panels/LucAiCanvas/LucAiCanvas.uxml";
 constexpr auto kStylePath = "UI/panels/LucAiCanvas/LucAiCanvas.css";
 constexpr auto kName = "title";
+constexpr auto kHideWires = "hideWires";
 constexpr auto kShowGrid = "showGrid";
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
@@ -310,6 +311,8 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
         canvas->SetShowGrid(grid);
+        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
+        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !m_Graph.Extensions.GetBool(kHideWires));
         SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", grid);
         canvas->ReconcileStateWithModel();
     }
@@ -576,6 +579,21 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiGroup"_sid, [this] { GroupSelection(); });
     bind("LucAiAddNote"_sid, [this] { SelectView(false); AddNode(kNote); });
     SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kShowGrid));
+    const auto applyWires = [this] {
+        const bool hide = m_Graph.Extensions.GetBool(kHideWires);
+        SetClass(m_Canvas.Get(), "graph-hide-wires", hide);
+        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
+        if (auto* canvas = m_Canvas.Get(); canvas && hide)
+            canvas->SetSelectedLinkId({});
+    };
+    applyWires();
+    bind("LucAiWires"_sid, [this, applyWires] {
+        Edit("Toggle AI Board wires", [this, applyWires] {
+            m_Graph.Extensions[kHideWires] = !m_Graph.Extensions.GetBool(kHideWires);
+            applyWires();
+            OnGraphChanged();
+        });
+    });
     bind("LucAiGrid"_sid, [this] {
         if (auto* canvas = m_Canvas.Get())
         {
@@ -868,6 +886,52 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
     if (!select || !title || !remove)
         return {};
     frame->SetId(id);
+    if (auto* drag = frame->FindById("Drag"_sid))
+    {
+        drag->SetId("LucAiDragFrame:" + id);
+        drag->RegisterEventHandler(kEventMouseDown, [this, id](UIEvent& e) {
+            auto* canvas = m_Canvas.Get();
+            if (!canvas || m_Cancel || e.Button != 0)
+                return;
+            SelectFrame(id);
+            float x, y, zoom;
+            canvas->GetPanZoom(x, y, zoom);
+            m_FrameMove = FrameMove{id, e.X, e.Y, zoom};
+            if (m_Undo)
+                m_MoveEdit = m_Undo->BeginInteractiveEdit("Move AI Board group", MakeHistoryTarget());
+            e.Capture(e.Target);
+            e.Stop();
+        });
+        drag->RegisterEventHandler(kEventMouseMove, [this, id](UIEvent& e) {
+            auto* canvas = m_Canvas.Get();
+            if (!canvas || !m_FrameMove || m_FrameMove->Id != id)
+                return;
+            auto& move = *m_FrameMove;
+            for (auto& node : m_Graph.Nodes)
+            {
+                if (Parameter(node, kFrame) == id)
+                {
+                    node.PositionX += (e.X - move.X) / move.Zoom;
+                    node.PositionY += (e.Y - move.Y) / move.Zoom;
+                }
+            }
+            move.X = e.X;
+            move.Y = e.Y;
+            canvas->RebuildNodeWidgets();
+            RefreshFrames(false);
+            e.Stop();
+        });
+        const auto finishMove = [this, id](UIEvent& e) {
+            if (!m_FrameMove || m_FrameMove->Id != id)
+                return;
+            m_FrameMove.reset();
+            m_MoveEdit.Commit();
+            OnGraphChanged();
+            e.Stop();
+        };
+        drag->RegisterEventHandler(kEventMouseUp, finishMove);
+        drag->RegisterEventHandler(kEventMouseCancel, finishMove);
+    }
     if (auto* grip = frame->FindById("Resize"_sid))
     {
         grip->SetId("LucAiResizeFrame:" + id);
@@ -1344,6 +1408,7 @@ void LucAiCanvasPanel::ApplyView()
     Show(FindById("LucAiGraphHost"_sid), graph);
     Show(FindById("LucAiCompare"_sid), m_Comparing);
     Show(FindById("LucAiGrid"_sid), graph);
+    Show(FindById("LucAiWires"_sid), graph);
     Show(FindById("LucAiFit"_sid), graph);
     Show(FindById("LucAiLayout"_sid), graph);
     Show(FindById("LucAiGroup"_sid), graph);

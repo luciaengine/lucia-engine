@@ -267,6 +267,16 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
     else
         data[kBoardLayout] = mode;
 
+    const bool strip = mode == "Strip";
+    std::array<float, 3> stripHeights{};
+    if (strip)
+    {
+        for (const auto& group : groups)
+            for (size_t row = 0; row < group.Rows.size(); ++row)
+                for (const auto* node : group.Rows[row])
+                    stripHeights[row] = std::max(stripHeights[row], measure(*node).second);
+    }
+    float stripLeft = 32.0f;
     float top = 64.0f;
     for (auto& group : groups)
     {
@@ -286,22 +296,28 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
             }
         }
         const float start = top;
-        const bool strip = mode == "Strip";
+        float right = stripLeft + static_cast<float>(data.GetFloat("frameWidth:" + group.Id));
         const float stack = heights[0] + heights[1] + 52.0f;
         for (size_t row = 0; row < group.Rows.size(); ++row)
         {
-            float left = 32.0f;
+            float left = stripLeft;
             for (auto* node : group.Rows[row])
             {
                 node->PositionX = left + (!strip && row == 2 ? width + 76.0f : 0.0f);
                 node->PositionY = strip ? top : start + (row == 1 ? heights[0] + 52.0f : 0.0f);
+                right = std::max(right, left + width);
                 left += strip ? width + 24.0f : 2.0f * width + 152.0f;
             }
-            if (strip && !group.Rows[row].empty())
-                top += heights[row] + 70.0f;
+            if (strip && stripHeights[row] > 0)
+                top += stripHeights[row] + 70.0f;
         }
-        if (!strip)
-            top += std::max(stack, heights[2]);
+        if (strip)
+        {
+            stripLeft = right + 96.0f;
+            top = start;
+            continue;
+        }
+        top += std::max(stack, heights[2]);
         top = std::max(top, start + static_cast<float>(data.GetFloat("frameHeight:" + group.Id))) + 144.0f;
     }
 }

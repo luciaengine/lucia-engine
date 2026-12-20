@@ -624,8 +624,15 @@
     pointer-events: none;
 }
 
-.lucai-frame-title {
+.lucai-frame-drag {
     flex-grow: 1;
+    min-width: 24px;
+    height: 20px;
+    pointer-events: auto;
+}
+
+.lucai-frame-title {
+    width: 180px;
     flex-shrink: 1;
     min-width: 0;
     pointer-events: auto;

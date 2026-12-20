@@ -139,6 +139,14 @@ private:
     std::unique_ptr<CanvasBoardCollaboration> m_Collaboration;
     UndoRedoService* m_Undo = nullptr;
     EventSubscription m_HistoryChanged;
+    struct FrameMove
+    {
+        std::string Id;
+        float X;
+        float Y;
+        float Zoom;
+    };
+    std::optional<FrameMove> m_FrameMove;
     struct FrameResize
     {
         std::string Id;
