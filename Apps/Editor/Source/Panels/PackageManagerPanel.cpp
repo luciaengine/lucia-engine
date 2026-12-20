@@ -136,46 +136,26 @@ PackageManagerPanel::~PackageManagerPanel()
     m_ListView->SetSelectionModel(nullptr);
 }
 
-void PackageManagerPanel::BuildLayout()
+void PackageManagerPanel::BuildToolbar(UIElement& root)
 {
-    auto root = std::make_unique<UIElement>();
-    root->AddClass("pkg-root");
-
-    auto search = BuildPanelSearchBar("PackageSearchField", [this](const std::string& query) { SetSearchQuery(query); });
-    m_SearchBar = search.RootPtr;
-    search.RootPtr->SetPlaceholder("Search packages");
-    search.RootPtr->AddClass("pkg-search");
-    root->AddChild(std::move(search.Root));
-    EditorSearchBars::Register(m_SearchBar);
-
-    // Toolbar: global actions — add (text path / git URL), browse, refresh-all.
-    auto toolbar = std::make_unique<UIElement>();
-    toolbar->AddClass("pkg-toolbar");
-
-    auto addField = std::make_unique<TextField>();
-    addField->SetId("PackageAddField");
-    addField->AddClass("pkg-field");
-    addField->AddClass("pkg-add-field");
-    addField->SetTooltip("Package folder path or git URL (git+https://host/repo.git#ref)");
-    m_AddField = addField.get();
-    toolbar->AddChild(std::move(addField));
-
-    auto importMode = std::make_unique<Dropdown>();
-    importMode->SetId("PackageImportMode");
-    importMode->SetOptionsFromLabels({"Lucia package", "Three.js → Native Lucia", "Keep Three.js"}, 0);
-    importMode->SetTooltip("Choose how to import the repository in the package field");
-    auto* mode = importMode.get();
-    toolbar->AddChild(std::move(importMode));
-
-    auto addButton = MakeActionButton("PackageAddButton", "Add");
-    addButton->SetTooltip("Add the package at this path or git URL (git+https://...#ref)");
+    auto* toolbar = Editor::ControlLayoutLoader::Mount(root, "UI/controls/PackageToolbar/PackageToolbar.uxml");
+    if (!toolbar)
+        return;
+    m_AddField = dynamic_cast<TextField*>(toolbar->FindById(HashStringId("PackageAddField")));
+    auto* mode = dynamic_cast<Dropdown*>(toolbar->FindById(HashStringId("PackageImportMode")));
+    auto* addButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageAddButton")));
+    auto* browseButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageAddBrowseButton")));
+    auto* refreshButton = dynamic_cast<Button*>(toolbar->FindById(HashStringId("PackageRefreshButton")));
+    m_RefreshStatusLabel = dynamic_cast<Label*>(toolbar->FindById(HashStringId("PackageRefreshStatus")));
+    if (!m_AddField || !mode || !addButton || !browseButton || !refreshButton)
+        return;
+    m_AddField->SetTooltip("Package folder, Git package spec or Three.js repository URL");
+    mode->SetOptionsFromLabels({"Lucia package", "Three.js → Native Lucia", "Keep Three.js"}, 0);
+    mode->SetTooltip("Choose how to import the repository in the package field");
+    addButton->SetTooltip("Add the package using the selected import mode");
     addButton->RegisterEventHandler(kEventButtonClick, [this, mode](UIEvent&) {
-        if (m_AddField)
-            OnAddClicked(m_AddField->GetValue(), static_cast<PackageImportMode>(mode->GetSelectedIndex()));
+        OnAddClicked(m_AddField->GetValue(), static_cast<PackageImportMode>(mode->GetSelectedIndex()));
     });
-    toolbar->AddChild(std::move(addButton));
-
-    auto browseButton = MakeActionButton("PackageAddBrowseButton", "Browse...");
     browseButton->SetTooltip("Add a local package via the folder dialog");
     browseButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
         if (!m_Actions.AddBrowse)
@@ -192,13 +172,6 @@ void PackageManagerPanel::BuildLayout()
             },
             std::string());
     });
-    toolbar->AddChild(std::move(browseButton));
-
-    auto spacer = std::make_unique<UIElement>();
-    spacer->AddClass("pkg-toolbar-spacer");
-    toolbar->AddChild(std::move(spacer));
-
-    auto refreshButton = MakeActionButton("PackageRefreshButton", "Refresh");
     refreshButton->SetTooltip(
         "Re-resolve all packages (git: refill at locked pins; local: re-scan package.json)");
     refreshButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
@@ -215,13 +188,21 @@ void PackageManagerPanel::BuildLayout()
             return true;
         }, "");
     });
-    toolbar->AddChild(std::move(refreshButton));
-    auto refreshStatus = MakeLabel("pkg-refresh-status", "Re-resolved.");
-    refreshStatus->SetId("PackageRefreshStatus");
-    refreshStatus->AddClass("hidden");
-    m_RefreshStatusLabel = refreshStatus.get();
-    toolbar->AddChild(std::move(refreshStatus));
-    root->AddChild(std::move(toolbar));
+}
+
+void PackageManagerPanel::BuildLayout()
+{
+    auto root = std::make_unique<UIElement>();
+    root->AddClass("pkg-root");
+
+    auto search = BuildPanelSearchBar("PackageSearchField", [this](const std::string& query) { SetSearchQuery(query); });
+    m_SearchBar = search.RootPtr;
+    search.RootPtr->SetPlaceholder("Search packages");
+    search.RootPtr->AddClass("pkg-search");
+    root->AddChild(std::move(search.Root));
+    EditorSearchBars::Register(m_SearchBar);
+
+    BuildToolbar(*root);
 
     // Status line: package count / reopen notice.
     auto status = std::make_unique<Label>();

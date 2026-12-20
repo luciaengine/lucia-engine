@@ -112,7 +112,7 @@ void RegisterPackageFeatureMenus(const ResolvedPackage& package,
         if (LowerCaseExtension(file) != ".prefab" || !it->is_regular_file(error))
             continue;
         EditorMenuItemDescriptor menu;
-        menu.Path = "Scene/Add Package Feature/" + package.Manifest.Name + "/" + PathToUtf8(file.stem());
+        menu.Path = std::format("Scene/Add Package Feature/{}/{}", package.Manifest.Name, PathToUtf8(file.stem()));
         menu.Action = [place, file] { place(file); };
         menus.push_back(EditorMenuRegistry::Get().RegisterMenuItem(std::move(menu)));
     }

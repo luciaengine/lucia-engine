@@ -124,6 +124,7 @@ class PackageManagerPanel : public DockPanel
 
   private:
     void BuildLayout();
+    void BuildToolbar(UIElement& root);
     void RebuildRows(const std::vector<PackageManagerEntry>& entries);
     void SetSearchQuery(const std::string& query);
     void ApplyFilter();
