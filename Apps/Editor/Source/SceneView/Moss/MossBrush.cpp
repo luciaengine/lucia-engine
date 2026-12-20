@@ -10,6 +10,7 @@
 #include "ECS/ECSTemplates.h"
 #include "EditorChangeNotifications.h"
 #include "Scene/SceneRaycast.h"
+#include "Input/KeyCodes.h"
 #include "SceneView/Moss/MossDistribution.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewEvents.h"
@@ -24,6 +25,7 @@
 #include "UI/Controls/PictureChoiceField.h"
 #include "UI/Controls/Slider.h"
 #include "UndoRedo/EntityComponentsEdit.h"
+#include "UndoRedo/DeleteEntitiesCommand.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
@@ -42,10 +44,14 @@ using Components::DecalProjector;
 using Mathematics::Vector3;
 using Mathematics::WorldPosition;
 
+constexpr float kMinRadius = 0.05f;
+constexpr float kMaxRadius = 5.0f;
+
 enum class BrushMode
 {
     Paint,
     Wear,
+    Erase,
     Auto
 };
 struct MossPreset
@@ -120,12 +126,32 @@ class MossBrush final : public ISceneTool, public IGizmo
             return "Drag to paint moss.";
         case BrushMode::Wear:
             return "Drag over existing moss to thin it.";
+        case BrushMode::Erase:
+            return "Drag over patches to erase them.";
         case BrushMode::Auto:
             return "Click a surface to grow patches and wear exposed areas.";
         }
         return {};
     }
-    bool OnKeyEvent(const SceneKeyEvent&) override { return false; }
+    void BindToolbar(UIElement& toolbar) { m_Toolbar = UIElement::MakeWeakRef(&toolbar); }
+    bool OnKeyEvent(const SceneKeyEvent& event) override
+    {
+        if (!event.pressed || event.primary || event.ctrl || event.alt || event.shift || m_StrokeSurface.IsValid())
+            return false;
+        switch (event.keyCode)
+        {
+        case Input::kKeyCode_1: m_Settings->Mode = BrushMode::Paint; break;
+        case Input::kKeyCode_2: m_Settings->Mode = BrushMode::Wear; break;
+        case Input::kKeyCode_3: m_Settings->Mode = BrushMode::Erase; break;
+        case Input::kKeyCode_4: m_Settings->Mode = BrushMode::Auto; break;
+        case Input::kKeyCode_LeftBracket: m_Settings->Radius = std::max(kMinRadius, m_Settings->Radius / 1.25f); break;
+        case Input::kKeyCode_RightBracket: m_Settings->Radius = std::min(kMaxRadius, m_Settings->Radius * 1.25f); break;
+        default: return false;
+        }
+        if (auto* toolbar = m_Toolbar.Get())
+            UpdateMossBrushPalette(*toolbar, m_View);
+        return true;
+    }
     void GatherGizmos(GizmoCollector& collector) override { collector.AddGizmo(this); }
     void Render(GizmoRenderContext& context) override
     {
@@ -181,7 +207,7 @@ class MossBrush final : public ISceneTool, public IGizmo
             for (size_t i = 0; i < kPresets.size(); ++i)
                 m_BrushTextures[i] = registry.GetAssetGUID(target.parent_path() / kPresets[i].File);
             m_StrokeSurface = m_Hover->Entity;
-            undo->BeginCompound(m_Settings->Mode == BrushMode::Auto ? "Auto place moss and wear" : m_Settings->Mode == BrushMode::Wear ? "Wear moss"
+            undo->BeginCompound(m_Settings->Mode == BrushMode::Auto ? "Auto place moss and wear" : m_Settings->Mode == BrushMode::Erase ? "Erase moss" : m_Settings->Mode == BrushMode::Wear ? "Wear moss"
                                                                                                                                        : "Paint moss");
             m_Last.reset();
         }
@@ -195,7 +221,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         m_Last = hit.Point;
         if (m_Settings->Mode == BrushMode::Auto)
             AutoPlace(hit);
-        else if (m_Settings->Mode == BrushMode::Wear)
+        else if (m_Settings->Mode == BrushMode::Wear || m_Settings->Mode == BrushMode::Erase)
             Wear(hit, m_Settings->Radius, 0.45f);
         else
             Paint(hit, m_Settings->Radius, 0.95f);
@@ -258,8 +284,16 @@ class MossBrush final : public ISceneTool, public IGizmo
             .Each([&](ECS::EntityHandle entity, const DecalProjector& decal, const Components::Parent& parent,
                       const Components::WorldTransform& pose)
                   {
-                if (parent.Entity == hit.Entity && IsBrushTexture(decal.Texture.Guid) && decal.Opacity > 0.0f &&
+                if (parent.Entity == hit.Entity && IsBrushTexture(decal.Texture.Guid) &&
+                    (decal.Opacity > 0.0f || m_Settings->Mode == BrushMode::Erase) &&
                     (pose.Position - hit.Point).Length() <= radius) affected.push_back(entity); });
+        if (m_Settings->Mode == BrushMode::Erase)
+        {
+            if (!affected.empty())
+                m_View.GetUndoRedoService()->Execute(std::make_unique<DeleteEntitiesCommand>(
+                    "Erase moss", &world, m_View.GetChangeNotifications(), std::move(affected)));
+            return;
+        }
         const bool automatic = m_Settings->Mode == BrushMode::Auto;
         for (auto entity : affected)
             CommitEntityComponentsEdit(world, entity, m_View.GetUndoRedoService(), m_View.GetChangeNotifications(),
@@ -304,6 +338,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         }
     }
 
+    UIElement::WeakRef<UIElement> m_Toolbar;
     SceneViewController& m_View;
     std::shared_ptr<BrushSettings> m_Settings;
     std::optional<Scene::PickHit> m_Hover;
@@ -326,6 +361,7 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
     auto* tool = dynamic_cast<MossBrush*>(view.GetRegisteredTool("mossPaint"));
     if (!tool)
         return;
+    tool->BindToolbar(toolbar);
     const auto settings = tool->Settings();
     const bool firstMount = !palette;
     if (firstMount)
@@ -352,26 +388,26 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
     };
     if (firstMount)
     {
-        auto* strip = palette->FindById("MossBrushSwatches"_sid);
+        auto* strip = dynamic_cast<EditorUI::PictureChoiceField*>(palette->FindById("MossBrushSwatches"_sid));
         if (!strip)
             return;
         std::vector<EditorUI::PictureChoiceField::Choice> choices;
         for (const auto& preset : kPresets)
             choices.push_back({preset.Name, {}, preset.PictureClass});
-        auto swatches = std::make_unique<EditorUI::PictureChoiceField>(std::move(choices), settings->Preset);
-        swatches->SetOnSelected([settings](size_t index) { settings->Preset = index; });
-        strip->AddChild(std::move(swatches));
-        mode->SetOptionsFromLabels({"Paint", "Wear", "Auto moss and wear"});
+        strip->SetChoices(choices, settings->Preset);
+        strip->SetOnSelected([settings](size_t index) { settings->Preset = index; });
+        mode->SetOptionsFromLabels({"Paint (1)", "Wear (2)", "Erase (3)", "Auto (4)"});
         seed->SetOptionsFromLabels({"1", "2", "3", "4"});
         mode->SetOnValueChanged([mode, settings, showSeed](const std::string&)
                                 {
             const int index = mode->GetSelectedIndex();
-            settings->Mode = index == 2 ? BrushMode::Auto : index == 1 ? BrushMode::Wear : BrushMode::Paint;
-            showSeed(index == 2); });
+            settings->Mode = static_cast<BrushMode>(index);
+            showSeed(settings->Mode == BrushMode::Auto); });
         seed->SetOnValueChanged([seed, settings](const std::string&)
                                 { settings->Seed = seed->GetSelectedIndex() + 1; });
-        radius->SetMin(0.05f);
-        radius->SetMax(5.0f);
+        radius->SetTooltip("Brush radius. Press [ to shrink or ] to grow in Scene View.");
+        radius->SetMin(kMinRadius);
+        radius->SetMax(kMaxRadius);
         auto updateRadius = [settings, size](const float& value)
         {
             settings->Radius = value;
@@ -380,12 +416,12 @@ void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view)
         radius->SetOnValueChanging(updateRadius);
         radius->SetOnValueChanged(updateRadius);
     }
-    const int index = settings->Mode == BrushMode::Auto ? 2 : settings->Mode == BrushMode::Wear ? 1 : 0;
+    const int index = static_cast<int>(settings->Mode);
     mode->SetSelectedIndexWithoutNotify(index);
     seed->SetSelectedIndexWithoutNotify(static_cast<int>(settings->Seed - 1));
     radius->SetValueWithoutNotify(settings->Radius);
     size->SetText(std::to_string(static_cast<int>(std::lround(100 * settings->Radius))) + " cm");
-    showSeed(index == 2);
+    showSeed(settings->Mode == BrushMode::Auto);
 }
 
 void RegisterMossBrush()
