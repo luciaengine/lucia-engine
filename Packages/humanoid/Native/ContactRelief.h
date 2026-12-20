@@ -113,7 +113,7 @@ class ContactRelief
             const auto radial = inward/(distance+1.e-6f);
             // Retain a core around the bone even in a thin sleeve.
             const float depth = std::min(.038f,.8f*distance);
-            const auto direction = arm ? radial*(depth*glm::smoothstep(-.15f,.75f,glm::dot(radial,normal)))
+            const auto direction = arm ? radial*(depth*glm::smoothstep(-.15f,.78f,glm::dot(radial,normal)))
                                        : -.014f*normal;
             p += direction*(float(pose.Scale)*pressure);
         }
