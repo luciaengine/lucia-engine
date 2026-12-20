@@ -50074,6 +50074,19 @@ TEST(RenderPipelineDeclareTests, WideDiffuseFilterLoadsTheFullSharedBorder)
     EXPECT_NE(shader.find("wideDiffuse ? 2"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, OpaqueMotionResolveKeepsCutoutVisibilityForTheGeneralPipeline)
+{
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto shadow = core.find("bool TraceShadowRay(");
+    const auto fast = core.find("if (kPtOpaqueVisibility != 0u)", shadow);
+    const auto opaque = core.find("gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT", fast);
+    const auto fallback = core.find("else", opaque);
+    const auto cutout = core.find("TestAlphaCutoutCandidate(srq)", fallback);
+    ASSERT_NE(cutout, std::string::npos);
+    EXPECT_LT(cutout, core.find("bool PtGiOccluded(", shadow));
+    EXPECT_NE(core.find("layout(constant_id = 3) const uint kPtOpaqueVisibility = 0u;"), std::string::npos);
+}
+
 TEST(RenderPipelineDeclareTests, CompactResolveSpecializesOnlyContinuousCameraMotion)
 {
     const auto resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
@@ -53474,7 +53487,11 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceStaticConvergenceSuppressesFi
                 if (movingEdge)
                     depth = frame.ImportExternalTexture("PTSC.EdgeDepth", edgeDepth, ResourceState::ShaderResource,
                                                         TextureFormat::R32_FLOAT);
+                // Reusing a frame address must not carry a previous camera's draw decision.
+                EXPECT_FALSE(ptService.ReplacesOpaqueColor(frame, viewId));
                 const auto outHdr = ptService.DeclareViewPass(rs, frame, viewId, 1u, srcHdr, dstHdr, exposure, cam, cfg, depth);
+                EXPECT_EQ(ptService.ReplacesOpaqueColor(frame, viewId), movingEdge);
+                EXPECT_FALSE(ptService.ReplacesOpaqueColor(frame, viewId + 1u));
                 if (executed == 220)
                 {
                     char name[kRenderViewNameCapacity];

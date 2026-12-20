@@ -12,6 +12,7 @@
 
 #include "Core/DebugMetrics.h"
 #include "Engine/Rendering/ParallaxReliefDepth.h"
+#include "Engine/Rendering/PathTracingService.h"
 #include "Engine/Rendering/DrawStreamLookupKey.h"
 #include "Engine/Rendering/ForwardDrainOrder.h"
 #include "Engine/Rendering/Material.h"
@@ -861,6 +862,7 @@ struct WorldPassData
     uint32_t LiveGroupCount = 0;
     FlatSet<uint64_t> PrepassTestedHeads;
     bool HasDepthPrepass = false;
+    bool SkipOpaqueColor = false;
     bool UsesShadowDebug = false;
 };
 struct WorldBatchPreparation
@@ -1842,6 +1844,9 @@ class RenderServices::WorldPassPreparation
                 m_Services.m_DrawStreamBuilder ? m_Services.m_DrawStreamBuilder->GetRangeCount() : 0u);
             return;
         }
+        if (m_Data->SkipOpaqueColor && material->GetAlphaMode() == MaterialAlphaMode::Opaque &&
+            !Rendering::HasKeyword(material->GetVariantKey().materialKeywords, Rendering::MaterialKeyword::Transmission))
+            return;
         if (IsOrderDependentBlendMaterial(*material) && m_Services.IsSortedTransparentActive(m_ViewId))
         {
             return;
@@ -3221,6 +3226,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             p.Prepare([this, data, viewId, passKeywords, reliefDepthSource, scope, phase,
                        sliceCascadeIndex, prepassDepth, prepassDepthSampler, &frame,
                        reuseIndexedDepth, hasDepthPrepass, depthReadOnly,
+                       colorOnly = targets.ExtraColorCount == 0u && !letterbox.active && !flipViewportY &&
+                           targets.Color.IsValid() && frame.Graph().ResourceDesc(targets.Color.Id).SampleCount == 1u,
                        replayProducer = vfr.IndexedReplayProducer, replayPrepass = vfr.IndexedReplayPrepass,
                        replayCamera = vfr.IndexedReplayCamera,
                        replayContinuations = vfr.IndexedReplayContinuations,
@@ -3229,6 +3236,12 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                        worldCamera = cam.Valid() ? cam.Ptr : nullptr,
                        depth = targets.Depth](RenderGraph::RGPrepareContext& context)
             {
+                // Preparation follows declaration of the whole graph. Keep prepass
+                // coverage and the existing sky for misses and subpixel silhouettes.
+                data->SkipOpaqueColor = colorOnly && data->HasDepthPrepass && depthReadOnly &&
+                    !data->UsesShadowDebug && !data->MeshletHistory &&
+                    sliceCascadeIndex == GPUDrawStreamBuilder::kCascadeIndexNone &&
+                    m_PathTracing && m_PathTracing->ReplacesOpaqueColor(frame, viewId);
                 data->IndexedReplayProducer = nullptr;
                 if (reuseIndexedDepth && (!hasDepthPrepass || !depthReadOnly || !replayProducer))
                 {
