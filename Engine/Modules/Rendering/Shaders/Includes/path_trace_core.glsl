@@ -1473,6 +1473,9 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
     if (key == kInvalidLightKey)
         return 0.0;
 
+    // PathTracingService selects analytic RIS only for fixed-position
+    // lights with no area lights or emissive triangles.
+#ifndef GE_PT_ANALYTIC_RIS
     if ((key & kEmissiveLightBit) != 0u)
     {
         uint triIdx = key & ~kEmissiveLightBit;
@@ -1481,6 +1484,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         float areaLum, pdfNee;
         return PtEmitterSample(triIdx, surfUv, hitPos, surf, V, outDir, outMaxDist, outDiff, outSpec, areaLum, pdfNee);
     }
+#endif
 
     if (key >= uDims.w)
         return 0.0;
@@ -1491,6 +1495,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
     if (type == 3u)
         return 0.0;
 
+#ifndef GE_PT_ANALYTIC_RIS
     if (type == 4u)
     {
         vec3 lightPos = ge_ptLights[key].PosAndRange.xyz;
@@ -1535,6 +1540,7 @@ float EvaluateLightSample(uint key, vec2 surfUv, vec3 hitPos, GE_SurfacePbr surf
         outMaxDist = dist - 0.005;
         return Luminance(outDiff + outSpec);
     }
+#endif
 
     vec3 L;
     float maxDist = 10000.0;
@@ -2211,6 +2217,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
         }
     }
 
+#ifndef GE_PT_ANALYTIC_RIS
     if (uTraceCfg.w > 0u && uScalarParams.w > 1e-6)
     {
         // A half-period shift preserves the distribution of each draw. Average
@@ -2283,6 +2290,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
             }
         }
     }
+#endif
 }
 
 bool PtSampleGuidedDiffuse(
