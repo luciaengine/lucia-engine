@@ -350,7 +350,7 @@ public:
             SmoothFit(contacts.Body);
             // Smoothing displaces the projected cut. Restore the fabric
             // clearance before transporting both samples to the new target.
-            contacts.Body.FitPose(m_Target,contacts.Layer == 0 ? .002 : .006);
+            contacts.Body.FitPose(m_Target);
             if (!initial)
                 for (size_t i = 0; i < n; ++i)
                 {
