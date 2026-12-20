@@ -760,3 +760,7 @@
 .lucai-video-picture {
     background-size: 100% auto;
 }
+
+.lucai-render-end-icon {
+    order: 1;
+}

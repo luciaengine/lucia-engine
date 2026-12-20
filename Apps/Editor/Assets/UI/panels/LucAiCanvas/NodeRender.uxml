@@ -1,4 +1,4 @@
 <Button class="small secondary lucai-node-render" tooltip="Generate a new take for this node only, using its current inputs and upscale setting">
   <Label text="Render this" />
-  <UIElement class="lucai-icon lucai-icon-play" />
+  <UIElement class="lucai-icon lucai-icon-play lucai-render-end-icon" />
 </Button>
