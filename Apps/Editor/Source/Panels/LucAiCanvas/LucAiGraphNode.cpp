@@ -257,6 +257,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         {
             preview->AddClass("lucai-video-frame");
             preview->Style().Set(Style::AspectRatio, videoAspect);
+            preview->GetChildren().front()->AddClass(kThumbnailCssSizeClass);
             preview->GetChildren().front()->AddClass("lucai-video-picture");
         }
         else
