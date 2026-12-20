@@ -12,7 +12,7 @@
 #include "Terrain/TerrainMaterialRecord.h"
 #include "TerrainECS/TerrainMaterialAuthoring.h"
 #include "UndoRedo/IEditorCommand.h"
-#include "UndoRedo/UndoRedoService.h"
+#include "UndoRedo/CompoundScope.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
@@ -27,28 +27,6 @@ namespace
 {
 
 constexpr const char* kLibraryExtension = ".terrainmatlib";
-
-// Holds one undo compound open for a scope, so every early return closes it. A compound left on
-// the service's stack silently swallows every later command in the session.
-class CompoundScope
-{
-public:
-    CompoundScope(UndoRedoService* undo, std::string name) : m_Undo(undo)
-    {
-        if (m_Undo)
-            m_Undo->BeginCompound(std::move(name));
-    }
-    ~CompoundScope()
-    {
-        if (m_Undo)
-            m_Undo->EndCompound();
-    }
-    CompoundScope(const CompoundScope&) = delete;
-    CompoundScope& operator=(const CompoundScope&) = delete;
-
-private:
-    UndoRedoService* m_Undo = nullptr;
-};
 
 // Binds a terrain to a library, reversibly. Deliberately narrower than a whole-component
 // snapshot: it restores the one field it set, so an undo cannot roll back terrain edits the user

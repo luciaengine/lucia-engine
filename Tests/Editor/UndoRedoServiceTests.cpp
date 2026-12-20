@@ -42,6 +42,8 @@
 #include "RowContextMenuGesture.h"
 #include "Editor/Hierarchy/EntityNameEdit.h"
 #include "Editor/Hierarchy/HierarchyReparent.h"
+#include "SceneView/Moss/MossTufts.h"
+#include "UndoRedo/CompoundScope.h"
 #include "UndoRedo/DeleteEntitiesCommand.h"
 #include "UndoRedo/DuplicateEntitiesCommand.h"
 #include "UndoRedo/ReparentReorderEntitiesCommand.h"
@@ -1674,6 +1676,23 @@ public:
     void Do() override {}
     void Undo() override {}
 };
+
+TEST_F(UndoRedoServiceTests, ThrowingTuftEditClosesCompoundAndKeepsLaterEditsSeparate)
+{
+    UndoRedoService undo;
+    auto& world = *GetWorld();
+    const auto patch = world.CreateEntity();
+    const auto rows = nlohmann::json::array({{{"model", "invalid.glb"}}});
+    EXPECT_THROW({
+        const GameEngine::Editor::CompoundScope compound(&undo, "Change boulder resolution");
+        undo.Execute(std::make_unique<NoOpCommand>());
+        GameEngine::Editor::MakeMossTuftEdit(world, patch, {}, rows, nullptr);
+    }, std::runtime_error);
+    EXPECT_FALSE(undo.HasOpenCompound());
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+    undo.Execute(std::make_unique<NoOpCommand>());
+    EXPECT_EQ(undo.GetUndoCount(), 2u);
+}
 
 // Play mode detaches the edit history on enter and re-attaches it on exit; the
 // History panel and get_undo_stack read the timestamps after that round trip.
