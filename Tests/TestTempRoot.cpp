@@ -153,7 +153,7 @@ class TestTempRoot
 } // namespace
 
 #if defined(__APPLE__)
-void GameEngine::TestUtils::InitializeTestTempRoot()
+void GameEngine::TestStartup::InitializeTestTempRoot()
 {
     static const TestTempRoot root;
 }
