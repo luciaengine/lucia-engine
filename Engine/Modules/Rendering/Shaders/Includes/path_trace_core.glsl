@@ -1652,7 +1652,10 @@ bool PtConnectLight(bool isFinalBounce, bool primaryGlass)
 bool PtPairEmitterAt(uint bounce, bool sampleTookPrimarySpec)
 {
     uint pairLimit = PtRedistributeLightSamples() ? (sampleTookPrimarySpec ? 4u : 2u) : 1u;
-    return PtStandaloneEmitterPair() && bounce <= pairLimit;
+    // With direct sampling and denoising, pair the primary emitter draws
+    // on camera motion. Newly visible pixels have no history to average.
+    return (PtStandaloneEmitterPair() && bounce <= pairLimit) ||
+           (bounce == 0u && uFlags.w == 1u && uFlags.y != 0u && uTraceCfg.y == 1u && (uFlags.z & 2049u) == 2049u);
 }
 
 float PtLightMisWeight(uint bounce, float lightPdf, float bsdfPdf)
@@ -2218,11 +2221,11 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
     {
         // A half-period shift preserves the distribution of each draw. Average
         // both estimates without advancing the random stream for later bounces.
-        bool standalonePair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);
+        bool balancedPair = PtPairEmitterAt(bounce, sampleTookPrimarySpec);
         bool motionPair = (bounce == 1u || bounce == 2u) && sampleTookPrimarySpec && prevRoughness < 0.06 &&
                           uTraceCfg.y == 1u && (uFlags.w & 1u) != 0u;
-        bool foldBox = standalonePair && (uFlags.z & 65536u) != 0u;
-        bool pair = (standalonePair || motionPair) && !foldBox;
+        bool foldBox = balancedPair && (uFlags.z & 65536u) != 0u;
+        bool pair = (balancedPair || motionPair) && !foldBox;
         float pick = Rand01(seed);
         vec2 uv = vec2(Rand01(seed), Rand01(seed));
         for (uint i = 0u; i < (pair ? 2u : 1u); ++i)
@@ -2265,7 +2268,7 @@ void EvalExactNee(GE_HitSurface hs, vec3 throughput, uint bounce, bool sampleToo
                             : 0.0;
                         pdfBsdf += hs.CoatProb * pdfCoat + hs.SpecProb * pdfSpec;
                     }
-                    pdfNee *= standalonePair ? 2.0 : 1.0;
+                    pdfNee *= balancedPair ? 2.0 : 1.0;
                     float wMis = PtLightMisWeight(bounce, pdfNee, pdfBsdf);
                     float scale = sampleWeight * wMis * (uScalarParams.w / areaLum);
                     if (bounce == 0u)
