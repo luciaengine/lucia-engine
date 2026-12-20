@@ -1,6 +1,8 @@
 <UIElement class="lucai-workspace">
   <UIElement class="lucai-toolbar">
     <UIElement class="lucai-view-group">
+      <Button id="LucAiPrivateBoard" class="small secondary lucai-toolbar-button lucai-view-active" text="Private" tooltip="Open your private project board" />
+      <Button id="LucAiSharedBoard" class="small secondary lucai-toolbar-button" text="Shared" tooltip="Open the separate board for this collaboration room" />
       <Button id="LucAiGraphView" class="small secondary lucai-toolbar-button lucai-view" text="Graph" tooltip="Show the graph and task sidebar">
         <UIElement class="lucai-icon lucai-icon-graph" />
       </Button>

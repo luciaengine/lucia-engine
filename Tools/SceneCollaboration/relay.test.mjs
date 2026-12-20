@@ -18,11 +18,11 @@ async function useRelay(config, action) {
   await once(server, 'listening');
   try {
     const base = 'http://127.0.0.1:' + server.address().port;
-    await action(async (endpoint, body, authorization = token) => {
+    await action(async (endpoint, body, authorization = body.session ?? token) => {
       const response = await fetch(base + '/v1/rooms/' + endpoint, {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + authorization, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(endpoint.endsWith("/join") ? { permissions: ["board", "cursors", "edits", "chat", "calls"], ...body } : body),
       });
       return { code: response.status, body: await response.json() };
     }, base);
@@ -102,7 +102,7 @@ test('field-level revisions refuse conflicting writes and survive a relay restar
 
 test('the command-line relay closes cleanly on SIGTERM', { timeout: 5000 }, async () => {
   const child = spawn(process.execPath, [fileURLToPath(new URL('./relay.mjs', import.meta.url))], {
-    env: { ...process.env, LUCIA_COLLAB_TOKEN: token, LUCIA_COLLAB_PORT: '0',
+    env: { ...process.env, LUCIA_COLLAB_HOST_TOKEN: token, LUCIA_COLLAB_PORT: '0',
       LUCIA_COLLAB_HOST: '127.0.0.1', LUCIA_COLLAB_STATE: '' },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
@@ -303,5 +303,57 @@ test('video previews have a small limit and full-resolution downloads require an
     assert.deepEqual((await send('scene/board', { session: receiver.session, revision: 0 })).body.originals, [name]);
     assert.deepEqual(Buffer.from((await send('scene/boardAsset', download)).body.bytes, 'base64'), proxy);
     assert.deepEqual(Buffer.from((await send('scene/boardAsset', { ...download, original: true })).body.bytes, 'base64'), original);
+  });
+});
+
+test('single-use board invites enforce roles, removal, expiry and room closure', async () => {
+  let now = 1000;
+  await useRelay({ clock: () => now }, async send => {
+    const host = (await send('scene/join', { name: 'Owner', permissions: ['board'] })).body;
+    const invite = async role => (await send('scene/invite', { session: host.session, role })).body.ticket;
+    const ticket = await invite('viewer');
+    const guest = (await send('scene/join', { name: 'Reader' }, ticket)).body;
+    assert.deepEqual(guest.permissions, ['board']);
+    assert.equal(guest.role, 'viewer');
+    assert.equal((await send('scene/join', { name: 'Reader' }, ticket)).code, 401);
+    const read = { session: guest.session, revision: 0 };
+    assert.equal((await send('scene/board', read)).code, 200);
+    for (const [operation, extra] of [['board', { graph: {} }], ['boardAsset', { bytes: 'AA==' }],
+      ['remove', { id: host.id }], ['close', {}], ['invite', { role: 'editor' }], ['chat', {}], ['edit', {}], ['signal', {}]]) {
+      assert.equal((await send('scene/' + operation, { ...read, ...extra })).code, 403, operation);
+    }
+    const roster = (await send('scene/sync', { session: host.session, sequence: 1 })).body.peers;
+    assert.ok(roster.some(member => member.id === guest.id));
+    assert.equal((await send('scene/remove', { session: host.session, id: guest.id })).code, 200);
+    assert.equal((await send('scene/board', read)).code, 401);
+    const expired = await invite('editor');
+    now += 300001;
+    assert.equal((await send('scene/join', { name: 'Late' }, expired)).code, 401);
+    const again = (await send('scene/join', { name: 'Owner' })).body;
+    const pending = (await send('scene/invite', { session: again.session, role: 'editor' })).body.ticket;
+    assert.equal((await send('scene/close', { session: again.session })).code, 200);
+    assert.equal((await send('scene/join', { name: 'Late' }, pending)).code, 401);
+  });
+});
+
+test('guest selections narrow the invite and a missing host ends its guest sessions', async () => {
+  let now = 100;
+  await useRelay({ clock: () => now }, async send => {
+    const host = (await send('scene/join', { name: 'Owner', permissions: ['board', 'cursors', 'chat'] })).body;
+    const grant = { session: host.session, role: 'editor', permissions: ['board', 'chat'] };
+    assert.equal((await send('scene/invite', { ...grant, permissions: ['calls'] })).code, 400);
+    const ticket = (await send('scene/invite', grant)).body.ticket;
+    const guest = (await send('scene/join', { name: 'Artist', permissions: ['board', 'cursors'] }, ticket)).body;
+    assert.deepEqual(guest.permissions, ['board']);
+    const request = { session: guest.session, revision: 0, graph: { kind: 'lucai_canvas', nodes: [], links: [] } };
+    assert.equal((await send('scene/board', request)).code, 200);
+    assert.equal((await send('scene/chat', { session: guest.session, text: 'test' })).code, 403);
+    now += 15000;
+    const cursor = { scene: 'scene', view: 'perspective', x: 0.1, y: 0.5 };
+    await send('scene/sync', { session: guest.session, cursor, sequence: 1 });
+    const presence = await send('scene/sync', { session: guest.session, sequence: 2 });
+    assert.equal(presence.body.peers.find(peer => peer.id === guest.id).cursor, null);
+    now += 6000;
+    assert.equal((await send('scene/board', { session: guest.session, revision: 0 })).code, 401);
   });
 });

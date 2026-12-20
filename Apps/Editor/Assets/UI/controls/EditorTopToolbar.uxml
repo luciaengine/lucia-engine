@@ -43,6 +43,7 @@
       <Button id="TopToolbarTilePalette" class="toolbar-accent-orange toolbar-accent small secondary icon-button tile-palette-icon" />
       <Button id="TopToolbarRight2" class="toolbar-accent-blue toolbar-accent small secondary icon-button info-icon toolbar-outline-icon" />
       <Button id="TopToolbarSession" class="small secondary" text="Start Session" />
+      <Button id="TopToolbarParticipants" class="small secondary hidden" text="Participants" />
       <Button id="TopToolbarInvite" class="small secondary hidden" text="Invite" />
       <Button id="TopToolbarPanelMenu" class="toolbar-accent-blue toolbar-accent small secondary icon-button menulist-icon toolbar-outline-icon" />
     </UIElement>
