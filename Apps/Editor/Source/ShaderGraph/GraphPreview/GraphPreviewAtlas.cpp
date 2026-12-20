@@ -152,6 +152,10 @@ struct GraphPreviewAtlas::State
 
 struct GraphPreviewAtlas::FramePlan
 {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // Both cells embed 16-byte-aligned PreviewPushConstants.
+#endif
     struct Cell
     {
         CellDraw Request;
@@ -167,6 +171,9 @@ struct GraphPreviewAtlas::FramePlan
         uint32_t ServedVersion = 0;
         bool HasServedVersion = false;
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
     Engine::Renderer::RenderServices* Services = nullptr;
     std::weak_ptr<std::atomic<bool>> ServiceLifetime;

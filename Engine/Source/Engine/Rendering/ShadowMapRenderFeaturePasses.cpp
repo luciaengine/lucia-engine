@@ -988,7 +988,7 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
     {
         pass = DeclareCascadeDepthPass(frame, rs, ctx, shadowArr, cascadeIndex, cascadeIndex, passName,
                                        RenderGraph::RGLoadOp::Clear, std::move(params), cacheIn,
-                                       /*commitsRender=*/true);
+                                       /*commitsRender=*/true, expectedPhysical, &scheduledFit);
     }
     else
     {
@@ -1014,15 +1014,15 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadePass(
         params.DrawnCasterClass = CasterClass::Dynamic;
         pass = DeclareCascadeDepthPass(frame, rs, ctx, shadowArr, cascadeIndex, cascadeIndex,
                                        (name + ".Dynamic").c_str(), RenderGraph::RGLoadOp::Load, std::move(params),
-                                       cacheIn, /*commitsRender=*/true);
+                                       cacheIn, /*commitsRender=*/true, expectedPhysical, &scheduledFit);
         if (referenceParams)
             DeclareStaticLayerVerify(frame, rs, ctx, shadowArr, cascadeIndex, name, std::move(*referenceParams),
                                      staticMode);
     }
 
-    // The content fit commits at declare: BuildShadowDataGPU uploads it for this frame's receivers before any pass
-    // executes. The cascade's passes prevent culling, so the layer is rasterized under exactly this fit.
-    m_CascadeContentFit[viewId][cascadeIndex] = scheduledFit;
+    // m_CascadeContentFit commits at exec inside DeclareCascadeDepthPass so an aborted preparation preserves
+    // the last rendered content fit. ScheduledDepthMask records this frame's scheduled cascades now so
+    // BuildShadowDataGPU uploads `cascadeFrame`'s fit for same-frame receivers.
     if (pass.IsValid())
         m_MotionPlanByView[viewId].ScheduledDepthMask |= 1u << cascadeIndex;
     return pass;
@@ -1032,12 +1032,14 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadeDepthPass(
     Rendering::RenderGraph::RGFrame& frame, RenderServices& rs, const FeatureDeclareContext& ctx,
     Rendering::RenderGraph::RGTexture target, uint32_t targetLayer, uint32_t cascadeIndex, const char* passName,
     Rendering::RenderGraph::RGLoadOp load, DepthOnlyPassParamsRG params, const CascadeRenderInputs& cacheIn,
-    bool commitsRender)
+    bool commitsRender, Rendering::TextureHandle expectedPhysical, const CascadeContentFit* scheduledFit)
 {
     namespace RenderGraph = Rendering::RenderGraph;
     RenderServices* rsPtr = &rs;
     const ViewId viewId = ctx.View;
     const uint32_t cacheSlot = CascadeShadowCache::kDepthSlotBase + cascadeIndex;
+    const bool hasScheduledFit = scheduledFit != nullptr;
+    const CascadeContentFit fitValue = hasScheduledFit ? *scheduledFit : CascadeContentFit{};
     auto* preparedDepth = AllocatePreparedDepthOnlyPass(frame, std::move(params));
     return frame.AddPass(
         passName, Rendering::PassPhase::kEarlySetup,
@@ -1090,13 +1092,23 @@ Rendering::RenderGraph::RGPass ShadowMapRenderFeature::DeclareCascadeDepthPass(
             // shadowed) which the static cache would then freeze.
             p.PreventCulling();
         },
-        [this, preparedDepth, viewId, cacheSlot, cacheIn, commitsRender](RenderGraph::RGContext& c)
+        [this, preparedDepth, viewId, cascadeIndex, cacheSlot, cacheIn, commitsRender, expectedPhysical, hasScheduledFit,
+         fitValue, forFrame = &frame](RenderGraph::RGContext& c)
         {
             RecordPreparedDepthOnlyPass(c, *preparedDepth);
-            // Settle stamp only: this records that the layer was actually
-            // rasterized. The fit receivers use is committed at declare.
             if (commitsRender)
+            {
+                if (hasScheduledFit)
+                {
+                    if (const auto fit = m_CascadeContentFit.find(viewId);
+                        fit != m_CascadeContentFit.end() &&
+                        GetShadowMapTexture(viewId, *forFrame) == expectedPhysical)
+                    {
+                        fit->second[cascadeIndex] = fitValue;
+                    }
+                }
                 m_CascadeShadowCache.OnRendered(viewId, cacheSlot, cacheIn);
+            }
         });
 }
 

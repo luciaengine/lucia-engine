@@ -69,6 +69,9 @@ private:
     std::string m_SharedBoardId;
     bool m_BoardReadOnly = false;
     bool SaveWorkflow();
+    void ExportBoard();
+    void ChooseBoardToImport();
+    void ImportBoard(const std::filesystem::path& file);
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();
     void GroupSelection();

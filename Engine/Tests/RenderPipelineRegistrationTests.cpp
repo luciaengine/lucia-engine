@@ -444,7 +444,7 @@ TEST_F(PipelineRegistrationTest, ALoadingRequestKeepsTheLastGoodPipelineDrawing)
 TEST_F(PipelineRegistrationTest, AFirstRequestThatLoadsAppliesWithNoStandInBetween)
 {
     ASSERT_TRUE(Register("Ready"));
-    Write(R"({"id":"Ready","type":"Ready"})", "FirstLoad");
+    Write(R"({"id":"Ready","type":"Ready"})", "FirstLoad", /*preload=*/false);
     AssetManager& assets = EngineCore::GetInstance().GetAssetManager();
     const GUID standIn = assets.ResolveAssetGuid("RenderPipelines/ForwardPlus.rendergraph", kAssetSourceAliasEditor);
     ASSERT_NE(assets.LoadAssetAsync(standIn).get(), nullptr);

@@ -15,11 +15,6 @@ namespace GameEngine
 namespace
 {
 
-std::string Trim(std::string_view sv)
-{
-    return std::string(TrimWhitespaceView(sv));
-}
-
 bool ExtractBracketSection(const std::string& text, size_t searchFrom, size_t limit, std::string& outSection)
 {
     const size_t open = text.find('[', searchFrom);
@@ -315,7 +310,6 @@ bool LoadUsdFromMemory(std::span<const uint8> bytes,
         }
     }
 
-    (void)Trim;
     if (outMeshes.empty())
     {
         if (outError) *outError = "No valid def Mesh primitives found in USD stage";

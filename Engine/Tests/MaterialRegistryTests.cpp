@@ -1680,7 +1680,8 @@ TEST_F(MaterialRegistryTest, VertexPropertiesKeepLegacyCutoutLanesOnRegistration
     EXPECT_FLOAT_EQ(readLegacyLane(cutoff).front(), 0.45f);
     EXPECT_FLOAT_EQ(readLegacyLane(roughness).front(), 0.82f);
     std::array<float, 2> motionValues{};
-    ASSERT_TRUE(material->GetVector("foliageWindMotion"_sid, motionValues.data(), motionValues.size()));
+    ASSERT_TRUE(material->GetVector("foliageWindMotion"_sid, motionValues.data(),
+                                    static_cast<uint32_t>(motionValues.size())));
     EXPECT_FLOAT_EQ(motionValues.back(), 0.18f);
 
     document.properties.erase("baseColor");
@@ -1690,7 +1691,8 @@ TEST_F(MaterialRegistryTest, VertexPropertiesKeepLegacyCutoutLanesOnRegistration
     EXPECT_EQ(readLegacyLane(color), (std::array{1.0f, 1.0f, 1.0f, 1.0f}));
     EXPECT_FLOAT_EQ(readLegacyLane(cutoff).front(), 0.45f);
     EXPECT_FLOAT_EQ(readLegacyLane(roughness).front(), 0.5f);
-    ASSERT_TRUE(material->GetVector("foliageWindMotion"_sid, motionValues.data(), motionValues.size()));
+    ASSERT_TRUE(material->GetVector("foliageWindMotion"_sid, motionValues.data(),
+                                    static_cast<uint32_t>(motionValues.size())));
     EXPECT_FLOAT_EQ(motionValues.back(), 0.0f);
 }
 
@@ -2461,7 +2463,7 @@ TEST_F(MaterialShaderIdentityTest, MakeShaderCacheKeyAddsPrepassCoverageEqualFor
     Material::TestFactory::SetAlphaMode(masked, MaterialAlphaMode::Mask);
     Material::TestFactory::SetVariantKey(masked, {.materialKeywords = MaterialKeyword::AlphaTest});
 
-    const PipelineVariantCache& variants = services.Materials().Variants();
+    PipelineVariantCache variants(services.Materials());
     PipelineVariantCache::InstancedVariantKey equalFadeKey{};
     equalFadeKey.PassKeywords = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::LodCrossfade;
     equalFadeKey.DepthTest = ColorDepthTest::EqualToPrepass;

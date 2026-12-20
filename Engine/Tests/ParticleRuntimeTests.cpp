@@ -566,7 +566,7 @@ TEST(ParticleRuntime, APerParticleScrollWrapsTheFieldClockAsASharedOneDoes)
     ParticleRuntime shared;
     shared.Bind(cloud(ParticleValue{kScroll}), kCloud);
     ParticleRuntime perParticle;
-    perParticle.Bind(cloud(ParticleValue::MakeCurve({{0, kScroll}, {1, kScroll}})), kCloud);
+    perParticle.Bind(cloud(ParticleValue::MakeCurve({{0.0f, kScroll}, {1.0f, kScroll}})), kCloud);
     float widest = 0.0f;
     Vector3 start{};
     for (int tick = 0; tick < kTicks; ++tick)
@@ -2515,9 +2515,9 @@ TEST(ParticleRuntime, BatchedNormalizedRampsMatchAuthoredCurvesAtAndBeyondTheirK
     const std::array<float, 5> inputs{-1.0f, 0.0f, 0.25f, 1.0f, 2.0f};
     const std::array<uint32, 5> indices{0, 1, 2, 3, 4};
     ParticleChannels channels;
-    channels.Configure(0, indices.size());
+    channels.Configure(0, static_cast<uint32>(indices.size()));
     ParticleScratch scratch;
-    scratch.Configure(indices.size());
+    scratch.Configure(static_cast<uint32>(indices.size()));
     const ParticleEmitterFrame emitter{};
     ParticleProcessorContext context{.Channels = channels, .Particles = indices, .Emitter = emitter, .Scratch = scratch};
     const auto ramp = ParticleValue::MakeCurve({{0.0f, 1e10f}, {1.0f, 1.0f}});
@@ -2554,13 +2554,13 @@ TEST(ParticleInput, BatchSamplesUseTheSameClampAndEmitterWrapAsScalarInputs)
 {
     const std::array<uint32, 3> indices{2, 0, 1};
     ParticleChannels channels;
-    channels.Configure(0, indices.size());
-    channels.Append(indices.size());
+    channels.Configure(0, static_cast<uint32>(indices.size()));
+    channels.Append(static_cast<uint32>(indices.size()));
     channels.Ages()[0] = -1.0f;
     channels.Ages()[1] = 0.25f;
     channels.Ages()[2] = 2.0f;
     ParticleScratch scratch;
-    scratch.Configure(indices.size());
+    scratch.Configure(static_cast<uint32>(indices.size()));
     ParticleEmitterFrame emitter{};
     emitter.Velocity = {3, 4, 0};
     ParticleProcessorContext context{.Channels = channels, .Particles = indices, .Emitter = emitter, .Scratch = scratch};
@@ -2659,7 +2659,7 @@ TEST(ParticleRuntime, FastPerParticleNoiseScrollTracksTheEmitterClock)
     ParticleRuntime uniform;
     ParticleRuntime individual;
     uniform.Bind(stack(ParticleValue{kScroll}), 1);
-    individual.Bind(stack(ParticleValue::MakeCurve({{0, kScroll}, {1, kScroll}})), 1);
+    individual.Bind(stack(ParticleValue::MakeCurve({{0.0f, kScroll}, {1.0f, kScroll}})), 1);
     AdvanceFrames(uniform, Input(), 5);
     AdvanceFrames(individual, Input(), 5);
     ASSERT_EQ(uniform.Count(), 1u);
@@ -2687,7 +2687,7 @@ TEST(ParticleRuntime, SharedOctaveFrequenciesMatchPerParticleWavelengths)
     for (const auto algorithm : {ParticleNoiseAlgorithm::Analytic, ParticleNoiseAlgorithm::Gradient})
     {
         const auto shared = velocity(algorithm, ParticleValue{0.25f}, 4, 0.5f);
-        const auto individual = velocity(algorithm, ParticleValue::MakeCurve({{0, 0.25f}, {1, 0.25f}}), 4, 0.5f);
+        const auto individual = velocity(algorithm, ParticleValue::MakeCurve({{0.0f, 0.25f}, {1.0f, 0.25f}}), 4, 0.5f);
         EXPECT_LT((shared - individual).Length(), 1e-5f);
         const auto first = velocity(algorithm, ParticleValue{0.25f}, 1, 0.0f);
         const auto zeroTail = velocity(algorithm, ParticleValue{0.25f}, 4, 0.0f);
@@ -2702,7 +2702,7 @@ TEST(ParticleRuntime, EmitterDrivenSizeCurveUpdatesWhenTheEmitterStops)
     ParticlePropertyParameters size{.Target = ParticleAttribute::Size, .Operation = ParticleOperation::Set};
     size.Input.Driver = ParticleDriver::EmitterSpeed;
     size.Input.Maximum = 120.0f;
-    size.Value[0] = ParticleValue::MakeCurve({{0, 1}, {0.5f, 4}, {1, 2}});
+    size.Value[0] = ParticleValue::MakeCurve({{0.0f, 1.0f}, {0.5f, 4.0f}, {1.0f, 2.0f}});
     Append(document, Processor(ParticlePropertyProcessor(), size));
     ParticleRuntime runtime;
     runtime.Bind(Compile(document), 4);

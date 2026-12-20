@@ -1647,7 +1647,7 @@ TEST(RenderServicesWorldDrawBuilderTests, CpuDrawStream_SteadySceneRebuildAlloca
 {
 #if !GE_ENGINE_ALLOCATION_COUNTING
     GTEST_SKIP() << "Engine allocation counting requires Debug/DebugFast with ENABLE_MIMALLOC=OFF";
-#endif
+#else
     auto device = CreateVulkanDeviceFast();
     if (!device)
         GTEST_SKIP() << "No Vulkan device available";
@@ -1716,6 +1716,7 @@ TEST(RenderServicesWorldDrawBuilderTests, CpuDrawStream_SteadySceneRebuildAlloca
 
     rs.Shutdown();
     device->Shutdown();
+#endif
 }
 
 TEST(RenderServicesWorldDrawBuilderTests, MaterialContentKeysIncludeMergedNonRepresentativeCasters)

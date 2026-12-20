@@ -2071,7 +2071,8 @@ TEST(ForwardAdapterMaskReadback, ComposedStandardPbrKeepsNearCoverageInTheMipTai
                 texels[level][4 * (y * side + x) + 3] = level == 0 ? (x % 8 < 4 && y % 8 < 4 ? 255 : 0) : 64;
         levels[level] = {texels[level].data(), texels[level].size(), side, side};
     }
-    ASSERT_TRUE(UploadTextureMips(device.get(), mask, levels.data(), levels.size(), TextureFormat::RGBA8_UNORM));
+    ASSERT_TRUE(UploadTextureMips(device.get(), mask, levels.data(), static_cast<uint32_t>(levels.size()),
+                                  TextureFormat::RGBA8_UNORM));
     const auto sampler = device->CreateSampler(SamplerDesc::MaterialLinearRepeat());
     ASSERT_TRUE(sampler.IsValid());
     CameraData camera{};
@@ -2145,7 +2146,7 @@ TEST(ForwardAdapterMaskReadback, ComposedStandardPbrKeepsNearCoverageInTheMipTai
                     vertices.push_back({{-0.9f + 1.8f * (x + uv[0]) / columns,
                                          -0.9f + 1.8f * (y + uv[1]) / columns, 0.5f},
                                         {0, 0, 1}, {uv[0], uv[1]}});
-                for (uint16_t corner : {0, 1, 2, 0, 2, 3})
+                for (uint16_t corner : {uint16_t{0}, uint16_t{1}, uint16_t{2}, uint16_t{0}, uint16_t{2}, uint16_t{3}})
                     indices.push_back(base + corner);
             }
         const auto vb = upload(vertices.data(), vertices.size() * sizeof(Vertex), BufferUsage::Vertex);
@@ -2283,6 +2284,8 @@ TEST(ForwardAdapterNormalReadback, AGraphWithItsNormalUnwiredShadesWithTheInterp
     ASSERT_TRUE(compiled.Success) << (compiled.Errors.empty() ? "" : compiled.Errors.front().Message);
     ASSERT_EQ(compiled.Body.find("normalWS ="), std::string::npos) << compiled.Body;
 
+    const std::string specialization = ReadStagedShader("Includes/forward_shader_specialization.glsl");
+    ASSERT_FALSE(specialization.empty());
     const std::string surfaceIo = ReadStagedShader("Includes/surface_io.glsl");
     const std::string adapter = ReadStagedShader("Adapters/adapter_forward.glsl");
     ASSERT_FALSE(surfaceIo.empty());
@@ -2306,7 +2309,7 @@ TEST(ForwardAdapterNormalReadback, AGraphWithItsNormalUnwiredShadesWithTheInterp
         device->Shutdown();
         GTEST_SKIP() << "Vulkan validation layer unavailable";
     }
-    const std::string probe = "#version 450\n" + surfaceIo + compiled.Body + R"(
+    const std::string probe = "#version 450\n" + specialization + "\n" + surfaceIo + compiled.Body + R"(
 layout(location = 0) out vec4 color;
 void main()
 {

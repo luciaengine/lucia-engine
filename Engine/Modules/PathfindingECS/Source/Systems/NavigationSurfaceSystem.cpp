@@ -724,10 +724,16 @@ void NavigationSurfaceSystem::UpdateSurface(ECS::World& world, ECS::EntityHandle
         FinishBoundsFit(world, entity, surface, transform, pool, record);
     if (record.Pending && placed && !record.GridBake && !record.BoundsFit)
         StartBake(world, entity, surface, transform, pool, record);
+    bool publishedStaleTiles = false;
     if (record.MeshBake)
+    {
         StepMeshBake(world, entity, surface, pool, record);
+        // Keep stale tiles visible for one update even if their rebake would finish immediately.
+        // Ordinary bakes still process edits queued while the bake was running.
+        publishedStaleTiles = !record.MeshBake && surface.StaleTiles != 0;
+    }
     if (surface.Mode == NavigationSurfaceMode::Mesh && surface.BakedMode == NavigationSurfaceMode::Mesh &&
-        surface.BakePhase == NavigationBakePhase::Baked && !record.MeshBake && !record.Pending)
+        surface.BakePhase == NavigationBakePhase::Baked && !record.MeshBake && !record.Pending && !publishedStaleTiles)
         UpdateDirtyTiles(world, entity, surface, transform, pool, record);
 
     surface.SettingsChanged = record.KnowsSettings && surface.BakePhase == NavigationBakePhase::Baked &&

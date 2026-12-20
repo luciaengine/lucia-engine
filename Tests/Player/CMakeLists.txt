@@ -21,7 +21,8 @@ if(BUILD_TESTING)
         set(_exit_fixture_source "${CMAKE_SOURCE_DIR}/Tests/ManagedTestAssemblies/ApplicationExit")
         set(_exit_fixture_output "$<TARGET_FILE_DIR:PlayerManagedExitTests>/PlayerExitFixture")
         add_custom_target(BuildPlayerExitFixture
-            COMMAND ${DOTNET_EXECUTABLE} build "${_exit_fixture_source}/ApplicationExit.csproj"
+            COMMAND ${CMAKE_COMMAND} -E env --unset=TargetName --unset=TARGETNAME --unset=Platform --unset=PLATFORM
+                ${DOTNET_EXECUTABLE} build "${_exit_fixture_source}/ApplicationExit.csproj"
                 -c ${GE_MANAGED_FIXTURE_CONFIG} -p:EngineConfiguration=$<CONFIG>
                 -o "${_exit_fixture_output}/ScriptAssemblies"
             COMMAND ${CMAKE_COMMAND} -E copy_directory

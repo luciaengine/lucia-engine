@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graph/GraphModel.h"
+#include "Mathematics/Vector2.h"
 
 #include <array>
 #include <functional>
@@ -103,7 +104,7 @@ struct LocalVideoFraming
 inline constexpr char kVideoSteps[] = "steps";
 inline constexpr int kMaxLocalSteps = 100;
 inline constexpr char kBoardLayout[] = "boardLayout";
-using NodeMeasure = std::function<std::pair<float, float>(const Graph::Node&)>;
+using NodeMeasure = std::function<Mathematics::Vector2(const Graph::Node&)>;
 void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasure& measure);
 
 int VideoSteps(const Graph::Node& node);

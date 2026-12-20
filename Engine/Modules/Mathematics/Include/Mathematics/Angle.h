@@ -30,26 +30,26 @@ inline Radians WrapAngle(Radians radians) noexcept
 /// value turns in the direction of increasing angle.
 inline Radians SignedAngleDifference(Radians from, Radians to) noexcept
 {
-    constexpr Radians kPi = std::numbers::pi_v<float>;
-    if (std::abs(from) > kPi)
+    constexpr Radians kHalfTurn = std::numbers::pi_v<float>;
+    if (std::abs(from) > kHalfTurn)
         from = WrapAngle(from);
-    if (std::abs(to) > kPi)
+    if (std::abs(to) > kHalfTurn)
         to = WrapAngle(to);
 
     double difference = static_cast<double>(to) - from;
-    if (std::abs(difference) >= kPi)
+    if (std::abs(difference) >= kHalfTurn)
     {
         // Shift the larger endpoint first so a tiny offset from the half-turn keeps its sign.
-        const double halfTurn = std::copysign(static_cast<double>(kPi), difference);
+        const double halfTurn = std::copysign(static_cast<double>(kHalfTurn), difference);
         const double excess = std::abs(to) >= std::abs(from) ? (to - halfTurn) - from : to - (from + halfTurn);
         if (excess == 0.0)
-            return -kPi;
+            return -kHalfTurn;
         if (std::signbit(excess) == std::signbit(difference))
             difference = excess - halfTurn;
     }
     const Radians result = static_cast<Radians>(difference);
     // A positive turn just below pi can round up to the excluded endpoint.
-    return result == kPi ? std::nextafter(kPi, 0.0f) : result;
+    return result == kHalfTurn ? std::nextafter(kHalfTurn, 0.0f) : result;
 }
 
 /// The angle a fraction `t` of the shortest turn from `from` to `to`, in radians, wrapped into

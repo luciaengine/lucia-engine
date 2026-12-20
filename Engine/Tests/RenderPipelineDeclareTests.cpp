@@ -20117,7 +20117,7 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithShadowMapAsksForItsComputeAndOverl
         GTEST_SKIP() << "No Vulkan device available";
 
     setup.ConfigureBeforeDeclare =
-        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId viewId, CameraId)
+        [](RenderServices& rs, RenderPipelineNodeRegistry&, ViewId, CameraId)
     {
         auto& shadowFeature = rs.EnsureFeature<ShadowMapRenderFeature>();
         CascadedShadowConfig shadowCfg{};
@@ -49343,6 +49343,30 @@ TEST(RenderPipelineDeclareTests, EnvironmentSearchResolvesPairsOfBitsWithoutSkip
     EXPECT_NE(bin.find("(passed.x + passed.y + passed.z) * stride"), std::string::npos);
 }
 
+TEST(RenderPipelineDeclareTests, WavefrontCacheSharesFirstBounceGeometry)
+{
+    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
+    EXPECT_EQ(common.find("kWfCachePos"), std::string::npos);
+    EXPECT_EQ(common.find("kWfCacheNorm"), std::string::npos);
+    EXPECT_NE(common.find("const uint kWfCacheTp = 9u;"), std::string::npos);
+    EXPECT_NE(common.find("const uint kWfCacheStart = 10u;"), std::string::npos);
+    EXPECT_NE(common.find("pixels * kWfCacheTp + pixel * 2u + (field - kWfCacheTp)"), std::string::npos);
+
+    const auto train = diffuse.find("stateFlags |= kWfStateHasB1Cache;");
+    ASSERT_NE(train, std::string::npos);
+    EXPECT_LT(diffuse.find("kWfB1Pos)].xyz = hs.HitPos;"), train);
+    EXPECT_LT(diffuse.find("kWfB1Norm)].xyz = hs.GeomN;"), train);
+    EXPECT_NE(common.find("kWfB1Pos)].xyz"), std::string::npos);
+    EXPECT_NE(common.find("kWfB1Norm)].xyz"), std::string::npos);
+    for (const char* path : {"path_trace_wf_diffuse.comp", "path_trace_wf_glossy.comp"})
+    {
+        const auto shader = GE::Tests::ReadSssrShaderSource(path);
+        EXPECT_NE(shader.find("WfInsertCachedRadiance(pxIdx,"), std::string::npos);
+        EXPECT_EQ(shader.find("PtRadCacheInsert("), std::string::npos);
+    }
+}
+
 TEST(RenderPipelineDeclareTests, WavefrontFrameLobesAreContiguousAndSeparateFromSampleGuides)
 {
     const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
@@ -50933,6 +50957,23 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
 
                     const auto outHdr = ptService.DeclareViewPass(rs, frame, targetView, world, srcHdr, dstHdr, exposure, cam,
                                                                   cfg, depthTex);
+                    char scratchName[kRenderViewNameCapacity];
+                    FormatViewName(scratchName, "PathTracing.DenoisePong.View", targetView, "");
+                    const auto pong = frame.FindBuffer(scratchName);
+                    if (cfg.Denoise)
+                    {
+                        EXPECT_TRUE(pong.IsValid());
+                        // Two passes use ping as the intermediate. The last pass
+                        // binds a placeholder and writes the resolved image.
+                        if (pong.IsValid() && std::getenv("GE_PT_NEURAL_DENOISE") == nullptr)
+                            EXPECT_EQ(frame.Graph().ResourceDesc(pong.Id).SizeBytes, 64u); // EnsureOwnedBuffer minimum.
+                    }
+                    else
+                    {
+                        EXPECT_FALSE(pong.IsValid());
+                        FormatViewName(scratchName, "PathTracing.DenoisePing.View", targetView, "");
+                        EXPECT_FALSE(frame.FindBuffer(scratchName).IsValid());
+                    }
                     frame.MarkOutput(outHdr);
                     ticket = RequestTextureReadbackRG(device.get(), frame, outHdr, "PTWF.Readback");
                 }

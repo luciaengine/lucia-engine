@@ -205,7 +205,7 @@ TEST(MaterialValidation, DeclaredSurfaceStillWarnsOnUnsupportedOverridesAndAssig
 {
     ShaderMeta meta{};
     meta.DeclaredProperties.push_back(Declared("tint", ShaderPropertyType::Color, true));
-    meta.DeclaredProperties.push_back(Declared("specularIor", ShaderPropertyType::Float, false));
+    meta.DeclaredProperties.push_back(AdapterRead("specularIor", ShaderPropertyType::Float, {1.5f, 0, 0, 0}));
     ShaderPropertyTable surface{};
     surface.HasSurfaceDeclarations = true;
 

@@ -600,11 +600,11 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
                     write.Offset = entry->Offset;
                     write.Range = entry->Range;
                 }
-                else if (const auto* entry = FindPassBuffer(pass, slot.NameId))
+                else if (const auto* passBufferEntry = FindPassBuffer(pass, slot.NameId))
                 {
-                    write.Buffer = entry->Buffer;
-                    write.Offset = entry->Offset;
-                    write.Range = entry->Range;
+                    write.Buffer = passBufferEntry->Buffer;
+                    write.Offset = passBufferEntry->Offset;
+                    write.Range = passBufferEntry->Range;
                     result.RotatingBuffer = true;
                 }
                 if (!write.Buffer.IsValid())
@@ -627,12 +627,12 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
                         ? entry->Sampler : ResolveMaterialSampler(material, materialSampler);
                     write.ArrayIndex = entry->ArrayIndex;
                 }
-                else if (const auto* entry = FindPassTexture(pass, slot.NameId); entry && entry->Texture.IsValid())
+                else if (const auto* passTextureEntry = FindPassTexture(pass, slot.NameId); passTextureEntry && passTextureEntry->Texture.IsValid())
                 {
-                    write.Texture = entry->Texture;
+                    write.Texture = passTextureEntry->Texture;
                     if (slot.Type == DescriptorType::CombinedImageSampler)
-                        write.Sampler = entry->Sampler.IsValid()
-                            ? entry->Sampler : ResolveMaterialSampler(material, materialSampler);
+                        write.Sampler = passTextureEntry->Sampler.IsValid()
+                            ? passTextureEntry->Sampler : ResolveMaterialSampler(material, materialSampler);
                 }
                 else
                 {
@@ -661,8 +661,8 @@ MaterialBinder::Resolution MaterialBinder::ResolveBindings(
                     result.PerDraw = true;
                     write.Sampler = entry->Sampler;
                 }
-                else if (const auto* entry = FindPassTexture(pass, slot.NameId); entry && entry->Sampler.IsValid())
-                    write.Sampler = entry->Sampler;
+                else if (const auto* passTextureEntry = FindPassTexture(pass, slot.NameId); passTextureEntry && passTextureEntry->Sampler.IsValid())
+                    write.Sampler = passTextureEntry->Sampler;
                 else
                 {
                     write.Sampler = ResolveMaterialSampler(material, materialSampler);

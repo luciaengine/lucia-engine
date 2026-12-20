@@ -362,6 +362,10 @@ class MaterialBinder
 
     // Per-thread L0 fast cache for sealed passes whose plan has no DrawBindings overrides.
     static constexpr size_t kSealedPassL0Slots = 512;
+#if defined(_MSC_VER)
+    #    pragma warning(push)
+    #    pragma warning(disable: 4324) // one slot per cache line: the padding to 64 bytes is the point
+#endif
     struct alignas(64) SealedPassL0Slot
     {
         uint64_t Epoch = 0;
@@ -373,6 +377,9 @@ class MaterialBinder
         uint32_t SetIndex = 0;
         Rendering::DescriptorSetHandle Handle{};
     };
+#if defined(_MSC_VER)
+    #    pragma warning(pop)
+#endif
 
     // Per-thread L1 points into stable nodes of m_PerPassCache until frame reset.
     // Slots outlive the binder and are only valid while their epoch is current;

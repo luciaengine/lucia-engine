@@ -71,7 +71,6 @@ GUID ModelFollowMaterial(FlatMap<GUID, std::vector<GUID>>& followMaterialsByMode
 
 GatheredMembers GatherHlodMembers(GameEngine::ECS::World& world, const ModelResolver& resolveModel) {
     GatheredMembers out;
-    constexpr uint64 kFnvOffsetBasis = 14695981039346656037ull;
 
     // The rows the gather below never visits — an inactive entity or a switched-off renderer —
     // for the bake diagnostics. Archetype-level counts, no per-row work.

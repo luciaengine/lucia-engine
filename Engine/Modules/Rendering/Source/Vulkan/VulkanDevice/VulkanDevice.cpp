@@ -966,6 +966,37 @@ void VulkanDevice::BindOwnerThread()
     m_DeviceOwnerThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
 }
 
+// A synthetic loss leaves real submissions in flight. A hung device must still reach teardown.
+void VulkanDevice::DrainSubmittedWorkForTeardown()
+{
+    if (m_Device == VK_NULL_HANDLE)
+        return;
+
+    constexpr auto kDrainBudget = std::chrono::seconds(3);
+    const auto deadline = std::chrono::steady_clock::now() + kDrainBudget;
+    static constexpr const char* kContextNames[] = {"graphics", "compute", "transfer"};
+    // Queue roles can share a context. Each physical queue gets one wait under the shared deadline.
+    for (size_t index = 0; index < m_SubmitContextStorage.size(); ++index)
+    {
+        const QueueSubmitContext& context = m_SubmitContextStorage[index];
+        const uint64_t value = context.LastSignalled();
+        if (value == 0)
+            continue;
+        const auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            deadline - std::chrono::steady_clock::now());
+        const uint64_t timeoutNs = remaining.count() > 0 ? static_cast<uint64_t>(remaining.count()) : 0;
+        const TimelineWaitOutcome outcome = WaitTimelineSemaphore(context.Timeline(), value, timeoutNs);
+        if (outcome == TimelineWaitOutcome::DeviceLost)
+        {
+            Logger::Log::Warning("VulkanDevice: {} drain skipped because the device is lost", kContextNames[index]);
+            return;
+        }
+        if (outcome != TimelineWaitOutcome::Completed)
+            Logger::Log::Warning("VulkanDevice: {} drain ended with {} before teardown", kContextNames[index],
+                                 TimelineWaitOutcomeToString(outcome));
+    }
+}
+
 void VulkanDevice::Shutdown()
 {
     if (m_IsShutdown)
@@ -995,8 +1026,9 @@ void VulkanDevice::Shutdown()
                 m_ResourcePoolHighWater.liveTextureViews);
         }
     }
-    // Shutdown is an explicit global teardown path; a global idle is expected.
-    if (!EnsureGlobalGpuIdle())
+    if (m_RecoveryEnabled && !m_Health.IsDeviceUsable())
+        DrainSubmittedWorkForTeardown();
+    else if (!EnsureGlobalGpuIdle())
     {
         Logger::Log::Warning("VulkanDevice::Shutdown proceeding after failed global idle ensure");
     }
@@ -1257,58 +1289,7 @@ bool VulkanDevice::RebuildDevice()
             }
         } rebuildScope(*this);
 
-        // Bounded drain (MUST-FIX 2): vkDeviceWaitIdle is unbounded and would wedge
-        // forever on a hung-escalated-to-lost GPU (design §6 requires teardown waits
-        // to be bounded/skippable when the device is not healthy). Wait on the
-        // tracked per-queue timelines under a single deadline instead: fast when
-        // truly lost (returns DEVICE_LOST) or when the loss was injected (device
-        // alive → a real drain), and a bounded give-up on a genuine wedge. We
-        // proceed with teardown regardless — the device is being replaced wholesale.
-        if (m_Device != VK_NULL_HANDLE)
-        {
-            const auto drainDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            auto remainingNs = [&]() -> uint64_t
-            {
-                const auto left = drainDeadline - std::chrono::steady_clock::now();
-                return left <= std::chrono::steady_clock::duration::zero()
-                           ? 0ull
-                           : static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(left).count());
-            };
-            auto drainTimeline = [&](SemaphoreHandle timeline, uint64_t value, const char* name)
-            {
-                if (value == 0)
-                    return;
-                const TimelineWaitOutcome outcome = WaitTimelineSemaphore(timeline, value, remainingNs());
-                switch (outcome)
-                {
-                case TimelineWaitOutcome::Completed:
-                    return;
-                case TimelineWaitOutcome::DeviceLost:
-                    // Nothing to drain and no budget was consumed: the work is gone
-                    // with the device. Reporting a timeout here sends the reader
-                    // hunting a hang that never happened.
-                    Logger::Log::Warning("VulkanDevice: rebuild {} drain skipped — device is lost, its work is already gone", name);
-                    return;
-                case TimelineWaitOutcome::TimedOut:
-                    Logger::Log::Warning("VulkanDevice: rebuild {} drain did not complete within budget; proceeding with teardown", name);
-                    return;
-                case TimelineWaitOutcome::NotATimeline:
-                case TimelineWaitOutcome::Failed:
-                    Logger::Log::Warning("VulkanDevice: rebuild {} drain could not run ({}); proceeding with teardown",
-                                         name,
-                                         TimelineWaitOutcomeToString(outcome));
-                    return;
-                }
-            };
-            // Drain each context once: roles that alias one physical queue share a context, so
-            // draining per role would wait on the same timeline twice and burn the budget.
-            static constexpr const char* kContextNames[] = {"graphics", "compute", "transfer"};
-            for (size_t i = 0; i < m_SubmitContextStorage.size(); ++i)
-            {
-                const QueueSubmitContext& context = m_SubmitContextStorage[i];
-                drainTimeline(context.Timeline(), context.LastSignalled(), kContextNames[i]);
-            }
-        }
+        DrainSubmittedWorkForTeardown();
         m_DeviceKnownIdle = true;
 
         // Step 3 (design §7): unconditionally purge the timeline-keyed deferred lists.
@@ -5969,7 +5950,8 @@ PipelineHandle VulkanDevice::CreatePipelineInternal(const PipelineDesc& desc)
             const std::span<const uint8_t> stageCode[] = {reflected.amplificationShader, reflected.meshShader, reflected.pixelShader};
             const VulkanPipelineCompileGate::Hold compileTurn =
                 m_PipelineCompileGate.Enter(VulkanPipelineCompileGate::StageKey(stageCode, nullptr));
-            PIPELINE_CREATION_TIMER(m_VkDiskPipelineCache.get(), false);
+            // Named, not the macro: the outer timer of this function already owns `timer`.
+            PipelineCreationTimer stageTimer(m_VkDiskPipelineCache.get(), false);
             VkPipelineCache pc = m_VkDiskPipelineCache ? m_VkDiskPipelineCache->GetVkPipelineCache() : VK_NULL_HANDLE;
             res = vkCreateGraphicsPipelines(m_Device, pc, 1, &pipelineInfo, nullptr, &pipeline);
             if (res == VK_SUCCESS && !GetCmdSetDepthWriteEnable() && depthStencil.depthWriteEnable)

@@ -2914,8 +2914,8 @@ void AssetManager::StoreLoadedAsset(const GUID& guid, const SharedPtr<Asset>& as
         // Hold the cache lock across alias resolution and insertion.
         // The registry releases its lock before notification, and
         // OnGuidRemapped re-keys entries under this same cache lock.
-        const GUID key = m_Registry.ResolveSessionAlias(guid);
-        m_LoadedAssets.insert_or_assign(key, LoadedAssetEntry{asset, transient});
+        const GUID resolvedKey = m_Registry.ResolveSessionAlias(guid);
+        m_LoadedAssets.insert_or_assign(resolvedKey, LoadedAssetEntry{asset, transient});
         if (m_GuidRemapCount.load(std::memory_order_relaxed) == remapCount)
             return;
     }

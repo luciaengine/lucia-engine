@@ -1,0 +1,227 @@
+name: DebugFast build and tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debugfast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: linux-x64-local DebugFast build and ctest
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      VCPKG_MAX_CONCURRENCY: '4'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift /usr/local/share/chromium
+          df -h /
+
+      # The package list mirrors BUILD.md, Linux prerequisites, plus the
+      # WebKitGTK and GTK packages the Linux Editor build needs.
+      - name: Install build and runtime packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config git curl zip unzip tar gdb \
+            autoconf autoconf-archive automake libtool nasm python3 \
+            libxinerama-dev libxcursor-dev xorg-dev libglu1-mesa-dev libwayland-dev \
+            mesa-vulkan-drivers vulkan-tools vulkan-validationlayers libvulkan1 \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            ccache
+
+      # The engine hosts .NET 10; configure stops and names the fix without it.
+      - name: Install the .NET 10 SDK when the image lacks one
+        run: |
+          if dotnet --list-sdks 2>/dev/null | grep -qE '^10\.'; then
+            exit 0
+          fi
+          curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
+          bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir /usr/share/dotnet
+          echo /usr/share/dotnet >> "$GITHUB_PATH"
+
+      # The sculta port builds with cargo during configure; install the
+      # toolchain when the image lacks one.
+      - name: Install the Rust toolchain when the image lacks one
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
+            sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain stable
+          fi
+          cargo_dir="$(dirname "$(command -v cargo)")"
+          echo "CARGO_BIN_DIR=${cargo_dir}" >> "$GITHUB_ENV"
+          echo "${cargo_dir}" >> "$GITHUB_PATH"
+          # The sculta port's cmake process inherits neither PATH nor GITHUB_ENV,
+          # so the directory travels in a file under the shared downloads root.
+          if [ -n "${VCPKG_DOWNLOADS}" ]; then
+            downloads="${VCPKG_DOWNLOADS}"
+          elif [ -n "${XDG_CACHE_HOME}" ]; then
+            downloads="${XDG_CACHE_HOME}/vcpkg/downloads"
+          else
+            downloads="${HOME}/.cache/vcpkg/downloads"
+          fi
+          mkdir -p "${downloads}"
+          printf '%s' "${cargo_dir}" > "${downloads}/cargo-bin-dir.txt"
+
+      # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
+      # keys it, with the Linux port folders in place of the macOS ones.
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: linux-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
+          restore-keys: linux-archives-${{ runner.os }}-${{ runner.arch }}-
+
+      # Keep source lines for stack traces without caching full local variable
+      # information. Start a fresh cache when changing the debug format.
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: linux-ccache-g1-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            linux-ccache-g1-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-
+            linux-ccache-g1-${{ runner.os }}-
+
+      - name: Install pinned Three.js test dependencies
+        working-directory: Apps/WebLibrary/ts
+        run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Configure
+        id: configure
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+        run: |
+          cmake --preset linux-x64-local \
+            -DCMAKE_BUILD_TYPE=DebugFast \
+            -DBUILD_TESTING=ON \
+            -DCMAKE_C_FLAGS_DEBUGFAST=-g1 \
+            -DCMAKE_CXX_FLAGS_DEBUGFAST=-g1 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          rm -rf dependencies/vcpkg/buildtrees dependencies/vcpkg/packages
+          df -h /
+
+      - name: Save vcpkg binary cache
+        if: "!cancelled() && steps.vcpkg-cache.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: linux-archives-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vcpkg*.json', 'cmake/VcpkgPin.cmake', 'cmake/ports/**', 'cmake/linux-ports/**', 'cmake/triplets/**') }}
+
+      # Builds the whole tree with the tests on, the way the Linux test runner
+      # does. Parallelism stays at 4: one large DebugFast compile needs about
+      # 2 GB and the runner has 16 GB
+      # (docs/development/linux-test-runner.mdx, Memory).
+      - name: Build the whole tree
+        id: build
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+        run: |
+          ccache --zero-stats
+          # Let Ninja report independent errors in one run and cache successful compiles.
+          cmake --build --preset linux-x64-local --parallel 4 -- -k 0
+          ccache -s || true
+
+      - name: Save ccache
+        if: "!cancelled() && steps.configure.outcome == 'success'"
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: linux-ccache-g1-${{ runner.os }}-${{ hashFiles('CMakePresets.json', 'cmake/DebugFastFlags.cmake') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # The hosted runner has no GPU (Vulkan is Mesa lavapipe), no sound card and no window
+      # manager, so the suites below cannot pass here; they stay registered and run on a
+      # machine with that hardware (Tools/LinuxTestRunner).
+      - name: Run ctest
+        env:
+          # Two CTest processes share the four cores with Mesa's software renderer.
+          LP_NUM_THREADS: '2'
+        run: |
+          needs_hardware=(
+            # A GPU: these crash or exceed the time limit on lavapipe.
+            FarRepresentationGpuTests EngineMaterialTests EngineWorldDrawTests ImpostorTests
+            EngineRenderServicesTests RenderPipelineDeclareTests DynamicRenderingPipelineFormatsTests
+            PBRForwardEndToEndTests ForestPlacementTests UITests RayTracingFeaturesTests
+            ThreeppGpuPixelTests RetainedTransformStreamTests CBTTerrainTests TerrainRegionBakeTests
+            TerrainAtlasTests PackagedAssetManifestTests PackagedTextureExportTests ShipRulesExportTests
+            MaterialVariantCookIntegrationTests FogForwardParityTests
+            # A sound card.
+            AudioOutputEnvironment.DeviceEnvironmentKeepsDeviceConfig
+            AudioOutputEnvironment.UnrecognizedValueWarnsOnceAndKeepsDeviceConfig
+            BothOutputs/AudioOutputTest.AVoiceStartsPlaysToItsEndAndIsReaped/Device
+            # A window manager that grants focus.
+            PlatformWindowFocusTests
+          )
+          exclude="^($(printf '%s\n' "${needs_hardware[@]}" EditorTests | sed 's/[.]/\\./g' | paste -sd '|' -))\$"
+          ctest --test-dir build/linux-x64-local \
+            --output-on-failure \
+            --output-junit "$RUNNER_TEMP/ctest-report.xml" \
+            --timeout 300 \
+            -j 2 \
+            -E "$exclude"
+
+      # The far-tree bake crashes in lavapipe with descriptor buffers enabled.
+      # Exercise the entire editor suite on the descriptor-set path. Other
+      # rendering tests keep their normal device capabilities.
+      - name: Run editor tests with Vulkan descriptor sets
+        id: editor
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        env:
+          LP_NUM_THREADS: '2'
+          GE_VK_USE_DESCRIPTOR_BUFFER: '0'
+        run: |
+          ctest --test-dir build/linux-x64-local -R '^EditorTests$' --no-tests=error \
+            --output-on-failure --timeout 600 \
+            --output-junit "$RUNNER_TEMP/editor-ctest-report.xml"
+
+      # A signal inside the software Vulkan driver also terminates the editor
+      # suite. Repeat the crashing case with a backtrace, preserving CTest's failure.
+      - name: Diagnose editor crashes
+        if: failure() && steps.editor.outcome == 'failure'
+        working-directory: build/linux-x64-local
+        timeout-minutes: 5
+        env:
+          LP_NUM_THREADS: '2'
+          GE_VK_USE_DESCRIPTOR_BUFFER: '0'
+          GE_VK_VALIDATION: '1'
+        run: |
+          log=Testing/Temporary/LastTest.log
+          if [[ ! -f "$log" ]]; then exit 0; fi
+          failed_case=$(awk '
+            /^[0-9]+\/[0-9]+ Testing: / { editor = ($3 == "EditorTests"); test = "" }
+            editor && /^\[ RUN +\]/ { test = $4 }
+            editor && /Test executable failed rc=Segmentation fault/ { print test; exit }
+          ' "$log")
+          if [[ "$failed_case" =~ ^[[:alnum:]_./]+$ ]]; then
+            VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation gdb --batch -ex run -ex 'thread apply all bt 16' --args \
+              ./bin/DebugFast/Tests/EditorTests --gtest_filter="$failed_case"
+          fi
+
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: linux-ctest-report
+          path: |
+            ${{ runner.temp }}/ctest-report.xml
+            ${{ runner.temp }}/editor-ctest-report.xml
+          retention-days: 7

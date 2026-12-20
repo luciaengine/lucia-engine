@@ -251,8 +251,9 @@ class PathTracingService
     void RebuildEmissiveTriangles(const std::vector<Rendering::GPUInstance>& instances,
                                   const MaterialSystem* materials);
     void RebuildMaterialFlags(const MaterialSystem* materials);
-    ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height, bool& outResized);
-    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height);
+    ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height,
+                                   uint32_t denoisePasses, bool& outResized);
+    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool useRadianceCache);
     bool AllWavefrontPipelinesReady() const;
     Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const;
 
