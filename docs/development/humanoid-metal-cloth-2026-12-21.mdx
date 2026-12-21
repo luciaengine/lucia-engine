@@ -1,0 +1,36 @@
+---
+title: Humanoid cloth batching on Apple Silicon
+description: The December 21, 2026 investigation compared Metal and CPU edge constraints for four animated characters with full collision.
+---
+
+## Decision
+
+Keep edge constraints on the CPU for this workload. Moving them to Metal in a single dispatch cut Player throughput from 31.72 to 12.85 FPS. Both hosts missed the 33.33 ms deadline on every measured frame with the final GPU schedule. The baseline also missed the deadline on some frames, so the real-time target remains open.
+
+The baseline already used tinyNeDO Metal inference separately for each garment. The experiment batched all 12 garments in one command buffer, retained neural history on the GPU and ran the ordered edge constraints in one dispatch. Pose fitting, initial motion transport, full collision handling and final mesh upload still ran on the CPU. The results only cover this division of work.
+
+## Frame times
+
+Each row covers 360 consecutive intervals after 12 warmup frames. A late interval lasted at least 33.33 ms. FPS is 1,000 divided by the mean interval in milliseconds.
+
+| Host and solver | FPS | p95 (ms) | Maximum (ms) | Late intervals |
+|---|---:|---:|---:|---:|
+| Editor, baseline | 31.55 | 33.336 | 34.883 | 19 |
+| Editor, single dispatch | 13.21 | 78.714 | 83.937 | 360 |
+| Player, baseline | 31.72 | 34.185 | 41.195 | 34 |
+| Player, single dispatch | 12.85 | 80.396 | 85.668 | 360 |
+| Player, batched inference and CPU constraints | 24.66 | 42.793 | 45.895 | 360 |
+| Player, initial ordered batch | 11.88 | 91.497 | 97.676 | 360 |
+| Player, single SIMD group | 12.37 | 83.463 | 88.937 | 360 |
+| Player, ordered waves across iterations | 12.98 | 80.113 | 85.648 | 360 |
+| Player, edge coloring | 26.56 | 39.845 | 46.444 | 351 |
+
+Edge coloring grouped constraints that could run concurrently. It changed the correction order, moving a test vertex 0.248 mm from the reference. That exceeded the 0.01 mm tolerance. The final schedule preserved the order of writes to each vertex and passed the comparison on four moving panels over five frames. All 119 Release Humanoid tests passed, with none skipped or disabled. The panel test does not establish visual equivalence or zero clipping across complete outfits.
+
+## Test conditions
+
+The Release runs used an Apple M5 Ultra, 29 job workers, a 1 ms spin window and full cloth collision. Four instances of one privately licensed character walked independently. Each wore jeans, a turtleneck and loafers, with a 420-ribbon groom and secondary body motion. The scene used a 720 × 720 view and a 47° camera at (0, 1.25, 5.9) m with yaw 180° and pitch −3.4°. Character X positions were −1.95, −0.65, 0.65 and 1.95 m, with respective yaw angles of 95°, 70°, −70° and −95°.
+
+Editor measurements used Play mode animation intervals. Player measurements used offscreen frame times. Compare variants within each host. An Editor run that loaded an older module was excluded and repeated after checking the installed binary for the batch entry point.
+
+The local baseline was `3425b32c2` and the experimental revision was `af8fad760`. Neither revision shipped with this record. The measurements do not isolate synchronization cost or predict performance on other devices. A future implementation should repeat both host measurements, verify the loaded solver and compare garment deformation before reconsidering the decision.
