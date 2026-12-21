@@ -8,14 +8,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-struct GE_PTRadCacheEntry
-{
-    uvec4 KeyAndFrameRgb;  // x = tag (0 = empty), yzw = per-frame atomic RGB * 1024
-    uvec4 FrameCountMeta;  // x = per-frame atomic count, y = lastFrame, z = totalSamples, w = guideTotalSamples
-    vec4  MeanAndShortR;   // rgb = MSME long-term radiance, w = MSME shortMean.r
-    vec4  ShortGBAndStats; // x = shortMean.g, y = shortMean.b, z = variance, w = packed half2x16(inconsistency, vbbr)
-    uint  GuideBins[16];   // 4x4 hemi-octahedral directional luminance bins (fixed-point * 64)
-};
+#include "Includes/path_trace_cache_entry.glsl"
 
 layout(std140, set = 0, binding = 0) uniform PtCacheDecayParams
 {
@@ -87,7 +80,8 @@ void main()
         ge_ptRadCache[idx].MeanAndShortR.rgb = mix(previous, flux, 0.125);
         ge_ptRadCache[idx].KeyAndFrameRgb.yzw = uvec3(0u);
         ge_ptRadCache[idx].FrameCountMeta.x = 0u;
-        ge_ptRadCache[idx].FrameCountMeta.z = 1u;
+        // Publish the tag with the resolved flux. Photon deposits leave both fields intact.
+        ge_ptRadCache[idx].FrameCountMeta.z = PtPublishedFluxTag(key);
         return;
     }
 
