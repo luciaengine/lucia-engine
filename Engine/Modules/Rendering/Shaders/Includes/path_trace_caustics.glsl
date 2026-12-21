@@ -97,11 +97,11 @@ vec3 PtReceiveFlux(GE_HitSurface h, uint seed)
     ivec3 cell = ivec3(floor(h.HitPos / kPtPhotonCell + 0.5 + jitter));
     uint tag = PtFluxTag(cell, face);
     uint start = (tag ^ (tag >> 16u)) & kRadCacheMask;
+    uint published = PtPublishedFluxTag(tag);
     for (uint probe = 0u; probe < 4u; ++probe)
     {
         uint slot = (start + probe) & kRadCacheMask;
-        uint key = atomicAdd(ge_ptRadCache[slot].KeyAndFrameRgb.x, 0u);
-        if (key == tag)
+        if (ge_ptRadCache[slot].FrameCountMeta.z == published)
             return ge_ptRadCache[slot].MeanAndShortR.rgb * h.Surf.Albedo *
                    ((1.0 - h.Surf.Metalness) * abs(dot(n, h.GeomN)));
     }

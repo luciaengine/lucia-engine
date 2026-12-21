@@ -50250,11 +50250,10 @@ struct PathTracingCacheFixture
 {
     using uint = uint32_t;
     static constexpr uint kRadCacheMask = 7u;
-    struct Entry
-    {
-        glm::uvec4 KeyAndFrameRgb{};
-    };
-    std::array<Entry, 16> ge_ptRadCache{};
+    using uvec4 = glm::uvec4;
+    using vec4 = glm::vec4;
+#include "../Modules/Rendering/Shaders/Includes/path_trace_cache_entry.glsl"
+    std::array<GE_PTRadCacheEntry, 16> ge_ptRadCache{};
     uint competingTag = 0u;
 
     static int findLSB(uint bits) { return std::countr_zero(bits); }
@@ -50318,6 +50317,29 @@ TEST(RenderPipelineDeclareTests, PathTracingCacheKeepsLiveLightingAcrossEvictedS
     checkReader(flux, "vec3 PtReceiveFlux(", "if (key == 0u)");
 }
 
+
+TEST(RenderPipelineDeclareTests, PhotonReceiversReadOnlyTheLastResolvedFlux)
+{
+    PathTracingCacheFixture cache;
+    for (const uint32_t tag : {2u, 1024u, 0x80000000u, 0xfffffffeu})
+    {
+        const auto published = cache.PtPublishedFluxTag(tag);
+        EXPECT_GT(published, 1024u);
+        EXPECT_EQ(published << 1u, tag);
+    }
+
+    const auto decay = GE::Tests::ReadSssrShaderSource("path_trace_cache_decay.comp");
+    const auto flux = GE::Tests::ReadSssrShaderSource("Includes/path_trace_caustics.glsl");
+    const auto start = flux.find("vec3 PtReceiveFlux(");
+    ASSERT_NE(start, std::string::npos);
+    const auto receiver = flux.substr(start, flux.find("\n}", start) - start);
+    EXPECT_EQ(receiver.find("KeyAndFrameRgb"), std::string::npos);
+    EXPECT_EQ(receiver.find("atomicAdd"), std::string::npos);
+    EXPECT_NE(receiver.find("FrameCountMeta.z"), std::string::npos);
+    EXPECT_NE(receiver.find("PtPublishedFluxTag(tag)"), std::string::npos);
+    EXPECT_NE(decay.find("FrameCountMeta.z = PtPublishedFluxTag(key)"), std::string::npos);
+    EXPECT_NE(decay.find("FrameCountMeta = uvec4(0u)"), std::string::npos);
+}
 
 TEST(RenderPipelineDeclareTests, PathTracingCacheSeparatesTraceFootprints)
 {

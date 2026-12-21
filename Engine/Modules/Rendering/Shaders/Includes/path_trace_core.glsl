@@ -284,14 +284,7 @@ GE_PTGiReservoir PtUnpackGi(GE_PTStoredGi record)
                             vec4(uintBitsToFloat(record.RadianceMeta.xyz), meta != 0u ? 1.0 : 0.0));
 }
 
-struct GE_PTRadCacheEntry
-{
-    uvec4 KeyAndFrameRgb;  // x = tag (0 = empty), yzw = per-frame atomic RGB * 1024
-    uvec4 FrameCountMeta;  // x = per-frame atomic count, y = lastFrame, z = totalSamples, w = guideTotalSamples
-    vec4  MeanAndShortR;   // rgb = MSME long-term radiance, w = MSME shortMean.r
-    vec4  ShortGBAndStats; // x = shortMean.g, y = shortMean.b, z = variance, w = packed half2x16(inconsistency, vbbr)
-    uint  GuideBins[16];   // 4x4 hemi-octahedral directional luminance bins (fixed-point * 64)
-};
+#include "path_trace_cache_entry.glsl"
 
 layout(std430, set = 0, binding = 23) readonly buffer PTPrevGiReservoirBuffer
 {
