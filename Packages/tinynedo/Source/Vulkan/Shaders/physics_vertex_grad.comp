@@ -1,3 +1,4 @@
+// tinyNeDO 4add69b, Copyright 2026 wrong-nebula, Apache-2.0. See the tinynedo package NOTICE.
 #version 450
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -55,6 +56,7 @@ layout(set = 0, binding = 4, std430) readonly buffer InertialBuf  { vec4 inertia
 layout(set = 0, binding = 5, std430) readonly buffer CandidateBuf { vec4 candidate[]; };
 layout(set = 0, binding = 6, std430) buffer GradU32Buf            { uint grad_u32[]; };
 layout(set = 0, binding = 7, std430) readonly buffer RestPosBuf   { vec4 rest_pos[]; };
+layout(set = 0, binding = 8, std430) buffer GradAccBuf            { uint grad_acc[]; }; // 8 words per vertex
 
 vec3 eval_contact_and_friction(
     float gap, vec3 normal, vec3 rel_disp,
@@ -175,4 +177,7 @@ void main() {
     grad_u32[base + 1u] = floatBitsToUint(g.y);
     grad_u32[base + 2u] = floatBitsToUint(g.z);
     grad_u32[base + 3u] = floatBitsToUint(pinned_f);
+
+    // Start this iteration's scatter sum (grad_fix_add) from zero; grad_resolve adds it to g.
+    for (uint w = 0u; w < 8u; ++w) grad_acc[i * 8u + w] = 0u;
 }
