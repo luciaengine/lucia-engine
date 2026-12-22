@@ -65,6 +65,36 @@ kNotCookedForWeb: dict[str, str] = {
     "planar_reflection_demand": "PlanarReflectionNode builds the demand map only off the compat profile; the web capture covers the whole mirror",
     "planar_reflection_visibility": "PlanarReflectionNode culls the reflected view only off the compat profile; the web capture draws every instance",
     "cluster_lod_vis_shade_bindless": "uses bindless descriptor indexing unsupported on WebGPU; cluster_lod_vis_shade runs",
+    "outline_tile_classify": "optional tile-cull optimization in OutlineRenderer::LoadPrograms; web uses fullscreen outline_composite",
+    "outline_tile_composite": "optional tile-cull optimization in OutlineRenderer::LoadPrograms; web uses fullscreen outline_composite",
+    "sky_milky_way_bake": "optional Milky Way prebake in SkyRenderer; falls back to a black texture when absent",
+    "cluster_lod_vis_mesh": "gated on supportsMeshShaders in ClusterLODVisPipelineFeature; WebGPU has no mesh shaders",
+    "cluster_lod_vis_composite": "ClusterLOD visibility-buffer path is off on the WebGPU compatibility profile",
+    "cluster_lod_vis_hzb_p2": "ClusterLOD visibility-buffer path is off on the WebGPU compatibility profile",
+    "cluster_lod_vis_merge_hw": "ClusterLOD visibility-buffer path is off on the WebGPU compatibility profile",
+    "contact_shadow_apply": "optional contact-shadow compute pass in AONode; GTAO runs without it when absent",
+    "mesh_decal": "optional mesh decal pipeline in DecalProjectorNode; box decals run via decal_projector without it",
+    "mesh_decal_mask": "optional mesh decal pipeline in DecalProjectorNode; box decals run via decal_projector without it",
+    "mesh_decal_mask_skinned": "optional mesh decal pipeline in DecalProjectorNode; box decals run via decal_projector without it",
+    "mesh_decal_skinned": "optional mesh decal pipeline in DecalProjectorNode; box decals run via decal_projector without it",
+    "weather_particles": "optional particle pass in RainStreaksNode; rain streaks render via rain_streaks when absent",
+}
+
+# Stage shaders that engine code loads only on desktop/SPIR-V/ray-query paths, with the reason
+# the web build does not cook them.
+kNotCookedStagesForWeb: dict[str, str] = {
+    "rtao_trace.comp": "gated on supportsRayQuery in AONode; WebGPU has no ray queries and runs GTAO",
+    "rt_reflections_trace.comp": "gated on supportsRayQuery in ScreenSpaceReflectionsNode; WebGPU has no ray queries and runs SSSR",
+    "splat_project.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "splat_radix_hist.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "splat_radix_scan.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "splat_radix_scatter.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "splat_render.vert": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "splat_render.frag": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "lens_distortion.frag": "LensDistortionNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "particle_media_raymarch.frag": "ParticleMediaNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "world_space_ui.vert": "WorldSpaceUINode::EnsureResources returns early when PreferredShaderSource() != SpirV",
+    "world_space_ui.frag": "WorldSpaceUINode::EnsureResources returns early when PreferredShaderSource() != SpirV",
 }
 
 
@@ -164,18 +194,28 @@ kStageTargets: dict[str, tuple[str, set[str]]] = {
 }
 
 
-def StageCoverageFailures(repoRoot: Path = cook.kRepoRoot,
-                          targets: dict[str, tuple[str, set[str]]] = kStageTargets) -> list[str]:
-    """Failure lines for every stage shader that engine code loads and a web target does not cook.
+def StageCoverageFailures(
+    repoRoot: Path = cook.kRepoRoot,
+    targets: dict[str, tuple[str, set[str]]] = kStageTargets,
+    notCooked: dict[str, str] = kNotCookedStagesForWeb,
+) -> list[str]:
+    """Failure lines for every uncovered stage shader, stale skip entry, or cooked/skipped conflict.
 
-    All targets run one Engine wasm, so a stage that any C++ source loads ships in every target."""
-    failures: list[str] = []
+    All targets run one Engine wasm, so a stage that any C++ source loads ships in every target
+    unless kNotCookedStagesForWeb records why web does not load it."""
+    skipped = set(notCooked)
+    failures = [f"{target}: {stage}: kNotCookedStagesForWeb names a stage shader this target cooks"
+                for target, (_, cooked) in targets.items() for stage in sorted(cooked & skipped)]
+    named: set[str] = set()
     for path, stages in sorted(PackagesBySourceFile(repoRoot, kStageLiteral).items()):
         if Path(path).suffix.lower() == kRenderGraphExtension:
             continue
+        named |= stages
         for target, (listName, cooked) in targets.items():
             failures += [f"{target}: {path} loads the stage shader '{stage}': add it to {listName}"
-                         for stage in sorted(stages - cooked)]
+                         for stage in sorted(stages - cooked - skipped)]
+    failures += [f"{stage}: kNotCookedStagesForWeb names a stage shader no source loads"
+                 for stage in sorted(skipped - named)]
     return failures
 
 
@@ -334,6 +374,24 @@ class LoadSiteFilterTests(unittest.TestCase):
         failures = self.Check({"tonemap"})
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("loads 'graph_uncovered' beside packages this target cooks", failures[0])
+
+    def test_stage_shader_not_cooked_accepts_documented_skips_and_flags_stale_or_contradictions(self):
+        self.AddFile("Engine/Source/DesktopOnly.cpp",
+                     'Load("Shaders/desktop_only.comp.spv");\n'
+                     'Load("Shaders/cooked_and_skipped.comp.spv");\n'
+                     'Load("Shaders/uncovered_stage.comp.spv");\n')
+        targets = {"player-export": ("kTestStages", {"cooked_and_skipped.comp"})}
+        notCooked = {
+            "desktop_only.comp": "desktop-only path",
+            "cooked_and_skipped.comp": "contradicts cooked list",
+            "stale_stage.comp": "never loaded",
+        }
+        failures = StageCoverageFailures(self.repo, targets, notCooked)
+        self.assertEqual(failures, [
+            "player-export: cooked_and_skipped.comp: kNotCookedStagesForWeb names a stage shader this target cooks",
+            "player-export: Engine/Source/DesktopOnly.cpp loads the stage shader 'uncovered_stage.comp': add it to kTestStages",
+            "stale_stage.comp: kNotCookedStagesForWeb names a stage shader no source loads",
+        ])
 
 
 if __name__ == "__main__":
