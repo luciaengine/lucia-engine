@@ -95,6 +95,7 @@ bool Editor::SceneTools::MeasureSceneGizmo::HandlePointerEvent(const ScenePointe
 }
 void Editor::SceneTools::NavDebugGizmo::Render(GizmoRenderContext&) {}
 void Editor::SceneTools::ReflectionProbeGizmo::Render(GizmoRenderContext&) {}
+void Editor::SceneTools::ScriptDebugDrawGizmo::Render(GizmoRenderContext&) {}
 void Editor::SceneTools::SelectionGizmo::Render(GizmoRenderContext&) {}
 void Editor::SceneTools::SplineSceneGizmo::Render(GizmoRenderContext&) {}
 void Editor::SceneTools::TerrainModifierGizmo::Render(GizmoRenderContext&) {}
