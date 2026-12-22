@@ -888,6 +888,21 @@ if(GLSLC_EXECUTABLE)
             COMMENT "Compiling cooperative-matrix RayDenoiser shader (vulkan1.3)")
     endif()
 
+    set(_NEURAL_LOOK_SRC "")
+    foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+        if(EXISTS "${_shader_dir}/neural_look.comp")
+            set(_NEURAL_LOOK_SRC "${_shader_dir}/neural_look.comp")
+            break()
+        endif()
+    endforeach()
+    if(_NEURAL_LOOK_SRC)
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/neural_look_coopmat.comp.spv
+            SOURCE ${_NEURAL_LOOK_SRC}
+            DEFINES -DGE_USE_COOP_MATRIX
+            COMMENT "Compiling cooperative-matrix NeuralLook shader (vulkan1.3)")
+    endif()
+
     if(EXISTS "${GE_AMBIENT_OCCLUSION_SHADER_DIR}/rtao_trace.comp")
         ge_compile_shader(VULKAN13
             OUTPUT ${SHADER_OUTPUT_DIR}/rtao_trace.comp.spv
@@ -2073,6 +2088,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn path_trace_rdnn.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat path_trace_rdnn_coopmat.comp)
+    _ge_add_shaderpkg_compute(neural_look neural_look.comp)
+    _ge_add_shaderpkg_compute(neural_look_coopmat neural_look_coopmat.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
     _ge_add_shaderpkg_compute(path_trace_cache_decay path_trace_cache_decay.comp)
     _ge_add_shaderpkg_compute(pt_deform_positions pt_deform_positions.comp)

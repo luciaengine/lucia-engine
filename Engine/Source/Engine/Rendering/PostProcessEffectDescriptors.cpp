@@ -57,6 +57,7 @@
 #include "Components/Rendering/PostProcessEffects/FastBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/PostProcessEffects/LocalExposureEffect.h"
+#include "Components/Rendering/PostProcessEffects/NeuralLookEffect.h"
 #include "Components/Rendering/PostProcessEffects/SubsurfaceScatteringEffect.h"
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
@@ -373,6 +374,14 @@ constexpr EffectFieldIO kLocalExposureIO[]{
     {.FieldName = "DetailStrength", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::LocalExposureEffect::kDetailStrengthMax},
     {.FieldName = "BlurredLuminanceBlend", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::LocalExposureEffect::kBlurredLuminanceBlendMax},
     {.FieldName = "MiddleGrey", .HasClamp = true, .ClampMin = Components::LocalExposureEffect::kMiddleGreyMin, .ClampMax = Components::LocalExposureEffect::kMiddleGreyMax},
+};
+
+constexpr EffectFieldIO kNeuralLookIO[]{
+    {.FieldName = "Intensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kIntensityMax},
+    {.FieldName = "ToneIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kToneIntensityMax},
+    {.FieldName = "StructureIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kStructureIntensityMax},
+    {.FieldName = "HaloGuard", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kHaloGuardMax},
+    {.FieldName = "SkinProtection", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = Components::NeuralLookEffect::kSkinProtectionMax},
 };
 
 constexpr EffectFieldIO kSubsurfaceScatteringIO[]{
@@ -915,6 +924,14 @@ constexpr EffectSettingsField kLocalExposureSettings[]{
     PP_SETTING("localExposureMiddleGrey", LocalExposureMiddleGrey),
 };
 
+constexpr EffectSettingsField kNeuralLookSettings[]{
+    PP_SETTING("neuralLookIntensity", NeuralLookIntensity),
+    PP_SETTING("neuralLookToneIntensity", NeuralLookToneIntensity),
+    PP_SETTING("neuralLookStructureIntensity", NeuralLookStructureIntensity),
+    PP_SETTING("neuralLookHaloGuard", NeuralLookHaloGuard),
+    PP_SETTING("neuralLookSkinProtection", NeuralLookSkinProtection),
+};
+
 constexpr EffectSettingsField kSubsurfaceScatteringSettings[]{
     PP_SETTING("subsurfaceScatterScale", SubsurfaceScatterScale),
     PP_SETTING("subsurfaceMeanFreePathR", SubsurfaceMeanFreePathR),
@@ -1246,6 +1263,9 @@ constexpr EffectSettingsGate kMotionBlurGates[]{
 };
 constexpr EffectSettingsGate kLocalExposureGates[]{
     {"localExposureActive", [](const PPS& s) { return s.IsLocalExposureActive(); }},
+};
+constexpr EffectSettingsGate kNeuralLookGates[]{
+    {"neuralLookActive", [](const PPS& s) { return s.IsNeuralLookActive(); }},
 };
 constexpr EffectSettingsGate kSubsurfaceScatteringGates[]{
     {"subsurfaceScatteringActive", [](const PPS& s) { return s.IsSubsurfaceScatteringActive(); }},
@@ -1764,6 +1784,39 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.LocalExposureMiddleGrey =
                     std::clamp(le->MiddleGrey, GameEngine::Components::LocalExposureEffect::kMiddleGreyMin,
                                GameEngine::Components::LocalExposureEffect::kMiddleGreyMax);
+            }
+        },
+    });
+    Registry::Register({
+        .Type = RegisterEffectComponent<NeuralLookEffect>(),
+        .ComponentName = "NeuralLookEffect",
+        .DisplayName = "Neural Look",
+        .Description = "Real-time WMMA neural relighting and edge-preserving micro-detail enhancement",
+        .IconPath = "Icons/PostFX/LocalExposure.svg",
+        .FieldIO = kNeuralLookIO,
+        .SettingsFields = kNeuralLookSettings,
+        .Gates = kNeuralLookGates,
+        .Extract =
+            +[](ECS::World& world, const ECS::EntityHandle& entity,
+                const Engine::Renderer::PostProcessExtractContext& ctx,
+                Engine::Renderer::PostProcessExtractedVolume& out)
+        {
+            (void)ctx;
+            if (auto* nl = world.GetComponent<GameEngine::Components::NeuralLookEffect>(entity);
+                nl && nl->Enabled)
+            {
+                out.Settings.NeuralLookIntensity =
+                    std::clamp(nl->Intensity, 0.0f, GameEngine::Components::NeuralLookEffect::kIntensityMax);
+                out.Settings.NeuralLookToneIntensity =
+                    std::clamp(nl->ToneIntensity, 0.0f, GameEngine::Components::NeuralLookEffect::kToneIntensityMax);
+                out.Settings.NeuralLookStructureIntensity =
+                    std::clamp(nl->StructureIntensity, 0.0f,
+                               GameEngine::Components::NeuralLookEffect::kStructureIntensityMax);
+                out.Settings.NeuralLookHaloGuard =
+                    std::clamp(nl->HaloGuard, 0.0f, GameEngine::Components::NeuralLookEffect::kHaloGuardMax);
+                out.Settings.NeuralLookSkinProtection =
+                    std::clamp(nl->SkinProtection, 0.0f,
+                               GameEngine::Components::NeuralLookEffect::kSkinProtectionMax);
             }
         },
     });

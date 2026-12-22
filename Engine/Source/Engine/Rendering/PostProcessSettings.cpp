@@ -324,6 +324,12 @@ bool PostProcessSettings::IsLocalExposureActive(float32 epsilon) const
            std::abs(LocalExposureDetailStrength - 1.0f) > epsilon;
 }
 
+bool PostProcessSettings::IsNeuralLookActive(float32 epsilon) const
+{
+    return NeuralLookIntensity > epsilon &&
+           (NeuralLookToneIntensity > epsilon || NeuralLookStructureIntensity > epsilon);
+}
+
 bool PostProcessSettings::IsSubsurfaceScatteringActive(float32 epsilon) const
 {
     return SubsurfaceScatterScale > epsilon;
