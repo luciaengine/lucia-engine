@@ -398,6 +398,7 @@ constexpr EffectFieldIO kSubsurfaceScatteringIO[]{
 constexpr EffectFieldIO kRainSettingsIO[]{
     {.FieldName = "LensRainIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "WaterDropSize", .HasClamp = true, .ClampMin = 0.25f, .ClampMax = 2.0f},
+    {.FieldName = "LensRainScaleWithCamera"},
     {.FieldName = "FallingRainSizeOffset", .HasClamp = true, .ClampMin = -1.75f, .ClampMax = 1.75f},
     {.FieldName = "WaterRippleSpeed", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 4.0f},
 };
@@ -406,6 +407,7 @@ constexpr EffectSettingsField kRainSettingsSettings[]{
     PP_BLEND_IN(RainSettingsActive, Rain),
     PP_SETTING_IN("lensRainIntensity", LensRainIntensity, Rain),
     PP_SETTING_IN("waterDropSize", WaterDropSize, Rain),
+    PP_SETTING_IN("lensRainScaleWithCamera", LensRainScaleWithCamera, Rain),
     PP_SETTING_IN("fallingRainSizeOffset", FallingRainSizeOffset, Rain),
     PP_SETTING_IN("waterRippleSpeed", WaterRippleSpeed, Rain),
 };
@@ -1890,6 +1892,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.RainSettingsActive = 1;
                 out.Settings.LensRainIntensity = Math::Clamp01(rain->LensRainIntensity);
                 out.Settings.WaterDropSize = std::clamp(rain->WaterDropSize, 0.25f, 2.0f);
+                out.Settings.LensRainScaleWithCamera = rain->LensRainScaleWithCamera ? 1 : 0;
                 out.Settings.FallingRainSizeOffset = std::clamp(rain->FallingRainSizeOffset, -1.75f, 1.75f);
                 out.Settings.WaterRippleSpeed = std::clamp(rain->WaterRippleSpeed, 0.0f, 4.0f);
             }

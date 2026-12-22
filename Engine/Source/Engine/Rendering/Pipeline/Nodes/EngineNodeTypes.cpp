@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/AONode.h"
 #include "Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/LensDistortionNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/CameraRainNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
@@ -542,6 +543,12 @@ void RegisterEngineNodeTypes(RenderPipelineNodeRegistry& registry)
 
     (void)registry.RegisterNode<LensDistortionNode>(
         "LensDistortion",
+        /*perView*/ true,
+        RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
+                                         .PublishKeys = {{"output", Names::View::Resolve}}});
+
+    (void)registry.RegisterNode<CameraRainNode>(
+        "CameraRain",
         /*perView*/ true,
         RenderPipelineNodeResourceFields{.RefKeys = {"input", "output"},
                                          .PublishKeys = {{"output", Names::View::Resolve}}});

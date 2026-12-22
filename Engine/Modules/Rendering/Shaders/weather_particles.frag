@@ -35,6 +35,8 @@ layout(set = 0, binding = 5) uniform samplerCube ge_irradianceCube;
 #define GE_ENV_DATA_BINDING 6
 #include "Includes/env_data_ubo.glsl"
 #include "Includes/sky_light.glsl"
+#define GE_EXPOSURE_HISTORY_BINDING 7
+#include "Includes/exposure_history.glsl"
 
 void main()
 {
@@ -95,7 +97,8 @@ void main()
         sunHighlight = max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w * (0.04 + 0.12 * sunForward);
     }
 
-    vec3 radiance = max(refracted - bg, vec3(0.0)) * 0.85 + envFill * (0.25 + fresnel * 1.4) +
-                    (envFill + sunHighlight) * specRim * 0.65;
+    vec3 directRadiance = (envFill * (0.25 + fresnel * 1.4) + (envFill + sunHighlight) * specRim * 0.65) *
+                          GE_PreExposure();
+    vec3 radiance = max(refracted - bg, vec3(0.0)) * 0.85 + directRadiance;
     oColor = vec4(max(radiance, vec3(0.0)) * alpha, 0.0);
 }

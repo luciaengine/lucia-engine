@@ -1652,6 +1652,8 @@ class RenderServices
     }
     void SetWorldWeatherWind(uint64 worldId, const WeatherWindGPU& wind) { m_WorldWeatherWind.InsertOrAssign(worldId, wind); }
     const WeatherWindGPU* FindWorldWeatherWind(uint64 worldId) const { return m_WorldWeatherWind.Find(worldId); }
+    void SetViewRainWindowField(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+                                Rendering::RenderGraph::RGTexture tex, uint32_t bindlessIndex);
     void PackViewMaterialGlobals(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
 
     // Sort a world's submitted lights strongest-first (view-independent
@@ -2341,6 +2343,7 @@ class RenderServices
     // Per-world extracted light lists (cleared at start of each frame).
     FlatMap<uint64, Rendering::MaterialCollectionUniforms> m_WorldMaterialCollectionValues;
     FlatMap<uint64, WeatherWindGPU> m_WorldWeatherWind;
+    FlatMap<uint32_t, uint32_t> m_ViewRainWindowBindless;
     FlatMap<uint64, std::vector<ExtractedLight>> m_WorldLights;
     // Worlds that already warned about carrying more directional lights than
     // kMaxDirectionalLights (the overflow lights contribute nothing; see
@@ -2464,6 +2467,8 @@ class RenderServices
         std::array<Rendering::RenderGraph::RGTexture, WaterRipplePoolGPU::kMaxWaterRipplePools> WaterRipplePoolTextures{};
         uint32_t WaterRipplePoolTextureCount = 0u;
         Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
+        Rendering::RenderGraph::RGTexture RainWindowFieldTex{};
+        uint32_t RainWindowFieldBindlessIndex = 0u;
         Rendering::RenderGraph::RGTexture RuntimeVirtualTextureCache{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).

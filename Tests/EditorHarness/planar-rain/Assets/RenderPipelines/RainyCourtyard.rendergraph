@@ -814,12 +814,14 @@
       "buffers": {
         "ViewParams": "ViewParams",
         "RainLights": "RainLights",
-        "LightBuffer": "LightBuffer"
+        "LightBuffer": "LightBuffer",
+        "uExposure": "ExposureHistory"
       },
       "bufferUsages": {
         "ViewParams": "ConstantBuffer",
         "RainLights": "ConstantBuffer",
-        "LightBuffer": "Storage"
+        "LightBuffer": "Storage",
+        "uExposure": "Storage"
       },
       "output": "HDRSoftRain",
       "passthroughInput": "uSceneColor",

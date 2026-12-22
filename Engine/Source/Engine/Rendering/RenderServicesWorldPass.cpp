@@ -3081,6 +3081,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
                 if (vfr.WaterRipplePoolTextures[i].IsValid())
                     p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
             }
+            if (vfr.RainWindowFieldTex.IsValid())
+                p.Read(vfr.RainWindowFieldTex, RenderGraph::RGTextureRead::Sampled);
             if (vfr.RuntimeVirtualTextureCache.IsValid())
                 p.Read(vfr.RuntimeVirtualTextureCache, RenderGraph::RGTextureRead::Sampled);
             // ge_gtao samples the AO node's storage-written output: this read is
@@ -3563,6 +3565,8 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
                 if (vfr.WaterRipplePoolTextures[i].IsValid())
                     p.Read(vfr.WaterRipplePoolTextures[i], RenderGraph::RGTextureRead::Sampled);
             }
+            if (vfr.RainWindowFieldTex.IsValid())
+                p.Read(vfr.RainWindowFieldTex, RenderGraph::RGTextureRead::Sampled);
             // ge_gtao: same compute->fragment edge + General->ShaderReadOnly
             // transition as the entity world pass (the by-name binding alone
             // forms no edge; VUID-vkCmdDraw-None-09600 otherwise). Gated

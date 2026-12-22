@@ -218,10 +218,13 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     UpdateTailfinSkyPalette(palette, sunElevationDeg, altMeters, ubo.overcastMix, ubo.stormDarkening, 1.0f, 1.0f);
 
     const float radianceScale = std::max(sun.Intensity, 0.15f) * kCloudSunRadianceScale;
+    const float sunBoost = std::clamp(palette.SunLightIntensity / 3.1f, 0.75f, 1.25f);
+    const float ambientScale = std::clamp(palette.HemiIntensity * 0.66f, 0.48f, 0.80f);
+    const float cloudAmbientScale = radianceScale * ambientScale;
     ubo.sunColorR = sun.Color.r;
     ubo.sunColorG = sun.Color.g;
     ubo.sunColorB = sun.Color.b;
-    ubo.sunIntensity = sun.Intensity * kCloudSunRadianceScale;
+    ubo.sunIntensity = sun.Intensity * kCloudSunRadianceScale * sunBoost;
 
     ubo.zenithColorR = palette.ZenithColor.r * radianceScale;
     ubo.zenithColorG = palette.ZenithColor.g * radianceScale;
@@ -235,15 +238,15 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     ubo.horizonWarmColorR = palette.HorizonWarmColor.r * radianceScale;
     ubo.horizonWarmColorG = palette.HorizonWarmColor.g * radianceScale;
     ubo.horizonWarmColorB = palette.HorizonWarmColor.b * radianceScale;
-    ubo.cloudTopAmbientR = palette.CloudTopAmbient.r * radianceScale;
-    ubo.cloudTopAmbientG = palette.CloudTopAmbient.g * radianceScale;
-    ubo.cloudTopAmbientB = palette.CloudTopAmbient.b * radianceScale;
-    ubo.cloudBaseAmbientR = palette.CloudBaseAmbient.r * radianceScale;
-    ubo.cloudBaseAmbientG = palette.CloudBaseAmbient.g * radianceScale;
-    ubo.cloudBaseAmbientB = palette.CloudBaseAmbient.b * radianceScale;
-    ubo.groundBounceColorR = palette.GroundBounceColor.r * radianceScale;
-    ubo.groundBounceColorG = palette.GroundBounceColor.g * radianceScale;
-    ubo.groundBounceColorB = palette.GroundBounceColor.b * radianceScale;
+    ubo.cloudTopAmbientR = palette.CloudTopAmbient.r * cloudAmbientScale;
+    ubo.cloudTopAmbientG = palette.CloudTopAmbient.g * cloudAmbientScale;
+    ubo.cloudTopAmbientB = palette.CloudTopAmbient.b * cloudAmbientScale;
+    ubo.cloudBaseAmbientR = palette.CloudBaseAmbient.r * cloudAmbientScale;
+    ubo.cloudBaseAmbientG = palette.CloudBaseAmbient.g * cloudAmbientScale;
+    ubo.cloudBaseAmbientB = palette.CloudBaseAmbient.b * cloudAmbientScale;
+    ubo.groundBounceColorR = palette.GroundBounceColor.r * cloudAmbientScale;
+    ubo.groundBounceColorG = palette.GroundBounceColor.g * cloudAmbientScale;
+    ubo.groundBounceColorB = palette.GroundBounceColor.b * cloudAmbientScale;
 
     const ProgressiveSkyRefineDecision refine =
         m_ViewRefine.GetOrInsert(viewKey).Advance(HashCloudLightingDigest(ubo));

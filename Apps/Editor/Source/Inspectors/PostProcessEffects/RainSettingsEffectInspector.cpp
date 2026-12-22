@@ -5,6 +5,7 @@
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
 #include <algorithm>
 
 namespace GameEngine
@@ -31,6 +32,13 @@ void RegisterRainSettingsEffectInspector()
             [](Rain& u, float v) { u.WaterDropSize = std::clamp(v, 0.25f, 2.0f); },
             1.0f, "Shared size multiplier for rain, splashes and water beads. Each material can add its own size offset.",
             {}, 0.25f, 2.0f);
+        AddToggleRow(ctx.Parent, "Scale with Camera Lens", rain->LensRainScaleWithCamera,
+            [w, e, n, undo](bool value)
+            {
+                CommitComponentWithUndo<Rain>(w, e, n, undo, "Change Rain Scale with Camera Lens",
+                    [value](Rain& u) { u.LensRainScaleWithCamera = value; });
+            },
+            "Scale lens raindrop size relative to the camera's focal length and film/sensor height. Turn off to ignore camera optics.");
         AddComponentFloatRowWithDrag<Rain>(ctx.Parent, "Falling Rain Size Offset", rain->FallingRainSizeOffset, w, e, n, undo,
             "Change Falling Rain Size Offset",
             [](Rain& u, float v) { u.FallingRainSizeOffset = std::clamp(v, -1.75f, 1.75f); },

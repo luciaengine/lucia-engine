@@ -31,9 +31,17 @@ void main()
         return;
     vec2 id = vec2(pc.cellMinX + gl_InstanceIndex % columns,
                    pc.cellMinZ + gl_InstanceIndex / columns);
-    GE_RainImpact impact = GE_SampleRainImpact(id, pc.shaderAnimationTime, pc.rainSpeed);
+    int subQuad = gl_VertexIndex / 6;
+    bool splash = (subQuad == 1);
+    int layer = (subQuad >= 2) ? (subQuad - 1) : 0;
+    vec2 layerSeed = id + vec2(float(layer) * 13.7, float(layer) * 29.3);
+    GE_RainImpact impact = GE_SampleRainImpact(layerSeed, pc.shaderAnimationTime, pc.rainSpeed);
+    if (layer >= 1)
+    {
+        vec2 subJitter = vec2(GE_RainHash(layerSeed + 3.1), GE_RainHash(layerSeed + 17.9));
+        impact.center = (id + 0.10 + 0.80 * subJitter) * GE_RAIN_CELL_SIZE;
+    }
     float height = max(pc.fallHeight, 0.01);
-    float rate = max((0.65 + GE_RainHash(id + 73.1) * 0.45) * pc.rainSpeed, 0.001);
     float exposure = clamp(pc.shutterSeconds, 0.0, 0.05);
     float landingHeight;
     if (!GE_RainSurfaceHeight(impact.center, landingHeight))
@@ -42,10 +50,9 @@ void main()
     float fallDistance = pc.groundHeight + height - landing.y;
     if (fallDistance <= 0.0)
         return;
-    bool splash = gl_VertexIndex >= 6;
     float cycle = impact.cycle + (splash ? 0.0 : 1.0);
     vec4 weather = GE_WaterWeather(landing, pc.shaderAnimationTime);
-    if (GE_RainActive(id, cycle, pc.rainIntensity * weather.w) == 0.0)
+    if (GE_RainActive(layerSeed, cycle, pc.rainIntensity * weather.w) == 0.0)
         return;
 
     vec3 tip, tail;
@@ -53,11 +60,11 @@ void main()
     if (splash)
     {
         float age = impact.secondsSinceImpact;
-        float launch = mix(0.9, 1.35, GE_RainHash(id + cycle));
+        float launch = mix(0.9, 1.35, GE_RainHash(layerSeed + cycle));
         float lifetime = 2.0 * launch / 9.81;
         if (age >= lifetime)
             return;
-        float angle = 6.2831853 * GE_RainHash(id + cycle + 12.7);
+        float angle = 6.2831853 * GE_RainHash(layerSeed + cycle + 12.7);
         vec2 lateral = vec2(cos(angle), sin(angle)) * 0.30;
         tip = landing + vec3(lateral.x, launch - 4.905 * age, lateral.y) * age;
         tail = tip;
@@ -65,7 +72,7 @@ void main()
     }
     else
     {
-        float fallSpeed = max(fallDistance * 0.55, 8.5) * mix(0.85, 1.25, GE_RainHash(id + 73.1));
+        float fallSpeed = max(fallDistance * 0.55, 8.5) * mix(0.82, 1.28, GE_RainHash(layerSeed + 73.1));
         vec3 velocity = vec3(weather.x * 0.75, -fallSpeed, weather.z * 0.75);
         float travelTime = fallDistance / max(fallSpeed, 0.001);
         float remaining = (1.0 - impact.phase) * travelTime;
@@ -98,14 +105,14 @@ void main()
     vec2 deltaPx = (tailNdc - tipNdc) * screen * 0.5;
     float streakPixels = length(deltaPx);
     vec2 axis = streakPixels > 0.001 ? deltaPx / streakPixels : vec2(0.0, 1.0);
-    streakPixels = min(streakPixels, 96.0);
+    streakPixels = min(streakPixels, 180.0);
     vec2 side = vec2(-axis.y, axis.x);
     float diameter = clamp(pc.dropDiameter, 0.0005, 0.006) *
-                     GE_WaterDropScale(pc.waterDropSize, pc.fallingRainSizeOffset) * mix(0.7, 1.3, GE_RainHash(id + cycle));
+                     GE_WaterDropScale(pc.waterDropSize, pc.fallingRainSizeOffset) * mix(0.7, 1.3, GE_RainHash(layerSeed + cycle));
     if (splash)
         diameter *= 2.0;
     float radius = diameter * abs(ViewParams.ge_proj[1][1]) * screen.y * 0.25 / tipClip.w;
-    float rasterRadius = max(radius, 0.65) + 0.8;
+    float rasterRadius = max(radius, 0.45) + 0.75;
     const vec2 corners[6] = vec2[6](vec2(-1, 0), vec2(1, 0), vec2(1, 1),
                                   vec2(-1, 0), vec2(1, 1), vec2(-1, 1));
     vec2 corner = corners[gl_VertexIndex % 6];
@@ -114,8 +121,9 @@ void main()
     float distanceToCamera = length(tipRel - ViewParams.ge_cameraPosRel.xyz);
     float fade = smoothstep(0.12, 0.65, distanceToCamera) *
                  (1.0 - smoothstep(pc.fadeDistance * 0.65, max(pc.fadeDistance, 0.1), distanceToCamera));
+    float dropOpacity = mix(0.65, 1.0, GE_RainHash(layerSeed + cycle + 5.1));
     vCoord = vec2(corner.x * rasterRadius, along);
-    vShape = vec4(radius, streakPixels, clamp(pc.opacity, 0.0, 1.0) * fade * visibility, tipClip.w);
+    vShape = vec4(radius, streakPixels, clamp(pc.opacity, 0.0, 1.0) * dropOpacity * fade * visibility, tipClip.w);
     vPositionRel = tipRel;
     gl_Position = vec4(ndc * tipClip.w, tipClip.z, tipClip.w);
 }

@@ -191,6 +191,8 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/WorldDistanceField.cpp
 	Source/Engine/Rendering/GroundFogSimulation.cpp
 	Source/Engine/Rendering/WeatherContactField.cpp
+	Source/Engine/Rendering/RaindropFxSimulator.cpp
+	Source/Engine/Rendering/RainWindowFieldFeature.cpp
 	Source/Engine/Rendering/TexturePaintService.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
 	Source/Engine/Rendering/RetargetFullPass.cpp
@@ -680,6 +682,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/PathTracingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/LensDistortionNode.cpp
+	Source/Engine/Rendering/Pipeline/Nodes/CameraRainNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/ParticleMediaNode.cpp
 	Source/Engine/Rendering/Pipeline/Nodes/WorldSpaceUINode.cpp
@@ -2838,6 +2841,7 @@ endif()
                 Tests/HeightFogRenderingTests.cpp
                 Tests/BloomExposureUnitsContractTests.cpp
                 Tests/PreExposureSourceContractTests.cpp
+                Tests/RaindropFxSimulatorTests.cpp
                 Tests/PreExposureReaderTests.cpp
                 Tests/HzbScreenTraceTests.cpp
                 Tests/VolumetricCloudsWorldCouplingTests.cpp

@@ -1468,6 +1468,8 @@ TEST(PostProcessVolumetricClouds, PortsTailfinCloudsWithCascadesAndTemporalResol
     EXPECT_NE(resolveSource.find("ViewParams.ge_prevViewProjRel"), std::string::npos);
     EXPECT_NE(resolveSource.find("cloudsHistoryValid"), std::string::npos);
     EXPECT_NE(resolveSource.find("SampleCatmullRom5"), std::string::npos);
+    EXPECT_NE(resolveSource.find("KarisEncode"), std::string::npos);
+    EXPECT_NE(resolveSource.find("CloudParams.sunIntensity"), std::string::npos);
     EXPECT_NE(resolveSource.find("ClipHistoryToAABB"), std::string::npos);
     EXPECT_NE(resolveSource.find("smoothBoost"), std::string::npos);
 
@@ -2434,7 +2436,7 @@ constexpr std::size_t kDepthPixelationFieldBytes =
     sizeof(PostProcessSettings::DepthPixelationFarResolution) +
     sizeof(PostProcessSettings::DepthPixelationSkyResolution) +
     sizeof(PostProcessSettings::DepthPixelationDebugRanges);
-constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32) + sizeof(PostProcessSettings::LensRainIntensity);
+constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32) + sizeof(PostProcessSettings::LensRainIntensity) + sizeof(PostProcessSettings::LensRainScaleWithCamera);
 constexpr std::size_t kCameraResolvedFieldBytes = sizeof(PostProcessSettings::DayCycleExposureEv);
 constexpr std::size_t kMotionBlurFieldBytes =
     sizeof(PostProcessSettings::MotionBlurIntensity) +
@@ -3334,6 +3336,7 @@ PostProcessSettings BlendReference(
     out.RainSettingsActive = bContributesRain && w >= 0.5f ? b.RainSettingsActive : a.RainSettingsActive;
     out.LensRainIntensity = lerp(a.LensRainIntensity, b.LensRainIntensity, rainWeight);
     out.WaterDropSize = lerp(a.WaterDropSize, b.WaterDropSize, rainWeight);
+    out.LensRainScaleWithCamera = bContributesRain && w >= 0.5f ? b.LensRainScaleWithCamera : a.LensRainScaleWithCamera;
     out.FallingRainSizeOffset = lerp(a.FallingRainSizeOffset, b.FallingRainSizeOffset, rainWeight);
     out.WaterRippleSpeed = lerp(a.WaterRippleSpeed, b.WaterRippleSpeed, rainWeight);
     return out;

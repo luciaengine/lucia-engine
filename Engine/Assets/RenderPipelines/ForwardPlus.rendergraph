@@ -2331,15 +2331,9 @@
     {
       "enabled": true,
       "id": "CameraRain",
-      "inputs": { "uSceneColor": "LDRSmaa" },
+      "input": "LDRSmaa",
       "output": "LDRAfterCameraRain",
-      "passthroughInput": "uSceneColor",
-      "ppOverrides": true,
-      "pushConstants": { "lensRainIntensity": 0.0, "lensRefraction": 2.0 },
-      "samplers": { "uSceneColor": "LinearClamp" },
-      "shaderPkg": "Shaders/camera_rain.shaderpkg",
-      "skipWhen": { "lensRainIntensity": 0.0 },
-      "type": "FullscreenShader"
+      "type": "CameraRain"
     },
     {
       "enabled": true,

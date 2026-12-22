@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/LightProfileCache.h"
+#include "Engine/Rendering/RainWindowFieldFeature.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Components/Rendering/IesProfile.h"
@@ -288,6 +289,28 @@ void LightUploadNode::DeclareForView(ViewDeclare& declare)
             ubo.uTimeParams[2] =
                 declare.Services.TemporalHistory().ResolveDeformationClock(Time::GetCumulativeSeconds()).TimeSeconds;
             ubo.uTimeParams[3] = ubo.uTimeParams[1];
+            const PostProcessSettings& pp =
+                declare.Services.GetEffectivePostProcessSettings(declare.View.id, worldId);
+            float worldRain = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
+            if (const auto* ww = declare.Services.FindWorldWeatherWind(worldId); ww && ww->Climate[3] > 0.5f)
+                worldRain = std::max(worldRain, Math::Clamp01(ww->Climate[0]));
+            if (worldRain > 0.01f && !declare.Services.GetProfile().IsCompat())
+            {
+                Rendering::RenderGraph::RGTexture rainWinTex{};
+                uint32_t rainWinBindless = 0u;
+                auto& rainWin = declare.Services.EnsureFeature<RainWindowFieldFeature>();
+                if (rainWin.DeclareFrame(declare.Frame, declare.Services, worldId, worldRain,
+                                         pp.WaterDropSize, pp.WaterRippleSpeed,
+                                         static_cast<float>(Time::GetCumulativeSeconds()),
+                                         rainWinTex, rainWinBindless))
+                {
+                    declare.Services.SetViewRainWindowField(declare.Frame, declare.View.id, rainWinTex, rainWinBindless);
+                }
+            }
+            else
+            {
+                declare.Services.SetViewRainWindowField(declare.Frame, declare.View.id, {}, 0u);
+            }
             declare.Services.PackViewMaterialGlobals(declare.View.id, worldId, ubo);
             std::memcpy(forward.Ptr, &ubo, sizeof(ubo));
             declare.PublishBuffer(m_ForwardBufferRef, {forward.Buffer, forward.Offset, sizeof(ubo), {}});

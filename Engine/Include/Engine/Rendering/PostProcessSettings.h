@@ -87,6 +87,7 @@ struct PostProcessSettings
     int32 RainSettingsActive = 0;
     float32 LensRainIntensity = 0.0f;
     float32 WaterDropSize = 1.0f;
+    int32 LensRainScaleWithCamera = 1;
     float32 FallingRainSizeOffset = 0.0f;
     float32 WaterRippleSpeed = 1.0f;
 
