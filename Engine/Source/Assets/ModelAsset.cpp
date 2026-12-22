@@ -1089,6 +1089,26 @@ void ModelAsset::PostLoad()
             m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, ComputeMeshContentHash(mesh));
     }
 
+    if (modelSettings.FlipUVs)
+    {
+        m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, static_cast<uint64>(1));
+        for (Mesh& mesh : m_Meshes)
+        {
+            for (Vertex& v : mesh.Vertices)
+            {
+                v.TexCoords[1] = 1.0f - v.TexCoords[1];
+                v.Tangent[3] = -v.Tangent[3];
+            }
+            for (size_t i = 1; i < mesh.TexCoords1.size(); i += 2)
+                mesh.TexCoords1[i] = 1.0f - mesh.TexCoords1[i];
+            for (auto& extraUV : mesh.ExtraTexCoords)
+            {
+                for (size_t i = 1; i < extraUV.size(); i += 2)
+                    extraUV[i] = 1.0f - extraUV[i];
+            }
+        }
+    }
+
     if (modelSettings.UnwrapUVs != ModelUVUnwrapMode::Off && HasMeshUVUnwrapProvider())
     {
         m_ParseOptionsHash = Hashing::Fnv1a64Value(m_ParseOptionsHash, static_cast<uint64>(modelSettings.UnwrapUVs));
