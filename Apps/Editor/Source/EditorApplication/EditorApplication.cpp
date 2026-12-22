@@ -1949,7 +1949,13 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
         if (mainCtx->renderCtx)
         {
             if (Rendering::IDevice* dev = mainCtx->renderCtx->GetDevice())
-                outTimings.HostRelativeGpuThroughput = Editor::EstimateHostRelativeGpuThroughput(dev->GetHardwareDescription());
+            {
+                const std::string hardwareDesc = dev->GetHardwareDescription();
+                outTimings.HostRelativeGpuThroughput = Editor::EstimateHostRelativeGpuThroughput(hardwareDesc);
+                outTimings.HostArchitecture = Editor::EstimateHostGpuArchitecture(hardwareDesc);
+                outTimings.HostBucketThroughputs = Editor::EstimateHostGpuThroughputs(hardwareDesc);
+                outTimings.HasHostHardwareProfile = !hardwareDesc.empty();
+            }
         }
 
         uint32_t hostVpW = 0;

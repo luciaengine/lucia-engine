@@ -1460,4 +1460,119 @@ TEST_F(PerformanceBudgetUiTests, LiveCaptureIgnoresWholeEditorDebugMetricsAcross
     }
 }
 
+TEST(PerformanceBudgetModelTests, ArchitectureSpecificResolutionScalingDifferentiatesDesktopFromAppleTbdr)
+{
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::SteamDeck), GpuArchitectureClass::HandheldImmediate);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::SteamMachine), GpuArchitectureClass::DesktopImmediate);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::Desktop_NvidiaRtx4070), GpuArchitectureClass::DesktopImmediate);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::Desktop_AmdRx7800Xt), GpuArchitectureClass::DesktopImmediate);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::AppleSilicon_M5), GpuArchitectureClass::AppleTbdr);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::IOS), GpuArchitectureClass::MobileTbdr);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::Android), GpuArchitectureClass::MobileTbdr);
+    EXPECT_EQ(PlatformGpuArchitecture(TargetPlatform::Web), GpuArchitectureClass::WebGpu);
+
+    const ResolutionScalingSlopes appleSlopes = ResolutionSlopesForArchitecture(GpuArchitectureClass::AppleTbdr);
+    const ResolutionScalingSlopes desktopSlopes = ResolutionSlopesForArchitecture(GpuArchitectureClass::DesktopImmediate);
+    const ResolutionScalingSlopes deckSlopes = ResolutionSlopesForArchitecture(GpuArchitectureClass::HandheldImmediate);
+    EXPECT_LT(appleSlopes.PixelBoundSlope, desktopSlopes.PixelBoundSlope);
+    EXPECT_LT(desktopSlopes.PixelBoundSlope, deckSlopes.PixelBoundSlope);
+
+    // Compare two 1080p-native profiles (AppleTbdr vs DesktopImmediate) across the exact same 1080p -> 4K jump.
+    const PerformanceBudgetSample heavy = MakeHeavySceneSample();
+    const PerformanceBudgetReport apple1080 =
+        EvaluatePerformanceBudget(TargetPlatform::AppleSilicon_M5, 60, heavy, TargetResolution::P1080);
+    const PerformanceBudgetReport apple4k =
+        EvaluatePerformanceBudget(TargetPlatform::AppleSilicon_M5, 60, heavy, TargetResolution::P2160);
+    const PerformanceBudgetReport desktop1080 =
+        EvaluatePerformanceBudget(TargetPlatform::DesktopMid, 60, heavy, TargetResolution::P1080);
+    const PerformanceBudgetReport desktop4k =
+        EvaluatePerformanceBudget(TargetPlatform::DesktopMid, 60, heavy, TargetResolution::P2160);
+
+    const float appleRatio = apple4k.EstimatedFrameMs / apple1080.EstimatedFrameMs;
+    const float desktopRatio = desktop4k.EstimatedFrameMs / desktop1080.EstimatedFrameMs;
+    EXPECT_GT(desktopRatio, appleRatio);
+}
+
+TEST(PerformanceBudgetModelTests, PerBucketThroughputsAndAdaptiveBlendWeightHandleDiverseDesktopHosts)
+{
+    const GpuBucketThroughputs m5Ultra = EstimateHostGpuThroughputs("Apple M5 Ultra");
+    EXPECT_EQ(EstimateHostGpuArchitecture("Apple M5 Ultra"), GpuArchitectureClass::AppleTbdr);
+    EXPECT_GT(m5Ultra.ShadowsLighting, m5Ultra.DrawPasses);
+    EXPECT_GT(m5Ultra.Geometry, m5Ultra.DrawPasses);
+
+    const GpuBucketThroughputs rx7900Xtx = EstimateHostGpuThroughputs("AMD Radeon RX 7900 XTX");
+    const GpuBucketThroughputs rx6600 = EstimateHostGpuThroughputs("AMD Radeon RX 6600");
+    EXPECT_GT(rx7900Xtx.PostReflections / EstimateHostRelativeGpuThroughput("AMD Radeon RX 7900 XTX"),
+              rx6600.PostReflections / EstimateHostRelativeGpuThroughput("AMD Radeon RX 6600"));
+
+    const GpuBucketThroughputs rtx3060 = EstimateHostGpuThroughputs("NVIDIA GeForce RTX 3060");
+    const GpuBucketThroughputs rtx4070 = EstimateHostGpuThroughputs("NVIDIA GeForce RTX 4070");
+    const GpuBucketThroughputs rtx5070Ti = EstimateHostGpuThroughputs("NVIDIA GeForce RTX 5070 Ti");
+    const GpuBucketThroughputs rtx5090 = EstimateHostGpuThroughputs("NVIDIA GeForce RTX 5090");
+    EXPECT_LT(rtx3060.Geometry, rtx4070.Geometry);
+    EXPECT_LT(rtx4070.Geometry, rtx5070Ti.Geometry);
+    EXPECT_LT(rtx5070Ti.Geometry, rtx5090.Geometry);
+    EXPECT_LT(rtx3060.PostReflections, rtx4070.PostReflections);
+    EXPECT_LT(rtx4070.PostReflections, rtx5070Ti.PostReflections);
+    EXPECT_LT(rtx5070Ti.PostReflections, rtx5090.PostReflections);
+
+    // Same-architecture close-tier desktop pair gets higher live-timing weight than distant cross-architecture pair.
+    const float closeDesktopWeight = ComputeLiveGpuBlendWeight(
+        GpuArchitectureClass::DesktopImmediate, 5.40f, GpuArchitectureClass::DesktopImmediate, 7.20f);
+    const float crossArchDeckWeight = ComputeLiveGpuBlendWeight(
+        GpuArchitectureClass::AppleTbdr, 8.50f, GpuArchitectureClass::HandheldImmediate, 1.00f);
+    const float crossArchMobileWeight = ComputeLiveGpuBlendWeight(
+        GpuArchitectureClass::AppleTbdr, 8.50f, GpuArchitectureClass::MobileTbdr, 0.38f);
+    EXPECT_GT(closeDesktopWeight, crossArchDeckWeight);
+    EXPECT_GE(crossArchDeckWeight, crossArchMobileWeight);
+    EXPECT_NEAR(crossArchMobileWeight, 0.20f, 0.01f);
+
+    const char* hosts[] = {
+        "Apple M5 Ultra",
+        "NVIDIA GeForce RTX 4070",
+        "NVIDIA GeForce RTX 5090",
+        "AMD Radeon RX 7800 XT",
+        "AMD Radeon RX 6600",
+        "AMD Custom GPU 0405 (VanGogh)",
+    };
+    for (const char* host : hosts)
+    {
+        SCOPED_TRACE(host);
+        PerformanceBudgetSample defaultScene;
+        defaultScene.MeshRendererCount = 3;
+        defaultScene.ShadowCastingMeshCount = 3;
+        defaultScene.ActiveLightCount = 1;
+        defaultScene.ShadowCastingLightCount = 1;
+        defaultScene.DirectionalShadowCascades = 4;
+        defaultScene.PostProcessVolumeCount = 1;
+        defaultScene.VramTotalBytes = EstimatePlayerRenderTargetVramBytes(defaultScene);
+        defaultScene.LiveGpu.HasValidTimings = true;
+        defaultScene.LiveGpu.HasHostHardwareProfile = true;
+        defaultScene.LiveGpu.HostArchitecture = EstimateHostGpuArchitecture(host);
+        defaultScene.LiveGpu.HostRelativeGpuThroughput = EstimateHostRelativeGpuThroughput(host);
+        defaultScene.LiveGpu.HostBucketThroughputs = EstimateHostGpuThroughputs(host);
+        defaultScene.LiveGpu.HostViewportWidth = 1920u;
+        defaultScene.LiveGpu.HostViewportHeight = 1080u;
+        // Scale light default-scene timings inversely to host speed so each host represents the same scene.
+        const float hostSpeed = defaultScene.LiveGpu.HostRelativeGpuThroughput;
+        defaultScene.LiveGpu.GeometryMs = 0.8f / hostSpeed;
+        defaultScene.LiveGpu.ShadowsLightingMs = 2.0f / hostSpeed;
+        defaultScene.LiveGpu.DrawPassesMs = 1.0f / hostSpeed;
+        defaultScene.LiveGpu.PostReflectionsMs = 0.8f / hostSpeed;
+        defaultScene.LiveGpu.TotalGpuMs = 4.6f / hostSpeed;
+
+        for (int id = 1; id <= static_cast<int>(TargetPlatform::Desktop_AmdRx7900Xtx); ++id)
+        {
+            const auto platform = static_cast<TargetPlatform>(id);
+            const PlatformProfile* profile = FindPlatformProfile(platform);
+            ASSERT_NE(profile, nullptr);
+            const PerformanceBudgetReport report = EvaluatePerformanceBudget(platform, 60, defaultScene);
+            EXPECT_FALSE(report.IsOverBudget)
+                << "Default scene over budget on " << profile->DisplayName
+                << " from host " << host
+                << ": " << report.EstimatedFrameMs << " ms vs " << report.BudgetMs << " ms";
+        }
+    }
+}
+
 } // namespace GameEngine::Editor
