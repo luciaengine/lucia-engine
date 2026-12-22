@@ -3132,4 +3132,96 @@ TEST(Humanoid, PreviewSamplesNormalMetallicRoughnessOcclusionAndEmissiveMaps)
     EXPECT_GT(centerRgb(docRedGlow).r, centerRgb(docNoGlow).r + 40);
 }
 
+TEST(Humanoid, FaceFeaturesRoundTripShippedPresetsAndTeethEyelashRender)
+{
+    auto doc = MakeStarterRig();
+    FaceFeatures ff;
+    ff.ShowTeeth = true;
+    ff.Preview = TeethPreviewMode::Inspect;
+    ff.JawOpen = 0.6f;
+    ff.WornDown = 0.35f;
+    ff.CentralGap = 0.55f;
+    ff.UpperArchWidth = 0.7f;
+    ff.GumExposure = 0.4f;
+    ff.ShowEyelashes = true;
+    ff.LashLength = 0.85f;
+    ff.LashCurl = 0.75f;
+    ff.NeckLength = 0.5f;
+    ff.Regions = {0.2f, -0.1f, 0.3f, 0.4f, -0.2f, 0.1f};
+    ff.Write(doc.Model);
+
+    const auto loaded = FaceFeatures::Read(doc.Model);
+    EXPECT_TRUE(loaded.ShowTeeth);
+    EXPECT_NEAR(loaded.JawOpen, 0.6f, 1e-4f);
+    EXPECT_NEAR(loaded.WornDown, 0.35f, 1e-4f);
+    EXPECT_NEAR(loaded.CentralGap, 0.55f, 1e-4f);
+    EXPECT_NEAR(loaded.LashLength, 0.85f, 1e-4f);
+    EXPECT_NEAR(loaded.NeckLength, 0.5f, 1e-4f);
+    EXPECT_NEAR(loaded.Regions[3], 0.4f, 1e-4f);
+
+    // Non-destructive expression offsets
+    FaceFeatures smilePreview = loaded;
+    smilePreview.JawOpen = 0.1f;
+    smilePreview.Preview = TeethPreviewMode::Smile;
+    const auto es = smilePreview.EffectiveExpression();
+    EXPECT_GT(es.JawOpen, smilePreview.JawOpen);
+    EXPECT_NEAR(smilePreview.JawOpen, 0.1f, 1e-4f);
+    smilePreview.Preview = TeethPreviewMode::Laugh;
+    EXPECT_GT(smilePreview.EffectiveExpression().JawOpen, es.JawOpen);
+
+    // Shipped presets
+    const auto presets = ShippedFacePresets();
+    ASSERT_EQ(presets.size(), 4u);
+    EXPECT_STREQ(presets[0].Name, "Neutral");
+    EXPECT_STREQ(presets[1].Name, "Anime");
+    EXPECT_STREQ(presets[2].Name, "Sora");
+    EXPECT_STREQ(presets[3].Name, "Lexi");
+
+    // Teeth arch diagram responds to CentralGap / WornDown
+    const auto diagA = RenderTeethArchDiagram(loaded, 220, 120);
+    ASSERT_EQ(diagA.size(), size_t(220 * 120 * 4));
+    FaceFeatures noGap = loaded;
+    noGap.CentralGap = 0.f;
+    noGap.WornDown = 0.f;
+    const auto diagB = RenderTeethArchDiagram(noGap, 220, 120);
+    EXPECT_NE(diagA, diagB);
+
+    // Face measurements increase with neck length & head scale
+    const auto mBase = ComputeFaceMeasurements(doc, noGap);
+    FaceFeatures larger = noGap;
+    larger.HeadScale = 0.6f;
+    larger.NeckLength = 0.8f;
+    const auto mLarger = ComputeFaceMeasurements(doc, larger);
+    EXPECT_GT(mBase.IpdMm, 50.f);
+    EXPECT_GT(mLarger.FaceWidthMm, mBase.FaceWidthMm);
+    EXPECT_GT(mLarger.NeckLengthMm, mBase.NeckLengthMm);
+
+    // Live render reflects teeth (ShowTeeth / CentralGap) and eyelashes (ShowEyelashes)
+    StarterSettings s;
+    CharacterPreview view;
+    view.Width = 128;
+    view.Height = 128;
+    ASSERT_TRUE(view.Load(doc));
+    view.Frame = "Mouth";
+
+    FaceFeatures noTeeth = loaded;
+    noTeeth.ShowTeeth = false;
+    noTeeth.Write(doc.Model);
+    const auto pxNoTeeth = view.Render(doc, s, "Face");
+
+    loaded.Write(doc.Model);
+    const auto pxTeeth = view.Render(doc, s, "Face");
+    EXPECT_NE(pxNoTeeth, pxTeeth);
+
+    view.Frame = "Eyes";
+    FaceFeatures noLashes = loaded;
+    noLashes.ShowEyelashes = false;
+    noLashes.Write(doc.Model);
+    const auto pxNoLashes = view.Render(doc, s, "Face");
+
+    loaded.Write(doc.Model);
+    const auto pxLashes = view.Render(doc, s, "Face");
+    EXPECT_NE(pxNoLashes, pxLashes);
+}
+
 }

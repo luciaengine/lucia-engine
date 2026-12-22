@@ -4,6 +4,7 @@
 #include "CharacterOutput.h"
 #include "../Native/DnaProvider.h"
 #include "FaceShape.h"
+#include "FaceFeatures.h"
 #include "FabricInspection.h"
 #include "Tailoring.h"
 #include "../Native/LayerContact.h"
@@ -1225,19 +1226,36 @@ public:
         }
         if (Starter)
         {
-            if (page == "Face" || page == "Hair" || page == "Eyes")
+            if (page == "Face" || page == "Hair" || page == "Eyes" || page == "Mouth")
             {
-                center = {0, 1.56f, 0};
+                center = page == "Mouth" ? glm::vec3(0, 1.49f, .145f) : glm::vec3(0, 1.56f, 0);
                 if (!rig.Palettes.empty() && rig.Palettes.front().size() > 4)
                     center = glm::vec3(rig.Palettes.front()[4] * glm::vec4(center, 1));
-                span = page == "Eyes" ? .22f : .54f;
+                span = page == "Mouth" ? .15f : page == "Eyes" ? .22f : .54f;
             }
             if (page == "Hands" || page == "Feet")
             {
-                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .08f, .06f);
-                span = page == "Hands" ? .21f : .48f;
+                center = page == "Hands" ? glm::vec3(RightHand ? .79f : -.79f, 1.27f, 0) : glm::vec3(0, .08f, .08f);
+                span = page == "Hands" ? .21f : .42f;
             }
         }
+        const FaceFeatures ff = Starter ? FaceFeatures::Read(doc.Model) : FaceFeatures{};
+        const auto expr = ff.EffectiveExpression();
+        const float headScaleMul = 1.f + .15f * ff.HeadScale;
+        const glm::vec3 headPivot(0.f, 1.45f, 0.f);
+        const glm::mat3 headTurn =
+            glm::mat3(glm::angleAxis(glm::radians(ff.HeadYaw), glm::vec3(0, 1, 0)) *
+                      glm::angleAxis(glm::radians(ff.HeadPitch), glm::vec3(1, 0, 0)) *
+                      glm::angleAxis(glm::radians(ff.HeadRoll), glm::vec3(0, 0, 1)));
+        const bool hasHeadXform = Starter && (std::abs(ff.HeadScale) > 1e-4f || std::abs(ff.HeadYaw) > 1e-4f ||
+                                              std::abs(ff.HeadPitch) > 1e-4f || std::abs(ff.HeadRoll) > 1e-4f);
+        const auto isHeadPart = [](const std::string& n) {
+            return n == "Face" || n == "Nose" || n == "Mouth" || n == "Crown" || n == "Fringe" ||
+                   n.find("hair") != std::string::npos || n.find("eye") != std::string::npos ||
+                   n.find("iris") != std::string::npos || n.find("pupil") != std::string::npos ||
+                   n.find("glint") != std::string::npos || n.find("brow") != std::string::npos ||
+                   n.find("ear") != std::string::npos;
+        };
         Scale = Zoom * std::min(Height, Width) / span;
         const auto turn = Rotation();
         const auto project = [&](glm::vec3 pos) {
@@ -1439,6 +1457,53 @@ public:
                     p = .01f * (i == 0 || i >= 4 ? Face->Apply(p) : p);
                 if (Starter && (name.ends_with("iris") || name.ends_with("pupil") || name.ends_with("glint")))
                     p += glm::vec3(.011f * Gaze.x, -.006f * Gaze.y, -.002f * glm::dot(Gaze, Gaze));
+                if (Starter)
+                {
+                    if (name == "Face")
+                    {
+                        const float sideX = std::abs(p.x);
+                        const float jaw = glm::clamp((1.53f - p.y) / .14f, 0.f, 1.f);
+                        const float cheek = std::max(0.f, 1.f - std::abs(p.y - 1.54f) / .06f) * glm::smoothstep(.02f, .09f, sideX);
+                        p.x *= 1.f + .09f * ff.Regions[0] * (0.4f + 0.6f * jaw) + .05f * ff.Regions[1] * cheek;
+                        p.z += .012f * ff.Regions[1] * cheek + .010f * ff.CheekLift * cheek;
+                        p.y -= .016f * expr.JawOpen * jaw * jaw * glm::smoothstep(-.02f, .06f, p.z);
+                        p.y += .008f * ff.CheekLift * cheek;
+                    }
+                    else if (name == "Mouth")
+                    {
+                        const float u = std::clamp(p.x / .04f, -1.f, 1.f);
+                        const float upper = p.y >= 1.49f ? 1.f : -1.f;
+                        p.x *= 1.f + .22f * expr.SmileWidth + .14f * ff.Regions[5];
+                        p.y += (.014f * expr.CornerLift + .008f * ff.Asymmetry * (u >= 0.f ? 1.f : -1.f)) * u * u;
+                        p.y += upper * (.012f * expr.JawOpen + .004f * ff.GumExposure * std::max(0.f, upper));
+                        p.y -= upper * .003f * ff.LipThinning;
+                        p.z += .002f * expr.JawOpen * (1.f - u * u);
+                    }
+                    else if (name == "Neck")
+                    {
+                        const float t = glm::clamp((p.y - 1.33f) / .14f, 0.f, 1.f);
+                        p.y += .028f * ff.NeckLength * t;
+                        p.x *= 1.f + .22f * ff.NeckWidth;
+                        p.z *= 1.f + .22f * ff.NeckWidth;
+                    }
+                    else if (name.find("brow") != std::string::npos)
+                    {
+                        p.y += .010f * ff.Regions[2] + .006f * ff.Regions[4];
+                    }
+                    else if (name.find("eye") != std::string::npos)
+                    {
+                        const float eyeS = 1.f + .16f * ff.Regions[3];
+                        const float ey = 1.577f, ex = p.x >= 0.f ? .063f : -.063f;
+                        p.x = ex + (p.x - ex) * eyeS;
+                        p.y = ey + (p.y - ey) * eyeS;
+                    }
+                    if (isHeadPart(name))
+                    {
+                        p.y += .028f * ff.NeckLength;
+                        if (hasHeadXform)
+                            p = headPivot + headTurn * ((p - headPivot) * headScaleMul);
+                    }
+                }
                 if (garment >= 0)
                 {
                     p = pattern.Fit(garment, p);
@@ -1618,6 +1683,138 @@ public:
         }
         if (output)
             return m_Pixels;
+        // Procedural 3D teeth arch and eyelash fans for Starter rigs.
+        if (Starter && !Rig && !output)
+        {
+            const bool showOral = ff.ShowTeeth && (expr.JawOpen > 0.01f || page == "Mouth");
+            const glm::mat4 headXform =
+                (!rig.Palettes.empty() && rig.Palettes.front().size() > 4)
+                    ? rig.Palettes.front()[4]
+                    : glm::mat4(1.f);
+            auto xformHeadPoint = [&](glm::vec3 p) {
+                p.y += .028f * ff.NeckLength;
+                if (hasHeadXform)
+                    p = headPivot + headTurn * ((p - headPivot) * headScaleMul);
+                return glm::vec3(headXform * glm::vec4(p, 1.f));
+            };
+            auto emitQuad = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d,
+                                glm::vec3 baseCol, float rough, float clayShade = .62f) {
+                const glm::vec3 wa = xformHeadPoint(a), wb = xformHeadPoint(b);
+                const glm::vec3 wc = xformHeadPoint(c), wd = xformHeadPoint(d);
+                const glm::vec3 n = glm::normalize(glm::cross(wb - wa, wc - wa) + glm::vec3(0.f, 0.f, 1e-6f));
+                const float diff = glm::dot(turn * n, glm::vec3(-.34f, .55f, .76f));
+                const float shadeL = std::sqrt(.34f + .66f * std::clamp(std::abs(diff), 0.f, 1.f));
+                const glm::vec3 tint = (Clay ? glm::vec3(clayShade) : baseCol * (1.08f - .16f * rough)) * Exposure;
+                Surface blank;
+                const glm::vec3 pa = project(wa), pb = project(wb), pc = project(wc), pd = project(wd);
+                Triangle(pa, pb, pc, tint, wa, wb, wc, {shadeL, shadeL, shadeL}, blank, false, tint);
+                Triangle(pa, pc, pd, tint, wa, wc, wd, {shadeL, shadeL, shadeL}, blank, false, tint);
+            };
+            if (showOral && page != "Feet" && page != "Hands")
+            {
+                const float jawDrop = .018f * expr.JawOpen + (page == "Mouth" ? .008f : 0.f);
+                const float mouthY = 1.49f;
+                const float mouthZ = .158f + .004f * expr.JawOpen;
+                const float archW = .028f + .008f * ff.UpperArchWidth + .004f * ff.MolarWidth;
+                const float gap = .0038f * ff.CentralGap;
+                const float wear = 1.f - .42f * ff.WornDown;
+                const glm::vec3 gumCol(.72f, .34f, .34f);
+                const glm::vec3 cavityCol(.13f, .05f, .06f);
+                const glm::vec3 toothCol(ff.TeethColor[0], ff.TeethColor[1], ff.TeethColor[2]);
+
+                // Dark inner oral cavity backing
+                emitQuad({-archW * 1.05f, mouthY + .018f, mouthZ - .011f},
+                         { archW * 1.05f, mouthY + .018f, mouthZ - .011f},
+                         { archW * 1.05f, mouthY - .018f - jawDrop, mouthZ - .011f},
+                         {-archW * 1.05f, mouthY - .018f - jawDrop, mouthZ - .011f},
+                         cavityCol, .95f, .16f);
+
+                // Upper & lower gum bands
+                const float gumH = .0055f + .0045f * ff.GumExposure;
+                constexpr int kArchSegs = 10;
+                for (int s = 0; s < kArchSegs; ++s)
+                {
+                    const float u0 = -1.f + 2.f * s / kArchSegs;
+                    const float u1 = -1.f + 2.f * (s + 1) / kArchSegs;
+                    const float x0 = u0 * archW, x1 = u1 * archW;
+                    const float z0 = mouthZ - .007f * u0 * u0;
+                    const float z1 = mouthZ - .007f * u1 * u1;
+                    // Upper gum
+                    emitQuad({x0, mouthY + .008f + gumH, z0}, {x1, mouthY + .008f + gumH, z1},
+                             {x1, mouthY + .006f, z1}, {x0, mouthY + .006f, z0}, gumCol, .48f, .44f);
+                    // Lower gum
+                    emitQuad({x0, mouthY - .005f - jawDrop, z0}, {x1, mouthY - .005f - jawDrop, z1},
+                             {x1, mouthY - .007f - jawDrop - gumH, z1},
+                             {x0, mouthY - .007f - jawDrop - gumH, z0}, gumCol, .48f, .44f);
+                }
+
+                // 10 upper teeth + 10 lower teeth around curved arch
+                constexpr int kHalf = 5;
+                for (int side : {-1, 1})
+                {
+                    for (int ti = 0; ti < kHalf; ++ti)
+                    {
+                        const float slot = (archW - gap * .5f) / kHalf;
+                        const float tx0 = side * (gap * .5f + ti * slot + slot * .07f);
+                        const float tx1 = side * (gap * .5f + (ti + 1) * slot - slot * .07f);
+                        const float xl = std::min(tx0, tx1), xr = std::max(tx0, tx1);
+                        const float un0 = xl / archW, un1 = xr / archW;
+                        const float tz0 = mouthZ + .002f - .007f * un0 * un0;
+                        const float tz1 = mouthZ + .002f - .007f * un1 * un1;
+                        const bool canine = (ti == 2);
+                        const float uH = (.0065f + .0045f * ff.UpperIncisorHeight) * wear *
+                                         (canine ? (1.f + .16f * ff.CanineProminence) : 1.f);
+                        const float lH = (.0052f + .0038f * ff.LowerArchHeight) * wear *
+                                         (canine ? (1.f + .12f * ff.CanineProminence) : 1.f);
+                        const float uTop = mouthY + .007f + .002f * ff.GumExposure;
+                        emitQuad({xl, uTop, tz0}, {xr, uTop, tz1},
+                                 {xr, uTop - uH, tz1}, {xl, uTop - uH, tz0}, toothCol, ff.TeethRoughness, .86f);
+                        const float lBot = mouthY - .006f - jawDrop + .002f * ff.LowerTeeth;
+                        emitQuad({xl, lBot + lH, tz0}, {xr, lBot + lH, tz1},
+                                 {xr, lBot, tz1}, {xl, lBot, tz0}, toothCol, ff.TeethRoughness, .86f);
+                    }
+                }
+            }
+            if (ff.ShowEyelashes && page != "Feet" && page != "Hands")
+            {
+                const int lashCount = std::max(4, static_cast<int>(5 + 11 * ff.LashDensity));
+                const float lashLen = .004f + .012f * ff.LashLength;
+                const float curlUp = .002f + .009f * ff.LashCurl;
+                const float halfW = .0006f + .0012f * ff.LashThickness;
+                const float eyeS = 1.f + .16f * ff.Regions[3];
+                const glm::vec3 lashCol(ff.LashColor[0], ff.LashColor[1], ff.LashColor[2]);
+                for (float side : {-1.f, 1.f})
+                {
+                    const glm::vec3 eyeC(side * .063f, 1.577f, .148f);
+                    for (int li = 0; li < lashCount; ++li)
+                    {
+                        const float t = lashCount > 1 ? float(li) / (lashCount - 1) : .5f;
+                        const float a = (t - .5f) * 1.9f;
+                        const glm::vec3 root = eyeC + glm::vec3(side * .026f * std::sin(a * .75f),
+                                                                .020f * std::cos(a * .55f),
+                                                                .011f * std::cos(a * .5f)) * eyeS;
+                        const glm::vec3 tip = root + glm::vec3(side * lashLen * .38f * t,
+                                                               curlUp,
+                                                               lashLen * .9f);
+                        emitQuad(root + glm::vec3(-halfW, 0, 0), root + glm::vec3(halfW, 0, 0),
+                                 tip + glm::vec3(halfW * .25f, 0, 0), tip + glm::vec3(-halfW * .25f, 0, 0),
+                                 lashCol, .65f);
+                        if (ff.LowerLashes > .05f && (li % 2 == 0))
+                        {
+                            const glm::vec3 lRoot = eyeC + glm::vec3(side * .024f * std::sin(a * .7f),
+                                                                     -.019f * std::cos(a * .55f),
+                                                                     .010f * std::cos(a * .5f)) * eyeS;
+                            const glm::vec3 lTip = lRoot + glm::vec3(side * lashLen * .2f * t,
+                                                                     -.005f * ff.LowerLashes,
+                                                                     lashLen * .55f * ff.LowerLashes);
+                            emitQuad(lRoot + glm::vec3(-halfW * .7f, 0, 0), lRoot + glm::vec3(halfW * .7f, 0, 0),
+                                     lTip + glm::vec3(halfW * .2f, 0, 0), lTip + glm::vec3(-halfW * .2f, 0, 0),
+                                     lashCol, .7f);
+                        }
+                    }
+                }
+            }
+        }
         if (Face && Hair)
         {
             // Bind to the rig first, then apply the same continuous shape field

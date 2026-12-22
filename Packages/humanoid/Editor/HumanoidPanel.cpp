@@ -119,9 +119,23 @@ void Caption(UIElement& fields, const std::string& text)
 
 }
 
+bool HumanoidPanel::MatchesControlFilter(std::string_view label) const
+{
+    if (m_ControlFilter.empty())
+        return true;
+    auto lower = [](std::string_view s) {
+        std::string out(s);
+        std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return out;
+    };
+    return lower(label).find(lower(m_ControlFilter)) != std::string::npos;
+}
+
 void HumanoidPanel::Control(UIElement& fields, const std::string& name, float current, std::function<void(float)> change,
              float low, float high, std::string_view icon)
 {
+    if (!MatchesControlFilter(name))
+        return;
     auto apply = [this, change, name](float value) {
         if (m_ViewSettings)
             change(value);
@@ -1068,6 +1082,755 @@ void HumanoidPanel::AddDigits(UIElement& fields)
         slider(surface,side+"hand","Tendons",0);
         slider(surface,side+"hand","Veins",1);
         slider(surface,side+"hand","Warmth",2);
+    }
+}
+
+void HumanoidPanel::UpdateTeethDiagramTexture()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    if (m_TeethTextureName.empty())
+        m_TeethTextureName = "humanoid-teeth-" + GUID::Generate().ToString();
+    const auto ff = FaceFeatures::Read(m_Document.Model);
+    constexpr int kW = 280, kH = 148;
+    const auto pixels = RenderTeethArchDiagram(ff, kW, kH);
+    const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(kW), static_cast<uint32>(kH)};
+    std::string reason;
+    const auto texture = services->Textures().CreateTextureFromMips(
+        Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidTeeth", reason);
+    if (!texture.IsValid())
+        return;
+    ui->SetExternalTexture(m_TeethTextureName, texture, kW, kH, UI::UITextureSpace::SrgbAuthored());
+    if (m_TeethTexture.IsValid())
+        services->Textures().DiscardTextureDeferred(m_TeethTexture);
+    m_TeethTexture = texture;
+}
+
+void HumanoidPanel::EnsureShippedFaceThumbnails()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    const auto presets = ShippedFacePresets();
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        if (m_ShippedFaceThumbs[i].IsValid())
+            continue;
+        m_ShippedFaceThumbNames[i] = "humanoid-face-preset-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
+        auto doc = MakeStarterRig();
+        StarterSettings st;
+        float exp = 1.f;
+        ApplyShippedFacePreset(doc, presets[i], true, exp);
+        CharacterPreview preview;
+        preview.Width = 96;
+        preview.Height = 96;
+        preview.Exposure = exp;
+        preview.Frame = "Face";
+        if (!preview.Load(doc))
+            continue;
+        const auto& pixels = preview.Render(doc, st, "Face");
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 96u, 96u};
+        std::string reason;
+        const auto tex = services->Textures().CreateTextureFromMips(
+            Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidFaceThumb", reason);
+        if (!tex.IsValid())
+            continue;
+        ui->SetExternalTexture(m_ShippedFaceThumbNames[i], tex, 96, 96, UI::UITextureSpace::SrgbAuthored());
+        m_ShippedFaceThumbs[i] = tex;
+    }
+}
+
+void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
+{
+    // Top reset/save header row
+    auto& topActions = ToolRow(fields);
+    ToolButton(topActions, "humanoid-option", "Reset face", [this] {
+        m_History.Begin(m_Undo, "Reset face");
+        FaceFeatures neutral;
+        neutral.Write(m_Document.Model);
+        if (m_View.Face && m_Document.Model.contains("face"))
+            m_Document.Model["face"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        else if (!m_Starter && m_View.ImportedFace)
+            m_Document.Model["asset"]["extras"]["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        else if (m_Starter)
+        {
+            for (auto& mesh : m_Document.Model["meshes"])
+                if (IsFacePart(Name(mesh, "")) && mesh.contains("weights"))
+                    mesh["weights"] = std::vector<float>(mesh["weights"].size(), 0.f);
+        }
+        m_History.Commit();
+        Refresh();
+    });
+    ToolButton(topActions, "humanoid-option", "Save", [this] {
+        if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
+            btn->TriggerClick();
+    });
+
+    // 2x4 subtab grid matching upstream Face workflow
+    constexpr const char* kFaceTabs[] = {
+        "Shape", "Precision", "Transform", "Sculpt", "Blend", "Features", "Expression", "Measure"};
+    auto& grid = ToolRow(fields, "humanoid-subtab-grid");
+    for (int i = 0; i < 8; ++i)
+    {
+        auto* btn = ToolButton(grid, "segmented-button humanoid-subtab-btn", kFaceTabs[i], [this, i] {
+            m_FaceTab = i;
+            if (i == 5 && m_FaceFeatureTab == 0 && m_Starter)
+                m_View.Frame = "Mouth";
+            else if (i != 5 && m_View.Frame == "Mouth")
+                m_View.Frame = "Face";
+            Refresh();
+        });
+        btn->SetId("HFaceTab_" + std::string(kFaceTabs[i]));
+        if (m_FaceTab == i)
+            btn->AddClass("segmented-button-selected");
+    }
+
+    // Filter controls input (available across Face subtabs)
+    auto filter = std::make_unique<SearchFieldWithFilter>();
+    filter->AddClass("humanoid-filter-field");
+    filter->SetId("FaceControlFilter");
+    filter->SetPlaceholder("Filter controls");
+    filter->SetValue(m_ControlFilter);
+    auto onFilter = [this](const std::string& val) {
+        if (m_ControlFilter == val)
+            return;
+        m_ControlFilter = val;
+        PostAction([this] { Refresh(); });
+    };
+    filter->SetOnQueryChanging(onFilter);
+    filter->SetOnQueryChanged(onFilter);
+    fields.AddChild(std::move(filter));
+
+    if (m_FaceTab == 0)
+        AddFaceShapeTab(fields);
+    else if (m_FaceTab == 5)
+        AddFaceFeaturesTab(fields);
+    else
+        AddFaceOtherTabs(fields);
+}
+
+void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
+{
+    if (m_View.Face || m_Starter)
+    {
+        auto& library = Section(fields, "Face presets", "humanoid-symbol-face");
+        auto& actions = ToolRow(library);
+        const auto folder = FaceFolder(bool(m_View.Face));
+        ToolButton(actions, "humanoid-option", "Import face…", [this, folder] {
+            auto path = Platform::SelectFile(folder, "Humanoid face", "*.json");
+            if (!path.empty())
+                ApplyFace(path);
+        });
+        ToolButton(actions, "humanoid-option", "+ Save current", [this, folder] {
+            Json shape;
+            if (m_View.Face)
+                shape = m_Document.Model.at("face");
+            else
+                for (const auto& mesh : m_Document.Model["meshes"])
+                    if (IsFacePart(Name(mesh, "")) && mesh.contains("weights"))
+                        shape[Name(mesh, "")] = mesh["weights"];
+            Json data{{"type", m_View.Face ? "dna-face-1" : "starter-face-1"}, {"shape", shape},
+                      {"exposure", m_View.Exposure}, {"gaze", {m_View.Gaze.x, m_View.Gaze.y}}};
+            std::error_code error;
+            std::filesystem::create_directories(folder, error);
+            const auto key = GUID::Generate().ToString();
+            if (error || !FileSystem::ReplaceFileContents(folder / (key + ".json"), data.dump()))
+                return Status("Could not write the local face preset.");
+            const auto& pixels = m_View.Render(m_Document, m_Settings, "Face");
+            (void)Image::WritePngFile(folder / (key + ".png"), pixels, m_View.Width, m_View.Height);
+            Refresh();
+        });
+
+        EnsureShippedFaceThumbnails();
+        const auto presets = ShippedFacePresets();
+        auto& presetGrid = ToolRow(library);
+        presetGrid.AddClass("humanoid-grid");
+        for (size_t i = 0; i < presets.size(); ++i)
+        {
+            const auto preset = presets[i];
+            auto* tile = ToolButton(presetGrid, "humanoid-face-tile", preset.Name, [this, preset] {
+                m_History.Begin(m_Undo, std::string("Apply face preset ") + preset.Name);
+                ApplyShippedFacePreset(m_Document, preset, m_IncludeSavedLighting, m_View.Exposure);
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            if (m_ShippedFaceThumbs[i].IsValid())
+                UI::Layout::SetBackgroundResourceName(*tile, m_ShippedFaceThumbNames[i]);
+        }
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error))
+        {
+            const auto path = it->path();
+            if (path.extension() != ".json" || !it->is_regular_file(error))
+                continue;
+            const auto key = PathToUtf8(path.stem());
+            auto* tile = ToolButton(presetGrid, "humanoid-face-tile", "#" + key.substr(0, 4),
+                [this, path] { ApplyFace(path); });
+            auto image = path;
+            image.replace_extension(".png");
+            if (std::filesystem::is_regular_file(image, error))
+                UI::Layout::SetBackgroundPath(*tile, PathToUtf8(image));
+        }
+
+        auto* lightRow = InspectorUI::AddRow(&library);
+        InspectorUI::AddLabel(lightRow, "Include saved lighting");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(lightRow), m_IncludeSavedLighting)
+            ->SetOnValueChanged([this](bool on) { m_IncludeSavedLighting = on; });
+    }
+
+    auto ff = FaceFeatures::Read(m_Document.Model);
+    auto& balance = Section(fields, "Face balance", "humanoid-symbol-face");
+    auto* balRow = InspectorUI::AddRow(&balance);
+    InspectorUI::AddLabel(balRow, "Face balance");
+    InspectorUI::AddToggle(InspectorUI::AddFieldContainer(balRow), ff.FaceBalance)
+        ->SetOnValueChanged([this](bool on) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.FaceBalance = on;
+            m_History.Begin(m_Undo, "Toggle face balance");
+            cur.Write(m_Document.Model);
+            m_History.Commit();
+            m_Dirty = true;
+        });
+    auto& regGrid = ToolRow(balance, "humanoid-region-grid");
+    for (int i = 0; i < 6; ++i)
+    {
+        auto* btn = ToolButton(regGrid, "humanoid-region-btn", FaceFeatures::RegionLabels[i], [this, i] {
+            m_FaceRegion = i;
+            Refresh();
+        });
+        if (m_FaceRegion == i)
+            btn->AddClass("humanoid-on");
+    }
+    Control(balance, FaceFeatures::RegionLabels[m_FaceRegion], ff.Regions[m_FaceRegion], [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.Regions[m_FaceRegion] = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+    Control(balance, "Surface smoothing", ff.SurfaceSmoothing, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.SurfaceSmoothing = v;
+        cur.Write(m_Document.Model);
+    }, 0.f, 1.f, "Face");
+
+    auto& neck = Section(fields, "Neck fit");
+    Control(neck, "Neck length", ff.NeckLength, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.NeckLength = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+    Control(neck, "Neck width", ff.NeckWidth, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.NeckWidth = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+
+    auto& headParams = Section(fields, "Head parameters");
+    Control(headParams, "Head scale", ff.HeadScale, [this](float v) {
+        auto cur = FaceFeatures::Read(m_Document.Model);
+        cur.HeadScale = v;
+        cur.Write(m_Document.Model);
+    }, -1.f, 1.f, "Face");
+
+    if (m_View.Face)
+    {
+        auto& section = Section(fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+            Control(section, FaceShape::Labels[i], m_Document.Model.at("face")[i].get<float>(),
+                    [this, i](float value) { m_Document.Model["face"][i] = value; }, -1.f, 1.f, "Face");
+    }
+    else if (!m_Starter && m_View.ImportedFace)
+    {
+        auto& extras = m_Document.Model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = Json::object();
+        if (!extras.contains("luciaFace") || !extras["luciaFace"].is_array() ||
+            extras["luciaFace"].size() != FaceShape::Labels.size())
+            extras["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        auto& section = Section(fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+        {
+            const float value = extras["luciaFace"][i].is_number() ? extras["luciaFace"][i].get<float>() : 0.f;
+            Control(section, FaceShape::Labels[i], value,
+                    [this, i](float v) { m_Document.Model["asset"]["extras"]["luciaFace"][i] = v; },
+                    -1.f, 1.f, "Face");
+        }
+        AddMaterials(fields);
+    }
+    else
+    {
+        AddMorphs(Section(fields, "Face"));
+        AddMaterials(fields);
+    }
+}
+
+void HumanoidPanel::AddFaceFeaturesTab(UIElement& fields)
+{
+    auto& sub = ToolRow(fields, "inspector-subtab-row");
+    for (int i = 0; i < 2; ++i)
+    {
+        auto* btn = ToolButton(sub, "segmented-button", i == 0 ? "Teeth" : "Eyelashes", [this, i] {
+            m_FaceFeatureTab = i;
+            if (m_Starter)
+                m_View.Frame = i == 0 ? "Mouth" : "Eyes";
+            m_Dirty = true;
+            Refresh();
+        });
+        btn->SetId(i == 0 ? "HFaceFeatureTeeth" : "HFaceFeatureEyelashes");
+        if (m_FaceFeatureTab == i)
+            btn->AddClass("segmented-button-selected");
+    }
+
+    auto ff = FaceFeatures::Read(m_Document.Model);
+    auto addColorSwatches = [&](UIElement& section, const std::string& label, std::array<float, 3> curCol,
+                                const std::vector<uint32>& palette, std::function<void(std::array<float, 3>)> apply) {
+        auto* row = InspectorUI::AddRow(&section);
+        InspectorUI::AddLabel(row, label);
+        auto& strip = ToolRow(section);
+        for (const uint32 shade : palette)
+        {
+            auto chip = std::make_unique<Button>();
+            chip->AddClass("humanoid-chip");
+            chip->Style().Set(Style::BackgroundColor, shade);
+            const auto curRgb = InspectorUI::HdrColorToPickerState(
+                ColorLinear(curCol[0], curCol[1], curCol[2], 1.f), 1.f).Argb;
+            if ((shade & 0xffffffu) == (curRgb & 0xffffffu))
+                chip->AddClass("chosen");
+            chip->SetOnClick([this, shade, apply](UIEvent&) {
+                const auto rgb = InspectorUI::PickerStateToHdrColor(shade, 1.f, 1.f);
+                m_History.Begin(m_Undo, "Change feature color");
+                apply({rgb.r, rgb.g, rgb.b});
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            strip.AddChild(std::move(chip));
+        }
+    };
+
+    if (m_FaceFeatureTab == 0)
+    {
+        auto& teethSec = Section(fields, "Teeth", "humanoid-symbol-face");
+        auto* showRow = InspectorUI::AddRow(&teethSec);
+        InspectorUI::AddLabel(showRow, "Show teeth");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(showRow), ff.ShowTeeth)
+            ->SetOnValueChanged([this](bool on) {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.ShowTeeth = on;
+                m_History.Begin(m_Undo, "Toggle teeth");
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+            });
+        InspectorUI::AddActionButton(&teethSec, "humanoid-template", "Focus mouth", [this] {
+            m_View.Frame = "Mouth";
+            m_View.Yaw = 0.f;
+            m_View.Pitch = 0.f;
+            m_View.Pan = {};
+            m_View.Zoom = 1.f;
+            m_Dirty = true;
+            UpdateButtons();
+        });
+
+        auto& modes = ToolRow(teethSec, "inspector-subtab-row");
+        constexpr const char* kPreviewNames[] = {"Inspect", "Smile", "Laugh"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(modes, "segmented-button", kPreviewNames[i], [this, i] {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.Preview = static_cast<TeethPreviewMode>(i);
+                cur.Write(m_Document.Model);
+                m_Dirty = true;
+                Refresh();
+            });
+            if (static_cast<int>(ff.Preview) == i)
+                b->AddClass("segmented-button-selected");
+        }
+
+        Control(teethSec, "Jaw open", ff.JawOpen, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.JawOpen = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+
+        // Interactive Teeth Arch Diagram
+        UpdateTeethDiagramTexture();
+        auto pad = std::make_unique<UIElement>();
+        pad->SetId("TeethArchPad");
+        pad->AddClass("humanoid-teeth-pad");
+        if (!m_TeethTextureName.empty())
+            UI::Layout::SetBackgroundResourceName(*pad, m_TeethTextureName);
+        UIElement* padRaw = pad.get();
+        const auto handles = TeethHandles();
+        for (int hi = 0; hi < static_cast<int>(handles.size()); ++hi)
+        {
+            const auto spec = handles[hi];
+            auto dot = std::make_unique<UIElement>();
+            dot->AddClass("humanoid-teeth-handle");
+            dot->SetTooltip(std::string(spec.Label) + (spec.Horizontal ? " (drag left/right)" : " (drag up/down)"));
+            dot->Style()
+                .Set(Style::PositionLeft, StyleLength::Percent(spec.NormX * 100.f - 2.5f))
+                .Set(Style::PositionTop, StyleLength::Percent(spec.NormY * 100.f - 4.7f));
+            UIElement* dotRaw = dot.get();
+            dot->RegisterEventHandler(kEventMouseDown, [this, hi, spec, dotRaw](UIEvent& e) {
+                if (e.Button != 0)
+                    return;
+                m_TeethDragHandle = hi;
+                m_TeethDragStart = spec.Horizontal ? e.X : e.Y;
+                m_TeethDragValue = spec.Get(FaceFeatures::Read(m_Document.Model));
+                dotRaw->AddClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->CaptureMouse(dotRaw);
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseMove, [this, hi, spec, padRaw](UIEvent& e) {
+                if (m_TeethDragHandle != hi)
+                    return;
+                const float span = std::max(40.f, spec.Horizontal ? padRaw->GetLayoutWidth() * 0.45f : padRaw->GetLayoutHeight() * 0.55f);
+                const float delta = ((spec.Horizontal ? e.X : e.Y) - m_TeethDragStart) / span;
+                const float next = std::clamp(m_TeethDragValue + (spec.Horizontal ? delta : -delta), 0.f, 1.f);
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                spec.Set(cur, next);
+                cur.Write(m_Document.Model);
+                UpdateTeethDiagramTexture();
+                m_Dirty = true;
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseUp, [this, hi, dotRaw](UIEvent& e) {
+                if (m_TeethDragHandle != hi)
+                    return;
+                m_TeethDragHandle = -1;
+                dotRaw->RemoveClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->ReleaseMouseCapture();
+                m_History.Commit();
+                e.Stop();
+            });
+            pad->AddChild(std::move(dot));
+        }
+        teethSec.AddChild(std::move(pad));
+
+        Control(teethSec, "Worn down", ff.WornDown, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.WornDown = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+        Control(teethSec, "Central gap", ff.CentralGap, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CentralGap = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+
+        auto& smileSec = Section(fields, "Smile style");
+        Caption(smileSec, "Smile and Laugh preview your settings without changing the saved pose.");
+        Control(smileSec, "Gum exposure", ff.GumExposure, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.GumExposure = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+        Control(smileSec, "Smile width", ff.SmileWidth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.SmileWidth = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(smileSec, "Corner lift", ff.CornerLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CornerLift = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(smileSec, "Lower teeth", ff.LowerTeeth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LowerTeeth = v;
+            cur.Write(m_Document.Model);
+            UpdateTeethDiagramTexture();
+        }, 0.f, 1.f, "Face");
+        Control(smileSec, "Asymmetry", ff.Asymmetry, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.Asymmetry = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(smileSec, "Lip thinning", ff.LipThinning, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LipThinning = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(smileSec, "Cheek lift", ff.CheekLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CheekLift = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+
+        auto& matSec = Section(fields, "Teeth material");
+        Control(matSec, "Roughness", ff.TeethRoughness, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.TeethRoughness = v;
+            cur.Write(m_Document.Model);
+        }, 0.05f, 1.f, "Face");
+        addColorSwatches(matSec, "Enamel tint", ff.TeethColor,
+                         {0xfffaf7ef, 0xfff3ebd8, 0xffe8dcc0, 0xffd9c8a4, 0xffc6b38e, 0xffffffff, 0xffe6e6ea, 0xffb8a890},
+                         [this](std::array<float, 3> c) {
+                             auto cur = FaceFeatures::Read(m_Document.Model);
+                             cur.TeethColor = c;
+                             cur.Write(m_Document.Model);
+                             UpdateTeethDiagramTexture();
+                         });
+    }
+    else
+    {
+        auto& lashSec = Section(fields, "Eyelashes", "humanoid-symbol-eyes");
+        auto* showRow = InspectorUI::AddRow(&lashSec);
+        InspectorUI::AddLabel(showRow, "Show eyelashes");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(showRow), ff.ShowEyelashes)
+            ->SetOnValueChanged([this](bool on) {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.ShowEyelashes = on;
+                m_History.Begin(m_Undo, "Toggle eyelashes");
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+            });
+        Control(lashSec, "Length", ff.LashLength, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashLength = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Curl", ff.LashCurl, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashCurl = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Density", ff.LashDensity, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashDensity = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Thickness", ff.LashThickness, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LashThickness = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        Control(lashSec, "Lower lashes", ff.LowerLashes, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LowerLashes = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Eyes");
+        addColorSwatches(lashSec, "Lash color", ff.LashColor,
+                         {0xff141212, 0xff261b15, 0xff3d281c, 0xff5a3c24, 0xff7e5430, 0xff2f3542, 0xff592836, 0xff1e2d4f},
+                         [this](std::array<float, 3> c) {
+                             auto cur = FaceFeatures::Read(m_Document.Model);
+                             cur.LashColor = c;
+                             cur.Write(m_Document.Model);
+                         });
+    }
+}
+
+void HumanoidPanel::AddFaceOtherTabs(UIElement& fields)
+{
+    auto ff = FaceFeatures::Read(m_Document.Model);
+    if (m_FaceTab == 1) // Precision
+    {
+        auto& sec = Section(fields, "Precision controls");
+        auto* mirRow = InspectorUI::AddRow(&sec);
+        InspectorUI::AddLabel(mirRow, "Mirror edits");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(mirRow), m_Mirror)
+            ->SetOnValueChanged([this](bool on) { m_Mirror = on; });
+        for (int i = 0; i < 6; ++i)
+            Control(sec, FaceFeatures::RegionLabels[i], ff.Regions[i], [this, i](float v) {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.Regions[i] = v;
+                cur.Write(m_Document.Model);
+            }, -0.25f, 0.25f, "Face");
+        Control(sec, "Jaw open (fine)", ff.JawOpen, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.JawOpen = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 0.35f, "Face");
+    }
+    else if (m_FaceTab == 2) // Transform
+    {
+        auto& sec = Section(fields, "Head & neck transform");
+        Control(sec, "Head scale", ff.HeadScale, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadScale = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Head pitch", ff.HeadPitch, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadPitch = v;
+            cur.Write(m_Document.Model);
+        }, -25.f, 25.f, "Face");
+        Control(sec, "Head yaw", ff.HeadYaw, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadYaw = v;
+            cur.Write(m_Document.Model);
+        }, -35.f, 35.f, "Face");
+        Control(sec, "Head roll", ff.HeadRoll, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.HeadRoll = v;
+            cur.Write(m_Document.Model);
+        }, -25.f, 25.f, "Face");
+        Control(sec, "Neck length", ff.NeckLength, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.NeckLength = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Neck width", ff.NeckWidth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.NeckWidth = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+    }
+    else if (m_FaceTab == 3) // Sculpt
+    {
+        auto& sec = Section(fields, "Direct sculpting");
+        auto* markRow = InspectorUI::AddRow(&sec);
+        InspectorUI::AddLabel(markRow, "Show markers");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(markRow), m_View.Markers)
+            ->SetOnValueChanged([this](bool on) { m_View.Markers = on; m_Dirty = true; UpdateButtons(); });
+        auto* mirRow = InspectorUI::AddRow(&sec);
+        InspectorUI::AddLabel(mirRow, "Mirror strokes");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(mirRow), m_Mirror)
+            ->SetOnValueChanged([this](bool on) { m_Mirror = on; });
+        Control(sec, "Brush radius", m_Brush, [this](float v) { m_Brush = v; }, .005f, .25f, "Face");
+        Control(sec, "Surface smoothing", ff.SurfaceSmoothing, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.SurfaceSmoothing = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        InspectorUI::AddActionButton(&sec, "humanoid-template", "Reset sculpt strokes", [this] {
+            m_History.Begin(m_Undo, "Reset sculpt");
+            if (m_Document.Model.contains("asset") && m_Document.Model["asset"].contains("extras"))
+                m_Document.Model["asset"]["extras"].erase("luciaSculpt");
+            m_History.Commit();
+            m_Dirty = true;
+            Refresh();
+        });
+    }
+    else if (m_FaceTab == 4) // Blend
+    {
+        auto& sec = Section(fields, "Preset blend");
+        const auto presets = ShippedFacePresets();
+        for (size_t i = 0; i < presets.size(); ++i)
+            Control(sec, presets[i].Name, m_FaceBlendWeights[i], [this, i](float v) {
+                m_FaceBlendWeights[i] = v;
+            }, 0.f, 1.f, "Face");
+        auto& row = ToolRow(sec);
+        ToolButton(row, "humanoid-option", "Apply blend", [this, presets] {
+            float total = 0.f;
+            for (float w : m_FaceBlendWeights)
+                total += w;
+            if (total <= 1e-4f)
+                return;
+            ShippedFacePreset mix;
+            mix.Name = "Blend";
+            mix.SkinColor = {0, 0, 0};
+            mix.LipsColor = {0, 0, 0};
+            mix.IrisColor = {0, 0, 0};
+            mix.Exposure = 0.f;
+            for (size_t i = 0; i < presets.size(); ++i)
+            {
+                const float k = m_FaceBlendWeights[i] / total;
+                mix.FaceWidth += k * presets[i].FaceWidth;
+                mix.Jaw += k * presets[i].Jaw;
+                mix.NoseLength += k * presets[i].NoseLength;
+                mix.MouthWidth += k * presets[i].MouthWidth;
+                mix.Smile += k * presets[i].Smile;
+                mix.BrowLift += k * presets[i].BrowLift;
+                mix.IrisScale += k * presets[i].IrisScale;
+                mix.Exposure += k * presets[i].Exposure;
+                for (int c = 0; c < 3; ++c)
+                {
+                    mix.SkinColor[c] += k * presets[i].SkinColor[c];
+                    mix.LipsColor[c] += k * presets[i].LipsColor[c];
+                    mix.IrisColor[c] += k * presets[i].IrisColor[c];
+                }
+                for (size_t r = 0; r < 6; ++r)
+                    mix.Features.Regions[r] += k * presets[i].Features.Regions[r];
+            }
+            m_History.Begin(m_Undo, "Apply face blend");
+            ApplyShippedFacePreset(m_Document, mix, m_IncludeSavedLighting, m_View.Exposure);
+            m_History.Commit();
+            m_Dirty = true;
+            Refresh();
+        });
+        ToolButton(row, "humanoid-option", "Reset blend", [this] {
+            m_FaceBlendWeights = {1.f, 0.f, 0.f, 0.f};
+            Refresh();
+        });
+    }
+    else if (m_FaceTab == 6) // Expression
+    {
+        auto& sec = Section(fields, "Expression");
+        auto& modes = ToolRow(sec, "inspector-subtab-row");
+        constexpr const char* kPreviewNames[] = {"Inspect", "Smile", "Laugh"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(modes, "segmented-button", kPreviewNames[i], [this, i] {
+                auto cur = FaceFeatures::Read(m_Document.Model);
+                cur.Preview = static_cast<TeethPreviewMode>(i);
+                cur.Write(m_Document.Model);
+                m_Dirty = true;
+                Refresh();
+            });
+            if (static_cast<int>(ff.Preview) == i)
+                b->AddClass("segmented-button-selected");
+        }
+        Control(sec, "Jaw open", ff.JawOpen, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.JawOpen = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(sec, "Smile width", ff.SmileWidth, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.SmileWidth = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Corner lift", ff.CornerLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CornerLift = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Gum exposure", ff.GumExposure, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.GumExposure = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(sec, "Asymmetry", ff.Asymmetry, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.Asymmetry = v;
+            cur.Write(m_Document.Model);
+        }, -1.f, 1.f, "Face");
+        Control(sec, "Lip thinning", ff.LipThinning, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.LipThinning = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+        Control(sec, "Cheek lift", ff.CheekLift, [this](float v) {
+            auto cur = FaceFeatures::Read(m_Document.Model);
+            cur.CheekLift = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "Face");
+    }
+    else if (m_FaceTab == 7) // Measure
+    {
+        auto& sec = Section(fields, "Face measurements");
+        const auto m = ComputeFaceMeasurements(m_Document, ff);
+        auto readout = [&](const char* label, float mm) {
+            InspectorUI::AddReadoutRow(&sec, label, "", std::format("{:.1f} mm", mm), nullptr);
+        };
+        readout("Inter-pupillary distance", m.IpdMm);
+        readout("Face width", m.FaceWidthMm);
+        readout("Nose length", m.NoseLengthMm);
+        readout("Jaw width", m.JawWidthMm);
+        readout("Mouth width", m.MouthWidthMm);
+        readout("Head height", m.HeadHeightMm);
+        readout("Neck length", m.NeckLengthMm);
     }
 }
 
@@ -2124,8 +2887,8 @@ void HumanoidPanel::Refresh()
         Status("Save to Assets, then drag the model into a scene.");
     if (m_Output)
         return AddOutput(*fields);
-    if (!m_ViewSettings && m_Page == "Face" && (m_View.Face || m_Starter))
-        AddFaces(*fields);
+    if (!m_ViewSettings && m_Page == "Face")
+        return AddFaceWorkspace(*fields);
     if (m_ViewSettings)
     {
         auto& view = Section(*fields, "View settings");
@@ -3063,8 +3826,22 @@ HumanoidPanel::~HumanoidPanel()
         UI::DispatchDestructionDetach(m_Bottom.get());
     if (auto* ui = GetOwnerManager(); ui && !m_TextureName.empty())
         ui->RemoveExternalTexture(m_TextureName);
-    if (auto* services = EngineCore::GetInstance().GetRenderServices(); services && m_Texture.IsValid())
-        services->Textures().DiscardTextureDeferred(m_Texture);
+    if (auto* ui = GetOwnerManager(); ui && !m_TeethTextureName.empty())
+        ui->RemoveExternalTexture(m_TeethTextureName);
+    if (auto* ui = GetOwnerManager())
+        for (const auto& name : m_ShippedFaceThumbNames)
+            if (!name.empty())
+                ui->RemoveExternalTexture(name);
+    if (auto* services = EngineCore::GetInstance().GetRenderServices())
+    {
+        if (m_Texture.IsValid())
+            services->Textures().DiscardTextureDeferred(m_Texture);
+        if (m_TeethTexture.IsValid())
+            services->Textures().DiscardTextureDeferred(m_TeethTexture);
+        for (auto& tex : m_ShippedFaceThumbs)
+            if (tex.IsValid())
+                services->Textures().DiscardTextureDeferred(tex);
+    }
 }
 
 void HumanoidPanel::ResetPreview(bool keepFace)

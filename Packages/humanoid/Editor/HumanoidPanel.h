@@ -74,6 +74,13 @@ private:
     void LoadDrawing();
     void AddDigits(UIElement& fields);
     void AddFaces(UIElement& fields);
+    void AddFaceWorkspace(UIElement& fields);
+    void AddFaceShapeTab(UIElement& fields);
+    void AddFaceFeaturesTab(UIElement& fields);
+    void AddFaceOtherTabs(UIElement& fields);
+    void UpdateTeethDiagramTexture();
+    void EnsureShippedFaceThumbnails();
+    bool MatchesControlFilter(std::string_view label) const;
     void AddPattern(UIElement& fields);
     void AddImportedPattern(UIElement& fields);
     int m_SeamTarget = -1;
@@ -122,6 +129,19 @@ private:
     std::unique_ptr<UIElement> m_Bottom, m_Stage;
     Rendering::TextureHandle m_Texture{};
     std::string m_TextureName;
+    Rendering::TextureHandle m_TeethTexture{};
+    std::string m_TeethTextureName;
+    std::array<Rendering::TextureHandle, 4> m_ShippedFaceThumbs{};
+    std::array<std::string, 4> m_ShippedFaceThumbNames{};
+    int m_FaceTab = 0;        // Shape, Precision, Transform, Sculpt, Blend, Features, Expression, Measure
+    int m_FaceFeatureTab = 0; // Teeth, Eyelashes
+    int m_FaceRegion = 0;     // Skeleton, Tissue, Brow shape, Eyes & lids, Brows, Lips
+    bool m_IncludeSavedLighting = false;
+    std::string m_ControlFilter;
+    std::array<float, 4> m_FaceBlendWeights{1.f, 0.f, 0.f, 0.f};
+    int m_TeethDragHandle = -1;
+    float m_TeethDragStart = 0.f;
+    float m_TeethDragValue = 0.f;
     bool m_Show = true, m_Dirty = true, m_Play = false, m_Turn = false, m_Mirror = false, m_ViewSettings = false;
     bool m_Dragging = false, m_Panning = false, m_Find = false, m_Expanded = false;
     bool m_FloatingNav = false;
