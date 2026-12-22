@@ -283,22 +283,22 @@ inline void PrepareOutfit(CharacterDocument& doc)
         // A nonzero channel with zero authored deltas gives the morph
     // uploader a private vertex buffer for each dressed instance.
     if (clothed)
-        for (size_t i = 0; i < meshes.size(); ++i)
+        for (size_t meshIndex = 0; meshIndex < meshes.size(); ++meshIndex)
         {
-            auto& m = meshes[i];
-            const auto& mesh = asset.GetMesh(i);
-            auto& prim = m["primitives"][0];
-            if (!IsBodySurface(mesh) || SurfaceToken(mesh.Name).starts_with("face") ||
-                prim.contains("targets") || prim.contains("extensions") || m.contains("weights") ||
-                (m.contains("extras") && (!m["extras"].is_object() || m["extras"].contains("targetNames"))))
+            auto& meshJson = meshes[meshIndex];
+            const auto& meshData = asset.GetMesh(static_cast<uint32>(meshIndex));
+            auto& primitive = meshJson["primitives"][0];
+            if (!IsBodySurface(meshData) || SurfaceToken(meshData.Name).starts_with("face") ||
+                primitive.contains("targets") || primitive.contains("extensions") || meshJson.contains("weights") ||
+                (meshJson.contains("extras") && (!meshJson["extras"].is_object() || meshJson["extras"].contains("targetNames"))))
                 continue;
-            const size_t position = prim.at("attributes").at("POSITION").get<size_t>();
-            const auto count = model["accessors"].at(position).at("count").get<size_t>();
-            if (count != mesh.Vertices.size())
+            const size_t position = primitive.at("attributes").at("POSITION").get<size_t>();
+            const auto vertexCount = model["accessors"].at(position).at("count").get<size_t>();
+            if (vertexCount != meshData.Vertices.size())
                 continue;
-            addTargets(prim,count,1);
-            m["extras"]["targetNames"] = {"Humanoid.Contact"};
-            m["weights"] = {1.f};
+            addTargets(primitive,vertexCount,1);
+            meshJson["extras"]["targetNames"] = {"Humanoid.Contact"};
+            meshJson["weights"] = {1.f};
         }
     const auto length = static_cast<uint32>(doc.Binary.size()-8);
         std::memcpy(doc.Binary.data(),&length,4);

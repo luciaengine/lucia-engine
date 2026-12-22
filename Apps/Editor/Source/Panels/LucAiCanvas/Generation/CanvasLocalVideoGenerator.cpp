@@ -38,9 +38,17 @@ struct LocalRuntime
 
 std::filesystem::path FindLocalProgram(std::string_view name)
 {
-    const std::array edits{Platform::EnvironmentEdit{"PATH", PathWithPackageManagerFolders()}};
-    const auto programs = Platform::FindPrograms(name, Platform::PathFolders(edits));
-    return programs.empty() ? std::filesystem::path{} : programs.front().Path;
+    auto path = Platform::FindNativeProgramOnPath(name);
+#if !defined(_WIN32)
+    if (path.empty())
+    {
+        const std::array edits{Platform::EnvironmentEdit{"PATH", PathWithPackageManagerFolders()}};
+        const auto programs = Platform::FindPrograms(name, Platform::PathFolders(edits));
+        if (!programs.empty())
+            path = programs.front().Path;
+    }
+#endif
+    return path;
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)

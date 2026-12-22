@@ -50165,10 +50165,10 @@ TEST(RenderPipelineDeclareTests, WavefrontCoverageKeepsEveryTapAndTheFirstCovere
                 EXPECT_EQ(visits, count * taps);
                 for (unsigned slot = 0; slot < count; ++slot)
                 {
-                    unsigned mask = 0;
+                    unsigned slotMask = 0;
                     for (unsigned tap = 0; tap < taps; ++tap)
-                        mask |= ((bits[(slot % batch) * taps + tap] >> (slot / batch)) & 1u) << tap;
-                    EXPECT_EQ(mask, (pattern ^ slot) & ((1u << taps) - 1u));
+                        slotMask |= ((bits[(slot % batch) * taps + tap] >> (slot / batch)) & 1u) << tap;
+                    EXPECT_EQ(slotMask, (pattern ^ slot) & ((1u << taps) - 1u));
                 }
             }
         }
