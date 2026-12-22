@@ -5,6 +5,7 @@
 #include "../Native/DnaProvider.h"
 #include "FaceShape.h"
 #include "FaceFeatures.h"
+#include "FootFeatures.h"
 #include "FabricInspection.h"
 #include "Tailoring.h"
 #include "../Native/LayerContact.h"
@@ -1240,6 +1241,7 @@ public:
             }
         }
         const FaceFeatures ff = Starter ? FaceFeatures::Read(doc.Model) : FaceFeatures{};
+        const FootFeatures footFeat = Starter ? FootFeatures::Read(doc.Model) : FootFeatures{};
         const auto expr = ff.EffectiveExpression();
         const float headScaleMul = 1.f + .15f * ff.HeadScale;
         const glm::vec3 headPivot(0.f, 1.45f, 0.f);
@@ -1451,6 +1453,41 @@ public:
                     p = ImportedFace->Apply(p);
                 if (Starter && (inspectFeet || !Clothing) && name.ends_with("foot"))
                     p = detail.BareFoot(p);
+                if (Starter && foot)
+                {
+                    const float side = p.x >= 0.f ? 1.f : -1.f;
+                    const float centerX = side * .11f;
+                    if (name.ends_with("foot"))
+                    {
+                        const float u = glm::clamp((p.z - .02f) / .18f, 0.f, 1.f);
+                        p.x = centerX + (p.x - centerX) * (1.f + .26f * (footFeat.ForefootWidth - .5f) * u);
+                        const float instep = std::max(0.f, 1.f - std::abs(u - .42f) / .35f);
+                        if (p.y > .06f)
+                            p.y += .024f * (footFeat.InstepHeight - .45f) * instep;
+                        else
+                            p.y += .016f * (footFeat.ArchHeight - .35f) * instep;
+                    }
+                    else
+                    {
+                        const auto toePos = name.find("toe ");
+                        if (toePos != std::string::npos && toePos + 4 < name.size())
+                        {
+                            const int idx = std::clamp(int(name[toePos + 4] - '1'), 0, 4);
+                            if (idx > 0)
+                                p.z += footFeat.ToeOffsetsMm[idx] * .001f;
+                            const float fan = float(idx - 1.5f) * .0065f * footFeat.ToeSpread;
+                            p.x += side * fan;
+                            p.y -= .018f * footFeat.ToeCurl * (idx == 0 ? .85f : 1.f);
+                            p.z -= .012f * footFeat.ToeCurl;
+                        }
+                    }
+                    if (std::abs(footFeat.AnklePitch) > 1e-3f)
+                    {
+                        const glm::vec3 pivot(centerX, .12f, 0.f);
+                        const glm::mat3 pitchRot(glm::angleAxis(glm::radians(footFeat.AnklePitch), glm::vec3(1, 0, 0)));
+                        p = pivot + pitchRot * (p - pivot);
+                    }
+                }
                 if (Face && i == 0)
                     Head[v] = p;
                 if (Face)

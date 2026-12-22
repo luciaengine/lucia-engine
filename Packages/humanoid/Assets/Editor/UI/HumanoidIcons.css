@@ -552,3 +552,27 @@
     border-width: 1px;
     border-color: var(--ui_color_accent);
 }
+.humanoid-toe-pad {
+    position: relative;
+    height: 124px;
+    flex-shrink: 0;
+    background-color: #1a1a1f;
+    background-size: 100% 100%;
+    background-repeat: no-repeat;
+    border-radius: 6px;
+    overflow: hidden;
+    margin-top: 4px;
+    margin-bottom: 2px;
+}
+.humanoid-toe-readouts {
+    flex-direction: row;
+    justify-content: space-around;
+    flex-shrink: 0;
+    margin-bottom: 4px;
+}
+.humanoid-toe-mm {
+    font-size: 10px;
+    color: var(--ui_color_text_secondary);
+    text-align: center;
+    width: 19%;
+}

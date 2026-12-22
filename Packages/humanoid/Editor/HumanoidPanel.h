@@ -73,6 +73,9 @@ private:
     float m_SmoothStrength = .4f;
     void LoadDrawing();
     void AddDigits(UIElement& fields);
+    void AddFeetWorkspace(UIElement& fields);
+    void UpdateToeOutlineTexture();
+    void EnsureShippedFootThumbnails();
     void AddFaces(UIElement& fields);
     void AddFaceWorkspace(UIElement& fields);
     void AddFaceShapeTab(UIElement& fields);
@@ -142,6 +145,14 @@ private:
     int m_TeethDragHandle = -1;
     float m_TeethDragStart = 0.f;
     float m_TeethDragValue = 0.f;
+    int m_FeetTab = 0; // Shape, Pose, Measure
+    Rendering::TextureHandle m_ToeOutlineTexture{};
+    std::string m_ToeOutlineTextureName;
+    std::array<Rendering::TextureHandle, 4> m_ShippedFootThumbs{};
+    std::array<std::string, 4> m_ShippedFootThumbNames{};
+    int m_ToeDragIndex = -1;
+    float m_ToeDragStartY = 0.f;
+    float m_ToeDragStartMm = 0.f;
     bool m_Show = true, m_Dirty = true, m_Play = false, m_Turn = false, m_Mirror = false, m_ViewSettings = false;
     bool m_Dragging = false, m_Panning = false, m_Find = false, m_Expanded = false;
     bool m_FloatingNav = false;

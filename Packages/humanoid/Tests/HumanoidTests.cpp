@@ -3224,4 +3224,65 @@ TEST(Humanoid, FaceFeaturesRoundTripShippedPresetsAndTeethEyelashRender)
     EXPECT_NE(pxNoLashes, pxLashes);
 }
 
+TEST(Humanoid, FootFeaturesRoundTripQuickShapesToeOutlineAndRender)
+{
+    auto doc = MakeStarterRig();
+    FootFeatures f;
+    f.ToeOffsetsMm = {0.f, 10.f, 3.f, -10.f, -22.f};
+    f.ArchHeight = 0.72f;
+    f.InstepHeight = 0.68f;
+    f.ForefootWidth = 0.66f;
+    f.ToeSpread = 0.45f;
+    f.ToeCurl = 0.30f;
+    f.AnklePitch = 12.f;
+    f.Write(doc.Model);
+
+    const auto loaded = FootFeatures::Read(doc.Model);
+    EXPECT_NEAR(loaded.ToeOffsetsMm[1], 10.f, 1e-4f);
+    EXPECT_NEAR(loaded.ToeOffsetsMm[4], -22.f, 1e-4f);
+    EXPECT_NEAR(loaded.ArchHeight, 0.72f, 1e-4f);
+    EXPECT_NEAR(loaded.ToeCurl, 0.30f, 1e-4f);
+    EXPECT_NEAR(loaded.AnklePitch, 12.f, 1e-4f);
+
+    // Quick shapes & toe outline presets
+    FootFeatures q = loaded;
+    ApplyFootQuickShape(q, 0); // Slender
+    EXPECT_LT(q.ForefootWidth, 0.35f);
+    ApplyFootQuickShape(q, 1); // Curled
+    EXPECT_GT(q.ToeCurl, 0.5f);
+    ApplyToeOutlinePreset(q, 2); // Level front
+    EXPECT_NEAR(q.ToeOffsetsMm[1], 0.f, 1e-4f);
+
+    // Shipped presets
+    const auto presets = ShippedFootPresets();
+    ASSERT_EQ(presets.size(), 4u);
+    EXPECT_STREQ(presets[0].Name, "Defined instep");
+
+    // Diagram responds to toe offsets
+    const auto diagA = RenderToeOutlineDiagram(loaded, 240, 124);
+    ASSERT_EQ(diagA.size(), size_t(240 * 124 * 4));
+    const auto diagB = RenderToeOutlineDiagram(q, 240, 124);
+    EXPECT_NE(diagA, diagB);
+
+    // Measurements
+    const auto mA = ComputeFootMeasurements(doc, loaded);
+    EXPECT_GT(mA.LengthMm, 230.f);
+    EXPECT_GT(mA.EuSize, 34.f);
+    const auto mB = ComputeFootMeasurements(doc, q);
+    EXPECT_LT(mB.ForefootWidthMm, mA.ForefootWidthMm);
+
+    // Live render reflects toe offset change
+    StarterSettings s;
+    CharacterPreview view;
+    view.Width = 128;
+    view.Height = 128;
+    ASSERT_TRUE(view.Load(doc));
+    view.Frame = "Feet";
+    loaded.Write(doc.Model);
+    const auto pxA = view.Render(doc, s, "Feet");
+    q.Write(doc.Model);
+    const auto pxB = view.Render(doc, s, "Feet");
+    EXPECT_NE(pxA, pxB);
+}
+
 }

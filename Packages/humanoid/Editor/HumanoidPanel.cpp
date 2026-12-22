@@ -926,6 +926,300 @@ void HumanoidPanel::LoadDrawing()
     Refresh();
 }
 
+void HumanoidPanel::UpdateToeOutlineTexture()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    if (m_ToeOutlineTextureName.empty())
+        m_ToeOutlineTextureName = "humanoid-toe-" + GUID::Generate().ToString();
+    const auto f = FootFeatures::Read(m_Document.Model);
+    constexpr int kW = 280, kH = 124;
+    const auto pixels = RenderToeOutlineDiagram(f, kW, kH);
+    const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), static_cast<uint32>(kW), static_cast<uint32>(kH)};
+    std::string reason;
+    const auto texture = services->Textures().CreateTextureFromMips(
+        Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidToeOutline", reason);
+    if (!texture.IsValid())
+        return;
+    ui->SetExternalTexture(m_ToeOutlineTextureName, texture, kW, kH, UI::UITextureSpace::SrgbAuthored());
+    if (m_ToeOutlineTexture.IsValid())
+        services->Textures().DiscardTextureDeferred(m_ToeOutlineTexture);
+    m_ToeOutlineTexture = texture;
+}
+
+void HumanoidPanel::EnsureShippedFootThumbnails()
+{
+    auto* services = EngineCore::GetInstance().GetRenderServices();
+    auto* ui = GetOwnerManager();
+    if (!services || !ui)
+        return;
+    const auto presets = ShippedFootPresets();
+    for (size_t i = 0; i < presets.size(); ++i)
+    {
+        if (m_ShippedFootThumbs[i].IsValid())
+            continue;
+        m_ShippedFootThumbNames[i] = "humanoid-foot-preset-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
+        auto doc = MakeStarterRig();
+        StarterSettings st;
+        ApplyShippedFootPreset(doc, presets[i], true);
+        CharacterPreview preview;
+        preview.Width = 96;
+        preview.Height = 96;
+        preview.Frame = "Feet";
+        preview.Yaw = 28.f;
+        preview.Pitch = 16.f;
+        if (!preview.Load(doc))
+            continue;
+        const auto& pixels = preview.Render(doc, st, "Feet");
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 96u, 96u};
+        std::string reason;
+        const auto tex = services->Textures().CreateTextureFromMips(
+            Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidFootThumb", reason);
+        if (!tex.IsValid())
+            continue;
+        ui->SetExternalTexture(m_ShippedFootThumbNames[i], tex, 96, 96, UI::UITextureSpace::SrgbAuthored());
+        m_ShippedFootThumbs[i] = tex;
+    }
+}
+
+void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
+{
+    auto& topActions = ToolRow(fields);
+    ToolButton(topActions, "humanoid-option", "Reset feet", [this] {
+        m_History.Begin(m_Undo, "Reset feet");
+        FootFeatures def;
+        def.Write(m_Document.Model);
+        m_History.Commit();
+        m_Dirty = true;
+        Refresh();
+    });
+    ToolButton(topActions, "humanoid-option", "Save", [this] {
+        if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
+            btn->TriggerClick();
+    });
+
+    auto& tabs = ToolRow(fields, "inspector-subtab-row");
+    constexpr const char* kFeetTabs[] = {"Shape", "Pose", "Measure"};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto* b = ToolButton(tabs, "segmented-button", kFeetTabs[i], [this, i] {
+            m_FeetTab = i;
+            Refresh();
+        });
+        b->SetId("HFeetTab_" + std::string(kFeetTabs[i]));
+        if (m_FeetTab == i)
+            b->AddClass("segmented-button-selected");
+    }
+
+    auto filter = std::make_unique<SearchFieldWithFilter>();
+    filter->AddClass("humanoid-filter-field");
+    filter->SetId("FeetControlFilter");
+    filter->SetPlaceholder("Filter controls");
+    filter->SetValue(m_ControlFilter);
+    auto onFilter = [this](const std::string& val) {
+        if (m_ControlFilter == val)
+            return;
+        m_ControlFilter = val;
+        PostAction([this] { Refresh(); });
+    };
+    filter->SetOnQueryChanging(onFilter);
+    filter->SetOnQueryChanged(onFilter);
+    fields.AddChild(std::move(filter));
+
+    auto f = FootFeatures::Read(m_Document.Model);
+    if (m_FeetTab == 0) // Shape
+    {
+        auto& idSec = Section(fields, "Foot identity", "humanoid-symbol-feet");
+        EnsureShippedFootThumbnails();
+        const auto presets = ShippedFootPresets();
+        auto& pGrid = ToolRow(idSec);
+        pGrid.AddClass("humanoid-grid");
+        for (size_t i = 0; i < presets.size(); ++i)
+        {
+            const auto preset = presets[i];
+            auto* tile = ToolButton(pGrid, "humanoid-face-tile", preset.Name, [this, preset] {
+                m_History.Begin(m_Undo, std::string("Apply foot preset ") + preset.Name);
+                ApplyShippedFootPreset(m_Document, preset, FootFeatures::Read(m_Document.Model).IncludeToePose);
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            if (m_ShippedFootThumbs[i].IsValid())
+                UI::Layout::SetBackgroundResourceName(*tile, m_ShippedFootThumbNames[i]);
+        }
+        auto* incRow = InspectorUI::AddRow(&idSec);
+        InspectorUI::AddLabel(incRow, "Include toe pose");
+        InspectorUI::AddToggle(InspectorUI::AddFieldContainer(incRow), f.IncludeToePose)
+            ->SetOnValueChanged([this](bool on) {
+                auto cur = FootFeatures::Read(m_Document.Model);
+                cur.IncludeToePose = on;
+                cur.Write(m_Document.Model);
+            });
+
+        auto& quickSec = Section(fields, "Quick shapes");
+        auto& qRow = ToolRow(quickSec);
+        constexpr const char* kQuick[] = {"Slender", "Curled", "Rounded"};
+        for (int i = 0; i < 3; ++i)
+            ToolButton(qRow, "humanoid-option", kQuick[i], [this, i] {
+                auto cur = FootFeatures::Read(m_Document.Model);
+                m_History.Begin(m_Undo, std::string("Foot quick shape ") + kQuick[i]);
+                ApplyFootQuickShape(cur, i);
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+
+        auto& toeSec = Section(fields, "Toe outline");
+        auto& preRow = ToolRow(toeSec);
+        constexpr const char* kToePre[] = {"Tapered", "Second leads", "Level front"};
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = ToolButton(preRow, "humanoid-option", kToePre[i], [this, i] {
+                auto cur = FootFeatures::Read(m_Document.Model);
+                m_History.Begin(m_Undo, std::string("Toe outline ") + kToePre[i]);
+                ApplyToeOutlinePreset(cur, i);
+                cur.Write(m_Document.Model);
+                m_History.Commit();
+                m_Dirty = true;
+                Refresh();
+            });
+            b->SetId("HToePreset_" + std::to_string(i));
+        }
+
+        UpdateToeOutlineTexture();
+        auto pad = std::make_unique<UIElement>();
+        pad->SetId("ToeOutlinePad");
+        pad->AddClass("humanoid-toe-pad");
+        if (!m_ToeOutlineTextureName.empty())
+            UI::Layout::SetBackgroundResourceName(*pad, m_ToeOutlineTextureName);
+        UIElement* padRaw = pad.get();
+        toeSec.AddChild(std::move(pad));
+        auto& readouts = ToolRow(toeSec, "humanoid-toe-readouts");
+        std::array<Label*, 5> mmLabels{};
+        for (int i = 0; i < 5; ++i)
+        {
+            auto lbl = std::make_unique<Label>();
+            lbl->SetText(i == 0 ? "Big" : std::format("{:+.1f}", f.ToeOffsetsMm[i]));
+            lbl->AddClass("humanoid-toe-mm");
+            mmLabels[i] = lbl.get();
+            readouts.AddChild(std::move(lbl));
+        }
+        for (int i = 1; i < 5; ++i)
+        {
+            auto dot = std::make_unique<UIElement>();
+            dot->AddClass("humanoid-teeth-handle");
+            dot->SetTooltip("Toe " + std::to_string(i + 1) + " offset (drag up/down in mm)");
+            dot->Style()
+                .Set(Style::PositionLeft, StyleLength::Percent((0.12f + 0.19f * i) * 100.f - 2.5f))
+                .Set(Style::PositionTop, StyleLength::Percent(ToeOutlineNormY(f.ToeOffsetsMm[i]) * 100.f - 5.5f));
+            UIElement* dotRaw = dot.get();
+            Label* lblRaw = mmLabels[i];
+            dot->RegisterEventHandler(kEventMouseDown, [this, i, dotRaw](UIEvent& e) {
+                if (e.Button != 0)
+                    return;
+                m_ToeDragIndex = i;
+                m_ToeDragStartY = e.Y;
+                m_ToeDragStartMm = FootFeatures::Read(m_Document.Model).ToeOffsetsMm[i];
+                dotRaw->AddClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->CaptureMouse(dotRaw);
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseMove, [this, i, padRaw, dotRaw, lblRaw](UIEvent& e) {
+                if (m_ToeDragIndex != i)
+                    return;
+                const float h = std::max(40.f, padRaw->GetLayoutHeight());
+                const float dMm = -((e.Y - m_ToeDragStartY) / h) * (35.f / 0.36f);
+                const float nextMm = std::clamp(m_ToeDragStartMm + dMm, -35.f, 25.f);
+                auto cur = FootFeatures::Read(m_Document.Model);
+                cur.ToeOffsetsMm[i] = nextMm;
+                cur.Write(m_Document.Model);
+                dotRaw->Style().Set(Style::PositionTop, StyleLength::Percent(ToeOutlineNormY(nextMm) * 100.f - 5.5f));
+                if (lblRaw)
+                    lblRaw->SetText(std::format("{:+.1f}", nextMm));
+                UpdateToeOutlineTexture();
+                m_Dirty = true;
+                e.Stop();
+            });
+            dot->RegisterEventHandler(kEventMouseUp, [this, i, dotRaw](UIEvent& e) {
+                if (m_ToeDragIndex != i)
+                    return;
+                m_ToeDragIndex = -1;
+                dotRaw->RemoveClass("active");
+                if (auto* ui = dotRaw->GetOwnerManager())
+                    ui->ReleaseMouseCapture();
+                m_History.Commit();
+                e.Stop();
+            });
+            padRaw->AddChild(std::move(dot));
+        }
+        Caption(toeSec, "Drag each tip. Values in mm from the big toe.");
+
+        auto& shapeSec = Section(fields, "Foot shape");
+        Control(shapeSec, "Arch height", f.ArchHeight, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ArchHeight = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(shapeSec, "Instep height", f.InstepHeight, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.InstepHeight = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(shapeSec, "Forefoot width", f.ForefootWidth, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ForefootWidth = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(shapeSec, "Toe spread", f.ToeSpread, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ToeSpread = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+
+        if (m_Settings.Detailed)
+            AddDigits(fields);
+        AddMorphs(Section(fields, "Feet"));
+        AddMaterials(fields);
+    }
+    else if (m_FeetTab == 1) // Pose
+    {
+        auto& sec = Section(fields, "Foot & toe pose");
+        Control(sec, "Toe curl", f.ToeCurl, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ToeCurl = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(sec, "Toe spread", f.ToeSpread, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.ToeSpread = v;
+            cur.Write(m_Document.Model);
+        }, 0.f, 1.f, "feet");
+        Control(sec, "Ankle pitch", f.AnklePitch, [this](float v) {
+            auto cur = FootFeatures::Read(m_Document.Model);
+            cur.AnklePitch = v;
+            cur.Write(m_Document.Model);
+        }, -30.f, 30.f, "feet");
+        AddMorphs(Section(fields, "Feet"));
+    }
+    else // Measure
+    {
+        auto& sec = Section(fields, "Foot measurements");
+        const auto m = ComputeFootMeasurements(m_Document, f);
+        InspectorUI::AddReadoutRow(&sec, "Foot length", "", std::format("{:.1f} mm", m.LengthMm), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "Forefoot width", "", std::format("{:.1f} mm", m.ForefootWidthMm), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "Instep height", "", std::format("{:.1f} mm", m.InstepHeightMm), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "EU size", "", std::format("{:.1f}", m.EuSize), nullptr);
+        InspectorUI::AddReadoutRow(&sec, "US size", "", std::format("{:.1f}", m.UsSize), nullptr);
+        for (int i = 1; i < 5; ++i)
+            InspectorUI::AddReadoutRow(&sec, "Toe " + std::to_string(i + 1) + " offset", "",
+                                       std::format("{:+.1f} mm", m.ToeOffsetsMm[i]), nullptr);
+    }
+}
+
 void HumanoidPanel::AddDigits(UIElement& fields)
 {
     const bool hands = m_Page == "Hands";
@@ -2889,6 +3183,8 @@ void HumanoidPanel::Refresh()
         return AddOutput(*fields);
     if (!m_ViewSettings && m_Page == "Face")
         return AddFaceWorkspace(*fields);
+    if (!m_ViewSettings && m_Page == "Feet" && m_Starter)
+        return AddFeetWorkspace(*fields);
     if (m_ViewSettings)
     {
         auto& view = Section(*fields, "View settings");
@@ -3828,17 +4124,29 @@ HumanoidPanel::~HumanoidPanel()
         ui->RemoveExternalTexture(m_TextureName);
     if (auto* ui = GetOwnerManager(); ui && !m_TeethTextureName.empty())
         ui->RemoveExternalTexture(m_TeethTextureName);
+    if (auto* ui = GetOwnerManager(); ui && !m_ToeOutlineTextureName.empty())
+        ui->RemoveExternalTexture(m_ToeOutlineTextureName);
     if (auto* ui = GetOwnerManager())
+    {
         for (const auto& name : m_ShippedFaceThumbNames)
             if (!name.empty())
                 ui->RemoveExternalTexture(name);
+        for (const auto& name : m_ShippedFootThumbNames)
+            if (!name.empty())
+                ui->RemoveExternalTexture(name);
+    }
     if (auto* services = EngineCore::GetInstance().GetRenderServices())
     {
         if (m_Texture.IsValid())
             services->Textures().DiscardTextureDeferred(m_Texture);
         if (m_TeethTexture.IsValid())
             services->Textures().DiscardTextureDeferred(m_TeethTexture);
+        if (m_ToeOutlineTexture.IsValid())
+            services->Textures().DiscardTextureDeferred(m_ToeOutlineTexture);
         for (auto& tex : m_ShippedFaceThumbs)
+            if (tex.IsValid())
+                services->Textures().DiscardTextureDeferred(tex);
+        for (auto& tex : m_ShippedFootThumbs)
             if (tex.IsValid())
                 services->Textures().DiscardTextureDeferred(tex);
     }
