@@ -1,0 +1,83 @@
+#version 450
+
+// Semi-Lagrangian advection kernel for the 3D Eulerian flow solver.
+// Adapted from RaySynapse engine/device/shaders/flow.slang (MIT, georgevibing/raysynapse).
+
+#include "Includes/eulerian_flow_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+
+layout(std430, set = 0, binding = 1) readonly buffer VelocityIn { vec4 values[]; } uVelocityIn;
+layout(std430, set = 0, binding = 2) readonly buffer FieldIn { vec4 values[]; } uFieldIn;
+layout(std430, set = 0, binding = 3) writeonly buffer VelocityOut { vec4 values[]; } uVelocityOut;
+layout(std430, set = 0, binding = 4) writeonly buffer FieldOut { vec4 values[]; } uFieldOut;
+
+vec4 SampleVelocity(vec3 back)
+{
+    vec3 q = clamp(back, vec3(0.0), uDomain.grid.xyz - vec3(1.0));
+    uvec3 c = min(uvec3(q), uvec3(uDomain.grid.xyz) - uvec3(2u));
+    vec3 w = q - vec3(c);
+    uint dy = uint(uDomain.grid.x);
+    uint dz = dy * uint(uDomain.grid.y);
+    uint a = FlowCellIndex(c);
+    uint b = a + dy;
+    uint d = a + dz;
+    uint e = d + dy;
+    vec4 a0 = uVelocityIn.values[a], a1 = uVelocityIn.values[a + 1u];
+    vec4 b0 = uVelocityIn.values[b], b1 = uVelocityIn.values[b + 1u];
+    vec4 d0 = uVelocityIn.values[d], d1 = uVelocityIn.values[d + 1u];
+    vec4 e0 = uVelocityIn.values[e], e1 = uVelocityIn.values[e + 1u];
+    return mix(
+        mix(mix(a0, a1, w.x), mix(b0, b1, w.x), w.y),
+        mix(mix(d0, d1, w.x), mix(e0, e1, w.x), w.y),
+        w.z);
+}
+
+vec4 SampleField(vec3 back, bool correct)
+{
+    vec3 q = clamp(back, vec3(0.0), uDomain.grid.xyz - vec3(1.0));
+    uvec3 c = min(uvec3(q), uvec3(uDomain.grid.xyz) - uvec3(2u));
+    vec3 w = q - vec3(c);
+    uint dy = uint(uDomain.grid.x);
+    uint dz = dy * uint(uDomain.grid.y);
+    uint a = FlowCellIndex(c);
+    uint b = a + dy;
+    uint d = a + dz;
+    uint e = d + dy;
+    vec4 a0 = uFieldIn.values[a], a1 = uFieldIn.values[a + 1u];
+    vec4 b0 = uFieldIn.values[b], b1 = uFieldIn.values[b + 1u];
+    vec4 d0 = uFieldIn.values[d], d1 = uFieldIn.values[d + 1u];
+    vec4 e0 = uFieldIn.values[e], e1 = uFieldIn.values[e + 1u];
+    vec4 linear = mix(
+        mix(mix(a0, a1, w.x), mix(b0, b1, w.x), w.y),
+        mix(mix(d0, d1, w.x), mix(e0, e1, w.x), w.y),
+        w.z);
+    if (!correct)
+        return linear;
+
+    uvec3 m = clamp(uvec3(q + vec3(0.5)), uvec3(1u), uvec3(uDomain.grid.xyz) - uvec3(2u));
+    uint i = FlowCellIndex(m);
+    vec4 twice = 2.0 * uFieldIn.values[i];
+    vec3 err = 0.5 * w * (vec3(1.0) - w);
+    vec4 value = linear
+        - err.x * (uFieldIn.values[i - 1u] + uFieldIn.values[i + 1u] - twice)
+        - err.y * (uFieldIn.values[i - dy] + uFieldIn.values[i + dy] - twice)
+        - err.z * (uFieldIn.values[i - dz] + uFieldIn.values[i + dz] - twice);
+    vec4 low = min(min(min(a0, a1), min(b0, b1)), min(min(d0, d1), min(e0, e1)));
+    vec4 high = max(max(max(a0, a1), max(b0, b1)), max(max(d0, d1), max(e0, e1)));
+    vec4 weight = vec4(1.0) - 0.42 * smoothstep(vec4(0.11), vec4(0.46), high - low);
+    return mix(linear, clamp(value, low, high), weight);
+}
+
+void main()
+{
+    uvec3 c = gl_GlobalInvocationID;
+    uvec3 n = uvec3(uDomain.grid.xyz);
+    if (any(greaterThanEqual(c, n)))
+        return;
+
+    uint i = FlowCellIndex(c);
+    vec3 back = vec3(c) - uVelocityIn.values[i].xyz * (uDomain.origin.w / uDomain.grid.w);
+    uVelocityOut.values[i] = SampleVelocity(back);
+    uFieldOut.values[i] = SampleField(back, uDomain.options.y != 0.0);
+}

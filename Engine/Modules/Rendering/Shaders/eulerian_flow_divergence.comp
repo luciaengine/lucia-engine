@@ -1,0 +1,44 @@
+#version 450
+
+// Divergence kernel for the 3D Eulerian flow solver.
+// Adapted from RaySynapse engine/device/shaders/flow.slang (MIT, georgevibing/raysynapse).
+
+#include "Includes/eulerian_flow_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 4) in;
+
+layout(std430, set = 0, binding = 1) readonly buffer VelocityIn { vec4 values[]; } uVelocityIn;
+layout(std430, set = 0, binding = 5) readonly buffer PressureIn { vec2 values[]; } uPressureIn;
+layout(std430, set = 0, binding = 6) writeonly buffer PressureOut { vec2 values[]; } uPressureOut;
+
+void main()
+{
+    uvec3 c = gl_GlobalInvocationID;
+    uvec3 n = uvec3(uDomain.grid.xyz);
+    if (any(greaterThanEqual(c, n)))
+        return;
+
+    uint i = FlowCellIndex(c);
+    uint dy = n.x;
+    uint dz = n.x * n.y;
+    vec4 v = uVelocityIn.values[i];
+    if (v.w < -1.5)
+    {
+        uPressureOut.values[i] = vec2(0.0, kFlowSolidMarker);
+        return;
+    }
+
+    vec3 flux = v.xyz;
+    if (c.x + 1u < n.x && uVelocityIn.values[i + 1u].w < -1.5) flux.x = 0.0;
+    if (c.y + 1u < n.y && uVelocityIn.values[i + dy].w < -1.5) flux.y = 0.0;
+    if (c.z + 1u < n.z && uVelocityIn.values[i + dz].w < -1.5) flux.z = 0.0;
+
+    vec3 incoming = uDomain.boundary.xyz;
+    if (c.x > 0u) incoming.x = uVelocityIn.values[i - 1u].x;
+    if (c.y > 0u) incoming.y = uVelocityIn.values[i - dy].y;
+    if (c.z > 0u) incoming.z = uVelocityIn.values[i - dz].z;
+
+    float retain = uDomain.options.x;
+    float initial = retain > 0.0 ? retain * uPressureIn.values[i].x : 0.0;
+    uPressureOut.values[i] = vec2(initial, dot(flux - incoming, vec3(1.0)));
+}
