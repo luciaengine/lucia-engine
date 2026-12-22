@@ -156,6 +156,10 @@ constexpr AssistantTool kTools[] = {
     {"editor_full_cycle", "", Class::Denied, "Rebuild and relaunch the editor", {"", "", ""}, "it builds, starts or stops editors, which is not an action inside this editor"},
     {"shutdown_editor", "shutdown", Class::Denied, "Shut down an editor", {"", "", ""}, "it builds, starts or stops editors, which is not an action inside this editor"},
     {"list_debug_methods", "", Class::Denied, "List debug methods", {"", "", ""}, "it lists the editor's raw methods, which the assistant cannot call"},
+    {"list_error_codes", "", Class::Read, "List CLI and MCP error codes", {"stage", "", ""}},
+    {"list_recipes", "", Class::Read, "List offline task recipes", {"category", "", ""}},
+    {"get_recipe", "", Class::Read, "Read an offline task recipe", {"id", "", ""}},
+    {"sync_project_agents_md", "", Class::Gated, "Sync managed AGENTS.md section", {"projectDir", "", ""}},
 };
 
 // An argument's value as a summary shows it: strings bare, an object as its "key value"
