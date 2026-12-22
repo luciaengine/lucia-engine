@@ -184,7 +184,7 @@
     flex-direction: column;
     flex-grow: 1;
     min-height: 0;
-    background-color: var(--ui_color_bg_panel);
+    background-color: var(--ui_color_bg_toolbar);
 }
 .humanoid-bar {
     flex-direction: row;
@@ -207,6 +207,8 @@
     flex-basis: 0px;
     min-height: 0;
     background-color: var(--ui_color_bg_panel);
+    border-radius: 5px;
+    overflow: hidden;
 }
 .humanoid-modes {
     flex-direction: row;
