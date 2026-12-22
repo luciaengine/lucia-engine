@@ -291,10 +291,10 @@ inline std::vector<uint8_t> RenderCatalogGarmentThumbnail(const CatalogGarment& 
             const int kind = item.IconKind;
             if (kind == 0 || kind == 5) // Sweater / Slouch knit
             {
-                const float torsoHalfW = (kind == 5) ? 0.20f : 0.175f;
+                const float torsoHalfW = (kind == 5) ? 0.18f : 0.16f;
                 const bool inTorso = std::abs(cx) < torsoHalfW && v >= 0.20f && v <= 0.78f;
                 const float armOff = std::abs(cx) - torsoHalfW;
-                const float armDrop = (kind == 5) ? 0.25f : 0.22f;
+                const float armDrop = (kind == 5) ? 0.21f : 0.185f;
                 const float armY = 0.24f + armOff * (kind == 5 ? 1.5f : 1.7f);
                 const bool inSleeves = armOff >= -0.02f && armOff <= armDrop && v >= armY && v <= armY + 0.17f;
                 const bool neckHole = std::abs(cx) < 0.085f && v < 0.26f &&
@@ -385,10 +385,10 @@ inline std::vector<uint8_t> RenderCatalogGarmentThumbnail(const CatalogGarment& 
             }
             else if (kind == 4) // Onyx moto jacket
             {
-                const bool inTorso = std::abs(cx) < 0.17f && v >= 0.18f && v <= 0.76f;
-                const float armOff = std::abs(cx) - 0.17f;
+                const bool inTorso = std::abs(cx) < 0.155f && v >= 0.18f && v <= 0.76f;
+                const float armOff = std::abs(cx) - 0.155f;
                 const float armY = 0.22f + armOff * 1.45f;
-                const bool inSleeves = armOff >= -0.02f && armOff <= 0.21f && v >= armY && v <= armY + 0.15f;
+                const bool inSleeves = armOff >= -0.02f && armOff <= 0.185f && v >= armY && v <= armY + 0.15f;
                 const bool vNeck = std::abs(cx) < (0.09f * (1.f - (v - 0.18f) / 0.32f)) && v >= 0.18f && v <= 0.42f;
                 if ((inTorso || inSleeves) && !vNeck)
                 {

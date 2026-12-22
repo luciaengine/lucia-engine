@@ -2259,17 +2259,17 @@ public:
         if (ShowHeightRuler && !output && Width >= 120 && Height >= 100 &&
             page != "Hands" && page != "Mouth" && page != "Face" && page != "Eyes" && page != "Hair")
         {
-            static constexpr uint8_t kGlyphs[10][7] = {
-                {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110}, // 0
-                {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110}, // 1
-                {0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111}, // 2
-                {0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110}, // 3
-                {0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010}, // 4
-                {0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110}, // 5
-                {0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110}, // 6
-                {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000}, // 7
-                {0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110}, // 8
-                {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100}, // 9
+            static constexpr uint8_t kGlyphs[10][9] = {
+                {0b011110, 0b100001, 0b100001, 0b100001, 0b100001, 0b100001, 0b100001, 0b100001, 0b011110}, // 0
+                {0b001100, 0b010100, 0b000100, 0b000100, 0b000100, 0b000100, 0b000100, 0b000100, 0b011110}, // 1
+                {0b011110, 0b100001, 0b000001, 0b000010, 0b000100, 0b001000, 0b010000, 0b100000, 0b111111}, // 2
+                {0b011110, 0b100001, 0b000001, 0b000001, 0b001110, 0b000001, 0b000001, 0b100001, 0b011110}, // 3
+                {0b000010, 0b000110, 0b001010, 0b010010, 0b100010, 0b111111, 0b000010, 0b000010, 0b000010}, // 4
+                {0b111111, 0b100000, 0b100000, 0b111110, 0b000001, 0b000001, 0b000001, 0b100001, 0b011110}, // 5
+                {0b001110, 0b010000, 0b100000, 0b111110, 0b100001, 0b100001, 0b100001, 0b100001, 0b011110}, // 6
+                {0b111111, 0b000001, 0b000010, 0b000100, 0b000100, 0b001000, 0b001000, 0b001000, 0b001000}, // 7
+                {0b011110, 0b100001, 0b100001, 0b100001, 0b011110, 0b100001, 0b100001, 0b100001, 0b011110}, // 8
+                {0b011110, 0b100001, 0b100001, 0b100001, 0b011111, 0b000001, 0b000001, 0b000010, 0b011100}, // 9
             };
             auto blendPx = [&](int x, int y, uint8_t r, uint8_t g, uint8_t b, float a) {
                 if (x < 0 || y < 0 || x >= Width || y >= Height)
@@ -2282,46 +2282,32 @@ public:
             };
             auto drawNumber = [&](int x, int cy, int value) {
                 const std::string s = std::to_string(value);
-                const int oy = cy - 7;
-                // Pass 1: subtle dark drop shadow (+1,+1)
+                const int oy = cy - 4;
+                // Pass 1: subtle 1px dark drop shadow (+1,+1)
                 int ox = x;
                 for (char ch : s)
                 {
                     if (ch < '0' || ch > '9')
                         continue;
                     const auto& g = kGlyphs[ch - '0'];
-                    for (int row = 0; row < 7; ++row)
-                        for (int col = 0; col < 5; ++col)
-                            if (g[row] & (1 << (4 - col)))
-                            {
-                                const int bx = ox + col * 2 + 1;
-                                const int by = oy + row * 2 + 1;
-                                blendPx(bx, by, 14, 16, 20, 0.72f);
-                                blendPx(bx + 1, by, 14, 16, 20, 0.72f);
-                                blendPx(bx, by + 1, 14, 16, 20, 0.72f);
-                                blendPx(bx + 1, by + 1, 14, 16, 20, 0.72f);
-                            }
-                    ox += 12;
+                    for (int row = 0; row < 9; ++row)
+                        for (int col = 0; col < 6; ++col)
+                            if (g[row] & (1 << (5 - col)))
+                                blendPx(ox + col + 1, oy + row + 1, 14, 16, 20, 0.68f);
+                    ox += 8;
                 }
-                // Pass 2: crisp 2x scaled 5x7 foreground digits (10x14 px each)
+                // Pass 2: crisp 6x9 sans-serif foreground digits
                 ox = x;
                 for (char ch : s)
                 {
                     if (ch < '0' || ch > '9')
                         continue;
                     const auto& g = kGlyphs[ch - '0'];
-                    for (int row = 0; row < 7; ++row)
-                        for (int col = 0; col < 5; ++col)
-                            if (g[row] & (1 << (4 - col)))
-                            {
-                                const int bx = ox + col * 2;
-                                const int by = oy + row * 2;
-                                blendPx(bx, by, 232, 238, 246, 0.92f);
-                                blendPx(bx + 1, by, 232, 238, 246, 0.92f);
-                                blendPx(bx, by + 1, 232, 238, 246, 0.92f);
-                                blendPx(bx + 1, by + 1, 232, 238, 246, 0.92f);
-                            }
-                    ox += 12;
+                    for (int row = 0; row < 9; ++row)
+                        for (int col = 0; col < 6; ++col)
+                            if (g[row] & (1 << (5 - col)))
+                                blendPx(ox + col, oy + row, 230, 236, 244, 0.90f);
+                    ox += 8;
                 }
             };
             const float baseY = Starter ? 0.f : m_Min.y;
@@ -2331,7 +2317,7 @@ public:
             const int labelCm = (page == "Feet") ? 10 : 20;
             const int maxCm = (page == "Feet") ? 40 : 190;
             // Subtle vertical spine line along the right edge
-            const int spineX = Width - 8;
+            const int spineX = Width - 7;
             for (int y = 12; y < Height - 12; ++y)
                 blendPx(spineX, y, 210, 218, 228, 0.30f);
             for (int cm = 0; cm <= maxCm; cm += stepCm)
@@ -2342,18 +2328,14 @@ public:
                     continue;
                 const bool major = (cm % labelCm == 0);
                 const bool medium = (cm % (labelCm / 2) == 0);
-                const int tickLen = major ? 16 : medium ? 10 : 6;
-                const float alpha = major ? 0.85f : medium ? 0.54f : 0.32f;
+                const int tickLen = major ? 14 : medium ? 9 : 5;
+                const float alpha = major ? 0.82f : medium ? 0.50f : 0.28f;
                 for (int x = spineX - tickLen; x <= spineX; ++x)
-                {
                     blendPx(x, sy, 230, 236, 244, alpha);
-                    if (major)
-                        blendPx(x, sy + 1, 230, 236, 244, alpha * 0.85f);
-                }
                 if (major && sy >= 16 && sy < Height - 16)
                 {
-                    const int textW = int(std::to_string(cm).size()) * 12 - 2;
-                    drawNumber(spineX - 22 - textW, sy, cm);
+                    const int textW = int(std::to_string(cm).size()) * 8 - 2;
+                    drawNumber(spineX - 18 - textW, sy, cm);
                 }
             }
         }

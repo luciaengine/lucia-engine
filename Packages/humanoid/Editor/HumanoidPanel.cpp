@@ -963,9 +963,15 @@ UIElement* HumanoidPanel::AddPreviewCard(UIElement& grid, const std::string& res
     auto thumb = std::make_unique<UIElement>();
     thumb->AddClass("humanoid-card-thumb");
     if (!resourceName.empty())
+    {
         UI::Layout::SetBackgroundResourceName(*thumb, resourceName);
+        thumb->Style().Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Cover});
+    }
     else if (!imagePath.empty())
+    {
         UI::Layout::SetBackgroundPath(*thumb, imagePath);
+        thumb->Style().Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Cover});
+    }
     card->AddChild(std::move(thumb));
 
     auto caption = std::make_unique<UIElement>();
@@ -1007,14 +1013,14 @@ void HumanoidPanel::EnsureGarmentCatalogThumbnails()
         if (m_GarmentCatalogThumbs[i].IsValid())
             continue;
         m_GarmentCatalogThumbNames[i] = "humanoid-garment-cat-" + std::to_string(i) + "-" + GUID::Generate().ToString().substr(0, 6);
-        const auto pixels = RenderCatalogGarmentThumbnail(catalog[i], 192, 104);
-        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 192u, 104u};
+        const auto pixels = RenderCatalogGarmentThumbnail(catalog[i], 216, 104);
+        const Rendering::TextureMipUploadEntry mip{pixels.data(), pixels.size(), 216u, 104u};
         std::string reason;
         const auto tex = services->Textures().CreateTextureFromMips(
             Rendering::TextureFormat::RGBA8_SRGB, std::span(&mip, 1), "HumanoidGarmentThumb", reason);
         if (!tex.IsValid())
             continue;
-        ui->SetExternalTexture(m_GarmentCatalogThumbNames[i], tex, 192, 104, UI::UITextureSpace::SrgbAuthored());
+        ui->SetExternalTexture(m_GarmentCatalogThumbNames[i], tex, 216, 104, UI::UITextureSpace::SrgbAuthored());
         m_GarmentCatalogThumbs[i] = tex;
     }
 }

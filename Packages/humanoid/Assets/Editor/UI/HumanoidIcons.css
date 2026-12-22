@@ -613,10 +613,10 @@
     border-radius: 6px;
     overflow: hidden;
     background-color: transparent;
-    background-size: 100% 100%;
+    background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
-    border-width: 0;
+    border-width: 1.5px;
     border-color: transparent;
 }
 .humanoid-card-2 .humanoid-card-thumb {
