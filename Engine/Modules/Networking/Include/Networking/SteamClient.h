@@ -43,7 +43,8 @@ class SteamClient
     const std::string& GetLastError() const { return m_LastError; }
 
     void PumpCallbacks();
-    void RegisterCallbackListener(int32 callbackId, SteamCallbackListener listener);
+    uint64 RegisterCallbackListener(int32 callbackId, SteamCallbackListener listener);
+    void UnregisterCallbackListener(uint64 listenerId);
     void ClearCallbackListeners();
 
     const SteamApiTable& Table() const { return m_Table; }
@@ -57,6 +58,13 @@ class SteamClient
   private:
     bool FinishInit(uint32 appId);
 
+    struct CallbackListenerEntry
+    {
+        uint64 Id = 0;
+        int32 CallbackId = 0;
+        SteamCallbackListener Callback;
+    };
+
     void* m_LibraryHandle = nullptr;
     bool m_OwnsLibrary = false;
     bool m_Initialized = false;
@@ -64,7 +72,8 @@ class SteamClient
     SteamPipe m_Pipe = 0;
     SteamApiTable m_Table{};
     std::string m_LastError;
-    std::vector<std::pair<int32, SteamCallbackListener>> m_Listeners;
+    uint64 m_NextListenerId = 1;
+    std::vector<CallbackListenerEntry> m_Listeners;
 };
 
 } // namespace GameEngine::Networking

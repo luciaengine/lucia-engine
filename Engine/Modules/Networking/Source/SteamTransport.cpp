@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <deque>
 #include <string>
@@ -24,12 +25,66 @@ constexpr int32 kSteamSendReliable = 8;
 constexpr int32 kSteamConnStatusCallbackId = 1221;
 constexpr int32 kSteamResultOk = 1;
 
+// Matches Valve GameNetworkingSockets SteamNetConnectionStatusChangedCallback_t (callback 1221).
+#pragma pack(push, 1)
+struct SteamNetworkingIPAddrAbi
+{
+    uint8 Ipv6[16];
+    uint16 Port;
+};
+
+struct SteamNetworkingIdentityAbi
+{
+    int32 Type;
+    int32 Size;
+    uint32 Reserved[32];
+};
+#pragma pack(pop)
+
+#ifdef _WIN32
+#pragma pack(push, 8)
+#else
+#pragma pack(push, 4)
+#endif
+struct SteamNetConnectionInfoAbi
+{
+    SteamNetworkingIdentityAbi IdentityRemote;
+    int64 UserData;
+    SteamListenSocket ListenSocket;
+    SteamNetworkingIPAddrAbi AddrRemote;
+    uint16 Pad1;
+    uint32 PopRemote;
+    uint32 PopRelay;
+    int32 State;
+    int32 EndReason;
+    char EndDebug[128];
+    char ConnectionDescription[128];
+    int32 Flags;
+    uint32 Reserved[63];
+};
+
 struct SteamConnStatusChangedLayout
 {
     SteamNetConnection Conn = 0;
+    SteamNetConnectionInfoAbi Info{};
     int32 OldState = 0;
-    int32 NewState = 0;
 };
+#pragma pack(pop)
+
+static_assert(sizeof(SteamNetworkingIPAddrAbi) == 18);
+static_assert(sizeof(SteamNetworkingIdentityAbi) == 136);
+static_assert(offsetof(SteamNetConnectionInfoAbi, UserData) == 136);
+static_assert(offsetof(SteamNetConnectionInfoAbi, State) == 176);
+static_assert(sizeof(SteamNetConnectionInfoAbi) == 696);
+#ifdef _WIN32
+static_assert(offsetof(SteamConnStatusChangedLayout, Info) == 8);
+static_assert(offsetof(SteamConnStatusChangedLayout, OldState) == 704);
+static_assert(sizeof(SteamConnStatusChangedLayout) == 712);
+#else
+static_assert(offsetof(SteamConnStatusChangedLayout, Info) == 4);
+static_assert(offsetof(SteamConnStatusChangedLayout, OldState) == 700);
+static_assert(sizeof(SteamConnStatusChangedLayout) == 704);
+#endif
 
 class SteamTransportImpl final : public INetTransport
 {
@@ -37,13 +92,17 @@ class SteamTransportImpl final : public INetTransport
     SteamTransportImpl(SteamClient& client, bool p2p)
         : m_Client(client), m_P2P(p2p)
     {
-        m_Client.RegisterCallbackListener(kSteamConnStatusCallbackId,
-                                          [this](const SteamCallbackEvent& ev) {
-                                              OnConnectionStatusChanged(ev);
-                                          });
+        m_ConnStatusListenerId = m_Client.RegisterCallbackListener(
+            kSteamConnStatusCallbackId,
+            [this](const SteamCallbackEvent& ev) { OnConnectionStatusChanged(ev); });
     }
 
-    ~SteamTransportImpl() override { CloseAll(); }
+    ~SteamTransportImpl() override
+    {
+        m_Client.UnregisterCallbackListener(m_ConnStatusListenerId);
+        m_ConnStatusListenerId = 0ull;
+        CloseAll();
+    }
 
     std::string_view Kind() const override { return m_P2P ? "steam" : "steamip"; }
 
@@ -324,8 +383,9 @@ class SteamTransportImpl final : public INetTransport
         if (sockets == nullptr)
             return;
 
+        const int32 newState = info.Info.State;
         // Steam ESteamNetworkingConnectionState: 1 = Connecting, 3 = Connected, 4/5 = Closed.
-        if (info.NewState == 1 && m_ListenSocket != 0u && !m_HandleToConn.Contains(info.Conn))
+        if (newState == 1 && m_ListenSocket != 0u && !m_HandleToConn.Contains(info.Conn))
         {
             if (t.NetAcceptConnection != nullptr &&
                 t.NetAcceptConnection(sockets, info.Conn) == kSteamResultOk)
@@ -333,11 +393,11 @@ class SteamTransportImpl final : public INetTransport
                 RegisterSteamHandle(info.Conn, true);
             }
         }
-        else if (info.NewState == 3 && !m_HandleToConn.Contains(info.Conn))
+        else if (newState == 3 && !m_HandleToConn.Contains(info.Conn))
         {
             RegisterSteamHandle(info.Conn, true);
         }
-        else if ((info.NewState == 4 || info.NewState == 5))
+        else if ((newState == 4 || newState == 5))
         {
             if (const ConnectionId* connPtr = m_HandleToConn.Find(info.Conn))
             {
@@ -375,6 +435,7 @@ class SteamTransportImpl final : public INetTransport
     }
 
     SteamClient& m_Client;
+    uint64 m_ConnStatusListenerId = 0ull;
     bool m_P2P = true;
     SteamListenSocket m_ListenSocket = 0u;
     SteamNetPollGroup m_PollGroup = 0u;

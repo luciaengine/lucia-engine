@@ -128,6 +128,7 @@ class SteamLobbyManager
     SteamApiCall m_PendingCreateCall = 0ull;
     SteamApiCall m_PendingJoinCall = 0ull;
     bool m_CallbacksRegistered = false;
+    std::vector<uint64> m_ListenerIds;
     std::function<void(uint64 lobbyId, bool isOwner)> m_OnLobbyReady;
     std::function<void(uint64 lobbyId, uint64 friendSteamId)> m_OnJoinRequested;
 };
