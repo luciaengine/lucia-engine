@@ -1,0 +1,178 @@
+{
+  "format": 1,
+  "name": "Assets",
+  "hash": "0x6034f4f229e0fff8",
+  "constants": [],
+  "enums": [
+    {
+      "id": "Assets.AssetLoadStatus",
+      "name": "AssetLoadStatus",
+      "cpp": "GameEngine::Assets::Script::AssetLoadStatus",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 23,
+      "doc": "Current residency state of an asset in the asset manager.",
+      "underlying": "UInt8",
+      "values": [
+        {
+          "name": "NotFound",
+          "value": 0
+        },
+        {
+          "name": "Unloaded",
+          "value": 1
+        },
+        {
+          "name": "Loading",
+          "value": 2
+        },
+        {
+          "name": "Loaded",
+          "value": 3
+        },
+        {
+          "name": "Failed",
+          "value": 4
+        }
+      ]
+    }
+  ],
+  "events": [],
+  "functions": [
+    {
+      "id": "Assets.Exists",
+      "name": "Exists",
+      "cpp": "GameEngine::Assets::Script::Exists",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 47,
+      "doc": "True when assetGuid exists in the asset registry.",
+      "thread": "engine",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "assetGuid",
+          "kind": "AssetGuid"
+        }
+      ]
+    },
+    {
+      "id": "Assets.GetPath",
+      "name": "GetPath",
+      "cpp": "GameEngine::Assets::Script::GetPath",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 43,
+      "doc": "Returns the registered project-relative path for assetGuid, or empty text when unknown.",
+      "thread": "engine",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "String"
+      },
+      "params": [
+        {
+          "name": "assetGuid",
+          "kind": "AssetGuid"
+        }
+      ]
+    },
+    {
+      "id": "Assets.GetStatus",
+      "name": "GetStatus",
+      "cpp": "GameEngine::Assets::Script::GetStatus",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 56,
+      "doc": "Returns the current residency status of assetGuid.",
+      "thread": "engine",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "Enum",
+        "type": "Assets.AssetLoadStatus"
+      },
+      "params": [
+        {
+          "name": "assetGuid",
+          "kind": "AssetGuid"
+        }
+      ]
+    },
+    {
+      "id": "Assets.IsLoaded",
+      "name": "IsLoaded",
+      "cpp": "GameEngine::Assets::Script::IsLoaded",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 60,
+      "doc": "True when assetGuid is currently resident in memory.",
+      "thread": "engine",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "assetGuid",
+          "kind": "AssetGuid"
+        }
+      ]
+    },
+    {
+      "id": "Assets.RequestLoad",
+      "name": "RequestLoad",
+      "cpp": "GameEngine::Assets::Script::RequestLoad",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 52,
+      "doc": "Starts loading assetGuid asynchronously if registered and not yet resident. Returns false when the GUID is unknown or cannot be loaded.",
+      "thread": "main",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "assetGuid",
+          "kind": "AssetGuid"
+        }
+      ]
+    },
+    {
+      "id": "Assets.ResolvePath",
+      "name": "ResolvePath",
+      "cpp": "GameEngine::Assets::Script::ResolvePath",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 39,
+      "doc": "Resolves a project-relative asset path to its registered GUID, or AssetGuid.None when missing.",
+      "thread": "engine",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "AssetGuid"
+      },
+      "params": [
+        {
+          "name": "assetPath",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Assets.Unload",
+      "name": "Unload",
+      "cpp": "GameEngine::Assets::Script::Unload",
+      "header": "AssetCore/AssetsScriptApi.h",
+      "line": 65,
+      "doc": "Starts unloading assetGuid asynchronously (canceling any in-flight load first). Returns false when the GUID is not registered.",
+      "thread": "main",
+      "context": "AssetManager",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "assetGuid",
+          "kind": "AssetGuid"
+        }
+      ]
+    }
+  ],
+  "handles": [],
+  "records": []
+}

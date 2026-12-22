@@ -1183,6 +1183,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Rendering/CameraAspectRatio.cpp
     Source/Engine/Rendering/GameCameraScriptApi.cpp
     Source/Engine/Localization/LocalizationScriptApi.cpp
+    Source/Engine/Assets/AssetsScriptApi.cpp
 )
 
 if(GE_MOBILE)
