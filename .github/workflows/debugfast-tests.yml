@@ -15,6 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cleanup-gate:
+    name: CleanupGate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run CleanupGate
+        run: python3 Tools/CleanupGate/cleanup_gate.py
+
   linux:
     name: linux-x64-local DebugFast build and ctest
     runs-on: ubuntu-latest
