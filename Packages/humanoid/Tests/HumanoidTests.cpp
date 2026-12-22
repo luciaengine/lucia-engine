@@ -3360,7 +3360,7 @@ TEST(Humanoid, GarmentCatalogPullPinTestsAndHeightRulerRender)
     size_t leftEdgeDiffs = 0;
     for (int y = 0; y < 200; ++y)
     {
-        for (int x = 240 - 48; x < 240; ++x)
+        for (int x = 240 - 72; x < 240; ++x)
         {
             const size_t k = size_t((y * 240 + x) * 4);
             if (withRuler[k] != noRuler[k] || withRuler[k + 1] != noRuler[k + 1] ||
