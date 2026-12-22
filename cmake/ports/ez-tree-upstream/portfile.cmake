@@ -3,8 +3,8 @@ set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO dgreenheck/ez-tree
-    REF 28c16503da2a8a6f2ccb6c070f47ff8ca13ad4f6
-    SHA512 f57d805914e07f07bce40e81332516af71d3c8b13117641da97858f11581ded9f18358c7bb15e7b69980574aa3d1dc100eb8f943b1741df91c533ac512b924f1
+    REF dcf309bd86bd521083d9c70f01f2de45fdc7c457
+    SHA512 51cf9e21b25efed0ad1b098710f4d2e3b96db5a904973f2a2a3854f2b97913bcadacf53bf1d62528fdb1bb27f66149a3fe4ac4ab1876d6ea1e487ab99a2c1d8e
     HEAD_REF main
 )
 
@@ -32,7 +32,7 @@ file(WRITE "${CURRENT_PACKAGES_DIR}/share/${PORT}/EZTREE_UPSTREAM.json" [=[
   "package": "@dgreenheck/ez-tree",
   "packageVersion": "1.1.0",
   "repository": "https://github.com/dgreenheck/ez-tree.git",
-  "upstreamCommit": "28c16503da2a8a6f2ccb6c070f47ff8ca13ad4f6",
+  "upstreamCommit": "dcf309bd86bd521083d9c70f01f2de45fdc7c457",
   "importDate": "2026-06-19",
   "snapshotPolicy": "vcpkg overlay package: installs the MIT license, provenance metadata, JSON presets used by the native C++ port, and upstream texture assets used by GameEngine defaults.",
   "license": {
