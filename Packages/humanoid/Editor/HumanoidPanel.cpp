@@ -814,6 +814,23 @@ Button* ToolButton(UIElement& row, const char* style, const std::string& text, s
     return raw;
 }
 
+Button* ToolIconButton(UIElement& row, const char* style, const char* iconClass, const std::string& text,
+                       std::function<void()> action)
+{
+    auto button = std::make_unique<Button>();
+    button->AddClass(style);
+    button->AddClass("humanoid-option-with-icon");
+    auto icon = std::make_unique<UIElement>();
+    icon->AddClass("humanoid-option-icon");
+    icon->AddClass(iconClass);
+    button->InsertChild(0, std::move(icon));
+    button->SetText(text);
+    button->SetOnClick([action = std::move(action)](UIEvent&) { action(); });
+    auto* raw = button.get();
+    row.AddChild(std::move(button));
+    return raw;
+}
+
 UIElement& ToolRow(UIElement& parent, const char* style = "humanoid-options")
 {
     auto row = std::make_unique<UIElement>();
@@ -1063,7 +1080,7 @@ void HumanoidPanel::EnsureShippedFootThumbnails()
 void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
 {
     auto& topActions = ToolRow(fields);
-    ToolButton(topActions, "humanoid-option", "Reset feet", [this] {
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-reset", "Reset feet", [this] {
         m_History.Begin(m_Undo, "Reset feet");
         FootFeatures def;
         def.Write(m_Document.Model);
@@ -1071,7 +1088,7 @@ void HumanoidPanel::AddFeetWorkspace(UIElement& fields)
         m_Dirty = true;
         Refresh();
     });
-    ToolButton(topActions, "humanoid-option", "Save", [this] {
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-save", "Save", [this] {
         if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
             btn->TriggerClick();
     });
@@ -1360,7 +1377,7 @@ void HumanoidPanel::AddDigits(UIElement& fields)
     auto& actions = ToolRow(section);
     const auto folder = FaceFolder(false).parent_path() / (hands ? "Hands" : "Feet");
     const auto page = m_Page;
-    ToolButton(actions, "humanoid-option", "Save preset…", [this,folder,page] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save preset…", [this,folder,page] {
         std::error_code error;
         std::filesystem::create_directories(folder, error);
         const auto path = Platform::SaveFile(folder, "Digit preset", "*.json");
@@ -1377,7 +1394,7 @@ void HumanoidPanel::AddDigits(UIElement& fields)
         if (!FileSystem::ReplaceFileContents(path, preset.dump()))
             Status("Could not save this preset.");
     });
-    ToolButton(actions, "humanoid-option", "Load preset…", [this,folder,page] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Load preset…", [this,folder,page] {
         const auto path = Platform::SelectFile(folder, "Digit preset", "*.json");
         if (path.empty())
             return;
@@ -1595,7 +1612,7 @@ void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
 {
     // Top reset/save header row
     auto& topActions = ToolRow(fields);
-    ToolButton(topActions, "humanoid-option", "Reset face", [this] {
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-reset", "Reset face", [this] {
         m_History.Begin(m_Undo, "Reset face");
         FaceFeatures neutral;
         neutral.Write(m_Document.Model);
@@ -1612,7 +1629,7 @@ void HumanoidPanel::AddFaceWorkspace(UIElement& fields)
         m_History.Commit();
         Refresh();
     });
-    ToolButton(topActions, "humanoid-option", "Save", [this] {
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-save", "Save", [this] {
         if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
             btn->TriggerClick();
     });
@@ -1667,12 +1684,12 @@ void HumanoidPanel::AddFaceShapeTab(UIElement& fields)
         auto& library = Section(fields, "Face presets", "humanoid-symbol-face");
         auto& actions = ToolRow(library);
         const auto folder = FaceFolder(bool(m_View.Face));
-        ToolButton(actions, "humanoid-option", "Import face…", [this, folder] {
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Import face…", [this, folder] {
             auto path = Platform::SelectFile(folder, "Humanoid face", "*.json");
             if (!path.empty())
                 ApplyFace(path);
         });
-        ToolButton(actions, "humanoid-option", "+ Save current", [this, folder] {
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save current", [this, folder] {
             Json shape;
             if (m_View.Face)
                 shape = m_Document.Model.at("face");
@@ -2219,7 +2236,7 @@ void HumanoidPanel::AddFaceOtherTabs(UIElement& fields)
             m_Dirty = true;
             Refresh();
         });
-        ToolButton(row, "humanoid-option", "Reset blend", [this] {
+        ToolIconButton(row, "humanoid-option", "humanoid-icon-reset", "Reset blend", [this] {
             m_FaceBlendWeights = {1.f, 0.f, 0.f, 0.f};
             Refresh();
         });
@@ -2300,12 +2317,12 @@ void HumanoidPanel::AddFaces(UIElement& fields)
     auto& library = Section(fields, "Faces", "humanoid-symbol-face");
     auto& actions = ToolRow(library);
     const auto folder = FaceFolder(bool(m_View.Face));
-    ToolButton(actions, "humanoid-option", "Import face…", [this, folder] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Import face…", [this, folder] {
         auto path = Platform::SelectFile(folder, "Humanoid face", "*.json");
         if (!path.empty())
             ApplyFace(path);
     });
-    ToolButton(actions, "humanoid-option", "Save current", [this, folder] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save current", [this, folder] {
         Json shape;
         if (m_View.Face)
             shape = m_Document.Model.at("face");
@@ -2914,7 +2931,7 @@ void HumanoidPanel::AddClothControls(UIElement& fields)
 void HumanoidPanel::AddOutfit(UIElement& fields)
 {
     auto& topActions = ToolRow(fields);
-    ToolButton(topActions, "humanoid-option", "Reset to starting point", [this] {
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-reset", "Reset to starting point", [this] {
         m_History.Begin(m_Undo, "Reset clothing tests");
         GarmentTestState::Clear(m_Document.Model);
         if (m_Document.Model.contains("asset") && m_Document.Model["asset"].is_object() &&
@@ -2926,7 +2943,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         m_Dirty = true;
         Refresh();
     });
-    ToolButton(topActions, "humanoid-option", "Save", [this] {
+    ToolIconButton(topActions, "humanoid-option", "humanoid-icon-save", "Save", [this] {
         if (auto* btn = FindById<Button>("SaveCharacter"_sid).Get())
             btn->TriggerClick();
     });
@@ -3065,7 +3082,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             m_View.Load(m_Document);
             Refresh();
         };
-        ToolButton(geometry, "humanoid-option", "Import garment GLB…", [loadGarment] {
+        ToolIconButton(geometry, "humanoid-option", "humanoid-icon-open", "Import garment GLB…", [loadGarment] {
             loadGarment(Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Garment", "*.glb"));
         });
         if (imported)
@@ -3088,7 +3105,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         }
         const auto folder = FaceFolder(false).parent_path() / "Garments";
         auto& actions = ToolRow(library);
-        ToolButton(actions, "humanoid-option", "Save design…", [this, id, folder] {
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save design…", [this, id, folder] {
             std::error_code error;
             std::filesystem::create_directories(folder, error);
             auto path = Platform::SaveFile(folder, "Garment", "*.json");
@@ -3103,7 +3120,7 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
             if (!FileSystem::ReplaceFileContents(path, data.dump()))
                 Status("Could not save garment.");
         });
-        ToolButton(actions, "humanoid-option", "Load design…", [this, id, folder] {
+        ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Load design…", [this, id, folder] {
             const auto path = Platform::SelectFile(folder, "Garment", "*.json");
             if (path.empty())
                 return;
@@ -3155,14 +3172,15 @@ void HumanoidPanel::AddOutfit(UIElement& fields)
         auto& sim = Section(fields, "Viewport garment tests", "humanoid-symbol-clothing");
         Control(sim, "Cloth wind", m_View.ClothWind, [this](float v) { m_View.ClothWind = v; }, 0.f, 2.f);
         auto& testRow = ToolRow(sim);
-        ToolButton(testRow, "humanoid-option", m_View.SimulateCloth ? "Stop simulation" : "Simulate cloth", [this] {
+        ToolIconButton(testRow, "humanoid-option", "humanoid-icon-play",
+                       m_View.SimulateCloth ? "Stop simulation" : "Simulate cloth", [this] {
             m_View.SimulateCloth = !m_View.SimulateCloth;
             m_Flow = m_View.SimulateCloth;
             m_Dirty = true;
             UpdateButtons();
             Refresh();
         });
-        ToolButton(testRow, "humanoid-option", "Reset all tests", [this] {
+        ToolIconButton(testRow, "humanoid-option", "humanoid-icon-reset", "Reset all tests", [this] {
             m_History.Begin(m_Undo, "Reset all garment tests");
             GarmentTestState::Clear(m_Document.Model);
             m_History.Commit();
@@ -3336,7 +3354,7 @@ void HumanoidPanel::AddGroomBrushes(UIElement& fields)
         color.Value->RegisterEventHandler(kEventMouseDown, open);
     }
     auto& actions = ToolRow(brushes);
-    ToolButton(actions, "humanoid-option", "Load style…", [this] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-open", "Load style…", [this] {
         auto path = Platform::SelectFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Groom edits", "*.json");
         if (path.empty())
             return;
@@ -3353,7 +3371,7 @@ void HumanoidPanel::AddGroomBrushes(UIElement& fields)
         m_History.Commit();
         Refresh();
     });
-    ToolButton(actions, "humanoid-option", "Save style…", [this] {
+    ToolIconButton(actions, "humanoid-option", "humanoid-icon-save", "Save style…", [this] {
         const auto path = Platform::SaveFile(EngineCore::GetInstance().GetResolvedAssetRoot(), "Groom edits", "*.json");
         if (path.empty())
             return;

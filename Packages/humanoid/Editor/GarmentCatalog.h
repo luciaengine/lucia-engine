@@ -274,15 +274,15 @@ inline std::vector<uint8_t> RenderCatalogGarmentThumbnail(const CatalogGarment& 
             const float u = (x + 0.5f) / float(width);
             const float cx = u - 0.5f;
             const float cy = v - 0.5f;
-            // Clean light-neutral studio backdrop with soft radial falloff (matches rounded card look).
+            // Sleek neutral dark-gray studio backdrop with soft radial falloff (matches dark editor theme).
             const float rad = std::sqrt(cx * cx * 1.4f + cy * cy * 1.4f);
-            float bg = std::clamp(0.84f - 0.16f * rad - 0.04f * (v - 0.5f), 0.55f, 0.90f);
+            float bg = std::clamp(0.072f - 0.036f * rad - 0.010f * (v - 0.5f), 0.028f, 0.082f);
             // Soft contact shadow below garment
             const float shY = (v - 0.86f) / 0.08f;
             const float shX = cx / 0.28f;
-            const float shadow = std::exp(-(shX * shX + shY * shY)) * 0.10f;
-            bg -= shadow;
-            glm::vec3 col(bg, bg, bg * 1.015f);
+            const float shadow = std::exp(-(shX * shX + shY * shY)) * 0.024f;
+            bg = std::max(0.014f, bg - shadow);
+            glm::vec3 col(bg, bg, bg * 1.03f);
 
             bool inside = false;
             float shade = 1.f;
@@ -396,11 +396,11 @@ inline std::vector<uint8_t> RenderCatalogGarmentThumbnail(const CatalogGarment& 
                     const float leather = 0.78f + 0.48f * std::pow(std::max(0.f, std::cos(cx * 22.f - v * 9.f)), 4.f);
                     const bool zip = std::abs(cx - (0.04f - (v - 0.18f) * 0.07f)) < 0.008f && v > 0.26f;
                     const bool lapel = v >= 0.19f && v <= 0.36f && std::abs(std::abs(cx) - (0.075f - (v - 0.19f) * 0.22f)) < 0.022f;
-                    shade = leather * (lapel ? 1.35f : 1.f);
+                    shade = leather * 0.42f * (lapel ? 1.55f : 1.f);
                     if (zip)
                     {
                         tint = glm::vec3(0.75f, 0.77f, 0.80f);
-                        shade = 1.15f;
+                        shade = 0.95f;
                     }
                 }
             }

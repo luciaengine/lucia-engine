@@ -693,3 +693,39 @@
     background-color: var(--ui_color_accent_translucent);
     color: var(--ui_color_text_bright);
 }
+.button.humanoid-garment-btn.humanoid-garment-icon {
+    background-repeat: no-repeat;
+    background-size: 13px 13px;
+    background-position: 7px 50%;
+    padding: 0 8px 0 24px;
+    background-image-tint: var(--ui_color_icon);
+}
+.button.humanoid-garment-btn.humanoid-garment-icon.humanoid-on {
+    background-image-tint: var(--ui_color_accent);
+}
+.button.humanoid-option-with-icon {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+.humanoid-option-icon {
+    width: 14px;
+    height: 14px;
+    min-width: 14px;
+    min-height: 14px;
+    flex-shrink: 0;
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--ui_color_icon);
+    pointer-events: none;
+}
+.humanoid-icon-reset  { background-image: url("editor:Icons/ResetReload.svg"); }
+.humanoid-icon-save   { background-image: url("editor:Icons/save.svg"); }
+.humanoid-icon-open   { background-image: url("editor:Icons/folder_open.svg"); }
+.humanoid-icon-add    { background-image: url("editor:Icons/plus.svg"); }
+.humanoid-icon-play   { background-image: url("editor:Icons/play-symbol.svg"); }
+.humanoid-icon-select { background-image: url("editor:Icons/arrowmouse.svg"); }
+.humanoid-icon-pull   { background-image: url("humanoid:Editor/Icons/hands.svg"); }
+.humanoid-icon-pin    { background-image: url("editor:Icons/pin.svg"); }

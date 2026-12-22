@@ -56,11 +56,11 @@
         </UIElement>
         <UIElement id="HImage" class="humanoid-image">
           <UIElement id="HumanoidGarmentBar" class="humanoid-garment-bar hidden">
-            <Button id="HGarmentSelect" class="small secondary humanoid-garment-btn" text="Select" tooltip="Select garments" />
-            <Button id="HGarmentPull" class="small secondary humanoid-garment-btn" text="Pull" tooltip="Drag fabric in viewport to test stretch" />
-            <Button id="HGarmentPin" class="small secondary humanoid-garment-btn" text="Pin" tooltip="Click fabric to pin an anchor point" />
-            <Button id="HGarmentSimulate" class="small secondary humanoid-garment-btn" text="Simulate" tooltip="Toggle live cloth simulation" />
-            <Button id="HGarmentResetTests" class="small secondary humanoid-garment-btn" text="Reset all tests" tooltip="Clear all pull and pin tests" />
+            <Button id="HGarmentSelect" class="small secondary humanoid-garment-btn humanoid-garment-icon humanoid-icon-select" text="Select" tooltip="Select garments" />
+            <Button id="HGarmentPull" class="small secondary humanoid-garment-btn humanoid-garment-icon humanoid-icon-pull" text="Pull" tooltip="Drag fabric in viewport to test stretch" />
+            <Button id="HGarmentPin" class="small secondary humanoid-garment-btn humanoid-garment-icon humanoid-icon-pin" text="Pin" tooltip="Click fabric to pin an anchor point" />
+            <Button id="HGarmentSimulate" class="small secondary humanoid-garment-btn humanoid-garment-icon humanoid-icon-play" text="Simulate" tooltip="Toggle live cloth simulation" />
+            <Button id="HGarmentResetTests" class="small secondary humanoid-garment-btn humanoid-garment-icon humanoid-icon-reset" text="Reset all tests" tooltip="Clear all pull and pin tests" />
           </UIElement>
           <SceneViewToolOverlay id="HumanoidNavOverlay" class="scene-tool-overlay humanoid-nav-overlay hidden" />
           <SceneViewHoverPill id="SceneExtensionPill" class="scene-view-hover-pill" text="Drag to orbit · Scroll to zoom · Markers sculpt" />
