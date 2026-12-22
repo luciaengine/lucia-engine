@@ -1,0 +1,39 @@
+---
+title: AI Assistant and Tripo Studio
+description: Chat with Lucia's built-in AI Assistant to inspect scenes, write scripts, edit entities, and generate 3D models via Tripo Studio.
+sidebar:
+  order: 3
+---
+
+Lucia Editor includes an integrated **AI Assistant** (`ai-assistant` package) that works directly inside a dockable panel with full awareness of your open project, scenes, assets, and logs.
+
+## Approval modes
+
+Control how much autonomy the assistant has when invoking editor tools:
+
+- **Read only:** The assistant can inspect scenes, files, logs, and documentation, but cannot modify project files or entities.
+- **Ask before every edit:** Every write action or credit-spending tool pauses on its action row for your explicit **Allow** or **Deny**.
+- **Auto:** Safe local edits proceed automatically while external or credit-spending actions still ask for approval.
+- **Edit freely:** The assistant runs editor edits and connected generation tools without pausing for confirmation.
+
+Configure your model provider and API endpoint under **Settings > User Settings > AI Assistant**.
+
+## Generating 3D models with Tripo Studio
+
+Enable the **Tripo Studio** (`tripo-studio`) package to let the AI Assistant generate 3D assets from text prompts or reference images and import them straight into your project.
+
+:::steps
+
+1. Open **Settings > User Settings > Tripo Studio** and click **Sign in**.
+2. Authorize **Lucia Editor** in your browser. Credentials are stored in the OS keychain/credential store, never inside the project folder.
+3. Ask the AI Assistant to generate a model (for example, *"Generate a stylized wooden lantern with Tripo and import it"*).
+4. Once generation finishes, Lucia downloads and validates the `.glb` (or `.fbx`) file into `Assets/Tripo/` and registers it in the **Assets** panel immediately.
+
+:::
+
+| Tool | Purpose |
+| --- | --- |
+| `tripo_list_tools` | Lists available Tripo tools and arguments. |
+| `tripo_query_tool` | Checks task status, model info, or credit balance (read-only). |
+| `tripo_run_tool` | Starts generation, texturing, rigging, or export tasks (may spend credits). |
+| `tripo_import_model` | Downloads a finished model into `Assets/Tripo/`. |

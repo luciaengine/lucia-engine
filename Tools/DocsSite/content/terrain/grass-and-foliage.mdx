@@ -1,0 +1,15 @@
+---
+title: Terrain grass and foliage
+description: Populate landscapes with GPU-instanced terrain grass, grass regions, modifier volumes, and scene wind response.
+sidebar:
+  order: 3
+---
+
+The `TerrainGrass` module renders dense, wind-animated grass blades and ground cover directly on top of terrain surfaces without hand-placing individual entities.
+
+## Grass regions and render modes
+
+- **Density & regions:** Drive grass placement from terrain surface layers, painted masks, or authored grass region volumes.
+- **Render modes:** Switch between geometry blades and billboarded clusters to match your target platform's GPU budget.
+- **Modifier volumes:** Place modifier volumes over paths, buildings, or clearing zones to flatten, tint, shorten, or exclude grass automatically.
+- **Wind integration:** Grass blades bend dynamically with the active `Wind` / `WindECS` field and gust direction.

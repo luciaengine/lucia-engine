@@ -1,0 +1,28 @@
+---
+title: Atmosphere, weather, and water
+description: Build dynamic skies, volumetric clouds, height and volumetric fog, rain and wet surfaces, oceans, and lakes.
+sidebar:
+  order: 4
+---
+
+Lucia includes dedicated environment modules for skies, clouds, fog, weather, and water that work together seamlessly across day and night cycles.
+
+## Skybox, day cycle, and night sky
+
+- **Day Cycle profiles:** Drive sun elevation, sky scattering, ambient tint, and exposure curves over time of day.
+- **Night sky:** Procedural starfield, moonlight, and horizon glow for nighttime scenes.
+- **Custom skyboxes:** Assign HDR equirectangular or cubemap textures for stylized or indoor environments.
+
+## Volumetric clouds and fog
+
+- **`VolumetricClouds`:** Ray-marched volumetric cloud layers with sun scattering, soft edges, wind drift, and temporal stabilization.
+- **`HeightFog` & `VolumetricFog`:** Distance and altitude-based atmospheric haze plus froxel-based volumetric fog for god rays and local light scattering.
+
+## Weather manager and rain
+
+The **Weather Manager** coordinates wind (`Wind` / `WindECS`), rain streaks, wet surface darkening and smoothness response, puddles, and physical camera lens raindrops.
+
+## Ocean, lakes, and rivers
+
+- **`Ocean`:** FFT-driven dynamic ocean waves, foam crests, storm presets, shoreline blending, and buoyancy queries for [Floating bodies](../physics/queries-and-events.mdx#floating-bodies).
+- **Lakes and water ripples:** Calm reflective water bodies with interactive surface ripples and planar/SSR reflections.

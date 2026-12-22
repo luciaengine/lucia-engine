@@ -1,0 +1,20 @@
+---
+title: Navigation surfaces and agents
+description: Bake navigation surfaces and steer autonomous characters around obstacles with Pathfinding and PathfindingECS.
+sidebar:
+  order: 1
+---
+
+Lucia's `Pathfinding` and `PathfindingECS` modules build walkable navigation surfaces over static meshes and terrain and steer agents cleanly along shortest paths.
+
+## Navigation surfaces
+
+Add a navigation surface to define the walkable bounds, agent radius, agent height, maximum climbable slope, and step height. Rebake in the editor or update local regions when level geometry changes.
+
+## Navigation agents
+
+Attach a navigation agent component to any character or AI entity:
+
+- Set a world-space destination to compute a path along the navigation surface.
+- Tune movement speed, acceleration, turning rate, and local avoidance radius so crowds flow smoothly around each other and around dynamic obstacles.
+- Combine agent velocity with [Motion Matching](../animation/animation-graphs-and-ik.mdx#motion-matching) or [AI state trees](ai-state-trees.mdx) for complete autonomous characters.

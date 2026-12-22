@@ -1,0 +1,22 @@
+---
+title: Editor UI authoring
+description: Build custom editor panels and inspectors using Lucia's UXML layouts, CSS stylesheets, and reusable control library.
+sidebar:
+  order: 7
+---
+
+Every panel in Lucia Editor is authored using the same `UI` module available to games: XML layout templates (`.uxml`), CSS stylesheets (`.css`), and C++ control bindings (`DockPanel`, `UIElement`, `ElementBuilder`).
+
+## Styling and tokens
+
+- Stylesheets support Flexbox layout, CSS custom properties (theme tokens), hover/focus/active states, transitions, transforms, and SVG backgrounds.
+- Use semantic theme variables rather than hardcoded hex colors so custom panels respect user theme preferences and high-DPI scaling.
+- Editor UI assets are staged alongside the executable at build time (`StageEditorAssets`) and support live CSS hot reload during development.
+
+## Creating a custom panel
+
+1. Subclass `DockPanel` and declare a panel ID and tab icon class (`DeclaredTabIconClass()`).
+2. Load your `.uxml` layout and `.css` stylesheet via the asset pipeline or construct controls procedurally with `UI::ElementBuilder`.
+3. Register the panel with `EditorPanelRegistry` so it appears in the **Panels** menu, persists in saved layouts, and supports multi-window docking.
+
+See [UI & localization](../ui/ui-overview.mdx) for full details on controls, text effects, tooltips, and game UI scaling.

@@ -1,0 +1,47 @@
+---
+title: The input system
+description: Bind keyboard, mouse, and gamepad actions, query pointer deltas, manage pointer lock, and handle mobile or speech input.
+sidebar:
+  order: 1
+---
+
+The `Input` module (`Engine/Modules/Input`) provides action-mapped and direct device queries for keyboards, mice, gamepads, touch/mobile feedback, and speech input.
+
+## Actions and contexts
+
+Group bindings into named **Input Contexts** (for example, `Gameplay`, `Vehicle`, or `Menu`) and hash identifiers at compile time with `HashInput(...)`:
+
+- Actions support digital press/release/repeat events and analog axes (mouse motion, scroll wheel, gamepad sticks and triggers).
+- Higher-priority contexts can mark an `ActionEvent` as `consumed = true` to block propagation to lower layers.
+- Host-reserved shortcuts (`ActionDesc::hostReserved`) stay routed to the editor shell while a game runs in Play Mode.
+
+## Pointer coordinates and pointer lock
+
+Pointer positions and deltas use `Mathematics::Vector2` in top-left-origin pixel space (`+Y` pointing down), matching the `UI` module's layout space.
+
+- Enable **Pointer Lock** for first-person and third-person cameras to capture relative mouse deltas cleanly without hitting screen edges.
+- Pressing **Escape** in editor Play Mode releases pointer lock so you can interact with editor panels immediately.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Input/InputSystem.h"
+using namespace GameEngine::Input;
+
+constexpr ActionId kJump = HashInput("Gameplay.Jump");
+Mathematics::Vector2 lookDelta = input.GetMouseDelta();
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Querying input in a C# gameplay system"
+if (Input.IsKeyDown(KeyCode.Space))
+{
+    Jump();
+}
+var lookDelta = Input.GetMouseDelta();
+```
+
+::::
+:::::

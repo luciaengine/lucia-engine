@@ -1,0 +1,25 @@
+---
+title: Sculpting and surface rules
+description: Shape terrain in the Terrain panel with brushes, procedural noise presets, slope/altitude surface rules, and material capture.
+sidebar:
+  order: 2
+---
+
+Open the **Terrain** panel in Lucia Editor to sculpt elevation, paint biomes, and author automatic surface shading rules.
+
+## Terrain brushes
+
+- **Raise / Lower:** Elevate ridges or carve valleys with adjustable radius, strength, and falloff curves.
+- **Smooth & Flatten:** Blend sharp transitions or level buildable plateaus for architecture and roads.
+- **Stamp & Noise presets:** Apply procedural ridged, fBM, or Voronoi noise stamps directly into the heightfield.
+- **Undo & autosave:** Unsaved terrain edits are backed up alongside your scene in `.Editor/Backups/` and participate in editor Undo/Redo.
+
+## Surface rules and material capture
+
+Rather than hand-painting every square meter, define **Surface Rules** that blend terrain layers automatically by altitude, slope angle, curvature, and noise masks (for example: grass on flat lowlands, exposed rock on steep cliffs, snow above the tree line).
+
+Use **Material Capture** to bake complex multi-layer terrain materials into virtual material textures for consistent runtime frame times.
+
+## Terrain shadows
+
+Terrain casts and receives cascaded directional shadows and supports horizon-based self-shadowing for dramatic low-angle sunlight across distant mountain ranges.

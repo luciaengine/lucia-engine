@@ -1,0 +1,19 @@
+---
+title: Audio playback, acoustics, and synthesis
+description: Play 2D and 3D spatial audio, configure acoustic scenes, route physics impacts, and synthesize procedural sound.
+sidebar:
+  order: 1
+---
+
+The `Audio` module (`Engine/Modules/Audio`) handles multi-channel playback, 3D spatialization, room acoustics, physics-driven impact audio, and procedural synthesis.
+
+## Playback and formats
+
+Import standard audio formats (`.wav`, `.ogg`, `.mp3`, `.flac`) into `Assets/`. Play one-shot effects or looping ambient beds through `AudioSystem` from C++ or C# (`AudioScriptApi.h`), with per-bus volume controls in the editor **Mixer** panel and a global **Audio Mute** toggle in the toolbar.
+
+## Spatialization and acoustics
+
+- **3D spatializer:** Attenuates and pans emitters relative to the active audio listener with configurable handedness (`SpatializerHandedness.h`).
+- **Acoustic scenes (`AcousticScene.h`):** Models reflections, occlusion, and reverb zones based on surrounding level geometry.
+- **Physics audio routing (`PhysicsAudioRouter.h` & `SurfaceAudioProfile.h`):** Automatically triggers material-matched impact, rolling, and scraping sounds from Jolt collision impulses.
+- **Procedural audio (`ProceduralAudioSynth.h` & `ProceduralAudioCache.h`):** Generate and cache procedural sound effects at runtime.

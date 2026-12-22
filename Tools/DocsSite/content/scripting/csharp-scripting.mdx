@@ -1,0 +1,30 @@
+---
+title: C# scripting and hot reload
+description: Write hot-reloadable C# game scripts on CoreCLR (.NET 10) with Lucia's resident compile server.
+sidebar:
+  order: 2
+---
+
+Lucia hosts **CoreCLR (.NET 10)** in-process with a resident compile server (`CompileServerHost`). Edit any `.cs` file under `Assets/` and save: the compile server rebuilds your game assembly incrementally and Lucia hot-swaps the new assembly into the running editor without restarting.
+
+## Project setup
+
+When you open a project, Lucia generates `GameEngine.Scripts.csproj` at the project root beside `Assets/`.
+
+- Place all `.cs` gameplay scripts inside `Assets/` (subfolders are compiled automatically).
+- Add NuGet packages directly to `GameEngine.Scripts.csproj` and commit it to version control.
+- Do not edit or commit `GameEngine.Scripts.Engine.props` or `GameEngine.Scripts.Engine.targets`; the editor regenerates these machine-specific import files whenever the project opens.
+
+## Hot reload best practices
+
+1. **Store state in ECS components**, not in static C# fields, so entity state survives assembly reloads cleanly.
+2. **Release unmanaged subscriptions** (event callbacks, timers, or main-thread posts) when your system shuts down or before reload swaps the assembly.
+3. **Avoid blocking the main thread:** Offload heavy CPU work to background tasks and marshal engine mutations back to the main thread.
+
+## Logging and initialization
+
+Use Lucia's managed logging API to emit messages into the editor **Log** panel with severity levels and channels. Methods marked for load-time initialization run automatically after each assembly load and hot reload, making them ideal for registering custom AI tasks, input actions, or debug commands.
+
+:::tip
+In Play Mode, script exceptions are caught and reported in the **Log** panel with full C# stack traces without crashing Lucia Editor.
+:::

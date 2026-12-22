@@ -1,0 +1,62 @@
+---
+title: Building from source
+description: Configure CMake presets, install dependencies with vcpkg, and compile Lucia Engine on Windows, macOS, Linux, and WebAssembly.
+sidebar:
+  order: 2
+---
+
+Lucia Engine is a C++20 codebase built with **CMake 3.25+**, **vcpkg** in manifest mode, and **.NET 10** for CoreCLR hot-reload scripting. All build presets are defined in `CMakePresets.json` at the repository root.
+
+## Prerequisites
+
+- **All platforms:** Git, CMake 3.25 or newer, Ninja (recommended for fast incremental builds), Python 3, and the .NET 10 SDK.
+- **Windows:** Visual Studio 2026 (or 2022) with Desktop Development with C++ and the Vulkan SDK.
+- **macOS:** Xcode Command Line Tools on Apple Silicon (`arm64`) or Intel (`x64`).
+- **Linux / SteamOS:** Clang or GCC with C++20 support, Vulkan development headers, and X11/Wayland packages (see [`BUILD.md`](https://github.com/luciaengine/lucia-engine/blob/main/BUILD.md)).
+
+## Recommended CMake presets
+
+| Platform | Preset | Notes |
+| --- | --- | --- |
+| Windows | `vs2026-x64-local` | Daily Visual Studio driver (no unity build; single-file incremental edits). |
+| Windows (fast CLI) | `ninja-x64-local` | Fastest incremental iteration from a VS Developer Shell. |
+| macOS (Apple Silicon) | `macos-arm64-ninja` | Recommended macOS preset; `macos-arm64-editor-fast` for rapid editor iteration. |
+| Linux | `linux-x64-local` | Standard Linux desktop preset (`-unity` variant for cold builds). |
+| Steam Deck | `steamdeck-x64-local` | SteamOS runtime preset. |
+| WebAssembly | `wasm-release` / `wasm-debug` | Emscripten WebGPU build for the Web Player and Web Editor. |
+
+## Build configurations
+
+- **`DebugFast`** — Default daily configuration: assertions enabled, warnings treated as errors, and practical interactive frame rates.
+- **`Debug`** — Full unoptimized runtime checks; slower in the editor.
+- **`Release`** — Optimized build; always use `Release` for performance profiling and benchmarks.
+
+```bash title="Configure and build the Editor"
+# Windows (Visual Studio)
+cmake --preset vs2026-x64-local -DBUILD_TESTING=ON
+cmake --build --preset vs2026-x64-local --config DebugFast --target Editor -j 12
+
+# macOS (Apple Silicon, Ninja)
+cmake --preset macos-arm64-ninja -DBUILD_TESTING=ON
+cmake --build --preset macos-arm64-ninja --target Editor -j 12
+
+# Linux
+cmake --preset linux-x64-local -DBUILD_TESTING=ON
+cmake --build --preset linux-x64-local --target Editor -j 12
+```
+
+## Running tests
+
+Tests are disabled by default; enable them with `-DBUILD_TESTING=ON`. Each subsystem compiles its own Google Test executable under `build/<preset>/bin/<config>/Tests/`.
+
+```bash title="List and run focused test suites"
+# List registered test executables
+ctest --test-dir build/macos-arm64-ninja -N
+
+# Run a single suite directly
+./build/macos-arm64-ninja/bin/DebugFast/Tests/ECSTests
+```
+
+:::tip
+Build only the targets affected by your change (`Editor`, `Player`, or the specific test target) rather than the entire repository tree.
+:::

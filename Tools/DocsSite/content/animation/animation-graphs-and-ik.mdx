@@ -1,0 +1,35 @@
+---
+title: Animation graphs, Foot IK, and Motion Matching
+description: Build state-machine blend graphs, ground character feet with Foot IK, and drive responsive locomotion with Motion Matching.
+sidebar:
+  order: 2
+---
+
+Combine animation state machines, inverse kinematics, and pose-matching locomotion for responsive characters.
+
+## Animation graphs
+
+Author `.animgraph` assets in the **Graph** editor panel to blend clips using parameters driven by gameplay code:
+
+- State machines with crossfade transitions and interrupt rules.
+- 1D and 2D blend spaces (for example, speed and strafe direction).
+- Layered additive and masked upper-body blending (aiming, waving, or carrying items while running).
+
+## Foot IK
+
+Enable **Foot IK** on humanoid characters to raycast beneath each foot, adjust ankle pitch/roll to match uneven slopes and stairs, and lower pelvis height when one foot steps down so knees never hyper-extend.
+
+## Motion Matching
+
+Enable the **Motion Matching** (`motion-matching`) package in Package Manager to access the built-in `Locomotion.animgraph`:
+
+:::steps
+
+1. Enable **Motion Matching** in **Package Manager**.
+2. Assign a rigged humanoid model with embedded locomotion clips (idle, walk, run, starts, stops, and turns).
+3. Attach `Locomotion.animgraph` to the character's Animator (or duplicate it into `Assets/` to tune responsiveness and blend weights).
+4. Feed desired velocity and trajectory from your character controller; Motion Matching continuously selects the best-fitting pose, locks planted feet, and checks upcoming paths for obstacles.
+
+:::
+
+**Upstream:** Nearest-neighbor pose search adapted from [GuilhermeGSousa/godot-motion-matching](https://github.com/GuilhermeGSousa/godot-motion-matching) (MIT).

@@ -1,0 +1,25 @@
+---
+title: Lighting, shadows, and global illumination
+description: Configure Forward+ clustered lights, cascaded shadows, real-time DDGI, reflection probes, SSR, GTAO, and lightmap baking.
+sidebar:
+  order: 3
+---
+
+Lucia combines real-time GPU-driven lighting with optional baked static lightmaps so projects can scale from stylized 2D games to large open worlds.
+
+## Direct lighting and shadows
+
+- **Forward+ clustered lighting:** Supports large numbers of dynamic point and spot lights culled into 3D frustum clusters on the GPU.
+- **Cascaded shadow maps (CSM):** Directional sunlight shadows with configurable cascade splits, bias controls, and shadow-casting toggles per mesh.
+
+## Global illumination and ambient occlusion
+
+- **Dynamic Diffuse Global Illumination (DDGI):** Real-time probe-based indirect bounce lighting updated continuously on the GPU, including two-level GI volumes for large scenes.
+- **Ground-Truth Ambient Occlusion (GTAO):** High-quality screen-space contact shadows and crevice darkening.
+- **Lightmap baking (`lightmap-baking` package):** Optional GPU/CPU path-traced UV1 lightmap baker producing directional shadow masks and denoised HDR diffuse irradiance maps up to 8K resolution. Combine with [Foil UV unwrapper](../packages/tree-generator-and-foil.mdx#foil-uv-unwrapper) for clean UV1 charts.
+
+## Reflections
+
+- **Local reflection probes:** Box-projected cubemap probes for room-accurate specular reflections.
+- **Screen-space reflections (SSR):** Dynamic glossy reflections traced against the depth buffer.
+- **Planar reflections:** Real-time mirror capture pass for flat water surfaces, puddles, and polished floors.

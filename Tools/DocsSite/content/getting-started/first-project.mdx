@@ -1,0 +1,61 @@
+---
+title: Your first project
+description: Create a Lucia Engine project, navigate the editor, save scenes, and export a playable build.
+sidebar:
+  order: 1
+---
+
+Lucia Engine stores each game as a self-contained folder on disk. Your authored scenes, scripts, models, textures, and materials live under `Assets/`. The editor keeps project configuration in `.Editor/` and derived caches in `.Cache/` and `AssetDatabase.assetdb` beside it.
+
+## Launch the editor
+
+Download a prebuilt release from [Lucia Engine Releases](https://github.com/luciaengine/lucia-engine/releases) or build from source following [Building from source](building-from-source.mdx).
+
+When launched without arguments, the editor opens the **Project Picker** where you can create a new project, open an existing folder, or select a recent project. You can also launch directly into a project and scene from the command line:
+
+```bash title="Launch Lucia Editor directly into a project and scene"
+# macOS
+./build/macos-arm64-ninja/bin/DebugFast/Apps/Editor/Editor.app/Contents/MacOS/Editor \
+  --project ~/Projects/MyGame --scene Assets/Scenes/Main.scene
+
+# Windows
+build\vs2026-x64-local\bin\DebugFast\Apps\Editor\Editor.exe --project C:\Projects\MyGame
+
+# Linux
+./build/linux-x64-local/bin/DebugFast/Apps/Editor/Editor --project ~/Projects/MyGame
+```
+
+Pass `--window <width>x<height>+<x>+<y>` to open the editor at an exact pixel size and position, which is useful for repeatable captures and multi-monitor layouts.
+
+## Create a project
+
+:::steps
+
+1. Open the **Project Picker** and select **New Project**.
+2. Choose a starter template (**Blank** for a minimal sky, sun, camera, and horizon fog, or **Basic 3D** for a starter ground plane and primitives).
+3. Enter a project name and pick a parent directory outside the engine checkout and its `build/` folder.
+4. Click **Create Project**. Lucia initializes `Assets/`, generates `GameEngine.Scripts.csproj` for C# scripting, and opens the startup scene.
+
+:::
+
+## Project layout
+
+| Path | Committed to VCS | Purpose |
+| --- | --- | --- |
+| `Assets/` | Yes | Scenes (`.scene`), C# scripts (`.cs`), models, textures, materials, shaders, audio, UI, and prefabs. |
+| `Packages/manifest.json` | Yes | Enabled and disabled built-in or external packages for the project. |
+| `.Editor/ProjectSettings.json` | Yes | Project-level editor configuration, including `project.startupScene`. |
+| `GameEngine.Scripts.csproj` | Yes | C# script project for your IDE and NuGet package references. |
+| `.Cache/`, `AssetDatabase.assetdb`, `obj/` | No | Derived caches, asset index, and generated build props/targets. |
+
+## Save scenes and recover work
+
+Press **Cmd+S** on macOS or **Ctrl+S** on Windows and Linux to save the active `.scene` file. Use **Cmd+Shift+S** / **Ctrl+Shift+S** to save under a new path.
+
+While a scene has unsaved edits, Lucia writes periodic backups under `.Editor/Backups/`. If the editor exits unexpectedly, reopening that scene offers to restore or discard the backup. Configure backup cadence under **Settings > Project Settings > Scene**.
+
+## Enter Play Mode and export
+
+Click **Play** in the top toolbar to run C# and native gameplay systems directly in the editor. Stop Play Mode to restore the edited scene state.
+
+When you are ready to share a standalone build, open **Build** (`Panels > Build`), add your scenes, choose a target platform, and click **Build**. See [Game builds and publishing](../publishing/game-publishing.mdx) for export requirements, Steam packaging, and Web/Mobile targets.

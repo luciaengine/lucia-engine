@@ -1,0 +1,39 @@
+---
+title: Native C++ scripting
+description: Author native C++ game modules, register ECS components with ComponentScanner markers, and expose APIs to C#.
+sidebar:
+  order: 3
+---
+
+For performance-critical simulation, custom engine subsystems, or direct integration with C/C++ libraries, Lucia supports **native C++ game modules** (`Engine/Modules/NativeScripting`) alongside C# scripts.
+
+## Native user systems
+
+Native modules register ECS systems directly with the engine scheduler, including custom update cadences (fixed physics step, variable gameplay frame, or real-time unpaused cadence for UI and pause menus) and post-simulation hooks.
+
+## Component scanner markers
+
+Lucia's `ComponentScanner` tool (`Tools/ComponentScanner`) parses C++ headers annotated with `// @ge-` markers to automatically generate reflection metadata, Inspector UI bindings, scene serialization, and C# interop bindings.
+
+```cpp title="Annotated native component example"
+// @ge-component(Category="Gameplay", DisplayName="Health")
+struct HealthComponent
+{
+    // @ge-field(Min=0.0f)
+    float Current = 100.0f;
+
+    // @ge-field(Min=1.0f)
+    float Maximum = 100.0f;
+};
+```
+
+## Exposing functions to C#
+
+The `InteropGenerator` (`Managed/InteropGenerator`) and `Scripting.ABI` projects bridge native C++ functions to managed C# with blittable structs, string views, and zero-allocation handle marshaling.
+
+- Declare exported C-ABI entry points in your module's script API header.
+- Pass handles (`Entity`, asset GUIDs, texture handles) by value and return fixed-size structs or UTF-8 string views to avoid heap churn across the native/managed boundary.
+
+## Logging channels and memory
+
+Use `Logger::Log::Info`, `Warn`, and `Error` with channel tags so native diagnostics appear alongside managed logs in the **Log** panel. For high-frequency allocations, use Lucia's frame and pool allocators in `Engine/Modules/Memory`.

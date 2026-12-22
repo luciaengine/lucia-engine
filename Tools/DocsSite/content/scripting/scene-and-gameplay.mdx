@@ -1,0 +1,32 @@
+---
+title: Scenes, prefabs, and gameplay APIs
+description: Load scenes, spawn prefabs, raycast from the cursor, manage save files, gameplay tags, and networking.
+sidebar:
+  order: 4
+---
+
+Lucia provides matching C++ and C# gameplay APIs for everyday game systems.
+
+## Scenes and prefabs
+
+- **Scene loading:** Load or transition `.scene` assets asynchronously through the scene loader and wait for the scene-ready-to-show signal before fading in gameplay or dismissing a loading screen.
+- **Prefabs:** Instantiate reusable `.prefab` hierarchies at runtime with position, rotation, and parent overrides.
+- **Transform hierarchy:** Parent and unparent entities dynamically; local transforms propagate to world matrices automatically each frame.
+
+## Picking and raycasts
+
+Convert a screen-space cursor position into a world-space ray with **Screen Point to Ray**, then query the scene BVH (`SceneBvh`) or Jolt physics world (`PhysicsQuery`) to pick meshes, terrain, or colliders.
+
+## Simulation clock
+
+Lucia separates **gameplay delta time** (scaled by time scale and clamped to prevent spiral-of-death spikes; zero while paused) from **real frame delta time** (continues ticking during pause menus and transitions).
+
+## Persistence, tags, and networking
+
+| System | Purpose |
+| --- | --- |
+| **Save files & Player settings** | Platform-appropriate user data paths for persistent saves and graphics/audio preferences. |
+| **Gameplay tags** | Hierarchical string-hashed tags for abilities, states, and damage types. |
+| **Achievements** | Unified achievement API routed through `PlatformServices` (including Steam). |
+| **Networking** | `Networking` and `NetworkingECS` modules for multiplayer replication and session transport. |
+| **Debug draw** | Immediate-mode 3D lines, boxes, spheres, and text for visualizing gameplay logic in Scene and Game views. |

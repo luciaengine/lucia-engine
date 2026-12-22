@@ -1,0 +1,24 @@
+---
+title: Level design and PolyMesh
+description: Build architectural blockouts, walls, roofs, trim sheets, rocks, rubble, and bounds-linted scenes with the LevelDesign module.
+sidebar:
+  order: 3
+---
+
+The `LevelDesign` module (`Engine/Modules/LevelDesign`) provides editable polygon mesh (`PolyMesh`) geometry tools and procedural environment generators for rapid grayboxing and production level assembly.
+
+## Module components
+
+| Header | Purpose |
+| --- | --- |
+| `LevelDesign/PolyMesh.h` | Editable polygon mesh representation for architectural blockout and modification. |
+| `LevelDesign/MeshOps.h`, `MeshCut.h` | Extrusion, beveling, slicing, and boolean-style mesh cutting. |
+| `LevelDesign/LevelWalls.h`, `LevelRoofs.h` | Parametric architectural wall and roof generation. |
+| `LevelDesign/TrimSheet.h` | Trim-sheet UV mapping for modular structures. |
+| `LevelDesign/RockGeometry.h`, `RubbleGenerator.h` | Procedural boulders, cliff rocks, and debris scatter. |
+| `LevelDesign/ConveyorGeometry.h` | Procedural conveyor belts and industrial paths. |
+| `LevelDesign/LevelWear.h` | Edge wear and weathering mask generation. |
+| `LevelDesign/AssemblyRecipe.h`, `SpatialPlacement.h` | Rule-based spatial placement and assembly recipes. |
+| `LevelDesign/SceneBoundsLint.h` | Automated bounds checking to flag floating or out-of-range geometry. |
+
+Pair `PolyMesh` blockouts with [Foil UV unwrapper](../packages/tree-generator-and-foil.mdx#foil-uv-unwrapper) for lightmap-ready UVs and [Procedural material graphs](../rendering/materials-and-shaders.mdx#procedural-material-graphs) for seamless surfaces.

@@ -1,0 +1,30 @@
+---
+title: Contributing to Lucia Engine
+description: Learn Lucia's module layout, coding style, job system, GPU frame discipline, and testing workflow for engine contributors.
+sidebar:
+  order: 1
+---
+
+Lucia Engine is open-source under the **MIT License** and welcomes bug fixes, rendering and tooling improvements, documentation updates, and community packages.
+
+## Repository map
+
+| Folder | Contents |
+| --- | --- |
+| `Engine/Modules/` | Core C++20 engine libraries (ECS, Rendering, Physics, Audio, Terrain, UI, AI, Animation, Networking, and more). |
+| `Apps/Editor/` | Lucia Editor application and dockable panels. |
+| `Apps/Player/` | Standalone desktop, mobile, and web game runtime. |
+| `Managed/` | CoreCLR host, C# ABI bindings, interop generator, and resident compile server. |
+| `Packages/` | Built-in modular packages (Humanoid, OpenPencil, Compositor, Editroom, EzTree, Foil, tinyNeDO, and more). |
+| `Tests/` | Per-module Google Test suites. |
+| `Tools/` | Asset cookers, `ComponentScanner`, `ShaderCook`, `DocsSite`, and build scripts. |
+
+## Engineering practices
+
+- **Code style:** Follow [`CodingStyle.md`](https://github.com/luciaengine/lucia-engine/blob/main/CodingStyle.md) and [`CONTRIBUTING.md`](https://github.com/luciaengine/lucia-engine/blob/main/CONTRIBUTING.md).
+- **Warnings as errors:** All changes must compile cleanly in `DebugFast` with warnings treated as errors.
+- **Focused tests:** Ship a red-first Google Test for every behavioral change and run the affected module suites in full.
+- **GPU & threading discipline:** Use `JobSystem` channels for background work, respect per-frame GPU ring buffers (`frames in flight`), and never synthesize OS input in automated tests.
+- **License compliance:** Only adopt MIT-compatible third-party code and record every upstream license notice in `THIRD_PARTY_NOTICES.md`.
+
+Join the community on [Discord](https://discord.gg/WG9GAa8JgD) or browse issues on [GitHub](https://github.com/luciaengine/lucia-engine).

@@ -38,7 +38,7 @@ class WebPanel : public DockPanel
 
     /// Engine documentation; also the panel's first-run start page (afterwards the
     /// last user-entered URL is restored from editor preferences).
-    static constexpr const char* kHelpDocsURL = "https://www.openengine.dev/docs/";
+    static constexpr const char* kHelpDocsURL = "https://luciaengine.com/docs/";
 
     explicit WebPanel(std::string title = "Web", std::string startURL = {},
                       std::filesystem::path bundledApp = {});

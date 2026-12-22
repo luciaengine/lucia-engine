@@ -1,0 +1,27 @@
+---
+title: Animation clips, events, and retargeting
+description: Import skeletal clips, compress animations, author clip events, optimize with bone LOD, and retarget humanoid skeletons.
+sidebar:
+  order: 1
+---
+
+The `Animation` module (`Engine/Modules/Animation`) drives skeletal meshes, blend shapes (morph targets), value curves, and 2D sprite playback.
+
+## Clips and glTF schema
+
+Import skeletal clips from `.glb`, `.gltf`, `.fbx`, or `.blend` files. Lucia reads clip metadata (looping, playback speed, root-motion bone, translation mode, and named animation events) from glTF extras or from the **Animation** editor window.
+
+- **Clip compression:** Quantizes rotation and translation tracks to shrink memory footprint with minimal visual error.
+- **Bone LOD:** Reduces evaluated bone counts on distant characters to keep crowd animation fast.
+- **Value curves:** Animate arbitrary scalar or color properties along Bezier/Hermite curves in the **Curves** and **Dope Sheet** views.
+
+## Animation events
+
+Place named events on clip timelines (such as footstep impacts, weapon hitboxes, or VFX triggers). Poll fired events each frame from C++ or C# (`AnimatorApi.PollEvents`) so gameplay logic stays synchronized with visual motion.
+
+## Humanoid retargeting
+
+Play clips authored on one humanoid rig onto any other humanoid character skeleton:
+
+1. Map or auto-detect standard humanoid bones (hips, spine, limbs, head, hands) on both source and target skeletons.
+2. Lucia retargets normalized local rotations and root motion proportions at runtime, preserving foot contact and posture across differing character heights.
