@@ -127,7 +127,7 @@ namespace GameEngine.ManagedBindingTests
         public void IdZeroIsRefusedByTheThunkOfTheCall(string function)
         {
             StringId none = new StringId(0);
-            TestDelegate call = function switch
+            Action call = function switch
             {
                 "Input.GetActionState" => () => Input.GetActionState(none),
                 "Input.RegisterAction" => () => Input.RegisterAction(none, Jump, ActionKind.Button),
