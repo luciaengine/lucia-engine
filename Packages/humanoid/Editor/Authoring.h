@@ -453,6 +453,7 @@ public:
     }
 
     std::optional<FaceShape> Face;
+    std::optional<HeadFaceFrame> ImportedFace;
     std::array<glm::vec3, 2> EyeCenters{};
 
     std::array<Image::Image8, 2> Iris, Sclera;
@@ -674,6 +675,60 @@ public:
         return true;
     }
 
+    static std::optional<HeadFaceFrame> DetectHeadFaceFrame(const CharacterDocument& doc)
+    {
+        const auto& model = doc.Model;
+        if (!model.contains("nodes") || !model["nodes"].is_array())
+            return std::nullopt;
+        PreviewRig rig;
+        rig.Evaluate(doc, nullptr, 0.f);
+        if (rig.World.empty())
+            return std::nullopt;
+
+        const auto& nodes = model["nodes"];
+        std::optional<size_t> leftIdx, rightIdx, headIdx;
+        for (size_t i = 0; i < nodes.size() && i < rig.World.size(); ++i)
+        {
+            const std::string name = ToLowerAscii(nodes[i].value("name", std::string()));
+            if (name == "l_eye" || name == "left_eye" || name == "eye_l" || name == "lefteye" ||
+                name == "mixamorig:lefteye")
+                leftIdx = i;
+            else if (name == "r_eye" || name == "right_eye" || name == "eye_r" || name == "righteye" ||
+                     name == "mixamorig:righteye")
+                rightIdx = i;
+            else if (name == "head" || name == "mixamorig:head")
+                headIdx = i;
+        }
+        if (!leftIdx || !rightIdx)
+            return std::nullopt;
+
+        // Express eye and head positions in the same X-mirrored space as loaded GLB vertices.
+        glm::mat4 mirror(1.f);
+        mirror[0][0] = -1.f;
+        const glm::vec3 leftEye = glm::vec3(mirror * rig.World[*leftIdx][3]);
+        const glm::vec3 rightEye = glm::vec3(mirror * rig.World[*rightIdx][3]);
+        const float interocular = glm::length(rightEye - leftEye);
+        if (interocular <= 1e-4f)
+            return std::nullopt;
+
+        HeadFaceFrame frame;
+        frame.Eyes = (leftEye + rightEye) * 0.5f;
+        frame.Up = glm::vec3(0.f, 1.f, 0.f);
+        const glm::vec3 horiz(rightEye.x - leftEye.x, 0.f, rightEye.z - leftEye.z);
+        frame.Right = glm::length(horiz) > 1e-5f ? glm::normalize(horiz) : glm::normalize(rightEye - leftEye);
+        frame.Forward = glm::normalize(glm::cross(frame.Up, frame.Right));
+        if (headIdx)
+        {
+            const glm::vec3 headPos = glm::vec3(mirror * rig.World[*headIdx][3]);
+            if (glm::dot(frame.Forward, frame.Eyes - headPos) < 0.f)
+                frame.Forward = -frame.Forward;
+        }
+        frame.UnitsPerCm = interocular / 6.4f;
+        frame.Shape.Eyes = glm::vec3(0.f);
+        frame.Shape.Scale = 1.f;
+        return frame;
+    }
+
     bool Load(const CharacterDocument& doc)
     {
         auto model = std::make_unique<ModelAsset>(GUID::Generate(), "Preview.glb");
@@ -681,6 +736,9 @@ public:
         if (!model->LoadFromData({reinterpret_cast<const uint8*>(data.data()), data.size()}))
             return false;
         PreviousCloth.clear();
+        ImportedFace.reset();
+        if (!Starter && !Face)
+            ImportedFace = DetectHeadFaceFrame(doc);
         m_Model = std::move(model);
         const auto& images = m_Model->GetEmbeddedImages();
         m_BaseColors.clear();
@@ -959,6 +1017,20 @@ public:
         const auto& model = doc.Model;
         if (Face)
             model.at("face").get_to(Face->Weights);
+        if (ImportedFace)
+        {
+            ImportedFace->Shape.Weights.fill(0.f);
+            if (model.contains("asset") && model["asset"].is_object() &&
+                model["asset"].contains("extras") && model["asset"]["extras"].is_object() &&
+                model["asset"]["extras"].contains("luciaFace") &&
+                model["asset"]["extras"]["luciaFace"].is_array())
+            {
+                const auto& weights = model["asset"]["extras"]["luciaFace"];
+                for (size_t wi = 0; wi < FaceShape::Labels.size() && wi < weights.size(); ++wi)
+                    if (weights[wi].is_number())
+                        ImportedFace->Shape.Weights[wi] = weights[wi].get<float>();
+            }
+        }
         if (Rig || (Skeleton && page == "Pose"))
             for (const auto& [a, b] : rig.Bones)
             {
@@ -1091,6 +1163,8 @@ public:
             for (size_t v = 0; v < vertices.size(); ++v)
             {
                 auto p = detail.Apply(glm::make_vec3(vertices[v].Position));
+                if (ImportedFace)
+                    p = ImportedFace->Apply(p);
                 if (Starter && (inspectFeet || !Clothing) && name.ends_with("foot"))
                     p = detail.BareFoot(p);
                 if (Face && i == 0)

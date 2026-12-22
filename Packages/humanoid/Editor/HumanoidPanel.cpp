@@ -677,6 +677,15 @@ std::string HumanoidPanel::OpenFile(const std::filesystem::path& path, bool proj
     m_Page = "Body";
     m_Name = PathToUtf8(path.stem());
     ResetPreview();
+    if (m_View.ImportedFace)
+    {
+        auto& extras = m_Document.Model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = Json::object();
+        if (!extras.contains("luciaFace") || !extras["luciaFace"].is_array() ||
+            extras["luciaFace"].size() != FaceShape::Labels.size())
+            extras["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+    }
     m_Clips = clips;
     m_View.Fabric = outfit;
     m_View.Drawings = std::move(references.Drawings);
@@ -2318,6 +2327,28 @@ void HumanoidPanel::Refresh()
         AddAnimation(*fields);
     else if (m_Page == "Dynamics")
         AddDynamics(*fields);
+    else if (!m_View.Face && !m_Starter && m_Page == "Face" && m_View.ImportedFace)
+    {
+        auto& extras = m_Document.Model["asset"]["extras"];
+        if (!extras.is_object())
+            extras = Json::object();
+        if (!extras.contains("luciaFace") || !extras["luciaFace"].is_array() ||
+            extras["luciaFace"].size() != FaceShape::Labels.size())
+            extras["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+        auto& section = Section(*fields, "Face");
+        for (size_t i = 0; i < FaceShape::Labels.size(); ++i)
+        {
+            const float value = extras["luciaFace"][i].is_number() ? extras["luciaFace"][i].get<float>() : 0.f;
+            Control(section, FaceShape::Labels[i], value,
+                    [this, i](float v) { m_Document.Model["asset"]["extras"]["luciaFace"][i] = v; },
+                    -1.f, 1.f, "Face");
+        }
+        InspectorUI::AddActionButton(&section, "humanoid-template", "Reset face", [this] {
+            m_Document.Model["asset"]["extras"]["luciaFace"] = std::vector<float>(FaceShape::Labels.size(), 0.f);
+            Refresh();
+        });
+        AddMaterials(*fields);
+    }
     else
     {
         if (m_Page == "Clothing" && m_Starter)
@@ -2883,7 +2914,8 @@ void HumanoidPanel::AddMaterials(UIElement& fields)
         else if (m_Page != "Style" && m_Page != PageFor(title) &&
             !(title == "Nails" && (m_Page == "Hands" || m_Page == "Feet")) &&
             !(m_Page == "Clothing" && title == "Jacket") &&
-            !(m_Page == "Face" && title == "Skin"))
+            !(m_Page == "Face" && title == "Skin") &&
+            !(!m_Starter && m_Page == "Face" && materials.size() == 1))
             continue;
         auto& section = Section(fields, title);
         const auto pbr = material.value("pbrMetallicRoughness", Json::object());

@@ -691,6 +691,42 @@ TEST(Humanoid, NeutralFaceUsesEyeSpaceAndLeavesNeckFixed)
     EXPECT_EQ(shape.Apply({-6, 158, 11}).x, -shape.Apply({6, 158, 11}).x);
 }
 
+TEST(Humanoid, HeadFaceFrameDetectsBipedEyeRigAndDeformsFaceOnly)
+{
+    using namespace GameEngine::Humanoid;
+    CharacterDocument doc;
+    doc.Model = {
+        {"meshes", nlohmann::json::array({{{"name", "Body"}}})},
+        {"skins", nlohmann::json::array({{{"joints", nlohmann::json::array({0, 1, 2})}}})},
+        {"nodes", nlohmann::json::array({
+            {{"name", "Head"}, {"translation", {0.0, 0.8926, 0.0}}, {"children", {1, 2}}},
+            {{"name", "L_Eye"}, {"translation", {0.043, 0.0312, -0.0215}}},
+            {{"name", "R_Eye"}, {"translation", {0.043, 0.0312, 0.0215}}}
+        })}
+    };
+
+    const auto detected = CharacterPreview::DetectHeadFaceFrame(doc);
+    ASSERT_TRUE(detected.has_value());
+    // Vertices are X-mirrored relative to raw glTF, so +X facing becomes -X in model space.
+    EXPECT_NEAR(detected->Forward.x, -1.f, 1e-4f);
+    EXPECT_NEAR(detected->UnitsPerCm, 0.043f / 6.4f, 1e-5f);
+
+    HeadFaceFrame frame = *detected;
+    frame.Shape.Weights[1] = 1.f; // Jaw width
+    frame.Shape.Weights[3] = 1.f; // Nose length
+
+    const glm::vec3 noseTip = frame.Eyes + frame.Forward * (4.f * frame.UnitsPerCm) - frame.Up * (2.8f * frame.UnitsPerCm);
+    const glm::vec3 movedNose = frame.Apply(noseTip);
+    EXPECT_GT(glm::dot(movedNose - noseTip, frame.Forward), 1e-4f);
+
+    const glm::vec3 jawPoint = frame.Eyes + frame.Right * (5.f * frame.UnitsPerCm) - frame.Up * (6.f * frame.UnitsPerCm);
+    const glm::vec3 movedJaw = frame.Apply(jawPoint);
+    EXPECT_GT(glm::length(movedJaw - jawPoint), 1e-4f);
+
+    const glm::vec3 torsoPoint(0.f, 0.50f, 0.f);
+    EXPECT_EQ(frame.Apply(torsoPoint), torsoPoint);
+}
+
 TEST(Humanoid, HairSidecarUsesTheHairToggleAndSurvivesFaceEdits)
 {
     using namespace GameEngine::Humanoid;
