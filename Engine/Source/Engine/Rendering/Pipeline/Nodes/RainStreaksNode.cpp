@@ -48,8 +48,16 @@ struct RainStreakPushConstants
     int32_t cellCountZ = 25;
     float waterDropSize = 1.0f;
     float fallingRainSizeOffset = 0.0f;
+    float dofFocusDistance = 10.0f;
+    float dofApertureMeters = 0.0f;
+    float dofMaxRadiusPx = 0.0f;
+    float dofEnabled = 0.0f;
+    float pad0 = 0.0f;
+    float pad1 = 0.0f;
+    float pad2 = 0.0f;
+    float pad3 = 0.0f;
 };
-static_assert(sizeof(RainStreakPushConstants) == 64, "RainStreakPushConstants must match rain_streak_params.glsl");
+static_assert(sizeof(RainStreakPushConstants) == 96, "RainStreakPushConstants must match rain_streak_params.glsl");
 
 struct WeatherParticlePushConstants
 {
@@ -59,10 +67,18 @@ struct WeatherParticlePushConstants
     float dropScale = 1.0f;
     float shutterSeconds = 0.016f;
     float fadeDistance = 28.0f;
+    float dofFocusDistance = 10.0f;
+    float dofApertureMeters = 0.0f;
+    float dofMaxRadiusPx = 0.0f;
+    float dofEnabled = 0.0f;
     float pad0 = 0.0f;
     float pad1 = 0.0f;
+    float pad2 = 0.0f;
+    float pad3 = 0.0f;
+    float pad4 = 0.0f;
+    float pad5 = 0.0f;
 };
-static_assert(sizeof(WeatherParticlePushConstants) == 32, "WeatherParticlePushConstants must match weather_particles.vert");
+static_assert(sizeof(WeatherParticlePushConstants) == 64, "WeatherParticlePushConstants must match weather_particles.vert");
 } // namespace
 
 bool RainStreaksNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
@@ -261,12 +277,7 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
         ahead.Services.GetEffectivePostProcessSettings(ahead.View.id, ahead.View.worldId);
     const auto* wc = ahead.Services.GetFeature<WeatherContactFeature>();
     const bool hasWeatherContacts = wc && wc->HasWorldData(ahead.View.worldId);
-    float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
-    if (pp.RainSettingsActive != 0)
-    {
-        if (const auto* ww = ahead.Services.FindWorldWeatherWind(ahead.View.worldId); ww && ww->Climate.w > 0.5f)
-            streakRainIntensity = std::max(streakRainIntensity, Math::Clamp01(ww->Climate.x));
-    }
+    const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
     const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
     if (!drawStreaks && !hasWeatherContacts)
         return;
@@ -294,9 +305,11 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
         if (device && camera)
         {
             const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
-            float rainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
-            if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
-                rainIntensity = std::max(rainIntensity, Math::Clamp01(ww->Climate.x));
+            float rainIntensity = 0.0f;
+            if (pp.RainSettingsActive != 0)
+                rainIntensity = Math::Clamp01(pp.RainIntensity);
+            else if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
+                rainIntensity = Math::Clamp01(ww->Climate.x);
             const float dt = (m_DeltaTimeSeconds > 0.0001f && m_DeltaTimeSeconds < 0.25f)
                                  ? m_DeltaTimeSeconds
                                  : (1.0f / 60.0f);
@@ -311,12 +324,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
             d.PublishTexture(m_OutputRef, inputTex);
     };
 
-    float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
-    if (pp.RainSettingsActive != 0)
-    {
-        if (const auto* ww = rs.FindWorldWeatherWind(d.View.worldId); ww && ww->Climate.w > 0.5f)
-            streakRainIntensity = std::max(streakRainIntensity, Math::Clamp01(ww->Climate.x));
-    }
+    const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
     const bool drawStreaks = (pp.RainSettingsActive != 0 && streakRainIntensity > 0.0f);
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
@@ -430,6 +438,24 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     pc.cellCountZ = kCellRadius * 2 + 1;
     pc.waterDropSize = pp.WaterDropSize;
     pc.fallingRainSizeOffset = pp.FallingRainSizeOffset;
+    if (pp.IsDofActive())
+    {
+        pc.dofFocusDistance = std::max(pp.DofFocusDistance, 0.1f);
+        pc.dofApertureMeters = (std::max(pp.DofFocalLengthMm, 1.0f) * 0.001f) / std::max(pp.DofAperture, 0.5f);
+        pc.dofMaxRadiusPx = std::clamp(pp.DofMaxRadius, 0.0f, 64.0f);
+        pc.dofEnabled = 1.0f;
+    }
+    else if (pp.IsFastBlurActive())
+    {
+        pc.dofFocusDistance = std::max(pp.FastBlurFocusDistance, 0.1f);
+        pc.dofMaxRadiusPx = std::clamp(pp.FastBlurMaxRadius, 0.0f, 64.0f);
+        pc.dofApertureMeters = std::clamp(pc.dofMaxRadiusPx * 0.0025f / std::max(pp.FastBlurFocusRange, 0.5f), 0.005f, 0.15f);
+        pc.dofEnabled = 1.0f;
+    }
+    else
+    {
+        pc.dofEnabled = 0.0f;
+    }
 
     const SamplerHandle linearClamp = rs.Textures().GetSampler(SamplerPreset::LinearClamp);
     const SamplerHandle pointClamp = rs.Textures().GetSampler(SamplerPreset::PointClamp);
@@ -484,7 +510,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                 cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
                 cl->BindDescriptorSet(0u, ds, pipe);
                 cl->SetPushConstants(pc);
-                cl->Draw(30u, instanceCount);
+                cl->Draw(36u, instanceCount);
             });
     }
 
@@ -512,7 +538,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, linearClamp, pointClamp, cubeSampler, wcBuffers, dropScale,
+             exposure, linearClamp, pointClamp, cubeSampler, wcBuffers, dropScale, pc,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -545,6 +571,10 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     ppc.dropScale = dropScale;
                     ppc.shutterSeconds = 0.016f;
                     ppc.fadeDistance = 28.0f;
+                    ppc.dofFocusDistance = pc.dofFocusDistance;
+                    ppc.dofApertureMeters = pc.dofApertureMeters;
+                    ppc.dofMaxRadiusPx = pc.dofMaxRadiusPx;
+                    ppc.dofEnabled = pc.dofEnabled;
 
                     cl->BindDescriptorSet(0u, ds, pipe);
                     cl->SetPushConstants(ppc);

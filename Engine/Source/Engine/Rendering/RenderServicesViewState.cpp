@@ -9,6 +9,7 @@
 // per-view override from the registry with a world fallback, and the device
 // writer WriteViewLightBuffer.
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/ColorUtils.h"
 #include "Core/CpuProfiler.h"
 #include "Core/Time.h"
@@ -570,6 +571,8 @@ void RenderServices::PackViewMaterialGlobals(ViewId viewId, uint64 worldId, Forw
         ubo.CollectionOverrides = *values;
     ubo.WeatherWind.Count[1] = std::clamp(settings.WaterDropSize, 0.25f, 2.0f);
     ubo.WeatherWind.Count[2] = std::clamp(settings.WaterRippleSpeed, 0.0f, 4.0f);
+    ubo.WeatherWind.Shelter.Elevation.z = std::clamp(settings.SurfaceDropSize, 0.25f, 6.0f);
+    ubo.WeatherWind.Shelter.Elevation.w = 1.0f + Math::Clamp01(settings.SurfaceDropSharpness);
     const uint32_t* rainIdx = m_ViewRainWindowBindless.Find(static_cast<uint32_t>(viewId));
     ubo.WeatherWind.Count[3] = (rainIdx && *rainIdx != 0u) ? static_cast<float>(*rainIdx + 1u) : 0.0f;
 }

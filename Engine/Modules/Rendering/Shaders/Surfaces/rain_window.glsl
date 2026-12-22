@@ -12,6 +12,7 @@
 // @property float waterRippleSize "Water Ripple Size (m)" default=0.1 range=0.025,1
 // @property float dropNormalStrength "Drop Normal Strength" default=0.35 range=0,0.8
 #define GE_TWO_SIDED_KEEP_NORMAL
+#define GE_SURFACE_HAS_CUSTOM_WATER
 #include "Includes/water_weather.glsl"
 #include "Includes/rain_runoff.glsl"
 #include "Includes/surface_rain_beads.glsl"

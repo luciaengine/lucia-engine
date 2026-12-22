@@ -17593,9 +17593,13 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
     ASSERT_TRUE(WriteFile(scenePath,
         "[scene name=\"Weather\" version=1]\n"
         "[entity id=\"rain\"]\n"
+        "RainSettingsEffect.rainIntensity = 0.4\n"
+        "RainSettingsEffect.lensRainIntensity = 0.85\n"
         "RainSettingsEffect.waterDropSize = 1.7\n"
         "RainSettingsEffect.fallingRainSizeOffset = -0.3\n"
         "RainSettingsEffect.waterRippleSpeed = 2.5\n"
+        "RainSettingsEffect.surfaceDropSize = 2.5\n"
+        "RainSettingsEffect.surfaceDropSharpness = 0.8\n"
         "WindVolume.rainAmount = 0.25\n"));
     ASSERT_TRUE(Scene::ReadSceneInto(world, scenePath, Scene::SceneReadOptions{}));
     const auto entity = FindByTag(world, "rain");
@@ -17608,29 +17612,41 @@ TEST(SceneIO, RainSettingsRoundTripAndClamp)
     const auto e = FindByTag(loaded, "rain");
     const auto* rain = loaded.GetComponent<Components::RainSettingsEffect>(e);
     ASSERT_NE(rain, nullptr);
+    EXPECT_FLOAT_EQ(rain->RainIntensity, 0.4f);
+    EXPECT_FLOAT_EQ(rain->LensRainIntensity, 0.85f);
     EXPECT_FLOAT_EQ(rain->WaterDropSize, 1.7f);
     EXPECT_TRUE(rain->LensRainScaleWithCamera);
     EXPECT_FLOAT_EQ(rain->FallingRainSizeOffset, -0.3f);
     EXPECT_FLOAT_EQ(rain->WaterRippleSpeed, 2.5f);
+    EXPECT_FLOAT_EQ(rain->SurfaceDropSize, 2.5f);
+    EXPECT_FLOAT_EQ(rain->SurfaceDropSharpness, 0.8f);
     const auto* wind = loaded.GetComponent<Components::WindVolume>(e);
     ASSERT_NE(wind, nullptr);
     EXPECT_FLOAT_EQ(wind->RainAmount, 0.25f);
     ASSERT_TRUE(WriteFile(scenePath,
         "[scene name=\"Weather\" version=1]\n"
         "[entity id=\"rain\"]\n"
+        "RainSettingsEffect.rainIntensity = -2\n"
+        "RainSettingsEffect.lensRainIntensity = 3.5\n"
         "RainSettingsEffect.waterDropSize = -8\n"
         "RainSettingsEffect.lensRainScaleWithCamera = false\n"
         "RainSettingsEffect.fallingRainSizeOffset = 8\n"
         "RainSettingsEffect.waterRippleSpeed = 8\n"
+        "RainSettingsEffect.surfaceDropSize = 12\n"
+        "RainSettingsEffect.surfaceDropSharpness = -1\n"
         "WindVolume.rainAmount = -8\n"));
     ASSERT_TRUE(Scene::ReadSceneInto(loaded, scenePath, Scene::SceneReadOptions{}));
     const auto c = FindByTag(loaded, "rain");
     const auto* clamped = loaded.GetComponent<Components::RainSettingsEffect>(c);
     ASSERT_NE(clamped, nullptr);
+    EXPECT_FLOAT_EQ(clamped->RainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(clamped->LensRainIntensity, 1.0f);
     EXPECT_FLOAT_EQ(clamped->WaterDropSize, 0.25f);
     EXPECT_FALSE(clamped->LensRainScaleWithCamera);
     EXPECT_FLOAT_EQ(clamped->FallingRainSizeOffset, 1.75f);
     EXPECT_FLOAT_EQ(clamped->WaterRippleSpeed, 4.0f);
+    EXPECT_FLOAT_EQ(clamped->SurfaceDropSize, 6.0f);
+    EXPECT_FLOAT_EQ(clamped->SurfaceDropSharpness, 0.0f);
     ASSERT_NE(loaded.GetComponent<Components::WindVolume>(c), nullptr);
     EXPECT_FLOAT_EQ(loaded.GetComponent<Components::WindVolume>(c)->RainAmount, 0.0f);
 }

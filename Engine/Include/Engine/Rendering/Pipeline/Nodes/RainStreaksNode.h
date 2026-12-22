@@ -19,7 +19,7 @@ namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 // Per-view RenderGraph node wiring the GPU-instanced 3D rain streak & ground splash draw
 // (Shaders/rain_streaks.shaderpkg). Reads ViewParams, View.DepthResolved, LightBuffer, IBL
 // irradiance cube + EnvData, and uSceneColor (refraction + size), drawing additive rain streaks
-// and splashes into output when RainSettingsEffect is active with positive LensRainIntensity.
+// and splashes into output when RainSettingsEffect is active with positive RainIntensity.
 class RainStreaksNode final : public IRenderPipelineNode
 {
   public:

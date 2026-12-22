@@ -85,11 +85,14 @@ struct PostProcessSettings
 {
     // Shared water controls only contribute from a volume that contains the rain effect.
     int32 RainSettingsActive = 0;
+    float32 RainIntensity = 0.0f;
     float32 LensRainIntensity = 0.0f;
     float32 WaterDropSize = 1.0f;
     int32 LensRainScaleWithCamera = 1;
     float32 FallingRainSizeOffset = 0.0f;
     float32 WaterRippleSpeed = 1.0f;
+    float32 SurfaceDropSize = 1.0f;
+    float32 SurfaceDropSharpness = 0.6f;
 
     float32 Exposure       = 1.0f;
     // Solar profile contribution to a non-metered view, in stops.

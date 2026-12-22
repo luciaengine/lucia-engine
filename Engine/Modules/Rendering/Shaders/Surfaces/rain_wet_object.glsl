@@ -10,10 +10,12 @@
 // @property float waterRippleStrength "Water Ripple Strength" default=0.12 range=0,0.5
 // @property float waterRippleSize "Water Ripple Size (m)" default=0.1 range=0.025,1
 // @property float runoffStrength "Runoff Strength" default=0.65 range=0,1
+#define GE_SURFACE_HAS_CUSTOM_WATER
 #include "Includes/water_weather.glsl"
 #include "Includes/rain_runoff.glsl"
 #include "Includes/surface_rain_beads.glsl"
 #include "Includes/surface_rain_ripples.glsl"
+#include "Includes/allweather_rain_skin.glsl"
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();

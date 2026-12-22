@@ -1,10 +1,11 @@
 #version 450
 #include "Includes/view_origin.glsl"
+#include "Includes/allweather_rain_skin.glsl"
 
 layout(location = 0) noperspective in vec2 vLocal;
-layout(location = 1) flat in vec4 vMeta;
+layout(location = 1) flat in vec4 vMeta; // x = effectiveRadiusPx, y = streakPx, z = opacity, w = viewDist
 layout(location = 2) flat in vec3 vPositionRel;
-layout(location = 3) flat in vec4 vStyle;
+layout(location = 3) flat in vec4 vStyle; // x = elongation, y = progress01, z = blurPx, w = state
 layout(location = 0) out vec4 oColor;
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
@@ -43,19 +44,23 @@ void main()
     float radius = max(vMeta.x, 0.85);
     float streak = vMeta.y;
     float elongation = max(vStyle.x, 1.0);
+    float blurPx = vStyle.z;
     float along = vLocal.y - clamp(vLocal.y, 0.0, streak);
 
     // Taper the upper neck of a pendant drop into a teardrop silhouette while forming.
     float taper = 1.0;
     if (vStyle.w < 0.5 && along > 0.0)
-        taper = mix(1.0, 0.62, clamp(along / (radius * elongation), 0.0, 1.0) * vStyle.y);
+        taper = mix(1.0, 0.58, clamp(along / (radius * elongation), 0.0, 1.0) * vStyle.y);
 
     vec2 q = vec2(vLocal.x / (radius * taper), along / (radius * elongation));
     float d = length(q);
     if (d >= 1.15)
         discard;
 
-    float alpha = (1.0 - smoothstep(0.75, 1.08, d)) * min(vMeta.x / radius, 1.0) * vMeta.z;
+    // Soften silhouette as the droplet moves out of focus (DoF circle of confusion).
+    float edgeInner = mix(0.75, 0.12, smoothstep(0.5, 6.0, blurPx));
+    float edgeOuter = mix(1.08, 1.14, smoothstep(0.5, 6.0, blurPx));
+    float alpha = (1.0 - smoothstep(edgeInner, edgeOuter, d)) * vMeta.z;
     if (alpha <= 0.002)
         discard;
 
@@ -73,32 +78,32 @@ void main()
     if (alpha <= 0.002)
         discard;
 
-    // Spherical-cap refraction + Fresnel sky/sun glint for clear refractive water beads.
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
     float rClamped = min(d, 0.99);
     float nz = sqrt(max(1.0 - rClamped * rClamped, 0.08));
     vec2 lensN = q / max(nz, 0.25);
 
+    vec3 camRight = normalize(vec3(ViewParams.ge_viewRel[0][0], ViewParams.ge_viewRel[1][0], ViewParams.ge_viewRel[2][0]));
+    vec3 camUp = normalize(vec3(ViewParams.ge_viewRel[0][1], ViewParams.ge_viewRel[1][1], ViewParams.ge_viewRel[2][1]));
+    vec3 beadN = normalize(toEye * nz + camRight * q.x * 0.85 + camUp * q.y * 0.85);
+
+    // Subtle background refraction through the curved droplet.
     vec2 refrUv = clamp(uv - lensN * 4.5 / screen, vec2(0.0), vec2(1.0));
     vec3 bg = textureLod(uSceneColor, uv, 0.0).rgb;
     vec3 refracted = textureLod(uSceneColor, refrUv, 0.0).rgb;
 
     vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
-    vec3 skyDir = normalize(vec3(toEye.x + lensN.x * 0.4, max(toEye.y + lensN.y * 0.4, 0.3), toEye.z));
-    vec3 skyIrr = max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDir, 0.0), vec3(0.0));
-    vec3 envFill = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.22 + skyIrr * 0.72;
+    vec3 skyIrr = max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), vec3(0.0, 1.0, 0.0), 0.0), vec3(0.0));
+    vec3 skyRad = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.22 + skyIrr * 0.82;
+    vec3 sunDir = dot(RainLights.direction.xyz, RainLights.direction.xyz) > 0.0
+                      ? normalize(-RainLights.direction.xyz)
+                      : vec3(0.0, 1.0, 0.0);
+    vec3 sunRad = max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w * 0.35;
 
-    float fresnel = 0.02 + 0.98 * pow(1.0 - nz, 4.0);
-    float specRim = pow(max(dot(normalize(vec3(-lensN, nz)), normalize(vec3(-0.35, 0.7, 0.6))), 0.0), 12.0);
-    vec3 sunHighlight = vec3(0.0);
-    if (RainLights.direction.w > 0.0)
-    {
-        float sunForward = pow(max(dot(normalize(-RainLights.direction.xyz), toEye), 0.0), 4.0);
-        sunHighlight = max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w * (0.04 + 0.12 * sunForward);
-    }
-
-    vec3 directRadiance = (envFill * (0.25 + fresnel * 1.4) + (envFill + sunHighlight) * specRim * 0.65) *
-                          GE_PreExposure();
-    vec3 radiance = max(refracted - bg, vec3(0.0)) * 0.85 + directRadiance;
+    // Shared AllWeatherJS bead lighting (Fresnel mirror + transmitted inverted sky lobe + sun glint).
+    float preExp = max(GE_PreExposure(), 1e-6);
+    vec3 beadRadiance = awBeadLight(max(bg / preExp, vec3(0.0)), beadN, toEye, vec3(0.0, 1.0, 0.0),
+                                    sunDir, sunRad, skyRad) * preExp;
+    vec3 radiance = max(refracted - bg, vec3(0.0)) * 0.7 + beadRadiance * 0.55;
     oColor = vec4(max(radiance, vec3(0.0)) * alpha, 0.0);
 }

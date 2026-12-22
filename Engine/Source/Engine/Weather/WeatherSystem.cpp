@@ -109,7 +109,7 @@ void Drive(ECS::World& world, ECS::EntityHandle entity, const WeatherManager& we
     SetField(world, entity, &HeightFogEffect::Intensity, weather.Fog);
     SetField(world, entity, &VolumetricFogEffect::Intensity, weather.Fog);
     if (driveRainIntensity)
-        SetField(world, entity, &RainSettingsEffect::LensRainIntensity, weather.Rain);
+        SetField(world, entity, &RainSettingsEffect::RainIntensity, weather.Rain);
     SetField(world, entity, &VolumetricClouds::DensityMultiplier, weather.CloudCover);
     // Morph the volumetric cloud deck from fair-weather cumulus to thick low dark storm clouds.
     const float cover = Math::Clamp01(weather.CloudCover);
@@ -249,7 +249,7 @@ void WeatherSystem::Update(ECS::World& world, float32 deltaTime)
             cfg.windVel = {wind.VelocityX, wind.VelocityY, wind.VelocityZ};
             wc.SetWorldConfig(world.GetWorldId(), cfg);
             wc.SetWorldDripEmitters(world.GetWorldId(),
-                                    Renderer::ExtractOverhangDripEmitters(shelters, cameraPosWS, 128u));
+                                    Renderer::ExtractOverhangDripEmitters(shelters, cameraPosWS, 128u, 0.12f));
         }
         else if (auto* wc = services->GetFeature<Renderer::WeatherContactFeature>())
         {

@@ -128,11 +128,25 @@ void VolumetricCloudsParamsUploadNode::DeclareForView(ViewDeclare& d)
     const float animTime = d.Services.GetShaderAnimationTimeSeconds();
     ubo.shaderAnimationTime = animTime;
 
-    // Wind drift in world meters: Tailfin base speed mapped from CloudsBaseSpeed * TimeScale.
-    // Default CloudsBaseSpeed = 0.25 -> ~20 m/s horizontal drift.
+    // Couple cloud advection to the shared world wind vector (trees + rain slant).
+    // Fall back to the default diagonal drift when no world wind volume is active.
     const float effectiveSpeed = pp.CloudsTimeScale * pp.CloudsBaseSpeed;
-    const double windMetersX = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * 80.0;
-    const double windMetersZ = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * -56.0;
+    double driftDirX = 80.0;
+    double driftDirZ = -56.0;
+    if (const auto* ww = d.Services.FindWorldWeatherWind(d.View.worldId); ww && ww->Count[0] >= 1.0f)
+    {
+        const float wx = ww->Volumes[0].VelocityWeight[0];
+        const float wz = ww->Volumes[0].VelocityWeight[2];
+        const float speed = std::hypot(wx, wz);
+        if (speed > 1e-4f)
+        {
+            const float advectScale = 48.0f + std::min(speed, 25.0f) * 2.2f;
+            driftDirX = -static_cast<double>(wx / speed) * static_cast<double>(advectScale);
+            driftDirZ = -static_cast<double>(wz / speed) * static_cast<double>(advectScale);
+        }
+    }
+    const double windMetersX = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * driftDirX;
+    const double windMetersZ = static_cast<double>(animTime) * static_cast<double>(effectiveSpeed) * driftDirZ;
 
     const double sectorSize = Mathematics::kWorldSectorSize;
     const double originX = static_cast<double>(renderOriginSector.X) * sectorSize;

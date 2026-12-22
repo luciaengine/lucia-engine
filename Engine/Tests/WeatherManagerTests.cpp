@@ -350,7 +350,7 @@ TEST(WeatherManager, WeatherDrivesOceanWindSpeed)
     EXPECT_LE(stormWind, 40.0f);
 }
 
-TEST(WeatherManager, SteadyWeatherDoesNotOverwriteManualLensRainEdit)
+TEST(WeatherManager, SteadyWeatherDoesNotOverwriteManualRainEditAndLeavesLensRainIndependent)
 {
     ECS::World world;
     Components::WeatherManager manager{};
@@ -358,25 +358,31 @@ TEST(WeatherManager, SteadyWeatherDoesNotOverwriteManualLensRainEdit)
     manager.TransitionSeconds = 0.0f;
     auto managerEntity = world.Create(manager);
 
+    Components::RainSettingsEffect rainSettings{};
+    rainSettings.LensRainIntensity = 0.35f;
     auto receiverEntity = world.Create(
         Components::WeatherReceiver{},
-        Components::RainSettingsEffect{});
+        rainSettings);
 
     Engine::WeatherSystem system;
     system.Update(world, 0.0f);
-    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 1.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->RainIntensity, 1.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.35f);
 
     // Manual edit while weather stays Storm must persist.
-    receiverEntity.GetForWrite<Components::RainSettingsEffect>()->LensRainIntensity = 0.0f;
+    receiverEntity.GetForWrite<Components::RainSettingsEffect>()->RainIntensity = 0.0f;
     system.Update(world, 1.0f / 60.0f);
-    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->RainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.35f);
 
-    // Changing weather condition resumes driving LensRainIntensity.
+    // Changing weather condition resumes driving RainIntensity without touching LensRainIntensity.
     managerEntity.GetForWrite<Components::WeatherManager>()->Condition = Components::WeatherCondition::Clear;
     system.Update(world, 0.0f);
-    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->RainIntensity, 0.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.35f);
 
     managerEntity.GetForWrite<Components::WeatherManager>()->Condition = Components::WeatherCondition::Rain;
     system.Update(world, 0.0f);
-    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 1.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->RainIntensity, 1.0f);
+    EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.35f);
 }

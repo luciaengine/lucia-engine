@@ -18,6 +18,7 @@
 // @property float rainFieldMinZ "Rain Field Min Z (m)" default=-10000 range=-10000,10000
 // @property float rainFieldMaxZ "Rain Field Max Z (m)" default=10000 range=-10000,10000
 // @property float waterNormalStrength "Water Normal Strength" default=0.035 range=0,0.15
+#define GE_SURFACE_HAS_CUSTOM_WATER
 // @property float waterNormalScale "Water Normal Size (m)" default=0.6 range=0.1,3
 // @property float rippleStrength "Ripple Strength" default=0.4 range=0,0.8
 // @property float grainStrength "Ground Grain" default=0.3 range=0,1

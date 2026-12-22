@@ -299,3 +299,15 @@ and metaball liquid-field blending from
 [SardineFish/raindrop-fx](https://github.com/SardineFish/raindrop-fx).
 Copyright (c) 2021 SardineFish.
 See the [MIT license and copyright notice](Licenses/RaindropFx.txt).
+
+## AllWeatherJS
+
+Lucia Engine vendors the core precipitation, leaf/edge runoff, and surface-film modules in
+`Packages/allweather/upstream/` and adapts the wet-surface dielectric film and microdroplet
+shading (`awRainSkin` / `awBeadLight`), surface runoff and side-drip simulator
+(`SurfaceRunoffSimulator`), optical depth-of-field rain streak/drip defocus, and ground
+splash rings/jets from
+[maxliebscher/AllWeatherJS](https://github.com/maxliebscher/AllWeatherJS/tree/4876307de96e7be156c8932195aa4bba9bb71f4f).
+Copyright (c) 2026 Max Liebscher and AllWeatherJS contributors.
+See the [MIT license and copyright notice](Licenses/AllWeatherJS.txt) and
+[upstream sync instructions](Packages/allweather/UPSTREAM.md).

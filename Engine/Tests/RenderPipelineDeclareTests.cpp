@@ -19260,9 +19260,21 @@ TEST(RenderPipelineDeclareTests, ALiveViewWithRainStreaksAsksForItsDrawPipelineB
         GTEST_SKIP() << "No Vulkan device available";
     EXPECT_EQ(noRain->Blocking, 0u);
 
+    PostProcessSettings lensOnlySettings{};
+    lensOnlySettings.RainSettingsActive = 1;
+    lensOnlySettings.LensRainIntensity = 0.7f;
+    lensOnlySettings.RainIntensity = 0.0f;
+    setup.PostProcess = lensOnlySettings;
+    const std::optional<PausedViewBuilds> lensOnly = RunPausedNodeView(setup);
+    ASSERT_TRUE(lensOnly);
+    EXPECT_EQ(lensOnly->HeldAtDeclare, noRain->HeldAtDeclare)
+        << "lens-only rain must not activate RainStreaks";
+    EXPECT_EQ(lensOnly->Blocking, 0u);
+
     PostProcessSettings rain{};
     rain.RainSettingsActive = 1;
-    rain.LensRainIntensity = 0.7f;
+    rain.RainIntensity = 0.7f;
+    rain.LensRainIntensity = 0.0f;
     setup.PostProcess = rain;
     const std::optional<PausedViewBuilds> withRain = RunPausedNodeView(setup);
     ASSERT_TRUE(withRain);

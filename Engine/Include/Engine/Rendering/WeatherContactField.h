@@ -196,7 +196,7 @@ std::vector<WeatherDripEmitterGPU> ExtractOverhangDripEmitters(
     const RainShelterField& shelters,
     const Mathematics::Vector3& focusPos,
     uint32 maxEmitters = 128u,
-    float minDropHeight = 0.35f);
+    float minDropHeight = 0.12f);
 
 /// Per-world weather surface contact field, rain splash, and overhang drip simulation feature.
 class WeatherContactFeature final : public IRenderFeature

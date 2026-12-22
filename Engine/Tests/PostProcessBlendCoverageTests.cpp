@@ -275,7 +275,7 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "atmosBodyFrequency", "atmosEdgeFrequency", "atmosEdgeBreakup", "atmosDriftAngle",
     "atmosDriftRate", "atmosSunFade", "atmosSkyBounce", "atmosRimBoost",
     "atmosOcclusion", "atmosHistoryWeight", "atmosPixelScale", "bloomIntensity",
-    "volumetricFogIntensity", "waterDropSize", "fallingRainSizeOffset", "waterRippleSpeed", "lensRainIntensity",
+    "volumetricFogIntensity", "waterDropSize", "fallingRainSizeOffset", "waterRippleSpeed", "surfaceDropSize", "surfaceDropSharpness", "rainIntensity", "lensRainIntensity", "lensRainScaleWithCamera",
 
     "depthPixelationAutoBandResolution", "depthPixelationAutoFarPixelSize", "depthPixelationBand10Divisor", "depthPixelationBand10Resolution",
     "depthPixelationBand3End", "depthPixelationBand4Divisor", "depthPixelationBand4End", "depthPixelationBand4Resolution",
@@ -293,7 +293,9 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "localExposureDetailStrength", "localExposureBlurredLuminanceBlend", "localExposureMiddleGrey",
     "subsurfaceScatteringActive", "subsurfaceScatterScale", "subsurfaceMeanFreePathR",
     "subsurfaceMeanFreePathG", "subsurfaceMeanFreePathB", "subsurfaceDepthFalloff",
-    "subsurfaceMaxDepthDeltaMeters", "subsurfaceMaxScreenRadiusPixels", "subsurfaceHalfKernelTaps"
+    "subsurfaceMaxDepthDeltaMeters", "subsurfaceMaxScreenRadiusPixels", "subsurfaceHalfKernelTaps",
+    "neuralLookActive", "neuralLookIntensity", "neuralLookToneIntensity",
+    "neuralLookStructureIntensity", "neuralLookHaloGuard", "neuralLookSkinProtection"
 };
 
     GameEngine::FlatSet<std::string> expected;
@@ -367,7 +369,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 4u + 5u + 5u + 8u); // shared + pixelation + rain + motion blur + local exposure + subsurface scattering
+    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 6 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
@@ -407,8 +409,8 @@ TEST(PostProcessSettingsWrite, RegistryGatesReadTheirPredicatesByName)
             }
         });
 
-    // 48 gates in total: 37 decided by one effect, 11 in the core table.
-    EXPECT_EQ(gateCount, 37u);
+    // 49 gates in total: 38 decided by one effect, 11 in the core table.
+    EXPECT_EQ(gateCount, 38u);
     EXPECT_EQ(R::PostProcessEffectRegistry::FindGate("fogGlowActive"), nullptr)
         << "a gate combining effects belongs in the core table, not one effect's registration";
 }
@@ -453,8 +455,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 455u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 455u);
+    EXPECT_EQ(checked, 464u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 464u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2389,8 +2391,8 @@ constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// Adding CloudsQuality (int32) before the uint64 GUID arrays ends SubsurfaceHalfKernelTaps on an eight-byte boundary with zero trailing padding.
-static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// Adding RainIntensity (float32) shifts SubsurfaceHalfKernelTaps off the eight-byte boundary by four bytes of trailing padding.
+static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2436,7 +2438,7 @@ constexpr std::size_t kDepthPixelationFieldBytes =
     sizeof(PostProcessSettings::DepthPixelationFarResolution) +
     sizeof(PostProcessSettings::DepthPixelationSkyResolution) +
     sizeof(PostProcessSettings::DepthPixelationDebugRanges);
-constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32) + sizeof(PostProcessSettings::LensRainIntensity) + sizeof(PostProcessSettings::LensRainScaleWithCamera);
+constexpr std::size_t kRainFieldBytes = sizeof(int32) + 3 * sizeof(float32) + sizeof(PostProcessSettings::RainIntensity) + sizeof(PostProcessSettings::LensRainIntensity) + sizeof(PostProcessSettings::LensRainScaleWithCamera) + sizeof(PostProcessSettings::SurfaceDropSize) + sizeof(PostProcessSettings::SurfaceDropSharpness);
 constexpr std::size_t kCameraResolvedFieldBytes = sizeof(PostProcessSettings::DayCycleExposureEv);
 constexpr std::size_t kMotionBlurFieldBytes =
     sizeof(PostProcessSettings::MotionBlurIntensity) +
@@ -2450,6 +2452,12 @@ constexpr std::size_t kLocalExposureFieldBytes =
     sizeof(PostProcessSettings::LocalExposureDetailStrength) +
     sizeof(PostProcessSettings::LocalExposureBlurredLuminanceBlend) +
     sizeof(PostProcessSettings::LocalExposureMiddleGrey);
+constexpr std::size_t kNeuralLookFieldBytes =
+    sizeof(PostProcessSettings::NeuralLookIntensity) +
+    sizeof(PostProcessSettings::NeuralLookToneIntensity) +
+    sizeof(PostProcessSettings::NeuralLookStructureIntensity) +
+    sizeof(PostProcessSettings::NeuralLookHaloGuard) +
+    sizeof(PostProcessSettings::NeuralLookSkinProtection);
 constexpr std::size_t kSubsurfaceScatteringFieldBytes =
     sizeof(PostProcessSettings::SubsurfaceScatterScale) +
     sizeof(PostProcessSettings::SubsurfaceMeanFreePathR) +
@@ -2467,7 +2475,7 @@ constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::RtRoughnessCutoff) +
     sizeof(PostProcessSettings::RtMaxRayDistance) +
     sizeof(PostProcessSettings::RtRayBias);
-static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kSubsurfaceScatteringFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
+static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kNeuralLookFieldBytes + kSubsurfaceScatteringFieldBytes + kRayTracingPostProcessFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
 
@@ -3334,11 +3342,14 @@ PostProcessSettings BlendReference(
     // Rain settings only contribute when the incoming volume authors the rain group.
     const float rainWeight = bContributesRain ? w : 0.0f;
     out.RainSettingsActive = bContributesRain && w >= 0.5f ? b.RainSettingsActive : a.RainSettingsActive;
+    out.RainIntensity = lerp(a.RainIntensity, b.RainIntensity, rainWeight);
     out.LensRainIntensity = lerp(a.LensRainIntensity, b.LensRainIntensity, rainWeight);
     out.WaterDropSize = lerp(a.WaterDropSize, b.WaterDropSize, rainWeight);
     out.LensRainScaleWithCamera = bContributesRain && w >= 0.5f ? b.LensRainScaleWithCamera : a.LensRainScaleWithCamera;
     out.FallingRainSizeOffset = lerp(a.FallingRainSizeOffset, b.FallingRainSizeOffset, rainWeight);
     out.WaterRippleSpeed = lerp(a.WaterRippleSpeed, b.WaterRippleSpeed, rainWeight);
+    out.SurfaceDropSize = lerp(a.SurfaceDropSize, b.SurfaceDropSize, rainWeight);
+    out.SurfaceDropSharpness = lerp(a.SurfaceDropSharpness, b.SurfaceDropSharpness, rainWeight);
     return out;
 }
 
@@ -4083,7 +4094,7 @@ TEST(PostProcessExtractHooks, EveryDescriptorRegistersExtractAndFogOrderHolds)
             ++index;
             ++count;
         });
-    EXPECT_EQ(count, 29u);
+    EXPECT_EQ(count, 30u);
     ASSERT_GE(volumetricIndex, 0);
     ASSERT_GE(heightIndex, 0);
     EXPECT_LT(volumetricIndex, heightIndex)
@@ -4114,7 +4125,7 @@ TEST(PostProcessEffectRegistry, EveryDescriptorIsFactoryCreatable)
             EXPECT_TRUE(world.HasComponent(entity, d.Type)) << d.ComponentName;
         });
 
-    EXPECT_EQ(count, 29u);
+    EXPECT_EQ(count, 30u);
 }
 
 #if GTEST_HAS_DEATH_TEST

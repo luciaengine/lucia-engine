@@ -291,9 +291,11 @@ void LightUploadNode::DeclareForView(ViewDeclare& declare)
             ubo.uTimeParams[3] = ubo.uTimeParams[1];
             const PostProcessSettings& pp =
                 declare.Services.GetEffectivePostProcessSettings(declare.View.id, worldId);
-            float worldRain = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.LensRainIntensity) : 0.0f;
-            if (const auto* ww = declare.Services.FindWorldWeatherWind(worldId); ww && ww->Climate[3] > 0.5f)
-                worldRain = std::max(worldRain, Math::Clamp01(ww->Climate[0]));
+            float worldRain = 0.0f;
+            if (pp.RainSettingsActive != 0)
+                worldRain = Math::Clamp01(pp.RainIntensity);
+            else if (const auto* ww = declare.Services.FindWorldWeatherWind(worldId); ww && ww->Climate[3] > 0.5f)
+                worldRain = Math::Clamp01(ww->Climate[0]);
             if (worldRain > 0.01f && !declare.Services.GetProfile().IsCompat())
             {
                 Rendering::RenderGraph::RGTexture rainWinTex{};

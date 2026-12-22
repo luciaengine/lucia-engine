@@ -192,6 +192,7 @@ set(ENGINE_SOURCES
 	Source/Engine/Rendering/GroundFogSimulation.cpp
 	Source/Engine/Rendering/WeatherContactField.cpp
 	Source/Engine/Rendering/RaindropFxSimulator.cpp
+	Source/Engine/Weather/RainRunoffSimulator.cpp
 	Source/Engine/Rendering/RainWindowFieldFeature.cpp
 	Source/Engine/Rendering/TexturePaintService.cpp
 	Source/Engine/Rendering/RetargetGPUDataStore.cpp
@@ -2842,6 +2843,7 @@ endif()
                 Tests/BloomExposureUnitsContractTests.cpp
                 Tests/PreExposureSourceContractTests.cpp
                 Tests/RaindropFxSimulatorTests.cpp
+                Tests/RainRunoffSimulatorTests.cpp
                 Tests/PreExposureReaderTests.cpp
                 Tests/HzbScreenTraceTests.cpp
                 Tests/VolumetricCloudsWorldCouplingTests.cpp

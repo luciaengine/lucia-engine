@@ -2,10 +2,11 @@
 
 #include "Includes/storage_access.glsl"
 
-// Clean-room overhang rain drip state machine:
-//   state 0 (Forming): grows droplet at assigned overhang emitter until release threshold
+// Overhang & side-edge rain drip state machine (adapted with AllWeatherJS rim-loading
+// and ballistic wind-drag dynamics):
+//   state 0 (Forming): swells at assigned overhang/edge emitter using staggered phase
 //   state 1 (Falling): integrates gravity + wind drag until hitting groundY
-//   state 2 (Impacted): reports ground impact to counters and resets to emitter on next step
+//   state 2 (Impacted): reports ground impact to counters and recycles on next step
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -59,27 +60,41 @@ void main() {
     WeatherDripParticle d = dripBuf.particles[idx];
     float state = d.anchorAndState.w;
 
+    // Seed initial forming progress from the emitter's phaseOffset when provided
+    // so side drips release organically rather than in unison.
+    bool uninitialized = (state < 0.5 && dot(d.anchorAndState.xyz, d.anchorAndState.xyz) < 1e-6 &&
+                          d.posAndAge.w == 0.0 && d.velAndMaxAge.w == 0.0 && em.rateAndPhase.y > 0.0);
+    if (uninitialized) {
+        d.anchorAndState = vec4(em.posAndRadius.xyz, 0.0);
+        d.posAndAge = vec4(em.posAndRadius.xyz, fract(em.rateAndPhase.y + float(idx) * 0.381966));
+        d.velAndMaxAge = vec4(0.0, 0.0, 0.0, maxFallAge);
+        atomicAdd(counters.activeCount, 1u);
+        dripBuf.particles[idx] = d;
+        return;
+    }
+
     if (state >= 1.5) {
         // Impacted last step -> recycle back onto emitter overhang.
         d.posAndAge = vec4(em.posAndRadius.xyz, 0.0);
         d.velAndMaxAge = vec4(0.0, 0.0, 0.0, maxFallAge);
         d.anchorAndState = vec4(em.posAndRadius.xyz, 0.0);
     } else if (state < 0.5) {
-        // Forming on overhang.
+        // Forming on overhang / side edge (swells with rim loading).
         d.anchorAndState.xyz = em.posAndRadius.xyz;
         d.posAndAge.xyz = em.posAndRadius.xyz;
         d.posAndAge.w += dt * max(em.rateAndPhase.x, 0.1) * rain;
         if (d.posAndAge.w >= 1.0) {
             d.anchorAndState.w = 1.0;
             d.posAndAge.w = 0.0;
-            d.velAndMaxAge = vec4(wind.x * 0.2, -0.35, wind.z * 0.2, maxFallAge);
+            d.velAndMaxAge = vec4(wind.x * 0.25, -0.18, wind.z * 0.25, maxFallAge);
             atomicAdd(counters.fallingCount, 1u);
         }
         atomicAdd(counters.activeCount, 1u);
     } else {
-        // Falling under gravity & horizontal wind drag.
-        d.velAndMaxAge.y -= gravity * dt;
-        d.velAndMaxAge.xz += (wind.xz - d.velAndMaxAge.xz) * min(dt * 1.5, 1.0);
+        // Falling under gravity & radius-coupled wind drag (matches SurfaceRunoffSimulator).
+        float drag = min(dt * 0.55, 1.0);
+        d.velAndMaxAge.xz += (wind.xz - d.velAndMaxAge.xz) * drag;
+        d.velAndMaxAge.y -= gravity * dt + d.velAndMaxAge.y * drag * 0.25;
         d.posAndAge.xyz += d.velAndMaxAge.xyz * dt;
         d.posAndAge.w += dt;
 
