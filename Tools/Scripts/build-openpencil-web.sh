@@ -110,7 +110,7 @@ SUMS
     tar -xf ../html-engine.tgz -C packages/html-engine --strip-components 1 \
         package/wasm/html-engine.wasm package/wasm/html-engine.wasm.sha256 package/wasm/THIRD-PARTY-NOTICES.md
     (cd packages/html-engine && bun scripts/wasm.ts --check)
-    bun run build:packages
+    NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144" bun run build:packages
     VITE_OPENPENCIL_CLOUD=off bun x vite build
     cp LICENSE dist/LICENSE
 )

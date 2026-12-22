@@ -56,29 +56,6 @@ jobs:
           bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir /usr/share/dotnet
           echo /usr/share/dotnet >> "$GITHUB_PATH"
 
-      # The sculta port builds with cargo during configure; install the
-      # toolchain when the image lacks one.
-      - name: Install the Rust toolchain when the image lacks one
-        run: |
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl -fsSL https://sh.rustup.rs -o "$RUNNER_TEMP/rustup-init.sh"
-            sh "$RUNNER_TEMP/rustup-init.sh" -y --profile minimal --default-toolchain stable
-          fi
-          cargo_dir="$(dirname "$(command -v cargo)")"
-          echo "CARGO_BIN_DIR=${cargo_dir}" >> "$GITHUB_ENV"
-          echo "${cargo_dir}" >> "$GITHUB_PATH"
-          # The sculta port's cmake process inherits neither PATH nor GITHUB_ENV,
-          # so the directory travels in a file under the shared downloads root.
-          if [ -n "${VCPKG_DOWNLOADS}" ]; then
-            downloads="${VCPKG_DOWNLOADS}"
-          elif [ -n "${XDG_CACHE_HOME}" ]; then
-            downloads="${XDG_CACHE_HOME}/vcpkg/downloads"
-          else
-            downloads="${HOME}/.cache/vcpkg/downloads"
-          fi
-          mkdir -p "${downloads}"
-          printf '%s' "${cargo_dir}" > "${downloads}/cargo-bin-dir.txt"
-
       # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
       # keys it, with the Linux port folders in place of the macOS ones.
       - name: Restore vcpkg binary cache

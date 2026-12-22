@@ -108,8 +108,7 @@
     },
     "utf8proc",
     "unordered-dense",
-    { "name": "webview2-sdk", "platform": "windows" },
-    { "name": "sculta", "platform": "!wasm32" }
+    { "name": "webview2-sdk", "platform": "windows" }
   ],
 
   "default-features": [ "video", "physics", "nav", "ui-extras", "tests", "editor-workspaces" ],

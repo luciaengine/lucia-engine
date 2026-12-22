@@ -1485,7 +1485,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     add_subdirectory(Packages/foil)
 endif()
 
-if(NOT EMSCRIPTEN)
+if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
     add_subdirectory(Packages/threejs-runtime)
 endif()
 
