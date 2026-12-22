@@ -15,10 +15,11 @@ layout(local_size_x = 128) in;
 
 layout(std140, set = 0, binding = 0) uniform NeuralLookParams
 {
-    uvec4 dims;    // width, height, tilesX, hasNormalRoughness
-    vec4  tuning;  // intensity, toneIntensity, structureIntensity, haloGuard
-    vec4  extra;   // skinProtection, manualExposure, useAutoExposure, hasContext
-    vec4  viewDir; // camera world-space view direction toward eye (xyz), pad (w)
+    uvec4 dims;        // width, height, tilesX, hasNormalRoughness
+    vec4  tuning;      // intensity, toneIntensity, structureIntensity, haloGuard
+    vec4  extra;       // skinProtection, manualExposure, useAutoExposure, hasContext
+    vec4  viewDir;     // camera world-space view direction (xyz), hasInvViewProj (w)
+    mat4  invViewProj; // inverse viewProjRel for 3D world-space micro-detail synthesis
 };
 
 layout(set = 0, binding = 1) uniform sampler2D uSceneColor;
@@ -64,6 +65,76 @@ float SkinIndicator(vec3 rgb)
 float SiLU(float x)
 {
     return x / (1.0 + exp(-clamp(x, -12.0, 12.0)));
+}
+
+// Fast hash for 3D-anchored procedural pore & micro-grain synthesis.
+vec2 Hash22(vec2 p)
+{
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// 2D cellular pore field: returns (porePitDepth [0..1], dHeight/du, dHeight/dv).
+vec3 CellularPore2D(vec2 uv)
+{
+    vec2 ip = floor(uv);
+    vec2 fp = fract(uv);
+    float minD2 = 8.0;
+    vec2 bestVec = vec2(0.0);
+    for (int j = -1; j <= 1; ++j)
+    {
+        for (int i = -1; i <= 1; ++i)
+        {
+            vec2 g = vec2(float(i), float(j));
+            vec2 o = 0.15 + 0.70 * Hash22(ip + g);
+            vec2 r = g + o - fp;
+            float d2 = dot(r, r);
+            if (d2 < minD2)
+            {
+                minD2 = d2;
+                bestVec = r;
+            }
+        }
+    }
+    // Smooth concave dimple centered at each Voronoi site.
+    float d = sqrt(max(minD2, 1e-5));
+    float pit = exp(-minD2 * 9.5);
+    vec2 grad = (bestVec / d) * (2.0 * d * 9.5 * pit);
+    return vec3(pit, grad.x, grad.y);
+}
+
+// Triplanar 3D world-space micro-pore + fine skin-grain synthesis.
+// Anchored to worldPos so micro-details stick 1:1 to 3D geometry with zero screen swimming.
+vec4 SynthesizeMicroDetail3D(vec3 worldPos, vec3 nrm, float skin)
+{
+    vec3 w = pow(abs(nrm), vec3(4.0));
+    w /= max(w.x + w.y + w.z, 1e-4);
+
+    // Primary skin pores (~3.5 mm spacing in world meters) + fine micro-grain (~1.6 mm).
+    float freq1 = mix(380.0, 260.0, skin);
+    float freq2 = mix(760.0, 540.0, skin);
+
+    vec3 pXY = CellularPore2D(worldPos.xy * freq1);
+    vec3 pYZ = CellularPore2D(worldPos.yz * freq1);
+    vec3 pXZ = CellularPore2D(worldPos.xz * freq1);
+
+    vec3 gXY = CellularPore2D(worldPos.xy * freq2 + 17.3);
+    vec3 gYZ = CellularPore2D(worldPos.yz * freq2 + 17.3);
+    vec3 gXZ = CellularPore2D(worldPos.xz * freq2 + 17.3);
+
+    float pit = (pXY.x * w.z + pYZ.x * w.x + pXZ.x * w.y) * 0.70
+              + (gXY.x * w.z + gYZ.x * w.x + gXZ.x * w.y) * 0.30;
+
+    // Project triplanar gradients into a world-space normal perturbation tangent to nrm.
+    vec3 dN = vec3(pXY.y, pXY.z, 0.0) * w.z
+            + vec3(0.0, pYZ.y, pYZ.z) * w.x
+            + vec3(pXZ.y, 0.0, pXZ.z) * w.y
+            + 0.45 * (vec3(gXY.y, gXY.z, 0.0) * w.z
+                    + vec3(0.0, gYZ.y, gYZ.z) * w.x
+                    + vec3(gXZ.y, 0.0, gXZ.z) * w.y);
+    dN -= nrm * dot(dN, nrm);
+    return vec4(dN, pit);
 }
 
 #ifdef GE_USE_COOP_MATRIX
@@ -154,15 +225,41 @@ void WriteOutputPixel(uint px, uint py, uint lx, uint ly, vec3 toneRes, vec3 str
     float microSpec = max(dot(microNrm, halfVec), 0.0) * (1.0 - rough) * smoothstep(0.08, 0.50, lum);
     vec3 microRelief = vec3(microShade * 0.70 + microSpec * 1.15) * edgeWeight * tuning.z;
 
-    // Smart skin protection: softly attenuate color high-pass on skin while keeping 100% of 3D normal relief.
+    // 3D world-space-anchored micro-pore & micro-grain synthesis (adds real sub-texel pores/glints).
     float skin = float(haloFeat[fC + 9u]);
+    vec3 synthDetail = vec3(0.0);
+    if (viewDir.w > 0.5 && fgMask > 0.5 && tuning.z > 0.01)
+    {
+        vec2 uv = (vec2(px, py) + 0.5) / vec2(max(dims.x, 1u), max(dims.y, 1u));
+        vec4 clip = vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, dC, 1.0);
+        vec4 wp = invViewProj * clip;
+        vec3 worldPos = wp.xyz / max(abs(wp.w), 1e-6);
+        float dist = length(worldPos);
+        // Smooth distance fade so pores look razor-sharp up close and never alias far away.
+        float distFade = 1.0 - smoothstep(1.8, 5.0, dist);
+        if (distFade > 0.01)
+        {
+            vec4 synth = SynthesizeMicroDetail3D(worldPos, nC, skin);
+            vec3 nSynth = normalize(nC + synth.xyz * (0.18 + 0.14 * skin));
+            float baseDiff = max(dot(nC, keyDir), 0.0);
+            float synthDiff = max(dot(nSynth, keyDir), 0.0);
+            float poreShade = (synthDiff - baseDiff) * 0.75 * smoothstep(0.04, 0.25, lum);
+            float baseSpec = pow(max(dot(nC, halfVec), 0.0), 40.0);
+            float synthSpec = pow(max(dot(nSynth, halfVec), 0.0), 40.0);
+            float poreSpec = max(synthSpec - baseSpec, 0.0) * (1.0 - rough) * 1.65 * smoothstep(0.08, 0.45, lum);
+            float porePit = -synth.w * (0.045 + 0.045 * skin) * smoothstep(0.05, 0.30, lum);
+            synthDetail = vec3(poreShade + poreSpec + porePit) * distFade * edgeWeight * band3Weight * tuning.z;
+        }
+    }
+
+    // Smart skin protection: softly attenuate color high-pass on skin while keeping 100% of 3D normal relief.
     float skinScale = 1.0 - extra.x * 0.22 * skin;
 
     vec3 colorStruct = 0.60 * tanh(((structRes + poreDetail) * tuning.z * edgeWeight * skinScale) / 0.60);
     // Attenuate negative tone residuals on silhouette depth edges to prevent dark outlines.
     vec3 safeTone = mix(max(toneRes, vec3(-0.08)), toneRes, edgeWeight * band3Weight);
     vec3 delta = clamp(safeTone * tuning.y, vec3(-0.75), vec3(0.75))
-               + clamp(colorStruct + microRelief, vec3(-0.70), vec3(0.70));
+               + clamp(colorStruct + microRelief + synthDetail, vec3(-0.75), vec3(0.75));
     vec3 outLog = max(logRgb + delta * tuning.x * conf * fgMask, vec3(0.0));
     vec3 outHdr = max((exp2(outLog) - vec3(1.0)) / exposure, vec3(0.0));
     imageStore(uOutput, ip, vec4(outHdr, src.a));

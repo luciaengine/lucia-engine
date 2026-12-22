@@ -8,6 +8,7 @@
 
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
+#include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
@@ -47,9 +48,10 @@ struct alignas(16) NeuralLookParamsUBO
     uint32_t Width, Height, TilesX, HasNormalRoughness;
     float Intensity, ToneIntensity, StructureIntensity, HaloGuard;
     float SkinProtection, ManualExposure, UseAutoExposure, HasContext;
-    float ViewDirX, ViewDirY, ViewDirZ, ViewDirPad;
+    float ViewDirX, ViewDirY, ViewDirZ, HasInvViewProj;
+    float InvViewProj[16];
 };
-static_assert(sizeof(NeuralLookParamsUBO) == 64);
+static_assert(sizeof(NeuralLookParamsUBO) == 128);
 
 uint16_t FloatToHalf(float value)
 {
@@ -386,10 +388,17 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
-    // Derive world-space view direction (toward camera eye) from the view matrix.
+    // Derive world-space view direction and inverse viewProjRel for 3D-anchored micro-detail synthesis.
     float viewDirX = 0.0f;
     float viewDirY = 0.0f;
     float viewDirZ = -1.0f;
+    float hasInvViewProj = 0.0f;
+    std::array<float, 16> invVpData = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f,
+    };
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
         const float* m = cam->viewRel.Data();
@@ -403,6 +412,9 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
             viewDirY = fy / len;
             viewDirZ = fz / len;
         }
+        const Mathematics::Matrix4x4 invVp = Mathematics::Inverse(cam->viewProjRel);
+        std::memcpy(invVpData.data(), invVp.Data(), sizeof(invVpData));
+        hasInvViewProj = 1.0f;
     }
 
     const RenderGraph::RGTexture normalInput = normalRoughness.IsValid() ? normalRoughness : source;
@@ -496,24 +508,25 @@ void NeuralLookNode::DeclareForView(ViewDeclare& d)
         d.PublishTexture(m_OutputKey, source);
         return;
     }
-    *upload.Ptr = NeuralLookParamsUBO{
-        width,
-        height,
-        tilesX,
-        normalRoughness.IsValid() ? 1u : 0u,
-        Math::Clamp01(settings.NeuralLookIntensity),
-        std::clamp(settings.NeuralLookToneIntensity, 0.0f, 2.0f),
-        std::clamp(settings.NeuralLookStructureIntensity, 0.0f, 2.0f),
-        Math::Clamp01(settings.NeuralLookHaloGuard),
-        Math::Clamp01(settings.NeuralLookSkinProtection),
-        settings.Exposure,
-        settings.IsAutoExposureActive() ? 1.0f : 0.0f,
-        hasContext ? 1.0f : 0.0f,
-        viewDirX,
-        viewDirY,
-        viewDirZ,
-        0.0f,
-    };
+    NeuralLookParamsUBO params{};
+    params.Width = width;
+    params.Height = height;
+    params.TilesX = tilesX;
+    params.HasNormalRoughness = normalRoughness.IsValid() ? 1u : 0u;
+    params.Intensity = Math::Clamp01(settings.NeuralLookIntensity);
+    params.ToneIntensity = std::clamp(settings.NeuralLookToneIntensity, 0.0f, 2.0f);
+    params.StructureIntensity = std::clamp(settings.NeuralLookStructureIntensity, 0.0f, 2.0f);
+    params.HaloGuard = Math::Clamp01(settings.NeuralLookHaloGuard);
+    params.SkinProtection = Math::Clamp01(settings.NeuralLookSkinProtection);
+    params.ManualExposure = settings.Exposure;
+    params.UseAutoExposure = settings.IsAutoExposureActive() ? 1.0f : 0.0f;
+    params.HasContext = hasContext ? 1.0f : 0.0f;
+    params.ViewDirX = viewDirX;
+    params.ViewDirY = viewDirY;
+    params.ViewDirZ = viewDirZ;
+    params.HasInvViewProj = hasInvViewProj;
+    std::memcpy(params.InvViewProj, invVpData.data(), sizeof(params.InvViewProj));
+    *upload.Ptr = params;
 
     const RenderGraph::RGTexture contextInput = hasContext ? contextTex : source;
     d.Frame.AddComputePass(
