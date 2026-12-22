@@ -6,13 +6,27 @@
 #include "Types/StringId.h"
 #include "UI/UIManager.h"
 
+#include <istream>
 #include <memory>
-#include <sstream>
+#include <streambuf>
 
 namespace GameEngine::Localization::Script
 {
 namespace
 {
+
+class StringViewStreamBuf final : public std::streambuf
+{
+public:
+    explicit StringViewStreamBuf(std::string_view text)
+    {
+        if (!text.empty())
+        {
+            char* begin = const_cast<char*>(text.data());
+            setg(begin, begin, begin + text.size());
+        }
+    }
+};
 
 std::shared_ptr<LocalizationCatalog> ResolveCatalog()
 {
@@ -35,7 +49,8 @@ bool LoadJson(std::string_view utf8Json)
     auto catalog = ResolveCatalog();
     if (!catalog)
         return false;
-    std::istringstream stream{std::string(utf8Json)};
+    StringViewStreamBuf buffer{utf8Json};
+    std::istream stream{&buffer};
     std::string error;
     const bool ok = catalog->Load(stream, error);
     if (ok)
