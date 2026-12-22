@@ -38,11 +38,15 @@ class NeuralLookNode final : public IRenderPipelineNode
     bool m_LoadAttempted = false;
     bool m_Ready = false;
     bool m_UsingWmma = false;
+    GameEngine::Rendering::ComputePipelineId m_ContextPipeline{};
+    std::unique_ptr<GameEngine::Rendering::ShaderMeta> m_ContextMeta;
+    GameEngine::Rendering::DescriptorSetLayoutDesc m_ContextSet0Layout{};
     GameEngine::Rendering::ComputePipelineId m_Pipeline{};
     std::unique_ptr<GameEngine::Rendering::ShaderMeta> m_Meta;
     GameEngine::Rendering::DescriptorSetLayoutDesc m_Set0Layout{};
     GameEngine::Rendering::BufferHandle m_WeightsBuffer{};
     GameEngine::Rendering::SamplerHandle m_PointSampler{};
+    GameEngine::Rendering::SamplerHandle m_LinearSampler{};
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

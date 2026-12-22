@@ -2092,6 +2092,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn path_trace_rdnn.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat path_trace_rdnn_coopmat.comp)
+    _ge_add_shaderpkg_compute(neural_look_context neural_look_context.comp)
     _ge_add_shaderpkg_compute(neural_look neural_look.comp)
     _ge_add_shaderpkg_compute(neural_look_coopmat neural_look_coopmat.comp)
     _ge_add_shaderpkg_compute(path_trace_env_cdf path_trace_env_cdf.comp)
